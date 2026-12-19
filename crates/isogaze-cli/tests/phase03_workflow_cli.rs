@@ -1,0 +1,236 @@
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use isogaze_core::{graph::CancellationToken, project::sha256_file, workflow::run_project_file};
+
+static CLI_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn channel_pvd() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("fixtures/phase-03/openfoam-channel/channel.pvd")
+}
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let seq = CLI_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "isogaze-cli-p03-{tag}-{}-{seq}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+#[test]
+fn cli_end_to_end_open_save_execute_export_matches_core_parity_and_exit_codes() {
+    let tmp = temp_dir("e2e");
+    let project_path = tmp.join("channel-review.isogaze.json");
+    let history_csv = tmp.join("pressure_history.csv");
+    let slice_csv = tmp.join("slice_z05.csv");
+    let figure_svg = tmp.join("pressure_history.svg");
+    let figure_png = tmp.join("pressure_history.png");
+
+    // 1. Metadata-only inspect on .pvd series.
+    let inspect_out = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+        .arg("inspect")
+        .arg(channel_pvd())
+        .output()
+        .expect("run isogaze inspect");
+    assert!(
+        inspect_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&inspect_out.stderr)
+    );
+    let inspect_json = String::from_utf8(inspect_out.stdout).unwrap();
+    assert!(inspect_json.contains("\"source_kind\":\"pvd\""));
+    assert!(inspect_json.contains("\"frame_count\":4"));
+    assert!(inspect_json.contains("\"point_count\":45"));
+    assert!(inspect_json.contains("\"cell_count\":16"));
+
+    // 2. Direct physical-time pressure history command.
+    let history_out = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+        .arg("history")
+        .arg(channel_pvd())
+        .args(["--field", "p", "--point", "2.0,0.5,0.5"])
+        .output()
+        .expect("run isogaze history");
+    assert!(
+        history_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&history_out.stderr)
+    );
+    let history_json = String::from_utf8(history_out.stdout).unwrap();
+    assert!(history_json.contains("\"sample_mean\":119.75"));
+    assert!(history_json.contains("\"time_weighted_mean\":121.75"));
+    assert!(history_json.contains("\"trapezoidal_integral\":182.625"));
+
+    // 3. Save minimal durable project.
+    let save_out = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+        .arg("save-project")
+        .arg(channel_pvd())
+        .arg("--out")
+        .arg(&project_path)
+        .args([
+            "--time",
+            "0.75",
+            "--field",
+            "p",
+            "--slice-field",
+            "p",
+            "--slice-normal",
+            "0,0,1",
+            "--slice-offset",
+            "0.5",
+            "--contour-field",
+            "p",
+            "--contour-value",
+            "128",
+            "--threshold-field",
+            "p",
+            "--threshold-min",
+            "120",
+            "--threshold-max",
+            "140",
+            "--probe",
+            "2,0.5,0.5",
+            "--history-field",
+            "p",
+        ])
+        .output()
+        .expect("run isogaze save-project");
+    assert!(
+        save_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&save_out.stderr)
+    );
+    assert!(project_path.exists());
+
+    // 4. Reopen and execute via CLI, verifying exact parity with isogaze_core::workflow.
+    let exec_out = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+        .arg("execute")
+        .arg(&project_path)
+        .args(["--revision", "5"])
+        .output()
+        .expect("run isogaze execute");
+    assert!(
+        exec_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&exec_out.stderr)
+    );
+    let exec_json = String::from_utf8(exec_out.stdout).unwrap();
+
+    let (_loaded, _source, core_outputs) =
+        run_project_file(&project_path, 5, true, &CancellationToken::default()).unwrap();
+    assert!(exec_json.contains(&format!(
+        "\"graph_signature\":{}",
+        core_outputs.graph_signature
+    )));
+    assert!(exec_json.contains("\"boundary_faces\":40"));
+    assert!(exec_json.contains("\"area\":18"));
+    assert!(exec_json.contains("\"polygon_count\":8"));
+    assert!(exec_json.contains("\"area_weighted_mean\":128"));
+    assert!(exec_json.contains("\"selected_cell_indices\":[1,2,5,6,9,10,13,14]"));
+    assert!(exec_json.contains("\"sample_mean\":119.75"));
+    assert!(exec_json.contains("\"time_weighted_mean\":121.75"));
+
+    // 5. Export exact CSVs + SVG + PNG with requested resolution & DPI.
+    let export_out = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+        .arg("export")
+        .arg(&project_path)
+        .args([
+            "--revision",
+            "5",
+            "--width",
+            "640",
+            "--height",
+            "360",
+            "--dpi",
+            "200",
+        ])
+        .arg("--history-csv")
+        .arg(&history_csv)
+        .arg("--slice-csv")
+        .arg(&slice_csv)
+        .arg("--figure-svg")
+        .arg(&figure_svg)
+        .arg("--figure-png")
+        .arg(&figure_png)
+        .output()
+        .expect("run isogaze export");
+    assert!(
+        export_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&export_out.stderr)
+    );
+    let export_json = String::from_utf8(export_out.stdout).unwrap();
+    assert!(export_json.contains("\"status\":\"exported\""));
+    assert!(export_json.contains(&sha256_file(&history_csv).unwrap()));
+    assert!(export_json.contains(&sha256_file(&slice_csv).unwrap()));
+    assert!(export_json.contains(&sha256_file(&figure_svg).unwrap()));
+    assert!(export_json.contains(&sha256_file(&figure_png).unwrap()));
+
+    // 6. Cancellation exit code (4) leaves prior committed export intact.
+    let before_csv = fs::read_to_string(&history_csv).unwrap();
+    let cancel_export = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+        .arg("export")
+        .arg(&project_path)
+        .arg("--history-csv")
+        .arg(&history_csv)
+        .args(["--overwrite", "--cancel-before-commit"])
+        .output()
+        .expect("run cancelled export");
+    assert_eq!(cancel_export.status.code(), Some(4));
+    assert_eq!(fs::read_to_string(&history_csv).unwrap(), before_csv);
+
+    let cancel_exec = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+        .arg("execute")
+        .arg(&project_path)
+        .arg("--cancel-before-run")
+        .output()
+        .expect("run cancelled execute");
+    assert_eq!(cancel_exec.status.code(), Some(4));
+
+    // 7. Preview quality project is refused by exact export with exit code 3.
+    let preview_project_path = tmp.join("preview-only.isogaze.json");
+    let save_preview = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+        .arg("save-project")
+        .arg(channel_pvd())
+        .arg("--out")
+        .arg(&preview_project_path)
+        .args(["--quality", "preview"])
+        .output()
+        .expect("save preview project");
+    assert!(save_preview.status.success());
+
+    let refused_export = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+        .arg("export")
+        .arg(&preview_project_path)
+        .arg("--history-csv")
+        .arg(tmp.join("should-not-exist.csv"))
+        .output()
+        .expect("run refused preview export");
+    assert_eq!(refused_export.status.code(), Some(3));
+    assert!(!tmp.join("should-not-exist.csv").exists());
+
+    // 8. Benchmark preview subset (B02/B09/B12).
+    let bench_out = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+        .arg("benchmark")
+        .arg(channel_pvd())
+        .args(["--trials", "5"])
+        .output()
+        .expect("run isogaze benchmark");
+    assert!(
+        bench_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&bench_out.stderr)
+    );
+    let bench_json = String::from_utf8(bench_out.stdout).unwrap();
+    assert!(bench_json.contains("\"gate_p95_le_100ms\":true"));
+    assert!(bench_json.contains("\"prior_output_preserved\":true"));
+    assert!(bench_json.contains("\"surface_area\":18"));
+
+    let _ = fs::remove_dir_all(&tmp);
+}

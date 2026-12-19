@@ -1,59 +1,284 @@
-use std::{env, process::ExitCode};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::Instant;
+use std::{env, fmt::Write as _};
 
 use isogaze_core::{
-    Association, Dataset, graph::CancellationToken, recipe::execute_f_cube_recipe,
-    synthetic::unit_cube_pressure, vtk_xml::read_vtu_ascii,
+    Association, Dataset,
+    catalog::catalog_vtu_ascii,
+    execution::ExecutionError,
+    export::{
+        ExportArtifact, ExportError, FigureSpec, OverwritePolicy, export_history_csv,
+        export_history_png, export_history_svg, export_slice_csv,
+    },
+    graph::CancellationToken,
+    operators::OperatorError,
+    project::{PreviewProject, ProjectError, QualityMode, SourceKind, json_escape},
+    publication::PublicationSink,
+    recipe::{RecipeError, execute_f_cube_recipe},
+    synthetic::unit_cube_pressure,
+    vtk_series::{SeriesError, catalog_vtu_series, read_vtu_series},
+    vtk_xml::{VtkXmlError, read_vtu_ascii},
+    workflow::{
+        WorkflowError, WorkflowOutputs, default_project_for_source, execute_and_publish_workflow,
+        execute_workflow, open_source, run_project_file,
+    },
 };
+
+const EXIT_INVALID_INPUT: u8 = 2;
+const EXIT_UNSUPPORTED: u8 = 3;
+const EXIT_CANCELLED: u8 = 4;
+const EXIT_RUNTIME_IO: u8 = 5;
+
+const USAGE: &str = "usage: isogaze demo | inspect <file.vtu|file.pvd> | validate <file.vtu> | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
+
+#[derive(Debug)]
+struct CliError {
+    code: u8,
+    message: String,
+}
+
+impl CliError {
+    fn invalid(message: impl Into<String>) -> Self {
+        Self {
+            code: EXIT_INVALID_INPUT,
+            message: message.into(),
+        }
+    }
+
+    fn cancelled(message: impl Into<String>) -> Self {
+        Self {
+            code: EXIT_CANCELLED,
+            message: message.into(),
+        }
+    }
+
+    fn from_vtu(error: VtkXmlError) -> Self {
+        let code = match error {
+            VtkXmlError::Io { .. } => EXIT_RUNTIME_IO,
+            VtkXmlError::UnsupportedDatasetType(_)
+            | VtkXmlError::UnsupportedMultiplePieces
+            | VtkXmlError::UnsupportedCompression(_)
+            | VtkXmlError::UnsupportedFormat { .. }
+            | VtkXmlError::UnsupportedAppendedData
+            | VtkXmlError::UnsupportedEncoding { .. }
+            | VtkXmlError::UnsupportedScalarType(_)
+            | VtkXmlError::UnsupportedArrayDtype { .. }
+            | VtkXmlError::UnsupportedCellsArray(_)
+            | VtkXmlError::UnsupportedFieldData => EXIT_UNSUPPORTED,
+            _ => EXIT_INVALID_INPUT,
+        };
+        Self {
+            code,
+            message: error.to_string(),
+        }
+    }
+
+    fn from_series(error: SeriesError) -> Self {
+        let code = match error {
+            SeriesError::Cancelled => EXIT_CANCELLED,
+            SeriesError::Io { .. } | SeriesError::MissingFrameFile { .. } => EXIT_RUNTIME_IO,
+            SeriesError::UnsupportedCollectionType(_)
+            | SeriesError::UnsupportedCompression(_)
+            | SeriesError::UnsupportedGroup { .. }
+            | SeriesError::UnsupportedPart { .. }
+            | SeriesError::UnsupportedUriScheme { .. }
+            | SeriesError::UnsupportedFrameExtension { .. } => EXIT_UNSUPPORTED,
+            SeriesError::FrameRead { ref source, .. } => {
+                return Self {
+                    code: classify_vtu(source),
+                    message: error.to_string(),
+                };
+            }
+            SeriesError::Operator { ref source, .. } => {
+                return Self {
+                    code: classify_operator(source),
+                    message: error.to_string(),
+                };
+            }
+            _ => EXIT_INVALID_INPUT,
+        };
+        Self {
+            code,
+            message: error.to_string(),
+        }
+    }
+
+    fn from_recipe(error: RecipeError) -> Self {
+        let code = match error {
+            RecipeError::Cancelled(_) | RecipeError::Execution(ExecutionError::Cancelled) => {
+                EXIT_CANCELLED
+            }
+            RecipeError::Execution(ExecutionError::Operator { ref source, .. }) => {
+                classify_operator(source)
+            }
+            RecipeError::Execution(ExecutionError::UnsupportedPortConnection { .. }) => {
+                EXIT_UNSUPPORTED
+            }
+            _ => EXIT_INVALID_INPUT,
+        };
+        Self {
+            code,
+            message: error.to_string(),
+        }
+    }
+
+    fn from_project(error: ProjectError) -> Self {
+        let code = match error {
+            ProjectError::Io { .. } | ProjectError::MissingSourceFile { .. } => EXIT_RUNTIME_IO,
+            ProjectError::UnsupportedSchemaVersion { .. } => EXIT_UNSUPPORTED,
+            ProjectError::Series(series) => return Self::from_series(series),
+            _ => EXIT_INVALID_INPUT,
+        };
+        Self {
+            code,
+            message: error.to_string(),
+        }
+    }
+
+    fn from_workflow(error: WorkflowError) -> Self {
+        match error {
+            WorkflowError::Cancelled => Self::cancelled("workflow cancelled"),
+            WorkflowError::UnsupportedSourceExtension { .. } => Self {
+                code: EXIT_UNSUPPORTED,
+                message: error.to_string(),
+            },
+            WorkflowError::Vtu(e) => Self::from_vtu(e),
+            WorkflowError::Series(e) => Self::from_series(e),
+            WorkflowError::Project(e) => Self::from_project(e),
+            WorkflowError::Operator(e) => Self {
+                code: classify_operator(&e),
+                message: e.to_string(),
+            },
+            WorkflowError::Execution(ExecutionError::Cancelled) => {
+                Self::cancelled("graph execution cancelled")
+            }
+            WorkflowError::Execution(ExecutionError::Operator { ref source, .. }) => Self {
+                code: classify_operator(source),
+                message: error.to_string(),
+            },
+            WorkflowError::Execution(ExecutionError::UnsupportedPortConnection { .. }) => Self {
+                code: EXIT_UNSUPPORTED,
+                message: error.to_string(),
+            },
+            other => Self {
+                code: EXIT_INVALID_INPUT,
+                message: other.to_string(),
+            },
+        }
+    }
+
+    fn from_export(error: ExportError) -> Self {
+        let code = match error {
+            ExportError::Cancelled => EXIT_CANCELLED,
+            ExportError::PreviewSubstitutionForbidden => EXIT_UNSUPPORTED,
+            ExportError::Io { .. }
+            | ExportError::DestinationExists { .. }
+            | ExportError::VerificationFailed { .. } => EXIT_RUNTIME_IO,
+            ExportError::InvalidFigureSpec { .. } | ExportError::EmptyData { .. } => {
+                EXIT_INVALID_INPUT
+            }
+        };
+        Self {
+            code,
+            message: error.to_string(),
+        }
+    }
+}
+
+fn classify_vtu(error: &VtkXmlError) -> u8 {
+    match error {
+        VtkXmlError::Io { .. } => EXIT_RUNTIME_IO,
+        VtkXmlError::UnsupportedDatasetType(_)
+        | VtkXmlError::UnsupportedMultiplePieces
+        | VtkXmlError::UnsupportedCompression(_)
+        | VtkXmlError::UnsupportedFormat { .. }
+        | VtkXmlError::UnsupportedAppendedData
+        | VtkXmlError::UnsupportedEncoding { .. }
+        | VtkXmlError::UnsupportedScalarType(_)
+        | VtkXmlError::UnsupportedArrayDtype { .. }
+        | VtkXmlError::UnsupportedCellsArray(_)
+        | VtkXmlError::UnsupportedFieldData => EXIT_UNSUPPORTED,
+        _ => EXIT_INVALID_INPUT,
+    }
+}
+
+fn classify_operator(error: &OperatorError) -> u8 {
+    match error {
+        OperatorError::UnsupportedCellCount { .. }
+        | OperatorError::UnsupportedCellType { .. }
+        | OperatorError::UnsupportedHexahedronShape { .. }
+        | OperatorError::UnsupportedNonLinearField { .. } => EXIT_UNSUPPORTED,
+        _ => EXIT_INVALID_INPUT,
+    }
+}
 
 fn main() -> ExitCode {
     match run(env::args().skip(1).collect()) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(message) => {
-            eprintln!("isogaze: {message}");
-            ExitCode::FAILURE
+        Err(error) => {
+            eprintln!("isogaze: {}", error.message);
+            ExitCode::from(error.code)
         }
     }
 }
 
-fn run(args: Vec<String>) -> Result<(), String> {
-    match args.as_slice() {
-        [command] if command == "--help" || command == "-h" => {
-            println!(
-                "usage: isogaze demo | isogaze inspect <file.vtu> | isogaze validate <file.vtu> | isogaze recipe <f-cube.vtu> | isogaze history <series.pvd>"
-            );
+fn run(args: Vec<String>) -> Result<(), CliError> {
+    let Some(command) = args.first().map(String::as_str) else {
+        return Err(CliError::invalid(USAGE));
+    };
+    let rest = &args[1..];
+    match command {
+        "--help" | "-h" => {
+            println!("{USAGE}");
             Ok(())
         }
-        [command] if command == "demo" => demo(),
-        [command, path] if command == "inspect" => inspect(path),
-        [command, path] if command == "validate" => validate(path),
-        [command, path] if command == "recipe" => recipe(path),
-        [command, path] if command == "history" => history(path),
-        _ => Err(
-            "usage: isogaze demo | isogaze inspect <file.vtu> | isogaze validate <file.vtu> | isogaze recipe <f-cube.vtu> | isogaze history <series.pvd>"
-                .into(),
-        ),
+        "demo" if rest.is_empty() => demo(),
+        "inspect" if rest.len() == 1 => inspect(&rest[0]),
+        "validate" if rest.len() == 1 => validate(&rest[0]),
+        "recipe" if rest.len() == 1 => recipe(&rest[0]),
+        "history" if !rest.is_empty() => history(rest),
+        "save-project" if !rest.is_empty() => save_project(rest),
+        "execute" if !rest.is_empty() => execute_project(rest),
+        "export" if !rest.is_empty() => export_project(rest),
+        "benchmark" if !rest.is_empty() => benchmark(rest),
+        _ => Err(CliError::invalid(USAGE)),
     }
 }
 
-fn demo() -> Result<(), String> {
-    let data = unit_cube_pressure(1).map_err(|error| error.to_string())?;
+fn demo() -> Result<(), CliError> {
+    let data = unit_cube_pressure(1).map_err(|e| CliError::invalid(e.to_string()))?;
     print_report("synthetic:unit-cube-pressure", &data);
     Ok(())
 }
 
-fn inspect(path: &str) -> Result<(), String> {
-    let catalog =
-        isogaze_core::catalog::catalog_vtu_ascii(path).map_err(|error| error.to_string())?;
-    let fields = catalog.fields.iter().map(|field| {
-        let association = match field.association {
-            Association::Point => "point",
-            Association::Cell => "cell",
-        };
-        format!(
-            r#"{{"name":"{}","association":"{association}","dtype":"{:?}","components":{},"expected_tuples":{}}}"#,
-            json_escape(&field.name), field.dtype, field.components, field.expected_tuples,
-        )
-    }).collect::<Vec<_>>().join(",");
+fn inspect(path: &str) -> Result<(), CliError> {
+    if SourceKind::from_path(std::path::Path::new(path)) == Some(SourceKind::Pvd) {
+        let catalog = catalog_vtu_series(path).map_err(CliError::from_series)?;
+        let frames = catalog
+            .frames
+            .iter()
+            .map(|f| {
+                format!(
+                    r#"{{"frame_index":{},"time":{},"file":"{}"}}"#,
+                    f.frame_index,
+                    fmt_json_f64(f.time),
+                    json_escape(&f.file),
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let fields = format_catalog_fields(&catalog.reference_frame.fields);
+        println!(
+            r#"{{"source_kind":"pvd","frame_count":{},"point_count":{},"cell_count":{},"frames":[{frames}],"fields":[{fields}]}}"#,
+            catalog.frames.len(),
+            catalog.reference_frame.number_of_points,
+            catalog.reference_frame.number_of_cells,
+        );
+        return Ok(());
+    }
+    let catalog = catalog_vtu_ascii(path).map_err(CliError::from_vtu)?;
+    let fields = format_catalog_fields(&catalog.fields);
     println!(
         r#"{{"point_count":{},"cell_count":{},"fields":[{fields}]}}"#,
         catalog.number_of_points, catalog.number_of_cells,
@@ -61,40 +286,83 @@ fn inspect(path: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn validate(path: &str) -> Result<(), String> {
-    let data = read_vtu_ascii(path, 1).map_err(|error| error.to_string())?;
+fn format_catalog_fields(fields: &[isogaze_core::catalog::FieldCatalogEntry]) -> String {
+    fields
+        .iter()
+        .map(|field| {
+            let association = assoc_str(field.association);
+            format!(
+                r#"{{"name":"{}","association":"{association}","dtype":"{:?}","components":{},"expected_tuples":{}}}"#,
+                json_escape(&field.name),
+                field.dtype,
+                field.components,
+                field.expected_tuples,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn validate(path: &str) -> Result<(), CliError> {
+    let data = read_vtu_ascii(path, 1).map_err(CliError::from_vtu)?;
     print_report(path, &data);
     Ok(())
 }
 
-fn history(path: &str) -> Result<(), String> {
-    let point = [0.5, 0.5, 0.5];
-    let series =
-        isogaze_core::vtk_series::read_vtu_series(path).map_err(|error| error.to_string())?;
+fn history(args: &[String]) -> Result<(), CliError> {
+    let path = &args[0];
+    let mut field = "pressure".to_string();
+    let mut point = [0.5, 0.5, 0.5];
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--field" => {
+                field = take_value(args, &mut i, "--field")?.to_string();
+            }
+            "--point" => {
+                point = parse_vec3_arg(take_value(args, &mut i, "--point")?, "--point")?;
+            }
+            other => return Err(CliError::invalid(format!("unknown flag '{other}'"))),
+        }
+        i += 1;
+    }
+
+    let series = read_vtu_series(path).map_err(CliError::from_series)?;
     let history = series
-        .probe_pressure_history(point)
-        .map_err(|error| error.to_string())?;
+        .probe_point_scalar_history(&field, point)
+        .map_err(CliError::from_series)?;
     let samples = history
         .samples
         .iter()
         .map(|sample| {
             format!(
-                r#"{{"time":{},"source_generation":{},"pressure":{}}}"#,
-                sample.time, sample.source_generation, sample.value
+                r#"{{"time":{},"source_generation":{},"pressure":{},"value":{}}}"#,
+                fmt_json_f64(sample.time),
+                sample.source_generation,
+                fmt_json_f64(sample.value),
+                fmt_json_f64(sample.value),
             )
         })
         .collect::<Vec<_>>()
         .join(",");
     println!(
-        r#"{{"field":"pressure","association":"point","point":[0.5,0.5,0.5],"samples":[{samples}]}}"#
+        r#"{{"field":"{}","association":"point","dtype":"{:?}","point":[{},{},{}],"sample_mean":{},"time_weighted_mean":{},"trapezoidal_integral":{},"samples":[{samples}]}}"#,
+        json_escape(&history.field_name),
+        history.source_dtype,
+        fmt_json_f64(point[0]),
+        fmt_json_f64(point[1]),
+        fmt_json_f64(point[2]),
+        json_optional_f64_short(history.sample_mean()),
+        json_optional_f64_short(history.time_weighted_mean()),
+        json_optional_f64_short(history.trapezoidal_time_integral()),
     );
     Ok(())
 }
 
-fn recipe(path: &str) -> Result<(), String> {
-    let dataset = read_vtu_ascii(path, 1).map_err(|error| error.to_string())?;
+fn recipe(path: &str) -> Result<(), CliError> {
+    let dataset = read_vtu_ascii(path, 1).map_err(CliError::from_vtu)?;
     let report = execute_f_cube_recipe(&dataset, 1, &CancellationToken::default())
-        .map_err(|error| error.to_string())?;
+        .map_err(CliError::from_recipe)?;
     println!(
         "{{\"status\":\"passed\",\"file\":\"{}\",\"revision\":{},\"graph_signature\":{},\"source_generation\":{},\"outputs\":{{\"surface\":{{\"boundary_faces\":{},\"area\":{:.17}}},\"slice\":{{\"point_count\":{},\"area\":{:.17},\"pressure_range\":{},\"pressure_area_mean\":{}}},\"contour\":{{\"point_count\":{},\"area\":{:.17},\"centroid\":{}}},\"threshold\":{{\"selected_cell_indices\":[{}]}},\"probe\":{{\"point_pressure\":{},\"cell_pressure\":{}}}}}}}",
         json_escape(path),
@@ -122,6 +390,695 @@ fn recipe(path: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn save_project(args: &[String]) -> Result<(), CliError> {
+    let source_path = &args[0];
+    let mut out_path: Option<PathBuf> = None;
+    let mut name_override: Option<String> = None;
+    let mut frame_override: Option<usize> = None;
+    let mut time_override: Option<f64> = None;
+    let mut display_field: Option<String> = None;
+    let mut display_assoc: Option<Association> = None;
+    let mut quality: Option<QualityMode> = None;
+    let mut slice_field: Option<String> = None;
+    let mut slice_normal: Option<[f64; 3]> = None;
+    let mut slice_offset: Option<f64> = None;
+    let mut contour_field: Option<String> = None;
+    let mut contour_value: Option<f64> = None;
+    let mut threshold_field: Option<String> = None;
+    let mut threshold_min: Option<f64> = None;
+    let mut threshold_max: Option<f64> = None;
+    let mut probe_point: Option<[f64; 3]> = None;
+    let mut history_field: Option<String> = None;
+
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--out" => out_path = Some(PathBuf::from(take_value(args, &mut i, "--out")?)),
+            "--name" => name_override = Some(take_value(args, &mut i, "--name")?.to_string()),
+            "--frame" => {
+                frame_override = Some(parse_usize_arg(
+                    take_value(args, &mut i, "--frame")?,
+                    "--frame",
+                )?);
+            }
+            "--time" => {
+                time_override = Some(parse_f64_arg(
+                    take_value(args, &mut i, "--time")?,
+                    "--time",
+                )?);
+            }
+            "--field" => display_field = Some(take_value(args, &mut i, "--field")?.to_string()),
+            "--association" => {
+                let raw = take_value(args, &mut i, "--association")?;
+                display_assoc = Some(match raw {
+                    "point" => Association::Point,
+                    "cell" => Association::Cell,
+                    _ => {
+                        return Err(CliError::invalid(format!(
+                            "invalid --association '{raw}'; expected 'point' or 'cell'"
+                        )));
+                    }
+                });
+            }
+            "--quality" => {
+                let raw = take_value(args, &mut i, "--quality")?;
+                quality = Some(QualityMode::parse(raw).ok_or_else(|| {
+                    CliError::invalid(format!(
+                        "invalid --quality '{raw}'; expected 'exact' or 'preview'"
+                    ))
+                })?);
+            }
+            "--slice-field" => {
+                slice_field = Some(take_value(args, &mut i, "--slice-field")?.to_string());
+            }
+            "--slice-normal" => {
+                slice_normal = Some(parse_vec3_arg(
+                    take_value(args, &mut i, "--slice-normal")?,
+                    "--slice-normal",
+                )?);
+            }
+            "--slice-offset" => {
+                slice_offset = Some(parse_f64_arg(
+                    take_value(args, &mut i, "--slice-offset")?,
+                    "--slice-offset",
+                )?);
+            }
+            "--contour-field" => {
+                contour_field = Some(take_value(args, &mut i, "--contour-field")?.to_string());
+            }
+            "--contour-value" => {
+                contour_value = Some(parse_f64_arg(
+                    take_value(args, &mut i, "--contour-value")?,
+                    "--contour-value",
+                )?);
+            }
+            "--threshold-field" => {
+                threshold_field = Some(take_value(args, &mut i, "--threshold-field")?.to_string());
+            }
+            "--threshold-min" => {
+                threshold_min = Some(parse_f64_arg(
+                    take_value(args, &mut i, "--threshold-min")?,
+                    "--threshold-min",
+                )?);
+            }
+            "--threshold-max" => {
+                threshold_max = Some(parse_f64_arg(
+                    take_value(args, &mut i, "--threshold-max")?,
+                    "--threshold-max",
+                )?);
+            }
+            "--probe" => {
+                probe_point = Some(parse_vec3_arg(
+                    take_value(args, &mut i, "--probe")?,
+                    "--probe",
+                )?);
+            }
+            "--history-field" => {
+                history_field = Some(take_value(args, &mut i, "--history-field")?.to_string());
+            }
+            other => return Err(CliError::invalid(format!("unknown flag '{other}'"))),
+        }
+        i += 1;
+    }
+
+    let out_path =
+        out_path.ok_or_else(|| CliError::invalid("save-project requires --out <path>"))?;
+    let source = open_source(source_path).map_err(CliError::from_workflow)?;
+    let mut project =
+        default_project_for_source(&source, &out_path).map_err(CliError::from_workflow)?;
+
+    if let Some(name) = name_override {
+        project.name = name;
+    }
+    if let Some(frame) = frame_override {
+        if frame >= source.frame_count() {
+            return Err(CliError::invalid(format!(
+                "frame index {frame} out of range for {} frame(s)",
+                source.frame_count()
+            )));
+        }
+        project.selected_frame_index = frame;
+        project.selected_time = source.frame_time(frame);
+    }
+    if let Some(time) = time_override {
+        let idx = source
+            .nearest_frame_index(time)
+            .ok_or_else(|| CliError::invalid("invalid physical --time"))?;
+        project.selected_frame_index = idx;
+        project.selected_time = Some(time);
+    }
+    if let Some(field) = display_field {
+        project.display_field = field;
+    }
+    if let Some(assoc) = display_assoc {
+        project.display_association = assoc;
+    }
+    if let Some(q) = quality {
+        project.quality = q;
+    }
+    if let Some(f) = slice_field {
+        project.slice.field = f;
+    }
+    if let Some(n) = slice_normal {
+        project.slice.normal = n;
+    }
+    if let Some(o) = slice_offset {
+        project.slice.offset = o;
+    }
+    if let Some(f) = contour_field {
+        project.contour.field = f;
+    }
+    if let Some(v) = contour_value {
+        project.contour.isovalue = v;
+    }
+    if let Some(f) = threshold_field {
+        project.threshold.field = f;
+    }
+    if let Some(lo) = threshold_min {
+        project.threshold.minimum = lo;
+    }
+    if let Some(hi) = threshold_max {
+        project.threshold.maximum = hi;
+    }
+    if let Some(pt) = probe_point {
+        project.probe_point = pt;
+    }
+    if let Some(f) = history_field {
+        project.history_field = f;
+    }
+
+    project
+        .save_atomic(&out_path)
+        .map_err(CliError::from_project)?;
+    println!(
+        r#"{{"status":"saved","project_path":"{}","schema_version":{},"source_path":"{}","source_kind":"{}","source_sha256":"{}","selected_frame_index":{},"selected_time":{},"quality":"{}"}}"#,
+        json_escape(&out_path.display().to_string()),
+        project.schema_version,
+        json_escape(&project.source_path),
+        project.source_kind.as_str(),
+        project.source_sha256,
+        project.selected_frame_index,
+        json_optional_f64_short(project.selected_time),
+        project.quality.as_str(),
+    );
+    Ok(())
+}
+
+fn execute_project(args: &[String]) -> Result<(), CliError> {
+    let project_path = &args[0];
+    let mut revision = 1_u64;
+    let mut strict_fingerprint = true;
+    let mut cancel_before_run = false;
+
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--revision" => {
+                revision = parse_u64_arg(take_value(args, &mut i, "--revision")?, "--revision")?;
+            }
+            "--allow-changed-source" => strict_fingerprint = false,
+            "--cancel-before-run" => cancel_before_run = true,
+            other => return Err(CliError::invalid(format!("unknown flag '{other}'"))),
+        }
+        i += 1;
+    }
+
+    let token = CancellationToken::default();
+    if cancel_before_run {
+        token.cancel();
+    }
+    let (loaded, _source, outputs) =
+        run_project_file(project_path, revision, strict_fingerprint, &token)
+            .map_err(CliError::from_workflow)?;
+
+    println!(
+        "{}",
+        format_workflow_json(
+            project_path,
+            &loaded.project,
+            loaded.source_fingerprint_matches,
+            &outputs
+        )
+    );
+    Ok(())
+}
+
+fn export_project(args: &[String]) -> Result<(), CliError> {
+    let project_path = &args[0];
+    let mut revision = 1_u64;
+    let mut strict_fingerprint = true;
+    let mut overwrite = OverwritePolicy::FailIfExists;
+    let mut cancel_before_commit = false;
+    let mut history_csv: Option<PathBuf> = None;
+    let mut slice_csv: Option<PathBuf> = None;
+    let mut figure_svg: Option<PathBuf> = None;
+    let mut figure_png: Option<PathBuf> = None;
+    let mut width = 800_u32;
+    let mut height = 480_u32;
+    let mut dpi = 150_u32;
+
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--revision" => {
+                revision = parse_u64_arg(take_value(args, &mut i, "--revision")?, "--revision")?;
+            }
+            "--history-csv" => {
+                history_csv = Some(PathBuf::from(take_value(args, &mut i, "--history-csv")?));
+            }
+            "--slice-csv" => {
+                slice_csv = Some(PathBuf::from(take_value(args, &mut i, "--slice-csv")?));
+            }
+            "--figure-svg" => {
+                figure_svg = Some(PathBuf::from(take_value(args, &mut i, "--figure-svg")?));
+            }
+            "--figure-png" => {
+                figure_png = Some(PathBuf::from(take_value(args, &mut i, "--figure-png")?));
+            }
+            "--width" => {
+                width = parse_u32_arg(take_value(args, &mut i, "--width")?, "--width")?;
+            }
+            "--height" => {
+                height = parse_u32_arg(take_value(args, &mut i, "--height")?, "--height")?;
+            }
+            "--dpi" => {
+                dpi = parse_u32_arg(take_value(args, &mut i, "--dpi")?, "--dpi")?;
+            }
+            "--overwrite" => overwrite = OverwritePolicy::Overwrite,
+            "--allow-changed-source" => strict_fingerprint = false,
+            "--cancel-before-commit" => cancel_before_commit = true,
+            other => return Err(CliError::invalid(format!("unknown flag '{other}'"))),
+        }
+        i += 1;
+    }
+
+    if history_csv.is_none() && slice_csv.is_none() && figure_svg.is_none() && figure_png.is_none()
+    {
+        return Err(CliError::invalid(
+            "export requires at least one of --history-csv, --slice-csv, --figure-svg, or --figure-png",
+        ));
+    }
+
+    let run_token = CancellationToken::default();
+    let (loaded, _source, outputs) =
+        run_project_file(project_path, revision, strict_fingerprint, &run_token)
+            .map_err(CliError::from_workflow)?;
+
+    let export_token = CancellationToken::default();
+    if cancel_before_commit {
+        export_token.cancel();
+    }
+
+    let mut spec = FigureSpec::default_history(&outputs.history.field_name);
+    spec.width = width;
+    spec.height = height;
+    spec.dpi = dpi;
+
+    let mut artifacts: Vec<ExportArtifact> = Vec::new();
+    if let Some(dest) = history_csv {
+        artifacts.push(
+            export_history_csv(
+                &outputs,
+                &loaded.project,
+                &loaded.observed_source_sha256,
+                dest,
+                overwrite,
+                &export_token,
+            )
+            .map_err(CliError::from_export)?,
+        );
+    }
+    if let Some(dest) = slice_csv {
+        artifacts.push(
+            export_slice_csv(
+                &outputs,
+                &loaded.project,
+                &loaded.observed_source_sha256,
+                dest,
+                overwrite,
+                &export_token,
+            )
+            .map_err(CliError::from_export)?,
+        );
+    }
+    if let Some(dest) = figure_svg {
+        artifacts.push(
+            export_history_svg(
+                &outputs,
+                &loaded.project,
+                &loaded.observed_source_sha256,
+                &spec,
+                dest,
+                overwrite,
+                &export_token,
+            )
+            .map_err(CliError::from_export)?,
+        );
+    }
+    if let Some(dest) = figure_png {
+        artifacts.push(
+            export_history_png(
+                &outputs,
+                &loaded.project,
+                &loaded.observed_source_sha256,
+                &spec,
+                dest,
+                overwrite,
+                &export_token,
+            )
+            .map_err(CliError::from_export)?,
+        );
+    }
+
+    let artifacts_json = artifacts
+        .iter()
+        .map(format_artifact_json)
+        .collect::<Vec<_>>()
+        .join(",");
+    println!(
+        r#"{{"status":"exported","project":"{}","revision":{},"graph_signature":{},"quality":"{}","artifacts":[{artifacts_json}]}}"#,
+        json_escape(project_path),
+        outputs.revision,
+        outputs.graph_signature,
+        outputs.quality.as_str(),
+    );
+    Ok(())
+}
+
+fn benchmark(args: &[String]) -> Result<(), CliError> {
+    let path = &args[0];
+    let mut trials = 10_usize;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--trials" => {
+                trials = parse_usize_arg(take_value(args, &mut i, "--trials")?, "--trials")?;
+                if trials == 0 {
+                    return Err(CliError::invalid("--trials must be greater than zero"));
+                }
+            }
+            other => return Err(CliError::invalid(format!("unknown flag '{other}'"))),
+        }
+        i += 1;
+    }
+
+    // B02 preview subset: metadata-only catalog scan without decoding numeric payloads.
+    let mut catalog_us = Vec::with_capacity(trials);
+    let mut catalog_fields_count = 0_usize;
+    let mut catalog_frames_count = 0_usize;
+    for _ in 0..trials {
+        let start = Instant::now();
+        let cat = catalog_vtu_series(path).map_err(CliError::from_series)?;
+        catalog_us.push(start.elapsed().as_micros() as u64);
+        catalog_fields_count = cat.reference_frame.fields.len();
+        catalog_frames_count = cat.frames.len();
+    }
+    catalog_us.sort_unstable();
+    let b02_median_ms = catalog_us[trials / 2] as f64 / 1000.0;
+    let b02_p95_ms = catalog_us[((trials * 95).div_ceil(100)).saturating_sub(1)] as f64 / 1000.0;
+
+    // Open full source for B09 and B12 checks.
+    let source = open_source(path).map_err(CliError::from_workflow)?;
+    let dummy_project_path = std::path::Path::new(path)
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."))
+        .join("benchmark.isogaze.json");
+    let project = default_project_for_source(&source, &dummy_project_path)
+        .map_err(CliError::from_workflow)?;
+
+    // B09 preview subset: publication + cancellation latency & prior snapshot preservation.
+    let sink: PublicationSink<WorkflowOutputs> = PublicationSink::new();
+    let committed = execute_and_publish_workflow(&sink, &project, &source, 1)
+        .map_err(CliError::from_workflow)?;
+    let mut cancel_us = Vec::with_capacity(trials);
+    let mut prior_preserved = true;
+    for trial in 0..trials {
+        let rev = (trial as u64) + 2;
+        let token = CancellationToken::default();
+        token.cancel();
+        let start = Instant::now();
+        let res = execute_workflow(&project, &source, rev, &token);
+        cancel_us.push(start.elapsed().as_micros() as u64);
+        if !matches!(res, Err(WorkflowError::Cancelled)) {
+            prior_preserved = false;
+        }
+        let snap = sink.snapshot().ok().flatten();
+        if snap.as_ref().map(|s| s.revision) != Some(committed.revision) {
+            prior_preserved = false;
+        }
+    }
+    cancel_us.sort_unstable();
+    let b09_p95_ms = cancel_us[((trials * 95).div_ceil(100)).saturating_sub(1)] as f64 / 1000.0;
+
+    // B12 preview subset: exact outputs from the executed workflow.
+    let out = &committed.output;
+    println!(
+        r#"{{"status":"passed","source":"{}","trials":{},"b02_catalog_subset":{{"frames":{},"fields":{},"median_ms":{:.4},"p95_ms":{:.4},"gate_p95_le_100ms":{}}},"b09_cancel_subset":{{"p95_ms":{:.4},"gate_p95_le_100ms":{},"prior_output_preserved":{}}},"b12_exact_subset":{{"surface_faces":{},"surface_area":{},"slice_polygons":{},"slice_area":{},"slice_area_mean":{},"contour_area":{},"threshold_selected":{},"history_samples":{},"history_sample_mean":{},"history_time_weighted_mean":{}}}}}"#,
+        json_escape(path),
+        trials,
+        catalog_frames_count,
+        catalog_fields_count,
+        b02_median_ms,
+        b02_p95_ms,
+        b02_p95_ms <= 100.0,
+        b09_p95_ms,
+        b09_p95_ms <= 100.0,
+        prior_preserved,
+        out.surface.faces.len(),
+        fmt_json_f64(out.surface.total_area),
+        out.slice.polygons.len(),
+        fmt_json_f64(out.slice.area),
+        json_optional_f64_short(out.slice.area_weighted_mean()),
+        fmt_json_f64(out.contour.area),
+        out.threshold.selected_cell_indices.len(),
+        out.history.samples.len(),
+        json_optional_f64_short(out.history.sample_mean()),
+        json_optional_f64_short(out.history.time_weighted_mean()),
+    );
+    Ok(())
+}
+
+fn format_workflow_json(
+    project_path: &str,
+    project: &PreviewProject,
+    fingerprint_matches: bool,
+    outputs: &WorkflowOutputs,
+) -> String {
+    let history_samples = outputs
+        .history
+        .samples
+        .iter()
+        .map(|s| {
+            format!(
+                r#"{{"time":{},"source_generation":{},"value":{}}}"#,
+                fmt_json_f64(s.time),
+                s.source_generation,
+                fmt_json_f64(s.value),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let probe_fields = outputs
+        .probe
+        .fields
+        .iter()
+        .map(|f| {
+            let vals = f
+                .values
+                .iter()
+                .map(|v| fmt_json_f64(*v))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!(
+                r#"{{"name":"{}","association":"{}","dtype":"{:?}","components":{},"interpolated":{},"values":[{vals}]}}"#,
+                json_escape(&f.name),
+                assoc_str(f.source_association),
+                f.source_dtype,
+                f.components,
+                f.interpolated_from_points,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let selected_cells = outputs
+        .threshold
+        .selected_cell_indices
+        .iter()
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let display_range = match outputs.display_field_range {
+        Some(r) => format!(
+            r#"{{"min":{},"max":{},"finite_count":{},"non_finite_count":{}}}"#,
+            json_optional_f64_short(r.min),
+            json_optional_f64_short(r.max),
+            r.finite_count,
+            r.non_finite_count,
+        ),
+        None => "null".to_string(),
+    };
+    let bounds_json = match outputs.bounds {
+        Some(b) => format!(
+            "[[{},{}],[{},{}],[{},{}]]",
+            fmt_json_f64(b[0][0]),
+            fmt_json_f64(b[0][1]),
+            fmt_json_f64(b[1][0]),
+            fmt_json_f64(b[1][1]),
+            fmt_json_f64(b[2][0]),
+            fmt_json_f64(b[2][1]),
+        ),
+        None => "null".to_string(),
+    };
+    let slice_range = match outputs.slice.value_range() {
+        Some((lo, hi)) => format!("[{},{}]", fmt_json_f64(lo), fmt_json_f64(hi)),
+        None => "null".to_string(),
+    };
+    let contour_centroid = match outputs.contour.centroid() {
+        Some([x, y, z]) => format!(
+            "[{},{},{}]",
+            fmt_json_f64(x),
+            fmt_json_f64(y),
+            fmt_json_f64(z)
+        ),
+        None => "null".to_string(),
+    };
+
+    let mut out = String::new();
+    let _ = write!(
+        out,
+        r#"{{"status":"passed","project":"{}","name":"{}","source_path":"{}","source_fingerprint_matches":{},"revision":{},"graph_signature":{},"frame_index":{},"physical_time":{},"source_generation":{},"quality":"{}","bounds":{bounds_json},"display":{{"field":"{}","association":"{}","range":{display_range}}},"outputs":{{"surface":{{"boundary_faces":{},"area":{}}},"slice":{{"field":"{}","polygon_count":{},"point_count":{},"area":{},"value_range":{slice_range},"area_weighted_mean":{}}},"contour":{{"field":"{}","isovalue":{},"polygon_count":{},"area":{},"centroid":{contour_centroid}}},"threshold":{{"field":"{}","selected_count":{},"selected_cell_indices":[{selected_cells}],"skipped_non_finite":{}}},"probe":{{"cell_index":{},"point":[{},{},{}],"fields":[{probe_fields}]}},"history":{{"field":"{}","sample_mean":{},"time_weighted_mean":{},"trapezoidal_integral":{},"samples":[{history_samples}]}}}}}}"#,
+        json_escape(project_path),
+        json_escape(&project.name),
+        json_escape(&project.source_path),
+        fingerprint_matches,
+        outputs.revision,
+        outputs.graph_signature,
+        outputs.frame_index,
+        json_optional_f64_short(outputs.physical_time),
+        outputs.source_generation,
+        outputs.quality.as_str(),
+        json_escape(&outputs.display_field),
+        assoc_str(outputs.display_association),
+        outputs.surface.faces.len(),
+        fmt_json_f64(outputs.surface.total_area),
+        json_escape(&outputs.slice.field_name),
+        outputs.slice.polygons.len(),
+        outputs.slice.points.len(),
+        fmt_json_f64(outputs.slice.area),
+        json_optional_f64_short(outputs.slice.area_weighted_mean()),
+        json_escape(&outputs.contour.field_name),
+        fmt_json_f64(outputs.contour.isovalue),
+        outputs.contour.polygons.len(),
+        fmt_json_f64(outputs.contour.area),
+        json_escape(&outputs.threshold.field_name),
+        outputs.threshold.selected_cell_indices.len(),
+        outputs.threshold.skipped_non_finite,
+        outputs.probe.cell_index,
+        fmt_json_f64(outputs.probe.point[0]),
+        fmt_json_f64(outputs.probe.point[1]),
+        fmt_json_f64(outputs.probe.point[2]),
+        json_escape(&outputs.history.field_name),
+        json_optional_f64_short(outputs.history.sample_mean()),
+        json_optional_f64_short(outputs.history.time_weighted_mean()),
+        json_optional_f64_short(outputs.history.trapezoidal_time_integral()),
+    );
+    out
+}
+
+fn format_artifact_json(artifact: &ExportArtifact) -> String {
+    let resolution = match artifact.provenance.resolution {
+        Some([w, h]) => format!("[{w},{h}]"),
+        None => "null".to_string(),
+    };
+    let dpi = artifact
+        .provenance
+        .dpi
+        .map_or_else(|| "null".to_string(), |d| d.to_string());
+    format!(
+        r#"{{"path":"{}","format":"{}","bytes":{},"sha256":"{}","provenance":{{"software_version":"{}","schema_version":{},"source_path":"{}","source_sha256":"{}","revision":{},"graph_signature":{},"field":"{}","association":"{}","dtype":"{}","precision":"{}","backend":"{}","requested_quality":"{}","effective_quality":"{}","resolution":{resolution},"dpi":{dpi},"sample_count":{}}}}}"#,
+        json_escape(&artifact.path.display().to_string()),
+        artifact.format.as_str(),
+        artifact.bytes,
+        artifact.sha256,
+        json_escape(&artifact.provenance.software_version),
+        artifact.provenance.schema_version,
+        json_escape(&artifact.provenance.source_path),
+        artifact.provenance.source_sha256,
+        artifact.provenance.revision,
+        artifact.provenance.graph_signature,
+        json_escape(&artifact.provenance.field),
+        artifact.provenance.association,
+        json_escape(&artifact.provenance.dtype),
+        artifact.provenance.precision,
+        artifact.provenance.backend,
+        artifact.provenance.requested_quality,
+        artifact.provenance.effective_quality,
+        artifact.provenance.sample_count,
+    )
+}
+
+fn assoc_str(association: Association) -> &'static str {
+    match association {
+        Association::Point => "point",
+        Association::Cell => "cell",
+    }
+}
+
+fn take_value<'a>(args: &'a [String], index: &mut usize, flag: &str) -> Result<&'a str, CliError> {
+    *index += 1;
+    args.get(*index)
+        .map(String::as_str)
+        .ok_or_else(|| CliError::invalid(format!("missing value for {flag}")))
+}
+
+fn parse_f64_arg(raw: &str, flag: &str) -> Result<f64, CliError> {
+    raw.parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite())
+        .ok_or_else(|| CliError::invalid(format!("invalid finite number '{raw}' for {flag}")))
+}
+
+fn parse_u32_arg(raw: &str, flag: &str) -> Result<u32, CliError> {
+    raw.parse::<u32>()
+        .map_err(|_| CliError::invalid(format!("invalid u32 '{raw}' for {flag}")))
+}
+
+fn parse_u64_arg(raw: &str, flag: &str) -> Result<u64, CliError> {
+    raw.parse::<u64>()
+        .map_err(|_| CliError::invalid(format!("invalid u64 '{raw}' for {flag}")))
+}
+
+fn parse_usize_arg(raw: &str, flag: &str) -> Result<usize, CliError> {
+    raw.parse::<usize>()
+        .map_err(|_| CliError::invalid(format!("invalid integer '{raw}' for {flag}")))
+}
+
+fn parse_vec3_arg(raw: &str, flag: &str) -> Result<[f64; 3], CliError> {
+    let parts: Vec<&str> = raw.split(',').collect();
+    if parts.len() != 3 {
+        return Err(CliError::invalid(format!(
+            "expected 'x,y,z' triple for {flag}, got '{raw}'"
+        )));
+    }
+    Ok([
+        parse_f64_arg(parts[0].trim(), flag)?,
+        parse_f64_arg(parts[1].trim(), flag)?,
+        parse_f64_arg(parts[2].trim(), flag)?,
+    ])
+}
+
+fn fmt_json_f64(value: f64) -> String {
+    if value == 0.0 {
+        "0".to_string()
+    } else {
+        format!("{value}")
+    }
+}
+
+fn json_optional_f64_short(value: Option<f64>) -> String {
+    value.map_or_else(|| "null".into(), fmt_json_f64)
+}
+
 fn json_optional_f64(value: Option<f64>) -> String {
     value.map_or_else(|| "null".into(), |number| format!("{number:.17}"))
 }
@@ -141,7 +1098,7 @@ fn json_optional_point(value: Option<[f64; 3]>) -> String {
 }
 
 fn print_report(path: &str, data: &Dataset) {
-    let bounds = bounds(&data.points);
+    let bounds = data.bounds();
     let mut report = String::new();
     report.push_str(&format!(
         "{{\"status\":\"passed\",\"file\":\"{}\"",
@@ -167,50 +1124,19 @@ fn print_report(path: &str, data: &Dataset) {
         if index > 0 {
             report.push(',');
         }
-        let association = match field.association {
-            Association::Point => "point",
-            Association::Cell => "cell",
-        };
-        let tuples = field.values.len() / field.components;
+        let association = assoc_str(field.association);
+        let tuples = field.tuple_count();
         report.push_str(&format!(
             "{{\"name\":\"{}\",\"association\":\"{}\",\"dtype\":\"{:?}\",\"components\":{},\"tuples\":{}}}",
-            json_escape(&field.name), association, field.values.dtype(), field.components, tuples
+            json_escape(&field.name),
+            association,
+            field.values.dtype(),
+            field.components,
+            tuples
         ));
     }
     report.push_str("]}");
     println!("{report}");
-}
-
-fn bounds(points: &[[f64; 3]]) -> Option<[[f64; 2]; 3]> {
-    let first = points.first()?;
-    let mut result = [
-        [first[0], first[0]],
-        [first[1], first[1]],
-        [first[2], first[2]],
-    ];
-    for point in &points[1..] {
-        for axis in 0..3 {
-            result[axis][0] = result[axis][0].min(point[axis]);
-            result[axis][1] = result[axis][1].max(point[axis]);
-        }
-    }
-    Some(result)
-}
-
-fn json_escape(value: &str) -> String {
-    let mut escaped = String::with_capacity(value.len());
-    for ch in value.chars() {
-        match ch {
-            '"' => escaped.push_str("\\\""),
-            '\\' => escaped.push_str("\\\\"),
-            '\n' => escaped.push_str("\\n"),
-            '\r' => escaped.push_str("\\r"),
-            '\t' => escaped.push_str("\\t"),
-            ch if ch.is_control() => escaped.push_str(&format!("\\u{:04x}", ch as u32)),
-            ch => escaped.push(ch),
-        }
-    }
-    escaped
 }
 
 #[cfg(test)]
@@ -223,11 +1149,12 @@ mod tests {
     }
 
     #[test]
-    fn reports_bounds_for_empty_and_populated_points() {
-        assert_eq!(bounds(&[]), None);
+    fn parses_vec3_flag_arguments() {
         assert_eq!(
-            bounds(&[[1.0, -2.0, 3.0], [4.0, 5.0, -6.0]]),
-            Some([[1.0, 4.0], [-2.0, 5.0], [-6.0, 3.0]])
+            parse_vec3_arg("2.0, 0.5, 0.5", "--probe").unwrap(),
+            [2.0, 0.5, 0.5]
         );
+        assert!(parse_vec3_arg("1,2", "--probe").is_err());
+        assert!(parse_vec3_arg("1,NaN,3", "--probe").is_err());
     }
 }

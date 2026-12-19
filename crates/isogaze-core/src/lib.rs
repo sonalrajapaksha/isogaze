@@ -6,13 +6,16 @@ use thiserror::Error;
 
 pub mod catalog;
 pub mod execution;
+pub mod export;
 pub mod graph;
 pub mod operators;
+pub mod project;
 pub mod publication;
 pub mod recipe;
 pub mod synthetic;
 pub mod vtk_series;
 pub mod vtk_xml;
+pub mod workflow;
 
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -107,6 +110,73 @@ pub struct Field {
     pub association: Association,
     pub components: usize,
     pub values: NumericBuffer,
+}
+
+/// Finite value statistics for a field (scalar value or Euclidean vector magnitude in `f64`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FieldRange {
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub finite_count: usize,
+    pub non_finite_count: usize,
+}
+
+impl Field {
+    /// Number of tuples (points or cells) stored in this field.
+    pub fn tuple_count(&self) -> usize {
+        self.values.len().checked_div(self.components).unwrap_or(0)
+    }
+
+    /// Evaluates one scalar value per tuple in `f64`: the raw value for 1-component scalars,
+    /// or the Euclidean norm `sqrt(sum c_k^2)` for multi-component vectors/tensors.
+    /// Tuples containing any non-finite component yield `f64::NAN`.
+    pub fn scalar_or_magnitude_values(&self) -> Vec<f64> {
+        let tuples = self.tuple_count();
+        let mut out = Vec::with_capacity(tuples);
+        for t in 0..tuples {
+            let base = t * self.components;
+            if self.components == 1 {
+                out.push(self.values.value_f64(base).unwrap_or(f64::NAN));
+            } else {
+                let mut sum_sq = 0.0_f64;
+                let mut valid = true;
+                for c in 0..self.components {
+                    match self.values.value_f64(base + c) {
+                        Some(v) if v.is_finite() => sum_sq += v * v,
+                        _ => {
+                            valid = false;
+                            break;
+                        }
+                    }
+                }
+                out.push(if valid { sum_sq.sqrt() } else { f64::NAN });
+            }
+        }
+        out
+    }
+
+    /// Computes exact min/max over finite scalar/magnitude tuples and counts non-finite tuples.
+    pub fn finite_range(&self) -> FieldRange {
+        let mut min: Option<f64> = None;
+        let mut max: Option<f64> = None;
+        let mut finite_count = 0_usize;
+        let mut non_finite_count = 0_usize;
+        for v in self.scalar_or_magnitude_values() {
+            if v.is_finite() {
+                finite_count += 1;
+                min = Some(min.map_or(v, |cur| cur.min(v)));
+                max = Some(max.map_or(v, |cur| cur.max(v)));
+            } else {
+                non_finite_count += 1;
+            }
+        }
+        FieldRange {
+            min,
+            max,
+            finite_count,
+            non_finite_count,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -270,6 +340,23 @@ impl Dataset {
         self.fields
             .iter()
             .find(|f| f.association == association && f.name == name)
+    }
+
+    /// Computes axis-aligned coordinate bounds `[[xmin, xmax], [ymin, ymax], [zmin, zmax]]`.
+    pub fn bounds(&self) -> Option<[[f64; 2]; 3]> {
+        let first = self.points.first()?;
+        let mut result = [
+            [first[0], first[0]],
+            [first[1], first[1]],
+            [first[2], first[2]],
+        ];
+        for point in &self.points[1..] {
+            for axis in 0..3 {
+                result[axis][0] = result[axis][0].min(point[axis]);
+                result[axis][1] = result[axis][1].max(point[axis]);
+            }
+        }
+        Some(result)
     }
 }
 

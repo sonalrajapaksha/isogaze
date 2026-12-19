@@ -28,6 +28,8 @@ use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use thiserror::Error;
 
+use crate::catalog::{VtuCatalog, catalog_vtu_ascii};
+use crate::graph::CancellationToken;
 use crate::operators::{OperatorError, probe_point_scalar};
 use crate::vtk_xml::{VtkXmlError, read_vtu_ascii};
 use crate::{Association, Dataset, VtkDtype};
@@ -63,6 +65,23 @@ pub struct PointScalarHistory {
     pub samples: Vec<ScalarHistorySample>,
 }
 
+/// Metadata entry for one frame in a ParaView Collection (`.pvd`) without decoding numeric arrays.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PvdFrameCatalog {
+    pub frame_index: usize,
+    pub time: f64,
+    pub file: String,
+    pub resolved_path: PathBuf,
+}
+
+/// Metadata-only catalog for a `.pvd` time series (parses timestamps/paths and catalogs frame 0
+/// metadata via [`catalog_vtu_ascii`] without decoding numeric payloads).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PvdCatalog {
+    pub frames: Vec<PvdFrameCatalog>,
+    pub reference_frame: VtuCatalog,
+}
+
 impl PointScalarHistory {
     /// Physical timesteps of all samples in ascending order.
     pub fn times(&self) -> Vec<f64> {
@@ -72,6 +91,58 @@ impl PointScalarHistory {
     /// Trilinearly sampled scalar values aligned with [`Self::times`].
     pub fn values(&self) -> Vec<f64> {
         self.samples.iter().map(|sample| sample.value).collect()
+    }
+
+    /// Minimum and maximum finite sample values across the history.
+    pub fn value_range(&self) -> Option<(f64, f64)> {
+        let first = self.samples.first()?.value;
+        let (min, max) = self
+            .samples
+            .iter()
+            .skip(1)
+            .fold((first, first), |(lo, hi), s| {
+                (lo.min(s.value), hi.max(s.value))
+            });
+        Some((min, max))
+    }
+
+    /// First and last physical timestamps `(t_start, t_end)`.
+    pub fn time_span(&self) -> Option<(f64, f64)> {
+        let first = self.samples.first()?.time;
+        let last = self.samples.last()?.time;
+        Some((first, last))
+    }
+
+    /// Unweighted arithmetic mean across all samples (distinct from physical-time-weighted mean).
+    pub fn sample_mean(&self) -> Option<f64> {
+        if self.samples.is_empty() {
+            return None;
+        }
+        let sum: f64 = self.samples.iter().map(|s| s.value).sum();
+        Some(sum / self.samples.len() as f64)
+    }
+
+    /// Exact trapezoidal integral over irregular physical time intervals `sum 0.5*(v_i+v_{i+1})*dt`.
+    pub fn trapezoidal_time_integral(&self) -> Option<f64> {
+        if self.samples.len() < 2 {
+            return None;
+        }
+        let mut integral = 0.0;
+        for pair in self.samples.windows(2) {
+            let dt = pair[1].time - pair[0].time;
+            integral += 0.5 * (pair[0].value + pair[1].value) * dt;
+        }
+        Some(integral)
+    }
+
+    /// Exact trapezoidal physical-time-weighted mean `integral / (t_last - t_first)`.
+    pub fn time_weighted_mean(&self) -> Option<f64> {
+        let (t0, t1) = self.time_span()?;
+        let duration = t1 - t0;
+        if duration <= 0.0 {
+            return None;
+        }
+        Some(self.trapezoidal_time_integral()? / duration)
     }
 }
 
@@ -199,6 +270,8 @@ pub enum SeriesError {
         #[source]
         source: OperatorError,
     },
+    #[error("time-series operation cancelled")]
+    Cancelled,
 }
 
 impl TimeSeries {
@@ -221,6 +294,29 @@ impl TimeSeries {
         self.frames.iter().map(|frame| frame.time).collect()
     }
 
+    /// Returns the frame at `index`, if in bounds.
+    pub fn frame_at(&self, index: usize) -> Option<&Frame> {
+        self.frames.get(index)
+    }
+
+    /// Resolves the nearest physical timestep index for `requested_time`.
+    /// Rejects non-finite requests (`None`) and breaks exact midpoint ties toward the earlier index.
+    pub fn frame_index_for_time(&self, requested_time: f64) -> Option<usize> {
+        if !requested_time.is_finite() || self.frames.is_empty() {
+            return None;
+        }
+        let mut best_index = 0_usize;
+        let mut best_dist = (self.frames[0].time - requested_time).abs();
+        for (index, frame) in self.frames.iter().enumerate().skip(1) {
+            let dist = (frame.time - requested_time).abs();
+            if dist < best_dist {
+                best_dist = dist;
+                best_index = index;
+            }
+        }
+        Some(best_index)
+    }
+
     /// Samples a named scalar `Point` field at `point` across every frame using
     /// [`crate::operators::probe_point_scalar`], returning physical times and exact trilinear values.
     pub fn probe_point_scalar_history(
@@ -228,6 +324,24 @@ impl TimeSeries {
         field_name: &str,
         point: [f64; 3],
     ) -> Result<PointScalarHistory, SeriesError> {
+        self.probe_point_scalar_history_cancellable(
+            field_name,
+            point,
+            &CancellationToken::default(),
+        )
+    }
+
+    /// Cancellable variant of [`Self::probe_point_scalar_history`], checking `cancellation`
+    /// before every frame so long temporal probes stop promptly.
+    pub fn probe_point_scalar_history_cancellable(
+        &self,
+        field_name: &str,
+        point: [f64; 3],
+        cancellation: &CancellationToken,
+    ) -> Result<PointScalarHistory, SeriesError> {
+        if cancellation.is_cancelled() {
+            return Err(SeriesError::Cancelled);
+        }
         validate_frames(&self.frames)?;
         if field_name.trim().is_empty() {
             return Err(SeriesError::Operator {
@@ -241,6 +355,9 @@ impl TimeSeries {
         let mut source_dtype: Option<VtkDtype> = None;
 
         for (frame_index, frame) in self.frames.iter().enumerate() {
+            if cancellation.is_cancelled() {
+                return Err(SeriesError::Cancelled);
+            }
             let probe =
                 probe_point_scalar(&frame.dataset, field_name, point).map_err(|source| {
                     SeriesError::Operator {
@@ -257,6 +374,10 @@ impl TimeSeries {
                 source_generation: frame.dataset.source_generation,
                 value,
             });
+        }
+
+        if cancellation.is_cancelled() {
+            return Err(SeriesError::Cancelled);
         }
 
         Ok(PointScalarHistory {
@@ -276,6 +397,83 @@ impl TimeSeries {
     ) -> Result<PointScalarHistory, SeriesError> {
         self.probe_point_scalar_history("pressure", point)
     }
+}
+
+/// Discovers `.pvd` frame timestamps/paths and catalogs frame 0 metadata without decoding numeric
+/// array payloads (supports B02 catalog/payload separation and physical time controls).
+pub fn catalog_vtu_series(path: impl AsRef<Path>) -> Result<PvdCatalog, SeriesError> {
+    let pvd_path = path.as_ref();
+    let file = File::open(pvd_path).map_err(|source| SeriesError::Io {
+        path: pvd_path.to_path_buf(),
+        source,
+    })?;
+    let entries = parse_pvd_entries(BufReader::new(file))?;
+
+    let base_dir = pvd_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let canonical_base = std::fs::canonicalize(base_dir).map_err(|source| SeriesError::Io {
+        path: base_dir.to_path_buf(),
+        source,
+    })?;
+
+    let mut frames = Vec::with_capacity(entries.len());
+    for (frame_index, entry) in entries.into_iter().enumerate() {
+        let resolved = base_dir.join(&entry.file);
+        match std::fs::metadata(&resolved) {
+            Ok(meta) if meta.is_file() => {}
+            Ok(_) => {
+                return Err(SeriesError::InvalidFileAttribute {
+                    frame_index,
+                    value: entry.file,
+                    reason: "frame path does not refer to a regular file",
+                });
+            }
+            Err(source) if source.kind() == ErrorKind::NotFound => {
+                return Err(SeriesError::MissingFrameFile {
+                    frame_index,
+                    file: entry.file,
+                    path: resolved,
+                });
+            }
+            Err(source) => {
+                return Err(SeriesError::Io {
+                    path: resolved,
+                    source,
+                });
+            }
+        }
+        let canonical_resolved =
+            std::fs::canonicalize(&resolved).map_err(|source| SeriesError::Io {
+                path: resolved.clone(),
+                source,
+            })?;
+        if !canonical_resolved.starts_with(&canonical_base) {
+            return Err(SeriesError::ParentTraversalNotAllowed {
+                frame_index,
+                value: entry.file,
+            });
+        }
+        frames.push(PvdFrameCatalog {
+            frame_index,
+            time: entry.time,
+            file: entry.file,
+            resolved_path: canonical_resolved,
+        });
+    }
+
+    let first = frames.first().ok_or(SeriesError::EmptyCollection)?;
+    let reference_frame =
+        catalog_vtu_ascii(&first.resolved_path).map_err(|source| SeriesError::FrameRead {
+            frame_index: 0,
+            file: first.file.clone(),
+            source,
+        })?;
+    Ok(PvdCatalog {
+        frames,
+        reference_frame,
+    })
 }
 
 /// Reads a ParaView Collection (`.pvd`) file and loads its local relative `.vtu` frames using

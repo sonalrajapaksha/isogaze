@@ -33,6 +33,8 @@
 //! - [`LINEARITY_TOL`] (`1e-10`): relative residual threshold verifying that a contour scalar field
 //!   is linear over the hexahedron vertices.
 
+use std::collections::{BTreeMap, HashSet};
+
 use thiserror::Error;
 
 use crate::{Association, Dataset, Field, VtkDtype};
@@ -150,7 +152,16 @@ pub struct SurfaceResult {
     pub total_area: f64,
 }
 
-/// Planar polygon and interpolated scalar values produced by slicing a hexahedron.
+/// One convex planar polygon produced by slicing a single hexahedron cell.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SlicePolygon {
+    pub cell_index: usize,
+    pub points: Vec<[f64; 3]>,
+    pub values: Vec<f64>,
+    pub area: f64,
+}
+
+/// Planar polygon(s) and interpolated scalar values produced by slicing canonical hexahedra.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SliceResult {
     pub plane: Plane,
@@ -161,12 +172,13 @@ pub struct SliceResult {
     pub points: Vec<[f64; 3]>,
     pub values: Vec<f64>,
     pub area: f64,
+    pub polygons: Vec<SlicePolygon>,
 }
 
 impl SliceResult {
     /// Returns `true` when the plane does not produce a non-degenerate polygon intersection.
     pub fn is_empty(&self) -> bool {
-        self.points.is_empty()
+        self.polygons.is_empty()
     }
 
     /// Minimum and maximum interpolated scalar values across polygon vertices.
@@ -188,28 +200,43 @@ impl SliceResult {
         Some(self.values.iter().sum::<f64>() / self.values.len() as f64)
     }
 
-    /// Exact area-weighted mean scalar value over the planar polygon (exact for linear fields).
+    /// Exact area-weighted mean scalar value over all slice polygons (exact for linear fields).
     pub fn area_weighted_mean(&self) -> Option<f64> {
-        if self.points.len() < 3 || self.area <= 0.0 {
+        if self.polygons.is_empty() || self.area <= 0.0 {
             return None;
         }
-        let p0 = self.points[0];
-        let v0 = self.values[0];
         let mut integral = 0.0;
-        for i in 1..(self.points.len() - 1) {
-            let tri_area = 0.5
-                * dot(
-                    cross(sub(self.points[i], p0), sub(self.points[i + 1], p0)),
-                    self.unit_normal,
-                );
-            let tri_mean = (v0 + self.values[i] + self.values[i + 1]) / 3.0;
-            integral += tri_area * tri_mean;
+        for poly in &self.polygons {
+            if poly.points.len() < 3 || poly.area <= 0.0 {
+                continue;
+            }
+            let p0 = poly.points[0];
+            let v0 = poly.values[0];
+            for i in 1..(poly.points.len() - 1) {
+                let tri_area = 0.5
+                    * dot(
+                        cross(sub(poly.points[i], p0), sub(poly.points[i + 1], p0)),
+                        self.unit_normal,
+                    );
+                let tri_mean = (v0 + poly.values[i] + poly.values[i + 1]) / 3.0;
+                integral += tri_area * tri_mean;
+            }
         }
         Some(integral / self.area)
     }
 }
 
-/// Planar isosurface polygon extracted from a linear scalar point field on a hexahedron.
+/// One convex planar isosurface polygon extracted from a single hexahedron cell.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContourPolygon {
+    pub cell_index: usize,
+    pub points: Vec<[f64; 3]>,
+    pub area: f64,
+    pub gradient: [f64; 3],
+    pub unit_normal: [f64; 3],
+}
+
+/// Planar isosurface polygon(s) extracted from a linear scalar point field on canonical hexahedra.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContourResult {
     pub field_name: String,
@@ -220,27 +247,33 @@ pub struct ContourResult {
     pub unit_normal: [f64; 3],
     pub points: Vec<[f64; 3]>,
     pub area: f64,
+    pub polygons: Vec<ContourPolygon>,
 }
 
 impl ContourResult {
-    /// Returns `true` when the isovalue does not form a non-degenerate polygon inside the cell.
+    /// Returns `true` when the isovalue does not form a non-degenerate polygon inside any cell.
     pub fn is_empty(&self) -> bool {
-        self.points.is_empty()
+        self.polygons.is_empty()
     }
 
-    /// Exact area-weighted centroid of the contour polygon.
+    /// Exact area-weighted centroid across all contour polygons.
     pub fn centroid(&self) -> Option<[f64; 3]> {
-        if self.points.len() < 3 || self.area <= 0.0 {
+        if self.polygons.is_empty() || self.area <= 0.0 {
             return None;
         }
-        let p0 = self.points[0];
         let mut accum = [0.0; 3];
-        for i in 1..(self.points.len() - 1) {
-            let p1 = self.points[i];
-            let p2 = self.points[i + 1];
-            let tri_area = 0.5 * dot(cross(sub(p1, p0), sub(p2, p0)), self.unit_normal);
-            for axis in 0..3 {
-                accum[axis] += tri_area * (p0[axis] + p1[axis] + p2[axis]) / 3.0;
+        for poly in &self.polygons {
+            if poly.points.len() < 3 || poly.area <= 0.0 {
+                continue;
+            }
+            let p0 = poly.points[0];
+            for i in 1..(poly.points.len() - 1) {
+                let p1 = poly.points[i];
+                let p2 = poly.points[i + 1];
+                let tri_area = 0.5 * dot(cross(sub(p1, p0), sub(p2, p0)), poly.unit_normal);
+                for axis in 0..3 {
+                    accum[axis] += tri_area * (p0[axis] + p1[axis] + p2[axis]) / 3.0;
+                }
             }
         }
         Some([
@@ -250,30 +283,35 @@ impl ContourResult {
         ])
     }
 
-    /// Returns `true` when `point` lies on the contour polygon plane and inside or on its boundary.
+    /// Returns `true` when `point` lies on and inside/on the boundary of at least one contour polygon.
     pub fn contains_point(&self, point: [f64; 3], tolerance: f64) -> bool {
-        if self.points.len() < 3
+        if self.polygons.is_empty()
             || !tolerance.is_finite()
             || tolerance < 0.0
             || point.iter().any(|v| !v.is_finite())
         {
             return false;
         }
-        let plane_dist = dot(sub(point, self.points[0]), self.unit_normal).abs();
-        if plane_dist > tolerance {
-            return false;
-        }
-        for i in 0..self.points.len() {
-            let a = self.points[i];
-            let b = self.points[(i + 1) % self.points.len()];
-            let edge = sub(b, a);
-            let edge_len = norm(edge);
-            let signed = dot(cross(edge, sub(point, a)), self.unit_normal);
-            if signed < -tolerance * edge_len.max(1.0) {
+        self.polygons.iter().any(|poly| {
+            if poly.points.len() < 3 {
                 return false;
             }
-        }
-        true
+            let plane_dist = dot(sub(point, poly.points[0]), poly.unit_normal).abs();
+            if plane_dist > tolerance {
+                return false;
+            }
+            for i in 0..poly.points.len() {
+                let a = poly.points[i];
+                let b = poly.points[(i + 1) % poly.points.len()];
+                let edge = sub(b, a);
+                let edge_len = norm(edge);
+                let signed = dot(cross(edge, sub(point, a)), poly.unit_normal);
+                if signed < -tolerance * edge_len.max(1.0) {
+                    return false;
+                }
+            }
+            true
+        })
     }
 }
 
@@ -361,54 +399,77 @@ pub struct ScalarPointProbe {
     pub interpolated_value: f64,
 }
 
-/// (1) Extracts the 6 outward-oriented boundary faces of a single canonical `VTK_HEXAHEDRON`.
+/// (1) Extracts outward-oriented exterior boundary faces of one or more canonical axis-aligned
+/// `VTK_HEXAHEDRON` cells, cancelling interior faces shared by two adjacent cells.
 pub fn extract_hex_surface(dataset: &Dataset) -> Result<SurfaceResult, OperatorError> {
-    let hex = CanonicalHex::from_dataset(dataset)?;
-    let hex_center = hex.center();
-    let mut faces = Vec::with_capacity(6);
-    let mut total_area = 0.0;
+    let hexes = CanonicalHex::all_from_dataset(dataset)?;
+    let mut face_counts: BTreeMap<[usize; 4], usize> = BTreeMap::new();
+    let mut candidates: Vec<([usize; 4], SurfaceFace)> = Vec::with_capacity(hexes.len() * 6);
 
-    for local_face in HEX_OUTWARD_FACES {
-        let point_indices = [
-            hex.point_indices[local_face[0]],
-            hex.point_indices[local_face[1]],
-            hex.point_indices[local_face[2]],
-            hex.point_indices[local_face[3]],
-        ];
-        let vertices = [
-            hex.vertices[local_face[0]],
-            hex.vertices[local_face[1]],
-            hex.vertices[local_face[2]],
-            hex.vertices[local_face[3]],
-        ];
-        let c1 = cross(sub(vertices[1], vertices[0]), sub(vertices[2], vertices[0]));
-        let c2 = cross(sub(vertices[2], vertices[0]), sub(vertices[3], vertices[0]));
-        let area_vec = add(c1, c2);
-        let double_area = norm(area_vec);
-        if double_area <= GEOMETRY_TOL {
-            return Err(OperatorError::UnsupportedHexahedronShape {
-                reason: "hexahedron has a degenerate zero-area boundary face".to_string(),
-            });
+    for hex in &hexes {
+        let hex_center = hex.center();
+        for local_face in HEX_OUTWARD_FACES {
+            let point_indices = [
+                hex.point_indices[local_face[0]],
+                hex.point_indices[local_face[1]],
+                hex.point_indices[local_face[2]],
+                hex.point_indices[local_face[3]],
+            ];
+            let vertices = [
+                hex.vertices[local_face[0]],
+                hex.vertices[local_face[1]],
+                hex.vertices[local_face[2]],
+                hex.vertices[local_face[3]],
+            ];
+            let c1 = cross(sub(vertices[1], vertices[0]), sub(vertices[2], vertices[0]));
+            let c2 = cross(sub(vertices[2], vertices[0]), sub(vertices[3], vertices[0]));
+            let area_vec = add(c1, c2);
+            let double_area = norm(area_vec);
+            if double_area <= GEOMETRY_TOL {
+                return Err(OperatorError::UnsupportedHexahedronShape {
+                    reason: "hexahedron has a degenerate zero-area boundary face".to_string(),
+                });
+            }
+            let outward_normal = scale(area_vec, 1.0 / double_area);
+            let face_center = [
+                (vertices[0][0] + vertices[1][0] + vertices[2][0] + vertices[3][0]) * 0.25,
+                (vertices[0][1] + vertices[1][1] + vertices[2][1] + vertices[3][1]) * 0.25,
+                (vertices[0][2] + vertices[1][2] + vertices[2][2] + vertices[3][2]) * 0.25,
+            ];
+            if dot(outward_normal, sub(face_center, hex_center)) <= 0.0 {
+                return Err(OperatorError::UnsupportedHexahedronShape {
+                    reason: "hexahedron face winding is inverted".to_string(),
+                });
+            }
+            let area = 0.5 * double_area;
+            let mut key = point_indices;
+            key.sort_unstable();
+            let count = face_counts.entry(key).or_insert(0);
+            *count += 1;
+            if *count > 2 {
+                return Err(OperatorError::UnsupportedHexahedronShape {
+                    reason: "non-manifold face shared by more than two hexahedra".to_string(),
+                });
+            }
+            candidates.push((
+                key,
+                SurfaceFace {
+                    point_indices,
+                    vertices,
+                    outward_normal,
+                    area,
+                },
+            ));
         }
-        let outward_normal = scale(area_vec, 1.0 / double_area);
-        let face_center = [
-            (vertices[0][0] + vertices[1][0] + vertices[2][0] + vertices[3][0]) * 0.25,
-            (vertices[0][1] + vertices[1][1] + vertices[2][1] + vertices[3][1]) * 0.25,
-            (vertices[0][2] + vertices[1][2] + vertices[2][2] + vertices[3][2]) * 0.25,
-        ];
-        if dot(outward_normal, sub(face_center, hex_center)) <= 0.0 {
-            return Err(OperatorError::UnsupportedHexahedronShape {
-                reason: "hexahedron face winding is inverted".to_string(),
-            });
+    }
+
+    let mut faces = Vec::new();
+    let mut total_area = 0.0;
+    for (key, face) in candidates {
+        if face_counts.get(&key) == Some(&1) {
+            total_area += face.area;
+            faces.push(face);
         }
-        let area = 0.5 * double_area;
-        total_area += area;
-        faces.push(SurfaceFace {
-            point_indices,
-            vertices,
-            outward_normal,
-            area,
-        });
     }
 
     Ok(SurfaceResult {
@@ -418,26 +479,55 @@ pub fn extract_hex_surface(dataset: &Dataset) -> Result<SurfaceResult, OperatorE
     })
 }
 
-/// (2) Intersects a single canonical `VTK_HEXAHEDRON` with a plane and linearly interpolates
-/// a named scalar point field onto the resulting convex polygon vertices.
+/// (2) Intersects one or more canonical axis-aligned `VTK_HEXAHEDRON` cells with a plane and
+/// linearly interpolates a named scalar point field onto the resulting convex polygon vertices.
+/// Coplanar faces shared on internal cell seams are deduplicated deterministically so seam slices
+/// are never double-counted.
 pub fn slice_hex(
     dataset: &Dataset,
     plane: Plane,
     scalar_point_field: &str,
 ) -> Result<SliceResult, OperatorError> {
-    let hex = CanonicalHex::from_dataset(dataset)?;
+    let hexes = CanonicalHex::all_from_dataset(dataset)?;
     let (unit_normal, normal_len) = validate_plane(plane)?;
-    let (field, vertex_values) = extract_scalar_point_values(dataset, &hex, scalar_point_field)?;
+    let field = lookup_scalar_point_field(dataset, scalar_point_field)?;
 
-    let signed_distances: [f64; 8] =
-        std::array::from_fn(|i| (dot(plane.normal, hex.vertices[i]) - plane.offset) / normal_len);
+    let mut polygons = Vec::new();
+    let mut all_points = Vec::new();
+    let mut all_values = Vec::new();
+    let mut total_area = 0.0;
+    let mut seen_coplanar_faces: HashSet<[usize; 4]> = HashSet::new();
 
-    let (points, values, area) = intersect_hex_with_signed_level(
-        &hex.vertices,
-        &signed_distances,
-        Some(&vertex_values),
-        unit_normal,
-    );
+    for hex in &hexes {
+        let vertex_values = extract_hex_scalar_values(field, hex)?;
+        let signed_distances: [f64; 8] = std::array::from_fn(|i| {
+            (dot(plane.normal, hex.vertices[i]) - plane.offset) / normal_len
+        });
+
+        if let Some(face_key) = coplanar_face_key(hex, &signed_distances)
+            && !seen_coplanar_faces.insert(face_key)
+        {
+            continue;
+        }
+
+        let (points, values, area) = intersect_hex_with_signed_level(
+            &hex.vertices,
+            &signed_distances,
+            Some(&vertex_values),
+            unit_normal,
+        );
+        if area > 0.0 && points.len() >= 3 {
+            total_area += area;
+            all_points.extend_from_slice(&points);
+            all_values.extend_from_slice(&values);
+            polygons.push(SlicePolygon {
+                cell_index: hex.cell_index,
+                points,
+                values,
+                area,
+            });
+        }
+    }
 
     Ok(SliceResult {
         plane,
@@ -445,14 +535,16 @@ pub fn slice_hex(
         field_name: field.name.clone(),
         source_association: field.association,
         source_dtype: field.values.dtype(),
-        points,
-        values,
-        area,
+        points: all_points,
+        values: all_values,
+        area: total_area,
+        polygons,
     })
 }
 
-/// (3) Extracts an exact planar scalar contour polygon on a single canonical `VTK_HEXAHEDRON`
-/// for a verified-linear named scalar point field at one finite isovalue.
+/// (3) Extracts exact planar scalar contour polygons across one or more canonical axis-aligned
+/// `VTK_HEXAHEDRON` cells for a verified-linear named scalar point field at one finite isovalue.
+/// Coplanar faces shared on internal cell seams are emitted at most once.
 pub fn contour_hex(
     dataset: &Dataset,
     scalar_point_field: &str,
@@ -463,45 +555,89 @@ pub fn contour_hex(
             parameter: "isovalue",
         });
     }
-    let hex = CanonicalHex::from_dataset(dataset)?;
-    let (field, vertex_values) = extract_scalar_point_values(dataset, &hex, scalar_point_field)?;
+    let hexes = CanonicalHex::all_from_dataset(dataset)?;
+    let field = lookup_scalar_point_field(dataset, scalar_point_field)?;
 
-    let [dx, dy, dz] = hex.extents();
-    let s0 = vertex_values[0];
-    let gradient = [
-        (vertex_values[1] - s0) / dx,
-        (vertex_values[3] - s0) / dy,
-        (vertex_values[4] - s0) / dz,
-    ];
-    let field_scale = vertex_values
-        .iter()
-        .fold(1.0_f64, |acc, &v| acc.max(v.abs()));
-    let mut max_residual = 0.0_f64;
-    for (vertex, &value) in hex.vertices.iter().zip(vertex_values.iter()) {
-        let predicted = s0 + dot(gradient, sub(*vertex, hex.origin()));
-        let residual = (value - predicted).abs();
-        max_residual = max_residual.max(residual);
-    }
-    if max_residual > LINEARITY_TOL * field_scale {
-        return Err(OperatorError::UnsupportedNonLinearField {
-            name: field.name.clone(),
-            max_residual,
-        });
+    let mut polygons = Vec::new();
+    let mut all_points = Vec::new();
+    let mut total_area = 0.0;
+    let mut first_gradient: Option<([f64; 3], [f64; 3])> = None;
+    let mut any_non_zero_gradient = false;
+    let mut seen_coplanar_faces: HashSet<[usize; 4]> = HashSet::new();
+
+    for hex in &hexes {
+        let vertex_values = extract_hex_scalar_values(field, hex)?;
+        let [dx, dy, dz] = hex.extents();
+        let s0 = vertex_values[0];
+        let gradient = [
+            (vertex_values[1] - s0) / dx,
+            (vertex_values[3] - s0) / dy,
+            (vertex_values[4] - s0) / dz,
+        ];
+        let field_scale = vertex_values
+            .iter()
+            .fold(1.0_f64, |acc, &v| acc.max(v.abs()));
+        let mut max_residual = 0.0_f64;
+        for (vertex, &value) in hex.vertices.iter().zip(vertex_values.iter()) {
+            let predicted = s0 + dot(gradient, sub(*vertex, hex.origin()));
+            let residual = (value - predicted).abs();
+            max_residual = max_residual.max(residual);
+        }
+        if max_residual > LINEARITY_TOL * field_scale {
+            return Err(OperatorError::UnsupportedNonLinearField {
+                name: field.name.clone(),
+                max_residual,
+            });
+        }
+
+        let grad_len = norm(gradient);
+        if grad_len <= GEOMETRY_TOL {
+            if (s0 - isovalue).abs() <= GEOMETRY_TOL * field_scale {
+                return Err(OperatorError::DegenerateConstantField {
+                    name: field.name.clone(),
+                });
+            }
+            continue;
+        }
+        any_non_zero_gradient = true;
+        let unit_normal = scale(gradient, 1.0 / grad_len);
+        if first_gradient.is_none() {
+            first_gradient = Some((gradient, unit_normal));
+        }
+        let signed_distances: [f64; 8] =
+            std::array::from_fn(|i| (vertex_values[i] - isovalue) / grad_len);
+
+        if let Some(face_key) = coplanar_face_key(hex, &signed_distances)
+            && !seen_coplanar_faces.insert(face_key)
+        {
+            continue;
+        }
+
+        let (points, _, area) =
+            intersect_hex_with_signed_level(&hex.vertices, &signed_distances, None, unit_normal);
+        if area > 0.0 && points.len() >= 3 {
+            if polygons.is_empty() {
+                first_gradient = Some((gradient, unit_normal));
+            }
+            total_area += area;
+            all_points.extend_from_slice(&points);
+            polygons.push(ContourPolygon {
+                cell_index: hex.cell_index,
+                points,
+                area,
+                gradient,
+                unit_normal,
+            });
+        }
     }
 
-    let grad_len = norm(gradient);
-    if grad_len <= GEOMETRY_TOL {
+    if !any_non_zero_gradient {
         return Err(OperatorError::DegenerateConstantField {
             name: field.name.clone(),
         });
     }
-    let unit_normal = scale(gradient, 1.0 / grad_len);
-    let signed_distances: [f64; 8] =
-        std::array::from_fn(|i| (vertex_values[i] - isovalue) / grad_len);
 
-    let (points, _, area) =
-        intersect_hex_with_signed_level(&hex.vertices, &signed_distances, None, unit_normal);
-
+    let (gradient, unit_normal) = first_gradient.unwrap_or(([0.0; 3], [0.0; 3]));
     Ok(ContourResult {
         field_name: field.name.clone(),
         source_association: field.association,
@@ -509,8 +645,9 @@ pub fn contour_hex(
         isovalue,
         gradient,
         unit_normal,
-        points,
-        area,
+        points: all_points,
+        area: total_area,
+        polygons,
     })
 }
 
@@ -588,12 +725,13 @@ pub fn threshold_cells(
     })
 }
 
-/// (5) Probes all point and cell fields at a point inside (or on the boundary of) a single
-/// canonical `VTK_HEXAHEDRON`, using exact trilinear interpolation for `Point` fields and
-/// preserving field associations in the result. Fields containing non-finite samples are omitted.
+/// (5) Probes all point and cell fields at a point inside (or on the boundary of) one or more
+/// canonical `VTK_HEXAHEDRON` cells, using deterministic lowest-cell-index ownership on shared
+/// boundaries, exact trilinear interpolation for `Point` fields, and preserving field associations.
+/// Fields containing non-finite samples at the owning cell are omitted.
 pub fn probe_hex(dataset: &Dataset, point: [f64; 3]) -> Result<ProbeResult, OperatorError> {
-    let hex = CanonicalHex::from_dataset(dataset)?;
-    let parametric_coords = hex.parametric_coords(point)?;
+    let hexes = CanonicalHex::all_from_dataset(dataset)?;
+    let (hex, parametric_coords) = locate_hex(&hexes, point)?;
     let weights = trilinear_weights(parametric_coords);
 
     let mut fields = Vec::with_capacity(dataset.fields.len());
@@ -615,11 +753,12 @@ pub fn probe_hex(dataset: &Dataset, point: [f64; 3]) -> Result<ProbeResult, Oper
                 });
             }
             Association::Cell => {
+                let base = hex.cell_index * field.components;
                 let mut values = Vec::with_capacity(field.components);
                 for comp in 0..field.components {
                     let Some(value) = field
                         .values
-                        .value_f64(comp)
+                        .value_f64(base + comp)
                         .filter(|value| value.is_finite())
                     else {
                         continue 'fields;
@@ -641,21 +780,22 @@ pub fn probe_hex(dataset: &Dataset, point: [f64; 3]) -> Result<ProbeResult, Oper
     Ok(ProbeResult {
         point,
         parametric_coords,
-        cell_index: 0,
+        cell_index: hex.cell_index,
         fields,
     })
 }
 
-/// Convenience trilinear probe for a single named scalar `Point` field inside a canonical
-/// `VTK_HEXAHEDRON`.
+/// Convenience trilinear probe for a single named scalar `Point` field inside one or more
+/// canonical `VTK_HEXAHEDRON` cells.
 pub fn probe_point_scalar(
     dataset: &Dataset,
     scalar_point_field: &str,
     point: [f64; 3],
 ) -> Result<ScalarPointProbe, OperatorError> {
-    let hex = CanonicalHex::from_dataset(dataset)?;
-    let parametric_coords = hex.parametric_coords(point)?;
-    let (field, vertex_values) = extract_scalar_point_values(dataset, &hex, scalar_point_field)?;
+    let hexes = CanonicalHex::all_from_dataset(dataset)?;
+    let (hex, parametric_coords) = locate_hex(&hexes, point)?;
+    let field = lookup_scalar_point_field(dataset, scalar_point_field)?;
+    let vertex_values = extract_hex_scalar_values(field, hex)?;
     let weights = trilinear_weights(parametric_coords);
     let interpolated_value = vertex_values.iter().zip(weights).map(|(v, w)| v * w).sum();
 
@@ -669,100 +809,117 @@ pub fn probe_point_scalar(
     })
 }
 
-/// Validated canonical axis-aligned single `VTK_HEXAHEDRON`.
+/// Validated canonical axis-aligned `VTK_HEXAHEDRON` cell.
 struct CanonicalHex {
+    cell_index: usize,
     point_indices: [usize; 8],
     vertices: [[f64; 3]; 8],
     bounds: [[f64; 2]; 3],
 }
 
 impl CanonicalHex {
-    fn from_dataset(dataset: &Dataset) -> Result<Self, OperatorError> {
+    fn all_from_dataset(dataset: &Dataset) -> Result<Vec<Self>, OperatorError> {
         let cell_count = dataset.cells.types.len();
-        if cell_count != 1 {
+        if cell_count == 0 {
             return Err(OperatorError::UnsupportedCellCount {
-                actual: cell_count,
+                actual: 0,
                 expected: 1,
             });
         }
-        let cell_type = dataset.cells.types[0];
-        if cell_type != VTK_HEXAHEDRON {
-            return Err(OperatorError::UnsupportedCellType {
-                cell_index: 0,
-                cell_type,
-            });
-        }
-        if dataset.cells.offsets.as_ref() != [8] || dataset.cells.connectivity.len() != 8 {
-            return Err(OperatorError::UnsupportedHexahedronShape {
-                reason: "VTK_HEXAHEDRON must have exactly 8 connectivity indices".to_string(),
-            });
-        }
-
-        let mut point_indices = [0_usize; 8];
-        let mut vertices = [[0.0_f64; 3]; 8];
-        for i in 0..8 {
-            let raw_idx = dataset.cells.connectivity[i];
-            let idx = usize::try_from(raw_idx).map_err(|_| {
-                OperatorError::UnsupportedHexahedronShape {
-                    reason: format!("connectivity index {raw_idx} exceeds platform usize"),
-                }
-            })?;
-            let point = *dataset.points.get(idx).ok_or_else(|| {
-                OperatorError::UnsupportedHexahedronShape {
-                    reason: format!("connectivity index {idx} is out of bounds"),
-                }
-            })?;
-            if point.iter().any(|v| !v.is_finite()) {
-                return Err(OperatorError::UnsupportedHexahedronShape {
-                    reason: format!("vertex {i} has non-finite coordinates"),
+        let mut hexes = Vec::with_capacity(cell_count);
+        let mut start = 0_usize;
+        for cell_index in 0..cell_count {
+            let cell_type = dataset.cells.types[cell_index];
+            if cell_type != VTK_HEXAHEDRON {
+                return Err(OperatorError::UnsupportedCellType {
+                    cell_index,
+                    cell_type,
                 });
             }
-            point_indices[i] = idx;
-            vertices[i] = point;
-        }
+            let end = usize::try_from(dataset.cells.offsets[cell_index]).map_err(|_| {
+                OperatorError::UnsupportedHexahedronShape {
+                    reason: format!("cell {cell_index} offset exceeds platform usize"),
+                }
+            })?;
+            if end < start || end - start != 8 || end > dataset.cells.connectivity.len() {
+                return Err(OperatorError::UnsupportedHexahedronShape {
+                    reason: format!(
+                        "VTK_HEXAHEDRON cell {cell_index} must have exactly 8 connectivity indices"
+                    ),
+                });
+            }
 
-        let [x0, y0, z0] = vertices[0];
-        let [x1, y1, z1] = vertices[6];
-        let dx = x1 - x0;
-        let dy = y1 - y0;
-        let dz = z1 - z0;
-        if dx <= GEOMETRY_TOL || dy <= GEOMETRY_TOL || dz <= GEOMETRY_TOL {
-            return Err(OperatorError::UnsupportedHexahedronShape {
-                reason: format!(
-                    "expected positive axis-aligned extents from vertex 0 to vertex 6, got ({dx}, {dy}, {dz})"
-                ),
-            });
-        }
-
-        let expected = [
-            [x0, y0, z0],
-            [x1, y0, z0],
-            [x1, y1, z0],
-            [x0, y1, z0],
-            [x0, y0, z1],
-            [x1, y0, z1],
-            [x1, y1, z1],
-            [x0, y1, z1],
-        ];
-        let scale = dx.max(dy).max(dz).max(1.0);
-        for i in 0..8 {
-            for axis in 0..3 {
-                if (vertices[i][axis] - expected[i][axis]).abs() > GEOMETRY_TOL * scale {
+            let mut point_indices = [0_usize; 8];
+            let mut vertices = [[0.0_f64; 3]; 8];
+            for i in 0..8 {
+                let raw_idx = dataset.cells.connectivity[start + i];
+                let idx = usize::try_from(raw_idx).map_err(|_| {
+                    OperatorError::UnsupportedHexahedronShape {
+                        reason: format!("connectivity index {raw_idx} exceeds platform usize"),
+                    }
+                })?;
+                let point = *dataset.points.get(idx).ok_or_else(|| {
+                    OperatorError::UnsupportedHexahedronShape {
+                        reason: format!("connectivity index {idx} is out of bounds"),
+                    }
+                })?;
+                if point.iter().any(|v| !v.is_finite()) {
                     return Err(OperatorError::UnsupportedHexahedronShape {
                         reason: format!(
-                            "vertex {i} {:?} deviates from canonical axis-aligned VTK_HEXAHEDRON corner {:?}",
-                            vertices[i], expected[i]
+                            "vertex {i} of cell {cell_index} has non-finite coordinates"
                         ),
                     });
                 }
+                point_indices[i] = idx;
+                vertices[i] = point;
             }
-        }
+            start = end;
 
-        Ok(Self {
-            point_indices,
-            vertices,
-            bounds: [[x0, x1], [y0, y1], [z0, z1]],
-        })
+            let [x0, y0, z0] = vertices[0];
+            let [x1, y1, z1] = vertices[6];
+            let dx = x1 - x0;
+            let dy = y1 - y0;
+            let dz = z1 - z0;
+            if dx <= GEOMETRY_TOL || dy <= GEOMETRY_TOL || dz <= GEOMETRY_TOL {
+                return Err(OperatorError::UnsupportedHexahedronShape {
+                    reason: format!(
+                        "expected positive axis-aligned extents from vertex 0 to vertex 6 on cell {cell_index}, got ({dx}, {dy}, {dz})"
+                    ),
+                });
+            }
+
+            let expected = [
+                [x0, y0, z0],
+                [x1, y0, z0],
+                [x1, y1, z0],
+                [x0, y1, z0],
+                [x0, y0, z1],
+                [x1, y0, z1],
+                [x1, y1, z1],
+                [x0, y1, z1],
+            ];
+            let scale = dx.max(dy).max(dz).max(1.0);
+            for i in 0..8 {
+                for axis in 0..3 {
+                    if (vertices[i][axis] - expected[i][axis]).abs() > GEOMETRY_TOL * scale {
+                        return Err(OperatorError::UnsupportedHexahedronShape {
+                            reason: format!(
+                                "vertex {i} {:?} of cell {cell_index} deviates from canonical axis-aligned VTK_HEXAHEDRON corner {:?}",
+                                vertices[i], expected[i]
+                            ),
+                        });
+                    }
+                }
+            }
+
+            hexes.push(Self {
+                cell_index,
+                point_indices,
+                vertices,
+                bounds: [[x0, x1], [y0, y1], [z0, z1]],
+            });
+        }
+        Ok(hexes)
     }
 
     fn origin(&self) -> [f64; 3] {
@@ -823,11 +980,52 @@ fn validate_plane(plane: Plane) -> Result<([f64; 3], f64), OperatorError> {
     Ok((scale(plane.normal, 1.0 / length), length))
 }
 
-fn extract_scalar_point_values<'a>(
+fn locate_hex(
+    hexes: &[CanonicalHex],
+    point: [f64; 3],
+) -> Result<(&CanonicalHex, [f64; 3]), OperatorError> {
+    if point.iter().any(|v| !v.is_finite()) {
+        return Err(OperatorError::NonFiniteParameter { parameter: "point" });
+    }
+    let mut global_bounds = hexes[0].bounds;
+    for hex in hexes {
+        if let Ok(uvw) = hex.parametric_coords(point) {
+            return Ok((hex, uvw));
+        }
+        for (gb, hb) in global_bounds.iter_mut().zip(hex.bounds.iter()) {
+            gb[0] = gb[0].min(hb[0]);
+            gb[1] = gb[1].max(hb[1]);
+        }
+    }
+    Err(OperatorError::PointOutsideDomain {
+        point,
+        bounds: global_bounds,
+    })
+}
+
+fn coplanar_face_key(hex: &CanonicalHex, signed_distances: &[f64; 8]) -> Option<[usize; 4]> {
+    for local_face in HEX_OUTWARD_FACES {
+        if local_face
+            .iter()
+            .all(|&v| signed_distances[v].abs() <= GEOMETRY_TOL)
+        {
+            let mut key = [
+                hex.point_indices[local_face[0]],
+                hex.point_indices[local_face[1]],
+                hex.point_indices[local_face[2]],
+                hex.point_indices[local_face[3]],
+            ];
+            key.sort_unstable();
+            return Some(key);
+        }
+    }
+    None
+}
+
+fn lookup_scalar_point_field<'a>(
     dataset: &'a Dataset,
-    hex: &CanonicalHex,
     field_name: &str,
-) -> Result<(&'a Field, [f64; 8]), OperatorError> {
+) -> Result<&'a Field, OperatorError> {
     if field_name.trim().is_empty() {
         return Err(OperatorError::EmptyFieldName);
     }
@@ -844,7 +1042,10 @@ fn extract_scalar_point_values<'a>(
             components: field.components,
         });
     }
+    Ok(field)
+}
 
+fn extract_hex_scalar_values(field: &Field, hex: &CanonicalHex) -> Result<[f64; 8], OperatorError> {
     let mut values = [0.0_f64; 8];
     for (local, &pt_idx) in hex.point_indices.iter().enumerate() {
         let value = field
@@ -858,7 +1059,7 @@ fn extract_scalar_point_values<'a>(
             })?;
         values[local] = value;
     }
-    Ok((field, values))
+    Ok(values)
 }
 
 fn interpolate_point_field(
@@ -1369,8 +1570,26 @@ mod tests {
         .unwrap();
         assert_eq!(
             extract_hex_surface(&two_cells),
+            Err(OperatorError::UnsupportedCellType {
+                cell_index: 0,
+                cell_type: 5,
+            })
+        );
+        let empty_mesh = Dataset::new(
+            1,
+            vec![],
+            CellBlock {
+                types: vec![].into(),
+                offsets: vec![].into(),
+                connectivity: vec![].into(),
+            },
+            vec![],
+        )
+        .unwrap();
+        assert_eq!(
+            extract_hex_surface(&empty_mesh),
             Err(OperatorError::UnsupportedCellCount {
-                actual: 2,
+                actual: 0,
                 expected: 1,
             })
         );
