@@ -181,7 +181,7 @@ enum WorkerCommand {
     },
     RunWorkflow {
         job_id: u64,
-        project: PreviewProject,
+        project: Box<PreviewProject>,
         source: Arc<OpenedSource>,
         ticket: PublicationTicket,
         time_frame: Option<(usize, u64)>,
@@ -191,9 +191,9 @@ enum WorkerCommand {
         job_id: u64,
         revision: u64,
         outputs: Arc<WorkflowOutputs>,
-        project: PreviewProject,
+        project: Box<PreviewProject>,
         source_sha256: String,
-        request: ExportRequest,
+        request: Box<ExportRequest>,
         cancellation: CancellationToken,
         artificial_delay: Duration,
     },
@@ -394,7 +394,7 @@ impl JobManager {
 
         let cmd = WorkerCommand::RunWorkflow {
             job_id,
-            project,
+            project: Box::new(project),
             source,
             ticket,
             time_frame,
@@ -441,9 +441,9 @@ impl JobManager {
             job_id,
             revision,
             outputs,
-            project,
+            project: Box::new(project),
             source_sha256,
-            request,
+            request: Box::new(request),
             cancellation: cancellation.clone(),
             artificial_delay,
         };
@@ -773,7 +773,7 @@ fn handle_command(
                         });
                         let _ = event_tx.send(JobEvent::WorkflowCommitted {
                             job_id,
-                            project: Box::new(project),
+                            project,
                             snapshot,
                             quality,
                             time_frame,
