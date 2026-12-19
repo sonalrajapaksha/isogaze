@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'spec/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  specification:
+    name: Specification and workflow checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      rust: ${{ steps.workspace.outputs.rust }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Check specification links, phases and traceability
+        run: python3 tools/check_specs.py
+      - name: Lint GitHub Actions
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - name: Detect Rust workspace
+        id: workspace
+        shell: bash
+        run: |
+          if [[ -f Cargo.toml ]]; then
+            test -f Cargo.lock
+            test -f rust-toolchain.toml
+            python3 - <<'PY'
+          import re
+          import tomllib
+          with open("rust-toolchain.toml", "rb") as file:
+              toolchain = tomllib.load(file)["toolchain"]
+          assert re.fullmatch(r"\d+\.\d+\.\d+", toolchain["channel"]), "Pin an exact Rust version"
+          assert {"rustfmt", "clippy"} <= set(toolchain["components"]), "Include rustfmt and Clippy"
+          PY
+            echo 'rust=true' >> "$GITHUB_OUTPUT"
+          elif [[ -n "$(git ls-files -- '*.rs' '*/Cargo.toml' 'Cargo.lock' 'rust-toolchain.toml')" ]]; then
+            echo 'Rust files exist without a root Cargo.toml' >&2
+            exit 1
+          else
+            echo 'Specification-only repository. Rust checks will activate with the workspace.'
+            echo 'rust=false' >> "$GITHUB_OUTPUT"
+          fi
+
+  rust:
+    name: Rust on ${{ matrix.os }}
+    needs: specification
+    if: needs.specification.outputs.rust == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Enable pinned toolchain
+        run: rustc --version
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Run tests
+        run: cargo test --workspace --locked
+      - name: Build workspace
+        run: cargo build --workspace --locked
+
+  result:
+    name: CI result
+    needs: [specification, rust]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      SPEC_RESULT: ${{ needs.specification.result }}
+      RUST_ENABLED: ${{ needs.specification.outputs.rust }}
+      RUST_RESULT: ${{ needs.rust.result }}
+    steps:
+      - name: Require applicable checks
+        shell: bash
+        run: |
+          test "$SPEC_RESULT" = success
+          case "$RUST_ENABLED" in
+            true) test "$RUST_RESULT" = success ;;
+            false) test "$RUST_RESULT" = skipped ;;
+            *) exit 1 ;;
+          esac
