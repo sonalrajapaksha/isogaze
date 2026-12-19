@@ -67,7 +67,8 @@ cargo run --locked -p isogaze-desktop -- --smoke
      - `phase03-slice.csv` (1194 B, SHA-256 `078c1a4a7d44…`)
      - `phase03-history.svg` (3667 B, SHA-256 `1fc125b73925…`)
      - `phase03-history.png` (1152849 B, SHA-256 `3ca1380f4486…`)
-- **Known limitations:** Two upstream `egui_dock` `AXSplitter` handles remain unnamed; direct `Cmd+K` → `Export` requires executing `Run Workflow (Exact)` in `Analysis (03C)` first rather than only `Cmd+Return` (`RunExactGraph`).
+- **Follow-up from the live keyboard run:** The command palette now exposes `Run Workflow (Exact)` separately from `Run Pipeline (Exact)`, so the shared-core execution needed by export is directly keyboard-accessible. `Cmd+Return` continues to execute only the pipeline graph; export still requires a committed exact shared workflow.
+- **Known limitation:** Two upstream `egui_dock` `AXSplitter` handles remain unnamed.
 - **Not claimed:** Live macOS VoiceOver speech has not been recorded or verified.
 
 ### Containerized Linux x86-64 check (emulated Docker/Xvfb — not native Linux desktop evidence)
