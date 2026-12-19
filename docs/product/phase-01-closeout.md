@@ -11,3 +11,20 @@
 Use egui/eframe with wgpu and AccessKit as the next candidate for native desktop testing. Continue evaluating an isolated compatibility process, with a persistent worker as a candidate for interactive latency. Both are provisional recommendations from the local evidence. [ADR 0001](../architecture/decisions/0001-rust-core-and-isolated-adapters.md) remains proposed.
 
 The desktop and compatibility source archives and the full worker report are under `isogaze-discovery` in the repository's Git common directory. The report preserves the exact commands and observed cases from local worker commit `8640e22`.
+
+## Matched selective reading
+
+The second Neon worker ran five alternating warm-cache trials per reader at each of 1, 900 and 9,000 synthetic VTK blocks, with 36,000 cells across the collection. On the 9,000-block case, both readers returned the same selected block with 18 points, four cells, matching bounds and the same pressure range. Median headless times were **926.4 ms for ParaView 6.2.1** (819–1,718 ms) and **4.62 ms for the narrow Rust reader** (4.33–5.00 ms). The Rust reader scanned a flat manifest and opened one raw, uncompressed VTU payload. ParaView retained its composite pipeline and wider reader semantics. These results support a selective-reader design for this workload. An application-level performance claim needs the production reader and an equivalent full workflow.
+
+For a separate analytic legacy VTK cube, the Rust reader and ParaView agreed within 1e-9 on volume 8.0 and integrals 80.0 and 108.0. The worker report and results are saved as `matched-fblocks-worker.md` and `matched-fblocks-results.json` in the local evidence directory. The same harness is `paraview_matched.py`, with `--suite matched --runs 5 --profile` for the original trial design. The worker's source and report are available in local commit `80c4363`.
+
+## Phase exit
+
+| Exit criterion | Evidence and state |
+| --- | --- |
+| Validated parse/render and independent numerical reference | Exercised on synthetic legacy VTK fixtures on macOS; the CPU path also passed in an emulated Linux x86-64 container. |
+| Measured improvement on a real user workflow | The matched synthetic workload supports the selective-read hypothesis. A representative consented workflow and reference hardware are still needed. |
+| Consenting pilots and usable fixtures | [Local intake and comparison protocol](phase-01-pilot.md) prepared. Interviews and permissioned pilot data are pending. |
+| Architecture decisions | Provisional egui/eframe and isolated adapter recommendations recorded. Native Linux and Windows desktop/GPU tests, live assistive-technology use, and distribution constraints are still open. |
+
+Phase 01 remains open under its existing exit criteria. Both Neon assignments finished and all evidence remains local.
