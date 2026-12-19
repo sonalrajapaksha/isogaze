@@ -763,8 +763,9 @@ mod tests {
         let pvd = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures/phase-03/openfoam-channel/channel.pvd");
         let source = open_source(&pvd).unwrap();
-        let tmp =
-            std::env::temp_dir().join(format!("isogaze-desktop-03c-test-{}", std::process::id()));
+        let tmp = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target")
+            .join(format!("isogaze-desktop-03c-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
 
