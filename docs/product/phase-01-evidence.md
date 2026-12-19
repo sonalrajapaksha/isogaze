@@ -17,7 +17,7 @@
 | --- | --- |
 | ParaView baseline and fixtures | [Recorded ParaView 6.2.1 headless baseline](phase-01-paraview.md) with synthetic multiblock, OpenFOAM and temporal workloads. Interactive Qt feedback, reference hardware and a matched Isogaze comparison remain open. |
 | Parse/render prototype | [Verified local CPU spike](phase-01-prototype.md). Two clean-archive runs reproduced identical output files and exercised catalog paging, lease refusal, cancellation and stale-revision handling. A [native macOS proof](phase-01-desktop.md) reproduced Metal presentation, docking, internal focus and missing accessibility labels. Desktop framework selection, actual GPU mesh rendering and cross-platform checks remain open. |
-| Pilot recruitment and permission | 10–15 CFD/FEA interviews and separately recorded permission for each candidate dataset and for any attribution. No outreach or dataset sharing was performed. |
+| Pilot recruitment and permission | The [pilot session protocol](phase-01-pilot.md) is ready locally. Recruitment, assessment and dataset permissions are pending. |
 | Architecture decision | Compare platform and backend evidence against [ADR 0001](../architecture/decisions/0001-rust-core-and-isolated-adapters.md). Keep it proposed until the evidence supports acceptance. |
 
 For each pilot interview, capture one recent workflow from input to exact output, the native reader/producer version, representative data scale, what slowed or failed, the workaround, acceptable wait, and willingness to evaluate. Record the technical issue separately from permissions to use data or quote the participant.
