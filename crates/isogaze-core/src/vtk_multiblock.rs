@@ -279,3 +279,31 @@ impl MultiblockCatalog {
         Ok(result?)
     }
 }
+
+#[derive(Debug, Error)]
+pub enum MultiblockPublicationError {
+    #[error(transparent)]
+    Read(#[from] MultiblockError),
+    #[error(transparent)]
+    Publication(#[from] crate::publication::PublicationError),
+}
+
+/// Discover, read and publish one leaf under the same revision cancellation ticket.
+pub fn read_and_publish_block(
+    path: impl AsRef<Path>,
+    indices: &[usize],
+    generation: u64,
+    projection: Option<&[(Association, String)]>,
+    sink: &crate::publication::PublicationSink<Dataset>,
+    ticket: &crate::publication::PublicationTicket,
+) -> Result<crate::publication::PublishedSnapshot<Dataset>, MultiblockPublicationError> {
+    let catalog = MultiblockCatalog::open_cancellable(path, ticket.cancellation())?;
+    let dataset =
+        catalog.read_block_cancellable(indices, generation, projection, ticket.cancellation())?;
+    Ok(sink.try_publish(
+        ticket.revision(),
+        ticket.graph_signature(),
+        ticket.cancellation(),
+        dataset,
+    )?)
+}
