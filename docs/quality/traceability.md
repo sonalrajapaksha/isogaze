@@ -1,6 +1,6 @@
 # Requirements and evidence map
 
-[Master specification](../../ParaView-Alternative-Master-Spec.md) · [Phase plan](../../plans/README.md) · [Benchmark budgets](benchmarks.md)
+[Master specification](../../ParaView-Alternative-Master-Spec.md) · [Phase plan](../../plans/README.md) · [Benchmark budgets](benchmarks.md) · [Phase 03 status](../product/phase-03-status.md)
 
 Every item is planned. When implementation lands, record the code path, test/fixture, evidence link and supported version or limitation for its ID. Use the master’s priorities, including mixed-tier requirements, and close them separately as each tier ships. Phase numbers show where to complete the principal implementation or acceptance work.
 

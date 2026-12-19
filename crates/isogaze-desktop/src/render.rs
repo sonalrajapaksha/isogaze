@@ -1,0 +1,1390 @@
+//! Camera-relative 3D pressure/velocity renderer, color mapping, glyph projection, and exact picking.
+//!
+//! Operates directly on immutable [`isogaze_core::Dataset`] snapshots and optional committed
+//! [`isogaze_core::publication::GraphOutputs`] overlays (slice/contour polygons).
+//! Coordinates are shifted by the dataset `f64` centroid before converting to `f32` so meshes
+//! located at extreme world coordinates (e.g. `1e7`) retain sub-millimeter precision.
+//! Quantitative picking reads the pixel's cell ID only and evaluates exact `f64` centroid and
+//! field values from the source [`Dataset`] (`docs/visualization/viewport.md`).
+
+use std::sync::Arc;
+
+use isogaze_core::{
+    Association, Dataset, Field, VtkDtype, execution::ExecutionOutput, publication::GraphOutputs,
+};
+
+/// Render resolution/quality state visibly distinguished in the viewport (`plans/03-preview.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenderQuality {
+    Exact,
+    Preview,
+}
+
+impl RenderQuality {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Exact => "Exact (Full Resolution)",
+            Self::Preview => "Preview (Decimated)",
+        }
+    }
+}
+
+/// Camera projection mode (`docs/visualization/viewport.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CameraMode {
+    Perspective,
+    Orthographic,
+}
+
+impl CameraMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Perspective => "Perspective",
+            Self::Orthographic => "Orthographic",
+        }
+    }
+}
+
+/// Surface representation mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepresentationMode {
+    Surface,
+    SurfaceWithEdges,
+    Wireframe,
+    Points,
+}
+
+impl RepresentationMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Surface => "Surface",
+            Self::SurfaceWithEdges => "Surface + Edges",
+            Self::Wireframe => "Wireframe",
+            Self::Points => "Points",
+        }
+    }
+}
+
+/// How multi-component vector fields (such as `velocity`) map to scalar color values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VectorDisplay {
+    Magnitude,
+    X,
+    Y,
+    Z,
+}
+
+impl VectorDisplay {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Magnitude => "Magnitude |v|",
+            Self::X => "Component X",
+            Self::Y => "Component Y",
+            Self::Z => "Component Z",
+        }
+    }
+}
+
+/// Perceptually uniform and color-vision-friendly color maps (`docs/visualization/viewport.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColorMap {
+    Viridis,
+    Cividis,
+    Coolwarm,
+}
+
+impl ColorMap {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Viridis => "Viridis (Perceptual)",
+            Self::Cividis => "Cividis (CVD-safe)",
+            Self::Coolwarm => "Coolwarm (Diverging)",
+        }
+    }
+}
+
+/// Interactive orbit/zoom camera centered on the snapshot's camera-relative origin.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Camera {
+    pub yaw: f32,
+    pub pitch: f32,
+    pub distance: f32,
+    pub fov_y_rad: f32,
+    pub mode: CameraMode,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            yaw: 0.65,
+            pitch: 0.50,
+            distance: 3.1,
+            fov_y_rad: 45.0_f32.to_radians(),
+            mode: CameraMode::Perspective,
+        }
+    }
+}
+
+impl Camera {
+    pub fn orbit(&mut self, d_yaw: f32, d_pitch: f32) {
+        self.yaw += d_yaw;
+        self.pitch = (self.pitch + d_pitch).clamp(-1.45, 1.45);
+    }
+
+    pub fn zoom(&mut self, factor: f32) {
+        self.distance = (self.distance * factor).clamp(0.35, 50.0);
+    }
+
+    pub fn reset_to_bounds(&mut self, radius: f32) {
+        self.yaw = 0.65;
+        self.pitch = 0.50;
+        self.distance = (radius * 2.4).max(1.2);
+    }
+}
+
+/// Summary statistics for a scalar or vector-derived field range.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FieldStats {
+    pub field_name: String,
+    pub association: Association,
+    pub dtype: VtkDtype,
+    pub components: usize,
+    pub tuple_count: usize,
+    pub finite_count: usize,
+    pub non_finite_count: usize,
+    pub min: f64,
+    pub max: f64,
+    pub is_constant: bool,
+}
+
+/// Axis-aligned bounding box and centroid computed in `f64`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DatasetBounds {
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+    pub centroid: [f64; 3],
+    pub radius: f32,
+}
+
+/// Computes `f64` axis-aligned bounds and centroid of `dataset`.
+pub fn dataset_bounds(dataset: &Dataset) -> Option<DatasetBounds> {
+    let first = *dataset.points.first()?;
+    let mut min = first;
+    let mut max = first;
+    for p in dataset.points.iter().skip(1) {
+        for axis in 0..3 {
+            min[axis] = min[axis].min(p[axis]);
+            max[axis] = max[axis].max(p[axis]);
+        }
+    }
+    let centroid = [
+        0.5 * (min[0] + max[0]),
+        0.5 * (min[1] + max[1]),
+        0.5 * (min[2] + max[2]),
+    ];
+    let dx = (max[0] - min[0]) as f32;
+    let dy = (max[1] - min[1]) as f32;
+    let dz = (max[2] - min[2]) as f32;
+    let radius = (0.5 * (dx * dx + dy * dy + dz * dz).sqrt()).max(0.25);
+    Some(DatasetBounds {
+        min,
+        max,
+        centroid,
+        radius,
+    })
+}
+
+/// Computes finite/NaN/Inf counts and min/max for `field` under `vector_display`.
+pub fn field_stats(field: &Field, vector_display: VectorDisplay) -> FieldStats {
+    let tuples = field
+        .values
+        .len()
+        .checked_div(field.components)
+        .unwrap_or(0);
+    let mut min = f64::INFINITY;
+    let mut max = f64::NEG_INFINITY;
+    let mut finite_count = 0usize;
+    let mut non_finite_count = 0usize;
+
+    for tuple_idx in 0..tuples {
+        let val = evaluate_tuple_scalar(field, tuple_idx, vector_display);
+        if val.is_finite() {
+            finite_count += 1;
+            min = min.min(val);
+            max = max.max(val);
+        } else {
+            non_finite_count += 1;
+        }
+    }
+    if finite_count == 0 {
+        min = 0.0;
+        max = 0.0;
+    }
+    let is_constant = finite_count > 0 && (max - min).abs() < 1e-12;
+    FieldStats {
+        field_name: field.name.clone(),
+        association: field.association,
+        dtype: field.values.dtype(),
+        components: field.components,
+        tuple_count: tuples,
+        finite_count,
+        non_finite_count,
+        min,
+        max,
+        is_constant,
+    }
+}
+
+/// Evaluates a field tuple as a single scalar (`f64`) honoring `vector_display` for vectors.
+pub fn evaluate_tuple_scalar(
+    field: &Field,
+    tuple_idx: usize,
+    vector_display: VectorDisplay,
+) -> f64 {
+    let base = tuple_idx * field.components;
+    if field.components == 1 {
+        return field.values.value_f64(base).unwrap_or(f64::NAN);
+    }
+    match vector_display {
+        VectorDisplay::X => field.values.value_f64(base).unwrap_or(f64::NAN),
+        VectorDisplay::Y => field.values.value_f64(base + 1).unwrap_or(f64::NAN),
+        VectorDisplay::Z => field.values.value_f64(base + 2).unwrap_or(f64::NAN),
+        VectorDisplay::Magnitude => {
+            let mut sum_sq = 0.0_f64;
+            for c in 0..field.components {
+                let v = field.values.value_f64(base + c).unwrap_or(f64::NAN);
+                if !v.is_finite() {
+                    return f64::NAN;
+                }
+                sum_sq += v * v;
+            }
+            sum_sq.sqrt()
+        }
+    }
+}
+
+/// Selects a default field favoring `pressure`, then `velocity`, then the first available field.
+pub fn default_field_choice(dataset: &Dataset) -> Option<(Association, String)> {
+    for target in ["pressure", "p", "velocity", "U"] {
+        if let Some(f) = dataset.field(Association::Point, target) {
+            return Some((f.association, f.name.clone()));
+        }
+        if let Some(f) = dataset.field(Association::Cell, target) {
+            return Some((f.association, f.name.clone()));
+        }
+    }
+    dataset
+        .fields
+        .first()
+        .map(|f| (f.association, f.name.clone()))
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct RenderTri {
+    pub p: [[f32; 3]; 3],
+    pub normal: [f32; 3],
+    pub color: [u8; 3],
+    pub source_cell_id: u64,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct RenderSegment {
+    pub a: [f32; 3],
+    pub b: [f32; 3],
+    pub color: [u8; 3],
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct RenderPoint {
+    pub p: [f32; 3],
+    pub color: [u8; 3],
+    pub source_cell_id: u64,
+}
+
+/// Immutable camera-relative render snapshot tagged with revision, source generation, and quality.
+#[derive(Debug, Clone)]
+pub struct RenderSnapshot {
+    pub project_revision: u64,
+    pub source_generation: u64,
+    pub quality: RenderQuality,
+    pub decimation_stride: usize,
+    pub origin_f64: [f64; 3],
+    pub radius: f32,
+    pub dataset: Arc<Dataset>,
+    pub active_field: Option<(Association, String)>,
+    pub field_stats: Option<FieldStats>,
+    pub vector_display: VectorDisplay,
+    pub colormap: ColorMap,
+    pub triangles: Vec<RenderTri>,
+    pub edges: Vec<RenderSegment>,
+    pub glyphs: Vec<RenderSegment>,
+    pub overlay_edges: Vec<RenderSegment>,
+    pub points: Vec<RenderPoint>,
+    pub estimated_bytes: usize,
+}
+
+impl RenderSnapshot {
+    /// Builds a camera-relative render snapshot from a validated [`Dataset`] and optional
+    /// committed [`GraphOutputs`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn build(
+        dataset: Arc<Dataset>,
+        outputs: Option<&GraphOutputs>,
+        project_revision: u64,
+        quality: RenderQuality,
+        active_field: Option<(Association, String)>,
+        vector_display: VectorDisplay,
+        colormap: ColorMap,
+        show_velocity_glyphs: bool,
+    ) -> Arc<Self> {
+        let bounds = dataset_bounds(&dataset).unwrap_or(DatasetBounds {
+            min: [0.0; 3],
+            max: [0.0; 3],
+            centroid: [0.0; 3],
+            radius: 1.0,
+        });
+        let origin = bounds.centroid;
+        let cell_count = dataset.cells.types.len();
+        let stride = match quality {
+            RenderQuality::Exact => 1,
+            RenderQuality::Preview => {
+                if cell_count > 128 {
+                    (cell_count / 64).max(2)
+                } else if cell_count > 2 {
+                    2
+                } else {
+                    1
+                }
+            }
+        };
+
+        let resolved_field_key = active_field
+            .filter(|(assoc, name)| dataset.field(*assoc, name).is_some())
+            .or_else(|| default_field_choice(&dataset));
+        let field_ref = resolved_field_key
+            .as_ref()
+            .and_then(|(assoc, name)| dataset.field(*assoc, name));
+        let stats = field_ref.map(|f| field_stats(f, vector_display));
+
+        let to_rel = |pt: [f64; 3]| -> [f32; 3] {
+            [
+                (pt[0] - origin[0]) as f32,
+                (pt[1] - origin[1]) as f32,
+                (pt[2] - origin[2]) as f32,
+            ]
+        };
+
+        let mut triangles = Vec::new();
+        let mut edges = Vec::new();
+        let mut points = Vec::new();
+
+        for cell_idx in (0..cell_count).step_by(stride) {
+            let start = if cell_idx == 0 {
+                0
+            } else {
+                dataset.cells.offsets[cell_idx - 1] as usize
+            };
+            let end = dataset.cells.offsets[cell_idx] as usize;
+            let verts = &dataset.cells.connectivity[start..end];
+            let cell_type = dataset.cells.types[cell_idx];
+
+            let color = match (field_ref, &stats) {
+                (Some(f), Some(st)) => {
+                    let val = cell_display_scalar(f, cell_idx, verts, vector_display);
+                    map_scalar_color(val, st.min, st.max, colormap)
+                }
+                _ => [155, 175, 198],
+            };
+
+            let rel_v = |local_i: usize| -> [f32; 3] {
+                let pt_idx = verts[local_i] as usize;
+                to_rel(dataset.points[pt_idx])
+            };
+
+            match cell_type {
+                1 => {
+                    let p0 = rel_v(0);
+                    points.push(RenderPoint {
+                        p: p0,
+                        color,
+                        source_cell_id: cell_idx as u64,
+                    });
+                }
+                3 | 4 => {
+                    for seg in 0..verts.len().saturating_sub(1) {
+                        edges.push(RenderSegment {
+                            a: rel_v(seg),
+                            b: rel_v(seg + 1),
+                            color,
+                        });
+                    }
+                }
+                5 => {
+                    let (a, b, c) = (rel_v(0), rel_v(1), rel_v(2));
+                    push_tri(&mut triangles, &mut edges, a, b, c, color, cell_idx as u64);
+                }
+                9 => {
+                    let (a, b, c, d) = (rel_v(0), rel_v(1), rel_v(2), rel_v(3));
+                    push_quad(
+                        &mut triangles,
+                        &mut edges,
+                        [a, b, c, d],
+                        color,
+                        cell_idx as u64,
+                    );
+                }
+                10 => {
+                    // VTK_TETRA: 4 triangular faces
+                    let v = [rel_v(0), rel_v(1), rel_v(2), rel_v(3)];
+                    const TET_FACES: [[usize; 3]; 4] = [[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]];
+                    for f in TET_FACES {
+                        push_tri(
+                            &mut triangles,
+                            &mut edges,
+                            v[f[0]],
+                            v[f[1]],
+                            v[f[2]],
+                            color,
+                            cell_idx as u64,
+                        );
+                    }
+                }
+                12 => {
+                    // VTK_HEXAHEDRON: 6 outward quads (color each face by average face scalar for rich point-field shading)
+                    const HEX_FACES: [[usize; 4]; 6] = [
+                        [0, 3, 2, 1],
+                        [4, 5, 6, 7],
+                        [0, 1, 5, 4],
+                        [3, 7, 6, 2],
+                        [0, 4, 7, 3],
+                        [1, 2, 6, 5],
+                    ];
+                    for face in HEX_FACES {
+                        let face_color = match (field_ref, &stats) {
+                            (Some(f), Some(st)) if f.association == Association::Point => {
+                                let face_pts = [
+                                    verts[face[0]],
+                                    verts[face[1]],
+                                    verts[face[2]],
+                                    verts[face[3]],
+                                ];
+                                let val = average_point_scalar(f, &face_pts, vector_display);
+                                map_scalar_color(val, st.min, st.max, colormap)
+                            }
+                            _ => color,
+                        };
+                        push_quad(
+                            &mut triangles,
+                            &mut edges,
+                            [
+                                rel_v(face[0]),
+                                rel_v(face[1]),
+                                rel_v(face[2]),
+                                rel_v(face[3]),
+                            ],
+                            face_color,
+                            cell_idx as u64,
+                        );
+                    }
+                }
+                13 => {
+                    // VTK_WEDGE: 2 triangles + 3 quads
+                    let v = [rel_v(0), rel_v(1), rel_v(2), rel_v(3), rel_v(4), rel_v(5)];
+                    push_tri(
+                        &mut triangles,
+                        &mut edges,
+                        v[0],
+                        v[1],
+                        v[2],
+                        color,
+                        cell_idx as u64,
+                    );
+                    push_tri(
+                        &mut triangles,
+                        &mut edges,
+                        v[3],
+                        v[5],
+                        v[4],
+                        color,
+                        cell_idx as u64,
+                    );
+                    push_quad(
+                        &mut triangles,
+                        &mut edges,
+                        [v[0], v[3], v[4], v[1]],
+                        color,
+                        cell_idx as u64,
+                    );
+                    push_quad(
+                        &mut triangles,
+                        &mut edges,
+                        [v[1], v[4], v[5], v[2]],
+                        color,
+                        cell_idx as u64,
+                    );
+                    push_quad(
+                        &mut triangles,
+                        &mut edges,
+                        [v[2], v[5], v[3], v[0]],
+                        color,
+                        cell_idx as u64,
+                    );
+                }
+                14 => {
+                    // VTK_PYRAMID: 1 quad base + 4 triangular sides
+                    let v = [rel_v(0), rel_v(1), rel_v(2), rel_v(3), rel_v(4)];
+                    push_quad(
+                        &mut triangles,
+                        &mut edges,
+                        [v[0], v[3], v[2], v[1]],
+                        color,
+                        cell_idx as u64,
+                    );
+                    for side in [[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]] {
+                        push_tri(
+                            &mut triangles,
+                            &mut edges,
+                            v[side[0]],
+                            v[side[1]],
+                            v[side[2]],
+                            color,
+                            cell_idx as u64,
+                        );
+                    }
+                }
+                _ => {}
+            }
+            for &pt_idx in verts {
+                points.push(RenderPoint {
+                    p: to_rel(dataset.points[pt_idx as usize]),
+                    color,
+                    source_cell_id: cell_idx as u64,
+                });
+            }
+        }
+
+        // Build 3D velocity/vector glyph arrows if requested and a 3-component vector field exists.
+        let mut glyphs = Vec::new();
+        if show_velocity_glyphs && let Some(vec_field) = select_vector_field(&dataset, field_ref) {
+            let vec_stats = field_stats(vec_field, VectorDisplay::Magnitude);
+            let max_mag = vec_stats.max.max(1e-9) as f32;
+            let arrow_scale = (bounds.radius * 0.35) / max_mag;
+            match vec_field.association {
+                Association::Point => {
+                    let pt_stride = (dataset.points.len() / 256).max(1);
+                    for pt_idx in (0..dataset.points.len()).step_by(pt_stride) {
+                        if let Some(vec3) = read_vec3(vec_field, pt_idx) {
+                            let start = to_rel(dataset.points[pt_idx]);
+                            let tip = [
+                                start[0] + vec3[0] * arrow_scale,
+                                start[1] + vec3[1] * arrow_scale,
+                                start[2] + vec3[2] * arrow_scale,
+                            ];
+                            glyphs.push(RenderSegment {
+                                a: start,
+                                b: tip,
+                                color: [255, 224, 102],
+                            });
+                        }
+                    }
+                }
+                Association::Cell => {
+                    for cell_idx in (0..cell_count).step_by(stride) {
+                        if let Some(vec3) = read_vec3(vec_field, cell_idx) {
+                            let start = to_rel(cell_centroid_f64(&dataset, cell_idx));
+                            let tip = [
+                                start[0] + vec3[0] * arrow_scale,
+                                start[1] + vec3[1] * arrow_scale,
+                                start[2] + vec3[2] * arrow_scale,
+                            ];
+                            glyphs.push(RenderSegment {
+                                a: start,
+                                b: tip,
+                                color: [255, 224, 102],
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        // Overlay committed Slice and Contour polygons from GraphOutputs (supports multi-cell hex slices).
+        let mut overlay_edges = Vec::new();
+        if let Some(outs) = outputs {
+            for output in outs.values() {
+                match output {
+                    ExecutionOutput::Slice(slice) => {
+                        for poly in &slice.polygons {
+                            if poly.points.len() >= 2 {
+                                for i in 0..poly.points.len() {
+                                    let a = to_rel(poly.points[i]);
+                                    let b = to_rel(poly.points[(i + 1) % poly.points.len()]);
+                                    overlay_edges.push(RenderSegment {
+                                        a,
+                                        b,
+                                        color: [255, 96, 64],
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    ExecutionOutput::Contour(contour) => {
+                        for poly in &contour.polygons {
+                            if poly.points.len() >= 2 {
+                                for i in 0..poly.points.len() {
+                                    let a = to_rel(poly.points[i]);
+                                    let b = to_rel(poly.points[(i + 1) % poly.points.len()]);
+                                    overlay_edges.push(RenderSegment {
+                                        a,
+                                        b,
+                                        color: [80, 240, 255],
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let estimated_bytes = triangles.len() * std::mem::size_of::<RenderTri>()
+            + (edges.len() + glyphs.len() + overlay_edges.len())
+                * std::mem::size_of::<RenderSegment>()
+            + points.len() * std::mem::size_of::<RenderPoint>();
+
+        Arc::new(Self {
+            project_revision,
+            source_generation: dataset.source_generation,
+            quality,
+            decimation_stride: stride,
+            origin_f64: origin,
+            radius: bounds.radius,
+            dataset,
+            active_field: resolved_field_key,
+            field_stats: stats,
+            vector_display,
+            colormap,
+            triangles,
+            edges,
+            glyphs,
+            overlay_edges,
+            points,
+            estimated_bytes,
+        })
+    }
+}
+
+fn select_vector_field<'a>(dataset: &'a Dataset, active: Option<&'a Field>) -> Option<&'a Field> {
+    if let Some(f) = active
+        && f.components == 3
+    {
+        return Some(f);
+    }
+    for name in ["velocity", "U", "grad_pressure"] {
+        if let Some(f) = dataset.field(Association::Point, name)
+            && f.components == 3
+        {
+            return Some(f);
+        }
+        if let Some(f) = dataset.field(Association::Cell, name)
+            && f.components == 3
+        {
+            return Some(f);
+        }
+    }
+    dataset.fields.iter().find(|f| f.components == 3)
+}
+
+fn read_vec3(field: &Field, tuple_idx: usize) -> Option<[f32; 3]> {
+    if field.components != 3 {
+        return None;
+    }
+    let base = tuple_idx * 3;
+    let x = field.values.value_f64(base)?;
+    let y = field.values.value_f64(base + 1)?;
+    let z = field.values.value_f64(base + 2)?;
+    if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+        return None;
+    }
+    Some([x as f32, y as f32, z as f32])
+}
+
+fn cell_display_scalar(
+    field: &Field,
+    cell_idx: usize,
+    verts: &[u64],
+    vector_display: VectorDisplay,
+) -> f64 {
+    match field.association {
+        Association::Cell => evaluate_tuple_scalar(field, cell_idx, vector_display),
+        Association::Point => average_point_scalar(field, verts, vector_display),
+    }
+}
+
+fn average_point_scalar(field: &Field, verts: &[u64], vector_display: VectorDisplay) -> f64 {
+    if verts.is_empty() {
+        return f64::NAN;
+    }
+    let mut sum = 0.0;
+    for &pt in verts {
+        let v = evaluate_tuple_scalar(field, pt as usize, vector_display);
+        if !v.is_finite() {
+            return f64::NAN;
+        }
+        sum += v;
+    }
+    sum / verts.len() as f64
+}
+
+fn cell_centroid_f64(dataset: &Dataset, cell_idx: usize) -> [f64; 3] {
+    let start = if cell_idx == 0 {
+        0
+    } else {
+        dataset.cells.offsets[cell_idx - 1] as usize
+    };
+    let end = dataset.cells.offsets[cell_idx] as usize;
+    let verts = &dataset.cells.connectivity[start..end];
+    if verts.is_empty() {
+        return [0.0; 3];
+    }
+    let mut sum = [0.0_f64; 3];
+    for &vid in verts {
+        let p = dataset.points[vid as usize];
+        sum[0] += p[0];
+        sum[1] += p[1];
+        sum[2] += p[2];
+    }
+    let inv = 1.0 / verts.len() as f64;
+    [sum[0] * inv, sum[1] * inv, sum[2] * inv]
+}
+
+fn push_tri(
+    tris: &mut Vec<RenderTri>,
+    edges: &mut Vec<RenderSegment>,
+    a: [f32; 3],
+    b: [f32; 3],
+    c: [f32; 3],
+    color: [u8; 3],
+    source_cell_id: u64,
+) {
+    let normal = tri_normal(a, b, c);
+    tris.push(RenderTri {
+        p: [a, b, c],
+        normal,
+        color,
+        source_cell_id,
+    });
+    let edge_color = [32, 38, 48];
+    edges.push(RenderSegment {
+        a,
+        b,
+        color: edge_color,
+    });
+    edges.push(RenderSegment {
+        a: b,
+        b: c,
+        color: edge_color,
+    });
+    edges.push(RenderSegment {
+        a: c,
+        b: a,
+        color: edge_color,
+    });
+}
+
+fn push_quad(
+    tris: &mut Vec<RenderTri>,
+    edges: &mut Vec<RenderSegment>,
+    q: [[f32; 3]; 4],
+    color: [u8; 3],
+    source_cell_id: u64,
+) {
+    tris.push(RenderTri {
+        p: [q[0], q[1], q[2]],
+        normal: tri_normal(q[0], q[1], q[2]),
+        color,
+        source_cell_id,
+    });
+    tris.push(RenderTri {
+        p: [q[0], q[2], q[3]],
+        normal: tri_normal(q[0], q[2], q[3]),
+        color,
+        source_cell_id,
+    });
+    let edge_color = [32, 38, 48];
+    edges.push(RenderSegment {
+        a: q[0],
+        b: q[1],
+        color: edge_color,
+    });
+    edges.push(RenderSegment {
+        a: q[1],
+        b: q[2],
+        color: edge_color,
+    });
+    edges.push(RenderSegment {
+        a: q[2],
+        b: q[3],
+        color: edge_color,
+    });
+    edges.push(RenderSegment {
+        a: q[3],
+        b: q[0],
+        color: edge_color,
+    });
+}
+
+/// Maps `val` into `[min, max]` with perceptually ordered color stops; NaN/Inf render magenta.
+pub fn map_scalar_color(val: f64, min: f64, max: f64, colormap: ColorMap) -> [u8; 3] {
+    if !val.is_finite() {
+        return [255, 0, 220];
+    }
+    let span = max - min;
+    let t = if !span.is_finite() || span.abs() < 1e-12 {
+        0.5
+    } else {
+        ((val - min) / span).clamp(0.0, 1.0)
+    };
+    let stops: [[f64; 3]; 5] = match colormap {
+        ColorMap::Viridis => [
+            [68.0, 1.0, 84.0],
+            [59.0, 82.0, 139.0],
+            [33.0, 145.0, 140.0],
+            [94.0, 201.0, 98.0],
+            [253.0, 231.0, 37.0],
+        ],
+        ColorMap::Cividis => [
+            [0.0, 34.0, 78.0],
+            [65.0, 77.0, 107.0],
+            [125.0, 124.0, 120.0],
+            [190.0, 175.0, 111.0],
+            [253.0, 231.0, 55.0],
+        ],
+        ColorMap::Coolwarm => [
+            [59.0, 76.0, 192.0],
+            [124.0, 159.0, 249.0],
+            [221.0, 221.0, 221.0],
+            [244.0, 152.0, 122.0],
+            [180.0, 4.0, 38.0],
+        ],
+    };
+    let scaled = t * 4.0;
+    let idx = (scaled.floor() as usize).min(3);
+    let frac = scaled - idx as f64;
+    let a = stops[idx];
+    let b = stops[idx + 1];
+    [
+        (a[0] + (b[0] - a[0]) * frac).round() as u8,
+        (a[1] + (b[1] - a[1]) * frac).round() as u8,
+        (a[2] + (b[2] - a[2]) * frac).round() as u8,
+    ]
+}
+
+/// Quantitative pick readout resolved from exact `f64` dataset arrays (never from display RGB).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PickResult {
+    pub cell_id: u64,
+    pub cell_type: u8,
+    pub world_centroid_f64: [f64; 3],
+    pub field_name: Option<String>,
+    pub field_association: Option<Association>,
+    pub field_value_f64: Option<f64>,
+    pub vector_value_f64: Option<[f64; 3]>,
+    pub source_generation: u64,
+    pub from_preview: bool,
+}
+
+/// CPU Z-buffered framebuffer + cell-ID pick buffer uploaded as a `wgpu` texture in `eframe`.
+pub struct Framebuffer {
+    pub width: usize,
+    pub height: usize,
+    pub rgb: Vec<u8>,
+    pub depth: Vec<f32>,
+    pub pick_cell_id: Vec<Option<u64>>,
+    pub rasterized_pixels: usize,
+}
+
+impl Framebuffer {
+    pub fn new(width: usize, height: usize) -> Self {
+        let count = width * height;
+        Self {
+            width,
+            height,
+            rgb: vec![0; count * 3],
+            depth: vec![f32::INFINITY; count],
+            pick_cell_id: vec![None; count],
+            rasterized_pixels: 0,
+        }
+    }
+
+    pub fn clear(&mut self, bg: [u8; 3]) {
+        for px in self.rgb.chunks_exact_mut(3) {
+            px[0] = bg[0];
+            px[1] = bg[1];
+            px[2] = bg[2];
+        }
+        self.depth.fill(f32::INFINITY);
+        self.pick_cell_id.fill(None);
+        self.rasterized_pixels = 0;
+    }
+
+    /// Resolves pixel `(x, y)` to its source cell ID and queries exact `f64` values from `snapshot.dataset`.
+    pub fn pick(&self, snapshot: &RenderSnapshot, x: usize, y: usize) -> Option<PickResult> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        let cell_id = self.pick_cell_id[y * self.width + x]?;
+        let cell_idx = cell_id as usize;
+        if cell_idx >= snapshot.dataset.cells.types.len() {
+            return None;
+        }
+        let start = if cell_idx == 0 {
+            0
+        } else {
+            snapshot.dataset.cells.offsets[cell_idx - 1] as usize
+        };
+        let end = snapshot.dataset.cells.offsets[cell_idx] as usize;
+        let verts = &snapshot.dataset.cells.connectivity[start..end];
+        let world_centroid_f64 = cell_centroid_f64(&snapshot.dataset, cell_idx);
+
+        let active_field = snapshot
+            .active_field
+            .as_ref()
+            .and_then(|(assoc, name)| snapshot.dataset.field(*assoc, name));
+
+        let (field_name, field_association, field_value_f64, vector_value_f64) = match active_field
+        {
+            Some(f) => {
+                let scalar = cell_display_scalar(f, cell_idx, verts, snapshot.vector_display);
+                let vec3 = if f.components == 3 {
+                    match f.association {
+                        Association::Cell => read_vec3_f64(f, cell_idx),
+                        Association::Point => average_vec3_f64(f, verts),
+                    }
+                } else {
+                    None
+                };
+                (
+                    Some(f.name.clone()),
+                    Some(f.association),
+                    Some(scalar),
+                    vec3,
+                )
+            }
+            None => (None, None, None, None),
+        };
+
+        Some(PickResult {
+            cell_id,
+            cell_type: snapshot.dataset.cells.types[cell_idx],
+            world_centroid_f64,
+            field_name,
+            field_association,
+            field_value_f64,
+            vector_value_f64,
+            source_generation: snapshot.source_generation,
+            from_preview: snapshot.quality == RenderQuality::Preview,
+        })
+    }
+
+    pub fn fnv1a_hash(&self) -> u64 {
+        let mut h: u64 = 0xcbf29ce484222325;
+        for &b in &self.rgb {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        h
+    }
+}
+
+fn read_vec3_f64(field: &Field, tuple_idx: usize) -> Option<[f64; 3]> {
+    let base = tuple_idx * 3;
+    Some([
+        field.values.value_f64(base)?,
+        field.values.value_f64(base + 1)?,
+        field.values.value_f64(base + 2)?,
+    ])
+}
+
+fn average_vec3_f64(field: &Field, verts: &[u64]) -> Option<[f64; 3]> {
+    if verts.is_empty() {
+        return None;
+    }
+    let mut sum = [0.0_f64; 3];
+    for &v in verts {
+        let vec = read_vec3_f64(field, v as usize)?;
+        sum[0] += vec[0];
+        sum[1] += vec[1];
+        sum[2] += vec[2];
+    }
+    let inv = 1.0 / verts.len() as f64;
+    Some([sum[0] * inv, sum[1] * inv, sum[2] * inv])
+}
+
+/// Rasterizes `snapshot` into `fb` under `cam` and `representation`.
+///
+/// `shortcut: CPU Z-buffered rasterizer uploaded as a wgpu texture; upgrade to native wgpu mesh pipeline in Phase 05/B07.`
+pub fn render_snapshot(
+    snapshot: &RenderSnapshot,
+    cam: &Camera,
+    representation: RepresentationMode,
+    fb: &mut Framebuffer,
+) {
+    fb.clear([18, 22, 28]);
+
+    let eye = [
+        cam.distance * cam.pitch.cos() * cam.yaw.cos(),
+        cam.distance * cam.pitch.cos() * cam.yaw.sin(),
+        cam.distance * cam.pitch.sin(),
+    ];
+    let forward = norm3([-eye[0], -eye[1], -eye[2]]);
+    let right = norm3(cross3(forward, [0.0, 0.0, 1.0]));
+    let up = cross3(right, forward);
+    let light_dir = norm3([0.45, 0.35, 0.82]);
+
+    let w_f = fb.width as f32;
+    let h_f = fb.height as f32;
+    let f = 1.0 / (0.5 * cam.fov_y_rad).tan();
+    let aspect = (w_f / h_f.max(1.0)).max(0.1);
+    let ortho_scale = (cam.distance * (0.5 * cam.fov_y_rad).tan()).max(0.1);
+
+    let project = |p: [f32; 3]| -> Option<[f32; 3]> {
+        let rel = sub3(p, eye);
+        let cx = dot3(rel, right);
+        let cy = dot3(rel, up);
+        let cz = dot3(rel, forward);
+        if cz <= 0.05 {
+            return None;
+        }
+        let (ndc_x, ndc_y) = match cam.mode {
+            CameraMode::Perspective => ((cx * f / aspect) / cz, (cy * f) / cz),
+            CameraMode::Orthographic => (cx / (ortho_scale * aspect), cy / ortho_scale),
+        };
+        let sx = (ndc_x * 0.5 + 0.5) * w_f;
+        let sy = (0.5 - ndc_y * 0.5) * h_f;
+        Some([sx, sy, cz])
+    };
+
+    if matches!(
+        representation,
+        RepresentationMode::Surface | RepresentationMode::SurfaceWithEdges
+    ) {
+        for tri in &snapshot.triangles {
+            let (Some(s0), Some(s1), Some(s2)) =
+                (project(tri.p[0]), project(tri.p[1]), project(tri.p[2]))
+            else {
+                continue;
+            };
+            let area = edge(s0, s1, s2[0], s2[1]);
+            if area.abs() < 1e-4 {
+                continue;
+            }
+            let inv_area = 1.0 / area;
+
+            let min_x_f = s0[0].min(s1[0]).min(s2[0]);
+            let max_x_f = s0[0].max(s1[0]).max(s2[0]);
+            let min_y_f = s0[1].min(s1[1]).min(s2[1]);
+            let max_y_f = s0[1].max(s1[1]).max(s2[1]);
+            if max_x_f < 0.0 || min_x_f >= w_f || max_y_f < 0.0 || min_y_f >= h_f {
+                continue;
+            }
+            let min_x = min_x_f.floor().max(0.0) as usize;
+            let max_x = max_x_f.ceil().min(w_f - 1.0) as usize;
+            let min_y = min_y_f.floor().max(0.0) as usize;
+            let max_y = max_y_f.ceil().min(h_f - 1.0) as usize;
+
+            let diffuse = dot3(tri.normal, light_dir).abs();
+            let shade = 0.38 + 0.62 * diffuse;
+            let shaded = [
+                (tri.color[0] as f32 * shade).min(255.0) as u8,
+                (tri.color[1] as f32 * shade).min(255.0) as u8,
+                (tri.color[2] as f32 * shade).min(255.0) as u8,
+            ];
+
+            for py in min_y..=max_y {
+                let fy = py as f32 + 0.5;
+                for px in min_x..=max_x {
+                    let fx = px as f32 + 0.5;
+                    let w0 = edge(s1, s2, fx, fy) * inv_area;
+                    let w1 = edge(s2, s0, fx, fy) * inv_area;
+                    let w2 = edge(s0, s1, fx, fy) * inv_area;
+                    if w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0 {
+                        let z = w0 * s0[2] + w1 * s1[2] + w2 * s2[2];
+                        let idx = py * fb.width + px;
+                        if z < fb.depth[idx] {
+                            if fb.depth[idx].is_infinite() {
+                                fb.rasterized_pixels += 1;
+                            }
+                            fb.depth[idx] = z;
+                            fb.pick_cell_id[idx] = Some(tri.source_cell_id);
+                            let off = idx * 3;
+                            fb.rgb[off] = shaded[0];
+                            fb.rgb[off + 1] = shaded[1];
+                            fb.rgb[off + 2] = shaded[2];
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if matches!(
+        representation,
+        RepresentationMode::SurfaceWithEdges | RepresentationMode::Wireframe
+    ) {
+        let wire_override = if representation == RepresentationMode::Wireframe {
+            Some([180, 210, 240])
+        } else {
+            None
+        };
+        for seg in &snapshot.edges {
+            if let (Some(a), Some(b)) = (project(seg.a), project(seg.b)) {
+                draw_line(fb, a, b, wire_override.unwrap_or(seg.color), -0.005);
+            }
+        }
+    }
+
+    if representation == RepresentationMode::Points || snapshot.triangles.is_empty() {
+        for pt in &snapshot.points {
+            if let Some(s) = project(pt.p) {
+                draw_point(fb, s, pt.color, pt.source_cell_id);
+            }
+        }
+    }
+
+    for glyph in &snapshot.glyphs {
+        if let (Some(a), Some(b)) = (project(glyph.a), project(glyph.b)) {
+            draw_line(fb, a, b, glyph.color, -0.02);
+            draw_point_marker(fb, b, [255, 160, 48]);
+        }
+    }
+
+    for seg in &snapshot.overlay_edges {
+        if let (Some(a), Some(b)) = (project(seg.a), project(seg.b)) {
+            draw_line(fb, a, b, seg.color, -0.03);
+        }
+    }
+
+    draw_axes_triad(fb, right, up);
+}
+
+fn draw_line(fb: &mut Framebuffer, a: [f32; 3], b: [f32; 3], color: [u8; 3], z_bias: f32) {
+    let dx = b[0] - a[0];
+    let dy = b[1] - a[1];
+    let steps = dx.abs().max(dy.abs()).ceil() as usize;
+    if steps == 0 {
+        return;
+    }
+    let steps = steps.min(fb.width.max(fb.height) * 2);
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        let x = (a[0] + dx * t).round() as isize;
+        let y = (a[1] + dy * t).round() as isize;
+        if x < 0 || y < 0 || x >= fb.width as isize || y >= fb.height as isize {
+            continue;
+        }
+        let z = a[2] + (b[2] - a[2]) * t + z_bias;
+        let idx = (y as usize) * fb.width + (x as usize);
+        if z <= fb.depth[idx] {
+            if fb.depth[idx].is_infinite() {
+                fb.rasterized_pixels += 1;
+            }
+            fb.depth[idx] = z;
+            let off = idx * 3;
+            fb.rgb[off] = color[0];
+            fb.rgb[off + 1] = color[1];
+            fb.rgb[off + 2] = color[2];
+        }
+    }
+}
+
+fn draw_point(fb: &mut Framebuffer, s: [f32; 3], color: [u8; 3], cell_id: u64) {
+    let cx = s[0].round() as isize;
+    let cy = s[1].round() as isize;
+    for dy in -2..=2 {
+        for dx in -2..=2 {
+            let x = cx + dx;
+            let y = cy + dy;
+            if x < 0 || y < 0 || x >= fb.width as isize || y >= fb.height as isize {
+                continue;
+            }
+            let idx = (y as usize) * fb.width + (x as usize);
+            if s[2] <= fb.depth[idx] {
+                if fb.depth[idx].is_infinite() {
+                    fb.rasterized_pixels += 1;
+                }
+                fb.depth[idx] = s[2];
+                fb.pick_cell_id[idx] = Some(cell_id);
+                let off = idx * 3;
+                fb.rgb[off] = color[0];
+                fb.rgb[off + 1] = color[1];
+                fb.rgb[off + 2] = color[2];
+            }
+        }
+    }
+}
+
+fn draw_point_marker(fb: &mut Framebuffer, s: [f32; 3], color: [u8; 3]) {
+    let cx = s[0].round() as isize;
+    let cy = s[1].round() as isize;
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            let x = cx + dx;
+            let y = cy + dy;
+            if x >= 0 && y >= 0 && x < fb.width as isize && y < fb.height as isize {
+                let off = ((y as usize) * fb.width + (x as usize)) * 3;
+                fb.rgb[off] = color[0];
+                fb.rgb[off + 1] = color[1];
+                fb.rgb[off + 2] = color[2];
+            }
+        }
+    }
+}
+
+fn draw_axes_triad(fb: &mut Framebuffer, right: [f32; 3], up: [f32; 3]) {
+    if fb.width < 80 || fb.height < 80 {
+        return;
+    }
+    let origin = [36.0_f32, (fb.height - 36) as f32, 0.0];
+    let len = 24.0_f32;
+    let axes = [
+        ([1.0, 0.0, 0.0], [235, 85, 85]),
+        ([0.0, 1.0, 0.0], [95, 220, 110]),
+        ([0.0, 0.0, 1.0], [95, 155, 245]),
+    ];
+    for (axis, color) in axes {
+        let sx = origin[0] + dot3(axis, right) * len;
+        let sy = origin[1] - dot3(axis, up) * len;
+        draw_line(fb, origin, [sx, sy, 0.0], color, -1000.0);
+    }
+}
+
+fn sub3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn cross3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn norm3(a: [f32; 3]) -> [f32; 3] {
+    let l = dot3(a, a).sqrt();
+    if l > 1e-8 {
+        [a[0] / l, a[1] / l, a[2] / l]
+    } else {
+        [0.0, 0.0, 1.0]
+    }
+}
+
+fn tri_normal(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> [f32; 3] {
+    norm3(cross3(sub3(b, a), sub3(c, a)))
+}
+
+#[inline]
+fn edge(a: [f32; 3], b: [f32; 3], px: f32, py: f32) -> f32 {
+    (px - a[0]) * (b[1] - a[1]) - (py - a[1]) * (b[0] - a[0])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use isogaze_core::vtk_xml::parse_vtu_ascii;
+
+    const F_MESH: &str = include_str!("../../../fixtures/phase-02/f-mesh.vtu");
+    const F_CUBE: &str = include_str!("../../../fixtures/phase-02/f-cube.vtu");
+
+    #[test]
+    fn renders_pressure_and_velocity_on_f_mesh_with_distinct_hashes_and_exact_pick() {
+        let ds = Arc::new(parse_vtu_ascii(F_MESH, 1).unwrap());
+        let snap_pressure = RenderSnapshot::build(
+            ds.clone(),
+            None,
+            1,
+            RenderQuality::Exact,
+            Some((Association::Point, "pressure".into())),
+            VectorDisplay::Magnitude,
+            ColorMap::Viridis,
+            false,
+        );
+        let snap_velocity = RenderSnapshot::build(
+            ds,
+            None,
+            1,
+            RenderQuality::Exact,
+            Some((Association::Point, "velocity".into())),
+            VectorDisplay::Magnitude,
+            ColorMap::Viridis,
+            true,
+        );
+        assert!(!snap_velocity.glyphs.is_empty());
+
+        let mut cam = Camera::default();
+        cam.reset_to_bounds(snap_pressure.radius);
+        let mut fb = Framebuffer::new(320, 240);
+
+        render_snapshot(
+            &snap_pressure,
+            &cam,
+            RepresentationMode::SurfaceWithEdges,
+            &mut fb,
+        );
+        let hash_p = fb.fnv1a_hash();
+        assert!(fb.rasterized_pixels > 500);
+        let pick_p = fb.pick(&snap_pressure, 160, 120).expect("center hit");
+        assert_eq!(pick_p.field_name.as_deref(), Some("pressure"));
+        assert!(pick_p.field_value_f64.unwrap().is_finite());
+
+        render_snapshot(
+            &snap_velocity,
+            &cam,
+            RepresentationMode::SurfaceWithEdges,
+            &mut fb,
+        );
+        let hash_v = fb.fnv1a_hash();
+        assert_ne!(hash_p, hash_v, "pressure and velocity renders must differ");
+        let pick_v = fb.pick(&snap_velocity, 160, 120).expect("center hit");
+        assert_eq!(pick_v.field_name.as_deref(), Some("velocity"));
+        assert!(pick_v.vector_value_f64.is_some());
+    }
+
+    #[test]
+    fn camera_relative_rendering_preserves_exact_f64_pick_at_extreme_offset() {
+        let base = parse_vtu_ascii(F_CUBE, 1).unwrap();
+        let offset = 1.0e7_f64;
+        let shifted_points: Vec<[f64; 3]> = base
+            .points
+            .iter()
+            .map(|p| [p[0] + offset, p[1] + offset, p[2]])
+            .collect();
+        let shifted = Arc::new(
+            Dataset::new(2, shifted_points, base.cells.clone(), base.fields.to_vec()).unwrap(),
+        );
+        let snap = RenderSnapshot::build(
+            shifted,
+            None,
+            2,
+            RenderQuality::Exact,
+            Some((Association::Point, "pressure".into())),
+            VectorDisplay::Magnitude,
+            ColorMap::Cividis,
+            false,
+        );
+        let mut cam = Camera::default();
+        cam.reset_to_bounds(snap.radius);
+        let mut fb = Framebuffer::new(240, 180);
+        render_snapshot(&snap, &cam, RepresentationMode::Surface, &mut fb);
+        let pick = fb.pick(&snap, 120, 90).expect("cube hit at 1e7 offset");
+        assert!((pick.world_centroid_f64[0] - (offset + 0.5)).abs() < 1e-9);
+        assert!((pick.world_centroid_f64[1] - (offset + 0.5)).abs() < 1e-9);
+        assert!((pick.field_value_f64.unwrap() - 135.0).abs() < 1e-9);
+    }
+}

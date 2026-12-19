@@ -1,0 +1,6 @@
+# Keep text fixtures on stable LF line endings across macOS, Linux, and Windows
+# (even when core.autocrlf=true) so file sizes and SHA-256 digests stay identical.
+# Use text=auto so future binary fixtures (e.g., raw appended VTK) are not modified.
+fixtures/** text=auto eol=lf
+*.vtu text=auto eol=lf
+*.pvd text=auto eol=lf

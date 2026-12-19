@@ -25,3 +25,14 @@ cargo test --workspace --locked
 ```
 
 The reader and fixture specification are linked from [data contracts](docs/README.md). The recipe runs surface, slice, contour, cell threshold and point probe for the single canonical axis-aligned analytic hexahedron. The history command samples center pressure at each physical time listed in a supported PVD series. Binary/appended/compressed payloads, multiple pieces, other VTK dataset types and general-mesh operators remain out of scope for this first slice.
+
+## Desktop developer preview
+
+Run from the repository root:
+
+```sh
+cargo run --locked -p isogaze-desktop
+cargo run --locked -p isogaze-desktop -- --smoke
+```
+
+Open the bundled channel PVD to exercise file loading, catalog selection, physical time, slice, pressure history, and exact export. The smoke command needs an active graphical session and a working graphics backend. See the [channel fixture and exact references](docs/data/phase-03-openfoam-vtk.md) and the [preview plan](plans/03-preview.md).

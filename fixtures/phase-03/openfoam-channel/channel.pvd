@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<VTKFile type="Collection" version="0.1" byte_order="LittleEndian">
+  <Collection>
+    <DataSet timestep="0" group="" part="0" file="channel_0000.vtu"/>
+    <DataSet timestep="0.25" group="" part="0" file="channel_0001.vtu"/>
+    <DataSet timestep="0.75" group="" part="0" file="channel_0002.vtu"/>
+    <DataSet timestep="1.5" group="" part="0" file="channel_0003.vtu"/>
+  </Collection>
+</VTKFile>

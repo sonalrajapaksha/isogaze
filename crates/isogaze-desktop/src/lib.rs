@@ -1,0 +1,24 @@
+//! Native desktop workbench crate for Isogaze Phase 03 (`03A`/`03B` shell + `03C` workflow bridge).
+//!
+//! Reuses the Phase 01 `eframe` + `wgpu` + `egui_dock` + AccessKit desktop proof and binds every
+//! workspace command to shared [`isogaze_core`] datasets, catalogs, graphs, time series,
+//! atomic [`isogaze_core::publication::PublicationSink`] publication, project persistence, and
+//! exact CSV/SVG/PNG exports.
+
+pub mod app;
+pub mod catalog;
+pub mod hooks;
+pub mod jobs;
+pub mod native_open;
+pub mod outline;
+pub mod render;
+pub mod time;
+pub mod workflow_bridge;
+pub mod workspace;
+
+pub use app::{DesktopApp, DesktopConfig, run_desktop};
+pub use hooks::{
+    DesktopHooks, ExportRequest, HookAction, HookCapabilities, HookContext, NoopHooks,
+    ProjectRestore, ProjectSnapshot,
+};
+pub use workflow_bridge::CoreWorkflowHooks;

@@ -1,0 +1,65 @@
+name: Developer Preview Artifacts
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preview-artifacts-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Package preview (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-arm64
+            os: macos-15
+            python: python3
+          - platform: linux-x86_64
+            os: ubuntu-24.04
+            python: python3
+          - platform: windows-x86_64
+            os: windows-2025
+            python: python
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Verify pinned Rust toolchain
+        run: |
+          rustc --version
+          cargo --version
+      - name: Build locked release preview binaries
+        run: cargo build --workspace --release --locked
+      - name: Package and verify portable preview archive
+        run: ${{ matrix.python }} tools/package_preview.py --out-dir dist/preview --verify
+      - name: Upload portable preview artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: isogaze-preview-${{ matrix.platform }}
+          path: |
+            dist/preview/isogaze-preview-*
+          retention-days: 14
+          if-no-files-found: error
+
+  preview-result:
+    name: Preview packaging result
+    needs: [package]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      PACKAGE_RESULT: ${{ needs.package.result }}
+    steps:
+      - name: Require all platform packages
+        shell: bash
+        run: test "$PACKAGE_RESULT" = success
