@@ -1,10 +1,14 @@
 import json
+import gzip
+import shutil
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
 from vtkmodules.vtkIOXML import vtkXMLUnstructuredGridReader
+from vtkmodules.vtkIOGeometry import vtkOpenFOAMReader
+from vtkmodules.vtkIOHDF import vtkHDFWriter
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKER = ROOT / 'tools/vtk-adapter/worker.py'
@@ -37,6 +41,69 @@ class AdapterTests(unittest.TestCase):
                     self.assertEqual(mesh.GetPointData().GetNumberOfArrays(), 0)
                     self.assertEqual(mesh.GetCellData().GetNumberOfArrays(), 1)
                     self.assertEqual([mesh.GetCellData().GetArray(field).GetTuple1(i) for i in range(expected[1])], [135.] * expected[1])
+
+    def test_temporal_vtkhdf_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'time.vtkhdf'
+            output = Path(tmp) / 'out.vtu'
+            foam = vtkOpenFOAMReader()
+            foam.SetFileName(str(FIXTURES / 'openfoam-cube/case.foam'))
+            foam.CreateCellToPointOff()
+            foam.UpdateInformation()
+            writer = vtkHDFWriter()
+            writer.SetFileName(str(source))
+            writer.SetInputConnection(foam.GetOutputPort())
+            writer.SetWriteAllTimeSteps(True)
+            self.assertEqual(writer.Write(), 1)
+            request = {'format': 'vtkhdf', 'source': str(source), 'output': str(output), 'time': 1.0}
+            process = subprocess.run([sys.executable, str(WORKER)], input=json.dumps(request), text=True, capture_output=True)
+            self.assertEqual(json.loads(process.stdout)['status'], 'unsupported')
+            self.assertFalse(output.exists())
+
+    def test_exodus_physical_time(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for time, expected in ((0., 135.), (1., 150.)):
+                output = Path(tmp) / f'{time}.vtu'
+                request = {'format': 'exodus', 'source': str(FIXTURES / 'cube-time.e'), 'output': str(output), 'block': 'internalMesh', 'time': time, 'point_arrays': [], 'cell_arrays': ['p']}
+                process = subprocess.run([sys.executable, str(WORKER)], input=json.dumps(request), text=True, capture_output=True)
+                self.assertEqual(process.returncode, 0, process.stderr + process.stdout)
+                self.assertEqual(json.loads(process.stdout)['times'], [0., 1.])
+                reader = vtkXMLUnstructuredGridReader()
+                reader.SetFileName(str(output))
+                reader.Update()
+                self.assertEqual(reader.GetOutput().GetCellData().GetArray('p').GetTuple1(0), expected)
+
+    def test_openfoam_boundary_patch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / 'patch.vtu'
+            request = {'format': 'openfoam', 'source': str(FIXTURES / 'openfoam-cube/case.foam'), 'output': str(output), 'block': 'patch/walls', 'point_arrays': [], 'cell_arrays': ['p']}
+            process = subprocess.run([sys.executable, str(WORKER)], input=json.dumps(request), text=True, capture_output=True)
+            self.assertEqual(process.returncode, 0, process.stderr + process.stdout)
+            reader = vtkXMLUnstructuredGridReader()
+            reader.SetFileName(str(output))
+            reader.Update()
+            mesh = reader.GetOutput()
+            self.assertEqual(mesh.GetNumberOfCells(), 6)
+            self.assertEqual([mesh.GetCellType(i) for i in range(6)], [9] * 6)
+            self.assertEqual([mesh.GetCellData().GetArray('p').GetTuple1(i) for i in range(6)], [135.] * 6)
+
+    def test_openfoam_time_and_gzip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            case = Path(tmp) / 'case'
+            shutil.copytree(FIXTURES / 'openfoam-cube', case)
+            for relative in ('constant/polyMesh/points', '1/p'):
+                path = case / relative
+                path.with_suffix(path.suffix + '.gz').write_bytes(gzip.compress(path.read_bytes(), mtime=0))
+                path.unlink()
+            output = Path(tmp) / 'out.vtu'
+            request = {'format': 'openfoam', 'source': str(case / 'case.foam'), 'output': str(output), 'block': 'internalMesh', 'time': 1.0, 'point_arrays': [], 'cell_arrays': ['p']}
+            process = subprocess.run([sys.executable, str(WORKER)], input=json.dumps(request), text=True, capture_output=True)
+            self.assertEqual(process.returncode, 0, process.stderr + process.stdout)
+            self.assertEqual(json.loads(process.stdout)['times'], [0.0, 1.0])
+            reader = vtkXMLUnstructuredGridReader()
+            reader.SetFileName(str(output))
+            reader.Update()
+            self.assertEqual(reader.GetOutput().GetCellData().GetArray('p').GetTuple1(0), 150.)
 
     def test_unsupported_selection_and_output_overwrite(self):
         with tempfile.TemporaryDirectory() as tmp:

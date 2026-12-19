@@ -25,6 +25,7 @@ def run(request):
     from vtkmodules.vtkCommonDataModel import vtkCompositeDataSet
     from vtkmodules.vtkCommonExecutionModel import vtkStreamingDemandDrivenPipeline
     from vtkmodules.vtkIOXML import vtkXMLUnstructuredGridWriter
+    from vtkmodules.vtkFiltersCore import vtkAppendFilter
     from vtkmodules.vtkIOGeometry import vtkOpenFOAMReader
     from vtkmodules.vtkIOParallel import vtkPOpenFOAMReader
     from vtkmodules.vtkIOHDF import vtkHDFReader
@@ -54,6 +55,8 @@ def run(request):
     info = reader.GetOutputInformation(0)
     key = vtkStreamingDemandDrivenPipeline.TIME_STEPS()
     times = [info.Get(key, i) for i in range(info.Length(key))] if info.Has(key) else []
+    if kind == 'vtkhdf' and times:
+        raise Unsupported('temporal VTKHDF has not been validated')
     time = request.get('time')
     if time is not None and time not in times:
         raise Unsupported(f'time {time} is not present')
@@ -79,8 +82,8 @@ def run(request):
         if kind in ('openfoam', 'openfoam_decomposed'):
             patch = request.get('block', 'internalMesh')
             names = [reader.GetPatchArrayName(i) for i in range(reader.GetNumberOfPatchArrays())]
-            if patch != 'internalMesh' or patch not in names:
-                raise Unsupported('only internalMesh is supported')
+            if patch not in names:
+                raise Unsupported(f'patch must be one of {names}')
             reader.DisableAllPatchArrays()
             reader.SetPatchArrayStatus(patch, 1)
     if time is None:
@@ -105,6 +108,11 @@ def run(request):
         if len(leaves) != 1:
             raise Unsupported(f'expected one nonempty selected leaf, got {len(leaves)}')
         data = leaves[0]
+    if kind == 'openfoam' and data.IsA('vtkPolyData'):
+        convert = vtkAppendFilter()
+        convert.AddInputData(data)
+        convert.Update()
+        data = convert.GetOutput()
     if not data.IsA('vtkUnstructuredGrid'):
         raise Unsupported(f'unsupported output type {data.GetClassName()}')
     field_data = data.GetFieldData()
@@ -122,6 +130,9 @@ def run(request):
         requested = request.get(association + '_arrays')
         if requested is not None:
             attributes = getattr(copy, 'Get' + association.title() + 'Data')()
+            missing = [name for name in requested if not attributes.HasArray(name)]
+            if missing:
+                raise Unsupported(f'requested arrays are absent from selected block: {missing}')
             for i in reversed(range(attributes.GetNumberOfArrays())):
                 name = attributes.GetArrayName(i)
                 if name not in requested:

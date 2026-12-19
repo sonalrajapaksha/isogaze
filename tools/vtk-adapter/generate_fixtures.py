@@ -14,3 +14,16 @@ for writer_class, filename in ((vtkHDFWriter, 'cube.vtkhdf'), (vtkExodusIIWriter
     writer.SetInputDataObject(source.GetOutput())
     if writer.Write() != 1:
         raise RuntimeError(f'could not write {filename}')
+
+# The OpenFOAM fixture supplies two distinct physical times for the Exodus series.
+from vtkmodules.vtkIOGeometry import vtkOpenFOAMReader
+foam = vtkOpenFOAMReader()
+foam.SetFileName(str(root / 'fixtures/phase-04/openfoam-cube/case.foam'))
+foam.CreateCellToPointOff()
+foam.UpdateInformation()
+series = vtkExodusIIWriter()
+series.SetFileName(str(root / 'fixtures/phase-04/cube-time.e'))
+series.SetInputConnection(foam.GetOutputPort())
+series.WriteAllTimeStepsOn()
+if series.Write() != 1:
+    raise RuntimeError('could not write cube-time.e')
