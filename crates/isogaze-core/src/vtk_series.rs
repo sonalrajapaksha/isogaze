@@ -20,7 +20,7 @@
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{BufRead, BufReader, ErrorKind};
+use std::io::{BufRead, BufReader, ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
 
 use quick_xml::Reader;
@@ -31,7 +31,7 @@ use thiserror::Error;
 use crate::catalog::{VtuCatalog, catalog_vtu_ascii};
 use crate::graph::CancellationToken;
 use crate::operators::{OperatorError, probe_point_scalar};
-use crate::vtk_xml::{VtkXmlError, read_vtu_ascii};
+use crate::vtk_xml::{VtkXmlError, read_vtu_ascii, read_vtu_ascii_reader};
 use crate::{Association, Dataset, VtkDtype};
 
 /// One temporal dataset frame paired with its physical timestep.
@@ -80,6 +80,31 @@ pub struct PvdFrameCatalog {
 pub struct PvdCatalog {
     pub frames: Vec<PvdFrameCatalog>,
     pub reference_frame: VtuCatalog,
+}
+
+/// A single requested frame and the source I/O needed to produce it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SelectedFrame {
+    pub frame_index: usize,
+    pub frame: Frame,
+    /// Bytes read from the collection manifest, including buffered reads.
+    pub manifest_bytes_read: u64,
+    /// Bytes read from the selected frame, including buffered reads.
+    pub frame_bytes_read: u64,
+    pub frame_files_opened: usize,
+}
+
+struct CountingReader<R> {
+    inner: R,
+    bytes: u64,
+}
+
+impl<R: Read> Read for CountingReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let count = self.inner.read(buf)?;
+        self.bytes = self.bytes.saturating_add(count as u64);
+        Ok(count)
+    }
 }
 
 impl PointScalarHistory {
@@ -240,6 +265,13 @@ pub enum SeriesError {
     },
     #[error("frame {frame_index} has invalid source generation zero or overflow")]
     InvalidSourceGeneration { frame_index: usize },
+    #[error("frame index {frame_index} is outside collection of {frame_count} frames")]
+    FrameIndexOutOfRange {
+        frame_index: usize,
+        frame_count: usize,
+    },
+    #[error("source changed while reading: {path}")]
+    SourceChanged { path: PathBuf },
     #[error(
         "frame {frame_index} schema version {actual} does not match frame 0 schema version {expected}"
     )]
@@ -399,8 +431,125 @@ impl TimeSeries {
     }
 }
 
-/// Discovers `.pvd` frame timestamps/paths and catalogs frame 0 metadata without decoding numeric
-/// array payloads (supports B02 catalog/payload separation and physical time controls).
+/// Reads one frame without visiting the other frame files. The manifest is scanned in full,
+/// and the selected ASCII VTU is decoded in full; no array projection is performed.
+/// The caller supplies the generation associated with its source snapshot.
+pub fn read_selected_vtu_frame(
+    path: impl AsRef<Path>,
+    frame_index: usize,
+    source_generation: u64,
+) -> Result<SelectedFrame, SeriesError> {
+    if source_generation == 0 {
+        return Err(SeriesError::InvalidSourceGeneration { frame_index });
+    }
+    let path = path.as_ref();
+    let manifest = File::open(path).map_err(|source| SeriesError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let manifest_before = manifest.metadata().map_err(|source| SeriesError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let mut counted = CountingReader {
+        inner: manifest,
+        bytes: 0,
+    };
+    let entries = parse_pvd_entries(BufReader::new(&mut counted))?;
+    let manifest_bytes_read = counted.bytes;
+    ensure_unchanged(path, &manifest_before)?;
+    let frame_count = entries.len();
+    let entry = entries
+        .into_iter()
+        .nth(frame_index)
+        .ok_or(SeriesError::FrameIndexOutOfRange {
+            frame_index,
+            frame_count,
+        })?;
+    let base = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let canonical_base = std::fs::canonicalize(base).map_err(|source| SeriesError::Io {
+        path: base.to_path_buf(),
+        source,
+    })?;
+    let resolved = base.join(&entry.file);
+    let canonical = std::fs::canonicalize(&resolved).map_err(|source| {
+        if source.kind() == ErrorKind::NotFound {
+            SeriesError::MissingFrameFile {
+                frame_index,
+                file: entry.file.clone(),
+                path: resolved.clone(),
+            }
+        } else {
+            SeriesError::Io {
+                path: resolved.clone(),
+                source,
+            }
+        }
+    })?;
+    if !canonical.starts_with(&canonical_base) {
+        return Err(SeriesError::ParentTraversalNotAllowed {
+            frame_index,
+            value: entry.file,
+        });
+    }
+    let file = File::open(&canonical).map_err(|source| SeriesError::Io {
+        path: canonical.clone(),
+        source,
+    })?;
+    let before = file.metadata().map_err(|source| SeriesError::Io {
+        path: canonical.clone(),
+        source,
+    })?;
+    if !before.is_file() {
+        return Err(SeriesError::InvalidFileAttribute {
+            frame_index,
+            value: entry.file,
+            reason: "frame path does not refer to a regular file",
+        });
+    }
+    let mut counted = CountingReader {
+        inner: file,
+        bytes: 0,
+    };
+    let dataset = read_vtu_ascii_reader(BufReader::new(&mut counted), source_generation).map_err(
+        |source| SeriesError::FrameRead {
+            frame_index,
+            file: entry.file,
+            source,
+        },
+    )?;
+    let frame_bytes_read = counted.bytes;
+    ensure_unchanged(&canonical, &before)?;
+    ensure_unchanged(path, &manifest_before)?;
+    Ok(SelectedFrame {
+        frame_index,
+        frame: Frame {
+            time: entry.time,
+            dataset,
+        },
+        manifest_bytes_read,
+        frame_bytes_read,
+        frame_files_opened: 1,
+    })
+}
+
+fn ensure_unchanged(path: &Path, before: &std::fs::Metadata) -> Result<(), SeriesError> {
+    let after = std::fs::metadata(path).map_err(|source| SeriesError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    if before.len() != after.len() || before.modified().ok() != after.modified().ok() {
+        return Err(SeriesError::SourceChanged {
+            path: path.to_path_buf(),
+        });
+    }
+    Ok(())
+}
+
+/// Discovers frame paths and catalogs frame zero without decoding numeric payloads.
 pub fn catalog_vtu_series(path: impl AsRef<Path>) -> Result<PvdCatalog, SeriesError> {
     let pvd_path = path.as_ref();
     let file = File::open(pvd_path).map_err(|source| SeriesError::Io {

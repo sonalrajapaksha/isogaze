@@ -1,0 +1,7 @@
+# Selected PVD frame reads
+
+`vtk_series::read_selected_vtu_frame` reads one indexed frame of a PVD collection and assigns the caller's nonzero source generation. It scans the complete collection manifest and decodes the selected serial, uncompressed ASCII VTU in full. It does not open other frame payloads. The result reports manifest bytes, selected-frame bytes and opened frame files; these counters describe reads through this API, not filesystem cache or physical device traffic. A selected request does not establish cross-frame schema or topology compatibility.
+
+The reader rejects unsupported collection and VTU variants using the existing typed errors. It checks file length and modification time before and after reading, including a final manifest check. This is a best-effort concurrent edit check, not a content identity or snapshot guarantee; same-length edits with unchanged or coarse timestamps may evade it. The caller owns generation assignment and invalidation. Existing full-series discovery and loading retain their original behavior.
+
+The `phase04_selective_series` integration test uses the committed Phase 02 ASCII cube with a manifest whose unselected frame is absent. It checks the selected data against the existing reader, a known pressure value, the source-byte counts and typed selection errors. This is not evidence of field, block or ROI pushdown, reusable topology, arbitrary large collections, OpenFOAM case ingestion, VTKHDF or Exodus support.
