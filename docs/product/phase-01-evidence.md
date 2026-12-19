@@ -1,0 +1,25 @@
+# Phase 01 local evidence
+
+[Phase plan](../../plans/01-discovery.md) · [Discovery criteria](discovery.md) · [Benchmark gates](../quality/benchmarks.md)
+
+## Local development machine
+
+| Item | Observed |
+| --- | --- |
+| Hardware | Mac14,2, Apple M2, 8 physical cores, 8 GiB unified memory |
+| OS | macOS 26.2 build 25C56, ARM64 |
+| Local tools | Rust 1.96.0, Python 3.13.14 |
+| Reference status | Development machine. The master specifies 16 GB unified memory for reference workstation A. Local timings can establish that a workflow runs and guide investigation. Qualifying measurements still require the reference configuration. |
+
+## Work in progress
+
+| Work item | Initial evidence required |
+| --- | --- |
+| ParaView baseline and fixtures | Pinned version, reproduced workflow, exact fixture manifest and measured stage results. Record baseline settings and omissions. |
+| Parse/render prototype | Real fixture, validated outputs, observed render behavior and an explicit account of memory, cancellation, and untested platforms. |
+| Pilot recruitment and permission | 10–15 CFD/FEA interviews and separately recorded permission for each candidate dataset and for any attribution. No outreach or dataset sharing was performed. |
+| Architecture decision | Compare platform and backend evidence against [ADR 0001](../architecture/decisions/0001-rust-core-and-isolated-adapters.md). Keep it proposed until the evidence supports acceptance. |
+
+For each pilot interview, capture one recent workflow from input to exact output, the native reader/producer version, representative data scale, what slowed or failed, the workaround, acceptable wait, and willingness to evaluate. Record the technical issue separately from permissions to use data or quote the participant.
+
+The phase remains open until the exit criteria are demonstrated. Local prototype results carry their actual measurement scope.
