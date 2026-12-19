@@ -22,6 +22,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use quick_xml::Reader;
 use quick_xml::encoding::Decoder;
@@ -93,6 +94,54 @@ pub struct SelectedFrame {
     /// Bytes read from the selected frame, including buffered reads.
     pub frame_bytes_read: u64,
     pub frame_files_opened: usize,
+}
+
+/// An explicit revision authority for a source monitored by its owner.
+/// The owner must invalidate it when the collection or any referenced source changes.
+#[derive(Debug)]
+pub struct SourceGeneration(AtomicU64);
+
+impl Default for SourceGeneration {
+    fn default() -> Self {
+        Self(AtomicU64::new(1))
+    }
+}
+
+impl SourceGeneration {
+    pub fn current(&self) -> u64 {
+        self.0.load(Ordering::Acquire)
+    }
+
+    pub fn invalidate(&self) -> Result<u64, SeriesError> {
+        self.0
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+                current.checked_add(1)
+            })
+            .map(|previous| previous + 1)
+            .map_err(|_| SeriesError::GenerationExhausted)
+    }
+
+    pub fn read_frame(
+        &self,
+        path: impl AsRef<Path>,
+        frame_index: usize,
+        expected_generation: u64,
+        projection: Option<&[(Association, String)]>,
+    ) -> Result<SelectedFrame, SeriesError> {
+        self.require_current(expected_generation)?;
+        let result =
+            read_selected_vtu_frame_projected(path, frame_index, expected_generation, projection)?;
+        self.require_current(expected_generation)?;
+        Ok(result)
+    }
+
+    pub fn require_current(&self, expected: u64) -> Result<(), SeriesError> {
+        let current = self.current();
+        if expected != current {
+            return Err(SeriesError::StaleSourceGeneration { expected, current });
+        }
+        Ok(())
+    }
 }
 
 struct CountingReader<'a, R> {
@@ -275,6 +324,10 @@ pub enum SeriesError {
     },
     #[error("frame {frame_index} has invalid source generation zero or overflow")]
     InvalidSourceGeneration { frame_index: usize },
+    #[error("source generation {expected} is stale; current generation is {current}")]
+    StaleSourceGeneration { expected: u64, current: u64 },
+    #[error("source generation counter exhausted")]
+    GenerationExhausted,
     #[error("frame index {frame_index} is outside collection of {frame_count} frames")]
     FrameIndexOutOfRange {
         frame_index: usize,
