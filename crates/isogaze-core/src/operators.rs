@@ -590,17 +590,21 @@ pub fn threshold_cells(
 
 /// (5) Probes all point and cell fields at a point inside (or on the boundary of) a single
 /// canonical `VTK_HEXAHEDRON`, using exact trilinear interpolation for `Point` fields and
-/// preserving field associations in the result.
+/// preserving field associations in the result. Fields containing non-finite samples are omitted.
 pub fn probe_hex(dataset: &Dataset, point: [f64; 3]) -> Result<ProbeResult, OperatorError> {
     let hex = CanonicalHex::from_dataset(dataset)?;
     let parametric_coords = hex.parametric_coords(point)?;
     let weights = trilinear_weights(parametric_coords);
 
     let mut fields = Vec::with_capacity(dataset.fields.len());
-    for field in dataset.fields.iter() {
+    'fields: for field in dataset.fields.iter() {
         match field.association {
             Association::Point => {
-                let values = interpolate_point_field(field, &hex.point_indices, &weights)?;
+                let values = match interpolate_point_field(field, &hex.point_indices, &weights) {
+                    Ok(values) => values,
+                    Err(OperatorError::NonFiniteFieldValue { .. }) => continue,
+                    Err(error) => return Err(error),
+                };
                 fields.push(ProbedField {
                     name: field.name.clone(),
                     source_association: Association::Point,
@@ -613,15 +617,13 @@ pub fn probe_hex(dataset: &Dataset, point: [f64; 3]) -> Result<ProbeResult, Oper
             Association::Cell => {
                 let mut values = Vec::with_capacity(field.components);
                 for comp in 0..field.components {
-                    let value = field
+                    let Some(value) = field
                         .values
                         .value_f64(comp)
-                        .filter(|v| v.is_finite())
-                        .ok_or_else(|| OperatorError::NonFiniteFieldValue {
-                            association: Association::Cell,
-                            name: field.name.clone(),
-                            index: comp,
-                        })?;
+                        .filter(|value| value.is_finite())
+                    else {
+                        continue 'fields;
+                    };
                     values.push(value);
                 }
                 fields.push(ProbedField {
@@ -1406,7 +1408,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            probe_hex(&nan_point_field, [0.5, 0.5, 0.5]),
+            probe_point_scalar(&nan_point_field, "pressure", [0.5, 0.5, 0.5]),
             Err(OperatorError::NonFiniteFieldValue {
                 association: Association::Point,
                 name: "pressure".to_string(),

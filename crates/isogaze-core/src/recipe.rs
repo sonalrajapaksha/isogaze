@@ -73,6 +73,7 @@ pub fn execute_f_cube_recipe(
             Node {
                 id: NodeId(3),
                 operation: Operation::Slice {
+                    field: "pressure".into(),
                     normal: [0.0, 0.0, 1.0],
                     offset: 0.5,
                 },

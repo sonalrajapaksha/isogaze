@@ -18,6 +18,7 @@ pub enum Operation {
     },
     Surface,
     Slice {
+        field: String,
         normal: [f64; 3],
         offset: f64,
     },
@@ -113,8 +114,13 @@ impl GraphRevision {
 
 fn validate_parameters(node: &Node) -> Result<(), GraphError> {
     match &node.operation {
-        Operation::Slice { normal, offset } => {
-            if normal.iter().any(|v| !v.is_finite())
+        Operation::Slice {
+            normal,
+            offset,
+            field,
+        } => {
+            if field.trim().is_empty()
+                || normal.iter().any(|v| !v.is_finite())
                 || !offset.is_finite()
                 || normal.iter().all(|v| *v == 0.0)
             {
@@ -183,8 +189,14 @@ fn signature(nodes: &[Node]) -> u64 {
                 add(&generation.to_le_bytes());
             }
             Operation::Surface => add(b"surface"),
-            Operation::Slice { normal, offset } => {
+            Operation::Slice {
+                normal,
+                offset,
+                field,
+            } => {
                 add(b"slice");
+                add(&(field.len() as u64).to_le_bytes());
+                add(field.as_bytes());
                 for v in normal {
                     add(&v.to_bits().to_le_bytes());
                 }

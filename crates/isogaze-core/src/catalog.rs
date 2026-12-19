@@ -836,6 +836,7 @@ fn skip_data_array_payload<R: BufRead>(
 
     loop {
         buf.clear();
+        skip_raw_text(xml)?;
         match xml.read_event_into(&mut buf)? {
             Event::Text(_) | Event::CData(_) | Event::Comment(_) | Event::PI(_) => {
                 // Intentionally ignored: catalog discovery neither buffers nor parses payloads.
@@ -895,6 +896,31 @@ fn skip_data_array_payload<R: BufRead>(
     }
 
     Ok(())
+}
+
+/// Consumes character data straight from the underlying stream up to the next `<` or `&`, so
+/// quick-xml never copies a whole payload text node into its event buffer. Markup and entity
+/// references are left for `read_event_into`, which keeps validating them.
+fn skip_raw_text<R: BufRead>(xml: &mut Reader<R>) -> Result<(), VtkXmlError> {
+    let inner = xml.get_mut();
+    loop {
+        let available = inner
+            .fill_buf()
+            .map_err(|e| VtkXmlError::Xml(quick_xml::Error::Io(e.into())))?;
+        if available.is_empty() {
+            return Ok(());
+        }
+        match available.iter().position(|b| *b == b'<' || *b == b'&') {
+            Some(stop) => {
+                inner.consume(stop);
+                return Ok(());
+            }
+            None => {
+                let len = available.len();
+                inner.consume(len);
+            }
+        }
+    }
 }
 
 fn next_child_element<R: BufRead>(

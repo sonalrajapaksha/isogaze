@@ -28,7 +28,7 @@ use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use thiserror::Error;
 
-use crate::operators::{OperatorError, probe_hex};
+use crate::operators::{OperatorError, probe_point_scalar};
 use crate::vtk_xml::{VtkXmlError, read_vtu_ascii};
 use crate::{Association, Dataset, VtkDtype};
 
@@ -222,7 +222,7 @@ impl TimeSeries {
     }
 
     /// Samples a named scalar `Point` field at `point` across every frame using
-    /// [`crate::operators::probe_hex`], returning physical times and exact trilinear values.
+    /// [`crate::operators::probe_point_scalar`], returning physical times and exact trilinear values.
     pub fn probe_point_scalar_history(
         &self,
         field_name: &str,
@@ -242,60 +242,15 @@ impl TimeSeries {
 
         for (frame_index, frame) in self.frames.iter().enumerate() {
             let probe =
-                probe_hex(&frame.dataset, point).map_err(|source| SeriesError::Operator {
-                    frame_index,
-                    time: frame.time,
-                    source,
-                })?;
-            let field = probe.field(Association::Point, field_name).ok_or_else(|| {
-                SeriesError::Operator {
-                    frame_index,
-                    time: frame.time,
-                    source: OperatorError::MissingField {
-                        association: Association::Point,
-                        name: field_name.to_string(),
-                    },
-                }
-            })?;
-            if field.components != 1 {
-                return Err(SeriesError::Operator {
-                    frame_index,
-                    time: frame.time,
-                    source: OperatorError::NonScalarField {
-                        association: Association::Point,
-                        name: field.name.clone(),
-                        components: field.components,
-                    },
-                });
-            }
-            let value = field
-                .values
-                .first()
-                .copied()
-                .filter(|v| v.is_finite())
-                .ok_or_else(|| SeriesError::Operator {
-                    frame_index,
-                    time: frame.time,
-                    source: OperatorError::NonFiniteFieldValue {
-                        association: Association::Point,
-                        name: field.name.clone(),
-                        index: 0,
-                    },
-                })?;
-
-            if let Some(expected_dtype) = source_dtype {
-                if field.source_dtype != expected_dtype {
-                    return Err(SeriesError::FieldSchemaMismatch {
+                probe_point_scalar(&frame.dataset, field_name, point).map_err(|source| {
+                    SeriesError::Operator {
                         frame_index,
-                        reason: format!(
-                            "point field '{}' dtype {:?} differs from frame 0 dtype {:?}",
-                            field.name, field.source_dtype, expected_dtype
-                        ),
-                    });
-                }
-            } else {
-                source_dtype = Some(field.source_dtype);
-            }
+                        time: frame.time,
+                        source,
+                    }
+                })?;
+            source_dtype = Some(probe.source_dtype);
+            let value = probe.interpolated_value;
 
             samples.push(ScalarHistorySample {
                 time: frame.time,
@@ -314,7 +269,7 @@ impl TimeSeries {
     }
 
     /// Samples the trilinear point-scalar `"pressure"` history at `point` across all frames
-    /// using [`crate::operators::probe_hex`].
+    /// using [`crate::operators::probe_point_scalar`].
     pub fn probe_pressure_history(
         &self,
         point: [f64; 3],
@@ -396,12 +351,13 @@ pub fn read_vtu_series_with_base_generation(
             });
         }
 
-        let dataset =
-            read_vtu_ascii(&resolved, generation).map_err(|source| SeriesError::FrameRead {
+        let dataset = read_vtu_ascii(&canonical_resolved, generation).map_err(|source| {
+            SeriesError::FrameRead {
                 frame_index,
                 file: entry.file.clone(),
                 source,
-            })?;
+            }
+        })?;
         frames.push(Frame {
             time: entry.time,
             dataset,

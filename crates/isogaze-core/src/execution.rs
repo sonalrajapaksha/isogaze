@@ -10,9 +10,6 @@
 //!   with [`ExecutionError::UnsupportedPortConnection`] rather than executing against fabricated
 //!   data.
 //! - Applies each [`Operation`] to the corresponding analytic operator in [`crate::operators`].
-//!   Because [`Operation::Slice`] does not carry a field name in the current Phase 02 schema, it
-//!   interpolates the dataset's first 1-component [`Association::Point`] field and returns
-//!   [`ExecutionError::MissingSliceScalarField`] if none is present.
 //! - Checks [`may_publish`] against `authoritative_revision` and `cancellation` both before
 //!   execution starts and immediately before returning outputs, and checks cancellation before
 //!   every node. Stale or cancelled executions return no outputs.
@@ -23,7 +20,7 @@ use std::sync::Arc;
 use thiserror::Error;
 
 use crate::{
-    Association, Dataset,
+    Dataset,
     graph::{CancellationToken, GraphError, GraphRevision, Node, NodeId, Operation, may_publish},
     operators::{
         CellThreshold, ContourResult, OperatorError, Plane, ProbeResult, SliceResult,
@@ -314,17 +311,19 @@ fn execute_node(
                 })?;
             Ok(ExecutionOutput::Surface(result))
         }
-        Operation::Slice { normal, offset } => {
+        Operation::Slice {
+            normal,
+            offset,
+            field,
+        } => {
             let dataset = require_source_input(node, outputs)?;
-            let field_name = select_slice_scalar_point_field(dataset)
-                .ok_or(ExecutionError::MissingSliceScalarField { node: node.id })?;
             let result = slice_hex(
                 dataset,
                 Plane {
                     normal: *normal,
                     offset: *offset,
                 },
-                field_name,
+                field,
             )
             .map_err(|source| ExecutionError::Operator {
                 node: node.id,
@@ -396,14 +395,6 @@ fn require_source_input<'a>(
     }
 }
 
-fn select_slice_scalar_point_field(dataset: &Dataset) -> Option<&str> {
-    dataset
-        .fields
-        .iter()
-        .find(|field| field.association == Association::Point && field.components == 1)
-        .map(|field| field.name.as_str())
-}
-
 fn operation_kind(operation: &Operation) -> &'static str {
     match operation {
         Operation::Source { .. } => "source",
@@ -418,6 +409,7 @@ fn operation_kind(operation: &Operation) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Association;
     use crate::{VtkDtype, vtk_xml::parse_vtu_ascii};
 
     const F_CUBE: &str = include_str!("../../../fixtures/phase-02/f-cube.vtu");
@@ -448,6 +440,7 @@ mod tests {
                 Node {
                     id: NodeId(12),
                     operation: Operation::Slice {
+                        field: "pressure".into(),
                         normal: [0.0, 0.0, 1.0],
                         offset: 0.5,
                     },
@@ -836,6 +829,7 @@ mod tests {
                 Node {
                     id: NodeId(10),
                     operation: Operation::Slice {
+                        field: "pressure".into(),
                         normal: [0.0, 0.0, 1.0],
                         offset: 0.5,
                     },
@@ -845,9 +839,12 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(
+        assert!(matches!(
             execute_graph(&graph, no_point_scalars, 1, &CancellationToken::default()),
-            Err(ExecutionError::MissingSliceScalarField { node: NodeId(10) })
-        );
+            Err(ExecutionError::Operator {
+                node: NodeId(10),
+                source: OperatorError::MissingField { .. }
+            })
+        ));
     }
 }
