@@ -61,12 +61,22 @@ def run(request):
     if time is not None and time not in times:
         raise Unsupported(f'time {time} is not present')
     if kind == 'exodus':
-        block_names = [reader.GetElementBlockArrayName(i) for i in range(reader.GetNumberOfElementBlockArrays())]
+        object_kind = request.get('object_kind', 'element_block')
+        kinds = {'element_block': 'ElementBlock', 'node_set': 'NodeSet', 'side_set': 'SideSet'}
+        if object_kind not in kinds:
+            raise Unsupported(f'unsupported Exodus object kind {object_kind}')
+        objects = {}
+        for key, prefix in kinds.items():
+            names = [getattr(reader, f'Get{prefix}ArrayName')(i) for i in range(getattr(reader, f'GetNumberOf{prefix}Arrays')())]
+            objects[key] = names
+            for name in names:
+                getattr(reader, f'Set{prefix}ArrayStatus')(name, int(key == object_kind and name == request.get('block')))
         block = request.get('block')
-        if block not in block_names:
-            raise Unsupported(f'element block must be one of {block_names}')
-        for name in block_names:
-            reader.SetElementBlockArrayStatus(name, int(name == block))
+        if block not in objects[object_kind]:
+            raise Unsupported(f'{object_kind} must be one of {objects[object_kind]}')
+        if object_kind != 'element_block':
+            reader.GenerateImplicitNodeIdArrayOn()
+            reader.GenerateImplicitElementIdArrayOn()
         arrays = {}
         for association, prefix in [('point', 'PointResult'), ('cell', 'ElementResult')]:
             names = [getattr(reader, f'Get{prefix}ArrayName')(i) for i in range(getattr(reader, f'GetNumberOf{prefix}Arrays')())]
@@ -117,6 +127,17 @@ def run(request):
         raise Unsupported(f'unsupported output type {data.GetClassName()}')
     field_data = data.GetFieldData()
     metadata = {}
+    if kind == 'exodus' and object_kind != 'element_block':
+        metadata['object_kind'] = object_kind
+        metadata['object_name'] = block
+        ids = [('point', 'ImplicitNodeId')]
+        if object_kind == 'side_set':
+            ids.append(('cell', 'ImplicitElementId'))
+        for association, name in ids:
+            attributes = getattr(data, 'Get' + association.title() + 'Data')()
+            array = attributes.GetArray(name)
+            if array is not None:
+                metadata[name] = [array.GetVariantValue(j).ToString() for j in range(array.GetNumberOfValues())]
     for i in range(field_data.GetNumberOfArrays()):
         array = field_data.GetAbstractArray(i)
         name = array.GetName()

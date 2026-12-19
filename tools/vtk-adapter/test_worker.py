@@ -60,6 +60,23 @@ class AdapterTests(unittest.TestCase):
             self.assertEqual(json.loads(process.stdout)['status'], 'unsupported')
             self.assertFalse(output.exists())
 
+    def test_exodus_node_and_side_sets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cases = [('node_set', 'Unnamed set ID: 7', 4, ['1', '2', '3', '4']), ('side_set', 'Unnamed set ID: 8', 1, ['1', '2', '6', '5'])]
+            for kind, name, cells, nodes in cases:
+                output = Path(tmp) / (kind + '.vtu')
+                request = {'format': 'exodus', 'source': str(FIXTURES / 'cube-sets.e'), 'output': str(output), 'object_kind': kind, 'block': name, 'point_arrays': [], 'cell_arrays': []}
+                process = subprocess.run([sys.executable, str(WORKER)], input=json.dumps(request), text=True, capture_output=True)
+                self.assertEqual(process.returncode, 0, process.stderr + process.stdout)
+                metadata = json.loads(process.stdout)['metadata']
+                self.assertEqual(metadata['ImplicitNodeId'], nodes)
+                if kind == 'side_set':
+                    self.assertEqual(metadata['ImplicitElementId'], ['1'])
+                reader = vtkXMLUnstructuredGridReader()
+                reader.SetFileName(str(output))
+                reader.Update()
+                self.assertEqual(reader.GetOutput().GetNumberOfCells(), cells)
+
     def test_exodus_physical_time(self):
         with tempfile.TemporaryDirectory() as tmp:
             for time, expected in ((0., 135.), (1., 150.)):
