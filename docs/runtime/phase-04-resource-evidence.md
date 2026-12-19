@@ -7,7 +7,7 @@ The tests cover reservation refusal and release, projection extent overflow, key
 | Measure | Status and missing evidence |
 | --- | --- |
 | B01 | Partial: 1 GiB ASCII metadata scan measured below; bounds, chunking and composite comparisons remain pending. |
-| B02 | Pending: 900, 30k and 160k real hierarchy selection, page latency and matched indexing comparison. |
+| B02 | Partial: nested synthetic hierarchies at 900, 30k and 160k leaves measured below; indexed page latency and matched indexing comparison remain pending. |
 | B03 | Partial: admission refusal, bounded range streaming and process RSS measured below; physically stored data larger than twice RAM, GPU/shared-memory accounting, spill and allocation failure remain pending. |
 | B04 | Pending: 72-partition OpenFOAM archive, selected fields and times, source visit/byte counters and topology reuse. |
 | B09 | Partial functional evidence: one direct child is killed and reaped and a blocked producer observes cancellation. Pending: repeated acknowledgement latency, chunked reader stop time, hierarchical selection/cancel, prior output preservation under load, shared dependencies and child process trees. |
@@ -39,4 +39,20 @@ The B03 subset read the last 64 MiB of a 17,179,869,185-byte sparse logical file
 
 For the B09 subset, a callback requested cancellation after ten 65,536-byte chunks, then the stream returned a cancellation error and released its reservation. The same-thread cancellation-to-return measurement was 1–2 microseconds in 10 trials, with peak RSS 1,622,016 bytes. It does not measure user-facing acknowledgement, asynchronous request delivery, blocking I/O cancellation, a native scientific reader, a destination commit, shared work or device drain.
 
-On macOS the optional `supervise_adapter_no_fork` profile denies process creation, so a single-process adapter cannot fork a detached descendant; a test verifies that `fork` fails. It uses the deprecated system `sandbox-exec` and an otherwise permissive profile, and it does not provide general sandboxing, support adapters that require subprocesses, or contain pre-existing external processes. Process RSS is measured by the probe harness but is not enforced by this primitive; this macOS host rejects setting a virtual-memory `ulimit -v`. Hierarchical VTM selection is being developed on the format lane and needs coordinated integration before hierarchy timing and cancellation can be measured.
+On macOS the optional `supervise_adapter_no_fork` profile denies process creation, so a single-process adapter cannot fork a detached descendant; a test verifies that `fork` fails. It uses the deprecated system `sandbox-exec` and an otherwise permissive profile, and it does not provide general sandboxing, support adapters that require subprocesses, or contain pre-existing external processes. Process RSS is measured by the probe harness but is not enforced by this primitive; this macOS host rejects setting a virtual-memory `ulimit -v`. The following section measures hierarchy selection and cancellation using the coordinated format revision.
+
+## 2026-12-20 nested multiblock probe
+
+`python3 tools/phase04_hierarchy_bench.py > results.csv` reproduces these measurements with the format lane pinned at `943ca1f` and the cancellation integration in this branch. Raw samples are [hierarchy-m2.csv](phase-04-evidence/hierarchy-m2.csv). The harness builds a release probe, generates two-level VTM manifests containing 900, 30,000 and 160,000 leaves, and verifies all catalog counts and the final leaf path. Every unselected leaf refers to a nonexistent file; the selected leaf refers to the Phase 02 cube and its eight points are checked. This verifies those unselected payloads are not required for selection, but does not measure physical I/O or visit counters. Ten runs per operation use warm or mixed cache, no baseline, and the same Apple M2/8 GiB host; load averages after the run were 5.58/4.47/4.57 and power state was uncontrolled.
+
+| Operation | Entries | Median | Range |
+| --- | ---: | ---: | ---: |
+| Manifest discovery | 900 | 1.415 ms | 0.603–2.173 ms |
+| Manifest discovery | 30,000 | 15.659 ms | 15.189–24.927 ms |
+| Manifest discovery | 160,000 | 92.549 ms | 89.932–98.938 ms |
+| Select and decode last leaf | 900 | 0.166 ms | 0.117–0.199 ms |
+| Select and decode last leaf | 30,000 | 0.165 ms | 0.132–0.206 ms |
+| Select and decode last leaf | 160,000 | 1.205 ms | 1.118–2.366 ms |
+| Cancel 160,000-leaf discovery to thread join | 160,000 | 0.118 ms | 0.103–0.130 ms |
+
+The 160,000-leaf manifest was 6,386,704 bytes with SHA-256 `f8c9f3b71bb23faeb6eb73b0b5ce2c60d015d6bab9d414edb0bdb363a6669786`. Cancellation is sent one millisecond after the worker starts; the harness checks a cancelled error but does not instrument the exact entry reached. The current catalog scans the entire manifest and selection scans its in-memory leaf list; it does not implement indexed browsing or UI page expansion. These are B02 and B09 subsets, not passes for their published gates, and they do not establish viewport responsiveness, a matched indexing gain, full native read cancellation, or prior-output preservation. Selection timing covers one tiny local VTU rather than large scientific payloads.
