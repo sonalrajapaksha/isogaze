@@ -318,8 +318,12 @@ pub enum SeriesError {
 
 impl TimeSeries {
     /// Validates and constructs a [`TimeSeries`] from ordered frames.
-    pub fn new(frames: Vec<Frame>) -> Result<Self, SeriesError> {
+    pub fn new(mut frames: Vec<Frame>) -> Result<Self, SeriesError> {
         validate_frames(&frames)?;
+        let topology = frames[0].dataset.cells.clone();
+        for frame in frames.iter_mut().skip(1) {
+            frame.dataset.cells = topology.clone();
+        }
         Ok(Self { frames })
     }
 
