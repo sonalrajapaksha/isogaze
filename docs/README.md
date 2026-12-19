@@ -4,10 +4,10 @@ The [master specification](../ParaView-Alternative-Master-Spec.md) defines produ
 
 | Area | Specification |
 | --- | --- |
-| Product | [Release scope and workflows](product/scope.md), [Discovery and commercial validation](product/discovery.md) |
+| Product | [Release scope and workflows](product/scope.md), [Discovery and commercial validation](product/discovery.md), [Phase 02 implementation status](product/phase-02-status.md) |
 | Design | [Workspace and screen specifications](design/workspace.md), [layout and workflow wireframes](design/layouts.md), [Interaction and accessibility](design/interaction.md) |
 | Architecture | [System boundaries and contracts](architecture/system.md), [Decision register](architecture/decisions/README.md) |
-| Data | [Canonical model](data/model.md), [Format compatibility](data/formats.md), [Indexing and storage](data/ingest.md) |
+| Data | [Canonical model](data/model.md), [Format compatibility](data/formats.md), [Indexing and storage](data/ingest.md), [Phase 02 fixtures](data/phase-02-fixtures.md), [Phase 02 time series](data/phase-02-time-series.md) |
 | Science | [Numerical contract](science/numerics.md), [Operator specifications](science/operators.md) |
 | Visualization | [3D viewport](visualization/viewport.md), [Charts, time and comparison](visualization/analysis.md) |
 | Runtime | [Graph and demand planning](runtime/graph.md), [Resources and job lifecycle](runtime/jobs.md) |

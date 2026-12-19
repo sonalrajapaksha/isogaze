@@ -1,0 +1,1501 @@
+//! Minimal Phase 02 ParaView Collection (`.pvd`) temporal source reader and point-scalar history.
+//!
+//! # Supported subset
+//! - Serial `<VTKFile type="Collection">` documents containing a single `<Collection>` element
+//!   with one or more `<DataSet>` entries.
+//! - Each `<DataSet>` must specify a finite physical `timestep` in strictly ascending order (no
+//!   duplicates), a local relative `.vtu` `file` path, an omitted or empty `group=""`, and an
+//!   omitted or single-part `part="0"`.
+//! - Each frame is loaded via [`crate::vtk_xml::read_vtu_ascii`] with a deterministic positive
+//!   `source_generation` and checked for cross-frame compatibility in `schema_version`, point
+//!   count, cell topology/connectivity, and field schema `(association, name, dtype, components)`.
+//!   Point coordinates and field values may vary across frames.
+//!
+//! # Explicit rejections
+//! Absolute paths, URI schemes, parent-directory traversal (`..`) or symlink escapes outside the
+//! collection directory, non-`.vtu` frame extensions, missing files, malformed XML/attributes,
+//! XML `DOCTYPE`/entity declarations, empty collections, non-ascending or duplicate timesteps,
+//! non-empty `group`, unsupported `part`, and cross-frame schema or topology mismatches all return
+//! typed [`SeriesError`] values.
+
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{BufRead, BufReader, ErrorKind};
+use std::path::{Component, Path, PathBuf};
+
+use quick_xml::Reader;
+use quick_xml::encoding::Decoder;
+use quick_xml::events::{BytesStart, Event};
+use thiserror::Error;
+
+use crate::operators::{OperatorError, probe_hex};
+use crate::vtk_xml::{VtkXmlError, read_vtu_ascii};
+use crate::{Association, Dataset, VtkDtype};
+
+/// One temporal dataset frame paired with its physical timestep.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Frame {
+    pub time: f64,
+    pub dataset: Dataset,
+}
+
+/// Ordered sequence of validated temporal frames sharing a compatible topology and field schema.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TimeSeries {
+    pub frames: Vec<Frame>,
+}
+
+/// One sampled point-scalar value at a physical timestep.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScalarHistorySample {
+    pub time: f64,
+    pub source_generation: u64,
+    pub value: f64,
+}
+
+/// Time history of a trilinearly probed point scalar field at a fixed xyz location.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PointScalarHistory {
+    pub field_name: String,
+    pub point: [f64; 3],
+    pub source_association: Association,
+    pub source_dtype: VtkDtype,
+    pub samples: Vec<ScalarHistorySample>,
+}
+
+impl PointScalarHistory {
+    /// Physical timesteps of all samples in ascending order.
+    pub fn times(&self) -> Vec<f64> {
+        self.samples.iter().map(|sample| sample.time).collect()
+    }
+
+    /// Trilinearly sampled scalar values aligned with [`Self::times`].
+    pub fn values(&self) -> Vec<f64> {
+        self.samples.iter().map(|sample| sample.value).collect()
+    }
+}
+
+/// Typed errors returned while reading, validating, or sampling a `.pvd` temporal series.
+#[derive(Debug, Error)]
+pub enum SeriesError {
+    #[error("failed to read PVD file {path}: {source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("XML syntax error: {0}")]
+    Xml(#[from] quick_xml::Error),
+    #[error("XML attribute error: {0}")]
+    XmlAttribute(#[from] quick_xml::events::attributes::AttrError),
+    #[error("UTF-8 decoding error: {0}")]
+    Encoding(#[from] quick_xml::encoding::EncodingError),
+    #[error("unexpected end of XML document while reading {context}")]
+    UnexpectedEof { context: &'static str },
+    #[error("missing required XML element <{0}>")]
+    MissingElement(&'static str),
+    #[error("duplicate XML element <{0}>")]
+    DuplicateElement(&'static str),
+    #[error("unexpected XML element <{element}> inside {context}")]
+    UnexpectedElement {
+        element: String,
+        context: &'static str,
+    },
+    #[error("unexpected text content inside {context}")]
+    UnexpectedText { context: &'static str },
+    #[error("missing required attribute '{attribute}' on <{element}>")]
+    MissingAttribute {
+        element: &'static str,
+        attribute: &'static str,
+    },
+    #[error("invalid attribute '{attribute}' on <{element}>: {value}")]
+    InvalidAttribute {
+        element: &'static str,
+        attribute: &'static str,
+        value: String,
+    },
+    #[error("unsupported VTKFile type '{0}'; only Collection (.pvd) is supported")]
+    UnsupportedCollectionType(String),
+    #[error("unsupported VTKFile compressor '{0}'; compressed collections are unsupported")]
+    UnsupportedCompression(String),
+    #[error("DataSet entry {frame_index} has unsupported non-empty group '{group}'")]
+    UnsupportedGroup { frame_index: usize, group: String },
+    #[error(
+        "DataSet entry {frame_index} has unsupported part '{part}'; only single part '0' is supported"
+    )]
+    UnsupportedPart { frame_index: usize, part: String },
+    #[error("collection contains no DataSet frames")]
+    EmptyCollection,
+    #[error("DataSet entry {frame_index} has invalid or non-finite timestep '{value}'")]
+    InvalidTimestep { frame_index: usize, value: String },
+    #[error("DataSet entry {frame_index} repeats timestep {time}")]
+    DuplicateTimestep { frame_index: usize, time: f64 },
+    #[error(
+        "DataSet entry {frame_index} has non-ascending timestep {current} after previous timestep {previous}"
+    )]
+    NonAscendingTimestep {
+        frame_index: usize,
+        previous: f64,
+        current: f64,
+    },
+    #[error("DataSet entry {frame_index} has invalid file attribute '{value}': {reason}")]
+    InvalidFileAttribute {
+        frame_index: usize,
+        value: String,
+        reason: &'static str,
+    },
+    #[error("DataSet entry {frame_index} uses unsupported URI scheme in file '{value}'")]
+    UnsupportedUriScheme { frame_index: usize, value: String },
+    #[error("DataSet entry {frame_index} uses disallowed absolute path '{value}'")]
+    AbsolutePathNotAllowed { frame_index: usize, value: String },
+    #[error("DataSet entry {frame_index} uses disallowed parent-directory traversal '{value}'")]
+    ParentTraversalNotAllowed { frame_index: usize, value: String },
+    #[error(
+        "DataSet entry {frame_index} references unsupported frame file '{file}'; only local .vtu files are supported"
+    )]
+    UnsupportedFrameExtension { frame_index: usize, file: String },
+    #[error("DataSet entry {frame_index} references missing frame file '{file}' ({path})")]
+    MissingFrameFile {
+        frame_index: usize,
+        file: String,
+        path: PathBuf,
+    },
+    #[error("failed to load frame {frame_index} ('{file}'): {source}")]
+    FrameRead {
+        frame_index: usize,
+        file: String,
+        #[source]
+        source: VtkXmlError,
+    },
+    #[error("frame {frame_index} has invalid source generation zero or overflow")]
+    InvalidSourceGeneration { frame_index: usize },
+    #[error(
+        "frame {frame_index} schema version {actual} does not match frame 0 schema version {expected}"
+    )]
+    SchemaMismatch {
+        frame_index: usize,
+        expected: u32,
+        actual: u32,
+    },
+    #[error(
+        "frame {frame_index} point count {actual} does not match frame 0 point count {expected}"
+    )]
+    PointCountMismatch {
+        frame_index: usize,
+        expected: usize,
+        actual: usize,
+    },
+    #[error("frame {frame_index} cell topology does not match frame 0: {reason}")]
+    TopologyMismatch {
+        frame_index: usize,
+        reason: &'static str,
+    },
+    #[error("frame {frame_index} field schema does not match frame 0: {reason}")]
+    FieldSchemaMismatch { frame_index: usize, reason: String },
+    #[error("operator failed on frame {frame_index} (t={time}): {source}")]
+    Operator {
+        frame_index: usize,
+        time: f64,
+        #[source]
+        source: OperatorError,
+    },
+}
+
+impl TimeSeries {
+    /// Validates and constructs a [`TimeSeries`] from ordered frames.
+    pub fn new(frames: Vec<Frame>) -> Result<Self, SeriesError> {
+        validate_frames(&frames)?;
+        Ok(Self { frames })
+    }
+
+    pub fn len(&self) -> usize {
+        self.frames.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.frames.is_empty()
+    }
+
+    /// Physical timesteps of all frames in order.
+    pub fn times(&self) -> Vec<f64> {
+        self.frames.iter().map(|frame| frame.time).collect()
+    }
+
+    /// Samples a named scalar `Point` field at `point` across every frame using
+    /// [`crate::operators::probe_hex`], returning physical times and exact trilinear values.
+    pub fn probe_point_scalar_history(
+        &self,
+        field_name: &str,
+        point: [f64; 3],
+    ) -> Result<PointScalarHistory, SeriesError> {
+        validate_frames(&self.frames)?;
+        if field_name.trim().is_empty() {
+            return Err(SeriesError::Operator {
+                frame_index: 0,
+                time: self.frames[0].time,
+                source: OperatorError::EmptyFieldName,
+            });
+        }
+
+        let mut samples = Vec::with_capacity(self.frames.len());
+        let mut source_dtype: Option<VtkDtype> = None;
+
+        for (frame_index, frame) in self.frames.iter().enumerate() {
+            let probe =
+                probe_hex(&frame.dataset, point).map_err(|source| SeriesError::Operator {
+                    frame_index,
+                    time: frame.time,
+                    source,
+                })?;
+            let field = probe.field(Association::Point, field_name).ok_or_else(|| {
+                SeriesError::Operator {
+                    frame_index,
+                    time: frame.time,
+                    source: OperatorError::MissingField {
+                        association: Association::Point,
+                        name: field_name.to_string(),
+                    },
+                }
+            })?;
+            if field.components != 1 {
+                return Err(SeriesError::Operator {
+                    frame_index,
+                    time: frame.time,
+                    source: OperatorError::NonScalarField {
+                        association: Association::Point,
+                        name: field.name.clone(),
+                        components: field.components,
+                    },
+                });
+            }
+            let value = field
+                .values
+                .first()
+                .copied()
+                .filter(|v| v.is_finite())
+                .ok_or_else(|| SeriesError::Operator {
+                    frame_index,
+                    time: frame.time,
+                    source: OperatorError::NonFiniteFieldValue {
+                        association: Association::Point,
+                        name: field.name.clone(),
+                        index: 0,
+                    },
+                })?;
+
+            if let Some(expected_dtype) = source_dtype {
+                if field.source_dtype != expected_dtype {
+                    return Err(SeriesError::FieldSchemaMismatch {
+                        frame_index,
+                        reason: format!(
+                            "point field '{}' dtype {:?} differs from frame 0 dtype {:?}",
+                            field.name, field.source_dtype, expected_dtype
+                        ),
+                    });
+                }
+            } else {
+                source_dtype = Some(field.source_dtype);
+            }
+
+            samples.push(ScalarHistorySample {
+                time: frame.time,
+                source_generation: frame.dataset.source_generation,
+                value,
+            });
+        }
+
+        Ok(PointScalarHistory {
+            field_name: field_name.to_string(),
+            point,
+            source_association: Association::Point,
+            source_dtype: source_dtype.expect("validated non-empty frames"),
+            samples,
+        })
+    }
+
+    /// Samples the trilinear point-scalar `"pressure"` history at `point` across all frames
+    /// using [`crate::operators::probe_hex`].
+    pub fn probe_pressure_history(
+        &self,
+        point: [f64; 3],
+    ) -> Result<PointScalarHistory, SeriesError> {
+        self.probe_point_scalar_history("pressure", point)
+    }
+}
+
+/// Reads a ParaView Collection (`.pvd`) file and loads its local relative `.vtu` frames using
+/// [`read_vtu_ascii`], assigning deterministic source generations `1, 2, ...`.
+pub fn read_vtu_series(path: impl AsRef<Path>) -> Result<TimeSeries, SeriesError> {
+    read_vtu_series_with_base_generation(path, 1)
+}
+
+/// Reads a ParaView Collection (`.pvd`) file and loads its local relative `.vtu` frames with
+/// consecutive positive source generations starting at `base_generation`.
+pub fn read_vtu_series_with_base_generation(
+    path: impl AsRef<Path>,
+    base_generation: u64,
+) -> Result<TimeSeries, SeriesError> {
+    if base_generation == 0 {
+        return Err(SeriesError::InvalidSourceGeneration { frame_index: 0 });
+    }
+    let pvd_path = path.as_ref();
+    let file = File::open(pvd_path).map_err(|source| SeriesError::Io {
+        path: pvd_path.to_path_buf(),
+        source,
+    })?;
+    let entries = parse_pvd_entries(BufReader::new(file))?;
+
+    let base_dir = pvd_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let canonical_base = std::fs::canonicalize(base_dir).map_err(|source| SeriesError::Io {
+        path: base_dir.to_path_buf(),
+        source,
+    })?;
+
+    let mut frames = Vec::with_capacity(entries.len());
+    for (frame_index, entry) in entries.into_iter().enumerate() {
+        let generation = base_generation
+            .checked_add(frame_index as u64)
+            .ok_or(SeriesError::InvalidSourceGeneration { frame_index })?;
+        let resolved = base_dir.join(&entry.file);
+        match std::fs::metadata(&resolved) {
+            Ok(meta) if meta.is_file() => {}
+            Ok(_) => {
+                return Err(SeriesError::InvalidFileAttribute {
+                    frame_index,
+                    value: entry.file,
+                    reason: "frame path does not refer to a regular file",
+                });
+            }
+            Err(source) if source.kind() == ErrorKind::NotFound => {
+                return Err(SeriesError::MissingFrameFile {
+                    frame_index,
+                    file: entry.file,
+                    path: resolved,
+                });
+            }
+            Err(source) => {
+                return Err(SeriesError::Io {
+                    path: resolved,
+                    source,
+                });
+            }
+        }
+
+        let canonical_resolved =
+            std::fs::canonicalize(&resolved).map_err(|source| SeriesError::Io {
+                path: resolved.clone(),
+                source,
+            })?;
+        if !canonical_resolved.starts_with(&canonical_base) {
+            return Err(SeriesError::ParentTraversalNotAllowed {
+                frame_index,
+                value: entry.file,
+            });
+        }
+
+        let dataset =
+            read_vtu_ascii(&resolved, generation).map_err(|source| SeriesError::FrameRead {
+                frame_index,
+                file: entry.file.clone(),
+                source,
+            })?;
+        frames.push(Frame {
+            time: entry.time,
+            dataset,
+        });
+    }
+
+    TimeSeries::new(frames)
+}
+
+struct PvdEntry {
+    time: f64,
+    file: String,
+}
+
+enum ChildEvent {
+    Tag {
+        name: String,
+        tag: BytesStart<'static>,
+        is_empty: bool,
+    },
+    End,
+}
+
+fn parse_pvd_entries<R: BufRead>(reader: R) -> Result<Vec<PvdEntry>, SeriesError> {
+    let mut xml = Reader::from_reader(reader);
+    let mut buf = Vec::new();
+    let mut parsed_entries: Option<Vec<PvdEntry>> = None;
+
+    loop {
+        buf.clear();
+        match xml.read_event_into(&mut buf)? {
+            Event::Decl(_) | Event::Comment(_) | Event::PI(_) => {}
+            Event::DocType(_) => {
+                return Err(SeriesError::UnexpectedElement {
+                    element: "DOCTYPE".to_string(),
+                    context: "document root",
+                });
+            }
+            Event::Text(e) => {
+                if !xml.decoder().decode(e.as_ref())?.trim().is_empty() {
+                    return Err(SeriesError::UnexpectedText {
+                        context: "document root",
+                    });
+                }
+            }
+            Event::CData(e) => {
+                if !xml.decoder().decode(e.as_ref())?.trim().is_empty() {
+                    return Err(SeriesError::UnexpectedText {
+                        context: "document root",
+                    });
+                }
+            }
+            Event::GeneralRef(_) => {
+                return Err(SeriesError::UnexpectedText {
+                    context: "document root",
+                });
+            }
+            Event::Start(e) => {
+                let name = decode_name(e.name().as_ref(), xml.decoder())?;
+                if parsed_entries.is_some() || name != "VTKFile" {
+                    return Err(SeriesError::UnexpectedElement {
+                        element: name,
+                        context: "document root",
+                    });
+                }
+                validate_vtk_file_attrs(&e, xml.decoder())?;
+                parsed_entries = Some(read_vtk_file(&mut xml, false)?);
+            }
+            Event::Empty(e) => {
+                let name = decode_name(e.name().as_ref(), xml.decoder())?;
+                if parsed_entries.is_some() || name != "VTKFile" {
+                    return Err(SeriesError::UnexpectedElement {
+                        element: name,
+                        context: "document root",
+                    });
+                }
+                validate_vtk_file_attrs(&e, xml.decoder())?;
+                parsed_entries = Some(read_vtk_file(&mut xml, true)?);
+            }
+            Event::End(e) => {
+                let name = decode_name(e.name().as_ref(), xml.decoder())?;
+                return Err(SeriesError::UnexpectedElement {
+                    element: name,
+                    context: "document root",
+                });
+            }
+            Event::Eof => break,
+        }
+    }
+
+    let entries = parsed_entries.ok_or(SeriesError::MissingElement("VTKFile"))?;
+    if entries.is_empty() {
+        return Err(SeriesError::EmptyCollection);
+    }
+    Ok(entries)
+}
+
+fn validate_vtk_file_attrs(tag: &BytesStart<'_>, decoder: Decoder) -> Result<(), SeriesError> {
+    let mut file_type: Option<String> = None;
+    let mut compressor: Option<String> = None;
+
+    for attr in tag.attributes() {
+        let attr = attr?;
+        let key = decode_name(attr.key.as_ref(), decoder)?;
+        let value = attr.decode_and_unescape_value(decoder)?.into_owned();
+        match key.as_str() {
+            "type" => file_type = Some(value),
+            "compressor" => compressor = Some(value),
+            _ => {}
+        }
+    }
+
+    let file_type = file_type.ok_or(SeriesError::MissingAttribute {
+        element: "VTKFile",
+        attribute: "type",
+    })?;
+    if file_type != "Collection" {
+        return Err(SeriesError::UnsupportedCollectionType(file_type));
+    }
+    if let Some(comp) = compressor
+        && !comp.trim().is_empty()
+    {
+        return Err(SeriesError::UnsupportedCompression(comp));
+    }
+    Ok(())
+}
+
+fn read_vtk_file<R: BufRead>(
+    xml: &mut Reader<R>,
+    is_empty: bool,
+) -> Result<Vec<PvdEntry>, SeriesError> {
+    if is_empty {
+        return Err(SeriesError::MissingElement("Collection"));
+    }
+
+    let mut buf = Vec::new();
+    let mut collection: Option<Vec<PvdEntry>> = None;
+
+    while let ChildEvent::Tag { name, is_empty, .. } = next_child_element(xml, &mut buf, "VTKFile")?
+    {
+        if name != "Collection" {
+            return Err(SeriesError::UnexpectedElement {
+                element: name,
+                context: "VTKFile",
+            });
+        }
+        if collection.is_some() {
+            return Err(SeriesError::DuplicateElement("Collection"));
+        }
+        collection = Some(read_collection(xml, is_empty)?);
+    }
+
+    collection.ok_or(SeriesError::MissingElement("Collection"))
+}
+
+fn read_collection<R: BufRead>(
+    xml: &mut Reader<R>,
+    is_empty: bool,
+) -> Result<Vec<PvdEntry>, SeriesError> {
+    if is_empty {
+        return Err(SeriesError::EmptyCollection);
+    }
+
+    let mut buf = Vec::new();
+    let mut entries = Vec::new();
+    let mut previous_time: Option<f64> = None;
+
+    while let ChildEvent::Tag {
+        name,
+        tag,
+        is_empty,
+    } = next_child_element(xml, &mut buf, "Collection")?
+    {
+        if name != "DataSet" {
+            return Err(SeriesError::UnexpectedElement {
+                element: name,
+                context: "Collection",
+            });
+        }
+        if !is_empty {
+            expect_empty_element(xml, "DataSet")?;
+        }
+
+        let frame_index = entries.len();
+        let entry = parse_dataset_entry(&tag, xml.decoder(), frame_index)?;
+        if let Some(prev) = previous_time {
+            if entry.time == prev {
+                return Err(SeriesError::DuplicateTimestep {
+                    frame_index,
+                    time: entry.time,
+                });
+            }
+            if entry.time < prev {
+                return Err(SeriesError::NonAscendingTimestep {
+                    frame_index,
+                    previous: prev,
+                    current: entry.time,
+                });
+            }
+        }
+        previous_time = Some(entry.time);
+        entries.push(entry);
+    }
+
+    if entries.is_empty() {
+        return Err(SeriesError::EmptyCollection);
+    }
+    Ok(entries)
+}
+
+fn expect_empty_element<R: BufRead>(
+    xml: &mut Reader<R>,
+    element: &'static str,
+) -> Result<(), SeriesError> {
+    let mut buf = Vec::new();
+    match next_child_element(xml, &mut buf, element)? {
+        ChildEvent::End => Ok(()),
+        ChildEvent::Tag { name, .. } => Err(SeriesError::UnexpectedElement {
+            element: name,
+            context: element,
+        }),
+    }
+}
+
+fn parse_dataset_entry(
+    tag: &BytesStart<'_>,
+    decoder: Decoder,
+    frame_index: usize,
+) -> Result<PvdEntry, SeriesError> {
+    let mut timestep: Option<String> = None;
+    let mut group: Option<String> = None;
+    let mut part: Option<String> = None;
+    let mut file: Option<String> = None;
+
+    for attr in tag.attributes() {
+        let attr = attr?;
+        let key = decode_name(attr.key.as_ref(), decoder)?;
+        let value = attr.decode_and_unescape_value(decoder)?.into_owned();
+        let target = match key.as_str() {
+            "timestep" => Some(("timestep", &mut timestep)),
+            "group" => Some(("group", &mut group)),
+            "part" => Some(("part", &mut part)),
+            "file" => Some(("file", &mut file)),
+            _ => None,
+        };
+        if let Some((attribute, slot)) = target
+            && slot.replace(value.clone()).is_some()
+        {
+            return Err(SeriesError::InvalidAttribute {
+                element: "DataSet",
+                attribute,
+                value,
+            });
+        }
+    }
+
+    if let Some(group_val) = group
+        && !group_val.is_empty()
+    {
+        return Err(SeriesError::UnsupportedGroup {
+            frame_index,
+            group: group_val,
+        });
+    }
+
+    if let Some(part_val) = part
+        && part_val != "0"
+    {
+        return Err(SeriesError::UnsupportedPart {
+            frame_index,
+            part: part_val,
+        });
+    }
+
+    let raw_time = timestep.ok_or(SeriesError::MissingAttribute {
+        element: "DataSet",
+        attribute: "timestep",
+    })?;
+    let trimmed_time = raw_time.trim();
+    if trimmed_time.is_empty() {
+        return Err(SeriesError::InvalidTimestep {
+            frame_index,
+            value: raw_time,
+        });
+    }
+    let time = trimmed_time
+        .parse::<f64>()
+        .ok()
+        .filter(|t| t.is_finite())
+        .ok_or(SeriesError::InvalidTimestep {
+            frame_index,
+            value: raw_time,
+        })?;
+
+    let raw_file = file.ok_or(SeriesError::MissingAttribute {
+        element: "DataSet",
+        attribute: "file",
+    })?;
+    validate_relative_vtu_path(&raw_file, frame_index)?;
+
+    Ok(PvdEntry {
+        time,
+        file: raw_file,
+    })
+}
+
+fn validate_relative_vtu_path(raw: &str, frame_index: usize) -> Result<(), SeriesError> {
+    if raw.trim().is_empty() {
+        return Err(SeriesError::InvalidFileAttribute {
+            frame_index,
+            value: raw.to_string(),
+            reason: "file attribute must not be empty",
+        });
+    }
+    if raw != raw.trim() {
+        return Err(SeriesError::InvalidFileAttribute {
+            frame_index,
+            value: raw.to_string(),
+            reason: "file attribute must not contain leading or trailing whitespace",
+        });
+    }
+    if raw.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return Err(SeriesError::InvalidFileAttribute {
+            frame_index,
+            value: raw.to_string(),
+            reason: "file attribute contains control characters",
+        });
+    }
+    if raw.contains("://") {
+        return Err(SeriesError::UnsupportedUriScheme {
+            frame_index,
+            value: raw.to_string(),
+        });
+    }
+    if let Some(colon_idx) = raw.find(':') {
+        let prefix = &raw[..colon_idx];
+        if prefix.len() == 1 && prefix.as_bytes()[0].is_ascii_alphabetic() {
+            return Err(SeriesError::AbsolutePathNotAllowed {
+                frame_index,
+                value: raw.to_string(),
+            });
+        }
+        let looks_like_scheme = !prefix.is_empty()
+            && prefix.as_bytes()[0].is_ascii_alphabetic()
+            && prefix
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'));
+        if looks_like_scheme {
+            return Err(SeriesError::UnsupportedUriScheme {
+                frame_index,
+                value: raw.to_string(),
+            });
+        }
+        return Err(SeriesError::InvalidFileAttribute {
+            frame_index,
+            value: raw.to_string(),
+            reason: "file attribute must not contain ':'",
+        });
+    }
+
+    if raw.starts_with('/') || raw.starts_with('\\') {
+        return Err(SeriesError::AbsolutePathNotAllowed {
+            frame_index,
+            value: raw.to_string(),
+        });
+    }
+    if raw.split(['/', '\\']).any(|segment| segment == "..") {
+        return Err(SeriesError::ParentTraversalNotAllowed {
+            frame_index,
+            value: raw.to_string(),
+        });
+    }
+    if raw.contains('\\') {
+        return Err(SeriesError::InvalidFileAttribute {
+            frame_index,
+            value: raw.to_string(),
+            reason: "use POSIX forward slashes for relative frame paths",
+        });
+    }
+
+    let path = Path::new(raw);
+    if path.is_absolute() {
+        return Err(SeriesError::AbsolutePathNotAllowed {
+            frame_index,
+            value: raw.to_string(),
+        });
+    }
+    let mut has_normal = false;
+    for component in path.components() {
+        match component {
+            Component::Normal(_) => has_normal = true,
+            Component::CurDir => {}
+            Component::ParentDir => {
+                return Err(SeriesError::ParentTraversalNotAllowed {
+                    frame_index,
+                    value: raw.to_string(),
+                });
+            }
+            Component::RootDir | Component::Prefix(_) => {
+                return Err(SeriesError::AbsolutePathNotAllowed {
+                    frame_index,
+                    value: raw.to_string(),
+                });
+            }
+        }
+    }
+    if !has_normal {
+        return Err(SeriesError::InvalidFileAttribute {
+            frame_index,
+            value: raw.to_string(),
+            reason: "file attribute must identify a .vtu file",
+        });
+    }
+
+    let is_vtu = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("vtu"));
+    if !is_vtu {
+        return Err(SeriesError::UnsupportedFrameExtension {
+            frame_index,
+            file: raw.to_string(),
+        });
+    }
+
+    Ok(())
+}
+
+fn validate_frames(frames: &[Frame]) -> Result<(), SeriesError> {
+    let Some(first) = frames.first() else {
+        return Err(SeriesError::EmptyCollection);
+    };
+
+    if !first.time.is_finite() {
+        return Err(SeriesError::InvalidTimestep {
+            frame_index: 0,
+            value: first.time.to_string(),
+        });
+    }
+    if first.dataset.source_generation == 0 {
+        return Err(SeriesError::InvalidSourceGeneration { frame_index: 0 });
+    }
+
+    let reference = &first.dataset;
+    let reference_fields: HashMap<(Association, &str), (VtkDtype, usize)> = reference
+        .fields
+        .iter()
+        .map(|field| {
+            (
+                (field.association, field.name.as_str()),
+                (field.values.dtype(), field.components),
+            )
+        })
+        .collect();
+
+    let mut previous_time = first.time;
+    for (frame_index, frame) in frames.iter().enumerate().skip(1) {
+        if !frame.time.is_finite() {
+            return Err(SeriesError::InvalidTimestep {
+                frame_index,
+                value: frame.time.to_string(),
+            });
+        }
+        if frame.time == previous_time {
+            return Err(SeriesError::DuplicateTimestep {
+                frame_index,
+                time: frame.time,
+            });
+        }
+        if frame.time < previous_time {
+            return Err(SeriesError::NonAscendingTimestep {
+                frame_index,
+                previous: previous_time,
+                current: frame.time,
+            });
+        }
+        previous_time = frame.time;
+
+        let ds = &frame.dataset;
+        if ds.source_generation == 0 {
+            return Err(SeriesError::InvalidSourceGeneration { frame_index });
+        }
+        if ds.schema_version != reference.schema_version {
+            return Err(SeriesError::SchemaMismatch {
+                frame_index,
+                expected: reference.schema_version,
+                actual: ds.schema_version,
+            });
+        }
+        if ds.points.len() != reference.points.len() {
+            return Err(SeriesError::PointCountMismatch {
+                frame_index,
+                expected: reference.points.len(),
+                actual: ds.points.len(),
+            });
+        }
+        if ds.cells.types != reference.cells.types {
+            return Err(SeriesError::TopologyMismatch {
+                frame_index,
+                reason: "cell types differ",
+            });
+        }
+        if ds.cells.offsets != reference.cells.offsets {
+            return Err(SeriesError::TopologyMismatch {
+                frame_index,
+                reason: "cell offsets differ",
+            });
+        }
+        if ds.cells.connectivity != reference.cells.connectivity {
+            return Err(SeriesError::TopologyMismatch {
+                frame_index,
+                reason: "cell connectivity differs",
+            });
+        }
+
+        if ds.fields.len() != reference_fields.len() {
+            return Err(SeriesError::FieldSchemaMismatch {
+                frame_index,
+                reason: format!(
+                    "field count {} differs from frame 0 field count {}",
+                    ds.fields.len(),
+                    reference_fields.len()
+                ),
+            });
+        }
+        for field in ds.fields.iter() {
+            let key = (field.association, field.name.as_str());
+            let Some(&(expected_dtype, expected_components)) = reference_fields.get(&key) else {
+                return Err(SeriesError::FieldSchemaMismatch {
+                    frame_index,
+                    reason: format!(
+                        "unexpected {:?} field '{}' not present in frame 0",
+                        field.association, field.name
+                    ),
+                });
+            };
+            if field.values.dtype() != expected_dtype {
+                return Err(SeriesError::FieldSchemaMismatch {
+                    frame_index,
+                    reason: format!(
+                        "{:?} field '{}' dtype {:?} differs from frame 0 dtype {:?}",
+                        field.association,
+                        field.name,
+                        field.values.dtype(),
+                        expected_dtype
+                    ),
+                });
+            }
+            if field.components != expected_components {
+                return Err(SeriesError::FieldSchemaMismatch {
+                    frame_index,
+                    reason: format!(
+                        "{:?} field '{}' has {} components, expected {} from frame 0",
+                        field.association, field.name, field.components, expected_components
+                    ),
+                });
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn next_child_element<R: BufRead>(
+    xml: &mut Reader<R>,
+    buf: &mut Vec<u8>,
+    parent: &'static str,
+) -> Result<ChildEvent, SeriesError> {
+    loop {
+        buf.clear();
+        match xml.read_event_into(buf)? {
+            Event::Comment(_) | Event::PI(_) => {}
+            Event::Text(e) => {
+                if !xml.decoder().decode(e.as_ref())?.trim().is_empty() {
+                    return Err(SeriesError::UnexpectedText { context: parent });
+                }
+            }
+            Event::CData(e) => {
+                if !xml.decoder().decode(e.as_ref())?.trim().is_empty() {
+                    return Err(SeriesError::UnexpectedText { context: parent });
+                }
+            }
+            Event::GeneralRef(_) => {
+                return Err(SeriesError::UnexpectedText { context: parent });
+            }
+            Event::Start(e) => {
+                let name = decode_name(e.name().as_ref(), xml.decoder())?;
+                return Ok(ChildEvent::Tag {
+                    name,
+                    tag: e.into_owned(),
+                    is_empty: false,
+                });
+            }
+            Event::Empty(e) => {
+                let name = decode_name(e.name().as_ref(), xml.decoder())?;
+                return Ok(ChildEvent::Tag {
+                    name,
+                    tag: e.into_owned(),
+                    is_empty: true,
+                });
+            }
+            Event::End(e) => {
+                let name = decode_name(e.name().as_ref(), xml.decoder())?;
+                if name == parent {
+                    return Ok(ChildEvent::End);
+                }
+                return Err(SeriesError::UnexpectedElement {
+                    element: name,
+                    context: parent,
+                });
+            }
+            Event::Eof => return Err(SeriesError::UnexpectedEof { context: parent }),
+            Event::Decl(_) | Event::DocType(_) => {
+                return Err(SeriesError::UnexpectedElement {
+                    element: "declaration".to_string(),
+                    context: parent,
+                });
+            }
+        }
+    }
+}
+
+fn decode_name(bytes: &[u8], decoder: Decoder) -> Result<String, SeriesError> {
+    Ok(decoder.decode(bytes)?.into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use crate::{CellBlock, Field, NumericBuffer};
+
+    const F_CUBE: &str = include_str!("../../../fixtures/phase-02/f-cube.vtu");
+
+    static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let id = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "isogaze_vtk_series_{}_{}_{}",
+            std::process::id(),
+            label,
+            id
+        ));
+        fs::create_dir_all(&dir).expect("create temp test dir");
+        dir
+    }
+
+    fn fixture_pvd_path() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/time-series/f-time.pvd")
+    }
+
+    #[test]
+    fn reads_f_time_series_and_computes_exact_pressure_history() {
+        let series = read_vtu_series(fixture_pvd_path()).expect("F-TIME PVD should load");
+        assert_eq!(series.len(), 3);
+        assert_eq!(series.times(), vec![0.0, 0.5, 2.0]);
+        assert_eq!(series.frames[0].dataset.source_generation, 1);
+        assert_eq!(series.frames[1].dataset.source_generation, 2);
+        assert_eq!(series.frames[2].dataset.source_generation, 3);
+
+        let center = series
+            .probe_pressure_history([0.5, 0.5, 0.5])
+            .expect("center probe history should succeed");
+        assert_eq!(center.field_name, "pressure");
+        assert_eq!(center.source_association, Association::Point);
+        assert_eq!(center.source_dtype, VtkDtype::Float64);
+        assert_eq!(center.times(), vec![0.0, 0.5, 2.0]);
+        let expected_center = [130.0, 135.0, 145.0];
+        for (actual, expected) in center.values().into_iter().zip(expected_center) {
+            assert!((actual - expected).abs() <= 1e-12);
+        }
+        assert_eq!(
+            center
+                .samples
+                .iter()
+                .map(|s| s.source_generation)
+                .collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+
+        let interior = series
+            .probe_pressure_history([0.25, 0.5, 0.75])
+            .expect("interior probe history should succeed");
+        let expected_interior = [137.5, 142.5, 152.5];
+        for (actual, expected) in interior.values().into_iter().zip(expected_interior) {
+            assert!((actual - expected).abs() <= 1e-12);
+        }
+    }
+
+    #[test]
+    fn rejects_ordering_duplicate_non_finite_empty_and_unsupported_pvd_attrs() {
+        let dir = temp_dir("ordering");
+        fs::write(dir.join("a.vtu"), F_CUBE).unwrap();
+
+        let write_pvd = |name: &str, body: &str| {
+            let path = dir.join(name);
+            fs::write(&path, body).unwrap();
+            path
+        };
+
+        let dup = write_pvd(
+            "dup.pvd",
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<VTKFile type="Collection" version="0.1" byte_order="LittleEndian">
+  <Collection>
+    <DataSet timestep="0.5" group="" part="0" file="a.vtu"/>
+    <DataSet timestep="0.5" group="" part="0" file="a.vtu"/>
+  </Collection>
+</VTKFile>"#,
+        );
+        assert!(matches!(
+            read_vtu_series(&dup),
+            Err(SeriesError::DuplicateTimestep {
+                frame_index: 1,
+                time
+            }) if time == 0.5
+        ));
+
+        let desc = write_pvd(
+            "desc.pvd",
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<VTKFile type="Collection" version="0.1" byte_order="LittleEndian">
+  <Collection>
+    <DataSet timestep="1.0" group="" part="0" file="a.vtu"/>
+    <DataSet timestep="0.5" group="" part="0" file="a.vtu"/>
+  </Collection>
+</VTKFile>"#,
+        );
+        assert!(matches!(
+            read_vtu_series(&desc),
+            Err(SeriesError::NonAscendingTimestep {
+                frame_index: 1,
+                previous,
+                current
+            }) if previous == 1.0 && current == 0.5
+        ));
+
+        let nan_time = write_pvd(
+            "nan.pvd",
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<VTKFile type="Collection" version="0.1" byte_order="LittleEndian">
+  <Collection>
+    <DataSet timestep="NaN" group="" part="0" file="a.vtu"/>
+  </Collection>
+</VTKFile>"#,
+        );
+        assert!(matches!(
+            read_vtu_series(&nan_time),
+            Err(SeriesError::InvalidTimestep { frame_index: 0, .. })
+        ));
+
+        let empty = write_pvd(
+            "empty.pvd",
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<VTKFile type="Collection" version="0.1" byte_order="LittleEndian">
+  <Collection/>
+</VTKFile>"#,
+        );
+        assert!(matches!(
+            read_vtu_series(&empty),
+            Err(SeriesError::EmptyCollection)
+        ));
+
+        let non_empty_group = write_pvd(
+            "group.pvd",
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<VTKFile type="Collection" version="0.1" byte_order="LittleEndian">
+  <Collection>
+    <DataSet timestep="0.0" group="fluid" part="0" file="a.vtu"/>
+  </Collection>
+</VTKFile>"#,
+        );
+        assert!(matches!(
+            read_vtu_series(&non_empty_group),
+            Err(SeriesError::UnsupportedGroup { frame_index: 0, .. })
+        ));
+
+        let bad_part = write_pvd(
+            "part.pvd",
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<VTKFile type="Collection" version="0.1" byte_order="LittleEndian">
+  <Collection>
+    <DataSet timestep="0.0" group="" part="1" file="a.vtu"/>
+  </Collection>
+</VTKFile>"#,
+        );
+        assert!(matches!(
+            read_vtu_series(&bad_part),
+            Err(SeriesError::UnsupportedPart { frame_index: 0, .. })
+        ));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_unsafe_invalid_and_missing_file_references() {
+        let dir = temp_dir("paths");
+
+        let check_file_attr = |name: &str, file_attr: &str| {
+            let pvd = dir.join(name);
+            let xml = format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<VTKFile type="Collection" version="0.1" byte_order="LittleEndian">
+  <Collection>
+    <DataSet timestep="0.0" group="" part="0" file="{file_attr}"/>
+  </Collection>
+</VTKFile>"#
+            );
+            fs::write(&pvd, xml).unwrap();
+            read_vtu_series(&pvd)
+        };
+
+        assert!(matches!(
+            check_file_attr("abs.pvd", "/tmp/evil.vtu"),
+            Err(SeriesError::AbsolutePathNotAllowed { frame_index: 0, .. })
+        ));
+        assert!(matches!(
+            check_file_attr("win_abs.pvd", "C:/evil.vtu"),
+            Err(SeriesError::AbsolutePathNotAllowed { frame_index: 0, .. })
+        ));
+        assert!(matches!(
+            check_file_attr("uri_http.pvd", "https://example.com/a.vtu"),
+            Err(SeriesError::UnsupportedUriScheme { frame_index: 0, .. })
+        ));
+        assert!(matches!(
+            check_file_attr("uri_file.pvd", "file:a.vtu"),
+            Err(SeriesError::UnsupportedUriScheme { frame_index: 0, .. })
+        ));
+        assert!(matches!(
+            check_file_attr("parent.pvd", "../f-cube.vtu"),
+            Err(SeriesError::ParentTraversalNotAllowed { frame_index: 0, .. })
+        ));
+        assert!(matches!(
+            check_file_attr("ext.pvd", "mesh.vtp"),
+            Err(SeriesError::UnsupportedFrameExtension { frame_index: 0, .. })
+        ));
+        assert!(matches!(
+            check_file_attr("empty_file.pvd", ""),
+            Err(SeriesError::InvalidFileAttribute { frame_index: 0, .. })
+        ));
+        assert!(matches!(
+            check_file_attr("missing.pvd", "does_not_exist.vtu"),
+            Err(SeriesError::MissingFrameFile { frame_index: 0, .. })
+        ));
+
+        let doctype_pvd = dir.join("doctype.pvd");
+        fs::write(
+            &doctype_pvd,
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE VTKFile>
+<VTKFile type="Collection" version="0.1" byte_order="LittleEndian">
+  <Collection/>
+</VTKFile>"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            read_vtu_series(&doctype_pvd),
+            Err(SeriesError::UnexpectedElement { .. })
+        ));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn enforces_cross_frame_schema_and_topology_while_allowing_moving_geometry() {
+        let base = crate::vtk_xml::parse_vtu_ascii(F_CUBE, 1).unwrap();
+
+        // Moving geometry (shifted +0.1 in x) with identical topology and field schema is allowed.
+        let shifted_points: Vec<[f64; 3]> = base
+            .points
+            .iter()
+            .map(|&[x, y, z]| [x + 0.1, y, z])
+            .collect();
+        let moved =
+            Dataset::new(2, shifted_points, base.cells.clone(), base.fields.to_vec()).unwrap();
+        let moving_series = TimeSeries::new(vec![
+            Frame {
+                time: 0.0,
+                dataset: base.clone(),
+            },
+            Frame {
+                time: 1.0,
+                dataset: moved,
+            },
+        ])
+        .expect("moving geometry with unchanged topology and schema should be allowed");
+        let moved_probe = moving_series
+            .probe_pressure_history([0.5, 0.5, 0.5])
+            .expect("probe inside overlap of original and shifted cube should succeed");
+        assert!((moved_probe.samples[0].value - 135.0).abs() <= 1e-12);
+        // On frame 1, x=0.5 has parametric u = (0.5 - 0.1) / 1.0 = 0.4 => 100 + 10*0.4 + 20*0.5 + 40*0.5 = 134.0
+        assert!((moved_probe.samples[1].value - 134.0).abs() <= 1e-12);
+
+        // Field dtype mismatch (Float64 -> Float32 on pressure)
+        let mut wrong_dtype_fields = base.fields.to_vec();
+        wrong_dtype_fields[0] = Field {
+            name: "pressure".to_string(),
+            association: Association::Point,
+            components: 1,
+            values: NumericBuffer::F32(
+                vec![100.0, 110.0, 130.0, 120.0, 140.0, 150.0, 170.0, 160.0].into(),
+            ),
+        };
+        let wrong_dtype = Dataset::new(
+            2,
+            base.points.to_vec(),
+            base.cells.clone(),
+            wrong_dtype_fields,
+        )
+        .unwrap();
+        assert!(matches!(
+            TimeSeries::new(vec![
+                Frame {
+                    time: 0.0,
+                    dataset: base.clone(),
+                },
+                Frame {
+                    time: 1.0,
+                    dataset: wrong_dtype,
+                },
+            ]),
+            Err(SeriesError::FieldSchemaMismatch { frame_index: 1, .. })
+        ));
+
+        // Missing field in frame 1
+        let fewer_fields = Dataset::new(
+            2,
+            base.points.to_vec(),
+            base.cells.clone(),
+            base.fields[1..].to_vec(),
+        )
+        .unwrap();
+        assert!(matches!(
+            TimeSeries::new(vec![
+                Frame {
+                    time: 0.0,
+                    dataset: base.clone(),
+                },
+                Frame {
+                    time: 1.0,
+                    dataset: fewer_fields,
+                },
+            ]),
+            Err(SeriesError::FieldSchemaMismatch { frame_index: 1, .. })
+        ));
+
+        // Topology mismatch (different connectivity order)
+        let reordered_cells = CellBlock {
+            types: vec![12].into(),
+            offsets: vec![8].into(),
+            connectivity: vec![4, 5, 6, 7, 0, 1, 2, 3].into(),
+        };
+        let wrong_topo = Dataset::new(
+            2,
+            base.points.to_vec(),
+            reordered_cells,
+            base.fields.to_vec(),
+        )
+        .unwrap();
+        assert!(matches!(
+            TimeSeries::new(vec![
+                Frame {
+                    time: 0.0,
+                    dataset: base.clone(),
+                },
+                Frame {
+                    time: 1.0,
+                    dataset: wrong_topo,
+                },
+            ]),
+            Err(SeriesError::TopologyMismatch { frame_index: 1, .. })
+        ));
+
+        // Point count mismatch
+        let tetra = Dataset::new(
+            2,
+            vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+            ],
+            CellBlock {
+                types: vec![10].into(),
+                offsets: vec![4].into(),
+                connectivity: vec![0, 1, 2, 3].into(),
+            },
+            vec![],
+        )
+        .unwrap();
+        assert!(matches!(
+            TimeSeries::new(vec![
+                Frame {
+                    time: 0.0,
+                    dataset: base,
+                },
+                Frame {
+                    time: 1.0,
+                    dataset: tetra,
+                },
+            ]),
+            Err(SeriesError::PointCountMismatch {
+                frame_index: 1,
+                expected: 8,
+                actual: 4,
+            })
+        ));
+    }
+
+    #[test]
+    fn probe_history_reports_typed_errors_for_missing_field_non_scalar_outside_and_non_hex() {
+        let series = read_vtu_series(fixture_pvd_path()).unwrap();
+
+        assert!(matches!(
+            series.probe_point_scalar_history("missing", [0.5, 0.5, 0.5]),
+            Err(SeriesError::Operator {
+                frame_index: 0,
+                source: OperatorError::MissingField {
+                    association: Association::Point,
+                    ..
+                },
+                ..
+            })
+        ));
+        assert!(matches!(
+            series.probe_point_scalar_history("grad_pressure", [0.5, 0.5, 0.5]),
+            Err(SeriesError::Operator {
+                frame_index: 0,
+                source: OperatorError::NonScalarField {
+                    association: Association::Point,
+                    components: 3,
+                    ..
+                },
+                ..
+            })
+        ));
+        assert!(matches!(
+            series.probe_pressure_history([1.25, 0.5, 0.5]),
+            Err(SeriesError::Operator {
+                frame_index: 0,
+                source: OperatorError::PointOutsideDomain { .. },
+                ..
+            })
+        ));
+
+        // Unsupported geometry (tetrahedron)
+        let tetra = Dataset::new(
+            1,
+            vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+            ],
+            CellBlock {
+                types: vec![10].into(),
+                offsets: vec![4].into(),
+                connectivity: vec![0, 1, 2, 3].into(),
+            },
+            vec![Field {
+                name: "pressure".to_string(),
+                association: Association::Point,
+                components: 1,
+                values: NumericBuffer::F64(vec![1.0, 2.0, 3.0, 4.0].into()),
+            }],
+        )
+        .unwrap();
+        let tetra_series = TimeSeries::new(vec![Frame {
+            time: 0.0,
+            dataset: tetra,
+        }])
+        .unwrap();
+        assert!(matches!(
+            tetra_series.probe_pressure_history([0.2, 0.2, 0.2]),
+            Err(SeriesError::Operator {
+                frame_index: 0,
+                source: OperatorError::UnsupportedCellType {
+                    cell_index: 0,
+                    cell_type: 10,
+                },
+                ..
+            })
+        ));
+
+        // Manually constructed invalid (non-ascending) TimeSeries is still rejected on probe
+        let bad_manual = TimeSeries {
+            frames: vec![series.frames[1].clone(), series.frames[0].clone()],
+        };
+        assert!(matches!(
+            bad_manual.probe_pressure_history([0.5, 0.5, 0.5]),
+            Err(SeriesError::NonAscendingTimestep { frame_index: 1, .. })
+        ));
+    }
+}

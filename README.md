@@ -9,3 +9,19 @@ Isogaze is a planned Rust-native scientific visualization and post-processing wo
 - [Run or extend CI](docs/delivery/ci.md)
 
 The repository contains product specifications and development infrastructure. Product capabilities and performance targets are pending implementation and validation.
+
+## Headless Rust slice
+
+The initial Phase 02 workspace reads serial, uncompressed ASCII VTK XML UnstructuredGrid files (`.vtu`). It preserves the listed scalar dtypes, point/cell associations, component counts, topology and reports unsupported variants explicitly.
+
+```sh
+cargo run --locked -p isogaze -- demo
+cargo run --locked -p isogaze -- inspect fixtures/phase-02/f-mesh.vtu
+cargo run --locked -p isogaze -- validate fixtures/phase-02/f-mesh.vtu
+cargo run --locked -p isogaze -- validate fixtures/phase-02/f-cube.vtu
+cargo run --locked -p isogaze -- recipe fixtures/phase-02/f-cube.vtu
+cargo run --locked -p isogaze -- history fixtures/phase-02/time-series/f-time.pvd
+cargo test --workspace --locked
+```
+
+The reader and fixture specification are linked from [data contracts](docs/README.md). The recipe runs surface, slice, contour, cell threshold and point probe for the single canonical axis-aligned analytic hexahedron. The history command samples center pressure at each physical time listed in a supported PVD series. Binary/appended/compressed payloads, multiple pieces, other VTK dataset types and general-mesh operators remain out of scope for this first slice.
