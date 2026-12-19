@@ -1,5 +1,6 @@
 use isogaze_core::{
     Association,
+    graph::CancellationToken,
     vtk_multiblock::{MultiblockCatalog, MultiblockError},
 };
 use std::{
@@ -45,6 +46,16 @@ fn selects_nested_leaf_without_visiting_other_files() {
     assert!(matches!(
         catalog.read_block(&[2], 7, None),
         Err(MultiblockError::MissingBlock(_))
+    ));
+    let token = CancellationToken::default();
+    token.cancel();
+    assert!(matches!(
+        MultiblockCatalog::open_cancellable(&manifest, &token),
+        Err(MultiblockError::Cancelled)
+    ));
+    assert!(matches!(
+        catalog.read_block_cancellable(&[2, 5], 7, None, &token),
+        Err(MultiblockError::Cancelled)
     ));
     fs::remove_dir_all(dir).unwrap();
 }

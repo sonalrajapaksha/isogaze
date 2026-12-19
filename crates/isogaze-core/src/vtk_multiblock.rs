@@ -1,6 +1,7 @@
 //! Selective reader for local VTK XML multiblock manifests containing VTU leaves.
 use crate::{
     Association, Dataset,
+    graph::CancellationToken,
     vtk_series::{SeriesError, validate_relative_vtu_path},
     vtk_xml::{VtkXmlError, read_vtu_ascii_projected_reader},
 };
@@ -11,7 +12,7 @@ use quick_xml::{
 use std::{
     collections::HashSet,
     fs::File,
-    io::BufReader,
+    io::{BufReader, Read},
     path::{Path, PathBuf},
 };
 use thiserror::Error;
@@ -29,6 +30,8 @@ pub struct MultiblockCatalog {
 }
 #[derive(Debug, Error)]
 pub enum MultiblockError {
+    #[error("request cancelled")]
+    Cancelled,
     #[error("I/O at {path}: {source}")]
     Io {
         path: PathBuf,
@@ -49,6 +52,25 @@ pub enum MultiblockError {
     MissingBlock(Vec<usize>),
     #[error("cannot read selected block: {0}")]
     Vtu(#[from] VtkXmlError),
+}
+struct CancelReader<'a, R> {
+    inner: R,
+    token: &'a CancellationToken,
+}
+impl<R: Read> Read for CancelReader<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.token.is_cancelled() {
+            return Err(std::io::Error::other("request cancelled"));
+        }
+        self.inner.read(buf)
+    }
+}
+fn check_cancel(token: &CancellationToken) -> Result<(), MultiblockError> {
+    if token.is_cancelled() {
+        Err(MultiblockError::Cancelled)
+    } else {
+        Ok(())
+    }
 }
 fn attribute(
     tag: &BytesStart<'_>,
@@ -74,6 +96,13 @@ fn index(
 impl MultiblockCatalog {
     /// Reads only the manifest. Referenced files are opened only when selected.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, MultiblockError> {
+        Self::open_cancellable(path, &CancellationToken::default())
+    }
+    pub fn open_cancellable(
+        path: impl AsRef<Path>,
+        cancellation: &CancellationToken,
+    ) -> Result<Self, MultiblockError> {
+        check_cancel(cancellation)?;
         let path = path.as_ref();
         let file = File::open(path).map_err(|source| MultiblockError::Io {
             path: path.into(),
@@ -87,7 +116,10 @@ impl MultiblockCatalog {
             path: base.into(),
             source,
         })?;
-        let mut reader = Reader::from_reader(BufReader::new(file));
+        let mut reader = Reader::from_reader(BufReader::new(CancelReader {
+            inner: file,
+            token: cancellation,
+        }));
         let mut buf = Vec::new();
         let mut hierarchy = Vec::new();
         let mut elements = Vec::<String>::new();
@@ -97,7 +129,10 @@ impl MultiblockCatalog {
         let mut dataset_seen = false;
         loop {
             buf.clear();
-            let event = reader.read_event_into(&mut buf)?;
+            check_cancel(cancellation)?;
+            let event = reader.read_event_into(&mut buf);
+            check_cancel(cancellation)?;
+            let event = event?;
             let is_empty = matches!(&event, Event::Empty(_));
             match event {
                 Event::Start(tag) | Event::Empty(tag) => {
@@ -189,6 +224,7 @@ impl MultiblockCatalog {
         if !elements.is_empty() || !root_seen || !dataset_seen {
             return Err(MultiblockError::Unsupported("incomplete document".into()));
         }
+        check_cancel(cancellation)?;
         Ok(Self { base, blocks })
     }
     /// Opens a single selected VTU leaf. No other leaf is visited.
@@ -198,11 +234,30 @@ impl MultiblockCatalog {
         generation: u64,
         projection: Option<&[(Association, String)]>,
     ) -> Result<Dataset, MultiblockError> {
-        let entry = self
-            .blocks
-            .iter()
-            .find(|b| b.indices == indices)
-            .ok_or_else(|| MultiblockError::MissingBlock(indices.into()))?;
+        self.read_block_cancellable(
+            indices,
+            generation,
+            projection,
+            &CancellationToken::default(),
+        )
+    }
+    pub fn read_block_cancellable(
+        &self,
+        indices: &[usize],
+        generation: u64,
+        projection: Option<&[(Association, String)]>,
+        cancellation: &CancellationToken,
+    ) -> Result<Dataset, MultiblockError> {
+        check_cancel(cancellation)?;
+        let mut entry = None;
+        for block in &self.blocks {
+            check_cancel(cancellation)?;
+            if block.indices == indices {
+                entry = Some(block);
+                break;
+            }
+        }
+        let entry = entry.ok_or_else(|| MultiblockError::MissingBlock(indices.into()))?;
         let path = self.base.join(&entry.file);
         let path =
             std::fs::canonicalize(&path).map_err(|source| MultiblockError::Io { path, source })?;
@@ -212,10 +267,15 @@ impl MultiblockCatalog {
             ));
         }
         let file = File::open(&path).map_err(|source| MultiblockError::Io { path, source })?;
-        Ok(read_vtu_ascii_projected_reader(
-            BufReader::new(file),
+        let result = read_vtu_ascii_projected_reader(
+            BufReader::new(CancelReader {
+                inner: file,
+                token: cancellation,
+            }),
             generation,
             projection,
-        )?)
+        );
+        check_cancel(cancellation)?;
+        Ok(result?)
     }
 }
