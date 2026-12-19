@@ -88,9 +88,10 @@ impl RecentSources {
     }
 }
 
-/// Discovers bundled Phase 02 fixtures relative to the current directory or workspace root.
+/// Discovers bundled Phase 02 & Phase 03 fixtures relative to the current directory or workspace root.
 pub fn discover_workspace_fixtures() -> Vec<PathBuf> {
     let candidates = [
+        "fixtures/phase-03/openfoam-channel/channel.pvd",
         "fixtures/phase-02/f-mesh.vtu",
         "fixtures/phase-02/f-cube.vtu",
         "fixtures/phase-02/time-series/f-time.pvd",

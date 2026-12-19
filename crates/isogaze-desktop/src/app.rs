@@ -1,5 +1,6 @@
 //! Main `eframe` + `wgpu` + `egui_dock` + AccessKit desktop workbench application.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc::Receiver};
 use std::time::{Duration, Instant};
@@ -10,14 +11,18 @@ use isogaze_core::{
     Association, Dataset,
     catalog::VtuCatalog,
     execution::ExecutionOutput,
-    graph::{Node, NodeId, Operation},
+    export::{ExportArtifact, ExportError, FigureSpec, OverwritePolicy},
+    graph::{CancellationToken, Node, NodeId, Operation},
+    project::{PreviewProject, QualityMode},
     publication::{GraphOutputs, PublishedSnapshot},
     vtk_series::TimeSeries,
+    workflow::{OpenedSource, WorkflowOutputs, default_project_for_source},
 };
 
 use crate::catalog::{CatalogId, SortOrder, VirtualCatalog};
 use crate::hooks::{
-    DesktopHooks, HookAction, HookCapabilities, HookContext, ProjectRestore, ProjectSnapshot,
+    DesktopHooks, ExportRequest, HookAction, HookCapabilities, HookContext, ProjectRestore,
+    ProjectSnapshot,
 };
 use crate::jobs::{JobEvent, JobManager};
 use crate::native_open::{
@@ -31,6 +36,7 @@ use crate::render::{
     map_scalar_color, render_snapshot,
 };
 use crate::time::{TimeController, TimeInterpolationMode, TimeSeekMode};
+use crate::workflow_bridge::{from_core_quality, run_export_bundle, to_core_quality};
 use crate::workspace::{
     DockPane, LayoutPreset, PaletteCommand, ThemePreference, build_dock_state,
     filter_palette_commands,
@@ -129,9 +135,14 @@ pub struct DesktopApp {
 
     source_path: Option<PathBuf>,
     source_kind: Option<SourceKind>,
+    opened_source: Option<Arc<OpenedSource>>,
     pending_catalog: Option<VtuCatalog>,
     active_dataset: Option<Arc<Dataset>>,
     committed_outputs: Option<PublishedSnapshot<GraphOutputs>>,
+    workflow_project: Option<PreviewProject>,
+    committed_workflow: Option<PublishedSnapshot<WorkflowOutputs>>,
+    pending_reopen_project: Option<PreviewProject>,
+    last_export_artifacts: Vec<ExportArtifact>,
     committed_quality: RenderQuality,
     requested_quality: RenderQuality,
     recent_sources: RecentSources,
@@ -173,6 +184,8 @@ pub struct DesktopApp {
     smoke_log: Vec<String>,
     smoke_pressure_hash: u64,
     smoke_velocity_hash: u64,
+    smoke_temp_dir: Option<PathBuf>,
+    smoke_saved_sig: u64,
 }
 
 impl DesktopApp {
@@ -231,9 +244,14 @@ impl DesktopApp {
 
             source_path: None,
             source_kind: None,
+            opened_source: None,
             pending_catalog: None,
             active_dataset: None,
             committed_outputs: None,
+            workflow_project: None,
+            committed_workflow: None,
+            pending_reopen_project: None,
+            last_export_artifacts: Vec::new(),
             committed_quality: RenderQuality::Exact,
             requested_quality: RenderQuality::Exact,
             recent_sources: RecentSources::default(),
@@ -275,6 +293,8 @@ impl DesktopApp {
             smoke_log: Vec::new(),
             smoke_pressure_hash: 0,
             smoke_velocity_hash: 0,
+            smoke_temp_dir: None,
+            smoke_saved_sig: 0,
         };
 
         let startup_path = config
@@ -375,6 +395,7 @@ impl DesktopApp {
                 JobEvent::SourceLoaded {
                     path,
                     kind,
+                    opened_source,
                     dataset,
                     time_series,
                     ..
@@ -382,7 +403,8 @@ impl DesktopApp {
                     let label = file_label(&path);
                     self.source_path = Some(path.clone());
                     self.source_kind = Some(kind);
-                    self.recent_sources.push(path);
+                    self.opened_source = Some(Arc::clone(&opened_source));
+                    self.recent_sources.push(path.clone());
                     self.active_dataset = Some(dataset.clone());
                     self.active_field = self
                         .active_field
@@ -402,12 +424,130 @@ impl DesktopApp {
                     }
                     self.outline
                         .sync_source_generation(dataset.source_generation);
-                    self.run_pipeline_with_options(
-                        self.requested_quality,
-                        None,
-                        Duration::ZERO,
-                        format!("Commit {label}"),
-                    );
+
+                    // Prepare or resume the shared-core PreviewProject for this source.
+                    if let Some(reopened) = self.pending_reopen_project.take() {
+                        self.workflow_project = Some(reopened.clone());
+                        let time_frame = reopened
+                            .selected_time
+                            .and_then(|t| self.time.request_physical_time(t))
+                            .map(|(idx, _, req_id)| (idx, req_id));
+                        self.run_shared_workflow(
+                            reopened,
+                            time_frame,
+                            Duration::ZERO,
+                            format!("Reopen workflow {label}"),
+                        );
+                    } else {
+                        let default_proj_path =
+                            path.with_file_name("isogaze-desktop-preview.isogaze.json");
+                        self.workflow_project =
+                            default_project_for_source(&opened_source, &default_proj_path).ok();
+                        self.run_pipeline_with_options(
+                            self.requested_quality,
+                            None,
+                            Duration::ZERO,
+                            format!("Commit {label}"),
+                        );
+                    }
+                }
+                JobEvent::WorkflowCommitted {
+                    project,
+                    snapshot,
+                    quality,
+                    time_frame,
+                    ..
+                } => {
+                    let project = *project;
+                    let frame_idx = snapshot.output.frame_index;
+                    let wf_ds = self
+                        .opened_source
+                        .as_ref()
+                        .and_then(|s| s.frame_dataset(frame_idx))
+                        .or_else(|| self.active_dataset.clone());
+                    let had_prior = self.render_snapshot.is_some();
+
+                    self.workflow_project = Some(project.clone());
+                    self.committed_workflow = Some(snapshot.clone());
+                    self.committed_quality = quality;
+                    self.requested_quality = quality;
+
+                    // Mirror shared-core workflow outputs into GraphOutputs so 3D slice/contour
+                    // overlays and Inspector reflect the exact committed workflow revision.
+                    if let Some(ds) = wf_ds {
+                        let mut mirrored = BTreeMap::new();
+                        mirrored.insert(NodeId(1), ExecutionOutput::Source(Arc::clone(&ds)));
+                        mirrored.insert(
+                            NodeId(2),
+                            ExecutionOutput::Surface(snapshot.output.surface.clone()),
+                        );
+                        mirrored.insert(
+                            NodeId(3),
+                            ExecutionOutput::Slice(snapshot.output.slice.clone()),
+                        );
+                        mirrored.insert(
+                            NodeId(4),
+                            ExecutionOutput::Contour(snapshot.output.contour.clone()),
+                        );
+                        mirrored.insert(
+                            NodeId(5),
+                            ExecutionOutput::Threshold(snapshot.output.threshold.clone()),
+                        );
+                        mirrored.insert(
+                            NodeId(6),
+                            ExecutionOutput::Probe(snapshot.output.probe.clone()),
+                        );
+                        self.committed_outputs = Some(PublishedSnapshot {
+                            revision: snapshot.revision,
+                            graph_signature: snapshot.graph_signature,
+                            output: Arc::new(mirrored),
+                        });
+                        if let Ok(graph) = isogaze_core::workflow::build_workflow_graph(
+                            &project,
+                            ds.source_generation,
+                            snapshot.revision,
+                        ) {
+                            self.outline.replace_draft_nodes(graph.nodes().to_vec());
+                            self.outline.mark_committed(graph);
+                        }
+                        self.active_dataset = Some(ds);
+                    }
+
+                    if let Some((fi, req_id)) = time_frame
+                        && self.time.commit_frame(fi, req_id)
+                        && let Some(series) = self.time.series()
+                        && let Some(frame) = series.frames.get(fi)
+                    {
+                        self.time_input_text = format!("{:.3}", frame.time);
+                        if let Some(path) = &self.source_path {
+                            self.catalog.set_from_dataset(
+                                &file_label(path),
+                                &frame.dataset,
+                                Some((fi, series.frames.len(), frame.time)),
+                            );
+                        }
+                    }
+
+                    self.rebuild_render_snapshot();
+                    if !had_prior && let Some(snap) = &self.render_snapshot {
+                        self.camera.reset_to_bounds(snap.radius);
+                    }
+                    self.status_banner = Some((
+                        format!(
+                            "Committed workflow rev {} ({})",
+                            snapshot.revision,
+                            quality.label()
+                        ),
+                        false,
+                    ));
+                }
+                JobEvent::ExportCompleted { artifacts, .. } => {
+                    let count = artifacts.len();
+                    self.last_export_artifacts = artifacts;
+                    self.status_banner = Some((
+                        format!("Exported {count} verified exact artifact(s)"),
+                        false,
+                    ));
                 }
                 JobEvent::GraphCommitted {
                     graph,
@@ -716,6 +856,103 @@ impl DesktopApp {
         }
     }
 
+    fn run_shared_workflow(
+        &mut self,
+        project: PreviewProject,
+        time_frame: Option<(usize, u64)>,
+        delay: Duration,
+        label: String,
+    ) {
+        let Some(source) = self.opened_source.clone() else {
+            self.status_banner = Some(("Open a .vtu or .pvd dataset first".into(), true));
+            return;
+        };
+        self.requested_quality = from_core_quality(project.quality);
+        if let Err(err) = self
+            .jobs
+            .submit_workflow_run(label, project, source, time_frame, delay)
+        {
+            self.status_banner = Some((format!("Workflow rejected: {err}"), true));
+        }
+    }
+
+    fn run_exact_export(&mut self, request: ExportRequest, delay: Duration, label: String) {
+        let Some(wf_snap) = self.committed_workflow.clone() else {
+            self.status_banner = Some(("Run the shared workflow before exporting".into(), true));
+            return;
+        };
+        let Some(project) = self.workflow_project.clone() else {
+            self.status_banner = Some(("No PreviewProject available for export".into(), true));
+            return;
+        };
+        let Some(source) = self.opened_source.clone() else {
+            self.status_banner = Some(("No opened source available for export".into(), true));
+            return;
+        };
+        if let Err(err) = self.jobs.submit_export(
+            label,
+            Arc::clone(&wf_snap.output),
+            project,
+            source.sha256().to_string(),
+            request,
+            delay,
+        ) {
+            self.status_banner = Some((format!("Failed to queue export: {err}"), true));
+        }
+    }
+
+    fn save_project_to(&mut self, dest: PathBuf) -> Result<PathBuf, String> {
+        let Some(source) = self.opened_source.as_ref() else {
+            return Err("No opened source to save".to_string());
+        };
+        let mut proj = match self.workflow_project.clone() {
+            Some(p) => p,
+            None => default_project_for_source(source, &dest).map_err(|e| e.to_string())?,
+        };
+        proj.source_path =
+            isogaze_core::project::portable_relative_source_path(&dest, source.path())
+                .map_err(|e| e.to_string())?;
+        proj.source_sha256 = source.sha256().to_string();
+        proj.quality = to_core_quality(self.committed_quality);
+        if let Some((assoc, field)) = &self.active_field {
+            proj.display_association = *assoc;
+            proj.display_field = field.clone();
+        }
+        let ts = self.time.display_state();
+        if let Some(fi) = ts.displayed_index {
+            proj.selected_frame_index = fi;
+        }
+        if let Some(t) = ts.displayed_time {
+            proj.selected_time = Some(t);
+        }
+        if let Some(parent) = dest.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        proj.save_atomic(&dest).map_err(|e| e.to_string())?;
+        self.workflow_project = Some(proj);
+        self.status_banner = Some((
+            format!("Saved project atomically to {}", dest.display()),
+            false,
+        ));
+        Ok(dest)
+    }
+
+    fn reopen_project_from(&mut self, path: PathBuf) -> Result<bool, String> {
+        let loaded = PreviewProject::load_safe(&path).map_err(|e| e.to_string())?;
+        let fp_match = loaded.source_fingerprint_matches;
+        self.project_name = loaded.project.name.clone();
+        self.active_field = Some((
+            loaded.project.display_association,
+            loaded.project.display_field.clone(),
+        ));
+        self.requested_quality = from_core_quality(loaded.project.quality);
+        self.pending_reopen_project = Some(loaded.project);
+        self.open_path(loaded.resolved_source_path, Duration::ZERO);
+        Ok(fp_match)
+    }
+
     fn apply_hook_actions(&mut self, actions: Vec<HookAction>) {
         for action in actions {
             match action {
@@ -737,6 +974,38 @@ impl DesktopApp {
                         Duration::ZERO,
                         "Run via 03C hook".to_string(),
                     );
+                }
+                HookAction::RunSharedWorkflow {
+                    mut project,
+                    quality,
+                } => {
+                    project.quality = to_core_quality(quality);
+                    let time_frame = self.time.display_state().displayed_index.map(|i| (i, 0));
+                    if let Some(t) = self.time.display_state().displayed_time {
+                        project.selected_time = Some(t);
+                    }
+                    if let Some(i) = self.time.display_state().displayed_index {
+                        project.selected_frame_index = i;
+                    }
+                    self.run_shared_workflow(
+                        project,
+                        time_frame,
+                        Duration::ZERO,
+                        format!("Shared workflow ({})", quality.label()),
+                    );
+                }
+                HookAction::RunExactExport(request) => {
+                    self.run_exact_export(request, Duration::ZERO, "Exact Export".to_string());
+                }
+                HookAction::SaveProjectTo(dest) => {
+                    if let Err(err) = self.save_project_to(dest) {
+                        self.status_banner = Some((err, true));
+                    }
+                }
+                HookAction::ReopenProjectFrom(path) => {
+                    if let Err(err) = self.reopen_project_from(path) {
+                        self.status_banner = Some((err, true));
+                    }
                 }
                 HookAction::SelectField { association, name } => {
                     self.active_field = Some((association, name));
@@ -1072,10 +1341,14 @@ impl DesktopApp {
                         || self.requested_quality != self.committed_quality;
                     let hook_ctx = HookContext {
                         source_path: self.source_path.as_ref(),
+                        opened_source: self.opened_source.as_ref(),
                         dataset: self.active_dataset.as_ref(),
                         time_series: self.time.series(),
                         graph_revision: self.outline.committed_revision(),
                         graph_outputs: self.committed_outputs.as_ref().map(|s| &s.output),
+                        workflow_project: self.workflow_project.as_ref(),
+                        workflow_outputs: self.committed_workflow.as_ref(),
+                        last_export_artifacts: &self.last_export_artifacts,
                         active_field: self.active_field.as_ref().map(|(a, n)| (*a, n.as_str())),
                         last_pick: self.last_pick.as_ref(),
                         displayed_time: ts.displayed_time,
@@ -1488,33 +1761,33 @@ impl DesktopApp {
             return;
         }
 
-        let f_mesh = self
+        let channel_pvd = self
             .bundled_fixtures
             .iter()
-            .find(|p| p.ends_with("f-mesh.vtu"))
-            .cloned();
-        let f_cube = self
-            .bundled_fixtures
-            .iter()
-            .find(|p| p.ends_with("f-cube.vtu"))
-            .cloned();
-        let f_time = self
-            .bundled_fixtures
-            .iter()
-            .find(|p| p.ends_with("f-time.pvd"))
+            .find(|p| p.ends_with("channel.pvd"))
             .cloned();
 
         match self.smoke_step {
-            // Step 0: wait for initial f-mesh.vtu commit with pressure coloring, verify focus & pick.
+            // Step 0: wait for initial channel.pvd commit with pressure coloring, verify focus & pick.
             0 => {
                 if self.committed_outputs.is_some()
                     && self.texture.is_some()
+                    && self.opened_source.is_some()
                     && !self.jobs.has_active_job()
                 {
                     if let Some(btn_id) = self.a11y.dock_button_id {
                         ctx.memory_mut(|m| m.request_focus(btn_id));
                     }
-                    self.active_field = Some((Association::Point, "pressure".to_string()));
+                    let p_name = if self
+                        .active_dataset
+                        .as_ref()
+                        .is_some_and(|d| d.field(Association::Point, "p").is_some())
+                    {
+                        "p"
+                    } else {
+                        "pressure"
+                    };
+                    self.active_field = Some((Association::Point, p_name.to_string()));
                     self.rebuild_render_snapshot();
                     self.refresh_texture(ctx);
                     self.smoke_pressure_hash = self.last_fb_hash;
@@ -1522,7 +1795,11 @@ impl DesktopApp {
                         self.last_pick = self.fb.pick(&snap, self.fb.width / 2, self.fb.height / 2);
                     }
                     self.smoke_log.push(format!(
-                        "step0_f_mesh_pressure: rev={} hash={:#018x} pixels={} virtual_rows_drawn={} pick={:?}",
+                        "step0_open_pressure: source={} rev={} hash={:#018x} pixels={} virtual_rows_drawn={} pick={:?}",
+                        self.source_path
+                            .as_deref()
+                            .map(file_label)
+                            .unwrap_or_default(),
                         self.committed_outputs.as_ref().map_or(0, |s| s.revision),
                         self.smoke_pressure_hash,
                         self.fb.rasterized_pixels,
@@ -1533,12 +1810,21 @@ impl DesktopApp {
                     self.smoke_step_started = Instant::now();
                 }
             }
-            // Step 1: switch to velocity field + glyphs + orbit + check focus & distinct hash.
+            // Step 1: switch to velocity field (U / velocity) + glyphs + orbit + check focus & distinct hash.
             1 => {
                 if let Some(btn_id) = self.a11y.dock_button_id {
                     self.a11y.focused_widget_observed = ctx.memory(|m| m.has_focus(btn_id));
                 }
-                self.active_field = Some((Association::Point, "velocity".to_string()));
+                let u_name = if self
+                    .active_dataset
+                    .as_ref()
+                    .is_some_and(|d| d.field(Association::Point, "U").is_some())
+                {
+                    "U"
+                } else {
+                    "velocity"
+                };
+                self.active_field = Some((Association::Point, u_name.to_string()));
                 self.show_velocity_glyphs = true;
                 self.rebuild_render_snapshot();
                 self.refresh_texture(ctx);
@@ -1548,7 +1834,8 @@ impl DesktopApp {
                 self.refresh_texture(ctx);
                 let hash_after_orbit = self.last_fb_hash;
                 self.smoke_log.push(format!(
-                    "step1_velocity_orbit_focus: focus_verified={} pressure_vs_velocity_diff={} orbit_diff={} glyphs={} vel_hash={:#018x}",
+                    "step1_velocity_orbit_focus: field={} focus_verified={} pressure_vs_velocity_diff={} orbit_diff={} glyphs={} vel_hash={:#018x}",
+                    u_name,
                     self.a11y.focused_widget_observed,
                     self.smoke_pressure_hash != self.smoke_velocity_hash,
                     hash_after_orbit != self.smoke_velocity_hash,
@@ -1558,7 +1845,7 @@ impl DesktopApp {
                 self.smoke_step = 2;
                 self.smoke_step_started = Instant::now();
             }
-            // Step 2: test dock layout cycle + virtual catalog filter/selection + open f-cube.vtu.
+            // Step 2: test dock layout cycle + virtual catalog filter/selection + seek t=0.75 & run shared-core workflow.
             2 => {
                 let tabs_before = self.dock_state.iter_all_tabs().count();
                 self.cycle_layout_preset();
@@ -1572,129 +1859,219 @@ impl DesktopApp {
                     tabs_after,
                     self.catalog.selected_ids().len()
                 ));
-                if let Some(cube_path) = f_cube {
-                    self.open_path(cube_path, Duration::ZERO);
+
+                if let Some(mut proj) = self.workflow_project.clone() {
+                    proj.selected_frame_index = 2;
+                    proj.selected_time = Some(0.75);
+                    proj.quality = QualityMode::Exact;
+                    proj.slice.normal = [0.0, 0.0, 1.0];
+                    proj.slice.offset = 0.5;
+                    proj.contour.isovalue = 128.0;
+                    proj.threshold.minimum = 120.0;
+                    proj.threshold.maximum = 140.0;
+                    proj.probe_point = [2.0, 0.5, 0.5];
+                    let time_frame = self
+                        .time
+                        .request_physical_time(0.75)
+                        .map(|(idx, _, req_id)| (idx, req_id));
+                    self.run_shared_workflow(
+                        proj,
+                        time_frame,
+                        Duration::ZERO,
+                        "Smoke OpenFOAM channel exact workflow".to_string(),
+                    );
                     self.smoke_step = 3;
                 } else {
-                    self.smoke_step = 7;
+                    self.smoke_step = 9;
                 }
                 self.smoke_step_started = Instant::now();
             }
-            // Step 3: once f-cube committed, add Slice + Probe nodes, run exact, verify outputs.
+            // Step 3: verify shared-core OpenFOAM outputs (slice/contour/threshold/probe/plot history),
+            // then launch delayed Preview workflow to verify stale state + cancellation.
             3 => {
                 if !self.jobs.has_active_job()
-                    && self
-                        .source_path
-                        .as_ref()
-                        .is_some_and(|p| p.ends_with("f-cube.vtu"))
-                    && self.committed_outputs.is_some()
+                    && let Some(wf) = self.committed_workflow.clone()
                 {
-                    let _ = self.outline.add_filter(Operation::Slice {
-                        field: "pressure".into(),
-                        normal: [1.0, 0.0, 0.0],
-                        offset: 0.5,
-                    });
-                    let _ = self.outline.add_filter(Operation::Probe {
-                        point: [0.5, 0.5, 0.5],
-                    });
-                    self.run_pipeline_with_options(
-                        RenderQuality::Exact,
-                        None,
-                        Duration::ZERO,
-                        "Smoke slice+probe".to_string(),
-                    );
+                    let o = &wf.output;
+                    self.smoke_saved_sig = wf.graph_signature;
+                    self.smoke_log.push(format!(
+                        "step3_openfoam_workflow_exact: rev={} sig={:#018x} t={:?} surface_area={:.3} slice_polys={} slice_area={:.3} slice_mean={:?} contour_area={:.3} threshold_cells={} history_time_mean={:?}",
+                        wf.revision,
+                        wf.graph_signature,
+                        o.physical_time,
+                        o.surface.total_area,
+                        o.slice.polygons.len(),
+                        o.slice.area,
+                        o.slice.area_weighted_mean(),
+                        o.contour.area,
+                        o.threshold.selected_cell_indices.len(),
+                        o.history.time_weighted_mean(),
+                    ));
+                    if let Some(mut preview_proj) = self.workflow_project.clone() {
+                        preview_proj.quality = QualityMode::Preview;
+                        self.run_shared_workflow(
+                            preview_proj,
+                            None,
+                            Duration::from_millis(180),
+                            "Smoke delayed preview workflow".to_string(),
+                        );
+                    }
                     self.smoke_step = 4;
                     self.smoke_step_started = Instant::now();
                 }
             }
-            // Step 4: verify f-cube slice/probe outputs, then launch delayed Preview job and cancel it.
+            // Step 4: cancel running delayed Preview workflow and verify Exact rev is preserved.
             4 => {
-                if !self.jobs.has_active_job()
-                    && self
-                        .committed_outputs
+                if self.smoke_step_started.elapsed() >= Duration::from_millis(25) {
+                    let stale_while_running = self.is_view_stale();
+                    let acked = self.jobs.request_cancel();
+                    let preserved = self
+                        .committed_workflow
                         .as_ref()
-                        .is_some_and(|s| s.output.len() >= 3)
-                {
-                    let committed_rev = self.committed_outputs.as_ref().unwrap().revision;
-                    let slice_mean = self
-                        .committed_outputs
-                        .as_ref()
-                        .unwrap()
-                        .output
-                        .values()
-                        .find_map(|o| match o {
-                            ExecutionOutput::Slice(s) => s.area_weighted_mean(),
-                            _ => None,
-                        });
+                        .map(|s| (s.revision, s.output.quality.as_str()));
                     self.smoke_log.push(format!(
-                        "step3_fcube_slice_probe: rev={} slice_mean={:?}",
-                        committed_rev, slice_mean
+                        "step4_cancel_preserves_exact: stale_while_running={} cancel_acked={} preserved={:?}",
+                        stale_while_running, acked, preserved
                     ));
-                    // Launch delayed preview run to prove stale + cancel preserves committed_rev.
-                    self.run_pipeline_with_options(
-                        RenderQuality::Preview,
-                        None,
-                        Duration::from_millis(160),
-                        "Smoke delayed preview".to_string(),
-                    );
                     self.smoke_step = 5;
                     self.smoke_step_started = Instant::now();
                 }
             }
-            // Step 5: cancel running delayed job and verify stale/preserved state.
+            // Step 5: wait for cancel drain, save project atomically, then safe-reopen & re-execute.
             5 => {
-                if self.smoke_step_started.elapsed() >= Duration::from_millis(25) {
-                    let stale_while_running = self.is_view_stale();
-                    let acked = self.jobs.request_cancel();
+                if !self.jobs.has_active_job() {
+                    let tmp = std::env::temp_dir().join(format!(
+                        "isogaze-phase03-desktop-smoke-{}",
+                        std::process::id()
+                    ));
+                    let _ = std::fs::remove_dir_all(&tmp);
+                    let _ = std::fs::create_dir_all(&tmp);
+                    let proj_file = tmp.join("channel-smoke.isogaze.json");
+                    self.smoke_temp_dir = Some(tmp);
+
+                    let saved_ok = self.save_project_to(proj_file.clone()).is_ok();
+                    let fp_match = self.reopen_project_from(proj_file.clone()).unwrap_or(false);
                     self.smoke_log.push(format!(
-                        "step4_cancel_preserves_commit: stale_while_running={} cancel_acked={} committed_rev={}",
-                        stale_while_running,
-                        acked,
-                        self.committed_outputs.as_ref().map_or(0, |s| s.revision)
+                        "step5_save_and_safe_reopen: saved={} fingerprint_matches={} path={}",
+                        saved_ok,
+                        fp_match,
+                        proj_file.display()
                     ));
                     self.smoke_step = 6;
                     self.smoke_step_started = Instant::now();
                 }
             }
-            // Step 6: wait for cancel drain, then open f-time.pvd time series.
+            // Step 6: wait for reopened workflow commit, verify graph_signature parity, test preview refusal,
+            // and kick off async exact CSV/SVG/PNG export.
             6 => {
-                if !self.jobs.has_active_job() {
-                    if let Some(pvd_path) = f_time {
-                        // Reset extra hex filters while preserving monotonic sink revision.
-                        self.outline.clear_filters();
-                        self.open_path(pvd_path, Duration::ZERO);
-                        self.smoke_step = 7;
-                    } else {
-                        self.smoke_step = 9;
-                    }
-                    self.smoke_step_started = Instant::now();
-                }
-            }
-            // Step 7: once f-time.pvd frame 0 commits, seek physical time to 2.0 (frame 2).
-            7 => {
                 if !self.jobs.has_active_job()
-                    && self.time.display_state().has_series
-                    && self.time.display_state().displayed_index == Some(0)
+                    && let Some(wf) = self.committed_workflow.clone()
+                    && wf.revision >= 3
                 {
-                    if let Some((idx, resolved, req_id)) = self.time.request_physical_time(1.9) {
-                        self.seek_to_time_frame(idx, resolved, req_id, Duration::ZERO);
-                    }
-                    self.smoke_step = 8;
+                    let parity = wf.graph_signature == self.smoke_saved_sig;
+                    let tmp = self
+                        .smoke_temp_dir
+                        .clone()
+                        .unwrap_or_else(std::env::temp_dir);
+
+                    // Verify preview substitution is refused on exact export.
+                    let mut preview_outputs = (*wf.output).clone();
+                    preview_outputs.quality = QualityMode::Preview;
+                    let probe_req = ExportRequest {
+                        history_csv: Some(tmp.join("refused.csv")),
+                        slice_csv: None,
+                        history_svg: None,
+                        history_png: None,
+                        figure_spec: FigureSpec::default_history("p"),
+                        overwrite: OverwritePolicy::FailIfExists,
+                    };
+                    let preview_refused = matches!(
+                        run_export_bundle(
+                            &preview_outputs,
+                            self.workflow_project.as_ref().unwrap(),
+                            self.opened_source.as_ref().unwrap().sha256(),
+                            &probe_req,
+                            &CancellationToken::default(),
+                        ),
+                        Err(ExportError::PreviewSubstitutionForbidden)
+                    );
+
+                    self.smoke_log.push(format!(
+                        "step6_reopen_parity_and_preview_guard: rev={} sig_parity={} slice_mean={:?} preview_export_refused={}",
+                        wf.revision,
+                        parity,
+                        wf.output.slice.area_weighted_mean(),
+                        preview_refused
+                    ));
+
+                    let export_req = ExportRequest {
+                        history_csv: Some(tmp.join("channel-history.csv")),
+                        slice_csv: Some(tmp.join("channel-slice.csv")),
+                        history_svg: Some(tmp.join("channel-history.svg")),
+                        history_png: Some(tmp.join("channel-history.png")),
+                        figure_spec: FigureSpec::default_history("p"),
+                        overwrite: OverwritePolicy::FailIfExists,
+                    };
+                    self.run_exact_export(
+                        export_req,
+                        Duration::ZERO,
+                        "Smoke exact CSV/SVG/PNG export".to_string(),
+                    );
+                    self.smoke_step = 7;
                     self.smoke_step_started = Instant::now();
                 }
             }
-            // Step 8: verify frame 2 (t=2.0) committed, print full smoke report, and exit cleanly.
-            8 => {
-                let ts = self.time.display_state();
-                if !self.jobs.has_active_job() && ts.displayed_index == Some(2) {
-                    self.smoke_log.push(format!(
-                        "step5_physical_time_seek: frames={} displayed_t={:?} requested_t={:?} stale={}",
-                        ts.frame_count, ts.displayed_time, ts.requested_time, ts.is_time_stale
-                    ));
-                    self.smoke_step = 9;
-                    self.print_smoke_report(f_mesh.as_deref());
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            // Step 7: verify all 4 exact exports + verify cancelled export leaves existing CSV intact, then close.
+            7 if !self.jobs.has_active_job() && !self.last_export_artifacts.is_empty() => {
+                let summary: Vec<String> = self
+                    .last_export_artifacts
+                    .iter()
+                    .map(|a| {
+                        format!(
+                            "{}={}B(sha256={})",
+                            a.format.as_str(),
+                            a.bytes,
+                            &a.sha256[..12.min(a.sha256.len())]
+                        )
+                    })
+                    .collect();
+
+                // B09 check: cancelled export preserves existing CSV bytes intact.
+                let existing_csv = self.last_export_artifacts[0].path.clone();
+                let before_bytes = std::fs::read(&existing_csv).unwrap_or_default();
+                let cancelled = CancellationToken::default();
+                cancelled.cancel();
+                let cancel_req = ExportRequest {
+                    history_csv: Some(existing_csv.clone()),
+                    slice_csv: None,
+                    history_svg: None,
+                    history_png: None,
+                    figure_spec: FigureSpec::default_history("p"),
+                    overwrite: OverwritePolicy::Overwrite,
+                };
+                let export_cancel_preserved = matches!(
+                    run_export_bundle(
+                        &self.committed_workflow.as_ref().unwrap().output,
+                        self.workflow_project.as_ref().unwrap(),
+                        self.opened_source.as_ref().unwrap().sha256(),
+                        &cancel_req,
+                        &cancelled,
+                    ),
+                    Err(ExportError::Cancelled)
+                ) && std::fs::read(&existing_csv).unwrap_or_default()
+                    == before_bytes;
+
+                self.smoke_log.push(format!(
+                    "step7_exact_exports_and_cancel: artifacts=[{}] export_cancel_preserved={}",
+                    summary.join(", "),
+                    export_cancel_preserved
+                ));
+                if let Some(tmp) = &self.smoke_temp_dir {
+                    let _ = std::fs::remove_dir_all(tmp);
                 }
+                self.smoke_step = 8;
+                self.print_smoke_report(channel_pvd.as_deref());
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             _ => {}
         }
@@ -1768,11 +2145,15 @@ struct DesktopTabViewer<'a> {
     inspector_tab: &'a mut InspectorTab,
     source_path: Option<&'a PathBuf>,
     source_kind: Option<SourceKind>,
+    opened_source: Option<&'a Arc<OpenedSource>>,
     pending_catalog: Option<&'a VtuCatalog>,
     active_dataset: Option<&'a Arc<Dataset>>,
     time_series: Option<&'a Arc<TimeSeries>>,
     time_display: crate::time::TimeDisplayState,
     committed_outputs: Option<&'a PublishedSnapshot<GraphOutputs>>,
+    workflow_project: Option<&'a PreviewProject>,
+    committed_workflow: Option<&'a PublishedSnapshot<WorkflowOutputs>>,
+    last_export_artifacts: &'a [ExportArtifact],
     committed_quality: RenderQuality,
     requested_quality: RenderQuality,
     is_stale: bool,
@@ -2509,10 +2890,14 @@ impl DesktopTabViewer<'_> {
     fn ui_plot(&mut self, ui: &mut egui::Ui) {
         let hook_ctx = HookContext {
             source_path: self.source_path,
+            opened_source: self.opened_source,
             dataset: self.active_dataset,
             time_series: self.time_series,
             graph_revision: self.outline.committed_revision(),
             graph_outputs: self.committed_outputs.map(|s| &s.output),
+            workflow_project: self.workflow_project,
+            workflow_outputs: self.committed_workflow,
+            last_export_artifacts: self.last_export_artifacts,
             active_field: self.active_field.as_ref().map(|(a, n)| (*a, n.as_str())),
             last_pick: self.last_pick.as_ref(),
             displayed_time: self.time_display.displayed_time,
@@ -2548,10 +2933,14 @@ impl DesktopTabViewer<'_> {
     fn ui_analysis(&mut self, ui: &mut egui::Ui) {
         let hook_ctx = HookContext {
             source_path: self.source_path,
+            opened_source: self.opened_source,
             dataset: self.active_dataset,
             time_series: self.time_series,
             graph_revision: self.outline.committed_revision(),
             graph_outputs: self.committed_outputs.map(|s| &s.output),
+            workflow_project: self.workflow_project,
+            workflow_outputs: self.committed_workflow,
+            last_export_artifacts: self.last_export_artifacts,
             active_field: self.active_field.as_ref().map(|(a, n)| (*a, n.as_str())),
             last_pick: self.last_pick.as_ref(),
             displayed_time: self.time_display.displayed_time,
@@ -2615,11 +3004,15 @@ impl eframe::App for DesktopApp {
                 inspector_tab: &mut self.inspector_tab,
                 source_path: self.source_path.as_ref(),
                 source_kind: self.source_kind,
+                opened_source: self.opened_source.as_ref(),
                 pending_catalog: self.pending_catalog.as_ref(),
                 active_dataset: self.active_dataset.as_ref(),
                 time_series: self.time.series(),
                 time_display,
                 committed_outputs: self.committed_outputs.as_ref(),
+                workflow_project: self.workflow_project.as_ref(),
+                committed_workflow: self.committed_workflow.as_ref(),
+                last_export_artifacts: &self.last_export_artifacts,
                 committed_quality: self.committed_quality,
                 requested_quality: self.requested_quality,
                 is_stale,

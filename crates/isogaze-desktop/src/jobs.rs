@@ -1,11 +1,11 @@
 //! Bounded async job runner, cancellation, stage reporting, and atomic publication.
 //!
 //! Wraps [`isogaze_core::graph::bounded_job_queue`], [`isogaze_core::graph::CancellationToken`],
-//! and [`isogaze_core::publication::PublicationSink`] to enforce the job invariants in
-//! `docs/runtime/jobs.md`:
+//! [`isogaze_core::publication::PublicationSink`], [`isogaze_core::workflow`], and
+//! [`isogaze_core::export`] to enforce `docs/runtime/jobs.md`:
 //! - Terminal once (`Completed` / `Cancelled` / `Failed`).
 //! - Immediate cancel acknowledgement (`CancelRequested`) independent of worker drain.
-//! - Prior committed output preserved unchanged while newer work runs or when cancelled/failed.
+//! - Prior committed output and export destinations preserved unchanged on cancel or failure.
 
 use std::path::PathBuf;
 use std::sync::{
@@ -18,19 +18,26 @@ use std::time::{Duration, Instant};
 use isogaze_core::{
     Dataset,
     catalog::{VtuCatalog, catalog_vtu_ascii},
+    export::{ExportArtifact, ExportError},
     graph::{CancellationToken, GraphRevision, SubmitError, bounded_job_queue},
+    project::PreviewProject,
     publication::{
         GraphOutputs, PublicationError, PublicationSink, PublicationTicket, PublishedSnapshot,
         execute_ticket_and_publish,
     },
-    vtk_series::{TimeSeries, read_vtu_series_with_base_generation},
-    vtk_xml::read_vtu_ascii,
+    vtk_series::{TimeSeries, catalog_vtu_series},
+    workflow::{
+        OpenedSource, WorkflowError, WorkflowOutputs, build_workflow_graph, execute_workflow,
+        open_source,
+    },
 };
 
+use crate::hooks::ExportRequest;
 use crate::native_open::{SourceKind, classify_source_path};
 use crate::render::RenderQuality;
+use crate::workflow_bridge::{from_core_quality, run_export_bundle};
 
-/// Explicit import/compute pipeline stages surfaced in the Tasks drawer (`docs/design/interaction.md`).
+/// Explicit import/compute/export pipeline stages surfaced in the Tasks drawer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobStage {
     Queued,
@@ -38,6 +45,7 @@ pub enum JobStage {
     Reading,
     Decoding,
     Computing,
+    Exporting,
     Uploading,
     Rendering,
 }
@@ -50,6 +58,7 @@ impl JobStage {
             Self::Reading => "Reading",
             Self::Decoding => "Decoding",
             Self::Computing => "Computing",
+            Self::Exporting => "Exporting",
             Self::Uploading => "Uploading",
             Self::Rendering => "Rendering",
         }
@@ -119,6 +128,7 @@ pub enum JobEvent {
         job_id: u64,
         path: PathBuf,
         kind: SourceKind,
+        opened_source: Arc<OpenedSource>,
         dataset: Arc<Dataset>,
         time_series: Option<Arc<TimeSeries>>,
         bytes_read: u64,
@@ -129,6 +139,17 @@ pub enum JobEvent {
         snapshot: PublishedSnapshot<GraphOutputs>,
         quality: RenderQuality,
         time_frame: Option<(usize, u64)>,
+    },
+    WorkflowCommitted {
+        job_id: u64,
+        project: Box<PreviewProject>,
+        snapshot: PublishedSnapshot<WorkflowOutputs>,
+        quality: RenderQuality,
+        time_frame: Option<(usize, u64)>,
+    },
+    ExportCompleted {
+        job_id: u64,
+        artifacts: Vec<ExportArtifact>,
     },
     Cancelled {
         job_id: u64,
@@ -146,7 +167,6 @@ enum WorkerCommand {
         job_id: u64,
         revision: u64,
         path: PathBuf,
-        generation: u64,
         cancellation: CancellationToken,
         artificial_delay: Duration,
     },
@@ -159,16 +179,35 @@ enum WorkerCommand {
         time_frame: Option<(usize, u64)>,
         artificial_delay: Duration,
     },
+    RunWorkflow {
+        job_id: u64,
+        project: PreviewProject,
+        source: Arc<OpenedSource>,
+        ticket: PublicationTicket,
+        time_frame: Option<(usize, u64)>,
+        artificial_delay: Duration,
+    },
+    RunExport {
+        job_id: u64,
+        revision: u64,
+        outputs: Arc<WorkflowOutputs>,
+        project: PreviewProject,
+        source_sha256: String,
+        request: ExportRequest,
+        cancellation: CancellationToken,
+        artificial_delay: Duration,
+    },
 }
 
-/// Bounded worker coordinator owning the `isogaze-core` [`PublicationSink`] and job history.
+/// Bounded worker coordinator owning `PublicationSink` instances and job history.
 pub struct JobManager {
     submitter: isogaze_core::graph::JobSubmitter<WorkerCommand>,
     event_rx: Receiver<JobEvent>,
     sink: Arc<PublicationSink<GraphOutputs>>,
+    workflow_sink: Arc<PublicationSink<WorkflowOutputs>>,
     active_cancellation: Option<(u64, CancellationToken)>,
     next_job_id: u64,
-    next_generation: u64,
+    next_workflow_revision: u64,
     records: Vec<JobRecord>,
 }
 
@@ -178,31 +217,41 @@ impl JobManager {
         let (submitter, receiver) = bounded_job_queue::<WorkerCommand>(queue_capacity)?;
         let (event_tx, event_rx) = mpsc::channel();
         let sink = Arc::new(PublicationSink::<GraphOutputs>::new());
+        let workflow_sink = Arc::new(PublicationSink::<WorkflowOutputs>::new());
         let worker_sink = Arc::clone(&sink);
+        let worker_wf_sink = Arc::clone(&workflow_sink);
 
         thread::Builder::new()
             .name("isogaze-desktop-worker".to_string())
-            .spawn(move || worker_loop(receiver, event_tx, worker_sink))
+            .spawn(move || worker_loop(receiver, event_tx, worker_sink, worker_wf_sink))
             .expect("failed to spawn desktop worker thread");
 
         Ok(Self {
             submitter,
             event_rx,
             sink,
+            workflow_sink,
             active_cancellation: None,
             next_job_id: 1,
-            next_generation: 1,
+            next_workflow_revision: 1,
             records: Vec::new(),
         })
     }
 
-    /// Returns the last atomically committed graph snapshot, if any.
     pub fn committed_snapshot(&self) -> Option<PublishedSnapshot<GraphOutputs>> {
         self.sink.snapshot().ok().flatten()
     }
 
+    pub fn committed_workflow_snapshot(&self) -> Option<PublishedSnapshot<WorkflowOutputs>> {
+        self.workflow_sink.snapshot().ok().flatten()
+    }
+
     pub fn authoritative_revision(&self) -> u64 {
         self.sink.authoritative_revision().unwrap_or(0)
+    }
+
+    pub fn authoritative_workflow_revision(&self) -> u64 {
+        self.workflow_sink.authoritative_revision().unwrap_or(0)
     }
 
     pub fn records(&self) -> &[JobRecord] {
@@ -217,26 +266,17 @@ impl JobManager {
         self.records.iter().rev().find(|r| r.state.is_active())
     }
 
-    /// Allocates the next monotonic positive `source_generation`.
-    pub fn allocate_generation(&mut self) -> u64 {
-        let gen_id = self.next_generation;
-        self.next_generation += 1;
-        gen_id
-    }
-
     /// Submits an async source open job (`.vtu` catalog+payload or `.pvd` series).
     pub fn submit_open_source(
         &mut self,
         path: PathBuf,
         artificial_delay: Duration,
     ) -> Result<u64, SubmitError> {
-        // Supersede any in-flight source open cancellation token without disturbing committed data.
         if let Some((_, prev_token)) = self.active_cancellation.take() {
             prev_token.cancel();
         }
         let job_id = self.next_job_id;
         self.next_job_id += 1;
-        let generation = self.allocate_generation();
         let cancellation = CancellationToken::default();
         let label = format!(
             "Open {}",
@@ -249,7 +289,6 @@ impl JobManager {
             job_id,
             revision: self.authoritative_revision(),
             path,
-            generation,
             cancellation: cancellation.clone(),
             artificial_delay,
         };
@@ -320,9 +359,116 @@ impl JobManager {
         Ok(job_id)
     }
 
+    /// Submits the unified shared-core [`PreviewProject`] workflow for background execution and
+    /// atomic [`PublicationSink<WorkflowOutputs>`] publication.
+    pub fn submit_workflow_run(
+        &mut self,
+        label: impl Into<String>,
+        project: PreviewProject,
+        source: Arc<OpenedSource>,
+        time_frame: Option<(usize, u64)>,
+        artificial_delay: Duration,
+    ) -> Result<u64, String> {
+        project.validate().map_err(|e| e.to_string())?;
+        let frame_idx = project
+            .selected_time
+            .and_then(|t| source.nearest_frame_index(t))
+            .unwrap_or(project.selected_frame_index);
+        let dataset = source
+            .frame_dataset(frame_idx)
+            .ok_or_else(|| format!("frame index {frame_idx} out of range"))?;
+        let rev = self
+            .next_workflow_revision
+            .max(self.authoritative_workflow_revision().saturating_add(1));
+        self.next_workflow_revision = rev.saturating_add(1);
+        let graph = build_workflow_graph(&project, dataset.source_generation, rev)
+            .map_err(|e| e.to_string())?;
+        let ticket = self
+            .workflow_sink
+            .begin_graph_revision(&graph)
+            .map_err(|e| e.to_string())?;
+        let job_id = self.next_job_id;
+        self.next_job_id += 1;
+        let cancellation = ticket.cancellation().clone();
+        let quality = from_core_quality(project.quality);
+
+        let cmd = WorkerCommand::RunWorkflow {
+            job_id,
+            project,
+            source,
+            ticket,
+            time_frame,
+            artificial_delay,
+        };
+        if let Err(err) = self.submitter.try_submit(cmd) {
+            cancellation.cancel();
+            return Err(err.to_string());
+        }
+        self.active_cancellation = Some((job_id, cancellation));
+        self.push_record(JobRecord {
+            id: job_id,
+            label: label.into(),
+            revision: rev,
+            quality,
+            state: JobState::Queued,
+            queued_at: Instant::now(),
+            started_at: None,
+            finished_at: None,
+            queue_delay_ms: None,
+            elapsed_ms: None,
+            bytes_decoded: None,
+        });
+        Ok(job_id)
+    }
+
+    /// Submits an async exact CSV/SVG/PNG export bundle guarded by a [`CancellationToken`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn submit_export(
+        &mut self,
+        label: impl Into<String>,
+        outputs: Arc<WorkflowOutputs>,
+        project: PreviewProject,
+        source_sha256: String,
+        request: ExportRequest,
+        artificial_delay: Duration,
+    ) -> Result<u64, String> {
+        let job_id = self.next_job_id;
+        self.next_job_id += 1;
+        let revision = outputs.revision;
+        let quality = from_core_quality(outputs.quality);
+        let cancellation = CancellationToken::default();
+        let cmd = WorkerCommand::RunExport {
+            job_id,
+            revision,
+            outputs,
+            project,
+            source_sha256,
+            request,
+            cancellation: cancellation.clone(),
+            artificial_delay,
+        };
+        self.submitter.try_submit(cmd).map_err(|e| e.to_string())?;
+        self.active_cancellation = Some((job_id, cancellation));
+        self.push_record(JobRecord {
+            id: job_id,
+            label: label.into(),
+            revision,
+            quality,
+            state: JobState::Queued,
+            queued_at: Instant::now(),
+            started_at: None,
+            finished_at: None,
+            queue_delay_ms: None,
+            elapsed_ms: None,
+            bytes_decoded: None,
+        });
+        Ok(job_id)
+    }
+
     /// Requests cancellation of the currently active job, acknowledging immediately.
     pub fn request_cancel(&mut self) -> bool {
         let _ = self.sink.cancel_active();
+        let _ = self.workflow_sink.cancel_active();
         let mut acked = false;
         if let Some((job_id, token)) = &self.active_cancellation {
             token.cancel();
@@ -368,8 +514,13 @@ impl JobManager {
                 } => {
                     self.finish_record(*job_id, JobState::Completed, Some(*bytes_read));
                 }
-                JobEvent::GraphCommitted { job_id, .. } => {
+                JobEvent::GraphCommitted { job_id, .. }
+                | JobEvent::WorkflowCommitted { job_id, .. } => {
                     self.finish_record(*job_id, JobState::Completed, None);
+                }
+                JobEvent::ExportCompleted { job_id, artifacts } => {
+                    let bytes: u64 = artifacts.iter().map(|a| a.bytes as u64).sum();
+                    self.finish_record(*job_id, JobState::Completed, Some(bytes));
                 }
                 JobEvent::Cancelled { job_id, .. } => {
                     self.finish_record(*job_id, JobState::Cancelled, None);
@@ -432,10 +583,11 @@ fn worker_loop(
     receiver: isogaze_core::graph::JobReceiver<WorkerCommand>,
     event_tx: Sender<JobEvent>,
     sink: Arc<PublicationSink<GraphOutputs>>,
+    workflow_sink: Arc<PublicationSink<WorkflowOutputs>>,
 ) {
     loop {
         match receiver.try_receive() {
-            Ok(cmd) => handle_command(cmd, &event_tx, &sink),
+            Ok(cmd) => handle_command(cmd, &event_tx, &sink, &workflow_sink),
             Err(mpsc::TryRecvError::Empty) => thread::sleep(Duration::from_millis(4)),
             Err(mpsc::TryRecvError::Disconnected) => break,
         }
@@ -446,13 +598,13 @@ fn handle_command(
     cmd: WorkerCommand,
     event_tx: &Sender<JobEvent>,
     sink: &Arc<PublicationSink<GraphOutputs>>,
+    workflow_sink: &Arc<PublicationSink<WorkflowOutputs>>,
 ) {
     match cmd {
         WorkerCommand::OpenSource {
             job_id,
             revision,
             path,
-            generation,
             cancellation,
             artificial_delay,
         } => {
@@ -479,91 +631,72 @@ fn handle_command(
                 let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
                 return;
             }
-            let bytes_read = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-            match kind {
-                SourceKind::VtuAscii => {
-                    match catalog_vtu_ascii(&path) {
-                        Ok(catalog) => {
-                            let _ = event_tx.send(JobEvent::CatalogDiscovered {
-                                job_id,
-                                path: path.clone(),
-                                catalog,
-                            });
-                        }
-                        Err(err) => {
-                            let _ = event_tx.send(JobEvent::Failed {
-                                job_id,
-                                revision,
-                                error: err.to_string(),
-                            });
-                            return;
-                        }
-                    }
-                    let _ = event_tx.send(JobEvent::Stage {
+
+            // Stage 1: metadata-only catalog discovery (B02 separation).
+            let catalog_res = match kind {
+                SourceKind::VtuAscii => catalog_vtu_ascii(&path).map_err(|e| e.to_string()),
+                SourceKind::PvdCollection => catalog_vtu_series(&path)
+                    .map(|pvd| pvd.reference_frame)
+                    .map_err(|e| e.to_string()),
+            };
+            match catalog_res {
+                Ok(catalog) => {
+                    let _ = event_tx.send(JobEvent::CatalogDiscovered {
                         job_id,
-                        stage: JobStage::Decoding,
+                        path: path.clone(),
+                        catalog,
                     });
-                    if !sleep_cancellable(artificial_delay / 2, &cancellation) {
-                        let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
-                        return;
-                    }
-                    match read_vtu_ascii(&path, generation) {
-                        Ok(dataset) => {
-                            if cancellation.is_cancelled() {
-                                let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
-                                return;
-                            }
-                            let _ = event_tx.send(JobEvent::SourceLoaded {
-                                job_id,
-                                path,
-                                kind,
-                                dataset: Arc::new(dataset),
-                                time_series: None,
-                                bytes_read,
-                            });
-                        }
-                        Err(err) => {
-                            let _ = event_tx.send(JobEvent::Failed {
-                                job_id,
-                                revision,
-                                error: err.to_string(),
-                            });
-                        }
-                    }
                 }
-                SourceKind::PvdCollection => {
-                    let _ = event_tx.send(JobEvent::Stage {
+                Err(error) => {
+                    let _ = event_tx.send(JobEvent::Failed {
                         job_id,
-                        stage: JobStage::Reading,
+                        revision,
+                        error,
                     });
-                    if !sleep_cancellable(artificial_delay / 2, &cancellation) {
+                    return;
+                }
+            }
+
+            let _ = event_tx.send(JobEvent::Stage {
+                job_id,
+                stage: JobStage::Decoding,
+            });
+            if !sleep_cancellable(artificial_delay / 2, &cancellation) {
+                let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                return;
+            }
+
+            // Stage 2: validated full payload + SHA-256 fingerprint via shared-core open_source.
+            let bytes_read = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            match open_source(&path) {
+                Ok(opened) => {
+                    if cancellation.is_cancelled() {
                         let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
                         return;
                     }
-                    match read_vtu_series_with_base_generation(&path, generation) {
-                        Ok(series) => {
-                            if cancellation.is_cancelled() {
-                                let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
-                                return;
-                            }
-                            let first_dataset = Arc::new(series.frames[0].dataset.clone());
-                            let _ = event_tx.send(JobEvent::SourceLoaded {
-                                job_id,
-                                path,
-                                kind,
-                                dataset: first_dataset,
-                                time_series: Some(Arc::new(series)),
-                                bytes_read,
-                            });
-                        }
-                        Err(err) => {
-                            let _ = event_tx.send(JobEvent::Failed {
-                                job_id,
-                                revision,
-                                error: err.to_string(),
-                            });
-                        }
-                    }
+                    let dataset = opened
+                        .frame_dataset(0)
+                        .expect("validated OpenedSource always has frame 0");
+                    let time_series = match &opened {
+                        OpenedSource::Series { series, .. } => Some(Arc::new(series.clone())),
+                        OpenedSource::Static { .. } => None,
+                    };
+                    let _ = event_tx.send(JobEvent::SourceLoaded {
+                        job_id,
+                        path,
+                        kind,
+                        opened_source: Arc::new(opened),
+                        dataset,
+                        time_series,
+                        bytes_read,
+                    });
+                }
+                Err(err) => {
+                    let _ = event_tx.send(JobEvent::Failed {
+                        job_id,
+                        revision,
+                        error: err.to_string(),
+                    });
                 }
             }
         }
@@ -613,6 +746,119 @@ fn handle_command(
                 }
             }
         }
+        WorkerCommand::RunWorkflow {
+            job_id,
+            project,
+            source,
+            ticket,
+            time_frame,
+            artificial_delay,
+        } => {
+            let revision = ticket.revision();
+            let quality = from_core_quality(project.quality);
+            let _ = event_tx.send(JobEvent::Stage {
+                job_id,
+                stage: JobStage::Computing,
+            });
+            if !sleep_cancellable(artificial_delay, ticket.cancellation()) {
+                let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                return;
+            }
+            match execute_workflow(&project, &source, revision, ticket.cancellation()) {
+                Ok(outputs) => match workflow_sink.publish_ticket(&ticket, outputs) {
+                    Ok(snapshot) => {
+                        let _ = event_tx.send(JobEvent::Stage {
+                            job_id,
+                            stage: JobStage::Uploading,
+                        });
+                        let _ = event_tx.send(JobEvent::WorkflowCommitted {
+                            job_id,
+                            project: Box::new(project),
+                            snapshot,
+                            quality,
+                            time_frame,
+                        });
+                    }
+                    Err(
+                        PublicationError::Cancelled { .. } | PublicationError::StaleRevision { .. },
+                    ) => {
+                        let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                    }
+                    Err(err) => {
+                        let _ = event_tx.send(JobEvent::Failed {
+                            job_id,
+                            revision,
+                            error: err.to_string(),
+                        });
+                    }
+                },
+                Err(WorkflowError::Cancelled) => {
+                    let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                }
+                Err(err) => {
+                    let _ = event_tx.send(JobEvent::Failed {
+                        job_id,
+                        revision,
+                        error: err.to_string(),
+                    });
+                }
+            }
+        }
+        WorkerCommand::RunExport {
+            job_id,
+            revision,
+            outputs,
+            project,
+            source_sha256,
+            request,
+            cancellation,
+            artificial_delay,
+        } => {
+            let _ = event_tx.send(JobEvent::Stage {
+                job_id,
+                stage: JobStage::Exporting,
+            });
+            if !sleep_cancellable(artificial_delay, &cancellation) {
+                let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                return;
+            }
+            for dest in [
+                request.history_csv.as_ref(),
+                request.slice_csv.as_ref(),
+                request.history_svg.as_ref(),
+                request.history_png.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if let Some(parent) = dest.parent()
+                    && !parent.as_os_str().is_empty()
+                    && let Err(err) = std::fs::create_dir_all(parent)
+                {
+                    let _ = event_tx.send(JobEvent::Failed {
+                        job_id,
+                        revision,
+                        error: err.to_string(),
+                    });
+                    return;
+                }
+            }
+            match run_export_bundle(&outputs, &project, &source_sha256, &request, &cancellation) {
+                Ok(artifacts) => {
+                    let _ = event_tx.send(JobEvent::ExportCompleted { job_id, artifacts });
+                }
+                Err(ExportError::Cancelled) => {
+                    let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                }
+                Err(err) => {
+                    let _ = event_tx.send(JobEvent::Failed {
+                        job_id,
+                        revision,
+                        error: err.to_string(),
+                    });
+                }
+            }
+        }
     }
 }
 
@@ -621,7 +867,9 @@ mod tests {
     use super::*;
     use isogaze_core::{
         graph::{Node, NodeId, Operation},
+        project::QualityMode,
         synthetic::unit_cube_pressure,
+        workflow::default_project_for_source,
     };
 
     #[test]
@@ -707,5 +955,71 @@ mod tests {
         }
         assert!(saw_cancel);
         assert_eq!(manager.committed_snapshot().unwrap().revision, 1);
+    }
+
+    #[test]
+    fn cancelling_running_shared_workflow_preserves_prior_exact_outputs() {
+        let pvd = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase-03/openfoam-channel/channel.pvd");
+        let source = Arc::new(open_source(&pvd).unwrap());
+        let project = default_project_for_source(&source, pvd.with_file_name("p.json")).unwrap();
+
+        let mut manager = JobManager::new(8).unwrap();
+        manager
+            .submit_workflow_run(
+                "Exact channel",
+                project.clone(),
+                source.clone(),
+                None,
+                Duration::ZERO,
+            )
+            .unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if manager
+                .poll_events()
+                .iter()
+                .any(|e| matches!(e, JobEvent::WorkflowCommitted { .. }))
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        let first = manager.committed_workflow_snapshot().unwrap();
+        assert_eq!(first.revision, 1);
+        assert_eq!(first.output.quality, QualityMode::Exact);
+
+        let mut preview_proj = project;
+        preview_proj.quality = QualityMode::Preview;
+        manager
+            .submit_workflow_run(
+                "Delayed preview",
+                preview_proj,
+                source,
+                None,
+                Duration::from_millis(200),
+            )
+            .unwrap();
+        thread::sleep(Duration::from_millis(25));
+        assert!(manager.request_cancel());
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut cancelled = false;
+        while Instant::now() < deadline {
+            if manager
+                .poll_events()
+                .iter()
+                .any(|e| matches!(e, JobEvent::Cancelled { revision: 2, .. }))
+            {
+                cancelled = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(cancelled);
+        let after = manager.committed_workflow_snapshot().unwrap();
+        assert_eq!(after.revision, 1);
+        assert_eq!(after.output.quality, QualityMode::Exact);
     }
 }

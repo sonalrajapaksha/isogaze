@@ -1,9 +1,10 @@
-//! Typed integration hooks for Phase 03C (analysis operators, linked plots, and project persistence).
+//! Typed integration hooks for Phase 03C (analysis operators, linked plots, exact export, and
+//! minimal project save/reopen).
 //!
-//! The desktop shell (`03A`/`03B`) owns docking, native open, virtual catalog, pipeline outline,
-//! inspector, bounded jobs, keyboard navigation, 3D pressure/velocity rendering, and physical time
-//! controls. Downstream `03C` implementations supply a [`DesktopHooks`] value via
-//! [`crate::app::DesktopApp::with_hooks`] without mutating shell internals.
+//! The desktop shell owns docking, native open, virtual catalog, pipeline outline, inspector,
+//! bounded jobs, keyboard navigation, 3D pressure/velocity rendering, and physical time controls.
+//! [`crate::workflow_bridge::CoreWorkflowHooks`] implements [`DesktopHooks`] against the shared
+//! `isogaze_core::{workflow, project, export}` APIs for headless/desktop parity.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -12,9 +13,12 @@ use std::sync::Arc;
 use eframe::egui;
 use isogaze_core::{
     Association, Dataset,
+    export::{ExportArtifact, FigureSpec, OverwritePolicy},
     graph::{GraphRevision, Node, NodeId},
-    publication::GraphOutputs,
+    project::PreviewProject,
+    publication::{GraphOutputs, PublishedSnapshot},
     vtk_series::TimeSeries,
+    workflow::{OpenedSource, WorkflowOutputs},
 };
 
 use crate::catalog::CatalogId;
@@ -69,13 +73,28 @@ pub struct ProjectRestore {
     pub theme: Option<ThemePreference>,
 }
 
+/// Exact export bundle request executed asynchronously through `isogaze_core::export`.
+#[derive(Debug, Clone)]
+pub struct ExportRequest {
+    pub history_csv: Option<PathBuf>,
+    pub slice_csv: Option<PathBuf>,
+    pub history_svg: Option<PathBuf>,
+    pub history_png: Option<PathBuf>,
+    pub figure_spec: FigureSpec,
+    pub overwrite: OverwritePolicy,
+}
+
 /// Read-only view of committed desktop state supplied to `03C` analysis and plot hooks.
 pub struct HookContext<'a> {
     pub source_path: Option<&'a PathBuf>,
+    pub opened_source: Option<&'a Arc<OpenedSource>>,
     pub dataset: Option<&'a Arc<Dataset>>,
     pub time_series: Option<&'a Arc<TimeSeries>>,
     pub graph_revision: Option<&'a GraphRevision>,
     pub graph_outputs: Option<&'a Arc<GraphOutputs>>,
+    pub workflow_project: Option<&'a PreviewProject>,
+    pub workflow_outputs: Option<&'a PublishedSnapshot<WorkflowOutputs>>,
+    pub last_export_artifacts: &'a [ExportArtifact],
     pub active_field: Option<(Association, &'a str)>,
     pub last_pick: Option<&'a PickResult>,
     pub displayed_time: Option<f64>,
@@ -85,7 +104,7 @@ pub struct HookContext<'a> {
 }
 
 /// Actions a `03C` hook can emit back to the desktop shell without direct mutation.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub enum HookAction {
     /// Add a node to the pipeline draft (validates on commit/run).
     AddPipelineNode(Node),
@@ -95,6 +114,17 @@ pub enum HookAction {
     SelectNode(NodeId),
     /// Execute the current pipeline draft at the requested quality.
     RunPipeline { quality: RenderQuality },
+    /// Execute the unified shared-core [`PreviewProject`] workflow asynchronously with cancellation.
+    RunSharedWorkflow {
+        project: PreviewProject,
+        quality: RenderQuality,
+    },
+    /// Execute exact CSV/SVG/PNG exports asynchronously through `isogaze_core::export`.
+    RunExactExport(ExportRequest),
+    /// Save the active [`PreviewProject`] atomically to disk via `PreviewProject::save_atomic`.
+    SaveProjectTo(PathBuf),
+    /// Safe-open a saved [`PreviewProject`] from disk via `PreviewProject::load_safe` and run it.
+    ReopenProjectFrom(PathBuf),
     /// Select a field for 3D viewport coloring.
     SelectField {
         association: Association,
@@ -119,14 +149,14 @@ pub struct HookCapabilities {
 }
 
 /// Extension point implemented by Phase `03C` to attach analysis tools, linked plots,
-/// exact CSV/figure export, and minimal project save/reopen to the `03A`/`03B` desktop shell.
+/// exact CSV/figure export, and minimal project save/reopen to the desktop shell.
 pub trait DesktopHooks: Send {
     /// Declares which `03C` surfaces are active.
     fn capabilities(&self) -> HookCapabilities {
         HookCapabilities::default()
     }
 
-    /// Renders optional `03C` analysis controls inside the Analysis dock tab / Inspector.
+    /// Renders optional `03C` analysis controls inside the Analysis dock tab.
     fn ui_analysis(&mut self, _ui: &mut egui::Ui, _ctx: &HookContext<'_>) -> Vec<HookAction> {
         Vec::new()
     }
@@ -161,7 +191,7 @@ pub trait DesktopHooks: Send {
     }
 }
 
-/// Default hook implementation used by standalone `03A`/`03B` builds.
+/// Default hook implementation used by standalone `03A`/`03B` tests.
 #[derive(Debug, Default)]
 pub struct NoopHooks;
 

@@ -608,31 +608,39 @@ impl RenderSnapshot {
             }
         }
 
-        // Overlay committed Slice and Contour polygons from GraphOutputs.
+        // Overlay committed Slice and Contour polygons from GraphOutputs (supports multi-cell hex slices).
         let mut overlay_edges = Vec::new();
         if let Some(outs) = outputs {
             for output in outs.values() {
                 match output {
-                    ExecutionOutput::Slice(slice) if slice.points.len() >= 2 => {
-                        for i in 0..slice.points.len() {
-                            let a = to_rel(slice.points[i]);
-                            let b = to_rel(slice.points[(i + 1) % slice.points.len()]);
-                            overlay_edges.push(RenderSegment {
-                                a,
-                                b,
-                                color: [255, 96, 64],
-                            });
+                    ExecutionOutput::Slice(slice) => {
+                        for poly in &slice.polygons {
+                            if poly.points.len() >= 2 {
+                                for i in 0..poly.points.len() {
+                                    let a = to_rel(poly.points[i]);
+                                    let b = to_rel(poly.points[(i + 1) % poly.points.len()]);
+                                    overlay_edges.push(RenderSegment {
+                                        a,
+                                        b,
+                                        color: [255, 96, 64],
+                                    });
+                                }
+                            }
                         }
                     }
-                    ExecutionOutput::Contour(contour) if contour.points.len() >= 2 => {
-                        for i in 0..contour.points.len() {
-                            let a = to_rel(contour.points[i]);
-                            let b = to_rel(contour.points[(i + 1) % contour.points.len()]);
-                            overlay_edges.push(RenderSegment {
-                                a,
-                                b,
-                                color: [80, 240, 255],
-                            });
+                    ExecutionOutput::Contour(contour) => {
+                        for poly in &contour.polygons {
+                            if poly.points.len() >= 2 {
+                                for i in 0..poly.points.len() {
+                                    let a = to_rel(poly.points[i]);
+                                    let b = to_rel(poly.points[(i + 1) % poly.points.len()]);
+                                    overlay_edges.push(RenderSegment {
+                                        a,
+                                        b,
+                                        color: [80, 240, 255],
+                                    });
+                                }
+                            }
                         }
                     }
                     _ => {}

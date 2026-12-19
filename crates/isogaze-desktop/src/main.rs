@@ -1,7 +1,7 @@
 use std::env;
 use std::path::PathBuf;
 
-use isogaze_desktop::{DesktopConfig, NoopHooks, run_desktop};
+use isogaze_desktop::{CoreWorkflowHooks, DesktopConfig, run_desktop};
 
 fn main() -> eframe::Result {
     let args: Vec<String> = env::args().collect();
@@ -25,5 +25,5 @@ fn main() -> eframe::Result {
         ..DesktopConfig::default()
     };
 
-    run_desktop(config, Box::new(NoopHooks))
+    run_desktop(config, Box::new(CoreWorkflowHooks::default()))
 }
