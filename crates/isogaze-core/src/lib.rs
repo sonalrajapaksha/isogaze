@@ -12,6 +12,7 @@ pub mod operators;
 pub mod project;
 pub mod publication;
 pub mod recipe;
+pub mod resources;
 pub mod synthetic;
 pub mod vtk_series;
 pub mod vtk_xml;
