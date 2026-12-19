@@ -34,10 +34,12 @@ fn channel_pvd() -> PathBuf {
 
 fn temp_dir(tag: &str) -> PathBuf {
     let seq = TEST_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
-        "isogaze-phase03-{tag}-{}-{seq}",
-        std::process::id()
-    ));
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target")
+        .join(format!(
+            "isogaze-phase03-{tag}-{}-{seq}",
+            std::process::id()
+        ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create temp dir");
     dir

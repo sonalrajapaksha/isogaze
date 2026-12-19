@@ -551,6 +551,13 @@ pub fn portable_relative_source_path(
         .take_while(|(a, b)| a == b)
         .count();
 
+    if cfg!(windows) && common == 0 {
+        return Err(ProjectError::UnsafeSourcePath {
+            value: source_path.display().to_string(),
+            reason: "save the project on the same drive or network share as its source",
+        });
+    }
+
     let mut segments = Vec::new();
     for _ in common..base_parts.len() {
         segments.push("..".to_string());
