@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, mpsc::Receiver};
+use std::sync::{Arc, Mutex, mpsc::Receiver};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
@@ -24,7 +24,7 @@ use crate::hooks::{
     DesktopHooks, ExportRequest, HookAction, HookCapabilities, HookContext, ProjectRestore,
     ProjectSnapshot,
 };
-use crate::jobs::{JobEvent, JobManager};
+use crate::jobs::{JobEvent, JobManager, JobState};
 use crate::native_open::{
     NativeOpenResult, RecentSources, SourceKind, classify_source_path, discover_workspace_fixtures,
     open_dataset_dialog_async,
@@ -75,9 +75,13 @@ enum InspectorTab {
 #[derive(Default, Clone, Debug)]
 struct A11yAudit {
     filter_node: String,
+    time_entry_node: String,
     checkbox_node: String,
     dock_button_node: String,
     viewport_image_node: String,
+    field_combo_node: String,
+    colormap_combo_node: String,
+    rep_combo_node: String,
     focused_widget_observed: bool,
     dock_button_id: Option<egui::Id>,
 }
@@ -94,9 +98,35 @@ fn describe_accesskit_node(ctx: &egui::Context, id: egui::Id) -> String {
     .unwrap_or_else(|| "None".to_string())
 }
 
+fn label_accesskit_node(ctx: &egui::Context, id: egui::Id, label: &str) {
+    ctx.accesskit_node_builder(id, |node| {
+        node.set_label(label);
+    });
+}
+
+/// Returns `(allow_shortcuts, allow_arrows, allow_space)` for the current focus/modal state.
+///
+/// Editable text fields and modal dialogs own all typing; focused non-text controls (such as
+/// toolbar buttons) still allow single-letter and arrow shortcuts while preserving `Space`
+/// for button/checkbox activation and arrows for open popup menus.
+fn keyboard_shortcut_policy(
+    text_edit_focused: bool,
+    any_widget_focused: bool,
+    popup_open: bool,
+    modal_open: bool,
+) -> (bool, bool, bool) {
+    if text_edit_focused || modal_open {
+        return (false, false, false);
+    }
+    (true, !popup_open, !any_widget_focused && !popup_open)
+}
+
 /// Launches the native `eframe` + `wgpu` desktop workbench with caller-supplied `03C` hooks.
 pub fn run_desktop(config: DesktopConfig, hooks: Box<dyn DesktopHooks>) -> eframe::Result {
     let title = config.title.clone();
+    let smoke_mode = config.smoke_mode;
+    let smoke_failure: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let app_smoke_failure = Arc::clone(&smoke_failure);
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         viewport: egui::ViewportBuilder::default()
@@ -108,8 +138,24 @@ pub fn run_desktop(config: DesktopConfig, hooks: Box<dyn DesktopHooks>) -> efram
     eframe::run_native(
         &title,
         options,
-        Box::new(move |cc| Ok(Box::new(DesktopApp::with_hooks(cc, config, hooks)))),
-    )
+        Box::new(move |cc| {
+            let mut app = DesktopApp::with_hooks(cc, config, hooks);
+            app.smoke_failure = Some(app_smoke_failure);
+            Ok(Box::new(app))
+        }),
+    )?;
+
+    if smoke_mode
+        && let Ok(guard) = smoke_failure.lock()
+        && let Some(reason) = guard.as_ref()
+    {
+        return Err(eframe::Error::AppCreation(Box::<
+            dyn std::error::Error + Send + Sync,
+        >::from(format!(
+            "desktop smoke failed: {reason}"
+        ))));
+    }
+    Ok(())
 }
 
 /// Stateful Isogaze Phase 03 desktop shell implementing [`eframe::App`].
@@ -186,6 +232,9 @@ pub struct DesktopApp {
     smoke_velocity_hash: u64,
     smoke_temp_dir: Option<PathBuf>,
     smoke_saved_sig: u64,
+    smoke_exact_rev: u64,
+    smoke_finished: bool,
+    smoke_failure: Option<Arc<Mutex<Option<String>>>>,
 }
 
 impl DesktopApp {
@@ -295,6 +344,9 @@ impl DesktopApp {
             smoke_velocity_hash: 0,
             smoke_temp_dir: None,
             smoke_saved_sig: 0,
+            smoke_exact_rev: 0,
+            smoke_finished: false,
+            smoke_failure: None,
         };
 
         let startup_path = config
@@ -1130,7 +1182,12 @@ impl DesktopApp {
     }
 
     fn handle_keyboard(&mut self, ctx: &egui::Context) {
-        let editing_text = ctx.egui_wants_keyboard_input();
+        let (allow_shortcuts, allow_arrows, allow_space) = keyboard_shortcut_policy(
+            ctx.text_edit_focused(),
+            ctx.egui_wants_keyboard_input(),
+            ctx.any_popup_open(),
+            self.palette_open || self.open_modal_open,
+        );
         let mut command_to_run: Option<PaletteCommand> = None;
         let mut orbit_delta = (0.0_f32, 0.0_f32);
         let mut zoom_factor: Option<f32> = None;
@@ -1168,20 +1225,22 @@ impl DesktopApp {
                 });
                 return;
             }
-            if editing_text || self.palette_open || self.open_modal_open {
+            if !allow_shortcuts {
                 return;
             }
-            if i.key_pressed(egui::Key::ArrowLeft) {
-                orbit_delta.0 -= 0.22;
-            }
-            if i.key_pressed(egui::Key::ArrowRight) {
-                orbit_delta.0 += 0.22;
-            }
-            if i.key_pressed(egui::Key::ArrowUp) {
-                orbit_delta.1 += 0.16;
-            }
-            if i.key_pressed(egui::Key::ArrowDown) {
-                orbit_delta.1 -= 0.16;
+            if allow_arrows {
+                if i.key_pressed(egui::Key::ArrowLeft) {
+                    orbit_delta.0 -= 0.22;
+                }
+                if i.key_pressed(egui::Key::ArrowRight) {
+                    orbit_delta.0 += 0.22;
+                }
+                if i.key_pressed(egui::Key::ArrowUp) {
+                    orbit_delta.1 += 0.16;
+                }
+                if i.key_pressed(egui::Key::ArrowDown) {
+                    orbit_delta.1 -= 0.16;
+                }
             }
             if i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals) {
                 zoom_factor = Some(0.88);
@@ -1213,7 +1272,7 @@ impl DesktopApp {
                 command_to_run = Some(PaletteCommand::StepTimeBackward);
             } else if i.key_pressed(egui::Key::CloseBracket) {
                 command_to_run = Some(PaletteCommand::StepTimeForward);
-            } else if i.key_pressed(egui::Key::Space) {
+            } else if allow_space && i.key_pressed(egui::Key::Space) {
                 command_to_run = Some(PaletteCommand::TogglePlayback);
             } else if i.key_pressed(egui::Key::Q) {
                 do_quit = true;
@@ -1548,10 +1607,15 @@ impl DesktopApp {
                     }
 
                     ui.separator();
-                    ui.label("t=");
-                    let t_edit = ui.add(
-                        egui::TextEdit::singleline(&mut self.time_input_text).desired_width(64.0),
-                    );
+                    let t_lbl = ui.label("t=");
+                    let t_edit = ui
+                        .add(
+                            egui::TextEdit::singleline(&mut self.time_input_text)
+                                .desired_width(64.0),
+                        )
+                        .labelled_by(t_lbl.id);
+                    label_accesskit_node(ui.ctx(), t_edit.id, "Physical time");
+                    self.a11y.time_entry_node = describe_accesskit_node(ui.ctx(), t_edit.id);
                     let trigger_seek = (t_edit.lost_focus()
                         && ui.input(|i| i.key_pressed(egui::Key::Enter)))
                         || ui.button("Seek").clicked();
@@ -1743,21 +1807,40 @@ impl DesktopApp {
         }
     }
 
+    fn fail_smoke(&mut self, ctx: &egui::Context, reason: String) {
+        if self.smoke_finished {
+            return;
+        }
+        self.smoke_finished = true;
+        self.smoke_log.push(format!("SMOKE_FAILED: {reason}"));
+        if let Some(slot) = &self.smoke_failure
+            && let Ok(mut guard) = slot.lock()
+        {
+            *guard = Some(reason);
+        }
+        if let Some(tmp) = &self.smoke_temp_dir {
+            let _ = std::fs::remove_dir_all(tmp);
+        }
+        self.print_smoke_report(None);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
     fn advance_smoke(&mut self, ctx: &egui::Context) {
-        if !self.smoke_mode {
+        if !self.smoke_mode || self.smoke_finished {
             return;
         }
         ctx.request_repaint();
 
-        if self.startup_instant.elapsed() > Duration::from_secs(12) {
-            self.smoke_log.push(format!(
-                "smoke_timeout_at_step={}: active_job={} status={:?}",
-                self.smoke_step,
-                self.jobs.has_active_job(),
-                self.status_banner
-            ));
-            self.print_smoke_report(None);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        if self.startup_instant.elapsed() > Duration::from_secs(30) {
+            self.fail_smoke(
+                ctx,
+                format!(
+                    "timeout at step {}: active_job={} status={:?}",
+                    self.smoke_step,
+                    self.jobs.has_active_job(),
+                    self.status_banner
+                ),
+            );
             return;
         }
 
@@ -1894,6 +1977,7 @@ impl DesktopApp {
                 {
                     let o = &wf.output;
                     self.smoke_saved_sig = wf.graph_signature;
+                    self.smoke_exact_rev = wf.revision;
                     self.smoke_log.push(format!(
                         "step3_openfoam_workflow_exact: rev={} sig={:#018x} t={:?} surface_area={:.3} slice_polys={} slice_area={:.3} slice_mean={:?} contour_area={:.3} threshold_cells={} history_time_mean={:?}",
                         wf.revision,
@@ -1907,12 +1991,33 @@ impl DesktopApp {
                         o.threshold.selected_cell_indices.len(),
                         o.history.time_weighted_mean(),
                     ));
+                    if (o.surface.total_area - 18.0).abs() > 1e-9
+                        || o.slice.polygons.len() != 8
+                        || (o.slice.area - 4.0).abs() > 1e-9
+                        || o.slice
+                            .area_weighted_mean()
+                            .is_none_or(|m| (m - 128.0).abs() > 1e-9)
+                        || (o.contour.area - 1.0).abs() > 1e-9
+                        || o.threshold.selected_cell_indices.len() != 8
+                        || o.history
+                            .time_weighted_mean()
+                            .is_none_or(|m| (m - 121.75).abs() > 1e-9)
+                    {
+                        self.fail_smoke(
+                            ctx,
+                            "OpenFOAM exact workflow outputs deviated from analytic reference"
+                                .to_string(),
+                        );
+                        return;
+                    }
                     if let Some(mut preview_proj) = self.workflow_project.clone() {
                         preview_proj.quality = QualityMode::Preview;
+                        // Generous bounded cancellable delay (wakes within 5ms on cancel) so slow
+                        // software Vulkan (~200ms/frame Lavapipe) still observes Running -> Cancel.
                         self.run_shared_workflow(
                             preview_proj,
                             None,
-                            Duration::from_millis(180),
+                            Duration::from_millis(1500),
                             "Smoke delayed preview workflow".to_string(),
                         );
                     }
@@ -1920,9 +2025,10 @@ impl DesktopApp {
                     self.smoke_step_started = Instant::now();
                 }
             }
-            // Step 4: cancel running delayed Preview workflow and verify Exact rev is preserved.
+            // Step 4: wait until the delayed Preview job is genuinely Running, then cancel and verify.
             4 => {
-                if self.smoke_step_started.elapsed() >= Duration::from_millis(25) {
+                let job_is_running = smoke_cancel_ready(self.jobs.active_job().map(|j| &j.state));
+                if job_is_running {
                     let stale_while_running = self.is_view_stale();
                     let acked = self.jobs.request_cancel();
                     let preserved = self
@@ -1933,13 +2039,45 @@ impl DesktopApp {
                         "step4_cancel_preserves_exact: stale_while_running={} cancel_acked={} preserved={:?}",
                         stale_while_running, acked, preserved
                     ));
+                    if !stale_while_running || !acked {
+                        self.fail_smoke(
+                            ctx,
+                            format!(
+                                "cancel check failed: stale_while_running={stale_while_running} cancel_acked={acked}"
+                            ),
+                        );
+                        return;
+                    }
                     self.smoke_step = 5;
                     self.smoke_step_started = Instant::now();
+                } else if !self.jobs.has_active_job() {
+                    self.fail_smoke(
+                        ctx,
+                        "delayed preview job terminated before cancel could be requested"
+                            .to_string(),
+                    );
                 }
             }
-            // Step 5: wait for cancel drain, save project atomically, then safe-reopen & re-execute.
+            // Step 5: wait for cancel drain, assert exact rev preserved, save project atomically, then safe-reopen.
             5 => {
                 if !self.jobs.has_active_job() {
+                    let exact_preserved = smoke_exact_commit_preserved(
+                        self.committed_workflow.as_ref(),
+                        self.smoke_exact_rev,
+                    );
+                    if !exact_preserved {
+                        self.fail_smoke(
+                            ctx,
+                            format!(
+                                "cancelled preview job did not preserve exact rev {}; observed={:?}",
+                                self.smoke_exact_rev,
+                                self.committed_workflow
+                                    .as_ref()
+                                    .map(|s| (s.revision, s.output.quality))
+                            ),
+                        );
+                        return;
+                    }
                     let tmp = std::env::temp_dir().join(format!(
                         "isogaze-phase03-desktop-smoke-{}",
                         std::process::id()
@@ -1957,6 +2095,13 @@ impl DesktopApp {
                         fp_match,
                         proj_file.display()
                     ));
+                    if !saved_ok || !fp_match {
+                        self.fail_smoke(
+                            ctx,
+                            format!("save/reopen failed: saved={saved_ok} fp_match={fp_match}"),
+                        );
+                        return;
+                    }
                     self.smoke_step = 6;
                     self.smoke_step_started = Instant::now();
                 }
@@ -2003,6 +2148,16 @@ impl DesktopApp {
                         wf.output.slice.area_weighted_mean(),
                         preview_refused
                     ));
+                    if !parity || !preview_refused || wf.output.quality != QualityMode::Exact {
+                        self.fail_smoke(
+                            ctx,
+                            format!(
+                                "reopen parity or preview guard failed: parity={parity} preview_refused={preview_refused} quality={:?}",
+                                wf.output.quality
+                            ),
+                        );
+                        return;
+                    }
 
                     let export_req = ExportRequest {
                         history_csv: Some(tmp.join("channel-history.csv")),
@@ -2022,7 +2177,18 @@ impl DesktopApp {
                 }
             }
             // Step 7: verify all 4 exact exports + verify cancelled export leaves existing CSV intact, then close.
-            7 if !self.jobs.has_active_job() && !self.last_export_artifacts.is_empty() => {
+            7 if !self.jobs.has_active_job() => {
+                if self.last_export_artifacts.len() != 4 {
+                    self.fail_smoke(
+                        ctx,
+                        format!(
+                            "expected 4 exact export artifacts, got {} (status={:?})",
+                            self.last_export_artifacts.len(),
+                            self.status_banner
+                        ),
+                    );
+                    return;
+                }
                 let summary: Vec<String> = self
                     .last_export_artifacts
                     .iter()
@@ -2066,9 +2232,17 @@ impl DesktopApp {
                     summary.join(", "),
                     export_cancel_preserved
                 ));
+                if !export_cancel_preserved {
+                    self.fail_smoke(
+                        ctx,
+                        "cancelled export did not preserve existing destination".to_string(),
+                    );
+                    return;
+                }
                 if let Some(tmp) = &self.smoke_temp_dir {
                     let _ = std::fs::remove_dir_all(tmp);
                 }
+                self.smoke_finished = true;
                 self.smoke_step = 8;
                 self.print_smoke_report(channel_pvd.as_deref());
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -2105,11 +2279,15 @@ impl DesktopApp {
             p95
         );
         println!(
-            "accesskit_nodes: filter={} checkbox={} dock_button={} viewport_image={} keyboard_focus_verified={}",
+            "accesskit_nodes: filter={} time_entry={} checkbox={} dock_button={} viewport_image={} field_combo={} colormap_combo={} rep_combo={} keyboard_focus_verified={}",
             self.a11y.filter_node,
+            self.a11y.time_entry_node,
             self.a11y.checkbox_node,
             self.a11y.dock_button_node,
             self.a11y.viewport_image_node,
+            self.a11y.field_combo_node,
+            self.a11y.colormap_combo_node,
+            self.a11y.rep_combo_node,
             self.a11y.focused_widget_observed
         );
         println!(
@@ -2387,7 +2565,7 @@ impl DesktopTabViewer<'_> {
                     .as_ref()
                     .map(|(a, n)| format!("{n} ({a:?})"))
                     .unwrap_or_else(|| "None".to_string());
-                egui::ComboBox::from_id_salt("viewport_field_combo")
+                let field_resp = egui::ComboBox::from_id_salt("viewport_field_combo")
                     .selected_text(current_label)
                     .show_ui(ui, |ui| {
                         for f in ds.fields.iter() {
@@ -2402,7 +2580,10 @@ impl DesktopTabViewer<'_> {
                                 self.actions.rebuild_snapshot = true;
                             }
                         }
-                    });
+                    })
+                    .response;
+                label_accesskit_node(ctx, field_resp.id, "Color field");
+                self.a11y.field_combo_node = describe_accesskit_node(ctx, field_resp.id);
             }
 
             // Vector component selector when active field is a vector
@@ -2413,7 +2594,7 @@ impl DesktopTabViewer<'_> {
                     .is_some_and(|f| f.components > 1)
             });
             if active_is_vector {
-                egui::ComboBox::from_id_salt("vector_display_combo")
+                let vec_resp = egui::ComboBox::from_id_salt("vector_display_combo")
                     .selected_text(self.vector_display.label())
                     .show_ui(ui, |ui| {
                         for mode in [
@@ -2429,7 +2610,9 @@ impl DesktopTabViewer<'_> {
                                 self.actions.rebuild_snapshot = true;
                             }
                         }
-                    });
+                    })
+                    .response;
+                label_accesskit_node(ctx, vec_resp.id, "Vector component");
             }
 
             if ui
@@ -2439,7 +2622,7 @@ impl DesktopTabViewer<'_> {
                 self.actions.rebuild_snapshot = true;
             }
 
-            egui::ComboBox::from_id_salt("colormap_combo")
+            let cm_resp = egui::ComboBox::from_id_salt("colormap_combo")
                 .selected_text(self.colormap.label())
                 .show_ui(ui, |ui| {
                     for cm in [ColorMap::Viridis, ColorMap::Cividis, ColorMap::Coolwarm] {
@@ -2447,9 +2630,12 @@ impl DesktopTabViewer<'_> {
                             self.actions.rebuild_snapshot = true;
                         }
                     }
-                });
+                })
+                .response;
+            label_accesskit_node(ctx, cm_resp.id, "Color map");
+            self.a11y.colormap_combo_node = describe_accesskit_node(ctx, cm_resp.id);
 
-            egui::ComboBox::from_id_salt("rep_combo")
+            let rep_resp = egui::ComboBox::from_id_salt("rep_combo")
                 .selected_text(self.representation.label())
                 .show_ui(ui, |ui| {
                     for rep in [
@@ -2465,7 +2651,10 @@ impl DesktopTabViewer<'_> {
                             self.actions.mark_render_dirty = true;
                         }
                     }
-                });
+                })
+                .response;
+            label_accesskit_node(ctx, rep_resp.id, "Representation");
+            self.a11y.rep_combo_node = describe_accesskit_node(ctx, rep_resp.id);
 
             if ui
                 .button(format!("Cam: {} [C]", self.camera.mode.label()))
@@ -3084,9 +3273,181 @@ impl eframe::App for DesktopApp {
     }
 }
 
+fn smoke_cancel_ready(active_state: Option<&JobState>) -> bool {
+    matches!(active_state, Some(JobState::Running { .. }))
+}
+
+fn smoke_exact_commit_preserved(
+    committed: Option<&PublishedSnapshot<WorkflowOutputs>>,
+    expected_rev: u64,
+) -> bool {
+    committed.is_some_and(|s| s.revision == expected_rev && s.output.quality == QualityMode::Exact)
+}
+
 fn file_label(path: &Path) -> String {
     path.file_name()
         .and_then(|s| s.to_str())
         .map(str::to_string)
         .unwrap_or_else(|| path.display().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::jobs::JobStage;
+
+    fn run_headless_pass(ctx: &egui::Context, f: impl FnMut(&mut egui::Ui)) -> egui::FullOutput {
+        let mut output = ctx.run_ui(egui::RawInput::default(), f);
+        output.textures_delta.clear();
+        output
+    }
+
+    #[test]
+    fn keyboard_shortcuts_stay_active_on_focused_button_and_yield_to_text_edit() {
+        let ctx = egui::Context::default();
+        let mut text = String::from("0.75");
+        let mut button_id = None;
+        let mut edit_id = None;
+
+        // Pass 1: create widgets so egui registers their state.
+        run_headless_pass(&ctx, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                button_id = Some(ui.button("Add Filter").id);
+                edit_id = Some(ui.text_edit_singleline(&mut text).id);
+            });
+        });
+
+        // Focus the button and verify single-letter + arrow shortcuts remain enabled while Space yields.
+        ctx.memory_mut(|m| m.request_focus(button_id.unwrap()));
+        run_headless_pass(&ctx, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = ui.button("Add Filter");
+                let _ = ui.text_edit_singleline(&mut text);
+            });
+        });
+        assert!(ctx.egui_wants_keyboard_input());
+        assert!(!ctx.text_edit_focused());
+        assert_eq!(
+            keyboard_shortcut_policy(
+                ctx.text_edit_focused(),
+                ctx.egui_wants_keyboard_input(),
+                ctx.any_popup_open(),
+                false,
+            ),
+            (true, true, false)
+        );
+
+        // Focus the text edit and verify it owns all typing (shortcuts, arrows, and Space disabled).
+        ctx.memory_mut(|m| m.request_focus(edit_id.unwrap()));
+        run_headless_pass(&ctx, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = ui.button("Add Filter");
+                let _ = ui.text_edit_singleline(&mut text);
+            });
+        });
+        assert!(ctx.text_edit_focused());
+        assert_eq!(
+            keyboard_shortcut_policy(
+                ctx.text_edit_focused(),
+                ctx.egui_wants_keyboard_input(),
+                ctx.any_popup_open(),
+                false,
+            ),
+            (false, false, false)
+        );
+
+        // Open popups suppress arrows/Space while modals suppress all shortcuts.
+        assert_eq!(
+            keyboard_shortcut_policy(false, false, true, false),
+            (true, false, false)
+        );
+        assert_eq!(
+            keyboard_shortcut_policy(false, false, false, true),
+            (false, false, false)
+        );
+    }
+
+    #[test]
+    fn time_entry_and_viewport_combos_expose_explicit_accesskit_labels() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut time_str = String::from("0.000");
+        let mut time_id = None;
+        let mut field_id = None;
+        let mut vec_id = None;
+        let mut cm_id = None;
+        let mut rep_id = None;
+
+        let output = run_headless_pass(&ctx, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let lbl = ui.label("t=");
+                let t_resp = ui
+                    .add(egui::TextEdit::singleline(&mut time_str).desired_width(64.0))
+                    .labelled_by(lbl.id);
+                label_accesskit_node(ui.ctx(), t_resp.id, "Physical time");
+                time_id = Some(t_resp.id);
+
+                let f_resp = egui::ComboBox::from_id_salt("viewport_field_combo")
+                    .selected_text("p (Point)")
+                    .show_ui(ui, |_| {})
+                    .response;
+                label_accesskit_node(ui.ctx(), f_resp.id, "Color field");
+                field_id = Some(f_resp.id);
+
+                let v_resp = egui::ComboBox::from_id_salt("vector_display_combo")
+                    .selected_text("Magnitude |v|")
+                    .show_ui(ui, |_| {})
+                    .response;
+                label_accesskit_node(ui.ctx(), v_resp.id, "Vector component");
+                vec_id = Some(v_resp.id);
+
+                let c_resp = egui::ComboBox::from_id_salt("colormap_combo")
+                    .selected_text("Viridis (Perceptual)")
+                    .show_ui(ui, |_| {})
+                    .response;
+                label_accesskit_node(ui.ctx(), c_resp.id, "Color map");
+                cm_id = Some(c_resp.id);
+
+                let r_resp = egui::ComboBox::from_id_salt("rep_combo")
+                    .selected_text("Surface + Edges")
+                    .show_ui(ui, |_| {})
+                    .response;
+                label_accesskit_node(ui.ctx(), r_resp.id, "Representation");
+                rep_id = Some(r_resp.id);
+            });
+        });
+
+        let update = output
+            .platform_output
+            .accesskit_update
+            .expect("AccessKit tree update emitted");
+        for (id, expected) in [
+            (time_id.unwrap(), "Physical time"),
+            (field_id.unwrap(), "Color field"),
+            (vec_id.unwrap(), "Vector component"),
+            (cm_id.unwrap(), "Color map"),
+            (rep_id.unwrap(), "Representation"),
+        ] {
+            let ak_id = id.accesskit_id();
+            let node = update
+                .nodes
+                .iter()
+                .find_map(|(nid, node)| (*nid == ak_id).then_some(node))
+                .expect("AccessKit node present in TreeUpdate");
+            assert_eq!(node.label(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn smoke_cancel_readiness_requires_running_state_and_exact_preservation() {
+        assert!(!smoke_cancel_ready(None));
+        assert!(!smoke_cancel_ready(Some(&JobState::Queued)));
+        assert!(smoke_cancel_ready(Some(&JobState::Running {
+            stage: JobStage::Computing,
+        })));
+        assert!(!smoke_cancel_ready(Some(&JobState::CancelRequested {
+            stage: JobStage::Computing,
+        })));
+        assert!(!smoke_exact_commit_preserved(None, 1));
+    }
 }

@@ -423,7 +423,7 @@ def main() -> int:
             "binaries": [f"bin/isogaze{exe_ext}", f"bin/isogaze-desktop{exe_ext}"],
             "runtime_prerequisites": {
                 "macos": "Apple Silicon macOS with Metal GPU; unsigned CI artifact requires local Gatekeeper approval.",
-                "linux": "Wayland or X11 session, libxkbcommon, and a Vulkan or EGL/OpenGL GPU driver; AT-SPI D-Bus for accessibility.",
+                "linux": "Wayland or X11 session, libxkbcommon (plus libxkbcommon-x11 / libxkbcommon-x11-0 on Debian/Ubuntu for X11 sessions), and a Vulkan or EGL/OpenGL GPU driver; AT-SPI D-Bus for accessibility.",
                 "windows": "Windows x86-64 with Direct3D 12 or Vulkan GPU driver; unsigned CI artifact triggers SmartScreen prompt.",
             },
             "known_limits": [
