@@ -2,7 +2,7 @@
 
 ## GitHub Actions today
 
-[CI workflow](../../.github/workflows/ci.yml) runs on pull requests, pushes to `main` and `spec/**`, and manual dispatch. It runs the specification checker and Actionlint, uses a read-only token and a pinned checkout action, cancels superseded runs, and exposes a stable **CI result** check. Rust jobs become active automatically when the root Cargo workspace exists. Expect skipped Rust jobs in the specification-only phase. Portable developer preview artifacts are built separately on demand by [Developer Preview Artifacts](../../.github/workflows/preview-artifacts.yml); see [developer preview packaging](developer-preview.md).
+[CI workflow](../../.github/workflows/ci.yml) runs on pull requests, pushes to `main` and `spec/**`, and manual dispatch. It runs the specification checker and Actionlint, uses a read-only token and a pinned checkout action, cancels superseded runs, and exposes a stable **CI result** check. Rust jobs become active automatically when the root Cargo workspace exists. Expect skipped Rust jobs in the specification-only phase. Portable developer preview artifacts are built by [Developer Preview Artifacts](../../.github/workflows/preview-artifacts.yml) for pull requests to `main` and manual dispatch; see [developer preview packaging](developer-preview.md).
 
 The Rust matrix checks formatting, Clippy, locked tests, and a locked build on macOS ARM64, Windows x86-64 and Ubuntu x86-64. The first workspace PR must commit `Cargo.lock` and an exact `rust-toolchain.toml` containing rustfmt and Clippy components. Use workspace default features as the portable baseline, with additional lanes for specialized features once they exist.
 

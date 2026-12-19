@@ -4,7 +4,7 @@
 
 ## Scope and artifact status
 
-Phase 03 distributes **unsigned, portable CI workflow artifacts** on demand via [Developer Preview Artifacts](../../.github/workflows/preview-artifacts.yml) (`workflow_dispatch`, read-only `contents: read`, no release publishing). Signed installers, notarization, SBOMs, and auto-update rollback remain Phase 07 scope.
+Phase 03 distributes **unsigned, portable CI workflow artifacts** for pull requests to `main` and on manual dispatch via [Developer Preview Artifacts](../../.github/workflows/preview-artifacts.yml) (read-only `contents: read`, no release publishing). Signed installers, notarization, SBOMs, and auto-update rollback remain Phase 07 scope.
 
 | Platform | Runner | Archive format | Binaries |
 | --- | --- | --- | --- |
@@ -58,7 +58,9 @@ Add `--run-desktop-smoke` on a machine with an active graphical session to run t
 
 Preview artifacts modify no system directories, registries, or global state. Withdraw a preview candidate by deleting the workflow artifact in GitHub Actions and halting further dispatches. Users roll back by deleting the unpacked preview directory and unpacking a prior archive; saved `.isogaze.json` project manifests remain intact.
 
-## Unresolved evidence
+## Evidence status
 
-- **Hosted cross-OS packaging & execution:** `.github/workflows/preview-artifacts.yml` has been linted locally with `actionlint` and `tools/package_preview.py` verified locally on Apple Silicon macOS; hosted `ubuntu-24.04` and `windows-2025` CI runs remain pending until the branch is pushed and dispatched.
-- **Interactive cross-OS GUI, assistive technology, and pilot feedback:** Native Linux and Windows desktop rendering, screen-reader verification, and Phase 03 pilot feedback remain open.
+- **Hosted builds and portable packages:** The pull-request workflows build Rust and package unsigned archives for macOS ARM64, Linux x86-64, and Windows x86-64. They verify archive checksums and run the bundled CLI parity checks. Headless hosted runners do not run the interactive desktop smoke test.
+- **Local macOS desktop and accessibility:** The unpacked macOS package passed `--smoke` on Apple M2 Metal. An OS-level accessibility-tree and keyboard audit verified the named time and viewport controls, button focus, and shortcuts. The two `egui_dock` splitter nodes remain unnamed. VoiceOver speech has not been tested.
+- **Isolated Linux and Windows checks:** An Xvfb/Mesa Lavapipe Linux container exposed the desktop through AT-SPI and exercised rendering, but is not native Linux desktop evidence. Windows package and CI tests run on hosted Windows; Wine GUI testing did not provide a usable GPU, so native Windows desktop rendering remains unverified.
+- **Pilot feedback:** Pilot discovery and recruitment remain deferred at the user's direction; no participant feedback or permissioned pilot data is claimed.
