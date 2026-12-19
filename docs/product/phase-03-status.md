@@ -27,6 +27,8 @@ cargo run --locked -p isogaze -- benchmark fixtures/phase-03/openfoam-channel/ch
 | `B09` cancel subset | p95 `0.0000 ms`, `prior_output_preserved=true` | `p95 <= 100 ms` pass |
 | `B12` exact subset | `surface_faces=40`, `surface_area=18`, `slice_polygons=8`, `slice_area=4`, `slice_area_mean=128`, `contour_area=1`, `threshold_selected=16`, `history_samples=4`, `history_sample_mean=119.75`, `history_time_weighted_mean=121.75` | Exact analytic match |
 
+The benchmark uses the default project threshold, which spans the fixture's full cell-field range and selects all 16 cells. The explicit `120–140` threshold recipe in the [fixture validation](../data/phase-03-openfoam-vtk.md) selects 8 cells.
+
 ## Deterministic smoke and accessibility evidence
 
 ### macOS Metal smoke (`--smoke`)
