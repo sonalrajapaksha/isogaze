@@ -55,8 +55,6 @@ def run(request):
     info = reader.GetOutputInformation(0)
     key = vtkStreamingDemandDrivenPipeline.TIME_STEPS()
     times = [info.Get(key, i) for i in range(info.Length(key))] if info.Has(key) else []
-    if kind == 'vtkhdf' and times:
-        raise Unsupported('temporal VTKHDF has not been validated')
     time = request.get('time')
     if time is not None and time not in times:
         raise Unsupported(f'time {time} is not present')
@@ -96,7 +94,10 @@ def run(request):
                 raise Unsupported(f'patch must be one of {names}')
             reader.DisableAllPatchArrays()
             reader.SetPatchArrayStatus(patch, 1)
-    if time is None:
+    if kind == 'vtkhdf' and time is not None:
+        reader.SetStep(times.index(time))
+        reader.Update()
+    elif time is None:
         reader.Update()
     else:
         reader.UpdateTimeStep(time)
@@ -139,12 +140,17 @@ def run(request):
             array = attributes.GetArray(name)
             if array is not None:
                 metadata[name] = [array.GetVariantValue(j).ToString() for j in range(array.GetNumberOfValues())]
+        if kind == 'vtkhdf' and name == 'Time' and time is not None and float(metadata[name][0]) != time:
+            raise RuntimeError('VTKHDF selected time does not match payload time')
     for i in range(field_data.GetNumberOfArrays()):
         array = field_data.GetAbstractArray(i)
         name = array.GetName()
-        if kind != 'exodus' or name not in ('ElementBlockIds', 'Title') or array.GetNumberOfComponents() != 1:
+        supported = (kind == 'exodus' and name in ('ElementBlockIds', 'Title')) or (kind == 'vtkhdf' and name == 'Time' and array.GetNumberOfValues() == 1)
+        if not supported or array.GetNumberOfComponents() != 1:
             raise Unsupported(f'unsupported dataset field data: {name}')
         metadata[name] = [array.GetVariantValue(j).ToString() for j in range(array.GetNumberOfValues())]
+        if kind == 'vtkhdf' and name == 'Time' and time is not None and float(metadata[name][0]) != time:
+            raise RuntimeError('VTKHDF selected time does not match payload time')
     copy = data.NewInstance()
     copy.ShallowCopy(data)
     copy.GetFieldData().Initialize()

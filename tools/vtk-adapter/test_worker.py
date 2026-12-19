@@ -76,10 +76,9 @@ class AdapterTests(unittest.TestCase):
                 self.assertEqual(mesh.GetNumberOfCells(), cells)
                 self.assertEqual([mesh.GetCellData().GetArray('pressure').GetTuple1(i) for i in range(cells)], [135.] * cells)
 
-    def test_temporal_vtkhdf_is_rejected(self):
+    def test_temporal_vtkhdf_selects_requested_step(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / 'time.vtkhdf'
-            output = Path(tmp) / 'out.vtu'
             foam = vtkOpenFOAMReader()
             foam.SetFileName(str(FIXTURES / 'openfoam-cube/case.foam'))
             foam.CreateCellToPointOff()
@@ -89,10 +88,16 @@ class AdapterTests(unittest.TestCase):
             writer.SetInputConnection(foam.GetOutputPort())
             writer.SetWriteAllTimeSteps(True)
             self.assertEqual(writer.Write(), 1)
-            request = {'format': 'vtkhdf', 'source': str(source), 'output': str(output), 'time': 1.0}
-            process = subprocess.run([sys.executable, str(WORKER)], input=json.dumps(request), text=True, capture_output=True)
-            self.assertEqual(json.loads(process.stdout)['status'], 'unsupported')
-            self.assertFalse(output.exists())
+            for time, expected in ((0., 135.), (1., 150.)):
+                output = Path(tmp) / f'{time}.vtu'
+                request = {'format': 'vtkhdf', 'source': str(source), 'output': str(output), 'time': time}
+                process = subprocess.run([sys.executable, str(WORKER)], input=json.dumps(request), text=True, capture_output=True)
+                self.assertEqual(process.returncode, 0, process.stderr + process.stdout)
+                self.assertEqual(json.loads(process.stdout)['times'], [0., 1.])
+                result = vtkXMLUnstructuredGridReader()
+                result.SetFileName(str(output))
+                result.Update()
+                self.assertEqual(result.GetOutput().GetCellData().GetArray('p').GetTuple1(0), expected)
 
     def test_exodus_node_and_side_sets(self):
         with tempfile.TemporaryDirectory() as tmp:
