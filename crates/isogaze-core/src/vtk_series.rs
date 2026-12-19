@@ -147,10 +147,10 @@ impl SourceGeneration {
     }
 }
 
-struct CountingReader<'a, R> {
-    inner: R,
-    bytes: u64,
-    cancellation: Option<&'a CancellationToken>,
+pub(crate) struct CountingReader<'a, R> {
+    pub(crate) inner: R,
+    pub(crate) bytes: u64,
+    pub(crate) cancellation: Option<&'a CancellationToken>,
 }
 
 impl<R: Read> Read for CountingReader<'_, R> {

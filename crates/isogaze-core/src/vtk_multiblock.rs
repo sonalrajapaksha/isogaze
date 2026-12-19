@@ -2,7 +2,7 @@
 use crate::{
     Association, Dataset,
     graph::CancellationToken,
-    vtk_series::{SeriesError, SourceGeneration, validate_relative_vtu_path},
+    vtk_series::{CountingReader, SeriesError, SourceGeneration, validate_relative_vtu_path},
     vtk_xml::{VtkXmlError, read_vtu_ascii_projected_reader},
 };
 use quick_xml::{
@@ -12,7 +12,7 @@ use quick_xml::{
 use std::{
     collections::HashSet,
     fs::File,
-    io::{BufReader, Read},
+    io::BufReader,
     path::{Path, PathBuf},
 };
 use thiserror::Error;
@@ -27,7 +27,14 @@ pub struct BlockEntry {
 pub struct MultiblockCatalog {
     base: PathBuf,
     pub blocks: Vec<BlockEntry>,
+    pub manifest_bytes_read: u64,
     generation: Option<(SourceGeneration, u64)>,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub struct SelectedBlock {
+    pub dataset: Dataset,
+    pub bytes_read: u64,
+    pub files_opened: usize,
 }
 #[derive(Debug, Error)]
 pub enum MultiblockError {
@@ -55,18 +62,6 @@ pub enum MultiblockError {
     MissingBlock(Vec<usize>),
     #[error("cannot read selected block: {0}")]
     Vtu(#[from] VtkXmlError),
-}
-struct CancelReader<'a, R> {
-    inner: R,
-    token: &'a CancellationToken,
-}
-impl<R: Read> Read for CancelReader<'_, R> {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        if self.token.is_cancelled() {
-            return Err(std::io::Error::other("request cancelled"));
-        }
-        self.inner.read(buf)
-    }
 }
 fn check_cancel(token: &CancellationToken) -> Result<(), MultiblockError> {
     if token.is_cancelled() {
@@ -133,10 +128,8 @@ impl MultiblockCatalog {
             path: base.into(),
             source,
         })?;
-        let mut reader = Reader::from_reader(BufReader::new(CancelReader {
-            inner: file,
-            token: cancellation,
-        }));
+        let mut counted = CountingReader { inner: file, bytes: 0, cancellation: Some(cancellation) };
+        let mut reader = Reader::from_reader(BufReader::new(&mut counted));
         let mut buf = Vec::new();
         let mut hierarchy = Vec::new();
         let mut elements = Vec::<String>::new();
@@ -208,7 +201,6 @@ impl MultiblockCatalog {
                                 name: attribute(&tag, reader.decoder(), b"name")?,
                                 file,
                             });
-                            // DataSet must be self-closing; handled by the event check below.
                         }
                         _ => {
                             return Err(MultiblockError::Unsupported(format!("unexpected {name}")));
@@ -242,9 +234,11 @@ impl MultiblockCatalog {
             return Err(MultiblockError::Unsupported("incomplete document".into()));
         }
         check_cancel(cancellation)?;
+        drop(reader);
         Ok(Self {
             base,
             blocks,
+            manifest_bytes_read: counted.bytes,
             generation: None,
         })
     }
@@ -254,17 +248,28 @@ impl MultiblockCatalog {
         indices: &[usize],
         projection: Option<&[(Association, String)]>,
     ) -> Result<Dataset, MultiblockError> {
+        Ok(self
+            .read_block_current_with_stats(indices, projection)?
+            .dataset)
+    }
+
+    /// Reads a current-generation leaf and reports its source I/O.
+    pub fn read_block_current_with_stats(
+        &self,
+        indices: &[usize],
+        projection: Option<&[(Association, String)]>,
+    ) -> Result<SelectedBlock, MultiblockError> {
         let (authority, generation) = self.generation.as_ref().ok_or_else(|| {
             MultiblockError::Unsupported("catalog has no source generation".into())
         })?;
         authority
             .require_current(*generation)
             .map_err(MultiblockError::Generation)?;
-        let dataset = self.read_block(indices, *generation, projection)?;
+        let result = self.read_block_with_stats(indices, *generation, projection)?;
         authority
             .require_current(*generation)
             .map_err(MultiblockError::Generation)?;
-        Ok(dataset)
+        Ok(result)
     }
     /// Opens a single selected VTU leaf. No other leaf is visited.
     pub fn read_block(
@@ -273,13 +278,9 @@ impl MultiblockCatalog {
         generation: u64,
         projection: Option<&[(Association, String)]>,
     ) -> Result<Dataset, MultiblockError> {
-        self.read_block_cancellable(
-            indices,
-            generation,
-            projection,
-            &CancellationToken::default(),
-        )
+        self.read_block_cancellable(indices, generation, projection, &CancellationToken::default())
     }
+
     pub fn read_block_cancellable(
         &self,
         indices: &[usize],
@@ -287,6 +288,25 @@ impl MultiblockCatalog {
         projection: Option<&[(Association, String)]>,
         cancellation: &CancellationToken,
     ) -> Result<Dataset, MultiblockError> {
+        Ok(self.read_block_cancellable_with_stats(indices, generation, projection, cancellation)?.dataset)
+    }
+
+    pub fn read_block_with_stats(
+        &self,
+        indices: &[usize],
+        generation: u64,
+        projection: Option<&[(Association, String)]>,
+    ) -> Result<SelectedBlock, MultiblockError> {
+        self.read_block_cancellable_with_stats(indices, generation, projection, &CancellationToken::default())
+    }
+
+    fn read_block_cancellable_with_stats(
+        &self,
+        indices: &[usize],
+        generation: u64,
+        projection: Option<&[(Association, String)]>,
+        cancellation: &CancellationToken,
+    ) -> Result<SelectedBlock, MultiblockError> {
         check_cancel(cancellation)?;
         let mut entry = None;
         for block in &self.blocks {
@@ -306,16 +326,20 @@ impl MultiblockCatalog {
             ));
         }
         let file = File::open(&path).map_err(|source| MultiblockError::Io { path, source })?;
-        let result = read_vtu_ascii_projected_reader(
-            BufReader::new(CancelReader {
-                inner: file,
-                token: cancellation,
-            }),
-            generation,
-            projection,
-        );
+        let mut counted = CountingReader {
+            inner: file,
+            bytes: 0,
+            cancellation: Some(cancellation),
+        };
+        let result =
+            read_vtu_ascii_projected_reader(BufReader::new(&mut counted), generation, projection);
         check_cancel(cancellation)?;
-        Ok(result?)
+        let dataset = result?;
+        Ok(SelectedBlock {
+            dataset,
+            bytes_read: counted.bytes,
+            files_opened: 1,
+        })
     }
 }
 

@@ -29,9 +29,21 @@ fn selects_nested_leaf_without_visiting_other_files() {
     let authority = SourceGeneration::default();
     let catalog = MultiblockCatalog::open_current(&manifest, &authority).unwrap();
     assert_eq!(catalog.blocks.len(), 2);
+    assert_eq!(
+        catalog.manifest_bytes_read,
+        fs::metadata(&manifest).unwrap().len()
+    );
     assert_eq!(catalog.blocks[1].indices, [2, 5]);
     let projection = [(Association::Cell, "pressure".to_owned())];
-    let dataset = catalog.read_block(&[2, 5], 7, Some(&projection)).unwrap();
+    let selected = catalog
+        .read_block_with_stats(&[2, 5], 7, Some(&projection))
+        .unwrap();
+    assert_eq!(selected.files_opened, 1);
+    assert_eq!(
+        selected.bytes_read,
+        fs::metadata(dir.join("cube.vtu")).unwrap().len()
+    );
+    let dataset = selected.dataset;
     assert_eq!(dataset.fields.len(), 1);
     assert_eq!(
         dataset
