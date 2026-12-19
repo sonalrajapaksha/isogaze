@@ -9,6 +9,7 @@ pub mod app;
 pub mod catalog;
 pub mod hooks;
 pub mod jobs;
+pub mod multiblock_browser;
 pub mod native_open;
 pub mod outline;
 pub mod render;

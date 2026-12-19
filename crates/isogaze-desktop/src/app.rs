@@ -169,6 +169,7 @@ pub struct DesktopApp {
 
     jobs: JobManager,
     catalog: VirtualCatalog,
+    multiblock_browser: crate::multiblock_browser::MultiblockBrowser,
     catalog_filter: String,
     catalog_sort: SortOrder,
     catalog_visible_rows_rendered: usize,
@@ -293,6 +294,7 @@ impl DesktopApp {
                 config.virtual_catalog_entries,
                 config.virtual_catalog_entries,
             ),
+            multiblock_browser: crate::multiblock_browser::MultiblockBrowser::default(),
             catalog_filter: String::new(),
             catalog_sort: SortOrder::IdAsc,
             catalog_visible_rows_rendered: 0,
@@ -2520,6 +2522,7 @@ struct PendingUiActions {
 
 struct DesktopTabViewer<'a> {
     catalog: &'a mut VirtualCatalog,
+    multiblock_browser: &'a mut crate::multiblock_browser::MultiblockBrowser,
     catalog_filter: &'a mut String,
     catalog_sort: &'a mut SortOrder,
     catalog_visible_rows_rendered: &'a mut usize,
@@ -2584,6 +2587,7 @@ impl TabViewer for DesktopTabViewer<'_> {
 
 impl DesktopTabViewer<'_> {
     fn ui_catalog(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        self.multiblock_browser.ui(ui);
         ui.horizontal(|ui| {
             let lbl = ui.label("Catalog filter:");
             let resp = ui
@@ -3390,6 +3394,7 @@ impl eframe::App for DesktopApp {
         egui::CentralPanel::default().show(ui, |ui| {
             let mut viewer = DesktopTabViewer {
                 catalog: &mut self.catalog,
+                multiblock_browser: &mut self.multiblock_browser,
                 catalog_filter: &mut self.catalog_filter,
                 catalog_sort: &mut self.catalog_sort,
                 catalog_visible_rows_rendered: &mut self.catalog_visible_rows_rendered,
