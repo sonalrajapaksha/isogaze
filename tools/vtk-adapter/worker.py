@@ -118,7 +118,8 @@ def run(request):
         if len(leaves) != 1:
             raise Unsupported(f'expected one nonempty selected leaf, got {len(leaves)}')
         data = leaves[0]
-    if kind == 'openfoam' and data.IsA('vtkPolyData'):
+    original_type = data.GetClassName()
+    if (kind == 'openfoam' and data.IsA('vtkPolyData')) or (kind == 'vtkhdf' and (data.IsA('vtkImageData') or data.IsA('vtkPolyData'))):
         convert = vtkAppendFilter()
         convert.AddInputData(data)
         convert.Update()
@@ -166,7 +167,7 @@ def run(request):
     writer.SetCompressorTypeToNone()
     if writer.Write() != 1:
         raise RuntimeError(f'VTK output error {writer.GetErrorCode()}')
-    return {'status': 'ok', 'backend': 'VTK', 'version': vtkVersion.GetVTKVersion(), 'times': times, 'available_arrays': arrays, 'point_count': data.GetNumberOfPoints(), 'cell_count': data.GetNumberOfCells(), 'metadata': metadata}
+    return {'status': 'ok', 'backend': 'VTK', 'version': vtkVersion.GetVTKVersion(), 'times': times, 'available_arrays': arrays, 'point_count': data.GetNumberOfPoints(), 'cell_count': data.GetNumberOfCells(), 'original_type': original_type, 'metadata': metadata}
 
 
 def main():

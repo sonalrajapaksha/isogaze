@@ -9,6 +9,9 @@ import unittest
 from vtkmodules.vtkIOXML import vtkXMLUnstructuredGridReader
 from vtkmodules.vtkIOGeometry import vtkOpenFOAMReader
 from vtkmodules.vtkIOHDF import vtkHDFWriter
+from vtkmodules.vtkCommonDataModel import vtkImageData
+from vtkmodules.vtkCommonCore import vtkDoubleArray
+from vtkmodules.vtkFiltersGeometry import vtkDataSetSurfaceFilter
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKER = ROOT / 'tools/vtk-adapter/worker.py'
@@ -41,6 +44,37 @@ class AdapterTests(unittest.TestCase):
                     self.assertEqual(mesh.GetPointData().GetNumberOfArrays(), 0)
                     self.assertEqual(mesh.GetCellData().GetNumberOfArrays(), 1)
                     self.assertEqual([mesh.GetCellData().GetArray(field).GetTuple1(i) for i in range(expected[1])], [135.] * expected[1])
+
+    def test_static_image_and_polygonal_vtkhdf(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            image = vtkImageData()
+            image.SetDimensions(2, 2, 2)
+            pressure = vtkDoubleArray()
+            pressure.SetName('pressure')
+            pressure.InsertNextValue(135.)
+            image.GetCellData().AddArray(pressure)
+            reader = vtkXMLUnstructuredGridReader()
+            reader.SetFileName(str(ROOT / 'fixtures/phase-02/f-cube.vtu'))
+            surface = vtkDataSetSurfaceFilter()
+            surface.SetInputConnection(reader.GetOutputPort())
+            surface.Update()
+            for name, data, cells in [('image', image, 1), ('surface', surface.GetOutput(), 6)]:
+                source = Path(tmp) / (name + '.vtkhdf')
+                output = Path(tmp) / (name + '.vtu')
+                writer = vtkHDFWriter()
+                writer.SetFileName(str(source))
+                writer.SetInputDataObject(data)
+                self.assertEqual(writer.Write(), 1)
+                request = {'format': 'vtkhdf', 'source': str(source), 'output': str(output), 'point_arrays': [], 'cell_arrays': ['pressure']}
+                process = subprocess.run([sys.executable, str(WORKER)], input=json.dumps(request), text=True, capture_output=True)
+                self.assertEqual(process.returncode, 0, process.stderr + process.stdout)
+                self.assertEqual(json.loads(process.stdout)['original_type'], data.GetClassName())
+                result = vtkXMLUnstructuredGridReader()
+                result.SetFileName(str(output))
+                result.Update()
+                mesh = result.GetOutput()
+                self.assertEqual(mesh.GetNumberOfCells(), cells)
+                self.assertEqual([mesh.GetCellData().GetArray('pressure').GetTuple1(i) for i in range(cells)], [135.] * cells)
 
     def test_temporal_vtkhdf_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
