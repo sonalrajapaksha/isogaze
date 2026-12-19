@@ -19,6 +19,7 @@ p.add_argument('--logical-bytes', type=int, default=17179869185)
 p.add_argument('--selected-bytes', type=int, default=64*1024**2)
 p.add_argument('--chunk-bytes', type=int, default=65536)
 p.add_argument('--trials', type=int, default=10)
+p.add_argument('--only', choices=['catalog','bounds','range','cancel'])
 a = p.parse_args()
 if a.payload_bytes < 6 or a.logical_bytes < a.selected_bytes or a.selected_bytes <= 10*a.chunk_bytes or a.chunk_bytes < 1 or a.trials < 1:
     p.error('invalid fixture sizes or trial count')
@@ -47,10 +48,10 @@ with tempfile.TemporaryDirectory(prefix='isogaze-gates-') as tmp:
         f.truncate(a.logical_bytes)
         f.seek(a.logical_bytes-a.selected_bytes); f.write(bytes([7]))
         f.seek(a.logical_bytes-1); f.write(bytes([17]))
-    print(f'fixture_sha256={digest.hexdigest()} fixture_bytes={vtu.stat().st_size} points={tuples} logical_bytes={a.logical_bytes} selected_bytes={a.selected_bytes} chunk_bytes={a.chunk_bytes}',file=sys.stderr)
+    print(f'fixture_sha256={digest.hexdigest()} fixture_bytes={vtu.stat().st_size} allocated_bytes={vtu.stat().st_blocks * 512} points={tuples} logical_bytes={a.logical_bytes} selected_bytes={a.selected_bytes} chunk_bytes={a.chunk_bytes}',file=sys.stderr)
     writer = csv.writer(sys.stdout); writer.writerow(['kind','trial','elapsed_us','peak_rss_bytes','result_values'])
-    for kind in ('catalog','range','cancel'):
-        args = [str(BINARY),kind,str(vtu),str(tuples)] if kind == 'catalog' else [str(BINARY),kind,str(sparse),str(a.logical_bytes-a.selected_bytes),str(a.selected_bytes),str(a.chunk_bytes)]
+    for kind in ([a.only] if a.only else ['catalog','bounds','range','cancel']):
+        args = [str(BINARY),kind,str(vtu),str(tuples)] if kind in ('catalog','bounds') else [str(BINARY),kind,str(sparse),str(a.logical_bytes-a.selected_bytes),str(a.selected_bytes),str(a.chunk_bytes)]
         for trial in range(a.trials):
             run = subprocess.run(['/usr/bin/time','-l',*args],capture_output=True,text=True)
             match = re.search(r'^\s*(\d+)\s+maximum resident set size',run.stderr,re.M)

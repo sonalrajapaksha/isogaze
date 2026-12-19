@@ -3,6 +3,7 @@ use isogaze_core::{
     catalog::catalog_vtu_ascii,
     graph::CancellationToken,
     resources::{Budget, ResourceError, Resources, StreamError, stream_file_range},
+    vtk_bounds::catalog_vtu_ascii_with_bounds,
 };
 use std::{fs::File, time::Instant};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -17,6 +18,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             println!(
                 "{},{}",
+                start.elapsed().as_micros(),
+                catalog.number_of_points
+            );
+        }
+        Some("bounds") => {
+            let expected: usize = args[3].parse()?;
+            let (catalog, bounds) = catalog_vtu_ascii_with_bounds(&args[2])?;
+            if catalog.number_of_points != expected || bounds != Some([[0.0, 0.0]; 3]) {
+                return Err("bounds mismatch".into());
+            }
+            println!(
+                "{},{},0|0|0|0|0|0",
                 start.elapsed().as_micros(),
                 catalog.number_of_points
             );
