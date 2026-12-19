@@ -1,18 +1,18 @@
 # Phase 04 resource evidence
 
-Run `cargo test -p isogaze-core --test phase04_resources` to reproduce the resource primitive checks. These are functional tests, not benchmark results or evidence that readers enforce resource limits.
+Run `cargo test -p isogaze-core --test phase04_resources` to reproduce the resource primitive checks. These functional tests are separate from the benchmark probes below.
 
-The tests cover reservation refusal and release, projection extent overflow, key-separated bounded cache eviction, cancellation of a blocked producer, and cancellation of a child process and a descendant in its process group. Detached descendants, graceful shutdown, RSS enforcement and device work are not covered. The cache's keys must include source identity, generation, schema, reader version, partition, method and precision, and callers must reserve its memory as part of their budget. The budget accounts for declared reservations, not measured process RSS, external allocations, or available disk space. All consumers must cooperate with the budget; existing readers and graph execution do not yet do so.
+The tests cover reservation refusal and release, projection extent overflow, key-separated bounded cache eviction, cancellation of a blocked producer, and cancellation of a child process and a descendant in its process group. The macOS no-fork adapter mode also checks process creation denial; detached descendants outside that mode, graceful shutdown, RSS enforcement and device work remain open. The cache's keys must include source identity, generation, schema, reader version, partition, method and precision, and callers must reserve its memory as part of their budget. The budget accounts for declared reservations, not measured process RSS, external allocations, or available disk space. All consumers must cooperate with the budget; only the admitted PVD entry point and the bounded range primitive use it, and graph execution does not.
 
 | Measure | Status and missing evidence |
 | --- | --- |
-| B01 | Pending: 1 GiB file, metadata p95, chunking and composite comparisons. |
+| B01 | Partial: 1 GiB ASCII metadata scan measured below; bounds, chunking and composite comparisons remain pending. |
 | B02 | Pending: 900, 30k and 160k real hierarchy selection, page latency and matched indexing comparison. |
-| B03 | Partial functional evidence: admission refusal and release only. Pending: real data larger than twice host RAM, resident-memory monitoring, streaming, GPU/shared-memory accounting, spill and allocation failure. |
+| B03 | Partial: admission refusal, bounded range streaming and process RSS measured below; physically stored data larger than twice RAM, GPU/shared-memory accounting, spill and allocation failure remain pending. |
 | B04 | Pending: 72-partition OpenFOAM archive, selected fields and times, source visit/byte counters and topology reuse. |
 | B09 | Partial functional evidence: one direct child is killed and reaped and a blocked producer observes cancellation. Pending: repeated acknowledgement latency, chunked reader stop time, hierarchical selection/cancel, prior output preservation under load, shared dependencies and child process trees. |
 
-The projection function describes fixed-size physical chunks; it does not perform I/O or prove that a format supports projection. No RAM-scale data access or end-to-end performance is claimed. Adapter protocols, status reporting, sandboxing and broader reader integration remain open. No independent review was available in this worker assignment.
+The projection function describes fixed-size physical chunks; it does not perform I/O or prove that a format supports projection. No physically stored RAM-scale scientific data access or end-to-end performance is claimed. Adapter protocols, status reporting, sandboxing and broader reader integration remain open. No independent review was available in this worker assignment.
 
 ## 2026-12-20 flat PVD smoke run
 
@@ -28,3 +28,15 @@ Machine: Apple M2, 8 CPUs, 8 GiB RAM, macOS 26.2, Rust 1.96.0, APFS on local sto
 | Direct adapter cancel to join | 7.988 ms | 4.087–8.393 ms | Cooperative supervisor polling and process-group kill |
 
 These smoke observations do not pass B01–B04 or B09. They do not measure indexed hierarchy or page expansion, actual decoding of RAM-scale data, peak RSS, physical I/O, a real OpenFOAM archive, interactive cancellation acknowledgement, native chunk cancellation or output preservation. The sparse file is excluded and is not decoded. The numbers do not compare implementations; the limiting cost was not profiled. Process groups terminate descendants that remain in the group, not descendants that detach; non-Unix platforms explicitly report unsupported supervision.
+
+## 2026-12-20 process-isolated catalog and range probes
+
+Run `python3 tools/phase04_gate_bench.py > results.csv`. The harness generates and deletes its own data, builds the release probe, verifies results, and uses macOS `/usr/bin/time -l` to collect the peak RSS of each probe process. Raw output is [gate-probes-m2.csv](phase-04-evidence/gate-probes-m2.csv). On the same Apple M2 and 8 GiB machine described above, load average after the run was 2.44/4.17/4.57. Each group ran 10 times; fixture creation preceded the trials, caches were warm or mixed, power conditions were not controlled, and no comparable baseline or profiler run was collected.
+
+The B01 subset cataloged a 1,073,742,269-byte ASCII VTU with 178,956,970 coincident points and no cells. Its SHA-256 was `e6c5e9748687b2ae46ad38d4d693cba982cd93675318af06c2db27aa2c30f58b`. It took a median 893.363 ms, range 799.749–990.857 ms, with peak RSS 1,507,328–1,556,480 bytes. The catalog skips numeric text and does not compute bounds, so this does not satisfy the metadata-and-bounds gate or demonstrate exact load or preview.
+
+The B03 subset read the last 64 MiB of a 17,179,869,185-byte sparse logical file, checking both written endpoint bytes and all intervening bytes. A 65,536-byte buffer reservation was held during each read and released afterward. The median was 7.929 ms, range 6.316–15.225 ms, and process peak RSS was 1,622,016 bytes in each trial. The sparse file contains holes rather than physically stored data, and the callback accumulates only a checksum; this is selected range access, not a scientific format reader, a full larger-than-RAM scan, physical-storage throughput, or proof of the B03 host/GPU limit. The reservation strictly bounds this buffer's requested capacity, not allocator overhead, callback allocations, RSS or other work.
+
+For the B09 subset, a callback requested cancellation after ten 65,536-byte chunks, then the stream returned a cancellation error and released its reservation. The same-thread cancellation-to-return measurement was 1–2 microseconds in 10 trials, with peak RSS 1,622,016 bytes. It does not measure user-facing acknowledgement, asynchronous request delivery, blocking I/O cancellation, a native scientific reader, a destination commit, shared work or device drain.
+
+On macOS the optional `supervise_adapter_no_fork` profile denies process creation, so a single-process adapter cannot fork a detached descendant; a test verifies that `fork` fails. It uses the deprecated system `sandbox-exec` and an otherwise permissive profile, and it does not provide general sandboxing, support adapters that require subprocesses, or contain pre-existing external processes. Process RSS is measured by the probe harness but is not enforced by this primitive; this macOS host rejects setting a virtual-memory `ulimit -v`. Hierarchical VTM selection is being developed on the format lane and needs coordinated integration before hierarchy timing and cancellation can be measured.
