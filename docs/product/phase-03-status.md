@@ -54,9 +54,20 @@ cargo run --locked -p isogaze-desktop -- --smoke
 
 ### macOS OS accessibility tree and keyboard audit
 
-- **Environment & AT state:** macOS 26.2 (`25C56`), `AXIsProcessTrusted=true`, host VoiceOver **OFF** (`voiceOverOnOffKey=0`, `VoiceOver_running=false`; host settings left unmodified).
-- **Verified behavior:** macOS AX tree exposes the named time entry (`Physical time`), catalog filter (`Catalog filter`), viewport image (`VTK 3D viewport`), and viewport combo boxes (`Color field`, `Color map`, `Representation`). Real keyboard `Tab` navigation onto toolbar buttons keeps single-letter (`P`, `D`, `F`, `M`, etc.) and arrow orbit shortcuts active while editable text fields retain text input focus.
-- **Known limitation:** Two upstream `egui_dock` `AXSplitter` handles remain unnamed.
+- **Environment & AT state:** macOS 26.2 (`25C56`), Apple M2 arm64, `rustc 1.96.0`, `dev` profile (`isogaze-desktop --audit-events`), `AXIsProcessTrusted=true`, host VoiceOver **OFF** (`voiceOverOnOffKey=0`, `VoiceOver_running=false`; host settings left unmodified).
+- **Verified AX semantics & shortcut policy:** macOS AX tree exposes the named time entry (`Physical time`), catalog filter (`Catalog filter`), viewport image (`VTK 3D viewport`), Open modal path input (`Dataset file path`), command palette search (`Command palette search`), and viewport combo boxes (`Color field`, `Color map`, `Representation`). Real keyboard `Tab` navigation onto toolbar buttons keeps single-letter (`P`, `D`, `F`, `M`, etc.) and arrow orbit shortcuts active while editable text fields retain text input focus.
+- **Live keyboard-only journey via macOS `CGEvent` + `AXUIElement` (zero mouse input) on `fixtures/phase-03/openfoam-channel/channel.pvd`:**
+  1. **Open (`Cmd+O` → type `fixtures/phase-03/openfoam-channel/channel.pvd` → `Return`):** Initial focus landed immediately on `AXTextField` `"Dataset file path"` (after fixing modal initial/return focus and removing a `Context` `RwLock` deadlock in `handle_keyboard` on `Cmd+K`); committed `rev 1`, `Synchronized`, `Legend: p (Point)`.
+  2. **Select field (`F`):** Routed `[OS_KEY] command=CycleActiveField`; AX legend updated `Legend: p (Point)` → `Legend: U (Point)`.
+  3. **Add slice (`Cmd+K` → `"slice"` → `Return`):** Focused `AXTextField` `"Command palette search"` and added `#2 Slice 'p' n=[1.00,0.00,0.00] d=2.00` (`STALE: showing committed rev 1 (pending Exact (Full Resolution) / draft)`).
+  4. **Add point probe (`Cmd+K` → `"probe"` → `Return`) + center probe (`P`):** Added `#3 Probe [2.00, 0.50, 0.50]` and routed `[OS_KEY] command=PickCenterCell`.
+  5. **Run exact outline (`Cmd+Return`):** Routed `[OS_KEY] command=RunExactGraph`; committed `rev 2 (Exact (Full Resolution))`, `Synchronized`, retaining `#3 Probe [2.00, 0.50, 0.50]`.
+  6. **Export (`Cmd+K` → `"export"` → `Return`):** Directly after `Cmd+Return`, the app reported `Run the shared workflow before exporting` because `Cmd+Return` executes the outline graph (`committed_outputs`) rather than the shared-core `PreviewProject` workflow (`committed_workflow`). Continuing via keyboard-only `Shift+Tab` (×13) → `Analysis (03C)` (`AXRadioButton`) → `Space`/`Return` → `Tab` (×18) → `Run Workflow (Exact)` (`AXButton`) → `Space` committed shared workflow `rev 1 (Exact)` (`Surface: 40 faces, area=18.000000`, `Slice 'p': 8 polys, area=4.000000, mean=Some(116.0)`, `Contour 'p'=128.000: 4 polys, area=1.000000`, `History 'p': 4 samples, sample_mean=Some(119.75), time_mean=Some(121.75)`). Re-running `Cmd+K` → `"export"` → `Return` restored focus to `Run Workflow (Exact)`, displayed `Exported 4 verified exact artifact(s)`, and wrote four verified files under `target/isogaze-desktop-exports/`:
+     - `phase03-history.csv` (203 B, SHA-256 `876d7a86dc29…`, exact point probe values at `[2, 0.5, 0.5]`: `p=116, 121, 128, 114` at `t=0, 0.25, 0.75, 1.5`)
+     - `phase03-slice.csv` (1194 B, SHA-256 `078c1a4a7d44…`)
+     - `phase03-history.svg` (3667 B, SHA-256 `1fc125b73925…`)
+     - `phase03-history.png` (1152849 B, SHA-256 `3ca1380f4486…`)
+- **Known limitations:** Two upstream `egui_dock` `AXSplitter` handles remain unnamed; direct `Cmd+K` → `Export` requires executing `Run Workflow (Exact)` in `Analysis (03C)` first rather than only `Cmd+Return` (`RunExactGraph`).
 - **Not claimed:** Live macOS VoiceOver speech has not been recorded or verified.
 
 ### Containerized Linux x86-64 check (emulated Docker/Xvfb — not native Linux desktop evidence)

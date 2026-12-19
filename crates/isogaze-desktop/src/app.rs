@@ -211,9 +211,11 @@ pub struct DesktopApp {
 
     tasks_drawer_open: bool,
     open_modal_open: bool,
+    open_modal_needs_focus: bool,
     open_path_input: String,
     native_open_rx: Option<Receiver<NativeOpenResult>>,
     palette_open: bool,
+    palette_needs_focus: bool,
     palette_query: String,
     return_focus_id: Option<egui::Id>,
     status_banner: Option<(String, bool)>,
@@ -333,9 +335,11 @@ impl DesktopApp {
 
             tasks_drawer_open: false,
             open_modal_open: false,
+            open_modal_needs_focus: false,
             open_path_input: String::new(),
             native_open_rx: None,
             palette_open: false,
+            palette_needs_focus: false,
             palette_query: String::new(),
             return_focus_id: None,
             status_banner: None,
@@ -1208,12 +1212,42 @@ impl DesktopApp {
         }
     }
 
+    fn restore_modal_focus(&mut self, ctx: &egui::Context) {
+        if let Some(prev) = self.return_focus_id.take() {
+            ctx.memory_mut(|m| m.request_focus(prev));
+        }
+    }
+
+    fn open_open_modal(&mut self, ctx: &egui::Context) {
+        if self.return_focus_id.is_none() {
+            self.return_focus_id = ctx.memory(|m| m.focused());
+        }
+        self.palette_open = false;
+        self.palette_needs_focus = false;
+        self.open_modal_open = true;
+        self.open_modal_needs_focus = true;
+    }
+
+    fn toggle_command_palette(&mut self, ctx: &egui::Context) {
+        if self.palette_open {
+            self.palette_open = false;
+            self.palette_needs_focus = false;
+            self.palette_query.clear();
+            self.restore_modal_focus(ctx);
+        } else {
+            if self.return_focus_id.is_none() {
+                self.return_focus_id = ctx.memory(|m| m.focused());
+            }
+            self.open_modal_open = false;
+            self.open_modal_needs_focus = false;
+            self.palette_open = true;
+            self.palette_needs_focus = true;
+        }
+    }
+
     fn execute_palette_command(&mut self, cmd: PaletteCommand, ctx: &egui::Context) {
         match cmd {
-            PaletteCommand::OpenDialog => {
-                self.return_focus_id = ctx.memory(|m| m.focused());
-                self.open_modal_open = true;
-            }
+            PaletteCommand::OpenDialog => self.open_open_modal(ctx),
             PaletteCommand::OpenNativePicker => self.trigger_native_open(),
             PaletteCommand::SaveProject => self.trigger_save_project(),
             PaletteCommand::ReopenProject => self.trigger_reopen_project(),
@@ -1328,6 +1362,7 @@ impl DesktopApp {
         let mut zoom_factor: Option<f32> = None;
         let mut do_quit = false;
         let mut dismiss_modal = false;
+        let mut toggle_palette = false;
 
         ctx.input(|i| {
             let cmd = i.modifiers.command;
@@ -1344,8 +1379,7 @@ impl DesktopApp {
                 return;
             }
             if cmd && i.key_pressed(egui::Key::K) {
-                self.return_focus_id = ctx.memory(|m| m.focused());
-                self.palette_open = !self.palette_open;
+                toggle_palette = true;
                 return;
             }
             if cmd && i.key_pressed(egui::Key::Enter) {
@@ -1416,9 +1450,19 @@ impl DesktopApp {
 
         if dismiss_modal {
             self.palette_open = false;
+            self.palette_needs_focus = false;
+            self.palette_query.clear();
             self.open_modal_open = false;
-            if let Some(prev) = self.return_focus_id.take() {
-                ctx.memory_mut(|m| m.request_focus(prev));
+            self.open_modal_needs_focus = false;
+            self.restore_modal_focus(ctx);
+        }
+        if toggle_palette {
+            self.toggle_command_palette(ctx);
+            if self.audit_events {
+                println!(
+                    "[OS_KEY] command=ToggleCommandPalette open={}",
+                    self.palette_open
+                );
             }
         }
         if orbit_delta != (0.0, 0.0) {
@@ -1460,8 +1504,7 @@ impl DesktopApp {
                 ui.separator();
 
                 if ui.button("Open... [Ctrl+O]").clicked() {
-                    self.return_focus_id = ctx.memory(|m| m.focused());
-                    self.open_modal_open = true;
+                    self.open_open_modal(&ctx);
                 }
                 if ui.button("Native Picker").clicked() {
                     self.trigger_native_open();
@@ -1529,8 +1572,7 @@ impl DesktopApp {
 
                 ui.separator();
                 if ui.button("Commands [Ctrl+K]").clicked() {
-                    self.return_focus_id = ctx.memory(|m| m.focused());
-                    self.palette_open = true;
+                    self.toggle_command_palette(&ctx);
                 }
                 let dock_btn = ui.button(format!("Layout: {} [D]", self.layout_preset.label()));
                 self.a11y.dock_button_node = describe_accesskit_node(&ctx, dock_btn.id);
@@ -1780,8 +1822,14 @@ impl DesktopApp {
                         ctx.accesskit_node_builder(resp.id, |node| {
                             node.set_label("Dataset file path");
                         });
-                        if ui.button("Open").clicked()
-                            || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                        if self.open_modal_needs_focus {
+                            resp.request_focus();
+                            self.open_modal_needs_focus = false;
+                        }
+                        let enter_submit =
+                            resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if (ui.button("Open").clicked() || enter_submit)
+                            && !self.open_path_input.trim().is_empty()
                         {
                             submit_path = Some(PathBuf::from(self.open_path_input.trim()));
                         }
@@ -1841,6 +1889,7 @@ impl DesktopApp {
                     }
                 });
 
+            let closed_via_x = !open;
             self.open_modal_open = open;
             if let Some(rem) = remove_recent {
                 self.recent_sources.remove(&rem);
@@ -1850,7 +1899,12 @@ impl DesktopApp {
             }
             if let Some(path) = submit_path {
                 self.open_modal_open = false;
+                self.open_modal_needs_focus = false;
+                self.restore_modal_focus(ctx);
                 self.open_path(path, Duration::ZERO);
+            } else if closed_via_x {
+                self.open_modal_needs_focus = false;
+                self.restore_modal_focus(ctx);
             }
         }
 
@@ -1871,7 +1925,10 @@ impl DesktopApp {
                     ctx.accesskit_node_builder(edit.id, |node| {
                         node.set_label("Command palette search");
                     });
-                    edit.request_focus();
+                    if self.palette_needs_focus {
+                        edit.request_focus();
+                        self.palette_needs_focus = false;
+                    }
 
                     let matches = filter_palette_commands(&self.palette_query);
                     if ui.input(|i| i.key_pressed(egui::Key::Enter))
@@ -1897,14 +1954,20 @@ impl DesktopApp {
                         });
                 });
 
+            let closed_via_x = !open;
             self.palette_open = open;
             if let Some(cmd) = chosen {
                 self.palette_open = false;
+                self.palette_needs_focus = false;
                 self.palette_query.clear();
                 self.execute_palette_command(cmd, ctx);
-                if let Some(prev) = self.return_focus_id.take() {
-                    ctx.memory_mut(|m| m.request_focus(prev));
+                if !self.open_modal_open {
+                    self.restore_modal_focus(ctx);
                 }
+            } else if closed_via_x {
+                self.palette_needs_focus = false;
+                self.palette_query.clear();
+                self.restore_modal_focus(ctx);
             }
         }
     }
@@ -3791,5 +3854,200 @@ mod tests {
         assert!(app.last_export_artifacts.iter().all(|a| a.path.is_file()));
 
         let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    #[test]
+    fn open_modal_and_command_palette_initial_focus_return_focus_and_no_deadlock() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "test".to_string(),
+            false,
+        );
+
+        let mut origin_btn_id = None;
+        run_headless_pass(&ctx, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                origin_btn_id = Some(ui.button("Origin Button").id);
+            });
+        });
+        let origin_id = origin_btn_id.unwrap();
+        ctx.memory_mut(|m| m.request_focus(origin_id));
+        run_headless_pass(&ctx, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = ui.button("Origin Button");
+            });
+        });
+        assert_eq!(ctx.memory(|m| m.focused()), Some(origin_id));
+
+        // 1) Cmd+K must NOT deadlock egui Context RwLock, must open palette, focus search input, and restore focus on Escape.
+        let mut cmd_k = egui::RawInput::default();
+        cmd_k
+            .events
+            .push(egui::Event::ModifiersChanged(egui::Modifiers::COMMAND));
+        cmd_k.events.push(egui::Event::Key {
+            key: egui::Key::K,
+            physical_key: Some(egui::Key::K),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        });
+        let mut out = ctx.run_ui(cmd_k, |ui| {
+            let c = ui.ctx().clone();
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = ui.button("Origin Button");
+            });
+            app.handle_keyboard(&c);
+            app.show_modals(&c);
+        });
+        out.textures_delta.clear();
+        assert!(app.palette_open);
+        assert_eq!(app.return_focus_id, Some(origin_id));
+        assert_ne!(ctx.memory(|m| m.focused()), Some(origin_id));
+
+        let mut esc = egui::RawInput::default();
+        esc.events
+            .push(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+        esc.events.push(egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: Some(egui::Key::Escape),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        let mut out = ctx.run_ui(esc.clone(), |ui| {
+            let c = ui.ctx().clone();
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = ui.button("Origin Button");
+            });
+            app.handle_keyboard(&c);
+            app.show_modals(&c);
+        });
+        out.textures_delta.clear();
+        assert!(!app.palette_open);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(origin_id));
+
+        // 2) Cmd+O must open Open Dataset modal, initially focus Dataset file path, and restore focus on Escape.
+        let mut cmd_o = egui::RawInput::default();
+        cmd_o
+            .events
+            .push(egui::Event::ModifiersChanged(egui::Modifiers::COMMAND));
+        cmd_o.events.push(egui::Event::Key {
+            key: egui::Key::O,
+            physical_key: Some(egui::Key::O),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        });
+        let mut out = ctx.run_ui(cmd_o, |ui| {
+            let c = ui.ctx().clone();
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = ui.button("Origin Button");
+            });
+            app.handle_keyboard(&c);
+            app.show_modals(&c);
+        });
+        out.textures_delta.clear();
+        assert!(app.open_modal_open);
+        assert_eq!(app.return_focus_id, Some(origin_id));
+        let path_focus_id = ctx.memory(|m| m.focused()).expect("path field focused");
+        assert_ne!(path_focus_id, origin_id);
+        // Second frame renders the newly-sized egui::Window so AccessKit emits its full node tree.
+        let out2 = run_headless_pass(&ctx, |ui| {
+            let c = ui.ctx().clone();
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = ui.button("Origin Button");
+            });
+            app.show_modals(&c);
+        });
+        assert_eq!(ctx.memory(|m| m.focused()), Some(path_focus_id));
+        let update = out2
+            .platform_output
+            .accesskit_update
+            .expect("accesskit update emitted");
+        let focused_ak = update
+            .nodes
+            .iter()
+            .find_map(|(id, node)| (*id == path_focus_id.accesskit_id()).then_some(node))
+            .expect("focused path field node present");
+        assert_eq!(focused_ak.label(), Some("Dataset file path"));
+
+        let mut out = ctx.run_ui(esc.clone(), |ui| {
+            let c = ui.ctx().clone();
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = ui.button("Origin Button");
+            });
+            app.handle_keyboard(&c);
+            app.show_modals(&c);
+        });
+        out.textures_delta.clear();
+        assert!(!app.open_modal_open);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(origin_id));
+
+        // 3) Opening the Open modal from inside Command Palette must preserve the originating toolbar
+        // focus (not overwrite it with the hidden palette search input) and restore it on Escape.
+        let mut cmd_k_again = egui::RawInput::default();
+        cmd_k_again
+            .events
+            .push(egui::Event::ModifiersChanged(egui::Modifiers::COMMAND));
+        cmd_k_again.events.push(egui::Event::Key {
+            key: egui::Key::K,
+            physical_key: Some(egui::Key::K),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        });
+        let mut out = ctx.run_ui(cmd_k_again, |ui| {
+            let c = ui.ctx().clone();
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = ui.button("Origin Button");
+            });
+            app.handle_keyboard(&c);
+            app.show_modals(&c);
+        });
+        out.textures_delta.clear();
+        assert!(app.palette_open);
+        let palette_input_id = ctx.memory(|m| m.focused()).expect("palette search focused");
+        assert_ne!(palette_input_id, origin_id);
+
+        // Press Enter in Command Palette (first entry is OpenDialog) to transition Palette -> Open modal.
+        let mut enter = egui::RawInput::default();
+        enter
+            .events
+            .push(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+        enter.events.push(egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: Some(egui::Key::Enter),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        let mut out = ctx.run_ui(enter, |ui| {
+            let c = ui.ctx().clone();
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = ui.button("Origin Button");
+            });
+            app.handle_keyboard(&c);
+            app.show_modals(&c);
+        });
+        out.textures_delta.clear();
+        assert!(!app.palette_open);
+        assert!(app.open_modal_open);
+        assert_eq!(app.return_focus_id, Some(origin_id));
+
+        let mut out = ctx.run_ui(esc, |ui| {
+            let c = ui.ctx().clone();
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = ui.button("Origin Button");
+            });
+            app.handle_keyboard(&c);
+            app.show_modals(&c);
+        });
+        out.textures_delta.clear();
+        assert!(!app.open_modal_open);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(origin_id));
     }
 }
