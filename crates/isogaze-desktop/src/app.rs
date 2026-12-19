@@ -1,0 +1,2699 @@
+//! Main `eframe` + `wgpu` + `egui_dock` + AccessKit desktop workbench application.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, mpsc::Receiver};
+use std::time::{Duration, Instant};
+
+use eframe::egui;
+use egui_dock::{DockArea, DockState, Style, TabViewer};
+use isogaze_core::{
+    Association, Dataset,
+    catalog::VtuCatalog,
+    execution::ExecutionOutput,
+    graph::{Node, NodeId, Operation},
+    publication::{GraphOutputs, PublishedSnapshot},
+    vtk_series::TimeSeries,
+};
+
+use crate::catalog::{CatalogId, SortOrder, VirtualCatalog};
+use crate::hooks::{
+    DesktopHooks, HookAction, HookCapabilities, HookContext, ProjectRestore, ProjectSnapshot,
+};
+use crate::jobs::{JobEvent, JobManager};
+use crate::native_open::{
+    NativeOpenResult, RecentSources, SourceKind, classify_source_path, discover_workspace_fixtures,
+    open_dataset_dialog_async,
+};
+use crate::outline::{FILTER_CATALOG, NodeStatus, PipelineOutline, node_summary, search_filters};
+use crate::render::{
+    Camera, CameraMode, ColorMap, Framebuffer, PickResult, RenderQuality, RenderSnapshot,
+    RepresentationMode, VectorDisplay, dataset_bounds, default_field_choice, field_stats,
+    map_scalar_color, render_snapshot,
+};
+use crate::time::{TimeController, TimeInterpolationMode, TimeSeekMode};
+use crate::workspace::{
+    DockPane, LayoutPreset, PaletteCommand, ThemePreference, build_dock_state,
+    filter_palette_commands,
+};
+
+/// Launch configuration for [`run_desktop`].
+#[derive(Debug, Clone)]
+pub struct DesktopConfig {
+    pub title: String,
+    pub initial_source: Option<PathBuf>,
+    pub virtual_catalog_entries: usize,
+    pub viewport_size: [f32; 2],
+    pub smoke_mode: bool,
+    pub audit_events: bool,
+}
+
+impl Default for DesktopConfig {
+    fn default() -> Self {
+        Self {
+            title: "Isogaze Desktop Preview (Phase 03)".to_string(),
+            initial_source: None,
+            virtual_catalog_entries: 50_000,
+            viewport_size: [1280.0, 800.0],
+            smoke_mode: false,
+            audit_events: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InspectorTab {
+    Parameters,
+    Data,
+}
+
+#[derive(Default, Clone, Debug)]
+struct A11yAudit {
+    filter_node: String,
+    checkbox_node: String,
+    dock_button_node: String,
+    viewport_image_node: String,
+    focused_widget_observed: bool,
+    dock_button_id: Option<egui::Id>,
+}
+
+fn describe_accesskit_node(ctx: &egui::Context, id: egui::Id) -> String {
+    ctx.accesskit_node_builder(id, |node| {
+        format!(
+            "{:?}(label={:?}, labelled_by={:?})",
+            node.role(),
+            node.label(),
+            node.labelled_by()
+        )
+    })
+    .unwrap_or_else(|| "None".to_string())
+}
+
+/// Launches the native `eframe` + `wgpu` desktop workbench with caller-supplied `03C` hooks.
+pub fn run_desktop(config: DesktopConfig, hooks: Box<dyn DesktopHooks>) -> eframe::Result {
+    let title = config.title.clone();
+    let options = eframe::NativeOptions {
+        renderer: eframe::Renderer::Wgpu,
+        viewport: egui::ViewportBuilder::default()
+            .with_title(&title)
+            .with_inner_size(config.viewport_size),
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        &title,
+        options,
+        Box::new(move |cc| Ok(Box::new(DesktopApp::with_hooks(cc, config, hooks)))),
+    )
+}
+
+/// Stateful Isogaze Phase 03 desktop shell implementing [`eframe::App`].
+pub struct DesktopApp {
+    project_name: String,
+    hooks: Box<dyn DesktopHooks>,
+    hook_caps: HookCapabilities,
+    dock_state: DockState<DockPane>,
+    layout_preset: LayoutPreset,
+    theme: ThemePreference,
+
+    jobs: JobManager,
+    catalog: VirtualCatalog,
+    catalog_filter: String,
+    catalog_sort: SortOrder,
+    catalog_visible_rows_rendered: usize,
+    outline: PipelineOutline,
+    filter_search: String,
+    inspector_tab: InspectorTab,
+
+    time: TimeController,
+    time_input_text: String,
+
+    source_path: Option<PathBuf>,
+    source_kind: Option<SourceKind>,
+    pending_catalog: Option<VtuCatalog>,
+    active_dataset: Option<Arc<Dataset>>,
+    committed_outputs: Option<PublishedSnapshot<GraphOutputs>>,
+    committed_quality: RenderQuality,
+    requested_quality: RenderQuality,
+    recent_sources: RecentSources,
+    bundled_fixtures: Vec<PathBuf>,
+
+    camera: Camera,
+    active_field: Option<(Association, String)>,
+    vector_display: VectorDisplay,
+    colormap: ColorMap,
+    representation: RepresentationMode,
+    show_velocity_glyphs: bool,
+    render_snapshot: Option<Arc<RenderSnapshot>>,
+    render_dirty: bool,
+    fb: Framebuffer,
+    texture: Option<egui::TextureHandle>,
+    last_fb_hash: u64,
+    last_pick: Option<PickResult>,
+    wgpu_adapter_summary: String,
+    wgpu_available: bool,
+
+    tasks_drawer_open: bool,
+    open_modal_open: bool,
+    open_path_input: String,
+    native_open_rx: Option<Receiver<NativeOpenResult>>,
+    palette_open: bool,
+    palette_query: String,
+    return_focus_id: Option<egui::Id>,
+    status_banner: Option<(String, bool)>,
+
+    a11y: A11yAudit,
+    startup_instant: Instant,
+    first_frame_ms: Option<f64>,
+    last_frame_instant: Option<Instant>,
+    frame_times_ms: Vec<f64>,
+    smoke_mode: bool,
+    audit_events: bool,
+    smoke_step: usize,
+    smoke_step_started: Instant,
+    smoke_log: Vec<String>,
+    smoke_pressure_hash: u64,
+    smoke_velocity_hash: u64,
+}
+
+impl DesktopApp {
+    /// Constructs a desktop workbench with custom [`DesktopHooks`] (e.g. from Phase 03C).
+    pub fn with_hooks(
+        cc: &eframe::CreationContext<'_>,
+        config: DesktopConfig,
+        hooks: Box<dyn DesktopHooks>,
+    ) -> Self {
+        cc.egui_ctx.enable_accesskit();
+
+        let (wgpu_available, wgpu_adapter_summary) = match &cc.wgpu_render_state {
+            Some(rs) => {
+                let info = rs.adapter.get_info();
+                (
+                    true,
+                    format!(
+                        "{} ({:?}, {:?}, driver='{}')",
+                        info.name, info.backend, info.device_type, info.driver
+                    ),
+                )
+            }
+            None => (
+                false,
+                "FALLBACK (wgpu render state unavailable; lower-feature display)".to_string(),
+            ),
+        };
+
+        let hook_caps = hooks.capabilities();
+        let bundled_fixtures = discover_workspace_fixtures();
+        let jobs = JobManager::new(16).expect("bounded desktop job queue");
+        let layout_preset = LayoutPreset::DefaultSplit;
+
+        let mut app = Self {
+            project_name: "Isogaze Preview".to_string(),
+            hooks,
+            hook_caps,
+            dock_state: build_dock_state(layout_preset),
+            layout_preset,
+            theme: ThemePreference::Dark,
+
+            jobs,
+            catalog: VirtualCatalog::new(
+                config.virtual_catalog_entries,
+                config.virtual_catalog_entries,
+            ),
+            catalog_filter: String::new(),
+            catalog_sort: SortOrder::IdAsc,
+            catalog_visible_rows_rendered: 0,
+            outline: PipelineOutline::new(),
+            filter_search: String::new(),
+            inspector_tab: InspectorTab::Parameters,
+
+            time: TimeController::default(),
+            time_input_text: "0.0".to_string(),
+
+            source_path: None,
+            source_kind: None,
+            pending_catalog: None,
+            active_dataset: None,
+            committed_outputs: None,
+            committed_quality: RenderQuality::Exact,
+            requested_quality: RenderQuality::Exact,
+            recent_sources: RecentSources::default(),
+            bundled_fixtures,
+
+            camera: Camera::default(),
+            active_field: None,
+            vector_display: VectorDisplay::Magnitude,
+            colormap: ColorMap::Viridis,
+            representation: RepresentationMode::SurfaceWithEdges,
+            show_velocity_glyphs: false,
+            render_snapshot: None,
+            render_dirty: true,
+            fb: Framebuffer::new(560, 400),
+            texture: None,
+            last_fb_hash: 0,
+            last_pick: None,
+            wgpu_adapter_summary,
+            wgpu_available,
+
+            tasks_drawer_open: false,
+            open_modal_open: false,
+            open_path_input: String::new(),
+            native_open_rx: None,
+            palette_open: false,
+            palette_query: String::new(),
+            return_focus_id: None,
+            status_banner: None,
+
+            a11y: A11yAudit::default(),
+            startup_instant: Instant::now(),
+            first_frame_ms: None,
+            last_frame_instant: None,
+            frame_times_ms: Vec::new(),
+            smoke_mode: config.smoke_mode,
+            audit_events: config.audit_events,
+            smoke_step: 0,
+            smoke_step_started: Instant::now(),
+            smoke_log: Vec::new(),
+            smoke_pressure_hash: 0,
+            smoke_velocity_hash: 0,
+        };
+
+        let startup_path = config
+            .initial_source
+            .or_else(|| app.bundled_fixtures.first().cloned());
+        if let Some(path) = startup_path {
+            app.open_path(path, Duration::ZERO);
+        }
+        app
+    }
+
+    fn apply_theme(&self, ctx: &egui::Context) {
+        match self.theme {
+            ThemePreference::Dark => ctx.set_visuals(egui::Visuals::dark()),
+            ThemePreference::Light => ctx.set_visuals(egui::Visuals::light()),
+            ThemePreference::System => {}
+        }
+    }
+
+    fn is_view_stale(&self) -> bool {
+        self.jobs.has_active_job()
+            || self.outline.is_draft_dirty()
+            || self.time.display_state().is_time_stale
+            || self.requested_quality != self.committed_quality
+    }
+
+    fn open_path(&mut self, path: PathBuf, delay: Duration) {
+        if let Err(err) = classify_source_path(&path) {
+            self.status_banner = Some((err, true));
+            return;
+        }
+        self.open_path_input = path.display().to_string();
+        match self.jobs.submit_open_source(path.clone(), delay) {
+            Ok(_) => {
+                self.status_banner = Some((format!("Loading {}...", path.display()), false));
+            }
+            Err(err) => {
+                self.status_banner = Some((format!("Failed to queue open job: {err}"), true));
+            }
+        }
+    }
+
+    fn trigger_native_open(&mut self) {
+        if self.native_open_rx.is_some() {
+            return;
+        }
+        let initial_dir = self
+            .source_path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+            .or_else(|| {
+                self.bundled_fixtures
+                    .first()
+                    .and_then(|p| p.parent())
+                    .map(Path::to_path_buf)
+            });
+        self.native_open_rx = Some(open_dataset_dialog_async(initial_dir));
+        self.status_banner = Some(("Opened native OS file picker...".to_string(), false));
+    }
+
+    fn poll_native_open(&mut self) {
+        let Some(rx) = &self.native_open_rx else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(NativeOpenResult::Selected(path)) => {
+                self.native_open_rx = None;
+                self.open_modal_open = false;
+                self.open_path(path, Duration::ZERO);
+            }
+            Ok(NativeOpenResult::Cancelled) => {
+                self.native_open_rx = None;
+                self.status_banner = Some(("File open cancelled".to_string(), false));
+            }
+            Ok(NativeOpenResult::Unavailable(reason)) => {
+                self.native_open_rx = None;
+                self.open_modal_open = true;
+                self.status_banner = Some((reason, true));
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.native_open_rx = None;
+            }
+        }
+    }
+
+    fn poll_job_events(&mut self) {
+        let events = self.jobs.poll_events();
+        for ev in events {
+            match ev {
+                JobEvent::Stage { .. } => {}
+                JobEvent::CatalogDiscovered { path, catalog, .. } => {
+                    let label = file_label(&path);
+                    self.catalog.set_from_vtu_catalog(&label, &catalog);
+                    self.pending_catalog = Some(catalog);
+                }
+                JobEvent::SourceLoaded {
+                    path,
+                    kind,
+                    dataset,
+                    time_series,
+                    ..
+                } => {
+                    let label = file_label(&path);
+                    self.source_path = Some(path.clone());
+                    self.source_kind = Some(kind);
+                    self.recent_sources.push(path);
+                    self.active_dataset = Some(dataset.clone());
+                    self.active_field = self
+                        .active_field
+                        .clone()
+                        .filter(|(a, n)| dataset.field(*a, n).is_some())
+                        .or_else(|| default_field_choice(&dataset));
+                    if let Some(series) = time_series {
+                        let count = series.frames.len();
+                        let t0 = series.frames.first().map_or(0.0, |f| f.time);
+                        self.time.set_series(series);
+                        self.time_input_text = format!("{t0:.3}");
+                        self.catalog
+                            .set_from_dataset(&label, &dataset, Some((0, count, t0)));
+                    } else {
+                        self.time.clear_series();
+                        self.catalog.set_from_dataset(&label, &dataset, None);
+                    }
+                    self.outline
+                        .sync_source_generation(dataset.source_generation);
+                    self.run_pipeline_with_options(
+                        self.requested_quality,
+                        None,
+                        Duration::ZERO,
+                        format!("Commit {label}"),
+                    );
+                }
+                JobEvent::GraphCommitted {
+                    graph,
+                    snapshot,
+                    quality,
+                    time_frame,
+                    ..
+                } => {
+                    let committed_ds = snapshot
+                        .output
+                        .values()
+                        .find_map(|o| match o {
+                            ExecutionOutput::Source(ds) => Some(Arc::clone(ds)),
+                            _ => None,
+                        })
+                        .or_else(|| self.active_dataset.clone());
+
+                    let had_prior = self.render_snapshot.is_some();
+                    self.outline.mark_committed(graph);
+                    self.committed_outputs = Some(snapshot.clone());
+                    self.committed_quality = quality;
+                    if let Some((frame_idx, req_id)) = time_frame
+                        && self.time.commit_frame(frame_idx, req_id)
+                        && let Some(series) = self.time.series()
+                        && let Some(frame) = series.frames.get(frame_idx)
+                    {
+                        self.time_input_text = format!("{:.3}", frame.time);
+                        if let Some(path) = &self.source_path {
+                            self.catalog.set_from_dataset(
+                                &file_label(path),
+                                &frame.dataset,
+                                Some((frame_idx, series.frames.len(), frame.time)),
+                            );
+                        }
+                    }
+                    if let Some(ds) = committed_ds {
+                        self.active_dataset = Some(ds);
+                        self.rebuild_render_snapshot();
+                        if !had_prior && let Some(snap) = &self.render_snapshot {
+                            self.camera.reset_to_bounds(snap.radius);
+                        }
+                    }
+                    self.status_banner = Some((
+                        format!("Committed rev {} ({})", snapshot.revision, quality.label()),
+                        false,
+                    ));
+                }
+                JobEvent::Cancelled { revision, .. } => {
+                    self.outline.mark_cancelled(revision);
+                    self.status_banner = Some((
+                        format!(
+                            "Cancelled rev {revision}; preserved committed rev {}",
+                            self.committed_outputs.as_ref().map_or(0, |s| s.revision)
+                        ),
+                        false,
+                    ));
+                }
+                JobEvent::Failed {
+                    revision, error, ..
+                } => {
+                    self.outline.mark_failed(revision, error.clone());
+                    self.status_banner = Some((error, true));
+                }
+            }
+        }
+    }
+
+    fn run_pipeline_with_options(
+        &mut self,
+        quality: RenderQuality,
+        time_frame: Option<(usize, u64)>,
+        delay: Duration,
+        label: String,
+    ) {
+        let Some(dataset) = self.active_dataset.clone() else {
+            self.status_banner = Some(("Open a .vtu or .pvd dataset before running".into(), true));
+            return;
+        };
+        self.requested_quality = quality;
+        self.outline
+            .sync_source_generation(dataset.source_generation);
+        let graph = match self
+            .outline
+            .build_next_revision_after(self.jobs.authoritative_revision())
+        {
+            Ok(g) => g,
+            Err(err) => {
+                self.status_banner = Some((format!("Graph validation failed: {err}"), true));
+                return;
+            }
+        };
+        if let Err(err) = self
+            .jobs
+            .submit_graph_run(label, graph, dataset, quality, time_frame, delay)
+        {
+            self.status_banner = Some((format!("Failed to queue graph job: {err}"), true));
+        }
+    }
+
+    fn seek_to_time_frame(
+        &mut self,
+        frame_idx: usize,
+        resolved_time: f64,
+        req_id: u64,
+        delay: Duration,
+    ) {
+        let Some(series) = self.time.series().cloned() else {
+            return;
+        };
+        let Some(frame) = series.frames.get(frame_idx) else {
+            return;
+        };
+        let ds = Arc::new(frame.dataset.clone());
+        self.active_dataset = Some(ds);
+        self.run_pipeline_with_options(
+            self.requested_quality,
+            Some((frame_idx, req_id)),
+            delay,
+            format!("Seek t={resolved_time:.3} (frame {})", frame_idx + 1),
+        );
+    }
+
+    fn rebuild_render_snapshot(&mut self) {
+        let Some(ds) = self.active_dataset.clone() else {
+            return;
+        };
+        let rev = self.committed_outputs.as_ref().map_or(0, |s| s.revision);
+        let outs = self.committed_outputs.as_ref().map(|s| s.output.as_ref());
+        let snap = RenderSnapshot::build(
+            ds,
+            outs,
+            rev,
+            self.committed_quality,
+            self.active_field.clone(),
+            self.vector_display,
+            self.colormap,
+            self.show_velocity_glyphs,
+        );
+        self.active_field = snap.active_field.clone();
+        self.render_snapshot = Some(snap);
+        self.render_dirty = true;
+    }
+
+    fn refresh_texture(&mut self, ctx: &egui::Context) {
+        let Some(snap) = &self.render_snapshot else {
+            return;
+        };
+        if !self.render_dirty && self.texture.is_some() {
+            return;
+        }
+        render_snapshot(snap, &self.camera, self.representation, &mut self.fb);
+        self.render_dirty = false;
+        let hash = self.fb.fnv1a_hash();
+        if hash == self.last_fb_hash && self.texture.is_some() {
+            return;
+        }
+        self.last_fb_hash = hash;
+        let img = egui::ColorImage::from_rgb([self.fb.width, self.fb.height], &self.fb.rgb);
+        match &mut self.texture {
+            Some(tex) => tex.set(img, egui::TextureOptions::NEAREST),
+            None => {
+                self.texture = Some(ctx.load_texture(
+                    "isogaze_vtk_viewport",
+                    img,
+                    egui::TextureOptions::NEAREST,
+                ));
+            }
+        }
+    }
+
+    fn cycle_active_field(&mut self) {
+        let Some(ds) = &self.active_dataset else {
+            return;
+        };
+        if ds.fields.is_empty() {
+            return;
+        }
+        let current_idx = self
+            .active_field
+            .as_ref()
+            .and_then(|(assoc, name)| {
+                ds.fields
+                    .iter()
+                    .position(|f| f.association == *assoc && f.name == *name)
+            })
+            .unwrap_or(0);
+        let next = &ds.fields[(current_idx + 1) % ds.fields.len()];
+        self.active_field = Some((next.association, next.name.clone()));
+        self.rebuild_render_snapshot();
+    }
+
+    fn cycle_layout_preset(&mut self) {
+        self.layout_preset = self.layout_preset.next();
+        self.dock_state = build_dock_state(self.layout_preset);
+    }
+
+    fn add_default_filter(&mut self, id: &str) {
+        let default_point_scalar = self
+            .active_dataset
+            .as_ref()
+            .and_then(|d| {
+                d.fields
+                    .iter()
+                    .find(|f| f.association == Association::Point && f.components == 1)
+                    .map(|f| f.name.clone())
+            })
+            .unwrap_or_else(|| "pressure".to_string());
+        let default_cell_scalar = self
+            .active_dataset
+            .as_ref()
+            .and_then(|d| {
+                d.fields
+                    .iter()
+                    .find(|f| f.association == Association::Cell && f.components == 1)
+                    .map(|f| f.name.clone())
+            })
+            .unwrap_or_else(|| "pressure".to_string());
+        let center = self
+            .active_dataset
+            .as_ref()
+            .and_then(|d| dataset_bounds(d))
+            .map(|b| b.centroid)
+            .unwrap_or([0.5, 0.5, 0.5]);
+
+        let op = match id {
+            "surface" => Operation::Surface,
+            "slice" => Operation::Slice {
+                field: default_point_scalar,
+                normal: [1.0, 0.0, 0.0],
+                offset: center[0],
+            },
+            "contour" => Operation::Contour {
+                field: default_point_scalar,
+                value: 135.0,
+            },
+            "threshold" => Operation::Threshold {
+                field: default_cell_scalar,
+                minimum: 0.0,
+                maximum: 200.0,
+            },
+            "probe" => Operation::Probe { point: center },
+            _ => return,
+        };
+        match self.outline.add_filter(op) {
+            Ok(_) => {
+                self.inspector_tab = InspectorTab::Parameters;
+            }
+            Err(err) => {
+                self.status_banner = Some((err.to_string(), true));
+            }
+        }
+    }
+
+    fn build_project_snapshot(&self) -> ProjectSnapshot {
+        let ts = self.time.display_state();
+        ProjectSnapshot {
+            project_name: self.project_name.clone(),
+            source_path: self.source_path.clone(),
+            source_kind: self.source_kind,
+            graph_revision: self.committed_outputs.as_ref().map_or(0, |s| s.revision),
+            graph_nodes: self.outline.nodes().to_vec(),
+            active_field: self.active_field.clone(),
+            vector_display: self.vector_display,
+            colormap: self.colormap,
+            representation: self.representation,
+            show_velocity_glyphs: self.show_velocity_glyphs,
+            render_quality: self.requested_quality,
+            camera: self.camera,
+            requested_time: ts.requested_time,
+            displayed_time: ts.displayed_time,
+            seek_mode: self.time.seek_mode,
+            interpolation_mode: self.time.interpolation_mode,
+            layout_preset: self.layout_preset,
+            theme: self.theme,
+            selected_catalog_ids: self.catalog.selected_ids().clone(),
+            hidden_catalog_ids: self.catalog.hidden_ids().clone(),
+            locked_catalog_ids: self.catalog.locked_ids().clone(),
+        }
+    }
+
+    fn apply_project_restore(&mut self, restore: ProjectRestore) {
+        self.project_name = restore.project_name;
+        self.active_field = restore.active_field;
+        self.vector_display = restore.vector_display;
+        self.colormap = restore.colormap;
+        self.representation = restore.representation;
+        self.show_velocity_glyphs = restore.show_velocity_glyphs;
+        self.requested_quality = restore.render_quality;
+        if let Some(cam) = restore.camera {
+            self.camera = cam;
+        }
+        if let Some(preset) = restore.layout_preset {
+            self.layout_preset = preset;
+            self.dock_state = build_dock_state(preset);
+        }
+        if let Some(theme) = restore.theme {
+            self.theme = theme;
+        }
+        if !restore.graph_nodes.is_empty() {
+            self.outline.replace_draft_nodes(restore.graph_nodes);
+        }
+        if let Some(path) = restore.source_path {
+            self.open_path(path, Duration::ZERO);
+        } else {
+            self.rebuild_render_snapshot();
+        }
+    }
+
+    fn apply_hook_actions(&mut self, actions: Vec<HookAction>) {
+        for action in actions {
+            match action {
+                HookAction::AddPipelineNode(node) => {
+                    if let Err(err) = self.outline.add_node(node) {
+                        self.status_banner = Some((err.to_string(), true));
+                    }
+                }
+                HookAction::UpdatePipelineNode(node) => {
+                    if let Err(err) = self.outline.update_node(node) {
+                        self.status_banner = Some((err.to_string(), true));
+                    }
+                }
+                HookAction::SelectNode(id) => self.outline.select_node(id),
+                HookAction::RunPipeline { quality } => {
+                    self.run_pipeline_with_options(
+                        quality,
+                        None,
+                        Duration::ZERO,
+                        "Run via 03C hook".to_string(),
+                    );
+                }
+                HookAction::SelectField { association, name } => {
+                    self.active_field = Some((association, name));
+                    self.rebuild_render_snapshot();
+                }
+                HookAction::SeekPhysicalTime(t) => {
+                    if let Some((idx, resolved, req_id)) = self.time.request_physical_time(t) {
+                        self.seek_to_time_frame(idx, resolved, req_id, Duration::ZERO);
+                    }
+                }
+                HookAction::RestoreProject(restore) => self.apply_project_restore(restore),
+                HookAction::Notify { message, is_error } => {
+                    self.status_banner = Some((message, is_error));
+                }
+            }
+        }
+    }
+
+    fn execute_palette_command(&mut self, cmd: PaletteCommand, ctx: &egui::Context) {
+        match cmd {
+            PaletteCommand::OpenDialog => {
+                self.return_focus_id = ctx.memory(|m| m.focused());
+                self.open_modal_open = true;
+            }
+            PaletteCommand::OpenNativePicker => self.trigger_native_open(),
+            PaletteCommand::AddSurfaceFilter => self.add_default_filter("surface"),
+            PaletteCommand::AddSliceFilter => self.add_default_filter("slice"),
+            PaletteCommand::AddContourFilter => self.add_default_filter("contour"),
+            PaletteCommand::AddThresholdFilter => self.add_default_filter("threshold"),
+            PaletteCommand::AddProbeFilter => self.add_default_filter("probe"),
+            PaletteCommand::RunExactGraph => self.run_pipeline_with_options(
+                RenderQuality::Exact,
+                None,
+                Duration::ZERO,
+                "Run Exact".to_string(),
+            ),
+            PaletteCommand::RunPreviewGraph => self.run_pipeline_with_options(
+                RenderQuality::Preview,
+                None,
+                Duration::ZERO,
+                "Run Preview".to_string(),
+            ),
+            PaletteCommand::CancelActiveJob => {
+                self.jobs.request_cancel();
+            }
+            PaletteCommand::UndoGraph => {
+                self.outline.undo();
+            }
+            PaletteCommand::RedoGraph => {
+                self.outline.redo();
+            }
+            PaletteCommand::CycleActiveField => self.cycle_active_field(),
+            PaletteCommand::ToggleVelocityGlyphs => {
+                self.show_velocity_glyphs = !self.show_velocity_glyphs;
+                self.rebuild_render_snapshot();
+            }
+            PaletteCommand::ToggleQualityMode => {
+                let next = match self.requested_quality {
+                    RenderQuality::Exact => RenderQuality::Preview,
+                    RenderQuality::Preview => RenderQuality::Exact,
+                };
+                self.run_pipeline_with_options(
+                    next,
+                    None,
+                    Duration::ZERO,
+                    format!("Quality {}", next.label()),
+                );
+            }
+            PaletteCommand::ToggleCameraMode => {
+                self.camera.mode = match self.camera.mode {
+                    CameraMode::Perspective => CameraMode::Orthographic,
+                    CameraMode::Orthographic => CameraMode::Perspective,
+                };
+                self.render_dirty = true;
+            }
+            PaletteCommand::ResetCamera => {
+                if let Some(snap) = &self.render_snapshot {
+                    self.camera.reset_to_bounds(snap.radius);
+                    self.render_dirty = true;
+                }
+            }
+            PaletteCommand::PickCenterCell => {
+                if let Some(snap) = self.render_snapshot.clone() {
+                    self.refresh_texture(ctx);
+                    self.last_pick = self.fb.pick(&snap, self.fb.width / 2, self.fb.height / 2);
+                }
+            }
+            PaletteCommand::StepTimeBackward => {
+                if let Some((idx, resolved, req_id)) = self.time.step(-1) {
+                    self.seek_to_time_frame(idx, resolved, req_id, Duration::ZERO);
+                }
+            }
+            PaletteCommand::StepTimeForward => {
+                if let Some((idx, resolved, req_id)) = self.time.step(1) {
+                    self.seek_to_time_frame(idx, resolved, req_id, Duration::ZERO);
+                }
+            }
+            PaletteCommand::TogglePlayback => {
+                self.time.playing = !self.time.playing;
+            }
+            PaletteCommand::CycleDockLayout => self.cycle_layout_preset(),
+            PaletteCommand::ToggleTasksDrawer => {
+                self.tasks_drawer_open = !self.tasks_drawer_open;
+            }
+            PaletteCommand::CycleTheme => {
+                self.theme = self.theme.next();
+            }
+        }
+    }
+
+    fn handle_dropped_files(&mut self, ctx: &egui::Context) {
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .collect()
+        });
+        if let Some(path) = dropped.into_iter().next() {
+            self.open_path(path, Duration::ZERO);
+        }
+    }
+
+    fn handle_keyboard(&mut self, ctx: &egui::Context) {
+        let editing_text = ctx.egui_wants_keyboard_input();
+        let mut command_to_run: Option<PaletteCommand> = None;
+        let mut orbit_delta = (0.0_f32, 0.0_f32);
+        let mut zoom_factor: Option<f32> = None;
+        let mut do_quit = false;
+        let mut dismiss_modal = false;
+
+        ctx.input(|i| {
+            let cmd = i.modifiers.command;
+            if i.key_pressed(egui::Key::Escape) {
+                if self.palette_open || self.open_modal_open {
+                    dismiss_modal = true;
+                } else {
+                    do_quit = true;
+                }
+                return;
+            }
+            if cmd && i.key_pressed(egui::Key::O) {
+                command_to_run = Some(PaletteCommand::OpenDialog);
+                return;
+            }
+            if cmd && i.key_pressed(egui::Key::K) {
+                self.return_focus_id = ctx.memory(|m| m.focused());
+                self.palette_open = !self.palette_open;
+                return;
+            }
+            if cmd && i.key_pressed(egui::Key::Enter) {
+                command_to_run = Some(PaletteCommand::RunExactGraph);
+                return;
+            }
+            if cmd && i.key_pressed(egui::Key::Z) {
+                command_to_run = Some(if i.modifiers.shift {
+                    PaletteCommand::RedoGraph
+                } else {
+                    PaletteCommand::UndoGraph
+                });
+                return;
+            }
+            if editing_text || self.palette_open || self.open_modal_open {
+                return;
+            }
+            if i.key_pressed(egui::Key::ArrowLeft) {
+                orbit_delta.0 -= 0.22;
+            }
+            if i.key_pressed(egui::Key::ArrowRight) {
+                orbit_delta.0 += 0.22;
+            }
+            if i.key_pressed(egui::Key::ArrowUp) {
+                orbit_delta.1 += 0.16;
+            }
+            if i.key_pressed(egui::Key::ArrowDown) {
+                orbit_delta.1 -= 0.16;
+            }
+            if i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals) {
+                zoom_factor = Some(0.88);
+            }
+            if i.key_pressed(egui::Key::Minus) {
+                zoom_factor = Some(1.14);
+            }
+            if i.key_pressed(egui::Key::R) {
+                command_to_run = Some(PaletteCommand::ResetCamera);
+            } else if i.key_pressed(egui::Key::P) {
+                command_to_run = Some(PaletteCommand::PickCenterCell);
+            } else if i.key_pressed(egui::Key::F) {
+                command_to_run = Some(PaletteCommand::CycleActiveField);
+            } else if i.key_pressed(egui::Key::G) {
+                command_to_run = Some(PaletteCommand::ToggleVelocityGlyphs);
+            } else if i.key_pressed(egui::Key::M) {
+                command_to_run = Some(PaletteCommand::ToggleQualityMode);
+            } else if i.key_pressed(egui::Key::C) {
+                command_to_run = Some(PaletteCommand::ToggleCameraMode);
+            } else if i.key_pressed(egui::Key::D) {
+                command_to_run = Some(PaletteCommand::CycleDockLayout);
+            } else if i.key_pressed(egui::Key::J) {
+                command_to_run = Some(PaletteCommand::ToggleTasksDrawer);
+            } else if i.key_pressed(egui::Key::T) {
+                command_to_run = Some(PaletteCommand::CycleTheme);
+            } else if i.key_pressed(egui::Key::X) {
+                command_to_run = Some(PaletteCommand::CancelActiveJob);
+            } else if i.key_pressed(egui::Key::OpenBracket) {
+                command_to_run = Some(PaletteCommand::StepTimeBackward);
+            } else if i.key_pressed(egui::Key::CloseBracket) {
+                command_to_run = Some(PaletteCommand::StepTimeForward);
+            } else if i.key_pressed(egui::Key::Space) {
+                command_to_run = Some(PaletteCommand::TogglePlayback);
+            } else if i.key_pressed(egui::Key::Q) {
+                do_quit = true;
+            }
+        });
+
+        if dismiss_modal {
+            self.palette_open = false;
+            self.open_modal_open = false;
+            if let Some(prev) = self.return_focus_id.take() {
+                ctx.memory_mut(|m| m.request_focus(prev));
+            }
+        }
+        if orbit_delta != (0.0, 0.0) {
+            self.camera.orbit(orbit_delta.0, orbit_delta.1);
+            self.render_dirty = true;
+            if self.audit_events {
+                println!(
+                    "[OS_KEY] orbit yaw={:.2} pitch={:.2}",
+                    self.camera.yaw, self.camera.pitch
+                );
+            }
+        }
+        if let Some(f) = zoom_factor {
+            self.camera.zoom(f);
+            self.render_dirty = true;
+            if self.audit_events {
+                println!("[OS_KEY] zoom dist={:.2}", self.camera.distance);
+            }
+        }
+        if let Some(cmd) = command_to_run {
+            self.execute_palette_command(cmd, ctx);
+            if self.audit_events {
+                println!("[OS_KEY] command={cmd:?}");
+            }
+        }
+        if do_quit {
+            if self.audit_events {
+                println!("[OS_KEY] quit");
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    fn show_top_bar(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        egui::Panel::top("isogaze_top_bar").show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(&self.project_name);
+                ui.separator();
+
+                if ui.button("Open... [Ctrl+O]").clicked() {
+                    self.return_focus_id = ctx.memory(|m| m.focused());
+                    self.open_modal_open = true;
+                }
+                if ui.button("Native Picker").clicked() {
+                    self.trigger_native_open();
+                }
+
+                ui.menu_button("Add Filter", |ui| {
+                    for spec in FILTER_CATALOG {
+                        if ui
+                            .button(format!("{} ({})", spec.label, spec.cost_class))
+                            .clicked()
+                        {
+                            self.add_default_filter(spec.id);
+                            ui.close();
+                        }
+                    }
+                });
+
+                if ui
+                    .add_enabled(self.outline.can_undo(), egui::Button::new("Undo"))
+                    .clicked()
+                {
+                    self.outline.undo();
+                }
+                if ui
+                    .add_enabled(self.outline.can_redo(), egui::Button::new("Redo"))
+                    .clicked()
+                {
+                    self.outline.redo();
+                }
+
+                ui.separator();
+                let save_btn = ui.add_enabled(
+                    self.hook_caps.project_save_reopen,
+                    egui::Button::new("Save"),
+                );
+                if save_btn.clicked() {
+                    let snap = self.build_project_snapshot();
+                    match self.hooks.save_project(&snap) {
+                        Ok(msg) => self.status_banner = Some((msg, false)),
+                        Err(err) => self.status_banner = Some((err, true)),
+                    }
+                } else if !self.hook_caps.project_save_reopen {
+                    save_btn.on_disabled_hover_text(
+                        "Disabled in 03A/03B preview — awaiting 03C project persistence hook",
+                    );
+                }
+
+                let reopen_btn = ui.add_enabled(
+                    self.hook_caps.project_save_reopen,
+                    egui::Button::new("Reopen"),
+                );
+                if reopen_btn.clicked() {
+                    match self.hooks.reopen_project() {
+                        Ok(Some(restore)) => self.apply_project_restore(restore),
+                        Ok(None) => {}
+                        Err(err) => self.status_banner = Some((err, true)),
+                    }
+                } else if !self.hook_caps.project_save_reopen {
+                    reopen_btn.on_disabled_hover_text(
+                        "Disabled in 03A/03B preview — awaiting 03C project persistence hook",
+                    );
+                }
+
+                let export_btn =
+                    ui.add_enabled(self.hook_caps.exact_export, egui::Button::new("Export"));
+                if export_btn.clicked() {
+                    let ts = self.time.display_state();
+                    let is_stale = self.jobs.has_active_job()
+                        || self.outline.is_draft_dirty()
+                        || ts.is_time_stale
+                        || self.requested_quality != self.committed_quality;
+                    let hook_ctx = HookContext {
+                        source_path: self.source_path.as_ref(),
+                        dataset: self.active_dataset.as_ref(),
+                        time_series: self.time.series(),
+                        graph_revision: self.outline.committed_revision(),
+                        graph_outputs: self.committed_outputs.as_ref().map(|s| &s.output),
+                        active_field: self.active_field.as_ref().map(|(a, n)| (*a, n.as_str())),
+                        last_pick: self.last_pick.as_ref(),
+                        displayed_time: ts.displayed_time,
+                        requested_time: ts.requested_time,
+                        is_stale,
+                        quality: self.committed_quality,
+                    };
+                    match self.hooks.export_exact(&hook_ctx) {
+                        Ok(msg) => self.status_banner = Some((msg, false)),
+                        Err(err) => self.status_banner = Some((err, true)),
+                    }
+                } else if !self.hook_caps.exact_export {
+                    export_btn.on_disabled_hover_text(
+                        "Disabled in 03A/03B preview — awaiting 03C exact CSV/figure export hook",
+                    );
+                }
+
+                ui.separator();
+                if ui.button("Commands [Ctrl+K]").clicked() {
+                    self.return_focus_id = ctx.memory(|m| m.focused());
+                    self.palette_open = true;
+                }
+                let dock_btn = ui.button(format!("Layout: {} [D]", self.layout_preset.label()));
+                self.a11y.dock_button_node = describe_accesskit_node(&ctx, dock_btn.id);
+                self.a11y.dock_button_id = Some(dock_btn.id);
+                if dock_btn.clicked() {
+                    self.cycle_layout_preset();
+                }
+                if ui
+                    .button(format!("Theme: {} [T]", self.theme.label()))
+                    .clicked()
+                {
+                    self.theme = self.theme.next();
+                }
+            });
+        });
+    }
+
+    fn show_time_and_tasks_bars(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::bottom("isogaze_tasks_strip").show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if let Some(active) = self.jobs.active_job() {
+                    ui.colored_label(
+                        egui::Color32::from_rgb(245, 195, 70),
+                        format!(
+                            "Job #{}: {} — {}",
+                            active.id,
+                            active.label,
+                            active.state.label()
+                        ),
+                    );
+                    if ui.button("Cancel [X]").clicked() {
+                        self.jobs.request_cancel();
+                    }
+                } else {
+                    ui.label(format!(
+                        "Idle · committed rev {} · render ~{} KiB",
+                        self.committed_outputs.as_ref().map_or(0, |s| s.revision),
+                        self.render_snapshot
+                            .as_ref()
+                            .map_or(0, |s| s.estimated_bytes.div_ceil(1024))
+                    ));
+                }
+
+                if let Some((msg, is_err)) = &self.status_banner {
+                    ui.separator();
+                    let color = if *is_err {
+                        egui::Color32::from_rgb(240, 100, 100)
+                    } else {
+                        egui::Color32::from_rgb(130, 210, 150)
+                    };
+                    ui.colored_label(color, msg);
+                }
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let toggle_label = if self.tasks_drawer_open {
+                        "Close Tasks Drawer [J]"
+                    } else {
+                        "Open Tasks Drawer [J]"
+                    };
+                    if ui.button(toggle_label).clicked() {
+                        self.tasks_drawer_open = !self.tasks_drawer_open;
+                    }
+                    ui.label(format!("Jobs: {}", self.jobs.records().len()));
+                });
+            });
+
+            if self.tasks_drawer_open {
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .max_height(140.0)
+                    .show(ui, |ui| {
+                        for rec in self.jobs.records().iter().rev() {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.monospace(format!("#{}", rec.id));
+                                ui.strong(&rec.label);
+                                ui.label(format!("rev={}", rec.revision));
+                                ui.label(format!("[{}]", rec.quality.label()));
+                                ui.label(rec.state.label());
+                                if let Some(q) = rec.queue_delay_ms {
+                                    ui.label(format!("queue={q:.1}ms"));
+                                }
+                                if let Some(el) = rec.elapsed_ms {
+                                    ui.label(format!("elapsed={el:.1}ms"));
+                                }
+                                if let Some(bytes) = rec.bytes_decoded {
+                                    ui.label(format!("bytes={bytes}"));
+                                }
+                            });
+                        }
+                    });
+            }
+        });
+
+        egui::Panel::bottom("isogaze_time_bar").show(ui, |ui| {
+            let state = self.time.display_state();
+            ui.horizontal_wrapped(|ui| {
+                ui.strong("Physical Time");
+                if !state.has_series {
+                    ui.label("Static dataset (no physical time series)");
+                } else {
+                    let disp_t = state.displayed_time.unwrap_or(0.0);
+                    let disp_i = state.displayed_index.unwrap_or(0);
+                    let req_t = state.requested_time.unwrap_or(disp_t);
+
+                    ui.label(format!(
+                        "Displayed: t={disp_t:.3} [{}/{}]",
+                        disp_i + 1,
+                        state.frame_count
+                    ));
+                    if state.is_time_stale {
+                        ui.colored_label(
+                            egui::Color32::from_rgb(245, 190, 65),
+                            format!("STALE · Requested: t={req_t:.3}"),
+                        );
+                    } else {
+                        ui.label(format!("Requested: t={req_t:.3}"));
+                    }
+
+                    if ui.button("|<").clicked()
+                        && let Some((idx, resolved, req_id)) = self.time.request_index(0)
+                    {
+                        self.seek_to_time_frame(idx, resolved, req_id, Duration::ZERO);
+                    }
+                    if ui.button("< [").clicked()
+                        && let Some((idx, resolved, req_id)) = self.time.step(-1)
+                    {
+                        self.seek_to_time_frame(idx, resolved, req_id, Duration::ZERO);
+                    }
+                    let play_label = if self.time.playing { "Pause" } else { "Play" };
+                    if ui.button(play_label).clicked() {
+                        self.time.playing = !self.time.playing;
+                    }
+                    if ui.button("> ]").clicked()
+                        && let Some((idx, resolved, req_id)) = self.time.step(1)
+                    {
+                        self.seek_to_time_frame(idx, resolved, req_id, Duration::ZERO);
+                    }
+                    ui.checkbox(&mut self.time.looping, "Loop");
+
+                    ui.separator();
+                    ui.selectable_value(
+                        &mut self.time.seek_mode,
+                        TimeSeekMode::Physical,
+                        "Physical",
+                    );
+                    ui.selectable_value(&mut self.time.seek_mode, TimeSeekMode::Index, "Index");
+
+                    match self.time.seek_mode {
+                        TimeSeekMode::Physical => {
+                            let min_t = state.min_time.unwrap_or(0.0);
+                            let max_t = state.max_time.unwrap_or(1.0).max(min_t + 1e-6);
+                            let mut target = req_t;
+                            let slider = ui.add(
+                                egui::Slider::new(&mut target, min_t..=max_t)
+                                    .text("t")
+                                    .fixed_decimals(3),
+                            );
+                            if slider.changed()
+                                && let Some((idx, resolved, req_id)) =
+                                    self.time.request_physical_time(target)
+                            {
+                                self.seek_to_time_frame(idx, resolved, req_id, Duration::ZERO);
+                            }
+                        }
+                        TimeSeekMode::Index => {
+                            let mut idx = state.requested_index.unwrap_or(0);
+                            let max_i = state.frame_count.saturating_sub(1);
+                            if ui
+                                .add(egui::Slider::new(&mut idx, 0..=max_i).text("frame"))
+                                .changed()
+                                && let Some((fi, resolved, req_id)) = self.time.request_index(idx)
+                            {
+                                self.seek_to_time_frame(fi, resolved, req_id, Duration::ZERO);
+                            }
+                        }
+                    }
+
+                    ui.separator();
+                    ui.label("t=");
+                    let t_edit = ui.add(
+                        egui::TextEdit::singleline(&mut self.time_input_text).desired_width(64.0),
+                    );
+                    let trigger_seek = (t_edit.lost_focus()
+                        && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                        || ui.button("Seek").clicked();
+                    if trigger_seek
+                        && let Ok(parsed) = self.time_input_text.trim().parse::<f64>()
+                        && let Some((idx, resolved, req_id)) =
+                            self.time.request_physical_time(parsed)
+                    {
+                        self.seek_to_time_frame(idx, resolved, req_id, Duration::ZERO);
+                    }
+
+                    ui.separator();
+                    ui.label(self.time.interpolation_mode.label());
+                    let lin_btn = ui.add_enabled(false, egui::Button::new("Linear Interp"));
+                    lin_btn
+                        .on_disabled_hover_text(TimeInterpolationMode::LinearUnsupported.label());
+                }
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let q_text = format!("Quality: {} [M]", self.committed_quality.label());
+                    if ui.button(q_text).clicked() {
+                        let next = match self.requested_quality {
+                            RenderQuality::Exact => RenderQuality::Preview,
+                            RenderQuality::Preview => RenderQuality::Exact,
+                        };
+                        self.run_pipeline_with_options(
+                            next,
+                            None,
+                            Duration::ZERO,
+                            format!("Quality {}", next.label()),
+                        );
+                    }
+                });
+            });
+        });
+    }
+
+    fn show_modals(&mut self, ctx: &egui::Context) {
+        if self.open_modal_open {
+            let mut open = self.open_modal_open;
+            let mut submit_path: Option<PathBuf> = None;
+            let mut remove_recent: Option<PathBuf> = None;
+            let mut trigger_native = false;
+
+            egui::Window::new("Open Dataset (.vtu / .pvd)")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(true)
+                .default_width(520.0)
+                .show(ctx, |ui| {
+                    ui.label("Drop a .vtu or .pvd file onto the window, pick via OS dialog, or enter a path:");
+                    ui.horizontal(|ui| {
+                        let lbl = ui.label("Path:");
+                        let resp = ui
+                            .add(
+                                egui::TextEdit::singleline(&mut self.open_path_input)
+                                    .desired_width(320.0),
+                            )
+                            .labelled_by(lbl.id);
+                        ctx.accesskit_node_builder(resp.id, |node| {
+                            node.set_label("Dataset file path");
+                        });
+                        if ui.button("Open").clicked()
+                            || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                        {
+                            submit_path = Some(PathBuf::from(self.open_path_input.trim()));
+                        }
+                        if ui.button("OS Picker...").clicked() {
+                            trigger_native = true;
+                        }
+                    });
+
+                    if !self.open_path_input.trim().is_empty() {
+                        match classify_source_path(Path::new(self.open_path_input.trim())) {
+                            Ok(kind) => {
+                                ui.colored_label(
+                                    egui::Color32::from_rgb(130, 210, 150),
+                                    format!("Detected: {}", kind.label()),
+                                );
+                            }
+                            Err(err) => {
+                                ui.colored_label(egui::Color32::from_rgb(240, 110, 110), err);
+                            }
+                        }
+                    }
+
+                    if !self.bundled_fixtures.is_empty() {
+                        ui.separator();
+                        ui.strong("Workspace Fixtures (Phase 02)");
+                        for path in &self.bundled_fixtures {
+                            if ui.button(path.display().to_string()).clicked() {
+                                submit_path = Some(path.clone());
+                            }
+                        }
+                    }
+
+                    if !self.recent_sources.entries().is_empty() {
+                        ui.separator();
+                        ui.strong("Recent Sources");
+                        for path in self.recent_sources.entries() {
+                            ui.horizontal(|ui| {
+                                let exists = path.is_file();
+                                if exists {
+                                    if ui.button(path.display().to_string()).clicked() {
+                                        submit_path = Some(path.clone());
+                                    }
+                                } else {
+                                    ui.colored_label(
+                                        egui::Color32::from_rgb(240, 110, 110),
+                                        format!("Missing: {}", path.display()),
+                                    );
+                                    if ui.button("Locate...").clicked() {
+                                        trigger_native = true;
+                                    }
+                                    if ui.button("Remove").clicked() {
+                                        remove_recent = Some(path.clone());
+                                    }
+                                }
+                            });
+                        }
+                    }
+                });
+
+            self.open_modal_open = open;
+            if let Some(rem) = remove_recent {
+                self.recent_sources.remove(&rem);
+            }
+            if trigger_native {
+                self.trigger_native_open();
+            }
+            if let Some(path) = submit_path {
+                self.open_modal_open = false;
+                self.open_path(path, Duration::ZERO);
+            }
+        }
+
+        if self.palette_open {
+            let mut open = self.palette_open;
+            let mut chosen: Option<PaletteCommand> = None;
+
+            egui::Window::new("Command Palette [Ctrl+K]")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .default_width(440.0)
+                .show(ctx, |ui| {
+                    let lbl = ui.label("Command:");
+                    let edit = ui
+                        .text_edit_singleline(&mut self.palette_query)
+                        .labelled_by(lbl.id);
+                    ctx.accesskit_node_builder(edit.id, |node| {
+                        node.set_label("Command palette search");
+                    });
+                    edit.request_focus();
+
+                    let matches = filter_palette_commands(&self.palette_query);
+                    if ui.input(|i| i.key_pressed(egui::Key::Enter))
+                        && let Some(first) = matches.first()
+                    {
+                        chosen = Some(first.command);
+                    }
+
+                    ui.separator();
+                    egui::ScrollArea::vertical()
+                        .max_height(260.0)
+                        .show(ui, |ui| {
+                            for entry in matches {
+                                ui.horizontal(|ui| {
+                                    if ui.button(entry.label).clicked() {
+                                        chosen = Some(entry.command);
+                                    }
+                                    if !entry.shortcut.is_empty() {
+                                        ui.weak(format!("[{}]", entry.shortcut));
+                                    }
+                                });
+                            }
+                        });
+                });
+
+            self.palette_open = open;
+            if let Some(cmd) = chosen {
+                self.palette_open = false;
+                self.palette_query.clear();
+                self.execute_palette_command(cmd, ctx);
+                if let Some(prev) = self.return_focus_id.take() {
+                    ctx.memory_mut(|m| m.request_focus(prev));
+                }
+            }
+        }
+    }
+
+    fn advance_smoke(&mut self, ctx: &egui::Context) {
+        if !self.smoke_mode {
+            return;
+        }
+        ctx.request_repaint();
+
+        if self.startup_instant.elapsed() > Duration::from_secs(12) {
+            self.smoke_log.push(format!(
+                "smoke_timeout_at_step={}: active_job={} status={:?}",
+                self.smoke_step,
+                self.jobs.has_active_job(),
+                self.status_banner
+            ));
+            self.print_smoke_report(None);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+
+        let f_mesh = self
+            .bundled_fixtures
+            .iter()
+            .find(|p| p.ends_with("f-mesh.vtu"))
+            .cloned();
+        let f_cube = self
+            .bundled_fixtures
+            .iter()
+            .find(|p| p.ends_with("f-cube.vtu"))
+            .cloned();
+        let f_time = self
+            .bundled_fixtures
+            .iter()
+            .find(|p| p.ends_with("f-time.pvd"))
+            .cloned();
+
+        match self.smoke_step {
+            // Step 0: wait for initial f-mesh.vtu commit with pressure coloring, verify focus & pick.
+            0 => {
+                if self.committed_outputs.is_some()
+                    && self.texture.is_some()
+                    && !self.jobs.has_active_job()
+                {
+                    if let Some(btn_id) = self.a11y.dock_button_id {
+                        ctx.memory_mut(|m| m.request_focus(btn_id));
+                    }
+                    self.active_field = Some((Association::Point, "pressure".to_string()));
+                    self.rebuild_render_snapshot();
+                    self.refresh_texture(ctx);
+                    self.smoke_pressure_hash = self.last_fb_hash;
+                    if let Some(snap) = self.render_snapshot.clone() {
+                        self.last_pick = self.fb.pick(&snap, self.fb.width / 2, self.fb.height / 2);
+                    }
+                    self.smoke_log.push(format!(
+                        "step0_f_mesh_pressure: rev={} hash={:#018x} pixels={} virtual_rows_drawn={} pick={:?}",
+                        self.committed_outputs.as_ref().map_or(0, |s| s.revision),
+                        self.smoke_pressure_hash,
+                        self.fb.rasterized_pixels,
+                        self.catalog_visible_rows_rendered,
+                        self.last_pick.as_ref().map(|p| (p.cell_id, p.field_value_f64))
+                    ));
+                    self.smoke_step = 1;
+                    self.smoke_step_started = Instant::now();
+                }
+            }
+            // Step 1: switch to velocity field + glyphs + orbit + check focus & distinct hash.
+            1 => {
+                if let Some(btn_id) = self.a11y.dock_button_id {
+                    self.a11y.focused_widget_observed = ctx.memory(|m| m.has_focus(btn_id));
+                }
+                self.active_field = Some((Association::Point, "velocity".to_string()));
+                self.show_velocity_glyphs = true;
+                self.rebuild_render_snapshot();
+                self.refresh_texture(ctx);
+                self.smoke_velocity_hash = self.last_fb_hash;
+                self.camera.orbit(0.35, 0.14);
+                self.render_dirty = true;
+                self.refresh_texture(ctx);
+                let hash_after_orbit = self.last_fb_hash;
+                self.smoke_log.push(format!(
+                    "step1_velocity_orbit_focus: focus_verified={} pressure_vs_velocity_diff={} orbit_diff={} glyphs={} vel_hash={:#018x}",
+                    self.a11y.focused_widget_observed,
+                    self.smoke_pressure_hash != self.smoke_velocity_hash,
+                    hash_after_orbit != self.smoke_velocity_hash,
+                    self.render_snapshot.as_ref().map_or(0, |s| s.glyphs.len()),
+                    self.smoke_velocity_hash
+                ));
+                self.smoke_step = 2;
+                self.smoke_step_started = Instant::now();
+            }
+            // Step 2: test dock layout cycle + virtual catalog filter/selection + open f-cube.vtu.
+            2 => {
+                let tabs_before = self.dock_state.iter_all_tabs().count();
+                self.cycle_layout_preset();
+                let tabs_after = self.dock_state.iter_all_tabs().count();
+                self.catalog.set_selected(CatalogId(1_000_004), true);
+                self.catalog_filter = "fluid_core".to_string();
+                self.smoke_log.push(format!(
+                    "step2_dock_catalog: layout={} tabs={}->{} selected_ids={}",
+                    self.layout_preset.label(),
+                    tabs_before,
+                    tabs_after,
+                    self.catalog.selected_ids().len()
+                ));
+                if let Some(cube_path) = f_cube {
+                    self.open_path(cube_path, Duration::ZERO);
+                    self.smoke_step = 3;
+                } else {
+                    self.smoke_step = 7;
+                }
+                self.smoke_step_started = Instant::now();
+            }
+            // Step 3: once f-cube committed, add Slice + Probe nodes, run exact, verify outputs.
+            3 => {
+                if !self.jobs.has_active_job()
+                    && self
+                        .source_path
+                        .as_ref()
+                        .is_some_and(|p| p.ends_with("f-cube.vtu"))
+                    && self.committed_outputs.is_some()
+                {
+                    let _ = self.outline.add_filter(Operation::Slice {
+                        field: "pressure".into(),
+                        normal: [1.0, 0.0, 0.0],
+                        offset: 0.5,
+                    });
+                    let _ = self.outline.add_filter(Operation::Probe {
+                        point: [0.5, 0.5, 0.5],
+                    });
+                    self.run_pipeline_with_options(
+                        RenderQuality::Exact,
+                        None,
+                        Duration::ZERO,
+                        "Smoke slice+probe".to_string(),
+                    );
+                    self.smoke_step = 4;
+                    self.smoke_step_started = Instant::now();
+                }
+            }
+            // Step 4: verify f-cube slice/probe outputs, then launch delayed Preview job and cancel it.
+            4 => {
+                if !self.jobs.has_active_job()
+                    && self
+                        .committed_outputs
+                        .as_ref()
+                        .is_some_and(|s| s.output.len() >= 3)
+                {
+                    let committed_rev = self.committed_outputs.as_ref().unwrap().revision;
+                    let slice_mean = self
+                        .committed_outputs
+                        .as_ref()
+                        .unwrap()
+                        .output
+                        .values()
+                        .find_map(|o| match o {
+                            ExecutionOutput::Slice(s) => s.area_weighted_mean(),
+                            _ => None,
+                        });
+                    self.smoke_log.push(format!(
+                        "step3_fcube_slice_probe: rev={} slice_mean={:?}",
+                        committed_rev, slice_mean
+                    ));
+                    // Launch delayed preview run to prove stale + cancel preserves committed_rev.
+                    self.run_pipeline_with_options(
+                        RenderQuality::Preview,
+                        None,
+                        Duration::from_millis(160),
+                        "Smoke delayed preview".to_string(),
+                    );
+                    self.smoke_step = 5;
+                    self.smoke_step_started = Instant::now();
+                }
+            }
+            // Step 5: cancel running delayed job and verify stale/preserved state.
+            5 => {
+                if self.smoke_step_started.elapsed() >= Duration::from_millis(25) {
+                    let stale_while_running = self.is_view_stale();
+                    let acked = self.jobs.request_cancel();
+                    self.smoke_log.push(format!(
+                        "step4_cancel_preserves_commit: stale_while_running={} cancel_acked={} committed_rev={}",
+                        stale_while_running,
+                        acked,
+                        self.committed_outputs.as_ref().map_or(0, |s| s.revision)
+                    ));
+                    self.smoke_step = 6;
+                    self.smoke_step_started = Instant::now();
+                }
+            }
+            // Step 6: wait for cancel drain, then open f-time.pvd time series.
+            6 => {
+                if !self.jobs.has_active_job() {
+                    if let Some(pvd_path) = f_time {
+                        // Reset extra hex filters while preserving monotonic sink revision.
+                        self.outline.clear_filters();
+                        self.open_path(pvd_path, Duration::ZERO);
+                        self.smoke_step = 7;
+                    } else {
+                        self.smoke_step = 9;
+                    }
+                    self.smoke_step_started = Instant::now();
+                }
+            }
+            // Step 7: once f-time.pvd frame 0 commits, seek physical time to 2.0 (frame 2).
+            7 => {
+                if !self.jobs.has_active_job()
+                    && self.time.display_state().has_series
+                    && self.time.display_state().displayed_index == Some(0)
+                {
+                    if let Some((idx, resolved, req_id)) = self.time.request_physical_time(1.9) {
+                        self.seek_to_time_frame(idx, resolved, req_id, Duration::ZERO);
+                    }
+                    self.smoke_step = 8;
+                    self.smoke_step_started = Instant::now();
+                }
+            }
+            // Step 8: verify frame 2 (t=2.0) committed, print full smoke report, and exit cleanly.
+            8 => {
+                let ts = self.time.display_state();
+                if !self.jobs.has_active_job() && ts.displayed_index == Some(2) {
+                    self.smoke_log.push(format!(
+                        "step5_physical_time_seek: frames={} displayed_t={:?} requested_t={:?} stale={}",
+                        ts.frame_count, ts.displayed_time, ts.requested_time, ts.is_time_stale
+                    ));
+                    self.smoke_step = 9;
+                    self.print_smoke_report(f_mesh.as_deref());
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn print_smoke_report(&self, _first_fixture: Option<&Path>) {
+        let mut sorted = self.frame_times_ms.clone();
+        sorted.sort_by(|a, b| a.total_cmp(b));
+        let p50 = if sorted.is_empty() {
+            0.0
+        } else {
+            sorted[(sorted.len() - 1) / 2]
+        };
+        let p95 = if sorted.is_empty() {
+            0.0
+        } else {
+            sorted[((sorted.len() - 1) as f64 * 0.95).round() as usize]
+        };
+        println!(
+            "=== Isogaze Phase 03 Desktop Smoke Report (eframe + wgpu + egui_dock + AccessKit) ==="
+        );
+        println!("wgpu_adapter={}", self.wgpu_adapter_summary);
+        println!(
+            "startup_to_first_frame_ms={:.2}",
+            self.first_frame_ms.unwrap_or(0.0)
+        );
+        println!(
+            "frames_observed={} frame_dt_p50_ms={:.2} frame_dt_p95_ms={:.2}",
+            sorted.len(),
+            p50,
+            p95
+        );
+        println!(
+            "accesskit_nodes: filter={} checkbox={} dock_button={} viewport_image={} keyboard_focus_verified={}",
+            self.a11y.filter_node,
+            self.a11y.checkbox_node,
+            self.a11y.dock_button_node,
+            self.a11y.viewport_image_node,
+            self.a11y.focused_widget_observed
+        );
+        println!(
+            "catalog_virtual_rows_rendered_last_frame={} (out of {} logical entries)",
+            self.catalog_visible_rows_rendered,
+            self.catalog.total_entries()
+        );
+        for line in &self.smoke_log {
+            println!("  {line}");
+        }
+    }
+}
+
+#[derive(Default)]
+struct PendingUiActions {
+    add_filter: Option<&'static str>,
+    run_quality: Option<RenderQuality>,
+    cancel_job: bool,
+    reset_camera: bool,
+    pick_center: bool,
+    rebuild_snapshot: bool,
+    mark_render_dirty: bool,
+    hook_actions: Vec<HookAction>,
+}
+
+struct DesktopTabViewer<'a> {
+    catalog: &'a mut VirtualCatalog,
+    catalog_filter: &'a mut String,
+    catalog_sort: &'a mut SortOrder,
+    catalog_visible_rows_rendered: &'a mut usize,
+    outline: &'a mut PipelineOutline,
+    filter_search: &'a mut String,
+    inspector_tab: &'a mut InspectorTab,
+    source_path: Option<&'a PathBuf>,
+    source_kind: Option<SourceKind>,
+    pending_catalog: Option<&'a VtuCatalog>,
+    active_dataset: Option<&'a Arc<Dataset>>,
+    time_series: Option<&'a Arc<TimeSeries>>,
+    time_display: crate::time::TimeDisplayState,
+    committed_outputs: Option<&'a PublishedSnapshot<GraphOutputs>>,
+    committed_quality: RenderQuality,
+    requested_quality: RenderQuality,
+    is_stale: bool,
+    camera: &'a mut Camera,
+    active_field: &'a mut Option<(Association, String)>,
+    vector_display: &'a mut VectorDisplay,
+    colormap: &'a mut ColorMap,
+    representation: &'a mut RepresentationMode,
+    show_velocity_glyphs: &'a mut bool,
+    render_snapshot: Option<&'a Arc<RenderSnapshot>>,
+    fb: &'a Framebuffer,
+    texture: Option<&'a egui::TextureHandle>,
+    last_pick: &'a mut Option<PickResult>,
+    wgpu_adapter_summary: &'a str,
+    wgpu_available: bool,
+    a11y: &'a mut A11yAudit,
+    hooks: &'a mut dyn DesktopHooks,
+    hook_caps: HookCapabilities,
+    actions: &'a mut PendingUiActions,
+}
+
+impl TabViewer for DesktopTabViewer<'_> {
+    type Tab = DockPane;
+
+    fn id(&mut self, tab: &mut Self::Tab) -> egui::Id {
+        egui::Id::unique(tab.stable_id())
+    }
+
+    fn title(&mut self, tab: &mut Self::Tab) -> egui::WidgetText {
+        tab.title().into()
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Self::Tab) {
+        let ctx = ui.ctx().clone();
+        match tab {
+            DockPane::Catalog => self.ui_catalog(ui, &ctx),
+            DockPane::Pipeline => self.ui_pipeline(ui),
+            DockPane::Viewport => self.ui_viewport(ui, &ctx),
+            DockPane::Inspector => self.ui_inspector(ui),
+            DockPane::Plot => self.ui_plot(ui),
+            DockPane::Analysis => self.ui_analysis(ui),
+        }
+    }
+}
+
+impl DesktopTabViewer<'_> {
+    fn ui_catalog(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        ui.horizontal(|ui| {
+            let lbl = ui.label("Catalog filter:");
+            let resp = ui
+                .text_edit_singleline(self.catalog_filter)
+                .labelled_by(lbl.id);
+            ctx.accesskit_node_builder(resp.id, |node| {
+                node.set_label("Catalog filter");
+            });
+            self.a11y.filter_node = describe_accesskit_node(ctx, resp.id);
+        });
+
+        ui.horizontal(|ui| {
+            ui.label("Sort:");
+            ui.selectable_value(self.catalog_sort, SortOrder::IdAsc, "ID ↑");
+            ui.selectable_value(self.catalog_sort, SortOrder::IdDesc, "ID ↓");
+            ui.selectable_value(self.catalog_sort, SortOrder::NameAsc, "Name");
+        });
+
+        let probe = self
+            .catalog
+            .fetch_page(self.catalog_filter, *self.catalog_sort, 0, 1);
+        let idx_badge = if probe.indexed_complete {
+            "Indexed"
+        } else {
+            "Indexing incomplete"
+        };
+        ui.label(format!(
+            "Matched: {} / {} ({idx_badge}) · Sel: {}",
+            probe.total_matched,
+            probe.total_entries,
+            self.catalog.selected_ids().len()
+        ));
+        ui.separator();
+
+        let mut drawn = 0usize;
+        let row_h = 22.0;
+        egui::ScrollArea::vertical()
+            .id_salt("catalog_virtual_scroll")
+            .auto_shrink([false, false])
+            .show_rows(ui, row_h, probe.total_matched, |ui, row_range| {
+                let page = self.catalog.fetch_page(
+                    self.catalog_filter,
+                    *self.catalog_sort,
+                    row_range.start,
+                    row_range.len().max(1),
+                );
+                for row in page.rows {
+                    drawn += 1;
+                    ui.horizontal(|ui| {
+                        let mut sel = row.selected;
+                        let sel_label = if row.selected {
+                            format!("[SEL] {}", row.name)
+                        } else {
+                            row.name.clone()
+                        };
+                        let cb = ui.checkbox(&mut sel, sel_label);
+                        if drawn == 1 {
+                            self.a11y.checkbox_node = describe_accesskit_node(ctx, cb.id);
+                        }
+                        if cb.changed() {
+                            self.catalog.set_selected(row.id, sel);
+                            self.catalog.set_focused_id(Some(row.id));
+                        }
+                        let mut vis = row.visible;
+                        let vis_label = if vis { "VIS" } else { "HID" };
+                        if ui.toggle_value(&mut vis, vis_label).changed() {
+                            self.catalog.set_visible(row.id, vis);
+                        }
+                        let mut locked = row.locked;
+                        let lock_label = if locked { "LOCK" } else { "UNL" };
+                        if ui.toggle_value(&mut locked, lock_label).changed() {
+                            self.catalog.set_locked(row.id, locked);
+                        }
+                        if let Some((assoc, name)) = &row.field_binding
+                            && ui.small_button("Color").clicked()
+                        {
+                            *self.active_field = Some((*assoc, name.clone()));
+                            self.actions.rebuild_snapshot = true;
+                        }
+                        ui.weak(&row.detail);
+                    });
+                }
+            });
+        *self.catalog_visible_rows_rendered = drawn;
+    }
+
+    fn ui_pipeline(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let lbl = ui.label("Filter search:");
+            ui.text_edit_singleline(self.filter_search)
+                .labelled_by(lbl.id);
+        });
+        ui.horizontal_wrapped(|ui| {
+            for spec in search_filters(self.filter_search) {
+                let resp = ui.small_button(format!("+ {}", spec.label));
+                if resp.clicked() {
+                    self.actions.add_filter = Some(spec.id);
+                }
+                resp.on_hover_text(format!(
+                    "{}\nInput: {} | Cost: {}",
+                    spec.notes, spec.allowed_input, spec.cost_class
+                ));
+            }
+        });
+        ui.separator();
+
+        ui.horizontal(|ui| {
+            if ui.button("Preview").clicked() {
+                self.actions.run_quality = Some(RenderQuality::Preview);
+            }
+            if ui.button("Run Exact [Ctrl+Enter]").clicked() {
+                self.actions.run_quality = Some(RenderQuality::Exact);
+            }
+            if let Some(rev) = self.outline.committed_revision() {
+                ui.weak(format!(
+                    "rev {} ({:#010x})",
+                    rev.revision, rev.signature as u32
+                ));
+            }
+        });
+
+        if let Some(err) = self.outline.last_validation_error() {
+            ui.colored_label(egui::Color32::from_rgb(245, 110, 110), err);
+        }
+        ui.separator();
+
+        let nodes_snapshot: Vec<Node> = self.outline.nodes().to_vec();
+        let selected = self.outline.selected_node();
+        let mut to_select = None;
+        let mut to_remove = None;
+        let mut to_reorder: Option<(NodeId, isize)> = None;
+
+        egui::ScrollArea::vertical()
+            .id_salt("pipeline_outline_scroll")
+            .show(ui, |ui| {
+                for (idx, node) in nodes_snapshot.iter().enumerate() {
+                    let status = self.outline.node_status(node.id);
+                    let is_sel = selected == Some(node.id);
+                    ui.horizontal(|ui| {
+                        let status_color = match status {
+                            NodeStatus::Committed => egui::Color32::from_rgb(110, 210, 140),
+                            NodeStatus::Dirty | NodeStatus::Stale => {
+                                egui::Color32::from_rgb(245, 195, 70)
+                            }
+                            NodeStatus::Running => egui::Color32::from_rgb(100, 185, 250),
+                            NodeStatus::Failed => egui::Color32::from_rgb(245, 100, 100),
+                        };
+                        ui.colored_label(status_color, format!("[{}]", status.label()));
+                        if ui.selectable_label(is_sel, node_summary(node)).clicked() {
+                            to_select = Some(node.id);
+                        }
+                        if !matches!(node.operation, Operation::Source { .. }) {
+                            if idx > 1 && ui.small_button("↑").clicked() {
+                                to_reorder = Some((node.id, -1));
+                            }
+                            if idx + 1 < nodes_snapshot.len() && ui.small_button("↓").clicked() {
+                                to_reorder = Some((node.id, 1));
+                            }
+                            if ui.small_button("×").clicked() {
+                                to_remove = Some(node.id);
+                            }
+                        }
+                    });
+                }
+            });
+
+        if let Some(id) = to_select {
+            self.outline.select_node(id);
+        }
+        if let Some((id, delta)) = to_reorder {
+            let _ = self.outline.reorder_node(id, delta);
+        }
+        if let Some(id) = to_remove {
+            let _ = self.outline.remove_node(id);
+        }
+    }
+
+    fn ui_viewport(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        ui.horizontal_wrapped(|ui| {
+            // Field selector
+            if let Some(ds) = self.active_dataset {
+                let current_label = self
+                    .active_field
+                    .as_ref()
+                    .map(|(a, n)| format!("{n} ({a:?})"))
+                    .unwrap_or_else(|| "None".to_string());
+                egui::ComboBox::from_id_salt("viewport_field_combo")
+                    .selected_text(current_label)
+                    .show_ui(ui, |ui| {
+                        for f in ds.fields.iter() {
+                            let label =
+                                format!("{} ({:?}, {}c)", f.name, f.association, f.components);
+                            let selected = self
+                                .active_field
+                                .as_ref()
+                                .is_some_and(|(a, n)| *a == f.association && n == &f.name);
+                            if ui.selectable_label(selected, label).clicked() {
+                                *self.active_field = Some((f.association, f.name.clone()));
+                                self.actions.rebuild_snapshot = true;
+                            }
+                        }
+                    });
+            }
+
+            // Vector component selector when active field is a vector
+            let active_is_vector = self.active_dataset.is_some_and(|ds| {
+                self.active_field
+                    .as_ref()
+                    .and_then(|(a, n)| ds.field(*a, n))
+                    .is_some_and(|f| f.components > 1)
+            });
+            if active_is_vector {
+                egui::ComboBox::from_id_salt("vector_display_combo")
+                    .selected_text(self.vector_display.label())
+                    .show_ui(ui, |ui| {
+                        for mode in [
+                            VectorDisplay::Magnitude,
+                            VectorDisplay::X,
+                            VectorDisplay::Y,
+                            VectorDisplay::Z,
+                        ] {
+                            if ui
+                                .selectable_value(self.vector_display, mode, mode.label())
+                                .changed()
+                            {
+                                self.actions.rebuild_snapshot = true;
+                            }
+                        }
+                    });
+            }
+
+            if ui
+                .checkbox(self.show_velocity_glyphs, "Glyphs [G]")
+                .changed()
+            {
+                self.actions.rebuild_snapshot = true;
+            }
+
+            egui::ComboBox::from_id_salt("colormap_combo")
+                .selected_text(self.colormap.label())
+                .show_ui(ui, |ui| {
+                    for cm in [ColorMap::Viridis, ColorMap::Cividis, ColorMap::Coolwarm] {
+                        if ui.selectable_value(self.colormap, cm, cm.label()).changed() {
+                            self.actions.rebuild_snapshot = true;
+                        }
+                    }
+                });
+
+            egui::ComboBox::from_id_salt("rep_combo")
+                .selected_text(self.representation.label())
+                .show_ui(ui, |ui| {
+                    for rep in [
+                        RepresentationMode::Surface,
+                        RepresentationMode::SurfaceWithEdges,
+                        RepresentationMode::Wireframe,
+                        RepresentationMode::Points,
+                    ] {
+                        if ui
+                            .selectable_value(self.representation, rep, rep.label())
+                            .changed()
+                        {
+                            self.actions.mark_render_dirty = true;
+                        }
+                    }
+                });
+
+            if ui
+                .button(format!("Cam: {} [C]", self.camera.mode.label()))
+                .clicked()
+            {
+                self.camera.mode = match self.camera.mode {
+                    CameraMode::Perspective => CameraMode::Orthographic,
+                    CameraMode::Orthographic => CameraMode::Perspective,
+                };
+                self.actions.mark_render_dirty = true;
+            }
+            if ui.button("Reset [R]").clicked() {
+                self.actions.reset_camera = true;
+            }
+            if ui.button("Pick [P]").clicked() {
+                self.actions.pick_center = true;
+            }
+            if ui.button("Cancel [X]").clicked() {
+                self.actions.cancel_job = true;
+            }
+        });
+
+        // Explicit quality + stale + wgpu status bar directly adjacent to the 3D view.
+        ui.horizontal_wrapped(|ui| {
+            let quality_color = match self.committed_quality {
+                RenderQuality::Exact => egui::Color32::from_rgb(100, 215, 145),
+                RenderQuality::Preview => egui::Color32::from_rgb(245, 195, 70),
+            };
+            let stride = self.render_snapshot.map_or(1, |s| s.decimation_stride);
+            ui.colored_label(
+                quality_color,
+                format!(
+                    "Quality: {} (stride={stride})",
+                    self.committed_quality.label()
+                ),
+            );
+
+            if self.is_stale {
+                ui.colored_label(
+                    egui::Color32::from_rgb(250, 140, 65),
+                    format!(
+                        "STALE: showing committed rev {} (pending {} / draft)",
+                        self.committed_outputs.map_or(0, |s| s.revision),
+                        self.requested_quality.label()
+                    ),
+                );
+            } else {
+                ui.weak("Synchronized");
+            }
+
+            if !self.wgpu_available {
+                ui.colored_label(
+                    egui::Color32::from_rgb(245, 105, 105),
+                    "Device fallback active",
+                );
+            }
+        });
+
+        ui.separator();
+
+        // Color legend strip with range, NaN/constant diagnostics
+        if let Some(snap) = self.render_snapshot
+            && let Some(stats) = &snap.field_stats
+        {
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(format!(
+                    "Legend: {} ({:?})",
+                    stats.field_name, stats.association
+                ));
+                if stats.components > 1 {
+                    ui.label(format!("[{}]", snap.vector_display.label()));
+                }
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(120.0, 12.0), egui::Sense::hover());
+                let painter = ui.painter();
+                let steps = 24usize;
+                for i in 0..steps {
+                    let t0 = i as f32 / steps as f32;
+                    let t1 = (i + 1) as f32 / steps as f32;
+                    let rgb = map_scalar_color(t0 as f64, 0.0, 1.0, snap.colormap);
+                    let r = egui::Rect::from_min_max(
+                        egui::pos2(rect.left() + rect.width() * t0, rect.top()),
+                        egui::pos2(rect.left() + rect.width() * t1, rect.bottom()),
+                    );
+                    painter.rect_filled(r, 0.0, egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
+                }
+                ui.monospace(format!("[{:.4} .. {:.4}]", stats.min, stats.max));
+                if stats.is_constant {
+                    ui.colored_label(egui::Color32::from_rgb(245, 195, 70), "Constant range");
+                }
+                if stats.non_finite_count > 0 {
+                    ui.colored_label(
+                        egui::Color32::from_rgb(255, 80, 220),
+                        format!("NaN/Inf={} (magenta)", stats.non_finite_count),
+                    );
+                }
+            });
+        }
+
+        if let Some(tex) = self.texture {
+            let avail = ui.available_size().max(egui::vec2(120.0, 120.0));
+            let resp = ui.add(
+                egui::Image::new((tex.id(), avail))
+                    .alt_text("VTK 3D viewport")
+                    .sense(egui::Sense::click_and_drag()),
+            );
+            self.a11y.viewport_image_node = describe_accesskit_node(ctx, resp.id);
+
+            if resp.dragged() {
+                let delta = resp.drag_delta();
+                self.camera.orbit(delta.x * 0.01, delta.y * 0.01);
+                self.actions.mark_render_dirty = true;
+            }
+            if resp.hovered() {
+                let scroll_y = ctx.input(|i| i.smooth_scroll_delta.y);
+                if scroll_y.abs() > 0.1 {
+                    let factor = if scroll_y > 0.0 { 0.92 } else { 1.08 };
+                    self.camera.zoom(factor);
+                    self.actions.mark_render_dirty = true;
+                }
+            }
+            if resp.clicked()
+                && let Some(pos) = resp.interact_pointer_pos()
+                && let Some(snap) = self.render_snapshot
+            {
+                let rect = resp.rect;
+                let u = ((pos.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 0.999);
+                let v = ((pos.y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 0.999);
+                let px = (u * self.fb.width as f32) as usize;
+                let py = (v * self.fb.height as f32) as usize;
+                *self.last_pick = self.fb.pick(snap, px, py);
+            }
+        } else {
+            ui.centered_and_justified(|ui| {
+                ui.label("Open a .vtu or .pvd dataset to render pressure / velocity fields");
+            });
+        }
+    }
+
+    fn ui_inspector(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.selectable_value(self.inspector_tab, InspectorTab::Parameters, "Parameters");
+            ui.selectable_value(self.inspector_tab, InspectorTab::Data, "Data & Probe");
+        });
+        ui.separator();
+
+        egui::ScrollArea::vertical()
+            .id_salt("inspector_scroll")
+            .show(ui, |ui| match self.inspector_tab {
+                InspectorTab::Parameters => self.ui_inspector_parameters(ui),
+                InspectorTab::Data => self.ui_inspector_data(ui),
+            });
+    }
+
+    fn ui_inspector_parameters(&mut self, ui: &mut egui::Ui) {
+        let Some(selected_node) = self.outline.selected_node_ref().cloned() else {
+            ui.label("Select a pipeline node to inspect or edit parameters.");
+            return;
+        };
+        let mut edited = selected_node.clone();
+        ui.heading(node_summary(&selected_node));
+
+        match &mut edited.operation {
+            Operation::Source { generation } => {
+                ui.label(format!("Source generation: {generation}"));
+                if let Some(path) = self.source_path {
+                    ui.label(format!("File: {}", path.display()));
+                }
+                if let Some(kind) = self.source_kind {
+                    ui.label(format!("Reader: {}", kind.label()));
+                }
+            }
+            Operation::Surface => {
+                ui.label("Extracts outward boundary faces of a canonical VTK_HEXAHEDRON.");
+            }
+            Operation::Slice {
+                field,
+                normal,
+                offset,
+            } => {
+                ui.horizontal(|ui| {
+                    let lbl = ui.label("Point scalar field:");
+                    ui.text_edit_singleline(field).labelled_by(lbl.id);
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Normal:");
+                    ui.add(
+                        egui::DragValue::new(&mut normal[0])
+                            .speed(0.05)
+                            .prefix("nx="),
+                    );
+                    ui.add(
+                        egui::DragValue::new(&mut normal[1])
+                            .speed(0.05)
+                            .prefix("ny="),
+                    );
+                    ui.add(
+                        egui::DragValue::new(&mut normal[2])
+                            .speed(0.05)
+                            .prefix("nz="),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Offset:");
+                    ui.add(egui::DragValue::new(offset).speed(0.05));
+                });
+            }
+            Operation::Contour { field, value } => {
+                ui.horizontal(|ui| {
+                    let lbl = ui.label("Linear point field:");
+                    ui.text_edit_singleline(field).labelled_by(lbl.id);
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Isovalue:");
+                    ui.add(egui::DragValue::new(value).speed(0.5));
+                });
+            }
+            Operation::Threshold {
+                field,
+                minimum,
+                maximum,
+            } => {
+                ui.horizontal(|ui| {
+                    let lbl = ui.label("Cell scalar field:");
+                    ui.text_edit_singleline(field).labelled_by(lbl.id);
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Min:");
+                    ui.add(egui::DragValue::new(minimum).speed(0.5));
+                    ui.label("Max:");
+                    ui.add(egui::DragValue::new(maximum).speed(0.5));
+                });
+            }
+            Operation::Probe { point } => {
+                ui.horizontal(|ui| {
+                    ui.label("XYZ:");
+                    ui.add(egui::DragValue::new(&mut point[0]).speed(0.05).prefix("x="));
+                    ui.add(egui::DragValue::new(&mut point[1]).speed(0.05).prefix("y="));
+                    ui.add(egui::DragValue::new(&mut point[2]).speed(0.05).prefix("z="));
+                });
+            }
+        }
+
+        if edited != selected_node {
+            let _ = self.outline.update_node(edited);
+        }
+
+        if let Some(err) = self.outline.last_validation_error() {
+            ui.colored_label(
+                egui::Color32::from_rgb(245, 105, 105),
+                format!("Validation: {err}"),
+            );
+        }
+
+        ui.separator();
+        ui.horizontal(|ui| {
+            if ui.button("Preview").clicked() {
+                self.actions.run_quality = Some(RenderQuality::Preview);
+            }
+            if ui.button("Run Exact").clicked() {
+                self.actions.run_quality = Some(RenderQuality::Exact);
+            }
+        });
+    }
+
+    fn ui_inspector_data(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Runtime & GPU");
+        ui.label(format!("wgpu: {}", self.wgpu_adapter_summary));
+        ui.label(format!(
+            "Revision: committed={} · quality={} · stale={}",
+            self.committed_outputs.map_or(0, |s| s.revision),
+            self.committed_quality.label(),
+            self.is_stale
+        ));
+
+        ui.separator();
+        ui.heading("Dataset Metadata");
+        if let Some(ds) = self.active_dataset {
+            ui.label(format!(
+                "Schema v{} · Generation {} · Points {} · Cells {}",
+                ds.schema_version,
+                ds.source_generation,
+                ds.points.len(),
+                ds.cells.types.len()
+            ));
+            if let Some(b) = dataset_bounds(ds) {
+                ui.monospace(format!(
+                    "Bounds X:[{:.3}, {:.3}] Y:[{:.3}, {:.3}] Z:[{:.3}, {:.3}]",
+                    b.min[0], b.max[0], b.min[1], b.max[1], b.min[2], b.max[2]
+                ));
+            }
+            ui.label("Provenance: Stored source arrays (f64 geometry)");
+            for field in ds.fields.iter() {
+                let st = field_stats(field, *self.vector_display);
+                ui.monospace(format!(
+                    "• {} ({:?}, {:?} x{}): [{:.4} .. {:.4}] valid={} nan={}",
+                    st.field_name,
+                    st.association,
+                    st.dtype,
+                    st.components,
+                    st.min,
+                    st.max,
+                    st.finite_count,
+                    st.non_finite_count
+                ));
+            }
+        } else if let Some(cat) = self.pending_catalog {
+            ui.label(format!(
+                "Catalog only (payload pending): {} pts, {} cells, {} fields",
+                cat.number_of_points,
+                cat.number_of_cells,
+                cat.fields.len()
+            ));
+        } else {
+            ui.label("No dataset loaded.");
+        }
+
+        ui.separator();
+        ui.heading("Quantitative Pick (f64)");
+        match self.last_pick {
+            Some(p) => {
+                ui.label(format!(
+                    "Cell ID: {} (VTK type {}) · Source gen {}",
+                    p.cell_id, p.cell_type, p.source_generation
+                ));
+                ui.label(if p.from_preview {
+                    "Method: Source f64 lookup from Preview pick"
+                } else {
+                    "Method: Exact source f64 lookup"
+                });
+                ui.monospace(format!(
+                    "Centroid f64: [{:.6}, {:.6}, {:.6}]",
+                    p.world_centroid_f64[0], p.world_centroid_f64[1], p.world_centroid_f64[2]
+                ));
+                if let Some(name) = &p.field_name {
+                    ui.monospace(format!(
+                        "{name} ({:?}): {:?}",
+                        p.field_association, p.field_value_f64
+                    ));
+                }
+                if let Some(vec) = p.vector_value_f64 {
+                    ui.monospace(format!(
+                        "Vector f64: [{:.6}, {:.6}, {:.6}]",
+                        vec[0], vec[1], vec[2]
+                    ));
+                }
+            }
+            None => {
+                ui.label("Click the 3D viewport or press [P] to pick a cell.");
+            }
+        }
+
+        if let Some(snap) = self.committed_outputs {
+            ui.separator();
+            ui.heading("Committed Graph Outputs");
+            for (node_id, output) in snap.output.iter() {
+                match output {
+                    ExecutionOutput::Source(ds) => {
+                        ui.label(format!(
+                            "#{} Source: {} cells (Stored)",
+                            node_id.0,
+                            ds.cells.types.len()
+                        ));
+                    }
+                    ExecutionOutput::Surface(s) => {
+                        ui.label(format!(
+                            "#{} Surface (Computed): {} faces, area={:.6}",
+                            node_id.0,
+                            s.faces.len(),
+                            s.total_area
+                        ));
+                    }
+                    ExecutionOutput::Slice(s) => {
+                        ui.label(format!(
+                            "#{} Slice '{}' (Interpolated): {} pts, area={:.6}, range={:?}, area_mean={:?}",
+                            node_id.0,
+                            s.field_name,
+                            s.points.len(),
+                            s.area,
+                            s.value_range(),
+                            s.area_weighted_mean()
+                        ));
+                    }
+                    ExecutionOutput::Contour(c) => {
+                        ui.label(format!(
+                            "#{} Contour '{}'={} (Computed): {} pts, area={:.6}",
+                            node_id.0,
+                            c.field_name,
+                            c.isovalue,
+                            c.points.len(),
+                            c.area
+                        ));
+                    }
+                    ExecutionOutput::Threshold(t) => {
+                        ui.label(format!(
+                            "#{} Threshold '{}' (Computed): kept={} skipped_nan={}",
+                            node_id.0,
+                            t.field_name,
+                            t.selected_cell_indices.len(),
+                            t.skipped_non_finite
+                        ));
+                    }
+                    ExecutionOutput::Probe(p) => {
+                        ui.label(format!(
+                            "#{} Probe {:?} (Interpolated/Stored): {} fields",
+                            node_id.0,
+                            p.point,
+                            p.fields.len()
+                        ));
+                        for v in &p.fields {
+                            ui.monospace(format!(
+                                "   {} ({:?}, interp={}): {:?}",
+                                v.name, v.source_association, v.interpolated_from_points, v.values
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn ui_plot(&mut self, ui: &mut egui::Ui) {
+        let hook_ctx = HookContext {
+            source_path: self.source_path,
+            dataset: self.active_dataset,
+            time_series: self.time_series,
+            graph_revision: self.outline.committed_revision(),
+            graph_outputs: self.committed_outputs.map(|s| &s.output),
+            active_field: self.active_field.as_ref().map(|(a, n)| (*a, n.as_str())),
+            last_pick: self.last_pick.as_ref(),
+            displayed_time: self.time_display.displayed_time,
+            requested_time: self.time_display.requested_time,
+            is_stale: self.is_stale,
+            quality: self.committed_quality,
+        };
+        if self.hook_caps.plot_panel {
+            let actions = self.hooks.ui_plot(ui, &hook_ctx);
+            self.actions.hook_actions.extend(actions);
+            return;
+        }
+        ui.heading("Linked Plot Surface (03C Hook)");
+        ui.label("Attach a Phase 03C DesktopHooks implementation with plot_panel=true to render interactive charts and brushing here.");
+        if let Some(series) = self.time_series {
+            ui.separator();
+            ui.strong(format!(
+                "Loaded TimeSeries ({} frames)",
+                series.frames.len()
+            ));
+            if let Ok(hist) = series.probe_pressure_history([0.5, 0.5, 0.5]) {
+                ui.label("Center-point [0.5, 0.5, 0.5] pressure preview:");
+                for sample in &hist.samples {
+                    ui.monospace(format!(
+                        "t={:.3} -> pressure={:.4} (gen {})",
+                        sample.time, sample.value, sample.source_generation
+                    ));
+                }
+            }
+        }
+    }
+
+    fn ui_analysis(&mut self, ui: &mut egui::Ui) {
+        let hook_ctx = HookContext {
+            source_path: self.source_path,
+            dataset: self.active_dataset,
+            time_series: self.time_series,
+            graph_revision: self.outline.committed_revision(),
+            graph_outputs: self.committed_outputs.map(|s| &s.output),
+            active_field: self.active_field.as_ref().map(|(a, n)| (*a, n.as_str())),
+            last_pick: self.last_pick.as_ref(),
+            displayed_time: self.time_display.displayed_time,
+            requested_time: self.time_display.requested_time,
+            is_stale: self.is_stale,
+            quality: self.committed_quality,
+        };
+        if self.hook_caps.analysis_panel {
+            let actions = self.hooks.ui_analysis(ui, &hook_ctx);
+            self.actions.hook_actions.extend(actions);
+            return;
+        }
+        ui.heading("Analysis & Export Surface (03C Hook)");
+        ui.label("Attach a Phase 03C DesktopHooks implementation with analysis_panel=true for slice/contour/threshold/probe workflows, CSV/figure export, and minimal project save/reopen.");
+    }
+}
+
+impl eframe::App for DesktopApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let now = Instant::now();
+        if self.first_frame_ms.is_none() {
+            self.first_frame_ms = Some(self.startup_instant.elapsed().as_secs_f64() * 1000.0);
+        }
+        let dt = self
+            .last_frame_instant
+            .map(|prev| now.duration_since(prev))
+            .unwrap_or(Duration::ZERO);
+        if self.last_frame_instant.is_some() {
+            self.frame_times_ms.push(dt.as_secs_f64() * 1000.0);
+        }
+        self.last_frame_instant = Some(now);
+
+        self.apply_theme(&ctx);
+        self.handle_dropped_files(&ctx);
+        self.poll_native_open();
+        self.poll_job_events();
+
+        if let Some((idx, resolved, req_id)) = self.time.tick_playback(dt) {
+            self.seek_to_time_frame(idx, resolved, req_id, Duration::ZERO);
+        }
+
+        self.handle_keyboard(&ctx);
+        self.refresh_texture(&ctx);
+
+        self.show_top_bar(ui);
+        self.show_time_and_tasks_bars(ui);
+
+        let is_stale = self.is_view_stale();
+        let time_display = self.time.display_state();
+        let mut actions = PendingUiActions::default();
+
+        egui::CentralPanel::default().show(ui, |ui| {
+            let mut viewer = DesktopTabViewer {
+                catalog: &mut self.catalog,
+                catalog_filter: &mut self.catalog_filter,
+                catalog_sort: &mut self.catalog_sort,
+                catalog_visible_rows_rendered: &mut self.catalog_visible_rows_rendered,
+                outline: &mut self.outline,
+                filter_search: &mut self.filter_search,
+                inspector_tab: &mut self.inspector_tab,
+                source_path: self.source_path.as_ref(),
+                source_kind: self.source_kind,
+                pending_catalog: self.pending_catalog.as_ref(),
+                active_dataset: self.active_dataset.as_ref(),
+                time_series: self.time.series(),
+                time_display,
+                committed_outputs: self.committed_outputs.as_ref(),
+                committed_quality: self.committed_quality,
+                requested_quality: self.requested_quality,
+                is_stale,
+                camera: &mut self.camera,
+                active_field: &mut self.active_field,
+                vector_display: &mut self.vector_display,
+                colormap: &mut self.colormap,
+                representation: &mut self.representation,
+                show_velocity_glyphs: &mut self.show_velocity_glyphs,
+                render_snapshot: self.render_snapshot.as_ref(),
+                fb: &self.fb,
+                texture: self.texture.as_ref(),
+                last_pick: &mut self.last_pick,
+                wgpu_adapter_summary: &self.wgpu_adapter_summary,
+                wgpu_available: self.wgpu_available,
+                a11y: &mut self.a11y,
+                hooks: self.hooks.as_mut(),
+                hook_caps: self.hook_caps,
+                actions: &mut actions,
+            };
+
+            DockArea::new(&mut self.dock_state)
+                .style(Style::from_egui(ui.style().as_ref()))
+                .show_inside(ui, &mut viewer);
+        });
+
+        self.show_modals(&ctx);
+
+        if let Some(id) = actions.add_filter {
+            self.add_default_filter(id);
+        }
+        if let Some(quality) = actions.run_quality {
+            self.run_pipeline_with_options(
+                quality,
+                None,
+                Duration::ZERO,
+                format!("Run {}", quality.label()),
+            );
+        }
+        if actions.cancel_job {
+            self.jobs.request_cancel();
+        }
+        if actions.reset_camera
+            && let Some(snap) = &self.render_snapshot
+        {
+            self.camera.reset_to_bounds(snap.radius);
+            self.render_dirty = true;
+        }
+        if actions.pick_center
+            && let Some(snap) = self.render_snapshot.clone()
+        {
+            self.refresh_texture(&ctx);
+            self.last_pick = self.fb.pick(&snap, self.fb.width / 2, self.fb.height / 2);
+        }
+        if actions.rebuild_snapshot {
+            self.rebuild_render_snapshot();
+        } else if actions.mark_render_dirty {
+            self.render_dirty = true;
+        }
+        if !actions.hook_actions.is_empty() {
+            self.apply_hook_actions(actions.hook_actions);
+        }
+
+        if self.jobs.has_active_job() || self.time.playing || self.native_open_rx.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(12));
+        }
+
+        self.advance_smoke(&ctx);
+    }
+}
+
+fn file_label(path: &Path) -> String {
+    path.file_name()
+        .and_then(|s| s.to_str())
+        .map(str::to_string)
+        .unwrap_or_else(|| path.display().to_string())
+}
