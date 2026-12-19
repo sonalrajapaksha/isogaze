@@ -145,3 +145,19 @@ tar -xzf "$phase01_archive" -C /tmp/isogaze-repro
 cd /tmp/isogaze-repro/isogaze-phase01-spike
 cargo run --release -- verify /tmp/isogaze-repro/out
 ```
+
+
+## Linux x86-64 container smoke
+
+The CPU spike compiled and passed its verification harness in a local Linux x86-64 container on the Apple Silicon development machine. It reproduced the macOS small-scene framebuffer fingerprint `0xdf1a29b3ad5574e1` and the cell 820 pressure value. Input rejection, catalog paging, memory accounting, cancellation and stale revision checks passed. This was an emulated headless container run with Rust 1.96.1. Native Linux desktop and GPU checks and all Windows checks remain open.
+
+```sh
+archive="$(git rev-parse --path-format=absolute --git-common-dir)/isogaze-discovery/isogaze-phase01-spike.tar.gz"
+docker run --rm --platform linux/amd64 --network none \
+  --mount "type=bind,src=$archive,dst=/local-spike.tar.gz,readonly" \
+  rust@sha256:a339861ae23e9abb272cea45dfafde21760d2ce6577a70f8a926153677902663 \
+  bash -euc 'tar -xzf /local-spike.tar.gz -C /tmp
+    cd /tmp/isogaze-phase01-spike
+    cargo build --release --locked --offline
+    ./target/release/isogaze-phase01-spike verify /tmp/isogaze-out'
+```
