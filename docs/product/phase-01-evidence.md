@@ -16,7 +16,7 @@
 | Work item | Initial evidence required |
 | --- | --- |
 | ParaView baseline and fixtures | [Recorded ParaView 6.2.1 headless baseline](phase-01-paraview.md) with synthetic multiblock, OpenFOAM and temporal workloads. Interactive Qt feedback, reference hardware and a matched Isogaze comparison remain open. |
-| Parse/render prototype | [Verified local CPU spike](phase-01-prototype.md). Two clean-archive runs reproduced identical output files and exercised catalog paging, lease refusal, cancellation and stale-revision handling. A [native macOS proof](phase-01-desktop.md) reproduced Metal presentation, docking, internal focus and missing accessibility labels. Desktop framework selection, actual GPU mesh rendering and cross-platform checks remain open. |
+| Parse/render prototype | [Verified local CPU spike](phase-01-prototype.md). Two clean-archive runs reproduced identical output files and exercised catalog paging, lease refusal, cancellation and stale-revision handling. A [native macOS proof](phase-01-desktop.md) reproduced Metal presentation, docking, internal focus and missing accessibility labels. The [engineering follow-up](phase-01-closeout.md) fixed both labels, verified OS key events on macOS, and exercised compatibility-worker parity and fault containment. Desktop selection, GPU mesh rendering and native cross-platform checks remain open. |
 | Pilot recruitment and permission | The [pilot session protocol](phase-01-pilot.md) is ready locally. Recruitment, assessment and dataset permissions are pending. |
 | Architecture decision | Compare platform and backend evidence against [ADR 0001](../architecture/decisions/0001-rust-core-and-isolated-adapters.md). Keep it proposed until the evidence supports acceptance. |
 
