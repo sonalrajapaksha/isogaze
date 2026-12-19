@@ -43,7 +43,7 @@ jobs:
       - name: Package and verify portable preview archive
         run: ${{ matrix.python }} tools/package_preview.py --out-dir dist/preview --verify
       - name: Upload portable preview artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e67214ff5f5447ce83dd # v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: isogaze-preview-${{ matrix.platform }}
           path: |
