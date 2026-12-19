@@ -1263,6 +1263,41 @@ impl DesktopApp {
                 Duration::ZERO,
                 "Run Exact".to_string(),
             ),
+            PaletteCommand::RunExactWorkflow => {
+                let Some(source) = self.opened_source.as_ref() else {
+                    self.status_banner = Some(("Open a .vtu or .pvd dataset first".into(), true));
+                    return;
+                };
+                let mut project = match self.workflow_project.clone() {
+                    Some(project) => project,
+                    None => {
+                        let path = source
+                            .path()
+                            .with_file_name("isogaze-desktop-preview.isogaze.json");
+                        match default_project_for_source(source, path) {
+                            Ok(project) => project,
+                            Err(err) => {
+                                self.status_banner = Some((err.to_string(), true));
+                                return;
+                            }
+                        }
+                    }
+                };
+                project.quality = QualityMode::Exact;
+                let time_frame = self.time.display_state().displayed_index.map(|i| (i, 0));
+                if let Some(time) = self.time.display_state().displayed_time {
+                    project.selected_time = Some(time);
+                }
+                if let Some(index) = self.time.display_state().displayed_index {
+                    project.selected_frame_index = index;
+                }
+                self.run_shared_workflow(
+                    project,
+                    time_frame,
+                    Duration::ZERO,
+                    "Shared workflow (Exact)".to_string(),
+                );
+            }
             PaletteCommand::RunPreviewGraph => self.run_pipeline_with_options(
                 RenderQuality::Preview,
                 None,

@@ -147,6 +147,7 @@ pub enum PaletteCommand {
     AddThresholdFilter,
     AddProbeFilter,
     RunExactGraph,
+    RunExactWorkflow,
     RunPreviewGraph,
     CancelActiveJob,
     UndoGraph,
@@ -239,6 +240,12 @@ pub const COMMAND_PALETTE_ENTRIES: &[CommandPaletteEntry] = &[
         label: "Run Pipeline (Exact)",
         shortcut: "Ctrl/Cmd+Enter",
         keywords: "run execute commit exact graph",
+    },
+    CommandPaletteEntry {
+        command: PaletteCommand::RunExactWorkflow,
+        label: "Run Workflow (Exact)",
+        shortcut: "",
+        keywords: "run exact workflow shared analysis export",
     },
     CommandPaletteEntry {
         command: PaletteCommand::RunPreviewGraph,
@@ -386,6 +393,11 @@ mod tests {
             filter_palette_commands("export")
                 .iter()
                 .any(|c| c.command == PaletteCommand::ExportExact)
+        );
+        assert!(
+            filter_palette_commands("run exact")
+                .iter()
+                .any(|c| c.command == PaletteCommand::RunExactWorkflow)
         );
         assert!(
             filter_palette_commands("save")
