@@ -1,0 +1,5 @@
+# VTK multiblock subset
+
+`vtk_multiblock::MultiblockCatalog` discovers local XML `vtkMultiBlockDataSet` manifests with nested `Block` elements and self-closing `DataSet` VTU leaves. An index is required for every block and leaf. Names are retained for leaves, and selection uses the full index path. A selected leaf supports the existing serial uncompressed ASCII VTU subset and field projection. Only the manifest and the selected leaf are opened; missing unselected leaves do not prevent discovery or reading another leaf.
+
+The parser rejects external and parent-traversal paths and symlink escapes, duplicate sibling indices, nesting deeper than 64 levels, non-VTU leaves and unsupported XML constructs. It does not support collection nesting through separate VTM files, parallel XML, block names, paged discovery, byte counters, automatic generation invalidation or change detection during reads. The caller supplies the generation and must invalidate its catalog when sources change. The integration test uses the Phase 02 ASCII cube and an intentionally missing unselected leaf; it verifies hierarchy selection and the analytic cell pressure value.

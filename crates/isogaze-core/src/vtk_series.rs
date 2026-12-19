@@ -1152,7 +1152,7 @@ fn parse_dataset_entry(
     })
 }
 
-fn validate_relative_vtu_path(raw: &str, frame_index: usize) -> Result<(), SeriesError> {
+pub(crate) fn validate_relative_vtu_path(raw: &str, frame_index: usize) -> Result<(), SeriesError> {
     if raw.trim().is_empty() {
         return Err(SeriesError::InvalidFileAttribute {
             frame_index,
