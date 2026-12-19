@@ -11,7 +11,6 @@ See the [local evidence log](../docs/product/phase-01-evidence.md) for current w
 
 Exit with measured improvement on a real pain, consenting pilots, validated parse/render, explicit limitations and accepted architecture decisions. If evidence invalidates the wedge, revise it for approval before full implementation. Discard throwaway spikes independently of retained evidence.
 
-
 ## Local scope and deferred validation
 
 The current work is scoped to the available macOS workstation and separately identified container checks. Pilot discovery is deferred at the user's direction. Native Linux and Windows desktop validation remains pending because those systems are unavailable locally. The local synthetic benchmark can support the choice of an implementation direction. It cannot establish adoption, a customer-workflow speedup, or cross-platform release readiness.

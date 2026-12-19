@@ -83,7 +83,9 @@ Observed SHA-256 digests of deterministic outputs in `/tmp/isogaze-phase01-spike
 | Shutdown lease audit | `in_use_bytes=0`, `peak_bytes=7,259,408 B` | Zero leaked leases across valid, failed, refused, cancelled, and superseded paths |
 | Interactive CLI session smoke | `status` → `page 0 5 fluid_core` (`matched=12500/50000`) → `select 1000004` → `orbit 0.3 0.1` (`0.64 ms`) → `zoom 0.9` (`0.60 ms`) → `pick 160 120` (`cell=820`, `101773.875469`) → `render` (`0.61 ms`, `fnv1a=0x83fb3d3cbf12b4da`) | Live interactive camera, catalog, pick, and render loop responds in <1 ms per command |
 
-## 4. Unverified surfaces, limitations, and open Phase 01 questions
+## 4. Limits of the original CPU spike
+
+This section describes the initial CPU experiment. The [later engineering closeout](phase-01-closeout.md) records the desktop experiment, the independent VTK comparison and compatibility-worker isolation, including crash and hang checks.
 
 The following requirements from [plans/01-discovery.md](../../plans/01-discovery.md), [docs/design/workspace.md](../../docs/design/workspace.md), and [ADR 0001](../../docs/architecture/decisions/0001-rust-core-and-isolated-adapters.md) remain open after the local spike:
 
@@ -106,7 +108,7 @@ The following requirements from [plans/01-discovery.md](../../plans/01-discovery
 7. **Unverified format breadth:**
    - Only Legacy VTK 4.2 ASCII `UNSTRUCTURED_GRID` with `Triangle=5`/`Quad=9` and `CELL_DATA` `double` scalars was parsed. Legacy binary endianness, 3D volume cells, VTK XML (`.vtu`/`.vtp`/`.vtm`/`.pvd`), OpenFOAM, VTKHDF, and multi-timestep physical-time series remain unverified.
 
-## 5. ADR 0001 confirmation gate summary
+## 5. ADR 0001 status after the initial CPU spike
 
 | ADR 0001 confirmation criterion | Current status | Evidence / blocker |
 | --- | --- | --- |
@@ -118,6 +120,8 @@ The following requirements from [plans/01-discovery.md](../../plans/01-discovery
 | **Recommendation** | **Keep ADR 0001 `Proposed`** | Do not accept until cross-platform UI/GPU, compatibility-worker IPC/crash, and independent reference tests land |
 
 ## 6. Local reproduction instructions
+
+These commands use scratch files or archives on the original development machine. The distributed repository contains the report.
 
 ### Option A — Run directly from the local scratch directory
 
@@ -140,10 +144,10 @@ phase01_archive="$(git rev-parse --path-format=absolute --git-common-dir)/isogaz
 shasum -a 256 "$phase01_archive"
 # Expected: 374791e5ba16c789280f32c1ce0d1706a2933b0adfab87fc93843c2b336d63fb
 
-mkdir -p /tmp/isogaze-repro
-tar -xzf "$phase01_archive" -C /tmp/isogaze-repro
-cd /tmp/isogaze-repro/isogaze-phase01-spike
-cargo run --release -- verify /tmp/isogaze-repro/out
+phase01_scratch="$(mktemp -d -t isogaze-repro)"
+tar -xzf "$phase01_archive" -C "$phase01_scratch"
+cd "$phase01_scratch/isogaze-phase01-spike"
+cargo run --release -- verify "$phase01_scratch/out"
 ```
 
 

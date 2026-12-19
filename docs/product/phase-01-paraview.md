@@ -12,7 +12,7 @@ The Gemini Neon baseline worker ran ParaView 6.2.1 ARM64 with VTK 9.7.2 on the 8
 
 Use the multiblock workload as a candidate for a matched native catalog benchmark. Current evidence establishes a headless synthetic baseline. Full-size benchmarks, a cold-cache test, interactive GUI measurements, a reference workstation run, and a direct Isogaze comparison remain open.
 
-The harness, worker report and raw JSON are stored under `isogaze-discovery` in this repository's Git common directory. To reproduce with the verified local ParaView cache:
+The harness, worker report and raw JSON are stored under `isogaze-discovery` in this repository's Git common directory. These scratch files are specific to the original Mac. A fresh clone contains this report. To rerun on the original machine with the verified local ParaView cache:
 
 ```sh
 phase01_dir="$(git rev-parse --path-format=absolute --git-common-dir)/isogaze-discovery"

@@ -6,9 +6,9 @@ This is the local intake and comparison protocol. Enrollment and data permission
 
 ## Intake
 
-For each of 10–15 CFD/FEA participants, ask for one recent task they actually performed. Capture the solver and viewer versions, formats, block and timestep counts, source storage and hardware, action that stalled, workaround, frequency, and the exact result they needed. Ask whether they would evaluate a prototype.
+For each of 10–15 CFD/FEA participants, ask for one recent task they actually performed. Capture the solver and viewer versions, formats, block and timestep counts, source storage and hardware, action that stalled, workaround, frequency, and the exact result they needed, their acceptable wait, and what would prevent them from switching tools. Ask whether they would evaluate a prototype. Record sample limitations such as underrepresented domains, formats or team sizes.
 
-Record independent answers for participation, dataset inspection, local fixture retention, and publication of anonymized timings. Sharing one does not grant the others. Obtain explicit approval before retaining or disclosing a participant's data. A workflow can be represented by a synthetic equivalent if the original cannot be shared. Flag any missing characteristics that could change the result.
+Record independent answers for participation, dataset inspection, local fixture retention, and publication of anonymized timings. Record each permission separately. Obtain explicit approval before retaining or disclosing a participant's data. A workflow can be represented by a synthetic equivalent if the original cannot be shared. Flag any missing characteristics that could change the result.
 
 ## Comparison
 

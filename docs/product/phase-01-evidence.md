@@ -20,6 +20,6 @@
 | Pilot recruitment and permission | The [pilot session protocol](phase-01-pilot.md) is ready locally. The user deferred recruitment and interviews. Dataset permissions remain pending. |
 | Architecture decision | Compare platform and backend evidence against [ADR 0001](../architecture/decisions/0001-rust-core-and-isolated-adapters.md). Keep it proposed until the evidence supports acceptance. |
 
-For each pilot interview, capture one recent workflow from input to exact output, the native reader/producer version, representative data scale, what slowed or failed, the workaround, acceptable wait, and willingness to evaluate. Record the technical issue separately from permissions to use data or quote the participant.
+For each pilot interview, capture one recent workflow from input to exact output, the native reader/producer version, representative data scale, what slowed or failed, the workaround, acceptable wait, switching constraints, and willingness to evaluate. Record limitations of the sample. Record the technical issue separately from permissions to use data or quote the participant.
 
 The phase remains open until the exit criteria are demonstrated. Local prototype results carry their actual measurement scope.

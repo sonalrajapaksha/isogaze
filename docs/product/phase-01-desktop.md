@@ -20,21 +20,6 @@ The local evidence supports egui as a candidate. GPUI was reviewed through packa
 
 ## Local reproduction
 
-Both source archives are stored under `isogaze-discovery` in this repository's Git common directory. The desktop archive SHA-256 is `19cce9552bd5ffa29f838ce10e6d3bd75660b11c0bd3cb3fc6bd645888939536`. The original CPU archive checksum is listed in the [CPU report](phase-01-prototype.md). The desktop scratch source expects the original CPU source and generated fixtures at `/tmp/isogaze-phase01-spike`.
+The [later macOS run](phase-01-closeout.md) fixed those two names and verified OS keyboard delivery. The table above describes the first desktop run.
 
-From the repository root on the local macOS machine:
-
-```sh
-phase01_archives="$(git rev-parse --path-format=absolute --git-common-dir)/isogaze-discovery"
-shasum -a 256 "$phase01_archives"/isogaze-phase01-*.tar.gz
-tar -xkzf "$phase01_archives/isogaze-phase01-spike.tar.gz" -C /tmp
-(cd /tmp/isogaze-phase01-spike && cargo run --offline --locked --release -- verify /tmp/isogaze-phase01-spike/out)
-desktop_scratch="$(mktemp -d -t isogaze-desktop)"
-tar -xzf "$phase01_archives/isogaze-phase01-desktop.tar.gz" -C "$desktop_scratch"
-cd "$desktop_scratch/isogaze-phase01-desktop"
-cargo clippy --offline --locked --all-targets -- -D warnings
-cargo build --offline --locked --release
-/usr/bin/time -l ./target/release/isogaze-phase01-desktop --smoke
-```
-
-If the original CPU scratch checkout already exists and matches the archived code, use it and skip its extraction. Offline builds use the dependency cache populated by the original local desktop build. The smoke command opens and closes a real native window.
+The [closeout reproduction steps](phase-01-closeout.md#reproduction-on-the-original-mac) verify the archive checksums and build fresh copies of the original and updated desktop proofs. Scratch artifacts remain on the original development machine.

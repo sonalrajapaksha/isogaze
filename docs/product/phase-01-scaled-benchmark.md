@@ -15,7 +15,7 @@ Five alternating warm-cache trials per reader and tier, after warm-up, on the 8 
 
 The largest fixture had 36,001 files and 42.7 MB of logical data. Median peak process RSS was 428.7 MiB for ParaView and 15.4 MiB for the scratch reader. In the separate profile runs, the scratch time was concentrated in the manifest scan. ParaView spent substantial time in both catalog/assembly work and the selected pipeline update. The single-block decode medians were close, at 2.0 ms and 1.5 ms, respectively. The result supports prioritizing selective reads and a lightweight catalog. Whole-application speed, graphical selection latency, cold storage and reference-hardware results remain unmeasured.
 
-The updated harness and raw results are in the local Git common directory. The reference application and scratch source remain local.
+This expanded run includes a repeat of the [earlier 9,000-block result](phase-01-closeout.md#matched-selective-reading). ParaView’s 9,000-block median was about 67% higher in this run. The source of the variation was not isolated. The harness, raw results, reference application and scratch source are available on the original Mac. A fresh clone contains this report.
 
 ```sh
 phase01_dir="$(git rev-parse --path-format=absolute --git-common-dir)/isogaze-discovery"

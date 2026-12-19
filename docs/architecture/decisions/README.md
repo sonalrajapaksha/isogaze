@@ -6,7 +6,7 @@
 
 | Open decision | Evidence needed | Required by |
 | --- | --- | --- |
-| Native UI framework and render integration | Working docking, multi-window, screen-reader semantics, GPU compatibility and packaging on all P0 OS families. [Local egui desktop proof](../../product/phase-01-desktop.md) recorded. Framework selection remains open. | 01 |
+| Native UI framework and render integration | Working docking, multi-window, screen-reader semantics, GPU compatibility and packaging on all P0 OS families. [Local egui desktop report](../../product/phase-01-desktop.md) recorded. Reproduction artifacts remain on the original Mac. Framework selection remains open. | 01 |
 | P0 format variants and scientific method choices | Pilot producer versions, legally usable fixtures, predeclared operator semantics and copy/budget tests | 01 for preview; 07 for full P0 |
 | Exact reference machines and drivers | Named hardware, operating systems, storage and baseline versions | 01 |
 | Distribution license, adapter redistribution and support model | Dependency inventory, legal review and pilot evidence | 01 for redistribution during preview; 07 for release |
