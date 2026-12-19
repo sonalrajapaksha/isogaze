@@ -103,3 +103,39 @@ fn blocked_producer_stops_on_cancellation() {
     assert_eq!(worker.join().unwrap(), Err(2));
     assert_eq!(receiver.recv().unwrap(), 1);
 }
+
+#[cfg(unix)]
+#[test]
+fn cancellation_stops_adapter_descendants() {
+    let marker = std::env::temp_dir().join(format!(
+        "isogaze-child-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let ready = marker.with_extension("ready");
+    let token = CancellationToken::default();
+    let worker_token = token.clone();
+    let output_marker = marker.clone();
+    let output_ready = ready.clone();
+    let worker = thread::spawn(move || {
+        let mut command = Command::new("sh");
+        command
+            .arg("-c")
+            .arg("(touch \"$2\"; sleep 1; touch \"$1\") & wait")
+            .arg("adapter")
+            .arg(output_marker)
+            .arg(output_ready);
+        supervise_adapter(&mut command, &worker_token)
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ready.exists() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(1));
+    }
+    let started = ready.exists();
+    token.cancel();
+    assert!(worker.join().unwrap().unwrap().is_none());
+    assert!(started, "descendant did not start");
+    std::fs::remove_file(ready).unwrap();
+    thread::sleep(Duration::from_millis(1200));
+    assert!(!marker.exists(), "descendant survived cancellation");
+}

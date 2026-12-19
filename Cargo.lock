@@ -1379,6 +1379,7 @@ dependencies = [
 name = "isogaze-core"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "quick-xml 0.38.3",
  "thiserror 2.0.21",
 ]

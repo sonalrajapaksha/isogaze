@@ -156,42 +156,72 @@ impl<K: Ord + Clone> ByteCache<K> {
     }
 }
 
-/// Run an adapter in a separate process. Cancellation kills and reaps the child.
-/// Output is deliberately not piped, avoiding an unbounded in-memory capture.
+/// Run an adapter in a separate process group. Cancellation kills the group and reaps its leader.
+/// Descendants that deliberately leave the group require a stronger OS containment mechanism.
+#[cfg(unix)]
 pub fn supervise_adapter(
     command: &mut Command,
     cancellation: &CancellationToken,
 ) -> std::io::Result<Option<ExitStatus>> {
+    use std::os::unix::process::CommandExt;
     if cancellation.is_cancelled() {
         return Ok(None);
     }
     let mut child = command
+        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
+    let group =
+        i32::try_from(child.id()).map_err(|_| std::io::Error::other("child PID out of range"))?;
+    let terminate = || {
+        // The child starts a dedicated process group, so the negative PID targets that group.
+        let result = unsafe { libc::kill(-group, libc::SIGKILL) };
+        if result == 0 {
+            Ok(())
+        } else {
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() == Some(libc::ESRCH) {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        }
+    };
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => return Ok(Some(status)),
+            Ok(Some(status)) => {
+                terminate()?;
+                return Ok(Some(status));
+            }
             Ok(None) => {}
             Err(error) => {
-                let _ = child.kill();
+                let _ = terminate();
                 let _ = child.wait();
                 return Err(error);
             }
         }
         if cancellation.is_cancelled() {
-            // An already-exited child can race with kill; wait always reaps it.
-            let kill = child.kill();
-            let status = child.wait();
-            match (kill, status) {
-                (_, Ok(_)) => return Ok(None),
-                (Err(e), Err(_)) => return Err(e),
-                (_, Err(e)) => return Err(e),
-            }
+            let killed = terminate();
+            let waited = child.wait();
+            killed?;
+            waited?;
+            return Ok(None);
         }
         thread::sleep(Duration::from_millis(10));
     }
+}
+
+#[cfg(not(unix))]
+pub fn supervise_adapter(
+    _command: &mut Command,
+    _cancellation: &CancellationToken,
+) -> std::io::Result<Option<ExitStatus>> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "adapter process-tree isolation is unavailable on this platform",
+    ))
 }
 
 /// Send through a bounded channel, waiting for capacity while remaining cancellable.
