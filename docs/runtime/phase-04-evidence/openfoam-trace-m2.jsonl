@@ -1,0 +1,6 @@
+{"fopen": 936, "mesh_fopen": 360, "mode": "selected", "opendir": 506, "p_bytes": 0, "p_fopen": 288, "p_fread_bytes": 53856, "q_bytes": 0, "q_fopen": 288, "q_fread_bytes": 53856, "readdir_entries": 1258, "time": 0}
+{"fopen": 936, "mesh_fopen": 360, "mode": "selected", "opendir": 506, "p_bytes": 0, "p_fopen": 288, "p_fread_bytes": 53856, "q_bytes": 0, "q_fopen": 288, "q_fread_bytes": 54000, "readdir_entries": 1258, "time": 50}
+{"fopen": 936, "mesh_fopen": 360, "mode": "selected", "opendir": 506, "p_bytes": 0, "p_fopen": 288, "p_fread_bytes": 54000, "q_bytes": 0, "q_fopen": 288, "q_fread_bytes": 54000, "readdir_entries": 1258, "time": 99}
+{"fopen": 936, "mesh_fopen": 360, "mode": "baseline", "opendir": 506, "p_bytes": 0, "p_fopen": 288, "p_fread_bytes": 53856, "q_bytes": 0, "q_fopen": 288, "q_fread_bytes": 53856, "readdir_entries": 1258, "time": 0}
+{"fopen": 936, "mesh_fopen": 360, "mode": "baseline", "opendir": 506, "p_bytes": 0, "p_fopen": 288, "p_fread_bytes": 53856, "q_bytes": 0, "q_fopen": 288, "q_fread_bytes": 54000, "readdir_entries": 1258, "time": 50}
+{"fopen": 936, "mesh_fopen": 360, "mode": "baseline", "opendir": 506, "p_bytes": 0, "p_fopen": 288, "p_fread_bytes": 54000, "q_bytes": 0, "q_fopen": 288, "q_fread_bytes": 54000, "readdir_entries": 1258, "time": 99}
