@@ -263,6 +263,16 @@ impl DesktopApp {
             ),
         };
 
+        Self::new_internal(config, hooks, wgpu_available, wgpu_adapter_summary, true)
+    }
+
+    fn new_internal(
+        config: DesktopConfig,
+        hooks: Box<dyn DesktopHooks>,
+        wgpu_available: bool,
+        wgpu_adapter_summary: String,
+        auto_open: bool,
+    ) -> Self {
         let hook_caps = hooks.capabilities();
         let bundled_fixtures = discover_workspace_fixtures();
         let jobs = JobManager::new(16).expect("bounded desktop job queue");
@@ -349,11 +359,13 @@ impl DesktopApp {
             smoke_failure: None,
         };
 
-        let startup_path = config
-            .initial_source
-            .or_else(|| app.bundled_fixtures.first().cloned());
-        if let Some(path) = startup_path {
-            app.open_path(path, Duration::ZERO);
+        if auto_open {
+            let startup_path = config
+                .initial_source
+                .or_else(|| app.bundled_fixtures.first().cloned());
+            if let Some(path) = startup_path {
+                app.open_path(path, Duration::ZERO);
+            }
         }
         app
     }
@@ -929,10 +941,28 @@ impl DesktopApp {
     }
 
     fn run_exact_export(&mut self, request: ExportRequest, delay: Duration, label: String) {
+        if request.history_csv.is_none()
+            && request.slice_csv.is_none()
+            && request.history_svg.is_none()
+            && request.history_png.is_none()
+        {
+            self.status_banner = Some((
+                "Enable at least one export artifact (CSV, SVG, or PNG) before exporting".into(),
+                true,
+            ));
+            return;
+        }
         let Some(wf_snap) = self.committed_workflow.clone() else {
             self.status_banner = Some(("Run the shared workflow before exporting".into(), true));
             return;
         };
+        if wf_snap.output.quality != QualityMode::Exact {
+            self.status_banner = Some((
+                "Preview outputs cannot be exported as exact; run Exact workflow first".into(),
+                true,
+            ));
+            return;
+        }
         let Some(project) = self.workflow_project.clone() else {
             self.status_banner = Some(("No PreviewProject available for export".into(), true));
             return;
@@ -950,6 +980,108 @@ impl DesktopApp {
             delay,
         ) {
             self.status_banner = Some((format!("Failed to queue export: {err}"), true));
+        }
+    }
+
+    fn trigger_save_project(&mut self) {
+        if !self.hook_caps.project_save_reopen {
+            self.status_banner = Some((
+                "Project save is disabled until 03C persistence hook is attached".into(),
+                true,
+            ));
+            return;
+        }
+        if let Some(dest) = self.hooks.default_project_path() {
+            if let Err(err) = self.save_project_to(dest) {
+                self.status_banner = Some((err, true));
+            }
+            return;
+        }
+        let snap = self.build_project_snapshot();
+        match self.hooks.save_project(&snap) {
+            Ok(msg) => self.status_banner = Some((msg, false)),
+            Err(err) => self.status_banner = Some((err, true)),
+        }
+    }
+
+    fn trigger_reopen_project(&mut self) {
+        if !self.hook_caps.project_save_reopen {
+            self.status_banner = Some((
+                "Project reopen is disabled until 03C persistence hook is attached".into(),
+                true,
+            ));
+            return;
+        }
+        if let Some(path) = self.hooks.default_project_path() {
+            if let Err(err) = self.reopen_project_from(path) {
+                self.status_banner = Some((err, true));
+            }
+            return;
+        }
+        match self.hooks.reopen_project() {
+            Ok(Some(restore)) => self.apply_project_restore(restore),
+            Ok(None) => {}
+            Err(err) => self.status_banner = Some((err, true)),
+        }
+    }
+
+    fn trigger_exact_export(&mut self) {
+        if !self.hook_caps.exact_export {
+            self.status_banner = Some((
+                "Exact CSV/figure export is disabled until 03C export hook is attached".into(),
+                true,
+            ));
+            return;
+        }
+        let ts = self.time.display_state();
+        let is_stale = self.jobs.has_active_job()
+            || self.outline.is_draft_dirty()
+            || ts.is_time_stale
+            || self.requested_quality != self.committed_quality;
+        let async_request = {
+            let hook_ctx = HookContext {
+                source_path: self.source_path.as_ref(),
+                opened_source: self.opened_source.as_ref(),
+                dataset: self.active_dataset.as_ref(),
+                time_series: self.time.series(),
+                graph_revision: self.outline.committed_revision(),
+                graph_outputs: self.committed_outputs.as_ref().map(|s| &s.output),
+                workflow_project: self.workflow_project.as_ref(),
+                workflow_outputs: self.committed_workflow.as_ref(),
+                last_export_artifacts: &self.last_export_artifacts,
+                active_field: self.active_field.as_ref().map(|(a, n)| (*a, n.as_str())),
+                last_pick: self.last_pick.as_ref(),
+                displayed_time: ts.displayed_time,
+                requested_time: ts.requested_time,
+                is_stale,
+                quality: self.committed_quality,
+            };
+            self.hooks.default_export_request(&hook_ctx)
+        };
+        if let Some(request) = async_request {
+            self.run_exact_export(request, Duration::ZERO, "Exact Export".to_string());
+            return;
+        }
+        let hook_ctx = HookContext {
+            source_path: self.source_path.as_ref(),
+            opened_source: self.opened_source.as_ref(),
+            dataset: self.active_dataset.as_ref(),
+            time_series: self.time.series(),
+            graph_revision: self.outline.committed_revision(),
+            graph_outputs: self.committed_outputs.as_ref().map(|s| &s.output),
+            workflow_project: self.workflow_project.as_ref(),
+            workflow_outputs: self.committed_workflow.as_ref(),
+            last_export_artifacts: &self.last_export_artifacts,
+            active_field: self.active_field.as_ref().map(|(a, n)| (*a, n.as_str())),
+            last_pick: self.last_pick.as_ref(),
+            displayed_time: ts.displayed_time,
+            requested_time: ts.requested_time,
+            is_stale,
+            quality: self.committed_quality,
+        };
+        match self.hooks.export_exact(&hook_ctx) {
+            Ok(msg) => self.status_banner = Some((msg, false)),
+            Err(err) => self.status_banner = Some((err, true)),
         }
     }
 
@@ -1083,6 +1215,9 @@ impl DesktopApp {
                 self.open_modal_open = true;
             }
             PaletteCommand::OpenNativePicker => self.trigger_native_open(),
+            PaletteCommand::SaveProject => self.trigger_save_project(),
+            PaletteCommand::ReopenProject => self.trigger_reopen_project(),
+            PaletteCommand::ExportExact => self.trigger_exact_export(),
             PaletteCommand::AddSurfaceFilter => self.add_default_filter("surface"),
             PaletteCommand::AddSliceFilter => self.add_default_filter("slice"),
             PaletteCommand::AddContourFilter => self.add_default_filter("contour"),
@@ -1363,11 +1498,7 @@ impl DesktopApp {
                     egui::Button::new("Save"),
                 );
                 if save_btn.clicked() {
-                    let snap = self.build_project_snapshot();
-                    match self.hooks.save_project(&snap) {
-                        Ok(msg) => self.status_banner = Some((msg, false)),
-                        Err(err) => self.status_banner = Some((err, true)),
-                    }
+                    self.trigger_save_project();
                 } else if !self.hook_caps.project_save_reopen {
                     save_btn.on_disabled_hover_text(
                         "Disabled in 03A/03B preview — awaiting 03C project persistence hook",
@@ -1379,11 +1510,7 @@ impl DesktopApp {
                     egui::Button::new("Reopen"),
                 );
                 if reopen_btn.clicked() {
-                    match self.hooks.reopen_project() {
-                        Ok(Some(restore)) => self.apply_project_restore(restore),
-                        Ok(None) => {}
-                        Err(err) => self.status_banner = Some((err, true)),
-                    }
+                    self.trigger_reopen_project();
                 } else if !self.hook_caps.project_save_reopen {
                     reopen_btn.on_disabled_hover_text(
                         "Disabled in 03A/03B preview — awaiting 03C project persistence hook",
@@ -1393,32 +1520,7 @@ impl DesktopApp {
                 let export_btn =
                     ui.add_enabled(self.hook_caps.exact_export, egui::Button::new("Export"));
                 if export_btn.clicked() {
-                    let ts = self.time.display_state();
-                    let is_stale = self.jobs.has_active_job()
-                        || self.outline.is_draft_dirty()
-                        || ts.is_time_stale
-                        || self.requested_quality != self.committed_quality;
-                    let hook_ctx = HookContext {
-                        source_path: self.source_path.as_ref(),
-                        opened_source: self.opened_source.as_ref(),
-                        dataset: self.active_dataset.as_ref(),
-                        time_series: self.time.series(),
-                        graph_revision: self.outline.committed_revision(),
-                        graph_outputs: self.committed_outputs.as_ref().map(|s| &s.output),
-                        workflow_project: self.workflow_project.as_ref(),
-                        workflow_outputs: self.committed_workflow.as_ref(),
-                        last_export_artifacts: &self.last_export_artifacts,
-                        active_field: self.active_field.as_ref().map(|(a, n)| (*a, n.as_str())),
-                        last_pick: self.last_pick.as_ref(),
-                        displayed_time: ts.displayed_time,
-                        requested_time: ts.requested_time,
-                        is_stale,
-                        quality: self.committed_quality,
-                    };
-                    match self.hooks.export_exact(&hook_ctx) {
-                        Ok(msg) => self.status_banner = Some((msg, false)),
-                        Err(err) => self.status_banner = Some((err, true)),
-                    }
+                    self.trigger_exact_export();
                 } else if !self.hook_caps.exact_export {
                     export_btn.on_disabled_hover_text(
                         "Disabled in 03A/03B preview — awaiting 03C exact CSV/figure export hook",
@@ -1704,7 +1806,7 @@ impl DesktopApp {
 
                     if !self.bundled_fixtures.is_empty() {
                         ui.separator();
-                        ui.strong("Workspace Fixtures (Phase 02)");
+                        ui.strong("Workspace Fixtures (Phase 02 & 03)");
                         for path in &self.bundled_fixtures {
                             if ui.button(path.display().to_string()).clicked() {
                                 submit_path = Some(path.clone());
@@ -2078,12 +2180,17 @@ impl DesktopApp {
                         );
                         return;
                     }
-                    let tmp = std::env::temp_dir().join(format!(
-                        "isogaze-phase03-desktop-smoke-{}",
-                        std::process::id()
-                    ));
-                    let _ = std::fs::remove_dir_all(&tmp);
-                    let _ = std::fs::create_dir_all(&tmp);
+                    let opened_path = self.opened_source.as_ref().map(|s| s.path());
+                    let tmp = match create_smoke_scratch_dir(opened_path) {
+                        Ok(dir) => dir,
+                        Err(err) => {
+                            self.fail_smoke(
+                                ctx,
+                                format!("failed to create smoke scratch dir: {err}"),
+                            );
+                            return;
+                        }
+                    };
                     let proj_file = tmp.join("channel-smoke.isogaze.json");
                     self.smoke_temp_dir = Some(tmp);
 
@@ -3284,6 +3391,108 @@ fn smoke_exact_commit_preserved(
     committed.is_some_and(|s| s.revision == expected_rev && s.output.quality == QualityMode::Exact)
 }
 
+/// Extracts a normalized uppercase Windows drive prefix (`"C:"`) or UNC share prefix (`"\\server\share"`)
+/// if present, working lexically across platforms so cross-drive selection is unit-testable anywhere.
+fn path_volume_prefix(path: &Path) -> Option<String> {
+    let raw = path.to_string_lossy();
+    let trimmed = raw
+        .strip_prefix(r"\\?\UNC\")
+        .map(|rest| format!(r"\\{rest}"))
+        .or_else(|| raw.strip_prefix(r"\\?\").map(str::to_string))
+        .unwrap_or_else(|| raw.into_owned());
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return Some(format!("{}:", (bytes[0] as char).to_ascii_uppercase()));
+    }
+    if let Some(rest) = trimmed.strip_prefix(r"\\") {
+        let mut parts = rest.split(['\\', '/']).filter(|s| !s.is_empty());
+        if let (Some(server), Some(share)) = (parts.next(), parts.next()) {
+            return Some(format!(
+                r"\\{}\{}",
+                server.to_ascii_lowercase(),
+                share.to_ascii_lowercase()
+            ));
+        }
+    }
+    None
+}
+
+fn paths_share_volume(candidate: &Path, source: &Path) -> bool {
+    match (path_volume_prefix(candidate), path_volume_prefix(source)) {
+        (Some(a), Some(b)) => a == b,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// Returns ordered unique scratch directory candidates on the same volume as `source_path`.
+///
+/// Prefers the executable/package root (e.g., unpacked preview directory or `target/debug`) and
+/// the directory adjacent to `source_path` before falling back to `temp_dir` when on the same
+/// volume, avoiding Windows cross-drive failures in `portable_relative_source_path`.
+fn smoke_scratch_candidates(
+    source_path: Option<&Path>,
+    exe_path: Option<&Path>,
+    temp_dir: &Path,
+    unique_name: &str,
+) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Some(exe_dir) = exe_path.and_then(Path::parent) {
+        let pkg_root = if exe_dir
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("bin"))
+        {
+            exe_dir.parent().unwrap_or(exe_dir)
+        } else {
+            exe_dir
+        };
+        if source_path.is_none_or(|src| paths_share_volume(pkg_root, src)) {
+            roots.push(pkg_root.to_path_buf());
+        }
+    }
+    if let Some(src_dir) = source_path.and_then(Path::parent)
+        && !src_dir.as_os_str().is_empty()
+        && !roots.iter().any(|r| r == src_dir)
+    {
+        roots.push(src_dir.to_path_buf());
+    }
+    if source_path.is_none_or(|src| paths_share_volume(temp_dir, src))
+        && !roots.iter().any(|r| r == temp_dir)
+    {
+        roots.push(temp_dir.to_path_buf());
+    }
+    roots.into_iter().map(|r| r.join(unique_name)).collect()
+}
+
+fn create_smoke_scratch_dir(source_path: Option<&Path>) -> Result<PathBuf, String> {
+    let unique_name = format!(".isogaze-phase03-desktop-smoke-{}", std::process::id());
+    let exe_path = std::env::current_exe().ok();
+    let temp_dir = std::env::temp_dir();
+    let candidates =
+        smoke_scratch_candidates(source_path, exe_path.as_deref(), &temp_dir, &unique_name);
+
+    let mut last_err = String::from("no same-volume scratch candidate available");
+    for candidate in candidates {
+        let _ = std::fs::remove_dir_all(&candidate);
+        if let Err(err) = std::fs::create_dir_all(&candidate) {
+            last_err = format!("{}: {err}", candidate.display());
+            continue;
+        }
+        if let Some(src) = source_path {
+            let probe_project = candidate.join("channel-smoke.isogaze.json");
+            if let Err(err) =
+                isogaze_core::project::portable_relative_source_path(&probe_project, src)
+            {
+                let _ = std::fs::remove_dir_all(&candidate);
+                last_err = format!("{}: {err}", candidate.display());
+                continue;
+            }
+        }
+        return Ok(candidate);
+    }
+    Err(last_err)
+}
+
 fn file_label(path: &Path) -> String {
     path.file_name()
         .and_then(|s| s.to_str())
@@ -3449,5 +3658,138 @@ mod tests {
             stage: JobStage::Computing,
         })));
         assert!(!smoke_exact_commit_preserved(None, 1));
+    }
+
+    #[test]
+    fn smoke_scratch_prefers_same_volume_over_cross_drive_temp_and_cleans_exact_dir() {
+        assert_eq!(
+            path_volume_prefix(Path::new(r"D:\preview\channel.pvd")).as_deref(),
+            Some("D:")
+        );
+        assert_eq!(
+            path_volume_prefix(Path::new(r"\\?\c:\Temp")).as_deref(),
+            Some("C:")
+        );
+        assert_eq!(
+            path_volume_prefix(Path::new(r"\\fileserver\cfd\cases")).as_deref(),
+            Some(r"\\fileserver\cfd")
+        );
+
+        let source = Path::new("D:/preview/fixtures/phase-03/openfoam-channel/channel.pvd");
+        let exe = Path::new("D:/preview/bin/isogaze-desktop.exe");
+        let temp = Path::new("C:/Users/runneradmin/AppData/Local/Temp");
+        let candidates = smoke_scratch_candidates(
+            Some(source),
+            Some(exe),
+            temp,
+            ".isogaze-phase03-desktop-smoke-42",
+        );
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(
+            candidates[0],
+            PathBuf::from("D:/preview").join(".isogaze-phase03-desktop-smoke-42")
+        );
+        assert_eq!(
+            candidates[1],
+            PathBuf::from("D:/preview/fixtures/phase-03/openfoam-channel")
+                .join(".isogaze-phase03-desktop-smoke-42")
+        );
+        assert!(
+            !candidates
+                .iter()
+                .any(|p| p.to_string_lossy().starts_with("C:"))
+        );
+
+        // Real filesystem test against the repo's Phase 03 fixture.
+        let pvd = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase-03/openfoam-channel/channel.pvd");
+        let scratch = create_smoke_scratch_dir(Some(&pvd)).unwrap();
+        assert!(scratch.is_dir());
+        assert!(
+            isogaze_core::project::portable_relative_source_path(
+                scratch.join("channel-smoke.isogaze.json"),
+                &pvd,
+            )
+            .is_ok()
+        );
+        std::fs::remove_dir_all(&scratch).unwrap();
+        assert!(!scratch.exists());
+    }
+
+    #[test]
+    fn toolbar_export_routes_through_async_job_manager_and_enforces_exact_only() {
+        let pvd = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase-03/openfoam-channel/channel.pvd");
+        let source = Arc::new(isogaze_core::workflow::open_source(&pvd).unwrap());
+        let scratch = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target")
+            .join(format!(
+                "isogaze-desktop-export-route-test-{}",
+                std::process::id()
+            ));
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(&scratch).unwrap();
+
+        let proj_path = scratch.join("route.isogaze.json");
+        let project = crate::workflow_bridge::default_preview_project(&source, &proj_path).unwrap();
+        let exact_out = isogaze_core::workflow::execute_workflow(
+            &project,
+            &source,
+            1,
+            &CancellationToken::default(),
+        )
+        .unwrap();
+
+        let mut hooks = crate::CoreWorkflowHooks::default();
+        hooks.export_dir = scratch.join("exports").display().to_string();
+        hooks.export_prefix = "toolbar".to_string();
+        hooks.project_path = proj_path.display().to_string();
+
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(hooks),
+            false,
+            "test".to_string(),
+            false,
+        );
+        app.opened_source = Some(Arc::clone(&source));
+        app.source_path = Some(pvd.clone());
+        app.workflow_project = Some(project.clone());
+
+        // Preview committed output must be refused before queuing an exact export job.
+        let mut preview_out = exact_out.clone();
+        preview_out.quality = QualityMode::Preview;
+        app.committed_workflow = Some(PublishedSnapshot {
+            revision: 1,
+            graph_signature: 1,
+            output: Arc::new(preview_out),
+        });
+        app.trigger_exact_export();
+        assert!(!app.jobs.has_active_job());
+        assert!(
+            app.status_banner
+                .as_ref()
+                .is_some_and(|(m, is_err)| *is_err && m.contains("Preview outputs"))
+        );
+
+        // Exact committed output queues async JobManager export and populates last_export_artifacts.
+        app.committed_workflow = Some(PublishedSnapshot {
+            revision: 2,
+            graph_signature: 2,
+            output: Arc::new(exact_out),
+        });
+        app.trigger_exact_export();
+        assert!(app.jobs.has_active_job());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.jobs.has_active_job() && Instant::now() < deadline {
+            app.poll_job_events();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        app.poll_job_events();
+        assert!(!app.jobs.has_active_job());
+        assert_eq!(app.last_export_artifacts.len(), 4);
+        assert!(app.last_export_artifacts.iter().all(|a| a.path.is_file()));
+
+        let _ = std::fs::remove_dir_all(&scratch);
     }
 }

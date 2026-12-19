@@ -189,6 +189,18 @@ pub trait DesktopHooks: Send {
                 .to_string(),
         )
     }
+
+    /// Optional configured [`ExportRequest`] so toolbar/palette Export commands route through the
+    /// desktop shell's asynchronous `JobManager` path without duplicating exporter logic.
+    fn default_export_request(&self, _ctx: &HookContext<'_>) -> Option<ExportRequest> {
+        None
+    }
+
+    /// Optional configured project path so toolbar/palette Save and Reopen commands share the
+    /// desktop shell's atomic save and safe-reopen workflow path.
+    fn default_project_path(&self) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// Default hook implementation used by standalone `03A`/`03B` tests.

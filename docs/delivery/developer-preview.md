@@ -1,6 +1,6 @@
 # Phase 03 developer preview packaging
 
-[Phase 03 plan](../../plans/03-preview.md) · [CI workflow](ci.md) · [Release policy](release.md) · [OpenFOAM-derived VTK fixture](../data/phase-03-openfoam-vtk.md)
+[Phase 03 plan](../../plans/03-preview.md) · [Phase 03 status](../product/phase-03-status.md) · [CI workflow](ci.md) · [Release policy](release.md) · [OpenFOAM-derived VTK fixture](../data/phase-03-openfoam-vtk.md)
 
 ## Scope and artifact status
 
@@ -62,5 +62,5 @@ Preview artifacts modify no system directories, registries, or global state. Wit
 
 - **Hosted builds and portable packages:** The pull-request workflows build Rust and package unsigned archives for macOS ARM64, Linux x86-64, and Windows x86-64. They verify archive checksums and run the bundled CLI parity checks. Headless hosted runners do not run the interactive desktop smoke test.
 - **Local macOS desktop and accessibility:** The unpacked macOS package passed `--smoke` on Apple M2 Metal. An OS-level accessibility-tree and keyboard audit verified the named time and viewport controls, button focus, and shortcuts. The two `egui_dock` splitter nodes remain unnamed. VoiceOver speech has not been tested.
-- **Isolated Linux and Windows checks:** An Xvfb/Mesa Lavapipe Linux container exposed the desktop through AT-SPI and exercised rendering, but is not native Linux desktop evidence. Windows package and CI tests run on hosted Windows; Wine GUI testing did not provide a usable GPU, so native Windows desktop rendering remains unverified.
+- **Isolated Linux and Windows checks:** An Xvfb/Mesa Lavapipe Linux container passed `--smoke`, exposed the desktop through AT-SPI2, and drove GNOME Orca 43.1/`speech-dispatcher`/`espeak-ng` WAV speech on keyboard focus, but is containerized/emulated and not native Linux desktop evidence. Windows package and CI tests run on hosted Windows; Wine GUI testing did not provide a usable GPU, so native Windows desktop rendering remains unverified. See [Phase 03 implementation status](../product/phase-03-status.md) for measured benchmark and audit records.
 - **Pilot feedback:** Pilot discovery and recruitment remain deferred at the user's direction; no participant feedback or permissioned pilot data is claimed.

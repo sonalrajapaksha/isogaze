@@ -614,6 +614,19 @@ impl DesktopHooks for CoreWorkflowHooks {
             self.export_dir
         ))
     }
+
+    fn default_export_request(&self, ctx: &HookContext<'_>) -> Option<ExportRequest> {
+        let field = ctx
+            .workflow_outputs
+            .map(|s| s.output.history.field_name.as_str())
+            .unwrap_or("p");
+        Some(self.build_export_request(field))
+    }
+
+    fn default_project_path(&self) -> Option<PathBuf> {
+        let trimmed = self.project_path.trim();
+        (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
+    }
 }
 
 /// Interactive `egui::Painter` physical-time line chart with axis bounds, current-time cursor,

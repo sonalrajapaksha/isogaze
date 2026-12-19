@@ -138,6 +138,9 @@ impl ThemePreference {
 pub enum PaletteCommand {
     OpenDialog,
     OpenNativePicker,
+    SaveProject,
+    ReopenProject,
+    ExportExact,
     AddSurfaceFilter,
     AddSliceFilter,
     AddContourFilter,
@@ -182,6 +185,24 @@ pub const COMMAND_PALETTE_ENTRIES: &[CommandPaletteEntry] = &[
         label: "Open via Native OS File Picker",
         shortcut: "",
         keywords: "native picker finder explorer browse",
+    },
+    CommandPaletteEntry {
+        command: PaletteCommand::SaveProject,
+        label: "Save Project (.isogaze.json)",
+        shortcut: "",
+        keywords: "save project json persist atomic",
+    },
+    CommandPaletteEntry {
+        command: PaletteCommand::ReopenProject,
+        label: "Reopen Saved Project (.isogaze.json)",
+        shortcut: "",
+        keywords: "reopen load project json restore",
+    },
+    CommandPaletteEntry {
+        command: PaletteCommand::ExportExact,
+        label: "Export Exact Artifacts (CSV / SVG / PNG)",
+        shortcut: "",
+        keywords: "export exact csv svg png figure",
     },
     CommandPaletteEntry {
         command: PaletteCommand::AddSurfaceFilter,
@@ -360,6 +381,21 @@ mod tests {
             filter_palette_commands("slice")
                 .iter()
                 .any(|c| c.command == PaletteCommand::AddSliceFilter)
+        );
+        assert!(
+            filter_palette_commands("export")
+                .iter()
+                .any(|c| c.command == PaletteCommand::ExportExact)
+        );
+        assert!(
+            filter_palette_commands("save")
+                .iter()
+                .any(|c| c.command == PaletteCommand::SaveProject)
+        );
+        assert!(
+            filter_palette_commands("reopen")
+                .iter()
+                .any(|c| c.command == PaletteCommand::ReopenProject)
         );
     }
 }
