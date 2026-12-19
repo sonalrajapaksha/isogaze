@@ -16,7 +16,7 @@
 | Work item | Initial evidence required |
 | --- | --- |
 | ParaView baseline and fixtures | Pinned version, reproduced workflow, exact fixture manifest and measured stage results. Record baseline settings and omissions. |
-| Parse/render prototype | Real fixture, validated outputs, observed render behavior and an explicit account of memory, cancellation, and untested platforms. |
+| Parse/render prototype | [Verified local CPU spike](phase-01-prototype.md). Two clean-archive runs reproduced identical output files and exercised catalog paging, lease refusal, cancellation and stale-revision handling. Desktop framework, GPU operation and cross-platform checks remain open. |
 | Pilot recruitment and permission | 10–15 CFD/FEA interviews and separately recorded permission for each candidate dataset and for any attribution. No outreach or dataset sharing was performed. |
 | Architecture decision | Compare platform and backend evidence against [ADR 0001](../architecture/decisions/0001-rust-core-and-isolated-adapters.md). Keep it proposed until the evidence supports acceptance. |
 
