@@ -143,6 +143,20 @@ class AdapterTests(unittest.TestCase):
             self.assertEqual([mesh.GetCellType(i) for i in range(6)], [9] * 6)
             self.assertEqual([mesh.GetCellData().GetArray('p').GetTuple1(i) for i in range(6)], [135.] * 6)
 
+    def test_openfoam_binary_mesh_and_field(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / 'binary.vtu'
+            request = {'format': 'openfoam', 'source': str(FIXTURES / 'openfoam-binary/case.foam'), 'output': str(output), 'block': 'internalMesh', 'time': 1., 'point_arrays': [], 'cell_arrays': ['p']}
+            process = subprocess.run([sys.executable, str(WORKER)], input=json.dumps(request), text=True, capture_output=True)
+            self.assertEqual(process.returncode, 0, process.stderr + process.stdout)
+            reader = vtkXMLUnstructuredGridReader()
+            reader.SetFileName(str(output))
+            reader.Update()
+            mesh = reader.GetOutput()
+            self.assertEqual(mesh.GetBounds(), (0., 1., 0., 1., 0., 1.))
+            self.assertEqual(mesh.GetCellType(0), 12)
+            self.assertEqual(mesh.GetCellData().GetArray('p').GetTuple1(0), 150.)
+
     def test_openfoam_time_and_gzip(self):
         with tempfile.TemporaryDirectory() as tmp:
             case = Path(tmp) / 'case'
