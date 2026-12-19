@@ -60,3 +60,54 @@ fn reads_only_the_selected_payload_and_preserves_values() {
     ));
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn admitted_selection_refuses_and_holds_lease_until_drop() {
+    use isogaze_core::{
+        graph::CancellationToken,
+        resources::{Budget, ResourceError, Resources},
+        vtk_series::read_selected_vtu_frame_admitted,
+    };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/phase-03/openfoam-channel/channel.pvd");
+    let path = if path.exists() {
+        path
+    } else {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-time.pvd")
+    };
+    let limit = Resources {
+        memory: 1024 * 1024,
+        disk: 0,
+    };
+    let budget = Budget::new(limit);
+    let token = CancellationToken::default();
+    assert!(matches!(
+        read_selected_vtu_frame_admitted(
+            &path,
+            0,
+            1,
+            &budget,
+            Resources {
+                memory: limit.memory + 1,
+                disk: 0
+            },
+            &token
+        ),
+        Err(SeriesError::Resource(ResourceError::TooLarge))
+    ));
+    let frame = read_selected_vtu_frame_admitted(&path, 0, 1, &budget, limit, &token).unwrap();
+    assert_eq!(budget.used(), limit);
+    assert!(matches!(
+        read_selected_vtu_frame_admitted(&path, 0, 1, &budget, limit, &token),
+        Err(SeriesError::Resource(ResourceError::Busy))
+    ));
+    assert_eq!(frame.selected.frame_files_opened, 1);
+    drop(frame);
+    assert_eq!(budget.used(), Resources::default());
+    token.cancel();
+    assert!(matches!(
+        read_selected_vtu_frame_admitted(&path, 0, 1, &budget, limit, &token),
+        Err(SeriesError::Resource(ResourceError::Cancelled))
+    ));
+    assert_eq!(budget.used(), Resources::default());
+}

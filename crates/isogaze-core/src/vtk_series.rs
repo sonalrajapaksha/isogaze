@@ -31,6 +31,7 @@ use thiserror::Error;
 use crate::catalog::{VtuCatalog, catalog_vtu_ascii};
 use crate::graph::CancellationToken;
 use crate::operators::{OperatorError, probe_point_scalar};
+use crate::resources::{Budget, Lease, ResourceError, Resources};
 use crate::vtk_xml::{VtkXmlError, read_vtu_ascii, read_vtu_ascii_reader};
 use crate::{Association, Dataset, VtkDtype};
 
@@ -94,13 +95,20 @@ pub struct SelectedFrame {
     pub frame_files_opened: usize,
 }
 
-struct CountingReader<R> {
+struct CountingReader<'a, R> {
     inner: R,
     bytes: u64,
+    cancellation: Option<&'a CancellationToken>,
 }
 
-impl<R: Read> Read for CountingReader<R> {
+impl<R: Read> Read for CountingReader<'_, R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self
+            .cancellation
+            .is_some_and(CancellationToken::is_cancelled)
+        {
+            return Err(std::io::Error::other("request cancelled"));
+        }
         let count = self.inner.read(buf)?;
         self.bytes = self.bytes.saturating_add(count as u64);
         Ok(count)
@@ -174,6 +182,8 @@ impl PointScalarHistory {
 /// Typed errors returned while reading, validating, or sampling a `.pvd` temporal series.
 #[derive(Debug, Error)]
 pub enum SeriesError {
+    #[error(transparent)]
+    Resource(#[from] ResourceError),
     #[error("failed to read PVD file {path}: {source}")]
     Io {
         path: PathBuf,
@@ -439,10 +449,51 @@ pub fn read_selected_vtu_frame(
     frame_index: usize,
     source_generation: u64,
 ) -> Result<SelectedFrame, SeriesError> {
+    read_selected_vtu_frame_inner(path.as_ref(), frame_index, source_generation, None)
+}
+
+/// A selected frame whose declared reservation remains held until the result is dropped.
+#[derive(Debug)]
+pub struct AdmittedFrame {
+    pub selected: SelectedFrame,
+    _lease: Lease,
+}
+
+/// The caller supplies a conservative peak estimate including parsing and returned data.
+/// This is cooperative accounting, not a limit on allocator or process RSS.
+pub fn read_selected_vtu_frame_admitted(
+    path: impl AsRef<Path>,
+    frame_index: usize,
+    source_generation: u64,
+    budget: &Budget,
+    peak: Resources,
+    cancellation: &CancellationToken,
+) -> Result<AdmittedFrame, SeriesError> {
+    if cancellation.is_cancelled() {
+        return Err(ResourceError::Cancelled.into());
+    }
+    let lease = budget.try_reserve(peak)?;
+    let selected = read_selected_vtu_frame_inner(
+        path.as_ref(),
+        frame_index,
+        source_generation,
+        Some(cancellation),
+    )?;
+    Ok(AdmittedFrame {
+        selected,
+        _lease: lease,
+    })
+}
+
+fn read_selected_vtu_frame_inner(
+    path: &Path,
+    frame_index: usize,
+    source_generation: u64,
+    cancellation: Option<&CancellationToken>,
+) -> Result<SelectedFrame, SeriesError> {
     if source_generation == 0 {
         return Err(SeriesError::InvalidSourceGeneration { frame_index });
     }
-    let path = path.as_ref();
     let manifest = File::open(path).map_err(|source| SeriesError::Io {
         path: path.to_path_buf(),
         source,
@@ -454,8 +505,13 @@ pub fn read_selected_vtu_frame(
     let mut counted = CountingReader {
         inner: manifest,
         bytes: 0,
+        cancellation,
     };
-    let entries = parse_pvd_entries(BufReader::new(&mut counted))?;
+    let entries_result = parse_pvd_entries(BufReader::new(&mut counted));
+    if cancellation.is_some_and(CancellationToken::is_cancelled) {
+        return Err(ResourceError::Cancelled.into());
+    }
+    let entries = entries_result?;
     let manifest_bytes_read = counted.bytes;
     ensure_unchanged(path, &manifest_before)?;
     let frame_count = entries.len();
@@ -513,17 +569,23 @@ pub fn read_selected_vtu_frame(
     let mut counted = CountingReader {
         inner: file,
         bytes: 0,
+        cancellation,
     };
-    let dataset = read_vtu_ascii_reader(BufReader::new(&mut counted), source_generation).map_err(
-        |source| SeriesError::FrameRead {
-            frame_index,
-            file: entry.file,
-            source,
-        },
-    )?;
+    let dataset_result = read_vtu_ascii_reader(BufReader::new(&mut counted), source_generation);
+    if cancellation.is_some_and(CancellationToken::is_cancelled) {
+        return Err(ResourceError::Cancelled.into());
+    }
+    let dataset = dataset_result.map_err(|source| SeriesError::FrameRead {
+        frame_index,
+        file: entry.file,
+        source,
+    })?;
     let frame_bytes_read = counted.bytes;
     ensure_unchanged(&canonical, &before)?;
     ensure_unchanged(path, &manifest_before)?;
+    if cancellation.is_some_and(CancellationToken::is_cancelled) {
+        return Err(ResourceError::Cancelled.into());
+    }
     Ok(SelectedFrame {
         frame_index,
         frame: Frame {
