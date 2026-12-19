@@ -823,7 +823,7 @@ fn parse_data_array_meta(
 
 /// Advances past the body of `<DataArray>` without decoding numeric tokens or accumulating
 /// text/CDATA bytes.
-fn skip_data_array_payload<R: BufRead>(
+pub(crate) fn skip_data_array_payload<R: BufRead>(
     xml: &mut Reader<R>,
     is_empty: bool,
 ) -> Result<(), VtkXmlError> {

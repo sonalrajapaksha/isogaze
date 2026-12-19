@@ -32,7 +32,7 @@ use crate::catalog::{VtuCatalog, catalog_vtu_ascii};
 use crate::graph::CancellationToken;
 use crate::operators::{OperatorError, probe_point_scalar};
 use crate::resources::{Budget, Lease, ResourceError, Resources};
-use crate::vtk_xml::{VtkXmlError, read_vtu_ascii, read_vtu_ascii_reader};
+use crate::vtk_xml::{VtkXmlError, read_vtu_ascii, read_vtu_ascii_projected_reader};
 use crate::{Association, Dataset, VtkDtype};
 
 /// One temporal dataset frame paired with its physical timestep.
@@ -449,7 +449,23 @@ pub fn read_selected_vtu_frame(
     frame_index: usize,
     source_generation: u64,
 ) -> Result<SelectedFrame, SeriesError> {
-    read_selected_vtu_frame_inner(path.as_ref(), frame_index, source_generation, None)
+    read_selected_vtu_frame_inner(path.as_ref(), frame_index, source_generation, None, None)
+}
+
+/// Reads a selected frame and decodes only the requested point and cell arrays.
+pub fn read_selected_vtu_frame_projected(
+    path: impl AsRef<Path>,
+    frame_index: usize,
+    source_generation: u64,
+    projection: Option<&[(Association, String)]>,
+) -> Result<SelectedFrame, SeriesError> {
+    read_selected_vtu_frame_inner(
+        path.as_ref(),
+        frame_index,
+        source_generation,
+        None,
+        projection,
+    )
 }
 
 /// A selected frame whose declared reservation remains held until the result is dropped.
@@ -478,6 +494,7 @@ pub fn read_selected_vtu_frame_admitted(
         frame_index,
         source_generation,
         Some(cancellation),
+        None,
     )?;
     Ok(AdmittedFrame {
         selected,
@@ -490,6 +507,7 @@ fn read_selected_vtu_frame_inner(
     frame_index: usize,
     source_generation: u64,
     cancellation: Option<&CancellationToken>,
+    projection: Option<&[(Association, String)]>,
 ) -> Result<SelectedFrame, SeriesError> {
     if source_generation == 0 {
         return Err(SeriesError::InvalidSourceGeneration { frame_index });
@@ -571,7 +589,11 @@ fn read_selected_vtu_frame_inner(
         bytes: 0,
         cancellation,
     };
-    let dataset_result = read_vtu_ascii_reader(BufReader::new(&mut counted), source_generation);
+    let dataset_result = read_vtu_ascii_projected_reader(
+        BufReader::new(&mut counted),
+        source_generation,
+        projection,
+    );
     if cancellation.is_some_and(CancellationToken::is_cancelled) {
         return Err(ResourceError::Cancelled.into());
     }
