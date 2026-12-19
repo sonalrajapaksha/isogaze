@@ -22,7 +22,10 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 
 use quick_xml::Reader;
 use quick_xml::encoding::Decoder;
@@ -98,12 +101,12 @@ pub struct SelectedFrame {
 
 /// An explicit revision authority for a source monitored by its owner.
 /// The owner must invalidate it when the collection or any referenced source changes.
-#[derive(Debug)]
-pub struct SourceGeneration(AtomicU64);
+#[derive(Debug, Clone)]
+pub struct SourceGeneration(Arc<AtomicU64>);
 
 impl Default for SourceGeneration {
     fn default() -> Self {
-        Self(AtomicU64::new(1))
+        Self(Arc::new(AtomicU64::new(1)))
     }
 }
 

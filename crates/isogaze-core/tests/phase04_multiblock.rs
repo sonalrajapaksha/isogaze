@@ -2,6 +2,7 @@ use isogaze_core::{
     Association,
     graph::CancellationToken,
     vtk_multiblock::{MultiblockCatalog, MultiblockError},
+    vtk_series::SourceGeneration,
 };
 use std::{
     fs,
@@ -25,7 +26,8 @@ fn selects_nested_leaf_without_visiting_other_files() {
     let fixture =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu");
     fs::copy(fixture, dir.join("cube.vtu")).unwrap();
-    let catalog = MultiblockCatalog::open(&manifest).unwrap();
+    let authority = SourceGeneration::default();
+    let catalog = MultiblockCatalog::open_current(&manifest, &authority).unwrap();
     assert_eq!(catalog.blocks.len(), 2);
     assert_eq!(catalog.blocks[1].indices, [2, 5]);
     let projection = [(Association::Cell, "pressure".to_owned())];
@@ -42,6 +44,15 @@ fn selects_nested_leaf_without_visiting_other_files() {
     assert!(matches!(
         catalog.read_block(&[0], 7, None),
         Err(MultiblockError::Io { .. })
+    ));
+    let first = catalog
+        .read_block_current(&[2, 5], Some(&projection))
+        .unwrap();
+    assert_eq!(first.source_generation, authority.current());
+    authority.invalidate().unwrap();
+    assert!(matches!(
+        catalog.read_block_current(&[2, 5], None),
+        Err(MultiblockError::Generation(_))
     ));
     assert!(matches!(
         catalog.read_block(&[2], 7, None),

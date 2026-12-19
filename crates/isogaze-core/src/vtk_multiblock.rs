@@ -2,7 +2,7 @@
 use crate::{
     Association, Dataset,
     graph::CancellationToken,
-    vtk_series::{SeriesError, validate_relative_vtu_path},
+    vtk_series::{SeriesError, SourceGeneration, validate_relative_vtu_path},
     vtk_xml::{VtkXmlError, read_vtu_ascii_projected_reader},
 };
 use quick_xml::{
@@ -27,6 +27,7 @@ pub struct BlockEntry {
 pub struct MultiblockCatalog {
     base: PathBuf,
     pub blocks: Vec<BlockEntry>,
+    generation: Option<(SourceGeneration, u64)>,
 }
 #[derive(Debug, Error)]
 pub enum MultiblockError {
@@ -48,6 +49,8 @@ pub enum MultiblockError {
     Unsupported(String),
     #[error("invalid block reference: {0}")]
     Reference(#[from] SeriesError),
+    #[error("invalid source generation: {0}")]
+    Generation(SeriesError),
     #[error("block {0:?} is absent")]
     MissingBlock(Vec<usize>),
     #[error("cannot read selected block: {0}")]
@@ -94,6 +97,20 @@ fn index(
         .ok_or_else(|| MultiblockError::Unsupported("missing or invalid index".into()))
 }
 impl MultiblockCatalog {
+    /// Discovers a catalog tied to the owner's current source generation.
+    pub fn open_current(
+        path: impl AsRef<Path>,
+        authority: &SourceGeneration,
+    ) -> Result<Self, MultiblockError> {
+        let generation = authority.current();
+        let mut catalog = Self::open(path)?;
+        authority
+            .require_current(generation)
+            .map_err(MultiblockError::Generation)?;
+        catalog.generation = Some((authority.clone(), generation));
+        Ok(catalog)
+    }
+
     /// Reads only the manifest. Referenced files are opened only when selected.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, MultiblockError> {
         Self::open_cancellable(path, &CancellationToken::default())
@@ -225,7 +242,29 @@ impl MultiblockCatalog {
             return Err(MultiblockError::Unsupported("incomplete document".into()));
         }
         check_cancel(cancellation)?;
-        Ok(Self { base, blocks })
+        Ok(Self {
+            base,
+            blocks,
+            generation: None,
+        })
+    }
+    /// Opens a leaf only while this catalog's generation remains current.
+    pub fn read_block_current(
+        &self,
+        indices: &[usize],
+        projection: Option<&[(Association, String)]>,
+    ) -> Result<Dataset, MultiblockError> {
+        let (authority, generation) = self.generation.as_ref().ok_or_else(|| {
+            MultiblockError::Unsupported("catalog has no source generation".into())
+        })?;
+        authority
+            .require_current(*generation)
+            .map_err(MultiblockError::Generation)?;
+        let dataset = self.read_block(indices, *generation, projection)?;
+        authority
+            .require_current(*generation)
+            .map_err(MultiblockError::Generation)?;
+        Ok(dataset)
     }
     /// Opens a single selected VTU leaf. No other leaf is visited.
     pub fn read_block(
