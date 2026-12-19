@@ -18,6 +18,8 @@ The second Neon worker ran five alternating warm-cache trials per reader at each
 
 For a separate analytic legacy VTK cube, the Rust reader and ParaView agreed within 1e-9 on volume 8.0 and integrals 80.0 and 108.0. The worker report and results are saved as `matched-fblocks-worker.md` and `matched-fblocks-results.json` in the local evidence directory. The same harness is `paraview_matched.py`, with `--suite matched --runs 5 --profile` for the original trial design. The worker's source and report are available in local commit `80c4363`. A separate one-trial rerun passed all three selected-block comparisons and the cube check. Its raw output is saved as `matched-fblocks-recheck.json`.
 
+The [expanded local benchmark](phase-01-scaled-benchmark.md) extends the same matched test to 36,000 blocks, with zero output mismatches. Pilot discovery is deferred at the user's direction. Native Linux and Windows desktop testing is deferred until those systems are available.
+
 ## Phase exit
 
 | Exit criterion | Evidence and state |
