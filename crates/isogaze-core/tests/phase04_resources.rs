@@ -139,3 +139,74 @@ fn cancellation_stops_adapter_descendants() {
     thread::sleep(Duration::from_millis(1200));
     assert!(!marker.exists(), "descendant survived cancellation");
 }
+
+#[test]
+fn streaming_reserves_buffer_and_reads_only_selected_range() {
+    use isogaze_core::resources::{StreamError, stream_file_range};
+    use std::io::{Seek, SeekFrom, Write};
+    let path = std::env::temp_dir().join(format!(
+        "isogaze-stream-{}-{:?}",
+        std::process::id(),
+        thread::current().id()
+    ));
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .unwrap();
+    file.set_len(1_000_000_000).unwrap();
+    file.seek(SeekFrom::Start(999_999_992)).unwrap();
+    file.write_all(b"selected").unwrap();
+    let budget = Budget::new(Resources { memory: 4, disk: 0 });
+    let token = CancellationToken::default();
+    let mut result = Vec::new();
+    let bytes = stream_file_range(
+        &mut file,
+        999_999_992..1_000_000_000,
+        4,
+        &budget,
+        &token,
+        |_, chunk| {
+            assert_eq!(budget.used().memory, 4);
+            result.extend_from_slice(chunk);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(bytes, 8);
+    assert_eq!(result, b"selected");
+    assert_eq!(budget.used(), Resources::default());
+    assert!(matches!(
+        stream_file_range(&mut file, 0..10, 5, &budget, &token, |_, _| Ok(())),
+        Err(StreamError::Resource(ResourceError::TooLarge))
+    ));
+    token.cancel();
+    assert!(matches!(
+        stream_file_range(&mut file, 0..10, 4, &budget, &token, |_, _| Ok(())),
+        Err(StreamError::Resource(ResourceError::Cancelled))
+    ));
+    assert_eq!(budget.used(), Resources::default());
+    drop(file);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn restricted_adapter_cannot_fork_detached_descendants() {
+    use isogaze_core::resources::supervise_adapter_no_fork;
+    use std::ffi::OsStr;
+    let code =
+        "import os,sys\ntry:\n os.fork()\nexcept PermissionError:\n sys.exit(0)\nsys.exit(42)";
+    let status = supervise_adapter_no_fork(
+        OsStr::new("/usr/bin/python3"),
+        &[OsStr::new("-c"), OsStr::new(code)],
+        &CancellationToken::default(),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(
+        status.success(),
+        "adapter could fork or failed to start: {status}"
+    );
+}

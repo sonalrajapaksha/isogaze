@@ -244,3 +244,86 @@ pub fn send_with_backpressure<T>(
         }
     }
 }
+
+/// Stream a byte range with one budgeted buffer. The callback must not retain copies
+/// without separately accounting for them. This does not limit unrelated process memory.
+pub fn stream_file_range<F>(
+    file: &mut std::fs::File,
+    range: Range<u64>,
+    chunk_bytes: usize,
+    budget: &Budget,
+    cancellation: &CancellationToken,
+    mut consume: F,
+) -> Result<u64, StreamError>
+where
+    F: FnMut(u64, &[u8]) -> std::io::Result<()>,
+{
+    use std::io::{Read, Seek, SeekFrom};
+    if range.start > range.end || range.end > file.metadata()?.len() || chunk_bytes == 0 {
+        return Err(ResourceError::InvalidExtent.into());
+    }
+    if cancellation.is_cancelled() {
+        return Err(ResourceError::Cancelled.into());
+    }
+    let length = range.end - range.start;
+    if length == 0 {
+        return Ok(0);
+    }
+    let buffer_bytes = usize::try_from(length.min(chunk_bytes as u64))
+        .map_err(|_| ResourceError::InvalidExtent)?;
+    let _lease = budget.try_reserve(Resources {
+        memory: buffer_bytes as u64,
+        disk: 0,
+    })?;
+    let mut buffer = Vec::new();
+    buffer
+        .try_reserve_exact(buffer_bytes)
+        .map_err(|_| StreamError::Allocation)?;
+    if buffer.capacity() > buffer_bytes {
+        return Err(StreamError::Allocation);
+    }
+    buffer.resize(buffer_bytes, 0);
+    file.seek(SeekFrom::Start(range.start))?;
+    let mut offset = range.start;
+    while offset < range.end {
+        if cancellation.is_cancelled() {
+            return Err(ResourceError::Cancelled.into());
+        }
+        let count = usize::try_from((range.end - offset).min(buffer_bytes as u64))
+            .map_err(|_| ResourceError::InvalidExtent)?;
+        file.read_exact(&mut buffer[..count])?;
+        if cancellation.is_cancelled() {
+            return Err(ResourceError::Cancelled.into());
+        }
+        consume(offset, &buffer[..count])?;
+        offset += count as u64;
+    }
+    Ok(length)
+}
+
+#[derive(Debug, Error)]
+pub enum StreamError {
+    #[error(transparent)]
+    Resource(#[from] ResourceError),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error("unable to allocate the requested bounded buffer")]
+    Allocation,
+}
+
+/// Run a single-process adapter with macOS process creation denied by sandbox-exec.
+/// The profile does not restrict filesystem, network, or other operations.
+#[cfg(target_os = "macos")]
+pub fn supervise_adapter_no_fork(
+    program: &std::ffi::OsStr,
+    args: &[&std::ffi::OsStr],
+    cancellation: &CancellationToken,
+) -> std::io::Result<Option<ExitStatus>> {
+    let mut command = Command::new("/usr/bin/sandbox-exec");
+    command
+        .arg("-p")
+        .arg("(version 1)(allow default)(deny process-fork)")
+        .arg(program)
+        .args(args);
+    supervise_adapter(&mut command, cancellation)
+}
