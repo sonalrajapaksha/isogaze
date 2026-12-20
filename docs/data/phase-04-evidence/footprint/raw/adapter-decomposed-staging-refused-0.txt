@@ -23,4 +23,3 @@ isogaze: request exceeds resource budget
             16234955  instructions retired
              6023109  cycles elapsed
               934152  peak memory footprint
-

@@ -24,4 +24,3 @@ exit_code: 0
             22771431  instructions retired
             10360074  cycles elapsed
               950536  peak memory footprint
-

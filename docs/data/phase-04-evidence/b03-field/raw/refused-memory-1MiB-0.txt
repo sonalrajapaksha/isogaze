@@ -23,4 +23,3 @@ isogaze: refused: /var/folders/nc/bdf517gx35sdwkx6kjtqg3tc0000gn/T/isogaze-b03-n
             68133235  instructions retired
             40052901  cycles elapsed
              3670496  peak memory footprint
-

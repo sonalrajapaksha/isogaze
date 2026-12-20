@@ -4,7 +4,7 @@
  25 | NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateIgnoringOtherApps])
     |                                                                   `- warning: 'activateIgnoringOtherApps' was deprecated in macOS 14.0: ignoringOtherApps is deprecated in macOS 14 and will have no effect. [#DeprecatedDeclaration]
  26 | sleep(1.0)
- 27 | 
+ 27 |
 
 [#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
     Finished `release` profile [optimized] target(s) in 1.04s

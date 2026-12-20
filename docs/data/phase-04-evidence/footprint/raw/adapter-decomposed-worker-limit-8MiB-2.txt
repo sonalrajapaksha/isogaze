@@ -23,4 +23,3 @@ isogaze: adapter worker exceeded its 8388608-byte memory limit (peak sampled 110
             20153860  instructions retired
              8117733  cycles elapsed
               934152  peak memory footprint
-
