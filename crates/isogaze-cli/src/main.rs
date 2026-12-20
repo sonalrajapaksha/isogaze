@@ -7,7 +7,9 @@ use std::{env, fmt::Write as _};
 
 use isogaze_core::{
     Association, Dataset,
-    adapter::{AdapterConfig, AdapterError, AdapterFormat, AdapterRequest, inspect_adapter, read_adapter},
+    adapter::{
+        AdapterConfig, AdapterError, AdapterFormat, AdapterRequest, inspect_adapter, read_adapter,
+    },
     catalog::catalog_vtu_ascii,
     execution::ExecutionError,
     export::{
@@ -202,9 +204,7 @@ impl CliError {
                 message: error.to_string(),
             },
             MultiblockError::Vtu(e) => Self::from_vtu(e),
-            MultiblockError::Reference(e) | MultiblockError::Generation(e) => {
-                Self::from_series(e)
-            }
+            MultiblockError::Reference(e) | MultiblockError::Generation(e) => Self::from_series(e),
             other => Self {
                 code: EXIT_INVALID_INPUT,
                 message: other.to_string(),
@@ -427,8 +427,13 @@ fn inspect_via_adapter(path: &Path, format: AdapterFormat) -> Result<(), CliErro
         });
     }
     let config = AdapterConfig::discover_default().map_err(CliError::from_adapter)?;
-    let catalog = inspect_adapter(&config, format.as_str(), path, &CancellationToken::default())
-        .map_err(CliError::from_adapter)?;
+    let catalog = inspect_adapter(
+        &config,
+        format.as_str(),
+        path,
+        &CancellationToken::default(),
+    )
+    .map_err(CliError::from_adapter)?;
     let times = catalog
         .times
         .iter()
@@ -521,7 +526,10 @@ fn validate(args: &[String]) -> Result<(), CliError> {
                 object_kind = Some(take_value(args, &mut i, "--object-kind")?.to_string());
             }
             "--time" => {
-                time = Some(parse_f64_arg(take_value(args, &mut i, "--time")?, "--time")?);
+                time = Some(parse_f64_arg(
+                    take_value(args, &mut i, "--time")?,
+                    "--time",
+                )?);
             }
             "--point-arrays" => {
                 point_arrays = Some(parse_csv_names(take_value(args, &mut i, "--point-arrays")?));
@@ -658,6 +666,7 @@ fn validate_via_adapter(
     let budget = Budget::new(Resources {
         memory: config.memory_reservation,
         disk: disk_budget,
+        ..Resources::default()
     });
     let authority = SourceGeneration::default();
     let result = read_adapter(

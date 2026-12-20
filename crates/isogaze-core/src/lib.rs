@@ -5,9 +5,11 @@ use std::sync::Arc;
 use thiserror::Error;
 
 pub mod adapter;
+pub mod admission;
 pub mod catalog;
 pub mod execution;
 pub mod export;
+pub mod footprint;
 pub mod graph;
 pub mod operators;
 pub mod project;

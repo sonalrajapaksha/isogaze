@@ -175,7 +175,9 @@ fn run_native_file_dialog(initial_dir: Option<&Path>) -> NativeOpenResult {
     zenity
         .arg("--file-selection")
         .arg("--title=Open Isogaze Dataset (.vtu / .pvd / .vtm / .foam / .vtkhdf / .e)")
-        .arg("--file-filter=Supported datasets | *.vtu *.pvd *.vtm *.foam *.vtkhdf *.e *.exo *.ex2");
+        .arg(
+            "--file-filter=Supported datasets | *.vtu *.pvd *.vtm *.foam *.vtkhdf *.e *.exo *.ex2",
+        );
     if let Some(dir) = initial_dir
         && dir.is_dir()
     {

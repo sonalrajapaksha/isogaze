@@ -11,9 +11,10 @@ fn root() -> PathBuf {
 
 fn temp_dir(tag: &str) -> PathBuf {
     let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let dir = root()
-        .join("target")
-        .join(format!("isogaze-cli-p04-{tag}-{}-{seq}", std::process::id()));
+    let dir = root().join("target").join(format!(
+        "isogaze-cli-p04-{tag}-{}-{seq}",
+        std::process::id()
+    ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create temp dir");
     dir
@@ -23,7 +24,11 @@ fn temp_dir(tag: &str) -> PathBuf {
 fn cli_inspect_and_validate_support_vtm_and_reject_unsupported_extensions() {
     let dir = temp_dir("vtm");
     let vtm = dir.join("mesh.vtm");
-    fs::copy(root().join("fixtures/phase-02/f-cube.vtu"), dir.join("cube.vtu")).unwrap();
+    fs::copy(
+        root().join("fixtures/phase-02/f-cube.vtu"),
+        dir.join("cube.vtu"),
+    )
+    .unwrap();
     fs::write(
         &vtm,
         r#"<VTKFile type="vtkMultiBlockDataSet"><vtkMultiBlockDataSet><Block index="3"><DataSet index="4" name="cube" file="cube.vtu"/><DataSet index="5" name="missing" file="missing.vtu"/></Block></vtkMultiBlockDataSet></VTKFile>"#,
@@ -35,7 +40,11 @@ fn cli_inspect_and_validate_support_vtm_and_reject_unsupported_extensions() {
         .arg(&vtm)
         .output()
         .unwrap();
-    assert!(inspect.status.success(), "{}", String::from_utf8_lossy(&inspect.stderr));
+    assert!(
+        inspect.status.success(),
+        "{}",
+        String::from_utf8_lossy(&inspect.stderr)
+    );
     let inspect_out = String::from_utf8(inspect.stdout).unwrap();
     assert!(inspect_out.contains("\"source_kind\":\"vtm\""));
     assert!(inspect_out.contains("\"block_count\":2"));
@@ -46,7 +55,11 @@ fn cli_inspect_and_validate_support_vtm_and_reject_unsupported_extensions() {
         .args(["--block", "3,4", "--cell-arrays", "pressure"])
         .output()
         .unwrap();
-    assert!(validate.status.success(), "{}", String::from_utf8_lossy(&validate.stderr));
+    assert!(
+        validate.status.success(),
+        "{}",
+        String::from_utf8_lossy(&validate.stderr)
+    );
     let validate_out = String::from_utf8(validate.stdout).unwrap();
     assert!(validate_out.contains("\"point_count\":8"));
     assert!(validate_out.contains("\"cell_count\":1"));
@@ -85,11 +98,36 @@ fn cli_normal_access_to_openfoam_vtkhdf_and_exodus_via_adapter() {
 
     // 1. OpenFOAM reconstructed (ASCII + binary) & decomposed
     for (rel, expected_kind, expected_cells, extra_args) in [
-        ("openfoam-cube/case.foam", "openfoam", 1, &["--time", "1", "--cell-arrays", "p"][..]),
-        ("openfoam-binary/case.foam", "openfoam", 1, &["--time", "1", "--cell-arrays", "p"][..]),
-        ("openfoam-decomposed/case.foam", "openfoam_decomposed", 2, &["--time", "0", "--cell-arrays", "p"][..]),
-        ("cube.vtkhdf", "vtkhdf", 1, &["--cell-arrays", "pressure"][..]),
-        ("cube-time.e", "exodus", 1, &["--time", "1", "--cell-arrays", "p"][..]),
+        (
+            "openfoam-cube/case.foam",
+            "openfoam",
+            1,
+            &["--time", "1", "--cell-arrays", "p"][..],
+        ),
+        (
+            "openfoam-binary/case.foam",
+            "openfoam",
+            1,
+            &["--time", "1", "--cell-arrays", "p"][..],
+        ),
+        (
+            "openfoam-decomposed/case.foam",
+            "openfoam_decomposed",
+            2,
+            &["--time", "0", "--cell-arrays", "p"][..],
+        ),
+        (
+            "cube.vtkhdf",
+            "vtkhdf",
+            1,
+            &["--cell-arrays", "pressure"][..],
+        ),
+        (
+            "cube-time.e",
+            "exodus",
+            1,
+            &["--time", "1", "--cell-arrays", "p"][..],
+        ),
     ] {
         let path = fixtures.join(rel);
         let inspect = Command::new(env!("CARGO_BIN_EXE_isogaze"))
@@ -104,8 +142,14 @@ fn cli_normal_access_to_openfoam_vtkhdf_and_exodus_via_adapter() {
             String::from_utf8_lossy(&inspect.stderr)
         );
         let inspect_json = String::from_utf8(inspect.stdout).unwrap();
-        assert!(inspect_json.contains(&format!("\"source_kind\":\"{expected_kind}\"")), "{inspect_json}");
-        assert!(inspect_json.contains("\"backend\":\"VTK\""), "{inspect_json}");
+        assert!(
+            inspect_json.contains(&format!("\"source_kind\":\"{expected_kind}\"")),
+            "{inspect_json}"
+        );
+        assert!(
+            inspect_json.contains("\"backend\":\"VTK\""),
+            "{inspect_json}"
+        );
 
         let validate = Command::new(env!("CARGO_BIN_EXE_isogaze"))
             .env("ISOGAZE_VTK_PYTHON", &python)
@@ -120,8 +164,14 @@ fn cli_normal_access_to_openfoam_vtkhdf_and_exodus_via_adapter() {
             String::from_utf8_lossy(&validate.stderr)
         );
         let validate_json = String::from_utf8(validate.stdout).unwrap();
-        assert!(validate_json.contains("\"status\":\"passed\""), "{validate_json}");
-        assert!(validate_json.contains(&format!("\"cell_count\":{expected_cells}")), "{validate_json}");
+        assert!(
+            validate_json.contains("\"status\":\"passed\""),
+            "{validate_json}"
+        );
+        assert!(
+            validate_json.contains(&format!("\"cell_count\":{expected_cells}")),
+            "{validate_json}"
+        );
     }
 
     // 2. Exodus side_set selection through normal CLI flags
@@ -129,7 +179,16 @@ fn cli_normal_access_to_openfoam_vtkhdf_and_exodus_via_adapter() {
         .env("ISOGAZE_VTK_PYTHON", &python)
         .arg("validate")
         .arg(fixtures.join("cube-sets.e"))
-        .args(["--object-kind", "side_set", "--block", "Unnamed set ID: 8", "--point-arrays", "", "--cell-arrays", ""])
+        .args([
+            "--object-kind",
+            "side_set",
+            "--block",
+            "Unnamed set ID: 8",
+            "--point-arrays",
+            "",
+            "--cell-arrays",
+            "",
+        ])
         .output()
         .unwrap();
     assert!(

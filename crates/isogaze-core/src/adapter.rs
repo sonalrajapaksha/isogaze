@@ -2,7 +2,9 @@
 use crate::{
     Association, Dataset,
     graph::CancellationToken,
-    resources::{Budget, Lease, ResourceError, Resources, supervise_adapter},
+    resources::{
+        Budget, Lease, ResourceError, Resources, SupervisedExit, supervise_adapter_measured,
+    },
     vtk_series::{SeriesError, SourceGeneration},
     vtk_xml::{VtkXmlError, read_vtu_ascii},
 };
@@ -21,8 +23,8 @@ const MAX_REQUEST_BYTES: u64 = 64 * 1024;
 const MAX_RESPONSE_BYTES: u64 = 64 * 1024;
 /// Default supervised adapter per-file output limit (128 MiB).
 pub const DEFAULT_ADAPTER_OUTPUT_LIMIT: u64 = 128 * 1024 * 1024;
-/// Default supervised adapter memory reservation (128 MiB).
-pub const DEFAULT_ADAPTER_MEMORY_RESERVATION: u64 = 128 * 1024 * 1024;
+/// Default supervised adapter reservation and footprint limit (512 MiB).
+pub const DEFAULT_ADAPTER_MEMORY_RESERVATION: u64 = 512 * 1024 * 1024;
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
 /// Formats supported through the isolated VTK compatibility worker.
@@ -93,6 +95,8 @@ pub struct AdapterCatalog {
     pub blocks: Vec<String>,
     pub default_block: Option<String>,
     pub raw_metadata: Value,
+    /// Peak worker footprint sampled while the worker ran; `None` if the platform cannot sample.
+    pub peak_footprint: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -102,7 +106,9 @@ pub struct AdapterConfig {
     pub temporary_root: PathBuf,
     /// The operating system limits each worker-created file to this size.
     pub output_limit: u64,
-    /// Reservation held for the lifetime of the decoded result; not an OS memory limit.
+    /// Reservation held for the lifetime of the decoded result. It is also the worker's footprint
+    /// limit: the supervisor samples the process group and kills it above this value, or refuses
+    /// the request where sampling is unavailable.
     pub memory_reservation: u64,
 }
 
@@ -180,6 +186,8 @@ pub struct AdapterResult {
     pub dataset: Dataset,
     pub metadata: Value,
     pub output_bytes: u64,
+    /// Peak worker footprint sampled while the worker ran (`footprint::metric_name`).
+    pub peak_footprint: Option<u64>,
     _lease: Lease,
 }
 impl std::fmt::Debug for AdapterResult {
@@ -193,6 +201,10 @@ impl std::fmt::Debug for AdapterResult {
 }
 #[derive(Debug, Error)]
 pub enum AdapterError {
+    #[error(
+        "adapter worker exceeded its {limit}-byte memory limit (peak sampled {peak} bytes) and was killed"
+    )]
+    WorkerMemory { limit: u64, peak: u64 },
     #[error("VTK adapter is unavailable: {0}")]
     Unavailable(String),
     #[error("VTK adapter request is unsupported: {0}")]
@@ -294,22 +306,28 @@ pub fn inspect_adapter(
         .arg(&input_path)
         .arg("--response")
         .arg(&response_path);
-    set_file_limit(&mut command, config.output_limit.min(MAX_RESPONSE_BYTES * 4)).map_err(
-        |error| {
-            if error.kind() == std::io::ErrorKind::Unsupported {
-                AdapterError::Unavailable(error.to_string())
-            } else {
-                AdapterError::Io(error)
-            }
-        },
-    )?;
-    let status = supervise_adapter(&mut command, cancellation).map_err(|e| {
-        AdapterError::Unavailable(format!(
-            "cannot start or supervise {}: {e}",
-            config.interpreter.display()
-        ))
+    set_file_limit(
+        &mut command,
+        config.output_limit.min(MAX_RESPONSE_BYTES * 4),
+    )
+    .map_err(|error| {
+        if error.kind() == std::io::ErrorKind::Unsupported {
+            AdapterError::Unavailable(error.to_string())
+        } else {
+            AdapterError::Io(error)
+        }
     })?;
-    let status = status.ok_or(ResourceError::Cancelled)?;
+    let exit =
+        supervise_adapter_measured(&mut command, cancellation, Some(config.memory_reservation))
+            .map_err(|e| {
+                AdapterError::Unavailable(format!(
+                    "cannot start or supervise {}: {e}",
+                    config.interpreter.display()
+                ))
+            })?;
+    check_worker_memory(&exit, config.memory_reservation)?;
+    let peak_footprint = exit.peak_footprint;
+    let status = exit.status.ok_or(ResourceError::Cancelled)?;
     if cancellation.is_cancelled() {
         return Err(ResourceError::Cancelled.into());
     }
@@ -380,7 +398,18 @@ pub fn inspect_adapter(
             .and_then(Value::as_str)
             .map(ToOwned::to_owned),
         raw_metadata: response,
+        peak_footprint,
     })
+}
+
+fn check_worker_memory(exit: &SupervisedExit, limit: u64) -> Result<(), AdapterError> {
+    if exit.over_limit {
+        return Err(AdapterError::WorkerMemory {
+            limit,
+            peak: exit.peak_footprint.unwrap_or(0),
+        });
+    }
+    Ok(())
 }
 
 /// Decode one adapter result. The caller must check generation and cancellation again at publication.
@@ -418,6 +447,7 @@ pub fn read_adapter(
     let lease = budget.try_reserve(Resources {
         memory: config.memory_reservation,
         disk,
+        ..Resources::default()
     })?;
     let directory = PrivateDirectory::create(&config.temporary_root)?;
     let input_path = directory.0.join("request.json");
@@ -476,13 +506,17 @@ pub fn read_adapter(
             AdapterError::Io(error)
         }
     })?;
-    let status = supervise_adapter(&mut command, cancellation).map_err(|e| {
-        AdapterError::Unavailable(format!(
-            "cannot start or supervise {}: {e}",
-            config.interpreter.display()
-        ))
-    })?;
-    let status = status.ok_or(ResourceError::Cancelled)?;
+    let exit =
+        supervise_adapter_measured(&mut command, cancellation, Some(config.memory_reservation))
+            .map_err(|e| {
+                AdapterError::Unavailable(format!(
+                    "cannot start or supervise {}: {e}",
+                    config.interpreter.display()
+                ))
+            })?;
+    check_worker_memory(&exit, config.memory_reservation)?;
+    let peak_footprint = exit.peak_footprint;
+    let status = exit.status.ok_or(ResourceError::Cancelled)?;
     if cancellation.is_cancelled() {
         return Err(ResourceError::Cancelled.into());
     }
@@ -526,6 +560,7 @@ pub fn read_adapter(
         dataset,
         metadata: response,
         output_bytes,
+        peak_footprint,
         _lease: lease,
     })
 }

@@ -4170,8 +4170,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir(&dir).unwrap();
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-        std::fs::copy(root.join("fixtures/phase-02/f-cube.vtu"), dir.join("cube.vtu")).unwrap();
-        std::fs::copy(root.join("fixtures/phase-02/f-mesh.vtu"), dir.join("mesh.vtu")).unwrap();
+        std::fs::copy(
+            root.join("fixtures/phase-02/f-cube.vtu"),
+            dir.join("cube.vtu"),
+        )
+        .unwrap();
+        std::fs::copy(
+            root.join("fixtures/phase-02/f-mesh.vtu"),
+            dir.join("mesh.vtu"),
+        )
+        .unwrap();
         let vtm = dir.join("scene.vtm");
         std::fs::write(
             &vtm,
@@ -4198,12 +4206,19 @@ mod tests {
         app.multiblock_browser.select(vec![0, 1]);
         wait_desktop_idle(&mut app, 10);
         let second_cells = app.active_dataset.as_ref().unwrap().cells.types.len();
-        assert!(second_cells > 1, "expected multi-cell f-mesh leaf, got {second_cells}");
+        assert!(
+            second_cells > 1,
+            "expected multi-cell f-mesh leaf, got {second_cells}"
+        );
         let committed_rev = app.committed_outputs.as_ref().unwrap().revision;
 
         // Unsupported format reports error banner and preserves prior committed state.
         app.open_path(dir.join("unsupported.cgns"), Duration::ZERO);
-        assert!(app.status_banner.as_ref().is_some_and(|(_, is_err)| *is_err));
+        assert!(
+            app.status_banner
+                .as_ref()
+                .is_some_and(|(_, is_err)| *is_err)
+        );
         assert_eq!(
             app.committed_outputs.as_ref().unwrap().revision,
             committed_rev
@@ -4242,13 +4257,25 @@ mod tests {
                 "unexpected source_kind for {rel}; status={:?}",
                 app.status_banner
             );
-            let ds = app
-                .active_dataset
-                .as_ref()
-                .unwrap_or_else(|| panic!("no dataset loaded for {rel}; status={:?}", app.status_banner));
-            assert_eq!(ds.cells.types.len(), expected_cells, "cell count mismatch for {rel}");
-            assert!(app.active_adapter_result.is_some(), "missing adapter lease for {rel}");
-            assert!(app.render_snapshot.is_some(), "missing render snapshot for {rel}");
+            let ds = app.active_dataset.as_ref().unwrap_or_else(|| {
+                panic!(
+                    "no dataset loaded for {rel}; status={:?}",
+                    app.status_banner
+                )
+            });
+            assert_eq!(
+                ds.cells.types.len(),
+                expected_cells,
+                "cell count mismatch for {rel}"
+            );
+            assert!(
+                app.active_adapter_result.is_some(),
+                "missing adapter lease for {rel}"
+            );
+            assert!(
+                app.render_snapshot.is_some(),
+                "missing render snapshot for {rel}"
+            );
         }
     }
 }

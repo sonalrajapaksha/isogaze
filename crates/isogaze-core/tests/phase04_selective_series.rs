@@ -78,6 +78,7 @@ fn admitted_selection_refuses_and_holds_lease_until_drop() {
     let limit = Resources {
         memory: 1024 * 1024,
         disk: 0,
+        ..Resources::default()
     };
     let budget = Budget::new(limit);
     let token = CancellationToken::default();
@@ -89,7 +90,8 @@ fn admitted_selection_refuses_and_holds_lease_until_drop() {
             &budget,
             Resources {
                 memory: limit.memory + 1,
-                disk: 0
+                disk: 0,
+                ..Resources::default()
             },
             &token
         ),

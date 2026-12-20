@@ -42,6 +42,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let budget = Budget::new(Resources {
                 memory: chunk as u64,
                 disk: 0,
+                ..Resources::default()
             });
             let mut sum = 0u64;
             let mut observed_peak = 0;
@@ -77,6 +78,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let budget = Budget::new(Resources {
                 memory: chunk as u64,
                 disk: 0,
+                ..Resources::default()
             });
             let token = CancellationToken::default();
             let mut chunks = 0;

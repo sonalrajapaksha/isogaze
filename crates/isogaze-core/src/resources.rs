@@ -14,6 +14,9 @@ use thiserror::Error;
 pub struct Resources {
     pub memory: u64,
     pub disk: u64,
+    /// Renderer or GPU-shared memory. On unified-memory hosts this is a separate ledger, not a
+    /// measured VRAM figure.
+    pub shared: u64,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -45,16 +48,21 @@ impl Budget {
     /// Reserve peak memory and temporary disk before starting work. Refusal allocates nothing.
     pub fn try_reserve(&self, amount: Resources) -> Result<Lease, ResourceError> {
         let mut account = self.0.lock().unwrap();
-        if amount.memory > account.limit.memory || amount.disk > account.limit.disk {
+        if amount.memory > account.limit.memory
+            || amount.disk > account.limit.disk
+            || amount.shared > account.limit.shared
+        {
             return Err(ResourceError::TooLarge);
         }
         if amount.memory > account.limit.memory - account.used.memory
             || amount.disk > account.limit.disk - account.used.disk
+            || amount.shared > account.limit.shared - account.used.shared
         {
             return Err(ResourceError::Busy);
         }
         account.used.memory += amount.memory;
         account.used.disk += amount.disk;
+        account.used.shared += amount.shared;
         Ok(Lease {
             account: Arc::clone(&self.0),
             amount,
@@ -62,6 +70,9 @@ impl Budget {
     }
     pub fn used(&self) -> Resources {
         self.0.lock().unwrap().used
+    }
+    pub fn limit(&self) -> Resources {
+        self.0.lock().unwrap().limit
     }
 }
 #[derive(Debug)]
@@ -74,6 +85,7 @@ impl Drop for Lease {
         let mut a = self.account.lock().unwrap();
         a.used.memory -= self.amount.memory;
         a.used.disk -= self.amount.disk;
+        a.used.shared -= self.amount.shared;
     }
 }
 
@@ -156,6 +168,17 @@ impl<K: Ord + Clone> ByteCache<K> {
     }
 }
 
+/// Outcome of a supervised adapter run.
+#[derive(Debug, Clone, Copy)]
+pub struct SupervisedExit {
+    /// `None` when cancelled or killed for exceeding the memory limit.
+    pub status: Option<ExitStatus>,
+    /// Largest footprint observed by polling the process group, when the platform can sample it.
+    pub peak_footprint: Option<u64>,
+    /// The group was killed because a sample exceeded the requested limit.
+    pub over_limit: bool,
+}
+
 /// Run an adapter in a separate process group. Cancellation kills the group and reaps its leader.
 /// Descendants that deliberately leave the group require a stronger OS containment mechanism.
 #[cfg(unix)]
@@ -163,9 +186,34 @@ pub fn supervise_adapter(
     command: &mut Command,
     cancellation: &CancellationToken,
 ) -> std::io::Result<Option<ExitStatus>> {
+    Ok(supervise_adapter_measured(command, cancellation, None)?.status)
+}
+
+/// As `supervise_adapter`, additionally sampling the group's memory footprint every poll and
+/// killing the group when a sample exceeds `memory_limit`. A limit on a platform without a
+/// sampler is refused with `ErrorKind::Unsupported` before anything is spawned. The limit is
+/// polled, so an allocation burst shorter than one poll interval can exceed it before the kill.
+#[cfg(unix)]
+pub fn supervise_adapter_measured(
+    command: &mut Command,
+    cancellation: &CancellationToken,
+    memory_limit: Option<u64>,
+) -> std::io::Result<SupervisedExit> {
+    use crate::footprint;
     use std::os::unix::process::CommandExt;
+    if memory_limit.is_some() && !footprint::sampling_available() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "worker memory limits cannot be enforced on this platform",
+        ));
+    }
+    let cancelled = SupervisedExit {
+        status: None,
+        peak_footprint: None,
+        over_limit: false,
+    };
     if cancellation.is_cancelled() {
-        return Ok(None);
+        return Ok(cancelled);
     }
     let mut child = command
         .process_group(0)
@@ -189,11 +237,16 @@ pub fn supervise_adapter(
             }
         }
     };
+    let mut peak: Option<u64> = None;
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
                 terminate()?;
-                return Ok(Some(status));
+                return Ok(SupervisedExit {
+                    status: Some(status),
+                    peak_footprint: peak,
+                    over_limit: false,
+                });
             }
             Ok(None) => {}
             Err(error) => {
@@ -202,12 +255,31 @@ pub fn supervise_adapter(
                 return Err(error);
             }
         }
+        if let Some(sample) = footprint::sample_group(group) {
+            let observed = sample.observed();
+            peak = Some(peak.map_or(observed, |p| p.max(observed)));
+            if memory_limit.is_some_and(|limit| observed > limit) {
+                let killed = terminate();
+                let waited = child.wait();
+                killed?;
+                waited?;
+                return Ok(SupervisedExit {
+                    status: None,
+                    peak_footprint: peak,
+                    over_limit: true,
+                });
+            }
+        }
         if cancellation.is_cancelled() {
             let killed = terminate();
             let waited = child.wait();
             killed?;
             waited?;
-            return Ok(None);
+            return Ok(SupervisedExit {
+                status: None,
+                peak_footprint: peak,
+                over_limit: false,
+            });
         }
         thread::sleep(Duration::from_millis(10));
     }
@@ -218,6 +290,18 @@ pub fn supervise_adapter(
     _command: &mut Command,
     _cancellation: &CancellationToken,
 ) -> std::io::Result<Option<ExitStatus>> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "adapter process-tree isolation is unavailable on this platform",
+    ))
+}
+
+#[cfg(not(unix))]
+pub fn supervise_adapter_measured(
+    _command: &mut Command,
+    _cancellation: &CancellationToken,
+    _memory_limit: Option<u64>,
+) -> std::io::Result<SupervisedExit> {
     Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,
         "adapter process-tree isolation is unavailable on this platform",
@@ -274,6 +358,7 @@ where
     let _lease = budget.try_reserve(Resources {
         memory: buffer_bytes as u64,
         disk: 0,
+        ..Resources::default()
     })?;
     let mut buffer = Vec::new();
     buffer

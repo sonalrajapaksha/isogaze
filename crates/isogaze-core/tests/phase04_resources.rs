@@ -13,18 +13,21 @@ fn admission_refuses_before_allocation_and_releases_on_drop() {
     let budget = Budget::new(Resources {
         memory: 100,
         disk: 50,
+        ..Resources::default()
     });
     let lease = budget
         .try_reserve(Resources {
             memory: 80,
             disk: 40,
+            ..Resources::default()
         })
         .unwrap();
     assert_eq!(
         budget
             .try_reserve(Resources {
                 memory: 21,
-                disk: 0
+                disk: 0,
+                ..Resources::default()
             })
             .unwrap_err(),
         ResourceError::Busy
@@ -33,7 +36,8 @@ fn admission_refuses_before_allocation_and_releases_on_drop() {
         budget
             .try_reserve(Resources {
                 memory: 101,
-                disk: 0
+                disk: 0,
+                ..Resources::default()
             })
             .unwrap_err(),
         ResourceError::TooLarge
@@ -42,7 +46,8 @@ fn admission_refuses_before_allocation_and_releases_on_drop() {
         budget.used(),
         Resources {
             memory: 80,
-            disk: 40
+            disk: 40,
+            ..Resources::default()
         }
     );
     drop(lease);
@@ -158,7 +163,11 @@ fn streaming_reserves_buffer_and_reads_only_selected_range() {
     file.set_len(1_000_000_000).unwrap();
     file.seek(SeekFrom::Start(999_999_992)).unwrap();
     file.write_all(b"selected").unwrap();
-    let budget = Budget::new(Resources { memory: 4, disk: 0 });
+    let budget = Budget::new(Resources {
+        memory: 4,
+        disk: 0,
+        ..Resources::default()
+    });
     let token = CancellationToken::default();
     let mut result = Vec::new();
     let bytes = stream_file_range(

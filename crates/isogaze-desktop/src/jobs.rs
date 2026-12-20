@@ -672,9 +672,7 @@ fn handle_command(
             match kind {
                 SourceKind::VtuAscii | SourceKind::PvdCollection => {
                     let catalog_res = match kind {
-                        SourceKind::VtuAscii => {
-                            catalog_vtu_ascii(&path).map_err(|e| e.to_string())
-                        }
+                        SourceKind::VtuAscii => catalog_vtu_ascii(&path).map_err(|e| e.to_string()),
                         SourceKind::PvdCollection => catalog_vtu_series(&path)
                             .map(|pvd| pvd.reference_frame)
                             .map_err(|e| e.to_string()),
@@ -872,6 +870,7 @@ fn handle_command(
                     let budget = Budget::new(Resources {
                         memory: config.memory_reservation,
                         disk: disk_budget,
+                        ..Resources::default()
                     });
                     let authority = SourceGeneration::default();
                     match read_adapter(
