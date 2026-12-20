@@ -23,6 +23,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let budget = Budget::new(Resources {
         memory: config.memory_reservation,
         disk: config.output_limit * 2 + 1024 * 1024,
+        shared: 0,
     });
     let authority = SourceGeneration::default();
     let request = AdapterRequest {
