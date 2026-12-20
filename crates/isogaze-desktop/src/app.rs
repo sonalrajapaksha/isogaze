@@ -4245,6 +4245,15 @@ mod tests {
             "headless".to_string(),
             false,
         );
+        let budgets = Arc::new(isogaze_core::admission::ProductBudgets::with_limits(
+            isogaze_core::resources::Resources {
+                memory: 2 << 30,
+                disk: 4 << 30,
+                shared: 1 << 30,
+            },
+        ));
+        app.jobs = JobManager::with_budgets(16, Ok(Arc::clone(&budgets))).unwrap();
+        app.multiblock_browser.set_budgets(Ok(budgets));
 
         for (rel, expected_kind, expected_cells) in [
             ("openfoam-cube/case.foam", SourceKind::OpenFoam, 1),
@@ -4253,8 +4262,15 @@ mod tests {
             ("cube.vtkhdf", SourceKind::VtkHdf, 1),
             ("cube-time.e", SourceKind::Exodus, 1),
         ] {
-            app.open_path(fixtures.join(rel), Duration::ZERO);
+            let path = fixtures.join(rel);
+            app.open_path(path.clone(), Duration::ZERO);
             wait_desktop_idle(&mut app, 15);
+            assert_eq!(
+                app.source_path.as_deref(),
+                Some(path.as_path()),
+                "source did not open for {rel}; status={:?}",
+                app.status_banner
+            );
             assert_eq!(
                 app.source_kind,
                 Some(expected_kind),
