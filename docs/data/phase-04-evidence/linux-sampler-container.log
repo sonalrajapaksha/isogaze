@@ -1,0 +1,19 @@
+test malformed_budget_override_is_an_error_not_a_default ... ok
+test refusal_in_each_dimension_holds_nothing_and_names_the_dimension ... ok
+test render_admission_refusal_preserves_existing_admission ... ok
+test vtu_admission_is_refused_before_decode_and_released_on_drop ... ok
+test worker_memory::worker_over_limit_is_killed_and_nothing_stays_reserved ... ok
+test worker_memory::successful_worker_reports_a_peak_footprint_within_its_limit ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+
+     Running tests/phase04_field_stream.rs (/target/debug/deps/phase04_field_stream-aecb405a7a1b054a)
+
+--
+test count_mismatch_is_rejected ... ok
+test cancellation_stops_the_stream_and_releases_the_ledger ... ok
+test refusal_holds_nothing_and_the_next_request_recovers ... ok
+test streams_point_and_cell_fields_exactly_with_a_small_tile ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s
+

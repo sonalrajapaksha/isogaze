@@ -288,6 +288,7 @@ impl MultiblockCatalog {
         let lease = budget.try_reserve(Resources {
             memory: peak_memory,
             disk: 0,
+            ..Resources::default()
         })?;
         let catalog = Self::open_cancellable(path, cancellation)?;
         Ok(AdmittedMultiblockCatalog {
@@ -1073,6 +1074,7 @@ impl MultiblockCatalog {
         let lease = budget.try_reserve(Resources {
             memory: total,
             disk: 0,
+            ..Resources::default()
         })?;
         let mut datasets = Vec::with_capacity(self.blocks.len());
         let (mut points, mut bytes_read, mut bounds) = (0u64, 0u64, None);

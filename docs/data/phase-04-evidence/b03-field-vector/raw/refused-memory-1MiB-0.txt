@@ -1,0 +1,26 @@
+argv: ['/Users/sonalrajapaksha/orca/workspaces/isogaze/phase04-neon-formats/target/release/isogaze', 'field-stats', '/var/folders/nc/bdf517gx35sdwkx6kjtqg3tc0000gn/T/isogaze-b03-wf_8wawe/field.vtu', '--field', 'temperature', '--association', 'point']
+overrides: {'ISOGAZE_MEMORY_BUDGET_BYTES': '1048576'}
+exit_code: 6
+--- stdout ---
+
+--- stderr ---
+isogaze: refused: /var/folders/nc/bdf517gx35sdwkx6kjtqg3tc0000gn/T/isogaze-b03-wf_8wawe/field.vtu needs 5242880 bytes of decode memory but the limit is 1048576 bytes (0 held by open sources); the current source was left unchanged
+        0.16 real         0.00 user         0.00 sys
+            11796480  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+                 938  page reclaims
+                   0  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                   0  voluntary context switches
+                 107  involuntary context switches
+            68851710  instructions retired
+            44482721  cycles elapsed
+             3719648  peak memory footprint
+

@@ -50,6 +50,7 @@ fn assembly_and_preview_agree_and_release_budget() {
     let budget = Budget::new(Resources {
         memory: 1 << 20,
         disk: 0,
+        ..Resources::default()
     });
     let preview = catalog
         .composite_preview(&budget, &CancellationToken::default())
@@ -80,6 +81,7 @@ fn oversize_assembly_is_refused_before_opening_any_block() {
     let budget = Budget::new(Resources {
         memory: 100,
         disk: 0,
+        ..Resources::default()
     });
     let error = catalog
         .assemble_composite(1, 64, &budget, &CancellationToken::default())

@@ -80,6 +80,7 @@ fn bounds_discovery_respects_budget_and_cancellation() {
     let tiny = Budget::new(Resources {
         memory: 1024,
         disk: 0,
+        ..Resources::default()
     });
     assert!(matches!(
         catalog_vtu_ascii_with_bounds_admitted(&fixture, &tiny, &CancellationToken::default()),
@@ -92,6 +93,7 @@ fn bounds_discovery_respects_budget_and_cancellation() {
     let tight = Budget::new(Resources {
         memory: 64 * 1024,
         disk: 0,
+        ..Resources::default()
     });
     let (catalog, bounds) =
         catalog_vtu_ascii_with_bounds_admitted(&fixture, &tight, &CancellationToken::default())

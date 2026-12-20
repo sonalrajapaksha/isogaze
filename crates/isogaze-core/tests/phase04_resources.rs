@@ -24,18 +24,21 @@ fn admission_refuses_before_allocation_and_releases_on_drop() {
     let budget = Budget::new(Resources {
         memory: 100,
         disk: 50,
+        ..Resources::default()
     });
     let lease = budget
         .try_reserve(Resources {
             memory: 80,
             disk: 40,
+            ..Resources::default()
         })
         .unwrap();
     assert_eq!(
         budget
             .try_reserve(Resources {
                 memory: 21,
-                disk: 0
+                disk: 0,
+                ..Resources::default()
             })
             .unwrap_err(),
         ResourceError::Busy
@@ -44,7 +47,8 @@ fn admission_refuses_before_allocation_and_releases_on_drop() {
         budget
             .try_reserve(Resources {
                 memory: 101,
-                disk: 0
+                disk: 0,
+                ..Resources::default()
             })
             .unwrap_err(),
         ResourceError::TooLarge
@@ -54,14 +58,16 @@ fn admission_refuses_before_allocation_and_releases_on_drop() {
         snap.used,
         Resources {
             memory: 80,
-            disk: 40
+            disk: 40,
+            ..Resources::default()
         }
     );
     assert_eq!(
         snap.peak_used,
         Resources {
             memory: 80,
-            disk: 40
+            disk: 40,
+            ..Resources::default()
         }
     );
     assert_eq!(snap.active_leases, 1);
@@ -99,7 +105,11 @@ fn projected_chunks_and_cache_are_bounded_and_isolated_by_key() {
 
 #[test]
 fn budgeted_cache_reserves_memory_and_separates_canonical_keys() {
-    let budget = Budget::new(Resources { memory: 8, disk: 0 });
+    let budget = Budget::new(Resources {
+        memory: 8,
+        disk: 0,
+        ..Resources::default()
+    });
     let mut cache = BudgetedCache::<CacheKey>::new(6, &budget).unwrap();
     assert_eq!(budget.used().memory, 6);
     let k1 = CacheKey {
@@ -184,6 +194,7 @@ fn spill_file_enforces_disk_budget_and_cleans_up_on_drop() {
     let budget = Budget::new(Resources {
         memory: 0,
         disk: 1024,
+        ..Resources::default()
     });
     let spill_path;
     {
@@ -224,6 +235,7 @@ fn fault_injected_allocation_refusal_preserves_budget_and_recovery() {
     let budget = Budget::new(Resources {
         memory: 1024,
         disk: 0,
+        ..Resources::default()
     });
     let token = CancellationToken::default();
     // Fault-inject allocation refusal for buffers > 4 bytes.
@@ -287,6 +299,7 @@ fn graph_execution_participates_in_budget_admission() {
     let tiny = Budget::new(Resources {
         memory: peak - 1,
         disk: 0,
+        ..Resources::default()
     });
     assert_eq!(
         execute_graph_admitted(
@@ -305,6 +318,7 @@ fn graph_execution_participates_in_budget_admission() {
     let ok_budget = Budget::new(Resources {
         memory: peak * 2,
         disk: 0,
+        ..Resources::default()
     });
     let admitted = execute_graph_admitted(
         &graph,
@@ -493,7 +507,11 @@ fn streaming_reserves_buffer_and_reads_only_selected_range() {
     file.set_len(1_000_000_000).unwrap();
     file.seek(SeekFrom::Start(999_999_992)).unwrap();
     file.write_all(b"selected").unwrap();
-    let budget = Budget::new(Resources { memory: 4, disk: 0 });
+    let budget = Budget::new(Resources {
+        memory: 4,
+        disk: 0,
+        ..Resources::default()
+    });
     let token = CancellationToken::default();
     let mut result = Vec::new();
     let bytes = stream_file_range(

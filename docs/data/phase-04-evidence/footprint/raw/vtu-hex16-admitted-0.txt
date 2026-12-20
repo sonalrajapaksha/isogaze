@@ -1,0 +1,27 @@
+argv: ['/Users/sonalrajapaksha/orca/workspaces/isogaze/phase04-neon-formats/target/release/isogaze', 'validate', '/var/folders/nc/bdf517gx35sdwkx6kjtqg3tc0000gn/T/isogaze-footprint-b9skezdr/hex16.vtu']
+overrides: {}
+exit_code: 0
+--- stdout (first 4096 bytes) ---
+{"status":"passed","file":"/var/folders/nc/bdf517gx35sdwkx6kjtqg3tc0000gn/T/isogaze-footprint-b9skezdr/hex16.vtu","schema_version":1,"source_generation":1,"point_count":4913,"cell_count":4096,"bounds":[[0.00000000000000000,16.00000000000000000],[0.00000000000000000,16.00000000000000000],[0.00000000000000000,16.00000000000000000]],"fields":[{"name":"temperature","association":"point","dtype":"Float64","components":1,"tuples":4913},{"name":"pressure","association":"cell","dtype":"Float64","components":1,"tuples":4096}]}
+
+--- stderr ---
+{"resource_report":{"limit":{"memory":5153960700,"staging":30152382450,"shared":6012954150},"held":{"memory":18777391,"staging":0,"shared":34917440},"worker_peak_footprint":null,"worker_metric":"phys_footprint"}}
+        0.00 real         0.00 user         0.00 sys
+             3719168  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+                 374  page reclaims
+                   0  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                   0  voluntary context switches
+                   4  involuntary context switches
+            35876555  instructions retired
+             9305849  cycles elapsed
+             2621728  peak memory footprint
+

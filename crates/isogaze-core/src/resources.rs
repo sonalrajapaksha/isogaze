@@ -24,6 +24,8 @@ static NEXT_SPILL_ID: AtomicU64 = AtomicU64::new(0);
 pub struct Resources {
     pub memory: u64,
     pub disk: u64,
+    /// Renderer or GPU-shared memory, a separate ledger from process memory.
+    pub shared: u64,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -73,18 +75,24 @@ impl Budget {
     /// Reserve peak memory and temporary disk before starting work. Refusal allocates nothing.
     pub fn try_reserve(&self, amount: Resources) -> Result<Lease, ResourceError> {
         let mut account = self.0.lock().unwrap();
-        if amount.memory > account.limit.memory || amount.disk > account.limit.disk {
+        if amount.memory > account.limit.memory
+            || amount.disk > account.limit.disk
+            || amount.shared > account.limit.shared
+        {
             account.refusals = account.refusals.saturating_add(1);
             return Err(ResourceError::TooLarge);
         }
         if amount.memory > account.limit.memory - account.used.memory
             || amount.disk > account.limit.disk - account.used.disk
+            || amount.shared > account.limit.shared - account.used.shared
         {
             account.refusals = account.refusals.saturating_add(1);
             return Err(ResourceError::Busy);
         }
         account.used.memory += amount.memory;
         account.used.disk += amount.disk;
+        account.used.shared += amount.shared;
+        account.peak_used.shared = account.peak_used.shared.max(account.used.shared);
         account.peak_used.memory = account.peak_used.memory.max(account.used.memory);
         account.peak_used.disk = account.peak_used.disk.max(account.used.disk);
         account.active_leases += 1;
@@ -107,6 +115,7 @@ impl Budget {
         Resources {
             memory: a.limit.memory.saturating_sub(a.used.memory),
             disk: a.limit.disk.saturating_sub(a.used.disk),
+            shared: a.limit.shared.saturating_sub(a.used.shared),
         }
     }
 
@@ -143,6 +152,7 @@ impl Drop for Lease {
         let mut a = self.account.lock().unwrap();
         a.used.memory -= self.amount.memory;
         a.used.disk -= self.amount.disk;
+        a.used.shared -= self.amount.shared;
         a.active_leases = a.active_leases.saturating_sub(1);
     }
 }
@@ -556,6 +566,7 @@ impl<K: Ord + Clone> BudgetedCache<K> {
         let lease = budget.try_reserve(Resources {
             memory: limit as u64,
             disk: 0,
+            ..Resources::default()
         })?;
         Ok(Self {
             cache: ByteCache::new(limit),
@@ -621,6 +632,7 @@ impl SpillFile {
         let lease = budget.try_reserve(Resources {
             memory: 0,
             disk: max_bytes,
+            ..Resources::default()
         })?;
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -950,6 +962,64 @@ pub fn supervise_adapter(
     ))
 }
 
+/// Outcome of a supervised run that also sampled the worker's memory footprint.
+#[derive(Debug, Clone, Copy)]
+pub struct SupervisedExit {
+    /// `None` when cancelled or killed for exceeding the memory limit.
+    pub status: Option<ExitStatus>,
+    /// Largest footprint observed by polling the process group, when the platform can sample it.
+    /// A worker that exits within one poll interval can finish with no sample (`None`).
+    pub peak_footprint: Option<u64>,
+    /// The group was killed because a sample exceeded the requested limit.
+    pub over_limit: bool,
+}
+
+/// Run an adapter like `supervise_adapter`, sampling the group's footprint every 10 ms and
+/// killing it when a sample exceeds `memory_limit`. A limit on a platform without a sampler is
+/// refused with `ErrorKind::Unsupported` before anything is spawned. The limit is polled, so a
+/// burst shorter than one poll interval can exceed it before the kill.
+pub fn supervise_adapter_measured(
+    command: &mut Command,
+    cancellation: &CancellationToken,
+    memory_limit: Option<u64>,
+) -> std::io::Result<SupervisedExit> {
+    let policy = ContainmentPolicy {
+        mode: ContainmentMode::ProcessGroup,
+        grace_period: Duration::ZERO,
+        poll_interval: Duration::from_millis(2),
+    };
+    let measured =
+        supervise_adapter_with_policy_measured(command, cancellation, policy, memory_limit)?;
+    Ok(SupervisedExit {
+        status: match measured.outcome {
+            SupervisedOutcome::Exited(status) => Some(status),
+            SupervisedOutcome::Cancelled { .. } => None,
+        },
+        peak_footprint: measured.peak_footprint,
+        over_limit: measured.over_limit,
+    })
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct MeasuredOutcome {
+    pub outcome: SupervisedOutcome,
+    pub peak_footprint: Option<u64>,
+    pub over_limit: bool,
+}
+
+#[cfg(not(unix))]
+pub fn supervise_adapter_with_policy_measured(
+    _command: &mut Command,
+    _cancellation: &CancellationToken,
+    _policy: ContainmentPolicy,
+    _memory_limit: Option<u64>,
+) -> std::io::Result<MeasuredOutcome> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "adapter process-tree isolation is unavailable on this platform",
+    ))
+}
+
 /// Supervise an adapter with graceful `SIGTERM` -> `SIGKILL` escalation within `policy.grace_period`.
 /// On Linux, also configures `PR_SET_PDEATHSIG` so child dies if parent terminates abnormally.
 #[cfg(unix)]
@@ -958,7 +1028,26 @@ pub fn supervise_adapter_with_policy(
     cancellation: &CancellationToken,
     policy: ContainmentPolicy,
 ) -> std::io::Result<SupervisedOutcome> {
+    Ok(supervise_adapter_with_policy_measured(command, cancellation, policy, None)?.outcome)
+}
+
+/// As `supervise_adapter_with_policy`, with footprint sampling and an optional memory limit.
+#[cfg(unix)]
+pub fn supervise_adapter_with_policy_measured(
+    command: &mut Command,
+    cancellation: &CancellationToken,
+    policy: ContainmentPolicy,
+    memory_limit: Option<u64>,
+) -> std::io::Result<MeasuredOutcome> {
+    use crate::footprint;
     use std::os::unix::process::CommandExt;
+
+    if memory_limit.is_some() && !footprint::sampling_available() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "worker memory limits cannot be enforced on this platform",
+        ));
+    }
 
     if policy.mode == ContainmentMode::NoFork {
         return Err(std::io::Error::new(
@@ -967,9 +1056,13 @@ pub fn supervise_adapter_with_policy(
         ));
     }
     if cancellation.is_cancelled() {
-        return Ok(SupervisedOutcome::Cancelled {
-            escalated_to_kill: false,
-            stop_elapsed: Duration::ZERO,
+        return Ok(MeasuredOutcome {
+            outcome: SupervisedOutcome::Cancelled {
+                escalated_to_kill: false,
+                stop_elapsed: Duration::ZERO,
+            },
+            peak_footprint: None,
+            over_limit: false,
         });
     }
 
@@ -1005,18 +1098,47 @@ pub fn supervise_adapter_with_policy(
         }
     };
     let poll = policy.poll_interval.max(Duration::from_millis(1));
+    let sample_every = Duration::from_millis(10);
+    let mut last_sample: Option<Instant> = None;
+    let mut peak: Option<u64> = None;
 
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
                 signal_group(libc::SIGKILL)?;
-                return Ok(SupervisedOutcome::Exited(status));
+                return Ok(MeasuredOutcome {
+                    outcome: SupervisedOutcome::Exited(status),
+                    peak_footprint: peak,
+                    over_limit: false,
+                });
             }
             Ok(None) => {}
             Err(error) => {
                 let _ = signal_group(libc::SIGKILL);
                 let _ = child.wait();
                 return Err(error);
+            }
+        }
+        if last_sample.is_none_or(|at| at.elapsed() >= sample_every)
+            && let Some(sample) = footprint::sample_group(group)
+        {
+            last_sample = Some(Instant::now());
+            let observed = sample.observed();
+            peak = Some(peak.map_or(observed, |p| p.max(observed)));
+            if memory_limit.is_some_and(|limit| observed > limit) {
+                let cancel_start = Instant::now();
+                let killed = signal_group(libc::SIGKILL);
+                let waited = child.wait();
+                killed?;
+                waited?;
+                return Ok(MeasuredOutcome {
+                    outcome: SupervisedOutcome::Cancelled {
+                        escalated_to_kill: true,
+                        stop_elapsed: cancel_start.elapsed(),
+                    },
+                    peak_footprint: peak,
+                    over_limit: true,
+                });
             }
         }
         if cancellation.is_cancelled() {
@@ -1029,9 +1151,13 @@ pub fn supervise_adapter_with_policy(
                     match child.try_wait() {
                         Ok(Some(_)) => {
                             let _ = signal_group(libc::SIGKILL);
-                            return Ok(SupervisedOutcome::Cancelled {
-                                escalated_to_kill: false,
-                                stop_elapsed: cancel_start.elapsed(),
+                            return Ok(MeasuredOutcome {
+                                outcome: SupervisedOutcome::Cancelled {
+                                    escalated_to_kill: false,
+                                    stop_elapsed: cancel_start.elapsed(),
+                                },
+                                peak_footprint: peak,
+                                over_limit: false,
                             });
                         }
                         Ok(None) => {}
@@ -1050,9 +1176,13 @@ pub fn supervise_adapter_with_policy(
             let waited = child.wait();
             killed?;
             waited?;
-            return Ok(SupervisedOutcome::Cancelled {
-                escalated_to_kill: escalated,
-                stop_elapsed: cancel_start.elapsed(),
+            return Ok(MeasuredOutcome {
+                outcome: SupervisedOutcome::Cancelled {
+                    escalated_to_kill: escalated,
+                    stop_elapsed: cancel_start.elapsed(),
+                },
+                peak_footprint: peak,
+                over_limit: false,
             });
         }
         thread::sleep(poll);
@@ -1160,6 +1290,7 @@ where
     let _lease = budget.try_reserve(Resources {
         memory: buffer_bytes as u64,
         disk: 0,
+        ..Resources::default()
     })?;
     let mut buffer = try_alloc_bytes(buffer_bytes, alloc_fault_limit)?;
     file.seek(SeekFrom::Start(range.start))?;

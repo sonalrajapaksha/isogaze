@@ -144,6 +144,7 @@ pub fn execute_graph_admitted(
     let lease = budget.try_reserve(Resources {
         memory: peak_memory,
         disk: 0,
+        ..Resources::default()
     })?;
     let outputs = execute_graph(graph, source, authoritative_revision, cancellation)?;
     Ok(AdmittedExecution {

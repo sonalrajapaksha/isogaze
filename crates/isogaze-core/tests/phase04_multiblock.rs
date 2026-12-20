@@ -173,6 +173,7 @@ fn disposable_index_accelerates_reload_and_invalidates_on_version_or_source_chan
     let budget = Budget::new(Resources {
         memory: 64 * 1024,
         disk: 0,
+        ..Resources::default()
     });
     let admitted = MultiblockCatalog::open_admitted(
         &manifest,
@@ -192,6 +193,7 @@ fn disposable_index_accelerates_reload_and_invalidates_on_version_or_source_chan
             Resources {
                 memory: 32 * 1024,
                 disk: 0,
+                ..Resources::default()
             },
             &CancellationToken::default(),
         )
@@ -207,6 +209,7 @@ fn disposable_index_accelerates_reload_and_invalidates_on_version_or_source_chan
             Resources {
                 memory: 32 * 1024,
                 disk: 0,
+                ..Resources::default()
             },
             &CancellationToken::default()
         ),

@@ -56,7 +56,7 @@ fn config(dir: &TestDir, worker: PathBuf, limit: u64) -> AdapterConfig {
         worker,
         temporary_root: dir.0.clone(),
         output_limit: limit,
-        memory_reservation: 65536,
+        memory_reservation: 268_435_456,
     }
 }
 fn request() -> AdapterRequest {
@@ -72,8 +72,9 @@ fn request() -> AdapterRequest {
 }
 fn budget() -> Budget {
     Budget::new(Resources {
-        memory: 131072,
+        memory: 536_870_912,
         disk: 1048576,
+        ..Resources::default()
     })
 }
 const SUCCESS: &str = r#"import json,sys,shutil
@@ -104,7 +105,7 @@ fn supervised_success_holds_reservation_and_cleans_private_files() {
         Some(135.)
     );
     assert!(result.output_bytes > 0);
-    assert_eq!(budget.used().memory, 65536);
+    assert_eq!(budget.used().memory, 268_435_456);
     dir.assert_clean();
     drop(result);
     assert_eq!(budget.used(), Resources::default());
@@ -257,7 +258,11 @@ fn rejects_insufficient_budget_before_starting_worker() {
         dir.worker("raise RuntimeError('should not run')\n"),
         32768,
     );
-    let budget = Budget::new(Resources { memory: 1, disk: 1 });
+    let budget = Budget::new(Resources {
+        memory: 1,
+        disk: 1,
+        ..Resources::default()
+    });
     let generation = SourceGeneration::default();
     assert!(matches!(
         read_adapter(

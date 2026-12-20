@@ -184,6 +184,8 @@ pub struct DesktopApp {
     source_kind: Option<SourceKind>,
     opened_source: Option<Arc<OpenedSource>>,
     active_adapter_result: Option<Arc<isogaze_core::adapter::AdapterResult>>,
+    /// Budget reservations for the open source; replaced only when a new source loads.
+    active_admission: Option<Arc<isogaze_core::admission::SourceAdmission>>,
     last_multiblock_revision: u64,
     pending_catalog: Option<VtuCatalog>,
     active_dataset: Option<Arc<Dataset>>,
@@ -281,6 +283,8 @@ impl DesktopApp {
         let hook_caps = hooks.capabilities();
         let bundled_fixtures = discover_workspace_fixtures();
         let jobs = JobManager::new(16).expect("bounded desktop job queue");
+        let mut multiblock_browser = crate::multiblock_browser::MultiblockBrowser::default();
+        multiblock_browser.set_budgets(jobs.budgets_result());
         let layout_preset = LayoutPreset::DefaultSplit;
 
         let mut app = Self {
@@ -296,7 +300,7 @@ impl DesktopApp {
                 config.virtual_catalog_entries,
                 config.virtual_catalog_entries,
             ),
-            multiblock_browser: crate::multiblock_browser::MultiblockBrowser::default(),
+            multiblock_browser,
             catalog_filter: String::new(),
             catalog_sort: SortOrder::IdAsc,
             catalog_visible_rows_rendered: 0,
@@ -311,6 +315,7 @@ impl DesktopApp {
             source_kind: None,
             opened_source: None,
             active_adapter_result: None,
+            active_admission: None,
             last_multiblock_revision: 0,
             pending_catalog: None,
             active_dataset: None,
@@ -471,6 +476,7 @@ impl DesktopApp {
             let ds = Arc::clone(&snap.output);
             self.opened_source = None;
             self.active_adapter_result = None;
+            self.active_admission = None;
             self.workflow_project = None;
             self.committed_workflow = None;
             self.active_dataset = Some(Arc::clone(&ds));
@@ -511,6 +517,7 @@ impl DesktopApp {
                     dataset,
                     time_series,
                     adapter_result,
+                    admission,
                     ..
                 } => {
                     let label = file_label(&path);
@@ -518,6 +525,7 @@ impl DesktopApp {
                     self.source_kind = Some(kind);
                     self.opened_source = opened_source.clone();
                     self.active_adapter_result = adapter_result;
+                    self.active_admission = admission;
                     self.recent_sources.push(path.clone());
                     self.active_dataset = Some(dataset.clone());
                     self.active_field = self

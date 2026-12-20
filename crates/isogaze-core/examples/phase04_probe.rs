@@ -63,6 +63,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let budget = Budget::new(Resources {
                 memory: 8 * 1024 * 1024,
                 disk: 0,
+                ..Resources::default()
             });
             let (catalog, bounds) = catalog_vtu_ascii_with_bounds_admitted(
                 &args[2],
@@ -104,7 +105,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let cap = policy
                 .combined_unified_cap_bytes
                 .ok_or("unified memory required")?;
-            let refusal_budget = Budget::new(Resources { memory: 1, disk: 0 });
+            let refusal_budget = Budget::new(Resources {
+                memory: 1,
+                disk: 0,
+                ..Resources::default()
+            });
             if !matches!(
                 catalog_vtu_ascii_with_bounds_admitted(
                     &args[2],
@@ -119,6 +124,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let budget = Budget::new(Resources {
                 memory: cap,
                 disk: 0,
+                ..Resources::default()
             });
             let before = process_memory_usage()?;
             let process_bytes = before
@@ -127,10 +133,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let process_lease = budget.try_reserve(Resources {
                 memory: process_bytes,
                 disk: 0,
+                ..Resources::default()
             })?;
             let staging_lease = budget.try_reserve(Resources {
                 memory: 1024 * 1024,
                 disk: 0,
+                ..Resources::default()
             })?;
             let mut staging = vec![0u8; 1024 * 1024];
             staging.fill(1);
@@ -282,6 +290,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let budget = Budget::new(Resources {
                 memory: 4 * 1024 * 1024 * 1024,
                 disk: 0,
+                ..Resources::default()
             });
             let token = CancellationToken::default();
             let run_preview = || -> Result<u128, Box<dyn std::error::Error>> {
@@ -401,6 +410,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let budget = Budget::new(Resources {
                 memory: chunk as u64,
                 disk: 0,
+                ..Resources::default()
             });
             let mut sum = 0u64;
             let mut observed_peak = 0;
@@ -444,6 +454,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .min(64 * 1024 * 1024)
                     .max(chunk as u64),
                 disk: 0,
+                ..Resources::default()
             });
             let mut sum = 0u64;
             let bytes = stream_file_range(
@@ -481,6 +492,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let budget = Budget::new(Resources {
                 memory: 1024 * 1024,
                 disk: 1024 * 1024,
+                ..Resources::default()
             });
             let token = CancellationToken::default();
 
@@ -488,6 +500,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let refusal = budget.try_reserve(Resources {
                 memory: 2 * 1024 * 1024,
                 disk: 0,
+                ..Resources::default()
             });
             if refusal.unwrap_err() != ResourceError::TooLarge {
                 return Err("expected TooLarge refusal".into());
@@ -654,6 +667,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let budget = Budget::new(Resources {
                 memory: chunk as u64,
                 disk: 0,
+                ..Resources::default()
             });
             let token = CancellationToken::default();
             let mut chunks = 0;

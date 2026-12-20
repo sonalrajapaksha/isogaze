@@ -48,6 +48,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let budget = Budget::new(Resources {
                 memory: 128 * 1024 * 1024,
                 disk: 0,
+                ..Resources::default()
             });
             for trial in 0..trials {
                 let start = Instant::now();
@@ -59,6 +60,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Resources {
                         memory: 128 * 1024 * 1024,
                         disk: 0,
+                        ..Resources::default()
                     },
                     &CancellationToken::default(),
                 )?;

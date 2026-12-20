@@ -221,6 +221,7 @@ fn select_buffers_and_reserve(
             if let Ok(lease) = budget.try_reserve(Resources {
                 memory: mem,
                 disk: 0,
+                ..Resources::default()
             }) {
                 return Ok((DEFAULT_READER_BUFFER_BYTES, workers, Some(lease)));
             }
@@ -230,6 +231,7 @@ fn select_buffers_and_reserve(
     if let Ok(lease) = budget.try_reserve(Resources {
         memory: DEFAULT_READER_BUFFER_BYTES as u64,
         disk: 0,
+        ..Resources::default()
     }) {
         return Ok((DEFAULT_READER_BUFFER_BYTES, 1, Some(lease)));
     }
@@ -237,12 +239,13 @@ fn select_buffers_and_reserve(
     let lease = budget.try_reserve(Resources {
         memory: MIN_READER_BUFFER_BYTES as u64,
         disk: 0,
+        ..Resources::default()
     })?;
     Ok((MIN_READER_BUFFER_BYTES, 1, Some(lease)))
 }
 
 #[inline]
-fn parse_fast_f64(bytes: &[u8]) -> Option<f64> {
+pub(crate) fn parse_fast_f64(bytes: &[u8]) -> Option<f64> {
     if bytes.is_empty() {
         return None;
     }

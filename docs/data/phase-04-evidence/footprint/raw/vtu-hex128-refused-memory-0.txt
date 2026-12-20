@@ -1,0 +1,26 @@
+argv: ['/Users/sonalrajapaksha/orca/workspaces/isogaze/phase04-neon-formats/target/release/isogaze', 'validate', '/var/folders/nc/bdf517gx35sdwkx6kjtqg3tc0000gn/T/isogaze-footprint-b9skezdr/hex128.vtu']
+overrides: {'ISOGAZE_MEMORY_BUDGET_BYTES': '54077484'}
+exit_code: 6
+--- stdout (first 4096 bytes) ---
+
+--- stderr ---
+isogaze: refused: /var/folders/nc/bdf517gx35sdwkx6kjtqg3tc0000gn/T/isogaze-footprint-b9skezdr/hex128.vtu needs 1044734258 bytes of decode memory but the limit is 54077484 bytes (0 held by open sources); the current source was left unchanged
+        0.12 real         0.10 user         0.02 sys
+             1900544  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+                 263  page reclaims
+                   0  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                   0  voluntary context switches
+                  13  involuntary context switches
+          2121912887  instructions retired
+           416604599  cycles elapsed
+              934152  peak memory footprint
+

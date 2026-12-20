@@ -1,0 +1,27 @@
+argv: ['/Users/sonalrajapaksha/orca/workspaces/isogaze/phase04-neon-formats/target/release/isogaze', 'field-stats', '/var/folders/nc/bdf517gx35sdwkx6kjtqg3tc0000gn/T/isogaze-b03-njfe3rdk/field.vtu', '--field', 'temperature', '--association', 'point']
+overrides: {}
+exit_code: 0
+--- stdout ---
+{"status":"passed","file":"/var/folders/nc/bdf517gx35sdwkx6kjtqg3tc0000gn/T/isogaze-b03-njfe3rdk/field.vtu","field":"temperature","association":"point","components":1,"count":1781000000,"min":0,"max":999,"sum":889609500000,"mean":499.5,"non_finite":0,"file_bytes":17614090651,"bytes_read":17614090585,"tile_kind":"metal-shared","tile_bytes":8388608,"reserved":{"memory":5242880,"staging":0,"shared":8388608},"gpu_before":{"name":"Apple M2","unified":true,"recommended_max_working_set":5726633984,"current_allocated":65536},"gpu_during":{"name":"Apple M2","unified":true,"recommended_max_working_set":5726633984,"current_allocated":8454144}}
+
+--- stderr ---
+{"resource_report":{"host":{"total":8589934592,"available":1487339520},"limit":{"memory":838680576,"staging":19498575850,"shared":838680576},"held":{"memory":5242880,"staging":0,"shared":8388608},"worker_peak_footprint":null,"worker_metric":"phys_footprint"}}
+       22.92 real        14.79 user         2.46 sys
+            13533184  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+                1473  page reclaims
+                1563  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                 450  voluntary context switches
+               49514  involuntary context switches
+        322021264853  instructions retired
+         55103542531  cycles elapsed
+            12992968  peak memory footprint
+
