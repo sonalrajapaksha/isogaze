@@ -797,21 +797,22 @@ fn handle_command(
                     }
                 }
                 SourceKind::VtmMultiblock => {
-                    let catalog = match MultiblockCatalog::open_cancellable(&path, &cancellation) {
-                        Ok(cat) => cat,
-                        Err(MultiblockError::Cancelled) => {
-                            let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
-                            return;
-                        }
-                        Err(err) => {
-                            let _ = event_tx.send(JobEvent::Failed {
-                                job_id,
-                                revision,
-                                error: err.to_string(),
-                            });
-                            return;
-                        }
-                    };
+                    let catalog =
+                        match MultiblockCatalog::open_with_persistent_index(&path, &cancellation) {
+                            Ok((cat, _)) => cat,
+                            Err(MultiblockError::Cancelled) => {
+                                let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                                return;
+                            }
+                            Err(err) => {
+                                let _ = event_tx.send(JobEvent::Failed {
+                                    job_id,
+                                    revision,
+                                    error: err.to_string(),
+                                });
+                                return;
+                            }
+                        };
                     let Some(first) = catalog.block(0) else {
                         let _ = event_tx.send(JobEvent::Failed {
                             job_id,

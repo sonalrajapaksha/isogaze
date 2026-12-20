@@ -2,6 +2,7 @@
 use crate::{
     Association, Dataset,
     graph::CancellationToken,
+    multiblock_cache,
     multiblock_index::{self, LEAF_BIT, LeafStore, TreeNode},
     resources::{Budget, Lease, ResourceError, Resources},
     vtk_bounds::{BoundsError, catalog_vtu_ascii_with_bounds_admitted},
@@ -49,6 +50,14 @@ pub struct CatalogPage<T> {
     pub total: usize,
     pub offset: usize,
     pub items: Vec<T>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersistentOpen {
+    pub loaded: bool,
+    pub written: bool,
+    pub index_bytes: u64,
+    pub index_path: Option<PathBuf>,
 }
 
 /// Statistics from opening or expanding via the disposable binary catalog index.
@@ -507,9 +516,18 @@ impl MultiblockCatalog {
         index_path: impl AsRef<Path>,
         version: u32,
     ) -> Result<u64, MultiblockError> {
-        let manifest_path = manifest_path.as_ref();
-        let index_path = index_path.as_ref();
-        let fingerprint = file_fingerprint(manifest_path)?;
+        let fingerprint = file_fingerprint(manifest_path.as_ref())?;
+        self.write_index_stamped(fingerprint, index_path.as_ref(), version, u64::MAX, None)
+    }
+
+    fn write_index_stamped(
+        &self,
+        fingerprint: (u64, u128),
+        index_path: &Path,
+        version: u32,
+        max_bytes: u64,
+        cancellation: Option<&CancellationToken>,
+    ) -> Result<u64, MultiblockError> {
         let bytes = multiblock_index::encode(
             version,
             fingerprint,
@@ -518,6 +536,14 @@ impl MultiblockCatalog {
             &self.node_by_path,
         )
         .ok_or_else(|| MultiblockError::Unsupported("catalog is too large to index".into()))?;
+        if bytes.len() as u64 > max_bytes {
+            return Err(MultiblockError::Unsupported(
+                "index exceeds the cache size limit".into(),
+            ));
+        }
+        if let Some(token) = cancellation {
+            check_cancel(token)?;
+        }
         let tmp_path = index_path.with_extension(format!(
             "tmp-{}-{:?}",
             std::process::id(),
@@ -538,6 +564,84 @@ impl MultiblockCatalog {
 
     /// Open using a disposable binary index if its format version and source fingerprint match;
     /// otherwise fall back to parsing the original XML manifest without mutating the source.
+    pub fn open_with_persistent_index(
+        manifest_path: impl AsRef<Path>,
+        cancellation: &CancellationToken,
+    ) -> Result<(Self, PersistentOpen), MultiblockError> {
+        let manifest_path = manifest_path.as_ref();
+        check_cancel(cancellation)?;
+        let mut outcome = PersistentOpen {
+            loaded: false,
+            written: false,
+            index_bytes: 0,
+            index_path: None,
+        };
+        let cancelled = || cancellation.is_cancelled();
+        let Some(index_path) = multiblock_cache::index_path_for(manifest_path) else {
+            return Ok((
+                Self::open_cancellable(manifest_path, cancellation)?,
+                outcome,
+            ));
+        };
+        let Some(_guard) = multiblock_cache::lock_manifest(manifest_path, &cancelled) else {
+            check_cancel(cancellation)?;
+            return Ok((
+                Self::open_cancellable(manifest_path, cancellation)?,
+                outcome,
+            ));
+        };
+        outcome.index_path = Some(index_path.clone());
+        if let Ok(Some((catalog, bytes))) = Self::try_load_disposable_index(
+            manifest_path,
+            &index_path,
+            DISPOSABLE_INDEX_VERSION,
+            cancellation,
+        ) {
+            outcome.loaded = true;
+            outcome.index_bytes = bytes;
+            return Ok((catalog, outcome));
+        }
+        check_cancel(cancellation)?;
+        let mut stable = None;
+        let mut last = None;
+        for _ in 0..2 {
+            let before = file_fingerprint(manifest_path)?;
+            let catalog = Self::open_cancellable(manifest_path, cancellation)?;
+            check_cancel(cancellation)?;
+            let after = file_fingerprint(manifest_path)?;
+            if before == after {
+                stable = Some((catalog, before));
+                break;
+            }
+            last = Some(catalog);
+        }
+        let Some((catalog, stamp)) = stable else {
+            let catalog = last.ok_or(MultiblockError::Cancelled)?;
+            return Ok((catalog, outcome));
+        };
+        if let Some(dir) = index_path.parent()
+            && multiblock_cache::prepare_dir(dir).is_ok()
+            && multiblock_cache::may_replace(&index_path)
+        {
+            match catalog.write_index_stamped(
+                stamp,
+                &index_path,
+                DISPOSABLE_INDEX_VERSION,
+                multiblock_cache::MAX_CACHE_BYTES,
+                Some(cancellation),
+            ) {
+                Ok(bytes) => {
+                    outcome.written = true;
+                    outcome.index_bytes = bytes;
+                    multiblock_cache::prune(dir, &index_path);
+                }
+                Err(MultiblockError::Cancelled) => return Err(MultiblockError::Cancelled),
+                Err(_) => {}
+            }
+        }
+        Ok((catalog, outcome))
+    }
+
     pub fn open_with_disposable_index(
         manifest_path: impl AsRef<Path>,
         index_path: impl AsRef<Path>,

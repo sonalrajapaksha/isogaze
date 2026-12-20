@@ -5,7 +5,7 @@ use isogaze_core::{
     admission::{ProductBudgets, SourceAdmission, SourceEstimate},
     graph::CancellationToken,
     publication::{PublicationSink, PublicationTicket},
-    vtk_multiblock::{DISPOSABLE_INDEX_VERSION, IndexOpenStats, MultiblockCatalog},
+    vtk_multiblock::{DISPOSABLE_INDEX_VERSION, IndexOpenStats, MultiblockCatalog, PersistentOpen},
 };
 use std::{
     collections::BTreeMap,
@@ -21,7 +21,16 @@ use std::{
 const DEFAULT_PAGE_SIZE: usize = 100;
 
 enum Event {
-    Catalog(Result<(Arc<MultiblockCatalog>, IndexOpenStats), String>),
+    Catalog(
+        Result<
+            (
+                Arc<MultiblockCatalog>,
+                IndexOpenStats,
+                Option<PersistentOpen>,
+            ),
+            String,
+        >,
+    ),
     Selection(Result<SourceAdmission, String>),
 }
 
@@ -63,6 +72,7 @@ pub struct MultiblockBrowser {
     search_limit: usize,
     visible_rows: Vec<VisibleRow>,
     last_open_used_index: bool,
+    last_persistent_open: Option<PersistentOpen>,
     budgets: Result<Arc<ProductBudgets>, String>,
     /// Reservations for the published leaf; replaced only after a newer leaf publishes.
     admission: Option<SourceAdmission>,
@@ -88,6 +98,7 @@ impl Default for MultiblockBrowser {
             search_limit: DEFAULT_PAGE_SIZE,
             visible_rows: Vec::new(),
             last_open_used_index: false,
+            last_persistent_open: None,
             budgets: ProductBudgets::detect(&std::env::temp_dir())
                 .map(Arc::new)
                 .map_err(|e| e.to_string()),
@@ -103,6 +114,11 @@ impl MultiblockBrowser {
     }
 
     pub fn open_path(&mut self, path: PathBuf) {
+        self.path = path.display().to_string();
+        self.open_persistent();
+    }
+
+    pub fn open_path_unindexed(&mut self, path: PathBuf) {
         self.path = path.display().to_string();
         self.open_with_optional_index(None);
     }
@@ -122,6 +138,10 @@ impl MultiblockBrowser {
 
     pub fn status(&self) -> &str {
         &self.status
+    }
+
+    pub fn last_persistent_open(&self) -> Option<&PersistentOpen> {
+        self.last_persistent_open.as_ref()
     }
 
     pub fn last_open_used_index(&self) -> bool {
@@ -187,7 +207,35 @@ impl MultiblockBrowser {
     }
 
     fn open(&mut self) {
-        self.open_with_optional_index(None);
+        self.open_persistent();
+    }
+
+    fn open_persistent(&mut self) {
+        if self.active.is_some() {
+            return;
+        }
+        let token = CancellationToken::default();
+        self.active = Some(token.clone());
+        self.cancelling = false;
+        let path = PathBuf::from(self.path.trim());
+        let tx = self.tx.clone();
+        self.status = "Reading hierarchy…".into();
+        thread::spawn(move || {
+            let result = MultiblockCatalog::open_with_persistent_index(path, &token)
+                .map(|(cat, outcome)| {
+                    let stats = IndexOpenStats {
+                        used_cache: outcome.loaded,
+                        index_bytes_read: if outcome.loaded {
+                            outcome.index_bytes
+                        } else {
+                            0
+                        },
+                    };
+                    (Arc::new(cat), stats, Some(outcome))
+                })
+                .map_err(|e| e.to_string());
+            let _ = tx.send(Event::Catalog(result));
+        });
     }
 
     fn open_with_optional_index(&mut self, index_path: Option<PathBuf>) {
@@ -208,7 +256,7 @@ impl MultiblockBrowser {
                     DISPOSABLE_INDEX_VERSION,
                     &token,
                 )
-                .map(|(cat, stats)| (Arc::new(cat), stats))
+                .map(|(cat, stats)| (Arc::new(cat), stats, None))
                 .map_err(|e| e.to_string()),
                 None => MultiblockCatalog::open_cancellable(path, &token)
                     .map(|cat| {
@@ -218,6 +266,7 @@ impl MultiblockBrowser {
                                 used_cache: false,
                                 index_bytes_read: 0,
                             },
+                            None,
                         )
                     })
                     .map_err(|e| e.to_string()),
@@ -305,8 +354,9 @@ impl MultiblockBrowser {
             self.active = None;
             self.cancelling = false;
             match event {
-                Event::Catalog(Ok((catalog, stats))) => {
+                Event::Catalog(Ok((catalog, stats, outcome))) => {
                     self.last_open_used_index = stats.used_cache;
+                    self.last_persistent_open = outcome;
                     self.status = format!(
                         "{} leaves ({} top-level groups{})",
                         catalog.block_count(),
@@ -555,6 +605,16 @@ mod tests {
     use super::*;
     use std::{fs, path::PathBuf, time::Instant};
 
+    fn isolate_cache() {
+        static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        DIR.get_or_init(|| {
+            let dir =
+                std::env::temp_dir().join(format!("isogaze-browser-cache-{}", std::process::id()));
+            unsafe { std::env::set_var(isogaze_core::multiblock_cache::INDEX_CACHE_DIR_ENV, &dir) };
+            dir
+        });
+    }
+
     fn wait(browser: &mut MultiblockBrowser) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while browser.is_busy() && Instant::now() < deadline {
@@ -571,6 +631,7 @@ mod tests {
             std::process::id(),
             thread::current().id()
         ));
+        isolate_cache();
         fs::create_dir(&dir).unwrap();
         fs::write(dir.join("mesh.vtm"), r#"<VTKFile type="vtkMultiBlockDataSet"><vtkMultiBlockDataSet><Block index="3"><DataSet index="4" name="cube_leaf" file="cube.vtu"/><DataSet index="5" name="missing_leaf" file="missing.vtu"/></Block></vtkMultiBlockDataSet></VTKFile>"#).unwrap();
         let fixture =
@@ -604,6 +665,44 @@ mod tests {
             browser.ui(ui);
         });
         output.textures_delta.clear();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn production_open_builds_persistent_index_then_reopens_from_it_off_the_ui_thread() {
+        let dir =
+            std::env::temp_dir().join(format!("isogaze-browser-persist-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir(&dir).unwrap();
+        unsafe {
+            std::env::set_var(
+                isogaze_core::multiblock_cache::INDEX_CACHE_DIR_ENV,
+                dir.join("cache"),
+            )
+        };
+        let manifest = dir.join("mesh.vtm");
+        fs::write(&manifest, r#"<VTKFile type="vtkMultiBlockDataSet"><vtkMultiBlockDataSet><Block index="0"><DataSet index="0" file="a.vtu"/><DataSet index="1" file="b.vtu"/></Block></vtkMultiBlockDataSet></VTKFile>"#).unwrap();
+        let mut browser = MultiblockBrowser::default();
+        browser.open_path(manifest.clone());
+        assert!(browser.is_busy());
+        wait(&mut browser);
+        assert!(!browser.last_open_used_index());
+        assert!(browser.last_persistent_open().unwrap().written);
+        browser.open_path(manifest.clone());
+        wait(&mut browser);
+        assert!(browser.last_open_used_index());
+        assert_eq!(browser.leaf_count(), 2);
+        assert!(browser.status().contains("indexed"));
+        fs::write(
+            &manifest,
+            fs::read_to_string(&manifest)
+                .unwrap()
+                .replace("b.vtu", "bb.vtu"),
+        )
+        .unwrap();
+        browser.open_path(manifest);
+        wait(&mut browser);
+        assert!(!browser.last_open_used_index());
         fs::remove_dir_all(dir).unwrap();
     }
 }

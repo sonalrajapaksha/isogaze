@@ -12,6 +12,7 @@ pub mod export;
 pub mod footprint;
 pub mod gpu;
 pub mod graph;
+pub mod multiblock_cache;
 mod multiblock_index;
 pub mod operators;
 pub mod project;

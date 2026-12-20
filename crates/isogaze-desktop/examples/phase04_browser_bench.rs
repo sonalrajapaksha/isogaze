@@ -32,10 +32,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let count: usize = args[2].parse()?;
     let trials: usize = args[3].parse()?;
     let mut browser = MultiblockBrowser::default();
-    browser.open_path(manifest.clone());
-    wait(&mut browser)?;
-    if browser.leaf_count() != count {
-        return Err("wrong catalog".into());
+    for phase in ["first_open", "reopen", "reopen"] {
+        let start = Instant::now();
+        browser.open_path(manifest.clone());
+        let call_us = start.elapsed().as_micros();
+        wait(&mut browser)?;
+        let complete_us = start.elapsed().as_micros();
+        if browser.leaf_count() != count {
+            return Err("wrong catalog".into());
+        }
+        let used = u8::from(browser.last_open_used_index());
+        println!("{phase},{count},0,{call_us},{complete_us},{used},0,0");
     }
     let ctx = egui::Context::default();
     frame(&ctx, &mut browser);

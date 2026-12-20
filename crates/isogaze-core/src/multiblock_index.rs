@@ -441,11 +441,18 @@ pub(crate) fn read_cancellable(
     cancelled: &dyn Fn() -> bool,
 ) -> std::io::Result<Option<Vec<u8>>> {
     use std::io::Read;
+    let meta = std::fs::symlink_metadata(path)?;
+    if !meta.is_file() || meta.len() > crate::multiblock_cache::MAX_CACHE_BYTES {
+        return Ok(None);
+    }
     let mut file = std::fs::File::open(path)?;
     let len = file.metadata()?.len();
     let Ok(len) = usize::try_from(len) else {
         return Ok(None);
     };
+    if len > crate::multiblock_cache::MAX_CACHE_BYTES as usize {
+        return Ok(None);
+    }
     let mut out = Vec::new();
     out.try_reserve_exact(len).map_err(std::io::Error::other)?;
     let mut chunk = vec![0u8; POLL_BYTES];
