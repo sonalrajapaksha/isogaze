@@ -1,0 +1,4 @@
+{"variant": "aligned", "bytes": 519904, "chunks": [40, 40, 40], "compression": null}
+{"variant": "pathological", "bytes": 519904, "chunks": [1, 40, 40], "compression": null}
+{"variant": "aligned_gzip", "bytes": 82444, "chunks": [40, 40, 40], "compression": "gzip"}
+{"variant": "pathological_gzip", "bytes": 84358, "chunks": [1, 40, 40], "compression": "gzip"}

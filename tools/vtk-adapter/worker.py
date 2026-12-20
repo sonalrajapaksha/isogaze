@@ -445,7 +445,14 @@ def run(request):
                     if unknown:
                         raise Unsupported(f'unknown arrays: {sorted(unknown)}')
 
-                if explicit_projection or len(selected_time_names) < len(time_dirs):
+                # A mesh written at an unselected time can remain active later.
+                # VTK needs the full timeline to resolve it, so do not stage such cases.
+                mesh_roots = [os.path.join(case_dir, p) for p in proc_names] if proc_names else [case_dir]
+                has_moving_mesh = any(
+                    os.path.isdir(os.path.join(root, name, 'polyMesh'))
+                    for root in mesh_roots for _, name in time_dirs
+                )
+                if not has_moving_mesh and (explicit_projection or len(selected_time_names) < len(time_dirs)):
                     try:
                         staging_ctx = tempfile.TemporaryDirectory(prefix='isogaze-foam-view-')
                         effective_source, has_moving_mesh = _stage_openfoam_view(

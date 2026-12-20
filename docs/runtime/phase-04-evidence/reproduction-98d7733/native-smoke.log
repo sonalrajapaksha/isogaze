@@ -1,0 +1,18 @@
+   Compiling isogaze-core v0.1.0 (/Users/sonalrajapaksha/orca/workspaces/isogaze/phase04-neon-resources/crates/isogaze-core)
+   Compiling isogaze-desktop v0.1.0 (/Users/sonalrajapaksha/orca/workspaces/isogaze/phase04-neon-resources/crates/isogaze-desktop)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.99s
+     Running `target/debug/isogaze-desktop --smoke`
+=== Isogaze Phase 03 Desktop Smoke Report (eframe + wgpu + egui_dock + AccessKit) ===
+wgpu_adapter=Apple M2 (Metal, IntegratedGpu, driver='')
+startup_to_first_frame_ms=28.54
+frames_observed=15 frame_dt_p50_ms=66.69 frame_dt_p95_ms=230.42
+accesskit_nodes: filter=TextInput(label=Some("Catalog filter"), labelled_by=[#6474470376083588016]) time_entry=TextInput(label=Some("Physical time"), labelled_by=[#12947090620535758461]) checkbox=CheckBox(label=Some("fluid_core_rank_00000"), labelled_by=[]) dock_button=Button(label=Some("Layout: Bottom Inspector [D]"), labelled_by=[]) viewport_image=Image(label=Some("VTK 3D viewport"), labelled_by=[]) field_combo=ComboBox(label=Some("Color field"), labelled_by=[]) colormap_combo=ComboBox(label=Some("Color map"), labelled_by=[]) rep_combo=ComboBox(label=Some("Representation"), labelled_by=[]) keyboard_focus_verified=true
+catalog_virtual_rows_rendered_last_frame=21 (out of 50006 logical entries)
+  step0_open_pressure: source=channel.pvd rev=1 hash=0x8dccbdf463cde8f9 pixels=48702 virtual_rows_drawn=21 pick=Some((14, Some(112.0)))
+  step1_velocity_orbit_focus: field=U focus_verified=true pressure_vs_velocity_diff=true orbit_diff=true glyphs=45 vel_hash=0xaf00cae87a1a7b56
+  step2_dock_catalog: layout=Bottom Inspector tabs=6->6 selected_ids=2
+  step3_openfoam_workflow_exact: rev=1 sig=0x90ff3c2bcf91cf47 t=Some(0.75) surface_area=18.000 slice_polys=8 slice_area=4.000 slice_mean=Some(128.0) contour_area=1.000 threshold_cells=8 history_time_mean=Some(121.75)
+  step4_cancel_preserves_exact: stale_while_running=true cancel_acked=true preserved=Some((1, "exact"))
+  step5_save_and_safe_reopen: saved=true fingerprint_matches=true path=/Users/sonalrajapaksha/orca/workspaces/isogaze/phase04-neon-resources/target/debug/.isogaze-phase03-desktop-smoke-90688/channel-smoke.isogaze.json
+  step6_reopen_parity_and_preview_guard: rev=3 sig_parity=true slice_mean=Some(128.0) preview_export_refused=true
+  step7_exact_exports_and_cancel: artifacts=[csv-history=203B(sha256=876d7a86dc29), csv-slice=1194B(sha256=fb45c99aa93e), svg-figure=3712B(sha256=122526c76115), png-figure=1152849B(sha256=d5acd0338ff4)] export_cancel_preserved=true

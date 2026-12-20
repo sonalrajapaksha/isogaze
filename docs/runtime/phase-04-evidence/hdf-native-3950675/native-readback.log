@@ -1,0 +1,6 @@
+pointer_release_to_gpu_readback_us,1, 398990,2000,1400
+pointer_release_to_gpu_readback_us,2, 36496,2000,1400
+pointer_release_to_gpu_readback_us,3, 22723,2000,1400
+pointer_release_to_gpu_readback_us,4, 27412,2000,1400
+pointer_release_to_gpu_readback_us,5, 21651,2000,1400
+pointer_release_to_gpu_readback_us,6, 26293,2000,1400

@@ -1,4 +1,5 @@
 import json
+import re
 import gzip
 import shutil
 from pathlib import Path
@@ -245,6 +246,32 @@ class AdapterTests(unittest.TestCase):
                 self.assertIsNone(mesh.GetCellData().GetArray('q'))
                 vals = sorted(mesh.GetCellData().GetArray('p').GetTuple1(i) for i in range(2))
                 self.assertEqual(vals, [expected_base, expected_base + 1.0])
+
+    def test_openfoam_unselected_mesh_change_keeps_full_timeline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            case = tmp_path / 'case'
+            shutil.copytree(FIXTURES / 'openfoam-cube', case)
+            shutil.copytree(case / '1', case / '2')
+            shutil.copytree(case / 'constant/polyMesh', case / '1/polyMesh')
+            points = case / '1/polyMesh/points'
+            points.write_text(re.sub(r'(?m)^\((\d+) (\d+) (\d+)\)$',
+                                     lambda m: f'({int(m[1]) + 2} {m[2]} {m[3]})', points.read_text()))
+            output = tmp_path / 'selected.vtu'
+            request = {
+                'format': 'openfoam', 'source': str(case / 'case.foam'),
+                'output': str(output), 'time': 2.0, 'block': 'internalMesh',
+                'point_arrays': [], 'cell_arrays': ['p'],
+            }
+            process = subprocess.run([sys.executable, str(WORKER)], input=json.dumps(request), text=True, capture_output=True)
+            self.assertEqual(process.returncode, 0, process.stderr + process.stdout)
+            result = json.loads(process.stdout)
+            self.assertEqual(result['selective_path'], 'vtk_direct')
+            self.assertFalse(result['projection_pushed_down'])
+            reader = vtkXMLUnstructuredGridReader()
+            reader.SetFileName(str(output))
+            reader.Update()
+            self.assertEqual(reader.GetOutput().GetBounds(), (2.0, 3.0, 0.0, 1.0, 0.0, 1.0))
 
 if __name__ == '__main__':
     unittest.main()

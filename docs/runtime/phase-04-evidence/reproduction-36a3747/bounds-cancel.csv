@@ -1,0 +1,11 @@
+kind,trial,elapsed_us,peak_rss_bytes,result_values
+bounds_cancel,0,1825,4358144,25
+bounds_cancel,1,1275,4390912,25
+bounds_cancel,2,1259,4358144,25
+bounds_cancel,3,2109,4390912,25
+bounds_cancel,4,1332,4390912,25
+bounds_cancel,5,1542,4390912,25
+bounds_cancel,6,1037,4390912,25
+bounds_cancel,7,1110,4374528,25
+bounds_cancel,8,717,4374528,25
+bounds_cancel,9,635,4374528,25

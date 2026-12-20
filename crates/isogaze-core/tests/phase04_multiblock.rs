@@ -1,7 +1,11 @@
 use isogaze_core::{
     Association,
     graph::CancellationToken,
-    vtk_multiblock::{MultiblockCatalog, MultiblockError},
+    resources::{Budget, ResourceError, Resources},
+    vtk_multiblock::{
+        DISPOSABLE_INDEX_VERSION, MultiblockCatalog, MultiblockError,
+        inspect_disposable_index_header, remove_disposable_index,
+    },
     vtk_series::SourceGeneration,
 };
 use std::{
@@ -34,6 +38,29 @@ fn selects_nested_leaf_without_visiting_other_files() {
         fs::metadata(&manifest).unwrap().len()
     );
     assert_eq!(catalog.blocks[1].indices, [2, 5]);
+    assert_eq!(
+        catalog.lookup_block(&[2, 5]),
+        catalog.lookup_block_linear(&[2, 5])
+    );
+
+    // Indexed paged children and search.
+    let root_page = catalog.children_page(&[], 0, 10).unwrap();
+    assert_eq!(root_page.total, 2);
+    assert!(root_page.items[0].is_leaf);
+    assert!(!root_page.items[1].is_leaf);
+    assert_eq!(root_page.items[1].subtree_leaf_count, 1);
+
+    let group_page = catalog.children_page(&[2], 0, 10).unwrap();
+    assert_eq!(group_page.total, 1);
+    assert_eq!(group_page.items[0].indices, vec![2, 5]);
+
+    let exact_search = catalog.search_leaves_page("2/5", 0, 10);
+    assert_eq!(exact_search.total, 1);
+    assert_eq!(exact_search.items, vec![1]);
+    let name_search = catalog.search_leaves_page("CUBE", 0, 10);
+    assert_eq!(name_search.total, 1);
+    assert_eq!(name_search.items, vec![1]);
+
     let projection = [(Association::Cell, "pressure".to_owned())];
     let selected = catalog
         .read_block_with_stats(&[2, 5], 7, Some(&projection))
@@ -80,6 +107,118 @@ fn selects_nested_leaf_without_visiting_other_files() {
         catalog.read_block_cancellable(&[2, 5], 7, None, &token),
         Err(MultiblockError::Cancelled)
     ));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn disposable_index_accelerates_reload_and_invalidates_on_version_or_source_change() {
+    let dir = std::env::temp_dir().join(format!(
+        "isogaze-vtm-idx-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&dir).unwrap();
+    let manifest = dir.join("mesh.vtm");
+    let index = dir.join("mesh.vtm.igidx");
+    let original_xml = r#"<VTKFile type="vtkMultiBlockDataSet"><vtkMultiBlockDataSet><Block index="0"><DataSet index="0" name="a" file="cube.vtu"/><DataSet index="1" name="b" file="cube.vtu"/></Block><Block index="1"><DataSet index="0" name="c" file="cube.vtu"/></Block></vtkMultiBlockDataSet></VTKFile>"#;
+    fs::write(&manifest, original_xml).unwrap();
+
+    let catalog = MultiblockCatalog::open(&manifest).unwrap();
+    let written = catalog.write_disposable_index(&manifest, &index).unwrap();
+    assert!(written > 0);
+    assert_eq!(
+        inspect_disposable_index_header(&index).unwrap(),
+        Some((DISPOSABLE_INDEX_VERSION, original_xml.len() as u64, 3))
+    );
+
+    // Matching version + source fingerprint loads from disposable index without XML parse.
+    let (reloaded, stats) = MultiblockCatalog::open_with_disposable_index(
+        &manifest,
+        &index,
+        DISPOSABLE_INDEX_VERSION,
+        &CancellationToken::default(),
+    )
+    .unwrap();
+    assert!(stats.used_cache);
+    assert_eq!(stats.index_bytes_read, written);
+    assert_eq!(reloaded.blocks, catalog.blocks);
+    assert_eq!(
+        reloaded.children_page(&[0], 1, 1).unwrap().items[0].indices,
+        vec![0, 1]
+    );
+
+    // Version bump invalidates disposable cache cleanly and falls back to original XML.
+    let (fallback, stats) = MultiblockCatalog::open_with_disposable_index(
+        &manifest,
+        &index,
+        DISPOSABLE_INDEX_VERSION + 1,
+        &CancellationToken::default(),
+    )
+    .unwrap();
+    assert!(!stats.used_cache);
+    assert_eq!(fallback.blocks.len(), 3);
+
+    // Rollback removes disposable index while leaving original manifest untouched.
+    remove_disposable_index(&index).unwrap();
+    assert!(!index.exists());
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), original_xml);
+
+    // Budget-admitted open and leaf read hold and release reservations.
+    let fixture =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu");
+    fs::copy(fixture, dir.join("cube.vtu")).unwrap();
+    let budget = Budget::new(Resources {
+        memory: 64 * 1024,
+        disk: 0,
+        ..Resources::default()
+    });
+    let admitted = MultiblockCatalog::open_admitted(
+        &manifest,
+        &budget,
+        16 * 1024,
+        &CancellationToken::default(),
+    )
+    .unwrap();
+    assert_eq!(budget.used().memory, 16 * 1024);
+    let block = admitted
+        .catalog
+        .read_block_admitted(
+            &[1, 0],
+            1,
+            None,
+            &budget,
+            Resources {
+                memory: 32 * 1024,
+                disk: 0,
+                ..Resources::default()
+            },
+            &CancellationToken::default(),
+        )
+        .unwrap();
+    assert_eq!(budget.used().memory, 48 * 1024);
+    assert_eq!(block.selected.dataset.points.len(), 8);
+    assert!(matches!(
+        admitted.catalog.read_block_admitted(
+            &[0, 0],
+            1,
+            None,
+            &budget,
+            Resources {
+                memory: 32 * 1024,
+                disk: 0,
+                ..Resources::default()
+            },
+            &CancellationToken::default()
+        ),
+        Err(MultiblockError::Resource(ResourceError::Busy))
+    ));
+    drop(block);
+    drop(admitted);
+    assert_eq!(budget.used(), Resources::default());
+
     fs::remove_dir_all(dir).unwrap();
 }
 

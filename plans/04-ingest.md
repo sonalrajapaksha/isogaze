@@ -8,3 +8,5 @@ Requires Phase 03. Use [ingest](../docs/data/ingest.md), [format matrix](../docs
 4. Complete the remaining P0 compatibility pilot paths and publish fixture coverage; carry missing variants to the Phase 07 entry gate.
 
 Exit with B01–B04 and B09 evidence for implemented paths, including large hierarchical selection/cancel and a selected request over RAM-scale data. Preserve original inputs and invalidate disposable cache versions during rollback.
+
+See the [Phase 04 closeout](../docs/product/phase-04-status.md) for implementation and benchmark evidence.

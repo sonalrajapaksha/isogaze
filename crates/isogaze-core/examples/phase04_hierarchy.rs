@@ -1,39 +1,125 @@
-//! B02/B09 hierarchy smoke probe for tools/phase04_hierarchy_bench.py.
+//! B02/B09 hierarchy probe for tools/phase04_hierarchy_bench.py.
 use isogaze_core::{
     graph::CancellationToken,
     publication::PublicationSink,
-    vtk_multiblock::{MultiblockCatalog, MultiblockError, read_and_publish_block},
+    vtk_multiblock::{
+        DISPOSABLE_INDEX_VERSION, MultiblockCatalog, MultiblockError, read_and_publish_block,
+        remove_disposable_index,
+    },
     vtk_xml::read_vtu_ascii,
 };
 use std::{
+    path::Path,
     sync::{Arc, Barrier},
     thread,
     time::{Duration, Instant},
 };
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
     let path = &args[1];
     let count: usize = args[2].parse()?;
     let trials: usize = args[3].parse()?;
     let last = count.checked_sub(1).ok_or("empty hierarchy")?;
+    let target = [last / 1000, last % 1000];
+    let index_path = Path::new(path).with_extension("vtm.igidx");
+
+    let mut built_index = false;
     for trial in 0..trials {
         let start = Instant::now();
         let catalog = MultiblockCatalog::open(path)?;
         let elapsed = start.elapsed().as_micros();
-        if catalog.blocks.len() != count
-            || catalog.blocks[last].indices != [last / 1000, last % 1000]
-        {
+        if catalog.blocks.len() != count || catalog.blocks[last].indices != target {
             return Err("catalog mismatch".into());
         }
         println!("open,{count},{trial},{elapsed},{}", catalog.blocks.len());
-        let start = Instant::now();
-        let dataset = catalog.read_block(&[last / 1000, last % 1000], 1, None)?;
-        let elapsed = start.elapsed().as_micros();
-        if dataset.points.len() != 8 {
-            return Err("selected block mismatch".into());
+
+        if !built_index {
+            catalog.write_disposable_index(path, &index_path)?;
+            built_index = true;
         }
-        println!("select,{count},{trial},{elapsed},{}", dataset.points.len());
+        let start = Instant::now();
+        let (idx_catalog, stats) = MultiblockCatalog::open_with_disposable_index(
+            path,
+            &index_path,
+            DISPOSABLE_INDEX_VERSION,
+            &CancellationToken::default(),
+        )?;
+        let elapsed = start.elapsed().as_micros();
+        if !stats.used_cache || idx_catalog.blocks.len() != count {
+            return Err("disposable index reload failed".into());
+        }
+        println!(
+            "open_indexed,{count},{trial},{elapsed},{}",
+            idx_catalog.blocks.len()
+        );
+
+        // Lazy page expansion of the last parent group (100 rows).
+        let start = Instant::now();
+        let page = catalog
+            .children_page(&[last / 1000], 0, 100)
+            .ok_or("parent group missing")?;
+        let elapsed = start.elapsed().as_micros();
+        println!("expand_page,{count},{trial},{elapsed},{}", page.items.len());
+
+        // Alternate order to reduce cache and time drift bias.
+        for indexed in if trial % 2 == 0 {
+            [true, false]
+        } else {
+            [false, true]
+        } {
+            let start = Instant::now();
+            for _ in 0..1000 {
+                let entry = if indexed {
+                    catalog.lookup_block(&target)
+                } else {
+                    catalog.lookup_block_linear(&target)
+                }
+                .ok_or("lookup failed")?;
+                if entry.indices != target {
+                    return Err("lookup returned wrong block".into());
+                }
+                std::hint::black_box(entry);
+            }
+            println!(
+                "lookup_{}_1000,{count},{trial},{},1000",
+                if indexed { "indexed" } else { "linear" },
+                start.elapsed().as_micros()
+            );
+        }
+        for indexed in if trial % 2 == 0 {
+            [true, false]
+        } else {
+            [false, true]
+        } {
+            let start = Instant::now();
+            let read = if indexed {
+                catalog.read_block_with_stats(&target, 1, None)?
+            } else {
+                catalog.read_block_unindexed_with_stats(
+                    &target,
+                    1,
+                    None,
+                    &CancellationToken::default(),
+                )?
+            };
+            let elapsed = start.elapsed().as_micros();
+            if read.dataset.points.len() != 8 || read.files_opened != 1 {
+                return Err("selected block mismatch".into());
+            }
+            println!(
+                "{},{count},{trial},{elapsed},{}",
+                if indexed {
+                    "select"
+                } else {
+                    "select_unindexed"
+                },
+                read.dataset.points.len()
+            );
+        }
     }
+    let _ = remove_disposable_index(&index_path);
+
     for trial in 0..if count >= 160_000 { trials } else { 0 } {
         let barrier = Arc::new(Barrier::new(2));
         let ready = Arc::clone(&barrier);
@@ -56,7 +142,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("cancel,{count},{trial},{elapsed},0");
     }
     if count >= 160_000 {
-        let fixture = std::path::Path::new(path)
+        let fixture = Path::new(path)
             .parent()
             .ok_or("missing parent")?
             .join("selected.vtu");
@@ -73,14 +159,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let path = path.clone();
             let worker = thread::spawn(move || {
                 ready.wait();
-                read_and_publish_block(
-                    path,
-                    &[last / 1000, last % 1000],
-                    2,
-                    None,
-                    &worker_sink,
-                    &worker_ticket,
-                )
+                read_and_publish_block(path, &target, 2, None, &worker_sink, &worker_ticket)
             });
             barrier.wait();
             thread::sleep(Duration::from_millis(1));

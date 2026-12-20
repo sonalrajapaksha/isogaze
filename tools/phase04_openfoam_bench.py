@@ -525,7 +525,7 @@ def main():
         excluded_count, requested_bytes, effective_target = plan_target_layout(args, free_before)
         excluded = field_names(excluded_count)
         nx, ny, nz = args.dims
-        headroom_guard = int(args.headroom_gb * 0.75 * 1e9) if args.target_gb is not None else None
+        headroom_guard = int(args.headroom_gb * 1e9) if args.target_gb is not None else None
         if args.target_gb is None:
             estimated = args.partitions * (args.times * (1 + excluded_count) + 5) * max(8192, nx * ny * nz * 24)
             if free_before < estimated + 512 * 1024 ** 2:
@@ -607,9 +607,11 @@ def main():
             if not sel.get('p_fopen') or not sel.get('p_fread_bytes'):
                 raise RuntimeError('selected trace did not observe expected pressure reads')
             if sel.get('q_fopen', -1) != 0 or sel.get('q_fread_bytes', -1) != 0 or sel.get('q_bytes', -1) != 0:
-                raise RuntimeError(f'selected path unexpectedly read excluded q: {sel}')
+                raise RuntimeError(f'selected path unexpectedly read an excluded q field: {sel}')
             if not base_batch.get('q_fread_bytes') or not base_step.get('q_fread_bytes'):
                 raise RuntimeError('baseline trace did not observe excluded-field positive control')
+            if len(excluded) > 1 and not base_batch.get('numbered_q_fopen'):
+                raise RuntimeError('baseline trace did not observe numbered excluded fields')
             if sel.get('mesh_fopen') != single_trace.get('mesh_fopen'):
                 raise RuntimeError(
                     f"expected topology reuse (mesh_fopen {sel.get('mesh_fopen')} == single-step {single_trace.get('mesh_fopen')})"

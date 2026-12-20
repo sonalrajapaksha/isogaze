@@ -1,22 +1,40 @@
-//! Resource primitives for readers. Callers must hold leases for the lifetime of allocations.
+//! Resource accounting, admission, spill, bounded caching, shared cancellation, and
+//! platform-aware adapter containment primitives.
+//! Callers must hold leases for the lifetime of reserved allocations.
 use crate::graph::CancellationToken;
 use std::{
     collections::{BTreeMap, VecDeque},
+    fs::{self, File, OpenOptions},
+    io::{Read, Seek, SeekFrom, Write},
     ops::Range,
+    path::{Path, PathBuf},
     process::{Command, ExitStatus, Stdio},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     thread,
-    time::Duration,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use thiserror::Error;
+
+static NEXT_SPILL_ID: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Resources {
     pub memory: u64,
     pub disk: u64,
-    /// Renderer or GPU-shared memory. On unified-memory hosts this is a separate ledger, not a
-    /// measured VRAM figure.
+    /// Renderer or GPU-shared memory, a separate ledger from process memory.
     pub shared: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BudgetSnapshot {
+    pub limit: Resources,
+    pub used: Resources,
+    pub peak_used: Resources,
+    pub active_leases: usize,
+    pub refusals: u64,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -35,16 +53,25 @@ pub enum ResourceError {
 struct Account {
     limit: Resources,
     used: Resources,
+    peak_used: Resources,
+    active_leases: usize,
+    refusals: u64,
 }
+
 #[derive(Debug, Clone)]
 pub struct Budget(Arc<Mutex<Account>>);
+
 impl Budget {
     pub fn new(limit: Resources) -> Self {
         Self(Arc::new(Mutex::new(Account {
             limit,
             used: Resources::default(),
+            peak_used: Resources::default(),
+            active_leases: 0,
+            refusals: 0,
         })))
     }
+
     /// Reserve peak memory and temporary disk before starting work. Refusal allocates nothing.
     pub fn try_reserve(&self, amount: Resources) -> Result<Lease, ResourceError> {
         let mut account = self.0.lock().unwrap();
@@ -52,41 +79,379 @@ impl Budget {
             || amount.disk > account.limit.disk
             || amount.shared > account.limit.shared
         {
+            account.refusals = account.refusals.saturating_add(1);
             return Err(ResourceError::TooLarge);
         }
         if amount.memory > account.limit.memory - account.used.memory
             || amount.disk > account.limit.disk - account.used.disk
             || amount.shared > account.limit.shared - account.used.shared
         {
+            account.refusals = account.refusals.saturating_add(1);
             return Err(ResourceError::Busy);
         }
         account.used.memory += amount.memory;
         account.used.disk += amount.disk;
         account.used.shared += amount.shared;
+        account.peak_used.shared = account.peak_used.shared.max(account.used.shared);
+        account.peak_used.memory = account.peak_used.memory.max(account.used.memory);
+        account.peak_used.disk = account.peak_used.disk.max(account.used.disk);
+        account.active_leases += 1;
         Ok(Lease {
             account: Arc::clone(&self.0),
             amount,
         })
     }
+
     pub fn used(&self) -> Resources {
         self.0.lock().unwrap().used
     }
+
     pub fn limit(&self) -> Resources {
         self.0.lock().unwrap().limit
     }
+
+    pub fn available(&self) -> Resources {
+        let a = self.0.lock().unwrap();
+        Resources {
+            memory: a.limit.memory.saturating_sub(a.used.memory),
+            disk: a.limit.disk.saturating_sub(a.used.disk),
+            shared: a.limit.shared.saturating_sub(a.used.shared),
+        }
+    }
+
+    pub fn peak_used(&self) -> Resources {
+        self.0.lock().unwrap().peak_used
+    }
+
+    pub fn snapshot(&self) -> BudgetSnapshot {
+        let a = self.0.lock().unwrap();
+        BudgetSnapshot {
+            limit: a.limit,
+            used: a.used,
+            peak_used: a.peak_used,
+            active_leases: a.active_leases,
+            refusals: a.refusals,
+        }
+    }
 }
+
 #[derive(Debug)]
 pub struct Lease {
     account: Arc<Mutex<Account>>,
     amount: Resources,
 }
+
+impl Lease {
+    pub fn amount(&self) -> Resources {
+        self.amount
+    }
+}
+
 impl Drop for Lease {
     fn drop(&mut self) {
         let mut a = self.account.lock().unwrap();
         a.used.memory -= self.amount.memory;
         a.used.disk -= self.amount.disk;
         a.used.shared -= self.amount.shared;
+        a.active_leases = a.active_leases.saturating_sub(1);
     }
+}
+
+/// Snapshot of host physical and currently available RAM.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HostMemorySnapshot {
+    pub total_bytes: u64,
+    pub available_bytes: u64,
+    pub unified_memory: bool,
+}
+
+/// Snapshot of current process resident memory and peak RSS reported by the OS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProcessMemoryUsage {
+    pub current_rss_bytes: Option<u64>,
+    pub peak_rss_bytes: u64,
+    pub phys_footprint_bytes: Option<u64>,
+}
+
+/// Policy computing default host and GPU/shared-memory job budgets (B03 defaults: 60% host, 70% GPU).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MemoryPolicy {
+    pub host_fraction: f64,
+    pub gpu_fraction: f64,
+    pub safety_reserve_bytes: u64,
+}
+
+impl Default for MemoryPolicy {
+    fn default() -> Self {
+        Self {
+            host_fraction: 0.60,
+            gpu_fraction: 0.70,
+            safety_reserve_bytes: 256 * 1024 * 1024,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ComputedMemoryBudgets {
+    pub host_budget_bytes: u64,
+    pub gpu_budget_bytes: u64,
+    pub combined_unified_cap_bytes: Option<u64>,
+    pub shared_memory_pool: bool,
+}
+
+impl MemoryPolicy {
+    /// Computes default job memory budgets from a host snapshot and optional discrete VRAM size.
+    /// On unified-memory systems (such as Apple Silicon), host and GPU draw from one shared cap
+    /// so staging + host buffers cannot double-count physical memory.
+    pub fn compute_budgets(
+        &self,
+        host: &HostMemorySnapshot,
+        discrete_vram_bytes: Option<u64>,
+    ) -> ComputedMemoryBudgets {
+        let host_frac = self.host_fraction.clamp(0.05, 0.90);
+        let gpu_frac = self.gpu_fraction.clamp(0.05, 0.90);
+        let usable_host = host
+            .available_bytes
+            .saturating_sub(self.safety_reserve_bytes);
+        let host_cap = ((usable_host as f64) * host_frac) as u64;
+        if host.unified_memory || discrete_vram_bytes.is_none() {
+            let shared_gpu_cap = ((usable_host as f64) * gpu_frac) as u64;
+            let combined = host_cap.min(shared_gpu_cap);
+            ComputedMemoryBudgets {
+                host_budget_bytes: host_cap,
+                gpu_budget_bytes: combined,
+                combined_unified_cap_bytes: Some(combined),
+                shared_memory_pool: true,
+            }
+        } else {
+            let vram = discrete_vram_bytes.unwrap_or(0);
+            let gpu_cap = ((vram as f64) * gpu_frac) as u64;
+            ComputedMemoryBudgets {
+                host_budget_bytes: host_cap,
+                gpu_budget_bytes: gpu_cap,
+                combined_unified_cap_bytes: None,
+                shared_memory_pool: false,
+            }
+        }
+    }
+}
+
+/// Inspect physical and currently available host memory from the operating system.
+pub fn host_memory_snapshot() -> std::io::Result<HostMemorySnapshot> {
+    #[cfg(target_os = "macos")]
+    {
+        let total = sysctl_u64(b"hw.memsize\0")?;
+        let page_size = sysctl_u64(b"hw.pagesize\0").unwrap_or(16384);
+        let available = macos_available_memory_bytes(page_size).unwrap_or(total / 2);
+        Ok(HostMemorySnapshot {
+            total_bytes: total,
+            available_bytes: available.min(total),
+            unified_memory: cfg!(target_arch = "aarch64"),
+        })
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let text = fs::read_to_string("/proc/meminfo")?;
+        let mut total = None;
+        let mut avail = None;
+        for line in text.lines() {
+            if let Some(rest) = line.strip_prefix("MemTotal:") {
+                total = parse_kib_field(rest);
+            } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
+                avail = parse_kib_field(rest);
+            }
+        }
+        let total_bytes = total.ok_or_else(|| std::io::Error::other("MemTotal missing"))?;
+        let available_bytes = avail.unwrap_or(total_bytes / 2).min(total_bytes);
+        Ok(HostMemorySnapshot {
+            total_bytes,
+            available_bytes,
+            unified_memory: false,
+        })
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "host memory inspection is unavailable on this platform",
+        ))
+    }
+}
+
+/// Inspect current process resident memory and peak RSS from the operating system.
+pub fn process_memory_usage() -> std::io::Result<ProcessMemoryUsage> {
+    #[cfg(unix)]
+    {
+        let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+        if unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        #[cfg(target_os = "macos")]
+        let peak_rss_bytes = usage.ru_maxrss.max(0) as u64;
+        #[cfg(not(target_os = "macos"))]
+        let peak_rss_bytes = (usage.ru_maxrss.max(0) as u64).saturating_mul(1024);
+
+        #[cfg(target_os = "macos")]
+        let (current_rss_bytes, phys_footprint_bytes) = macos_current_rusage_info();
+        #[cfg(target_os = "linux")]
+        let (current_rss_bytes, phys_footprint_bytes) = (linux_current_rss_bytes(), None);
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        let (current_rss_bytes, phys_footprint_bytes) = (None, None);
+
+        Ok(ProcessMemoryUsage {
+            current_rss_bytes,
+            peak_rss_bytes,
+            phys_footprint_bytes,
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "process memory inspection is unavailable on this platform",
+        ))
+    }
+}
+
+/// Query free bytes available to non-privileged users on the filesystem containing `path`.
+pub fn available_disk_bytes(path: impl AsRef<Path>) -> std::io::Result<u64> {
+    #[cfg(unix)]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let c_path = CString::new(path.as_ref().as_os_str().as_bytes())
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "NUL in path"))?;
+        let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statvfs(c_path.as_ptr(), &mut stat) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok((stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "disk space inspection is unavailable on this platform",
+        ))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn sysctl_u64(name_nul: &[u8]) -> std::io::Result<u64> {
+    let mut value: u64 = 0;
+    let mut size = std::mem::size_of::<u64>();
+    let rc = unsafe {
+        libc::sysctlbyname(
+            name_nul.as_ptr().cast(),
+            (&mut value as *mut u64).cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(value)
+}
+
+#[cfg(target_os = "macos")]
+fn macos_available_memory_bytes(page_size: u64) -> Option<u64> {
+    // Query Mach VM statistics64 for free + inactive + speculative + purgeable pages.
+    #[repr(C)]
+    #[derive(Default)]
+    struct VmStatistics64 {
+        free_count: u32,
+        active_count: u32,
+        inactive_count: u32,
+        wire_count: u32,
+        zero_fill_count: u64,
+        reactivations: u64,
+        pageins: u64,
+        pageouts: u64,
+        faults: u64,
+        cow_faults: u64,
+        lookups: u64,
+        hits: u64,
+        purges: u64,
+        purgeable_count: u32,
+        speculative_count: u32,
+        decompressions: u64,
+        compressions: u64,
+        swapins: u64,
+        swapouts: u64,
+        compressor_page_count: u32,
+        throttled_count: u32,
+        external_page_count: u32,
+        internal_page_count: u32,
+        total_uncompressed_pages_in_compressor: u64,
+    }
+    const HOST_VM_INFO64: i32 = 4;
+    unsafe extern "C" {
+        fn mach_host_self() -> u32;
+        fn host_statistics64(
+            host_priv: u32,
+            flavor: i32,
+            host_info_out: *mut i32,
+            host_info_out_cnt: *mut u32,
+        ) -> i32;
+    }
+    let mut stats = VmStatistics64::default();
+    let mut count = (std::mem::size_of::<VmStatistics64>() / std::mem::size_of::<i32>()) as u32;
+    let kr = unsafe {
+        host_statistics64(
+            mach_host_self(),
+            HOST_VM_INFO64,
+            (&mut stats as *mut VmStatistics64).cast(),
+            &mut count,
+        )
+    };
+    if kr != 0 {
+        return None;
+    }
+    let reclaimable_pages = (stats.free_count as u64)
+        .saturating_add(stats.inactive_count as u64)
+        .saturating_add(stats.speculative_count as u64)
+        .saturating_add(stats.purgeable_count as u64);
+    Some(reclaimable_pages.saturating_mul(page_size))
+}
+
+#[cfg(target_os = "macos")]
+fn macos_current_rusage_info() -> (Option<u64>, Option<u64>) {
+    let mut info: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
+    let rc = unsafe {
+        libc::proc_pid_rusage(
+            libc::getpid(),
+            libc::RUSAGE_INFO_V4,
+            (&mut info as *mut libc::rusage_info_v4).cast(),
+        )
+    };
+    if rc == 0 {
+        (Some(info.ri_resident_size), Some(info.ri_phys_footprint))
+    } else {
+        (None, None)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn parse_kib_field(rest: &str) -> Option<u64> {
+    rest.split_whitespace()
+        .next()?
+        .parse::<u64>()
+        .ok()
+        .map(|kib| kib.saturating_mul(1024))
+}
+
+#[cfg(target_os = "linux")]
+fn linux_current_rss_bytes() -> Option<u64> {
+    let text = fs::read_to_string("/proc/self/status").ok()?;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("VmRSS:") {
+            return parse_kib_field(rest);
+        }
+    }
+    None
 }
 
 /// Return physical chunk byte ranges intersecting a logical item range.
@@ -122,6 +487,19 @@ pub fn project_chunks(
         .map(move |offset| offset..offset + bytes_per_chunk))
 }
 
+/// Canonical cache key binding source identity, generation, schema, reader version,
+/// partition, method and precision per `docs/data/ingest.md`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CacheKey {
+    pub source_id: String,
+    pub generation: u64,
+    pub schema_version: u32,
+    pub reader_version: String,
+    pub partition: String,
+    pub method: String,
+    pub precision: String,
+}
+
 /// Byte cache with deterministic least-recently-used eviction and no escaped allocations.
 #[derive(Debug)]
 pub struct ByteCache<K: Ord + Clone> {
@@ -130,6 +508,7 @@ pub struct ByteCache<K: Ord + Clone> {
     entries: BTreeMap<K, Vec<u8>>,
     order: VecDeque<K>,
 }
+
 impl<K: Ord + Clone> ByteCache<K> {
     pub fn new(limit: usize) -> Self {
         Self {
@@ -139,9 +518,15 @@ impl<K: Ord + Clone> ByteCache<K> {
             order: VecDeque::new(),
         }
     }
+
     pub fn bytes(&self) -> usize {
         self.bytes
     }
+
+    pub fn limit(&self) -> usize {
+        self.limit
+    }
+
     pub fn get(&mut self, key: &K) -> Option<&[u8]> {
         if self.entries.contains_key(key) {
             self.order.retain(|k| k != key);
@@ -149,6 +534,7 @@ impl<K: Ord + Clone> ByteCache<K> {
         }
         self.entries.get(key).map(Vec::as_slice)
     }
+
     pub fn insert(&mut self, key: K, value: Vec<u8>) -> Result<(), Vec<u8>> {
         if value.len() > self.limit {
             return Err(value);
@@ -168,16 +554,383 @@ impl<K: Ord + Clone> ByteCache<K> {
     }
 }
 
-/// Outcome of a supervised adapter run.
-#[derive(Debug, Clone, Copy)]
-pub struct SupervisedExit {
-    /// `None` when cancelled or killed for exceeding the memory limit.
-    pub status: Option<ExitStatus>,
-    /// Largest footprint observed by polling the process group, when the platform can sample it.
-    /// A worker that exits within one poll interval can finish with no sample (`None`).
-    pub peak_footprint: Option<u64>,
-    /// The group was killed because a sample exceeded the requested limit.
-    pub over_limit: bool,
+/// A [`ByteCache`] whose entire capacity is reserved from a [`Budget`] and released on drop.
+#[derive(Debug)]
+pub struct BudgetedCache<K: Ord + Clone> {
+    cache: ByteCache<K>,
+    _lease: Lease,
+}
+
+impl<K: Ord + Clone> BudgetedCache<K> {
+    pub fn new(limit: usize, budget: &Budget) -> Result<Self, ResourceError> {
+        let lease = budget.try_reserve(Resources {
+            memory: limit as u64,
+            disk: 0,
+            ..Resources::default()
+        })?;
+        Ok(Self {
+            cache: ByteCache::new(limit),
+            _lease: lease,
+        })
+    }
+
+    pub fn bytes(&self) -> usize {
+        self.cache.bytes()
+    }
+
+    pub fn limit(&self) -> usize {
+        self.cache.limit()
+    }
+
+    pub fn get(&mut self, key: &K) -> Option<&[u8]> {
+        self.cache.get(key)
+    }
+
+    pub fn insert(&mut self, key: K, value: Vec<u8>) -> Result<(), Vec<u8>> {
+        self.cache.insert(key, value)
+    }
+}
+
+/// Errors returned by [`SpillFile`].
+#[derive(Debug, Error)]
+pub enum SpillError {
+    #[error(transparent)]
+    Resource(#[from] ResourceError),
+    #[error("insufficient free disk space ({available} bytes free, need {required} bytes)")]
+    InsufficientDisk { available: u64, required: u64 },
+    #[error("spill write exceeds reserved limit of {limit} bytes")]
+    LimitExceeded { limit: u64 },
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
+/// Disk-budgeted temporary spill file that cleans up its temp file and releases its lease on drop.
+#[derive(Debug)]
+pub struct SpillFile {
+    path: PathBuf,
+    file: File,
+    limit: u64,
+    written: u64,
+    _lease: Lease,
+}
+
+impl SpillFile {
+    pub fn create(
+        dir: impl AsRef<Path>,
+        max_bytes: u64,
+        budget: &Budget,
+    ) -> Result<Self, SpillError> {
+        let dir = dir.as_ref();
+        if let Ok(avail) = available_disk_bytes(dir)
+            && avail < max_bytes
+        {
+            return Err(SpillError::InsufficientDisk {
+                available: avail,
+                required: max_bytes,
+            });
+        }
+        let lease = budget.try_reserve(Resources {
+            memory: 0,
+            disk: max_bytes,
+            ..Resources::default()
+        })?;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let seq = NEXT_SPILL_ID.fetch_add(1, Ordering::Relaxed);
+        let path = dir.join(format!(
+            "isogaze-spill-{}-{now}-{seq}.bin",
+            std::process::id()
+        ));
+        let mut opts = OpenOptions::new();
+        opts.read(true).write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let file = opts.open(&path)?;
+        Ok(Self {
+            path,
+            file,
+            limit: max_bytes,
+            written: 0,
+            _lease: lease,
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn written(&self) -> u64 {
+        self.written
+    }
+
+    pub fn limit(&self) -> u64 {
+        self.limit
+    }
+
+    pub fn append(&mut self, bytes: &[u8]) -> Result<u64, SpillError> {
+        let new_total = self
+            .written
+            .checked_add(bytes.len() as u64)
+            .ok_or(SpillError::LimitExceeded { limit: self.limit })?;
+        if new_total > self.limit {
+            return Err(SpillError::LimitExceeded { limit: self.limit });
+        }
+        let offset = self.written;
+        self.file.seek(SeekFrom::Start(offset))?;
+        self.file.write_all(bytes)?;
+        self.written = new_total;
+        Ok(offset)
+    }
+
+    pub fn read_exact_at(&mut self, offset: u64, len: usize) -> Result<Vec<u8>, SpillError> {
+        let end = offset
+            .checked_add(len as u64)
+            .ok_or(SpillError::LimitExceeded { limit: self.limit })?;
+        if end > self.written {
+            return Err(SpillError::Io(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "spill read past written length",
+            )));
+        }
+        self.file.seek(SeekFrom::Start(offset))?;
+        let mut buf = Vec::new();
+        buf.try_reserve_exact(len).map_err(|_| {
+            SpillError::Io(std::io::Error::new(
+                std::io::ErrorKind::OutOfMemory,
+                "spill read allocation failed",
+            ))
+        })?;
+        buf.resize(len, 0);
+        self.file.read_exact(&mut buf)?;
+        Ok(buf)
+    }
+}
+
+impl Drop for SpillFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+/// Shared dependency cancellation group: cancelling one consumer stops only that consumer;
+/// the shared upstream token is cancelled only once all registered consumers have cancelled.
+#[derive(Debug, Clone)]
+pub struct SharedCancellationGroup {
+    inner: Arc<Mutex<SharedCancelState>>,
+    upstream: CancellationToken,
+}
+
+#[derive(Debug)]
+struct SharedCancelState {
+    active_consumers: usize,
+}
+
+#[derive(Debug)]
+pub struct ConsumerCancellation {
+    inner: Arc<Mutex<SharedCancelState>>,
+    upstream: CancellationToken,
+    consumer: CancellationToken,
+    settled: bool,
+}
+
+impl SharedCancellationGroup {
+    pub fn new() -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(SharedCancelState {
+                active_consumers: 0,
+            })),
+            upstream: CancellationToken::default(),
+        }
+    }
+
+    /// Token observed by the shared upstream work unit.
+    pub fn upstream_token(&self) -> &CancellationToken {
+        &self.upstream
+    }
+
+    pub fn active_consumers(&self) -> usize {
+        self.inner.lock().unwrap().active_consumers
+    }
+
+    /// Register a new consumer depending on the shared upstream work.
+    pub fn register_consumer(&self) -> ConsumerCancellation {
+        let mut state = self.inner.lock().unwrap();
+        state.active_consumers += 1;
+        ConsumerCancellation {
+            inner: Arc::clone(&self.inner),
+            upstream: self.upstream.clone(),
+            consumer: CancellationToken::default(),
+            settled: false,
+        }
+    }
+}
+
+impl Default for SharedCancellationGroup {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ConsumerCancellation {
+    pub fn token(&self) -> &CancellationToken {
+        &self.consumer
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.consumer.is_cancelled()
+    }
+
+    /// Cancel this consumer immediately. Cancels the shared upstream dependency only if
+    /// no other uncancelled consumers remain.
+    pub fn cancel(&mut self) {
+        if self.settled {
+            return;
+        }
+        self.settled = true;
+        self.consumer.cancel();
+        let mut state = self.inner.lock().unwrap();
+        state.active_consumers = state.active_consumers.saturating_sub(1);
+        if state.active_consumers == 0 {
+            self.upstream.cancel();
+        }
+    }
+
+    /// Mark this consumer as completed normally without cancelling the upstream token.
+    pub fn complete(mut self) {
+        if !self.settled {
+            self.settled = true;
+            let mut state = self.inner.lock().unwrap();
+            state.active_consumers = state.active_consumers.saturating_sub(1);
+        }
+    }
+}
+
+impl Drop for ConsumerCancellation {
+    fn drop(&mut self) {
+        if !self.settled {
+            self.cancel();
+        }
+    }
+}
+
+/// Platform containment mode for isolated external adapters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContainmentMode {
+    /// Separate Unix process group; kills group members on cancellation.
+    ProcessGroup,
+    /// macOS `sandbox-exec` profile denying `process-fork` inside a dedicated process group.
+    NoFork,
+    /// Selects the strongest supported containment mode on the current host.
+    PlatformStrongest,
+}
+
+/// Policy controlling adapter termination grace period and OS resource containment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContainmentPolicy {
+    pub mode: ContainmentMode,
+    /// Time to wait after `SIGTERM` before escalating to `SIGKILL`.
+    /// Set to `Duration::ZERO` for immediate `SIGKILL`.
+    pub grace_period: Duration,
+    pub poll_interval: Duration,
+}
+
+impl Default for ContainmentPolicy {
+    fn default() -> Self {
+        Self {
+            mode: ContainmentMode::ProcessGroup,
+            grace_period: Duration::from_secs(2),
+            poll_interval: Duration::from_millis(2),
+        }
+    }
+}
+
+/// Result of supervising a child adapter with [`supervise_adapter_with_policy`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SupervisedOutcome {
+    Exited(ExitStatus),
+    Cancelled {
+        escalated_to_kill: bool,
+        stop_elapsed: Duration,
+    },
+}
+
+/// Explicit report of what containment guarantees the current OS enforces vs leaves open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlatformContainmentCapabilities {
+    pub os: &'static str,
+    pub process_group_termination: bool,
+    pub graceful_term_then_kill: bool,
+    pub rlimit_file_size: bool,
+    pub no_fork_sandbox: bool,
+    pub parent_death_signal: bool,
+    pub rlimit_address_space: bool,
+    pub cgroup_or_job_object: bool,
+    pub notes: &'static str,
+}
+
+/// Report verified containment capabilities for the current platform.
+pub fn platform_containment_capabilities() -> PlatformContainmentCapabilities {
+    #[cfg(target_os = "macos")]
+    {
+        PlatformContainmentCapabilities {
+            os: "macos",
+            process_group_termination: true,
+            graceful_term_then_kill: true,
+            rlimit_file_size: true,
+            no_fork_sandbox: Path::new("/usr/bin/sandbox-exec").is_file(),
+            parent_death_signal: false,
+            rlimit_address_space: false,
+            cgroup_or_job_object: false,
+            notes: "macOS enforces PGID termination, SIGTERM->SIGKILL grace escalation, RLIMIT_FSIZE, and optional sandbox-exec no-fork; kernel rejects virtual-memory RLIMIT_AS/ulimit -v and has no Linux cgroup or Windows Job Object.",
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        PlatformContainmentCapabilities {
+            os: "linux",
+            process_group_termination: true,
+            graceful_term_then_kill: true,
+            rlimit_file_size: true,
+            no_fork_sandbox: false,
+            parent_death_signal: true,
+            rlimit_address_space: true,
+            cgroup_or_job_object: false,
+            notes: "Linux enforces PGID termination, SIGTERM->SIGKILL grace escalation, RLIMIT_FSIZE, PR_SET_PDEATHSIG, and RLIMIT_AS; unprivileged cgroup v2 memory limits require systemd/delegated cgroup setup.",
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        PlatformContainmentCapabilities {
+            os: "windows",
+            process_group_termination: false,
+            graceful_term_then_kill: false,
+            rlimit_file_size: false,
+            no_fork_sandbox: false,
+            parent_death_signal: false,
+            rlimit_address_space: false,
+            cgroup_or_job_object: false,
+            notes: "Windows Job Object (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE + process memory limit) containment is not implemented yet; adapter supervision returns Unsupported.",
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        PlatformContainmentCapabilities {
+            os: std::env::consts::OS,
+            process_group_termination: cfg!(unix),
+            graceful_term_then_kill: cfg!(unix),
+            rlimit_file_size: cfg!(unix),
+            no_fork_sandbox: false,
+            parent_death_signal: false,
+            rlimit_address_space: false,
+            cgroup_or_job_object: false,
+            notes: "Generic platform: Unix PGID termination when cfg(unix), otherwise Unsupported.",
+        }
+    }
 }
 
 /// Run an adapter in a separate process group. Cancellation kills the group and reaps its leader.
@@ -187,102 +940,14 @@ pub fn supervise_adapter(
     command: &mut Command,
     cancellation: &CancellationToken,
 ) -> std::io::Result<Option<ExitStatus>> {
-    Ok(supervise_adapter_measured(command, cancellation, None)?.status)
-}
-
-/// As `supervise_adapter`, additionally sampling the group's memory footprint every poll and
-/// killing the group when a sample exceeds `memory_limit`. A limit on a platform without a
-/// sampler is refused with `ErrorKind::Unsupported` before anything is spawned. The limit is
-/// polled, so an allocation burst shorter than one poll interval can exceed it before the kill.
-#[cfg(unix)]
-pub fn supervise_adapter_measured(
-    command: &mut Command,
-    cancellation: &CancellationToken,
-    memory_limit: Option<u64>,
-) -> std::io::Result<SupervisedExit> {
-    use crate::footprint;
-    use std::os::unix::process::CommandExt;
-    if memory_limit.is_some() && !footprint::sampling_available() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "worker memory limits cannot be enforced on this platform",
-        ));
-    }
-    let cancelled = SupervisedExit {
-        status: None,
-        peak_footprint: None,
-        over_limit: false,
+    let policy = ContainmentPolicy {
+        mode: ContainmentMode::ProcessGroup,
+        grace_period: Duration::ZERO,
+        poll_interval: Duration::from_millis(2),
     };
-    if cancellation.is_cancelled() {
-        return Ok(cancelled);
-    }
-    let mut child = command
-        .process_group(0)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    let group =
-        i32::try_from(child.id()).map_err(|_| std::io::Error::other("child PID out of range"))?;
-    let terminate = || {
-        // The child starts a dedicated process group, so the negative PID targets that group.
-        let result = unsafe { libc::kill(-group, libc::SIGKILL) };
-        if result == 0 {
-            Ok(())
-        } else {
-            let error = std::io::Error::last_os_error();
-            if error.raw_os_error() == Some(libc::ESRCH) {
-                Ok(())
-            } else {
-                Err(error)
-            }
-        }
-    };
-    let mut peak: Option<u64> = None;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                terminate()?;
-                return Ok(SupervisedExit {
-                    status: Some(status),
-                    peak_footprint: peak,
-                    over_limit: false,
-                });
-            }
-            Ok(None) => {}
-            Err(error) => {
-                let _ = terminate();
-                let _ = child.wait();
-                return Err(error);
-            }
-        }
-        if let Some(sample) = footprint::sample_group(group) {
-            let observed = sample.observed();
-            peak = Some(peak.map_or(observed, |p| p.max(observed)));
-            if memory_limit.is_some_and(|limit| observed > limit) {
-                let killed = terminate();
-                let waited = child.wait();
-                killed?;
-                waited?;
-                return Ok(SupervisedExit {
-                    status: None,
-                    peak_footprint: peak,
-                    over_limit: true,
-                });
-            }
-        }
-        if cancellation.is_cancelled() {
-            let killed = terminate();
-            let waited = child.wait();
-            killed?;
-            waited?;
-            return Ok(SupervisedExit {
-                status: None,
-                peak_footprint: peak,
-                over_limit: false,
-            });
-        }
-        thread::sleep(Duration::from_millis(10));
+    match supervise_adapter_with_policy(command, cancellation, policy)? {
+        SupervisedOutcome::Exited(status) => Ok(Some(status)),
+        SupervisedOutcome::Cancelled { .. } => Ok(None),
     }
 }
 
@@ -297,12 +962,239 @@ pub fn supervise_adapter(
     ))
 }
 
-#[cfg(not(unix))]
+/// Outcome of a supervised run that also sampled the worker's memory footprint.
+#[derive(Debug, Clone, Copy)]
+pub struct SupervisedExit {
+    /// `None` when cancelled or killed for exceeding the memory limit.
+    pub status: Option<ExitStatus>,
+    /// Largest footprint observed by polling the process group, when the platform can sample it.
+    /// A worker that exits within one poll interval can finish with no sample (`None`).
+    pub peak_footprint: Option<u64>,
+    /// The group was killed because a sample exceeded the requested limit.
+    pub over_limit: bool,
+}
+
+/// Run an adapter like `supervise_adapter`, sampling the group's footprint every 10 ms and
+/// killing it when a sample exceeds `memory_limit`. A limit on a platform without a sampler is
+/// refused with `ErrorKind::Unsupported` before anything is spawned. The limit is polled, so a
+/// burst shorter than one poll interval can exceed it before the kill.
 pub fn supervise_adapter_measured(
+    command: &mut Command,
+    cancellation: &CancellationToken,
+    memory_limit: Option<u64>,
+) -> std::io::Result<SupervisedExit> {
+    let policy = ContainmentPolicy {
+        mode: ContainmentMode::ProcessGroup,
+        grace_period: Duration::ZERO,
+        poll_interval: Duration::from_millis(2),
+    };
+    let measured =
+        supervise_adapter_with_policy_measured(command, cancellation, policy, memory_limit)?;
+    Ok(SupervisedExit {
+        status: match measured.outcome {
+            SupervisedOutcome::Exited(status) => Some(status),
+            SupervisedOutcome::Cancelled { .. } => None,
+        },
+        peak_footprint: measured.peak_footprint,
+        over_limit: measured.over_limit,
+    })
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct MeasuredOutcome {
+    pub outcome: SupervisedOutcome,
+    pub peak_footprint: Option<u64>,
+    pub over_limit: bool,
+}
+
+#[cfg(not(unix))]
+pub fn supervise_adapter_with_policy_measured(
     _command: &mut Command,
     _cancellation: &CancellationToken,
+    _policy: ContainmentPolicy,
     _memory_limit: Option<u64>,
-) -> std::io::Result<SupervisedExit> {
+) -> std::io::Result<MeasuredOutcome> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "adapter process-tree isolation is unavailable on this platform",
+    ))
+}
+
+/// Supervise an adapter with graceful `SIGTERM` -> `SIGKILL` escalation within `policy.grace_period`.
+/// On Linux, also configures `PR_SET_PDEATHSIG` so child dies if parent terminates abnormally.
+#[cfg(unix)]
+pub fn supervise_adapter_with_policy(
+    command: &mut Command,
+    cancellation: &CancellationToken,
+    policy: ContainmentPolicy,
+) -> std::io::Result<SupervisedOutcome> {
+    Ok(supervise_adapter_with_policy_measured(command, cancellation, policy, None)?.outcome)
+}
+
+/// As `supervise_adapter_with_policy`, with footprint sampling and an optional memory limit.
+#[cfg(unix)]
+pub fn supervise_adapter_with_policy_measured(
+    command: &mut Command,
+    cancellation: &CancellationToken,
+    policy: ContainmentPolicy,
+    memory_limit: Option<u64>,
+) -> std::io::Result<MeasuredOutcome> {
+    use crate::footprint;
+    use std::os::unix::process::CommandExt;
+
+    if memory_limit.is_some() && !footprint::sampling_available() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "worker memory limits cannot be enforced on this platform",
+        ));
+    }
+
+    if policy.mode == ContainmentMode::NoFork {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "use supervise_adapter_no_fork for macOS sandbox-exec no-fork mode",
+        ));
+    }
+    if cancellation.is_cancelled() {
+        return Ok(MeasuredOutcome {
+            outcome: SupervisedOutcome::Cancelled {
+                escalated_to_kill: false,
+                stop_elapsed: Duration::ZERO,
+            },
+            peak_footprint: None,
+            over_limit: false,
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    unsafe {
+        command.pre_exec(|| {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+
+    let mut child = command
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let group =
+        i32::try_from(child.id()).map_err(|_| std::io::Error::other("child PID out of range"))?;
+    let signal_group = |sig: libc::c_int| -> std::io::Result<()> {
+        let result = unsafe { libc::kill(-group, sig) };
+        if result == 0 {
+            Ok(())
+        } else {
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() == Some(libc::ESRCH) {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        }
+    };
+    let poll = policy.poll_interval.max(Duration::from_millis(1));
+    let sample_every = Duration::from_millis(10);
+    let mut last_sample: Option<Instant> = None;
+    let mut peak: Option<u64> = None;
+
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                signal_group(libc::SIGKILL)?;
+                return Ok(MeasuredOutcome {
+                    outcome: SupervisedOutcome::Exited(status),
+                    peak_footprint: peak,
+                    over_limit: false,
+                });
+            }
+            Ok(None) => {}
+            Err(error) => {
+                let _ = signal_group(libc::SIGKILL);
+                let _ = child.wait();
+                return Err(error);
+            }
+        }
+        if last_sample.is_none_or(|at| at.elapsed() >= sample_every)
+            && let Some(sample) = footprint::sample_group(group)
+        {
+            last_sample = Some(Instant::now());
+            let observed = sample.observed();
+            peak = Some(peak.map_or(observed, |p| p.max(observed)));
+            if memory_limit.is_some_and(|limit| observed > limit) {
+                let cancel_start = Instant::now();
+                let killed = signal_group(libc::SIGKILL);
+                let waited = child.wait();
+                killed?;
+                waited?;
+                return Ok(MeasuredOutcome {
+                    outcome: SupervisedOutcome::Cancelled {
+                        escalated_to_kill: true,
+                        stop_elapsed: cancel_start.elapsed(),
+                    },
+                    peak_footprint: peak,
+                    over_limit: true,
+                });
+            }
+        }
+        if cancellation.is_cancelled() {
+            let cancel_start = Instant::now();
+            let mut escalated = false;
+            if !policy.grace_period.is_zero() {
+                let _ = signal_group(libc::SIGTERM);
+                let deadline = cancel_start + policy.grace_period;
+                loop {
+                    match child.try_wait() {
+                        Ok(Some(_)) => {
+                            let _ = signal_group(libc::SIGKILL);
+                            return Ok(MeasuredOutcome {
+                                outcome: SupervisedOutcome::Cancelled {
+                                    escalated_to_kill: false,
+                                    stop_elapsed: cancel_start.elapsed(),
+                                },
+                                peak_footprint: peak,
+                                over_limit: false,
+                            });
+                        }
+                        Ok(None) => {}
+                        Err(_) => break,
+                    }
+                    if Instant::now() >= deadline {
+                        escalated = true;
+                        break;
+                    }
+                    thread::sleep(poll);
+                }
+            } else {
+                escalated = true;
+            }
+            let killed = signal_group(libc::SIGKILL);
+            let waited = child.wait();
+            killed?;
+            waited?;
+            return Ok(MeasuredOutcome {
+                outcome: SupervisedOutcome::Cancelled {
+                    escalated_to_kill: escalated,
+                    stop_elapsed: cancel_start.elapsed(),
+                },
+                peak_footprint: peak,
+                over_limit: false,
+            });
+        }
+        thread::sleep(poll);
+    }
+}
+
+#[cfg(not(unix))]
+pub fn supervise_adapter_with_policy(
+    _command: &mut Command,
+    _cancellation: &CancellationToken,
+    _policy: ContainmentPolicy,
+) -> std::io::Result<SupervisedOutcome> {
     Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,
         "adapter process-tree isolation is unavailable on this platform",
@@ -324,10 +1216,26 @@ pub fn send_with_backpressure<T>(
             Err(std::sync::mpsc::TrySendError::Disconnected(value)) => return Err(value),
             Err(std::sync::mpsc::TrySendError::Full(value)) => {
                 item = value;
-                thread::sleep(Duration::from_millis(10));
+                thread::sleep(Duration::from_millis(2));
             }
         }
     }
+}
+
+/// Allocate an exact zeroed byte buffer with optional fault-injection limit for allocation-refusal tests.
+pub fn try_alloc_bytes(len: usize, fault_limit: Option<usize>) -> Result<Vec<u8>, StreamError> {
+    if fault_limit.is_some_and(|limit| len > limit) {
+        return Err(StreamError::Allocation);
+    }
+    let mut buffer = Vec::new();
+    buffer
+        .try_reserve_exact(len)
+        .map_err(|_| StreamError::Allocation)?;
+    if buffer.capacity() > len {
+        return Err(StreamError::Allocation);
+    }
+    buffer.resize(len, 0);
+    Ok(buffer)
 }
 
 /// Stream a byte range with one budgeted buffer. The callback must not retain copies
@@ -338,12 +1246,35 @@ pub fn stream_file_range<F>(
     chunk_bytes: usize,
     budget: &Budget,
     cancellation: &CancellationToken,
+    consume: F,
+) -> Result<u64, StreamError>
+where
+    F: FnMut(u64, &[u8]) -> std::io::Result<()>,
+{
+    stream_file_range_with_fault_limit(
+        file,
+        range,
+        chunk_bytes,
+        budget,
+        cancellation,
+        None,
+        consume,
+    )
+}
+
+/// Fault-injectable variant of [`stream_file_range`] for testing B03 allocation refusal recovery.
+pub fn stream_file_range_with_fault_limit<F>(
+    file: &mut std::fs::File,
+    range: Range<u64>,
+    chunk_bytes: usize,
+    budget: &Budget,
+    cancellation: &CancellationToken,
+    alloc_fault_limit: Option<usize>,
     mut consume: F,
 ) -> Result<u64, StreamError>
 where
     F: FnMut(u64, &[u8]) -> std::io::Result<()>,
 {
-    use std::io::{Read, Seek, SeekFrom};
     if range.start > range.end || range.end > file.metadata()?.len() || chunk_bytes == 0 {
         return Err(ResourceError::InvalidExtent.into());
     }
@@ -361,14 +1292,7 @@ where
         disk: 0,
         ..Resources::default()
     })?;
-    let mut buffer = Vec::new();
-    buffer
-        .try_reserve_exact(buffer_bytes)
-        .map_err(|_| StreamError::Allocation)?;
-    if buffer.capacity() > buffer_bytes {
-        return Err(StreamError::Allocation);
-    }
-    buffer.resize(buffer_bytes, 0);
+    let mut buffer = try_alloc_bytes(buffer_bytes, alloc_fault_limit)?;
     file.seek(SeekFrom::Start(range.start))?;
     let mut offset = range.start;
     while offset < range.end {
@@ -412,4 +1336,29 @@ pub fn supervise_adapter_no_fork(
         .arg(program)
         .args(args);
     supervise_adapter(&mut command, cancellation)
+}
+
+/// macOS `sandbox-exec` no-fork supervision with explicit grace-period policy.
+#[cfg(target_os = "macos")]
+pub fn supervise_adapter_no_fork_with_policy(
+    program: &std::ffi::OsStr,
+    args: &[&std::ffi::OsStr],
+    cancellation: &CancellationToken,
+    grace_period: Duration,
+) -> std::io::Result<SupervisedOutcome> {
+    let mut command = Command::new("/usr/bin/sandbox-exec");
+    command
+        .arg("-p")
+        .arg("(version 1)(allow default)(deny process-fork)")
+        .arg(program)
+        .args(args);
+    supervise_adapter_with_policy(
+        &mut command,
+        cancellation,
+        ContainmentPolicy {
+            mode: ContainmentMode::ProcessGroup,
+            grace_period,
+            poll_interval: Duration::from_millis(2),
+        },
+    )
 }

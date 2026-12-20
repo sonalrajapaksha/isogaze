@@ -1,0 +1,11 @@
+kind,trial,elapsed_us,peak_rss_bytes,result_values
+b03_resilience,0,604,2015232,65536|1
+b03_resilience,1,341,2015232,65536|1
+b03_resilience,2,366,2015232,65536|1
+b03_resilience,3,325,1998848,65536|1
+b03_resilience,4,320,2015232,65536|1
+b03_resilience,5,324,2015232,65536|1
+b03_resilience,6,396,1998848,65536|1
+b03_resilience,7,3259,2015232,65536|1
+b03_resilience,8,330,1998848,65536|1
+b03_resilience,9,2478,2015232,65536|1

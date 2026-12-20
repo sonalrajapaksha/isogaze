@@ -1,0 +1,6 @@
+Sun Dec 20 01:25:16 UTC 2026
+14:25  up 2 days,  5:14, 16 users, load averages: 5.20 5.26 5.20
+Filesystem   1024-blocks      Used Available Capacity iused     ifree %iused  Mounted on
+/dev/disk3s5   239362496 147076352  62289892    71% 1943904 622898920    0%   /System/Volumes/Data
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=22347875)	58%; charging; 2:31 remaining present: true

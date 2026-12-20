@@ -1,13 +1,14 @@
-//! Asynchronous multiblock catalog and selected-leaf browser.
+//! Asynchronous, indexed, lazily paged multiblock catalog and selected-leaf browser.
 use eframe::egui;
 use isogaze_core::{
     Dataset,
     admission::{ProductBudgets, SourceAdmission, SourceEstimate},
     graph::CancellationToken,
     publication::{PublicationSink, PublicationTicket},
-    vtk_multiblock::MultiblockCatalog,
+    vtk_multiblock::{DISPOSABLE_INDEX_VERSION, IndexOpenStats, MultiblockCatalog},
 };
 use std::{
+    collections::BTreeMap,
     path::PathBuf,
     sync::{
         Arc,
@@ -17,10 +18,34 @@ use std::{
     time::Duration,
 };
 
+const DEFAULT_PAGE_SIZE: usize = 100;
+
 enum Event {
-    Catalog(Result<Arc<MultiblockCatalog>, String>),
+    Catalog(Result<(Arc<MultiblockCatalog>, IndexOpenStats), String>),
     Selection(Result<SourceAdmission, String>),
 }
+
+#[derive(Debug, Clone)]
+enum VisibleRow {
+    Group {
+        indices: Vec<usize>,
+        depth: usize,
+        label: String,
+        expanded: bool,
+    },
+    Leaf {
+        indices: Vec<usize>,
+        depth: usize,
+        label: String,
+    },
+    LoadMore {
+        parent: Vec<usize>,
+        depth: usize,
+        shown: usize,
+        total: usize,
+    },
+}
+
 pub struct MultiblockBrowser {
     path: String,
     catalog: Option<Arc<MultiblockCatalog>>,
@@ -28,13 +53,21 @@ pub struct MultiblockBrowser {
     sink: Arc<PublicationSink<Dataset>>,
     revision: u64,
     active: Option<CancellationToken>,
+    cancelling: bool,
     tx: Sender<Event>,
     rx: Receiver<Event>,
     status: String,
+    page_size: usize,
+    expanded: BTreeMap<Vec<usize>, usize>,
+    search_query: String,
+    search_limit: usize,
+    visible_rows: Vec<VisibleRow>,
+    last_open_used_index: bool,
     budgets: Result<Arc<ProductBudgets>, String>,
     /// Reservations for the published leaf; replaced only after a newer leaf publishes.
     admission: Option<SourceAdmission>,
 }
+
 impl Default for MultiblockBrowser {
     fn default() -> Self {
         let (tx, rx) = mpsc::channel();
@@ -45,9 +78,16 @@ impl Default for MultiblockBrowser {
             sink: Arc::new(PublicationSink::new()),
             revision: 0,
             active: None,
+            cancelling: false,
             tx,
             rx,
             status: "Choose a local .vtm file".into(),
+            page_size: DEFAULT_PAGE_SIZE,
+            expanded: BTreeMap::new(),
+            search_query: String::new(),
+            search_limit: DEFAULT_PAGE_SIZE,
+            visible_rows: Vec::new(),
+            last_open_used_index: false,
             budgets: ProductBudgets::detect(&std::env::temp_dir())
                 .map(Arc::new)
                 .map_err(|e| e.to_string()),
@@ -55,42 +95,137 @@ impl Default for MultiblockBrowser {
         }
     }
 }
+
 impl MultiblockBrowser {
     /// Shares the application's budget ledger so leaf reads count against the same limits.
     pub fn set_budgets(&mut self, budgets: Result<Arc<ProductBudgets>, String>) {
         self.budgets = budgets;
     }
+
     pub fn open_path(&mut self, path: PathBuf) {
         self.path = path.display().to_string();
-        self.open();
+        self.open_with_optional_index(None);
     }
+
+    pub fn open_path_with_index(&mut self, path: PathBuf, index_path: PathBuf) {
+        self.path = path.display().to_string();
+        self.open_with_optional_index(Some(index_path));
+    }
+
     pub fn is_busy(&self) -> bool {
         self.active.is_some()
     }
+
+    pub fn is_cancelling(&self) -> bool {
+        self.cancelling
+    }
+
+    pub fn status(&self) -> &str {
+        &self.status
+    }
+
+    pub fn last_open_used_index(&self) -> bool {
+        self.last_open_used_index
+    }
+
     pub fn leaf_count(&self) -> usize {
         self.catalog
             .as_ref()
             .map_or(0, |catalog| catalog.blocks.len())
     }
+
+    pub fn visible_row_count(&self) -> usize {
+        self.visible_rows.len()
+    }
+
+    pub fn page_size(&self) -> usize {
+        self.page_size
+    }
+
+    pub fn set_page_size(&mut self, page_size: usize) {
+        self.page_size = page_size.max(1);
+        self.search_limit = self.page_size;
+        self.rebuild_visible_rows();
+    }
+
     pub fn snapshot(&self) -> Option<isogaze_core::publication::PublishedSnapshot<Dataset>> {
         self.sink.snapshot().ok().flatten()
     }
+
+    pub fn expand_block(&mut self, parent: Vec<usize>) {
+        let entry = self.expanded.entry(parent).or_insert(0);
+        if *entry == 0 {
+            *entry = self.page_size;
+        }
+        self.rebuild_visible_rows();
+    }
+
+    pub fn expand_next_page(&mut self, parent: &[usize]) {
+        if !self.search_query.trim().is_empty() && parent.is_empty() {
+            self.search_limit = self.search_limit.saturating_add(self.page_size);
+        } else {
+            let entry = self
+                .expanded
+                .entry(parent.to_vec())
+                .or_insert(self.page_size);
+            *entry = entry.saturating_add(self.page_size);
+        }
+        self.rebuild_visible_rows();
+    }
+
+    pub fn collapse_block(&mut self, parent: &[usize]) {
+        self.expanded.remove(parent);
+        self.rebuild_visible_rows();
+    }
+
+    pub fn set_search_query(&mut self, query: String) {
+        if self.search_query != query {
+            self.search_query = query;
+            self.search_limit = self.page_size;
+            self.rebuild_visible_rows();
+        }
+    }
+
     fn open(&mut self) {
+        self.open_with_optional_index(None);
+    }
+
+    fn open_with_optional_index(&mut self, index_path: Option<PathBuf>) {
         if self.active.is_some() {
             return;
         }
         let token = CancellationToken::default();
         self.active = Some(token.clone());
+        self.cancelling = false;
         let path = PathBuf::from(self.path.trim());
         let tx = self.tx.clone();
         self.status = "Reading hierarchy…".into();
         thread::spawn(move || {
-            let result = MultiblockCatalog::open_cancellable(path, &token)
-                .map(Arc::new)
-                .map_err(|e| e.to_string());
+            let result = match index_path {
+                Some(idx) => MultiblockCatalog::open_with_disposable_index(
+                    path,
+                    idx,
+                    DISPOSABLE_INDEX_VERSION,
+                    &token,
+                )
+                .map(|(cat, stats)| (Arc::new(cat), stats))
+                .map_err(|e| e.to_string()),
+                None => MultiblockCatalog::open_cancellable(path, &token)
+                    .map(|cat| {
+                        (
+                            Arc::new(cat),
+                            IndexOpenStats {
+                                used_cache: false,
+                                index_bytes_read: 0,
+                            },
+                        )
+                    })
+                    .map_err(|e| e.to_string()),
+            };
             let _ = tx.send(Event::Catalog(result));
         });
     }
+
     pub fn select(&mut self, indices: Vec<usize>) {
         if self.active.is_some() {
             return;
@@ -111,6 +246,7 @@ impl MultiblockBrowser {
         };
         self.revision = revision;
         self.active = Some(ticket.cancellation().clone());
+        self.cancelling = false;
         self.selected = Some(indices.clone());
         self.status = "Reading selected block…".into();
         let sink = Arc::clone(&self.sink);
@@ -157,20 +293,35 @@ impl MultiblockBrowser {
             let _ = tx.send(Event::Selection(result));
         });
     }
+
     pub fn cancel(&mut self) {
         if let Some(token) = &self.active {
             token.cancel();
+            self.cancelling = true;
             self.status = "Cancelling…".into();
         }
     }
+
     pub fn poll(&mut self) {
         while let Ok(event) = self.rx.try_recv() {
             self.active = None;
+            self.cancelling = false;
             match event {
-                Event::Catalog(Ok(catalog)) => {
-                    self.status = format!("{} leaves", catalog.blocks.len());
+                Event::Catalog(Ok((catalog, stats))) => {
+                    self.last_open_used_index = stats.used_cache;
+                    self.status = format!(
+                        "{} leaves ({} top-level groups{})",
+                        catalog.blocks.len(),
+                        catalog.root_child_count(),
+                        if stats.used_cache { ", indexed" } else { "" }
+                    );
                     self.catalog = Some(catalog);
                     self.selected = None;
+                    self.expanded.clear();
+                    self.expanded.insert(Vec::new(), self.page_size);
+                    self.search_query.clear();
+                    self.search_limit = self.page_size;
+                    self.rebuild_visible_rows();
                 }
                 Event::Selection(Ok(admission)) => {
                     self.admission = Some(admission);
@@ -180,6 +331,107 @@ impl MultiblockBrowser {
             }
         }
     }
+
+    fn rebuild_visible_rows(&mut self) {
+        self.visible_rows.clear();
+        let Some(catalog) = self.catalog.clone() else {
+            return;
+        };
+        let query = self.search_query.trim();
+        if !query.is_empty() {
+            let page = catalog.search_leaves_page(query, 0, self.search_limit);
+            for leaf_idx in page.items {
+                let block = &catalog.blocks[leaf_idx];
+                self.visible_rows.push(VisibleRow::Leaf {
+                    indices: block.indices.clone(),
+                    depth: 0,
+                    label: format!(
+                        "{:?}  {}",
+                        block.indices,
+                        block.name.as_deref().unwrap_or(&block.file)
+                    ),
+                });
+            }
+            if self.visible_rows.len() < page.total {
+                self.visible_rows.push(VisibleRow::LoadMore {
+                    parent: Vec::new(),
+                    depth: 0,
+                    shown: self.visible_rows.len(),
+                    total: page.total,
+                });
+            }
+            return;
+        }
+        let root_limit = self
+            .expanded
+            .get(&Vec::new())
+            .copied()
+            .unwrap_or(self.page_size);
+        self.append_children(&catalog, &[], 0, root_limit);
+    }
+
+    fn append_children(
+        &mut self,
+        catalog: &MultiblockCatalog,
+        parent: &[usize],
+        depth: usize,
+        limit: usize,
+    ) {
+        let Some(page) = catalog.children_page(parent, 0, limit) else {
+            return;
+        };
+        let shown = page.items.len();
+        for child in page.items {
+            if child.is_leaf {
+                let label = format!(
+                    "{:?}  {}",
+                    child.indices,
+                    child
+                        .name
+                        .as_deref()
+                        .or(child.file.as_deref())
+                        .unwrap_or("leaf")
+                );
+                self.visible_rows.push(VisibleRow::Leaf {
+                    indices: child.indices,
+                    depth,
+                    label,
+                });
+            } else {
+                let expanded_limit = self.expanded.get(&child.indices).copied();
+                let is_expanded = expanded_limit.is_some();
+                let label = match &child.name {
+                    Some(name) => format!(
+                        "Block {:?} ({name}) — {} leaves",
+                        child.indices, child.subtree_leaf_count
+                    ),
+                    None => format!(
+                        "Block {:?} — {} leaves",
+                        child.indices, child.subtree_leaf_count
+                    ),
+                };
+                let child_indices = child.indices.clone();
+                self.visible_rows.push(VisibleRow::Group {
+                    indices: child.indices,
+                    depth,
+                    label,
+                    expanded: is_expanded,
+                });
+                if let Some(child_limit) = expanded_limit {
+                    self.append_children(catalog, &child_indices, depth + 1, child_limit);
+                }
+            }
+        }
+        if shown < page.total {
+            self.visible_rows.push(VisibleRow::LoadMore {
+                parent: parent.to_vec(),
+                depth,
+                shown,
+                total: page.total,
+            });
+        }
+    }
+
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         self.poll();
         ui.separator();
@@ -202,33 +454,85 @@ impl MultiblockBrowser {
                 self.cancel();
             }
         });
+        if self.catalog.is_some() {
+            let mut query = self.search_query.clone();
+            ui.horizontal(|ui| {
+                ui.label("Filter:");
+                if ui.text_edit_singleline(&mut query).changed() {
+                    self.set_search_query(query);
+                }
+            });
+        }
         ui.label(&self.status);
-        if let Some(catalog) = self.catalog.clone() {
+        if self.catalog.is_some() {
             let mut select = None;
+            let mut toggle_expand: Option<(Vec<usize>, bool)> = None;
+            let mut load_more: Option<Vec<usize>> = None;
+            let total_rows = self.visible_rows.len();
             egui::ScrollArea::vertical()
                 .id_salt("multiblock_rows")
                 .max_height(200.0)
-                .show_rows(ui, 20.0, catalog.blocks.len(), |ui, range| {
-                    for block in &catalog.blocks[range] {
-                        let label = format!(
-                            "{:?}  {}",
-                            block.indices,
-                            block.name.as_deref().unwrap_or(&block.file)
-                        );
-                        if ui
-                            .add_enabled(
-                                self.active.is_none(),
-                                egui::Button::selectable(
-                                    self.selected.as_ref() == Some(&block.indices),
-                                    label,
-                                ),
-                            )
-                            .clicked()
-                        {
-                            select = Some(block.indices.clone());
+                .show_rows(ui, 20.0, total_rows, |ui, range| {
+                    for row in &self.visible_rows[range] {
+                        match row {
+                            VisibleRow::Group {
+                                indices,
+                                depth,
+                                label,
+                                expanded,
+                            } => {
+                                let indent = "  ".repeat(*depth);
+                                let prefix = if *expanded { "v" } else { ">" };
+                                if ui.button(format!("{indent}{prefix} {label}")).clicked() {
+                                    toggle_expand = Some((indices.clone(), !*expanded));
+                                }
+                            }
+                            VisibleRow::Leaf {
+                                indices,
+                                depth,
+                                label,
+                            } => {
+                                let indent = "  ".repeat(*depth);
+                                if ui
+                                    .add_enabled(
+                                        self.active.is_none(),
+                                        egui::Button::selectable(
+                                            self.selected.as_ref() == Some(indices),
+                                            format!("{indent}{label}"),
+                                        ),
+                                    )
+                                    .clicked()
+                                {
+                                    select = Some(indices.clone());
+                                }
+                            }
+                            VisibleRow::LoadMore {
+                                parent,
+                                depth,
+                                shown,
+                                total,
+                            } => {
+                                let indent = "  ".repeat(*depth);
+                                if ui
+                                    .button(format!("{indent}Load more ({shown}/{total} shown)…"))
+                                    .clicked()
+                                {
+                                    load_more = Some(parent.clone());
+                                }
+                            }
                         }
                     }
                 });
+            if let Some((parent, expand)) = toggle_expand {
+                if expand {
+                    self.expand_block(parent);
+                } else {
+                    self.collapse_block(&parent);
+                }
+            }
+            if let Some(parent) = load_more {
+                self.expand_next_page(&parent);
+            }
             if let Some(indices) = select {
                 self.select(indices);
             }
@@ -250,6 +554,7 @@ impl MultiblockBrowser {
 mod tests {
     use super::*;
     use std::{fs, path::PathBuf, time::Instant};
+
     fn wait(browser: &mut MultiblockBrowser) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while browser.is_busy() && Instant::now() < deadline {
@@ -258,15 +563,16 @@ mod tests {
         }
         assert!(!browser.is_busy());
     }
+
     #[test]
-    fn browser_loads_selected_leaf_and_keeps_prior_on_failure() {
+    fn browser_loads_selected_leaf_pages_and_keeps_prior_on_failure() {
         let dir = std::env::temp_dir().join(format!(
             "isogaze-browser-{}-{:?}",
             std::process::id(),
             thread::current().id()
         ));
         fs::create_dir(&dir).unwrap();
-        fs::write(dir.join("mesh.vtm"), r#"<VTKFile type="vtkMultiBlockDataSet"><vtkMultiBlockDataSet><Block index="3"><DataSet index="4" file="cube.vtu"/><DataSet index="5" file="missing.vtu"/></Block></vtkMultiBlockDataSet></VTKFile>"#).unwrap();
+        fs::write(dir.join("mesh.vtm"), r#"<VTKFile type="vtkMultiBlockDataSet"><vtkMultiBlockDataSet><Block index="3"><DataSet index="4" name="cube_leaf" file="cube.vtu"/><DataSet index="5" name="missing_leaf" file="missing.vtu"/></Block></vtkMultiBlockDataSet></VTKFile>"#).unwrap();
         let fixture =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu");
         fs::copy(fixture, dir.join("cube.vtu")).unwrap();
@@ -274,6 +580,13 @@ mod tests {
         browser.open_path(dir.join("mesh.vtm"));
         wait(&mut browser);
         assert_eq!(browser.leaf_count(), 2);
+        // Root shows only the collapsed Block [3] group initially (lazy children).
+        assert_eq!(browser.visible_row_count(), 1);
+        browser.expand_block(vec![3]);
+        assert_eq!(browser.visible_row_count(), 3);
+        browser.set_search_query("3/4".into());
+        assert_eq!(browser.visible_row_count(), 1);
+        browser.set_search_query(String::new());
         browser.select(vec![3, 4]);
         wait(&mut browser);
         let prior = browser.snapshot().unwrap();

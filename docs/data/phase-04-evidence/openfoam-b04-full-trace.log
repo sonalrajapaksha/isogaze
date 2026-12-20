@@ -1,0 +1,9 @@
+partitions=72 times=100 grid=10x10x10 excluded_fields=20 excluded_type=tensor files=151561 logical_bytes=28875042001 allocated_bytes=28968611840 df_used_delta_bytes=29022629888 free_before_bytes=63759372288 free_after_bytes=34736742400 gen_seconds=98.11 vtk_version=9.7.2 worker_sha256=fd993ea87d601117f6789c60cdf2e9d1e6d4f7ea1cd8f894e127ec0ebc155fb9 requested_target_bytes=30000000000 effective_target_bytes=30000000000
+/Users/sonalrajapaksha/Documents/isogaze/tools/phase04_openfoam_bench.py:348: DeprecationWarning: Call to deprecated method GetCellTypesArray. (Use GetCellTypes() instead) -- Deprecated since version 9.6.0.
+  cell_types = vtk_to_numpy(grid.GetCellTypesArray())
+trace {"fopen": 505, "mesh_fopen": 360, "mode": "selected_single", "opendir": 75, "p_bytes": 0, "p_fopen": 145, "p_fread_bytes": 524338, "q_bytes": 0, "q_fopen": 0, "q_fread_bytes": 0, "readdir_entries": 417, "times": [0]}
+/Users/sonalrajapaksha/Documents/isogaze/tools/phase04_openfoam_bench.py:348: DeprecationWarning: Call to deprecated method GetCellTypesArray. (Use GetCellTypes() instead) -- Deprecated since version 9.6.0.
+  cell_types = vtk_to_numpy(grid.GetCellTypesArray())
+trace {"fopen": 794, "mesh_fopen": 360, "mode": "selected_batch", "opendir": 75, "p_bytes": 0, "p_fopen": 434, "p_fread_bytes": 1642964, "q_bytes": 0, "q_fopen": 0, "q_fread_bytes": 0, "readdir_entries": 417, "times": [0, 50, 99]}
+trace {"fopen": 12456, "mesh_fopen": 360, "mode": "baseline_batch", "opendir": 794, "p_bytes": 0, "p_fopen": 576, "p_fread_bytes": 1934064, "q_bytes": 0, "q_fopen": 576, "q_fread_bytes": 43981848, "readdir_entries": 8674, "times": [0, 50, 99]}
+trace {"fopen": 19224, "mesh_fopen": 1080, "mode": "baseline_per_step", "opendir": 1518, "p_bytes": 0, "p_fopen": 864, "p_fread_bytes": 2524464, "q_bytes": 0, "q_fopen": 864, "q_fread_bytes": 44572248, "readdir_entries": 16086, "times": [0, 50, 99]}
