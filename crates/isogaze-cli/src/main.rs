@@ -472,10 +472,9 @@ fn inspect(args: &[String]) -> Result<(), CliError> {
     if is_vtm_path(path_ref) {
         let catalog = MultiblockCatalog::open(path_ref).map_err(CliError::from_multiblock)?;
         let limit = 256;
-        let truncated = catalog.blocks.len() > limit;
+        let truncated = catalog.block_count() > limit;
         let blocks = catalog
-            .blocks
-            .iter()
+            .blocks()
             .take(limit)
             .map(|b| {
                 let idx = b
@@ -497,7 +496,7 @@ fn inspect(args: &[String]) -> Result<(), CliError> {
             .join(",");
         println!(
             r#"{{"source_kind":"vtm","block_count":{},"manifest_bytes_read":{},"truncated":{},"blocks":[{blocks}]}}"#,
-            catalog.blocks.len(),
+            catalog.block_count(),
             catalog.manifest_bytes_read,
             truncated,
         );
@@ -707,15 +706,12 @@ fn validate(args: &[String]) -> Result<(), CliError> {
         let indices = match block.as_deref() {
             Some(raw) => parse_block_indices(raw)?,
             None => catalog
-                .blocks
-                .first()
-                .map(|b| b.indices.clone())
+                .block(0)
+                .map(|b| b.indices)
                 .ok_or_else(|| CliError::invalid("multiblock manifest has no leaves"))?,
         };
         let leaf_bytes = catalog
-            .blocks
-            .iter()
-            .find(|b| b.indices == indices)
+            .lookup_block(&indices)
             .and_then(|b| std::fs::metadata(path_ref.with_file_name(&b.file)).ok())
             .map_or(0, |m| m.len());
         let budgets = product_budgets()?;

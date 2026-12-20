@@ -131,6 +131,7 @@ mod worker_memory {
             object_kind: None,
             time: None,
             fields: Some(vec![(Association::Cell, "pressure".into())]),
+            extent: None,
         }
     }
     fn scratch(tag: &str) -> PathBuf {

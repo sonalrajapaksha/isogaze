@@ -239,7 +239,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let block_count: usize = args[3].parse()?;
             let expected_points: usize = args[4].parse()?;
             let catalog = MultiblockCatalog::open(manifest)?;
-            if catalog.blocks.len() != block_count {
+            if catalog.block_count() != block_count {
                 return Err("block count mismatch".into());
             }
             let t = Instant::now();
@@ -284,7 +284,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let preview_first = args.get(6).map(String::as_str) != Some("assemble_first");
             let expected = [[-125.75, 250.5], [-42.125, 88.25], [-0.5, 19.875]];
             let catalog = MultiblockCatalog::open(manifest)?;
-            if catalog.blocks.len() != block_count {
+            if catalog.block_count() != block_count {
                 return Err("block count mismatch".into());
             }
             let budget = Budget::new(Resources {
