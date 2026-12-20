@@ -1,6 +1,6 @@
 # Phase 02 Fixtures (`F-MESH` and `F-CUBE`)
 
-[Master §§4–5, 12–13](../../ParaView-Alternative-Master-Spec.md) · [Canonical data model](model.md) · [Format coverage](formats.md) · [Numerical contract](../science/numerics.md) · [Validation plan](../quality/validation.md) · [Phase 02 plan](../../plans/02-core.md)
+[Master §§4–5, 12–13](../archive/paraview-alternative-master-spec.md) · [Canonical data model](model.md) · [Format coverage](formats.md) · [Numerical contract](../science/numerics.md) · [Validation plan](../quality/validation.md) · [Phase 02 plan](../../plans/02-core.md)
 
 This record specifies the independent Phase 02 serial ASCII VTK XML UnstructuredGrid (`.vtu`) acceptance fixtures committed to the repository for pull-request CI and headless vertical-slice validation. Per [Format coverage](formats.md), passing these two fixtures establishes support only for the documented serial ASCII single-piece `.vtu` subset and must not be inferred as full VTK XML family coverage.
 

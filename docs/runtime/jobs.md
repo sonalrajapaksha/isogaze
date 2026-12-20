@@ -1,6 +1,6 @@
 # Jobs, bounded resources and diagnostics
 
-[Master §7](../../ParaView-Alternative-Master-Spec.md) · RUN-03 through RUN-05
+[Master §7](../archive/paraview-alternative-master-spec.md) · RUN-03 through RUN-05
 
 | State | Invariants and permitted transitions |
 | --- | --- |

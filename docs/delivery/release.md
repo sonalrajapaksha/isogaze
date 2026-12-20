@@ -1,6 +1,6 @@
 # Packaging, releases and operations
 
-[Master §§12–15](../../ParaView-Alternative-Master-Spec.md) · REL-01 through REL-03, OPS-01
+[Master §§12–15](../archive/paraview-alternative-master-spec.md) · REL-01 through REL-03, OPS-01
 
 P0 ships supported native packages on Apple Silicon macOS, Linux x86-64 and Windows x86-64. Declare tested OS versions, architectures, device/driver matrix, unsupported modes, minimum resources and performance evidence. Test offline install, first run, upgrade, rollback, failure recovery, clean uninstall and compatibility with prior project versions. Sign installers and update manifests using protected release credentials and required OS notarization. Preserve a verified prior version and a safe update rollback path. Release candidates retain matching symbols, build provenance, SBOM, dependency/license notices and relevant numerical and performance reports.
 

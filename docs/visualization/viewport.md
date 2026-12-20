@@ -1,6 +1,6 @@
 # Rendering, picking and 3D interaction
 
-[Master §6](../../ParaView-Alternative-Master-Spec.md) · VIS-01, VIS-02
+[Master §6](../archive/paraview-alternative-master-spec.md) · VIS-01, VIS-02
 
 P0 offers surfaces, edges, wireframes, outlines, points, scalar coloring, glyphs, transparency, deformation, lighting and clipping. Provide perspective and orthographic cameras, scale/orientation, legends, measurement and numeric widgets. Basic structured volume rendering supports transfer functions and quality controls. P1 adds brick streaming, gradient lighting, iso-volume, multi-volume and advanced transparency. P2 adds distributed compositing and optional XR where justified.
 

@@ -1,0 +1,45 @@
+# Verification checks and reports
+
+[Master §3.3](../../Master-Spec.md) · [Numerical contract](numerics.md) · [Operators](operators.md) · [Validation plan](../quality/validation.md) · [Phase 06 plan](../../plans/06-solvers-and-verification.md)
+
+This spec covers VER-01, VER-02 and VER-03. Verification tells an engineer, and an agent, whether a solver result can be trusted for the question asked. It is part of every result, not an optional report.
+
+Verification here means checking that a computed result solves the stated model correctly: convergence, discretization, conservation and consistency. It does not validate that the model matches physical reality. Reports state that limit.
+
+## Check definition
+
+| Field | Meaning |
+| --- | --- |
+| ID and version | Stable identifier, for example `cfd.residuals@1`. |
+| Applies to | Problem class, solver and result kinds the check accepts. Otherwise the verdict is `not-applicable` with a reason. |
+| Inputs | Result fields, solver logs, mesh, case document. |
+| Method | Exact computation, with operators and associations named. |
+| Thresholds | Declared in the case document or the check's defaults before the solve starts. Never derived from the result. |
+| Verdict | `pass`, `warn`, `fail` or `not-applicable`, with evidence values. |
+
+Checks are pure functions of their inputs, deterministic and independently testable. They use exact data, never preview LOD.
+
+## P0 checks
+
+| Check | CFD (OpenFOAM) | Linear FEA (CalculiX) |
+| --- | --- | --- |
+| Convergence | Final residuals per equation below threshold. Monitored quantities steady over the last window. | Solver reports convergence. Residual force norm below threshold. |
+| Mesh quality | Non-orthogonality, skewness and aspect ratio limits. Negative volumes fail. | Element Jacobian, aspect ratio and distortion limits. |
+| Conservation | Mass imbalance between inlets and outlets. Energy balance where solved. | Sum of reactions equals applied loads. |
+| Bounds | Physical ranges (positive pressure where absolute, temperature, turbulence quantities). | Displacement within small-strain assumption for linear analysis. Stress magnitudes finite. |
+| Boundary consistency | Every patch has a condition. Patch names match the case document. | Every load and constraint lands on a non-empty region. The model is not under-constrained. |
+| Reference comparison | Analytic or benchmark case when the case declares one. | Analytic beam, plate or bar case when declared. |
+
+## Report
+
+A verification report is stored beside the result in the project and contains the result identity and provenance, each check's verdict with evidence values and plots, the overall verdict (the worst individual verdict), and a coverage statement listing what the checks do not establish.
+
+The workbench shows the report next to the result. The CLI prints it as JSON with `isogaze verify`. The agent interface returns it from `verify.report`. A failed result carries its failed label in every view, export and tool result.
+
+## Defect corpus
+
+Each P0 check ships with clean reference cases and seeded-defect cases, for example an unconverged run, a missing boundary patch or an unbalanced load. B16 requires every check to flag its seeded defects and pass the clean cases. The corpus lives with the other [fixtures](../quality/validation.md).
+
+## Sensitivity studies (P1)
+
+VER-03 runs a case on a mesh or time-step family. It reports observed order of convergence and a discretization error estimate, such as Richardson extrapolation or a grid convergence index, where the method's assumptions hold. Otherwise it reports why the estimate does not apply.

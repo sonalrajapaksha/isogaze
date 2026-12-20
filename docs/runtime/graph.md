@@ -1,6 +1,6 @@
 # Graph and temporal planning
 
-[Master §7](../../ParaView-Alternative-Master-Spec.md) · RUN-01, RUN-02
+[Master §7](../archive/paraview-alternative-master-spec.md) · RUN-01, RUN-02
 
 A graph edit produces an immutable revision with stable node IDs and typed ports. Validate acyclicity and compatibility before installation. Plan backward from each demanded output using time, field projection, ROI, quality and precision. Push reductions of input demand down only when they preserve the requested method. For example, a derivative near an ROI boundary still needs adequate halo input.
 

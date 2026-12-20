@@ -14,7 +14,7 @@ go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 git diff --check
 ```
 
-The checker validates local Markdown links and heading anchors, the release phase index, and coverage of every master requirement, reported complaint and benchmark ID. It checks reference integrity. Scientific correctness and completeness require the evidence below. If available on the GitHub plan, require **CI result** for main merges. Until then, review the result on the PR before merging.
+The checker validates local Markdown links and heading anchors, the release phase index, and coverage of every master requirement and benchmark ID. It checks reference integrity. Scientific correctness and completeness require the evidence below. If available on the GitHub plan, require **CI result** for main merges. Until then, review the result on the PR before merging.
 
 ## Growth by implementation stage
 

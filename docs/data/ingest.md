@@ -1,6 +1,6 @@
 # Catalog, selective ingest and storage
 
-[Master §4](../../ParaView-Alternative-Master-Spec.md) · DAT-03, DAT-04
+[Master §4](../archive/paraview-alternative-master-spec.md) · DAT-03, DAT-04
 
 Discover sources using bounded sniffing and a reader decision. Return paged hierarchy, times, fields and bounds independently of full mesh decoding. Discovery may be partial. Collect only metadata justified by the scope. Confirm inferred file-series mapping with the analyst. OpenFOAM indexes regions, processors, time directories, patches and topology generations without decoding excluded fields.
 

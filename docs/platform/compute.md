@@ -1,8 +1,10 @@
-# Remote, live and distributed compute
+# Remote and cluster execution
 
-[Master §8](../../ParaView-Alternative-Master-Spec.md) · HPC-01, HPC-02, LIVE-01, OPS-01
+[Master §8](../archive/paraview-alternative-master-spec.md) · HPC-01, HPC-02, OPS-01 · [Master §3.1](../../Master-Spec.md)
 
-## P1 remote worker and live data
+## P1 customer-controlled remote worker
+
+Remote workers run on machines the customer controls. They run solver connectors and readers near the data, under the same supervision, budgets and agent scope as local work.
 
 Launch a Linux worker via authenticated SSH or connect to a secured existing service. Negotiate protocol and capabilities, enforce session ownership and approved source roots, and cap request/data volumes separately. Use established authenticated transport. Keep data near compute and send metadata, LOD, tiles or extracts as requested. Local geometry mode handles camera input independently of RPC. Make image streaming a documented mode with latency and bandwidth tradeoffs.
 
@@ -10,7 +12,9 @@ A session exposes authenticated identity, stable ID, sequence and request IDs, h
 
 Local or remote watchers ingest completed files or confirmed stable writes, tag incomplete inputs, bound subscriptions and apply an explicit producer/consumer backpressure policy. Keep dropped display previews distinct from unavailable scientific samples.
 
-## P2 cluster and in-situ
+## P2 cluster and in-situ (backlog)
+
+This section stays as the design reference for backlog work. Live streaming and in-situ coupling (LIVE-01) are retired from the committed roadmap by [ADR 0002](../architecture/decisions/0002-local-agentic-simulation-platform.md).
 
 Submit versioned execution plans through Slurm/PBS adapters with explicit rank/CPU/GPU/wall-time quotas. Declare partition mapping, ownership, halos, global reductions and local/global phases by operator. Validate partition interface and serial reference equality before adding load balancing or compositing. For rank failure or cancel, ensure collectives and scheduler reach terminal state and use checkpoint/restart when available. Document support at tested rank sizes and cluster setups using B13.
 

@@ -1,6 +1,6 @@
 # Interaction states and accessibility
 
-[Master §3](../../ParaView-Alternative-Master-Spec.md) · UX-01 through UX-05
+[Master §3](../archive/paraview-alternative-master-spec.md) · UX-01 through UX-05
 
 ## Preview, commit and jobs
 

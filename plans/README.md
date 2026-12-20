@@ -9,17 +9,19 @@ Work through the dependency order. Each phase contains bounded changes suitable 
 | [02](02-core.md) | Canonical data and headless execution | 01 | Real VTK input produces validated headless outputs |
 | [03](03-preview.md) | Desktop vertical slice | 02 | Developer preview |
 | [04](04-ingest.md) | Workstation-scale ingest and resources | 03 | Selected cases larger than memory, with bounded operation |
-| [05](05-analysis.md) | Scientific methods, time, charts and viewport | 04 | Validated analytical journeys |
-| [06](06-projects.md) | Durable projects, automation and exact output | 05 | Portable and reproducible workflows |
-| [07](07-workstation.md) | Cross-platform hardening and release | 05, 06 | P0 Workstation 1.0 |
-| [08](08-remote.md) | Remote and live execution | 07 | Production remote capability |
-| [09](09-professional.md) | Professional analysis, extensions and review | 08 | P1 Professional |
-| [10](10-distributed.md) | Distributed scheduling, compute and rendering | 09 | Validated multi-rank execution |
-| [11](11-platform.md) | In-situ, scientific domains and full-platform validation | 10 | P2 Scientific Platform |
+| [05](05-agent-interface.md) | Agent interface and pipeline engine | 04 | An MCP agent drives the headless engine within a granted scope |
+| [06](06-solvers-and-verification.md) | Solver connectors and verification | 05 | Local OpenFOAM and CalculiX runs with verification reports |
+| [07](07-meshing-and-cases.md) | Meshing and case setup | 06 | STEP → mesh → case → solve → verify in one project |
+| [08](08-design-loop-and-review.md) | Agent design loop and engineer review | 07 | Agent-driven, engineer-approved, reproducible design loop |
+| [09](09-workstation.md) | Pilot and Workstation 1.0 | 08 | P0 Workstation 1.0 |
+| [10](10-geometry.md) | Geometry bridge and parametric CAD | 09 | Agent loop from a parametric model with stable boundary conditions |
+| [11](11-professional.md) | Customer-controlled clusters, more solvers, extensions | 10 | P1 Professional |
 
-Within a phase run independent pull requests in parallel when contracts are stable. For example, Phase 03 desktop catalog interaction and renderer work can progress against the same fixture and model; Phase 07 installers and pilot documentation can advance alongside numerical sign-off. Integrate against real workflows at each exit.
+Phases 00–04 were planned for the earlier post-processing direction and are complete as recorded. [ADR 0002](../docs/architecture/decisions/0002-local-agentic-simulation-platform.md) replaced Phases 05–11. Distributed execution, in-situ coupling and domain packs are in the [Phase 11 backlog](11-professional.md#backlog).
 
-The master’s estimates combine 01 into discovery (2–6 weeks), 02–03 into preview (roughly 2–4 months after discovery), 04–07 into Workstation (another 6–12+ months for a small experienced team), 08–09 into multi-quarter work and 10–11 into a multi-year platform ambition. These are master-spec planning ranges, pending team and pilot evidence.
+Within a phase run independent pull requests in parallel when contracts are stable. For example, in Phase 06 the OpenFOAM and CalculiX connectors and the verification check families can progress against the same connector contract and fixtures. Integrate against real workflows at each exit.
+
+Planning ranges are estimates pending team and pilot evidence: Phases 05–08 roughly 6–9 months for a small experienced team, Phase 09 a further 2–3 months including the pilot, and Phases 10–11 multi-quarter work.
 
 The [pull request sequence](work-packages.md) breaks each phase into mergeable changes with dependencies and verification evidence.
 
@@ -27,4 +29,4 @@ The [pull request sequence](work-packages.md) breaks each phase into mergeable c
 
 Before each phase, record its entrance dependencies and any open decisions affecting that phase. If work is split or reordered, update dependency edges, requirement and benchmark coverage, and the end-to-end exit. Maintain historical result evidence for approved changes. A proposed scope reduction needs product approval and an update to the master, support matrix and gates.
 
-Workstation 1.0 completes the initial commercial product. The full roadmap ends only after P1 and P2 complete within their published support limits. Broader migration/parity claims require an independent capability audit using representative user pipelines.
+Workstation 1.0 completes the initial commercial product. P1 completes the roadmap. P2 items enter a phase only through a decision record.
