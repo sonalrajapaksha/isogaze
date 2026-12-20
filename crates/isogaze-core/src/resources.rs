@@ -200,7 +200,9 @@ impl MemoryPolicy {
     ) -> ComputedMemoryBudgets {
         let host_frac = self.host_fraction.clamp(0.05, 0.90);
         let gpu_frac = self.gpu_fraction.clamp(0.05, 0.90);
-        let usable_host = host.available_bytes.saturating_sub(self.safety_reserve_bytes);
+        let usable_host = host
+            .available_bytes
+            .saturating_sub(self.safety_reserve_bytes);
         let host_cap = ((usable_host as f64) * host_frac) as u64;
         if host.unified_memory || discrete_vram_bytes.is_none() {
             let shared_gpu_cap = ((usable_host as f64) * gpu_frac) as u64;
@@ -625,7 +627,10 @@ impl SpillFile {
             .unwrap_or_default()
             .as_nanos();
         let seq = NEXT_SPILL_ID.fetch_add(1, Ordering::Relaxed);
-        let path = dir.join(format!("isogaze-spill-{}-{now}-{seq}.bin", std::process::id()));
+        let path = dir.join(format!(
+            "isogaze-spill-{}-{now}-{seq}.bin",
+            std::process::id()
+        ));
         let mut opts = OpenOptions::new();
         opts.read(true).write(true).create_new(true);
         #[cfg(unix)]
@@ -1116,7 +1121,15 @@ pub fn stream_file_range<F>(
 where
     F: FnMut(u64, &[u8]) -> std::io::Result<()>,
 {
-    stream_file_range_with_fault_limit(file, range, chunk_bytes, budget, cancellation, None, consume)
+    stream_file_range_with_fault_limit(
+        file,
+        range,
+        chunk_bytes,
+        budget,
+        cancellation,
+        None,
+        consume,
+    )
 }
 
 /// Fault-injectable variant of [`stream_file_range`] for testing B03 allocation refusal recovery.

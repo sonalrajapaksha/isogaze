@@ -1,4 +1,6 @@
 //! Single-pass bounded ASCII VTU catalog and exact point bounds discovery.
+type Bounds3d = [[f64; 2]; 3];
+
 use crate::{
     VtkDtype,
     catalog::{VtuCatalog, catalog_vtu_ascii_reader_with_points},
@@ -32,9 +34,7 @@ const POW10_F64: [f64; 23] = [
     1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
 ];
 
-const POW10_F32: [f32; 11] = [
-    1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10,
-];
+const POW10_F32: [f32; 11] = [1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10];
 
 #[derive(Debug, Error)]
 pub enum BoundsError {
@@ -60,7 +60,7 @@ pub enum BoundsError {
 /// Plain ASCII Float32/Float64 point arrays are supported; markup inside point data is rejected.
 pub fn catalog_vtu_ascii_with_bounds(
     path: impl AsRef<Path>,
-) -> Result<(VtuCatalog, Option<[[f64; 2]; 3]>), BoundsError> {
+) -> Result<(VtuCatalog, Option<Bounds3d>), BoundsError> {
     catalog_vtu_ascii_with_bounds_cancellable(path, &CancellationToken::default())
 }
 
@@ -68,7 +68,7 @@ pub fn catalog_vtu_ascii_with_bounds(
 pub fn catalog_vtu_ascii_with_bounds_cancellable(
     path: impl AsRef<Path>,
     cancellation: &CancellationToken,
-) -> Result<(VtuCatalog, Option<[[f64; 2]; 3]>), BoundsError> {
+) -> Result<(VtuCatalog, Option<Bounds3d>), BoundsError> {
     catalog_vtu_ascii_with_bounds_inner(path.as_ref(), None, cancellation)
 }
 
@@ -78,7 +78,7 @@ pub fn catalog_vtu_ascii_with_bounds_admitted(
     path: impl AsRef<Path>,
     budget: &Budget,
     cancellation: &CancellationToken,
-) -> Result<(VtuCatalog, Option<[[f64; 2]; 3]>), BoundsError> {
+) -> Result<(VtuCatalog, Option<Bounds3d>), BoundsError> {
     catalog_vtu_ascii_with_bounds_inner(path.as_ref(), Some(budget), cancellation)
 }
 
@@ -86,7 +86,7 @@ fn catalog_vtu_ascii_with_bounds_inner(
     path: &Path,
     budget: Option<&Budget>,
     cancellation: &CancellationToken,
-) -> Result<(VtuCatalog, Option<[[f64; 2]; 3]>), BoundsError> {
+) -> Result<(VtuCatalog, Option<Bounds3d>), BoundsError> {
     if cancellation.is_cancelled() {
         return Err(BoundsError::Cancelled);
     }
@@ -96,7 +96,8 @@ fn catalog_vtu_ascii_with_bounds_inner(
     })?;
     let file_len = metadata.len();
 
-    let (reader_buf_bytes, parallel_workers, _lease) = select_buffers_and_reserve(budget, file_len)?;
+    let (reader_buf_bytes, parallel_workers, _lease) =
+        select_buffers_and_reserve(budget, file_len)?;
 
     let file = File::open(path).map_err(|source| BoundsError::Io {
         path: path.into(),
@@ -104,7 +105,7 @@ fn catalog_vtu_ascii_with_bounds_inner(
     })?;
     let reader = BufReader::with_capacity(reader_buf_bytes, file);
 
-    let mut bounds: Option<[[f64; 2]; 3]> = None;
+    let mut bounds: Option<Bounds3d> = None;
     let mut found_points = false;
     let mut event_buf = Vec::new();
 
@@ -124,14 +125,16 @@ fn catalog_vtu_ascii_with_bounds_inner(
 
             #[cfg(unix)]
             let scanned = {
-                let start_pos = xml
-                    .get_mut()
-                    .stream_position()
-                    .map_err(|source| BoundsError::Io {
-                        path: path.into(),
-                        source,
-                    })?;
-                if parallel_workers > 1 && file_len.saturating_sub(start_pos) >= PARALLEL_THRESHOLD_BYTES {
+                let start_pos =
+                    xml.get_mut()
+                        .stream_position()
+                        .map_err(|source| BoundsError::Io {
+                            path: path.into(),
+                            source,
+                        })?;
+                if parallel_workers > 1
+                    && file_len.saturating_sub(start_pos) >= PARALLEL_THRESHOLD_BYTES
+                {
                     let file_ref = xml.get_ref().get_ref();
                     let (b, end_pos) = scan_points_parallel_unix(
                         file_ref,
@@ -470,7 +473,7 @@ impl LocalAccum {
         Ok(())
     }
 
-    fn into_bounds(self) -> Option<[[f64; 2]; 3]> {
+    fn into_bounds(self) -> Option<Bounds3d> {
         if self.count == 0 {
             None
         } else {
@@ -599,7 +602,7 @@ fn scan_points_buffered<R: BufRead>(
     points: usize,
     dtype: VtkDtype,
     cancellation: Option<&CancellationToken>,
-) -> Result<Option<[[f64; 2]; 3]>, BoundsError> {
+) -> Result<Option<Bounds3d>, BoundsError> {
     let expected = points
         .checked_mul(3)
         .ok_or(BoundsError::Payload("point count overflow"))?;
@@ -662,7 +665,7 @@ fn scan_points_parallel_unix(
     workers: usize,
     chunk_bytes: u64,
     cancellation: &CancellationToken,
-) -> Result<(Option<[[f64; 2]; 3]>, u64), BoundsError> {
+) -> Result<(Option<Bounds3d>, u64), BoundsError> {
     let expected = points
         .checked_mul(3)
         .ok_or(BoundsError::Payload("point count overflow"))?;
@@ -792,7 +795,8 @@ fn scan_chunk_unix(
 
     // If a token started inside this chunk and straddles `chunk_end`, finish it here.
     if carry_len > 0 && chunk_end < file_len {
-        let tail_max = usize::try_from((file_len - chunk_end).min((MAX_TOKEN_LEN + 1) as u64)).unwrap();
+        let tail_max =
+            usize::try_from((file_len - chunk_end).min((MAX_TOKEN_LEN + 1) as u64)).unwrap();
         let mut tail = [0u8; MAX_TOKEN_LEN + 1];
         let mut filled = 0usize;
         while filled < tail_max {
@@ -892,7 +896,11 @@ mod tests {
         for s in cases {
             let expected_f64: f64 = s.parse().unwrap();
             let got_f64 = parse_coord(s.as_bytes(), VtkDtype::Float64).unwrap();
-            assert_eq!(got_f64.to_bits(), expected_f64.to_bits(), "f64 mismatch for {s}");
+            assert_eq!(
+                got_f64.to_bits(),
+                expected_f64.to_bits(),
+                "f64 mismatch for {s}"
+            );
 
             let expected_f32: f32 = s.parse().unwrap();
             let got_f32 = parse_coord(s.as_bytes(), VtkDtype::Float32).unwrap();

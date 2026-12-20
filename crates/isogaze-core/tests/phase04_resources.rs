@@ -50,8 +50,20 @@ fn admission_refuses_before_allocation_and_releases_on_drop() {
         ResourceError::TooLarge
     );
     let snap = budget.snapshot();
-    assert_eq!(snap.used, Resources { memory: 80, disk: 40 });
-    assert_eq!(snap.peak_used, Resources { memory: 80, disk: 40 });
+    assert_eq!(
+        snap.used,
+        Resources {
+            memory: 80,
+            disk: 40
+        }
+    );
+    assert_eq!(
+        snap.peak_used,
+        Resources {
+            memory: 80,
+            disk: 40
+        }
+    );
     assert_eq!(snap.active_leases, 1);
     assert_eq!(snap.refusals, 2);
     drop(lease);
@@ -87,10 +99,7 @@ fn projected_chunks_and_cache_are_bounded_and_isolated_by_key() {
 
 #[test]
 fn budgeted_cache_reserves_memory_and_separates_canonical_keys() {
-    let budget = Budget::new(Resources {
-        memory: 8,
-        disk: 0,
-    });
+    let budget = Budget::new(Resources { memory: 8, disk: 0 });
     let mut cache = BudgetedCache::<CacheKey>::new(6, &budget).unwrap();
     assert_eq!(budget.used().memory, 6);
     let k1 = CacheKey {
@@ -145,7 +154,10 @@ fn host_process_disk_inspection_and_memory_policy_account_for_unified_vs_discret
     );
     assert!(unified.shared_memory_pool);
     assert!(unified.host_budget_bytes <= (10 * 1024 * 1024 * 1024 * 60) / 100);
-    assert_eq!(unified.combined_unified_cap_bytes, Some(unified.gpu_budget_bytes));
+    assert_eq!(
+        unified.combined_unified_cap_bytes,
+        Some(unified.gpu_budget_bytes)
+    );
     assert!(unified.gpu_budget_bytes <= unified.host_budget_bytes);
 
     let discrete = policy.compute_budgets(
@@ -216,7 +228,15 @@ fn fault_injected_allocation_refusal_preserves_budget_and_recovery() {
     let token = CancellationToken::default();
     // Fault-inject allocation refusal for buffers > 4 bytes.
     assert!(matches!(
-        stream_file_range_with_fault_limit(&mut file, 0..16, 16, &budget, &token, Some(4), |_, _| Ok(())),
+        stream_file_range_with_fault_limit(
+            &mut file,
+            0..16,
+            16,
+            &budget,
+            &token,
+            Some(4),
+            |_, _| Ok(())
+        ),
         Err(StreamError::Allocation)
     ));
     // Lease must be fully released and process remains healthy for a smaller chunked retry.
@@ -398,7 +418,10 @@ fn cooperative_worker_exits_gracefully_on_sigterm_without_escalation() {
             escalated_to_kill,
             stop_elapsed,
         } => {
-            assert!(!escalated_to_kill, "cooperative worker should exit on SIGTERM");
+            assert!(
+                !escalated_to_kill,
+                "cooperative worker should exit on SIGTERM"
+            );
             assert!(stop_elapsed < Duration::from_secs(2));
         }
         other => panic!("expected Cancelled, got {other:?}"),

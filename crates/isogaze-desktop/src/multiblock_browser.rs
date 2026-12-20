@@ -151,7 +151,10 @@ impl MultiblockBrowser {
         if !self.search_query.trim().is_empty() && parent.is_empty() {
             self.search_limit = self.search_limit.saturating_add(self.page_size);
         } else {
-            let entry = self.expanded.entry(parent.to_vec()).or_insert(self.page_size);
+            let entry = self
+                .expanded
+                .entry(parent.to_vec())
+                .or_insert(self.page_size);
             *entry = entry.saturating_add(self.page_size);
         }
         self.rebuild_visible_rows();
@@ -434,10 +437,7 @@ impl MultiblockBrowser {
                             } => {
                                 let indent = "  ".repeat(*depth);
                                 let prefix = if *expanded { "v" } else { ">" };
-                                if ui
-                                    .button(format!("{indent}{prefix} {label}"))
-                                    .clicked()
-                                {
+                                if ui.button(format!("{indent}{prefix} {label}")).clicked() {
                                     toggle_expand = Some((indices.clone(), !*expanded));
                                 }
                             }
@@ -468,9 +468,7 @@ impl MultiblockBrowser {
                             } => {
                                 let indent = "  ".repeat(*depth);
                                 if ui
-                                    .button(format!(
-                                        "{indent}Load more ({shown}/{total} shown)…"
-                                    ))
+                                    .button(format!("{indent}Load more ({shown}/{total} shown)…"))
                                     .clicked()
                                 {
                                     load_more = Some(parent.clone());

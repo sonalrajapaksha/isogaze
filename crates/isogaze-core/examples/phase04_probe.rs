@@ -1,5 +1,6 @@
 //! Process-isolated probes for tools/phase04_gate_bench.py.
 use isogaze_core::{
+    catalog::catalog_vtu_ascii,
     graph::CancellationToken,
     resources::{
         Budget, ContainmentMode, ContainmentPolicy, MemoryPolicy, ResourceError, Resources,
@@ -12,7 +13,6 @@ use isogaze_core::{
     },
     vtk_multiblock::MultiblockCatalog,
     vtk_xml::read_vtu_ascii,
-    catalog::catalog_vtu_ascii,
 };
 use std::{
     fs::File,
@@ -97,8 +97,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let path = args[2].clone();
             let token = CancellationToken::default();
             let worker_token = token.clone();
-            let worker =
-                thread::spawn(move || catalog_vtu_ascii_with_bounds_cancellable(path, &worker_token));
+            let worker = thread::spawn(move || {
+                catalog_vtu_ascii_with_bounds_cancellable(path, &worker_token)
+            });
             thread::sleep(Duration::from_millis(delay_ms));
             let cancel_start = Instant::now();
             token.cancel();
@@ -120,7 +121,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let entry = catalog
                 .lookup_block(&[block_idx])
                 .ok_or("composite block missing")?;
-            let block_path = manifest.parent().unwrap_or(Path::new(".")).join(&entry.file);
+            let block_path = manifest
+                .parent()
+                .unwrap_or(Path::new("."))
+                .join(&entry.file);
 
             let t1 = Instant::now();
             let (vtu_cat, bounds) = catalog_vtu_ascii_with_bounds(&block_path)?;
@@ -153,7 +157,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let t1 = Instant::now();
             let ds = read_vtu_ascii(&args[2], 1)?;
             let exact_us = t1.elapsed().as_micros();
-            if cat.number_of_points != expected || ds.points.len() != expected || ds.bounds() != bounds
+            if cat.number_of_points != expected
+                || ds.points.len() != expected
+                || ds.bounds() != bounds
             {
                 return Err("exact vs bounds mismatch".into());
             }
@@ -205,7 +211,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let host = host_memory_snapshot()?;
             let budgets = MemoryPolicy::default().compute_budgets(&host, None);
             let budget = Budget::new(Resources {
-                memory: budgets.host_budget_bytes.min(64 * 1024 * 1024).max(chunk as u64),
+                memory: budgets
+                    .host_budget_bytes
+                    .min(64 * 1024 * 1024)
+                    .max(chunk as u64),
                 disk: 0,
             });
             let mut sum = 0u64;
@@ -298,7 +307,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if recovered != 65536 || budget.used().memory != 0 {
                 return Err("post-refusal recovery failed".into());
             }
-            println!("{},{},{}", start.elapsed().as_micros(), recovered, budget.snapshot().refusals);
+            println!(
+                "{},{},{}",
+                start.elapsed().as_micros(),
+                recovered,
+                budget.snapshot().refusals
+            );
         }
         Some("b09_unresponsive") => {
             // Measure unresponsive isolated CPU worker (ignoring SIGTERM) stopped within grace.

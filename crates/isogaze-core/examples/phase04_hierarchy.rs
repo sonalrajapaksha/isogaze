@@ -49,7 +49,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if !stats.used_cache || idx_catalog.blocks.len() != count {
             return Err("disposable index reload failed".into());
         }
-        println!("open_indexed,{count},{trial},{elapsed},{}", idx_catalog.blocks.len());
+        println!(
+            "open_indexed,{count},{trial},{elapsed},{}",
+            idx_catalog.blocks.len()
+        );
 
         // Lazy page expansion of the last parent group (100 rows).
         let start = Instant::now();
@@ -62,7 +65,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Pure indexed O(1) lookup vs unindexed O(N) linear scan baseline (1000 repeats for resolution).
         let start = Instant::now();
         for _ in 0..1000 {
-            let entry = catalog.lookup_block(&target).ok_or("indexed lookup failed")?;
+            let entry = catalog
+                .lookup_block(&target)
+                .ok_or("indexed lookup failed")?;
             std::hint::black_box(entry);
         }
         let elapsed = start.elapsed().as_micros();

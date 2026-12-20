@@ -580,9 +580,12 @@ impl MultiblockCatalog {
         let manifest_path = manifest_path.as_ref();
         let index_path = index_path.as_ref();
         check_cancel(cancellation)?;
-        if let Ok(Some((catalog, bytes))) =
-            Self::try_load_disposable_index(manifest_path, index_path, expected_version, cancellation)
-        {
+        if let Ok(Some((catalog, bytes))) = Self::try_load_disposable_index(
+            manifest_path,
+            index_path,
+            expected_version,
+            cancellation,
+        ) {
             return Ok((
                 catalog,
                 IndexOpenStats {
@@ -688,7 +691,8 @@ impl MultiblockCatalog {
             let Some(leaf_index) = read_opt_usize(&mut r) else {
                 return Ok(None);
             };
-            let Some(subtree_leaf_count) = read_u64_le(&mut r).and_then(|v| usize::try_from(v).ok())
+            let Some(subtree_leaf_count) =
+                read_u64_le(&mut r).and_then(|v| usize::try_from(v).ok())
             else {
                 return Ok(None);
             };
@@ -1014,7 +1018,8 @@ impl MultiblockCatalog {
         cancellation: &CancellationToken,
     ) -> Result<SelectedBlock, MultiblockError> {
         let path = self.base.join(&entry.file);
-        let path = fs::canonicalize(&path).map_err(|source| MultiblockError::Io { path, source })?;
+        let path =
+            fs::canonicalize(&path).map_err(|source| MultiblockError::Io { path, source })?;
         if !path.starts_with(&self.base) {
             return Err(MultiblockError::Unsupported(
                 "block escapes manifest directory".into(),
@@ -1041,7 +1046,9 @@ impl MultiblockCatalog {
 fn parse_index_query(query: &str) -> Option<Vec<usize>> {
     let cleaned = query.trim_matches(|c| c == '[' || c == ']');
     let mut parts = Vec::new();
-    for segment in cleaned.split(|c: char| c == '/' || c == ',' || c == ':' || c.is_ascii_whitespace()) {
+    for segment in
+        cleaned.split(|c: char| c == '/' || c == ',' || c == ':' || c.is_ascii_whitespace())
+    {
         if segment.is_empty() {
             continue;
         }

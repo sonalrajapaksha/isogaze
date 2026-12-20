@@ -55,7 +55,9 @@ fn streaming_bounds_match_full_dataset_and_reject_bad_points() {
     std::fs::write(&bad_after, bad_after_xml).unwrap();
     assert!(matches!(
         catalog_vtu_ascii_with_bounds(&bad_after),
-        Err(BoundsError::Catalog(VtkXmlError::UnsupportedArrayDtype { .. }))
+        Err(BoundsError::Catalog(
+            VtkXmlError::UnsupportedArrayDtype { .. }
+        ))
     ));
 
     std::fs::remove_dir_all(dir).unwrap();

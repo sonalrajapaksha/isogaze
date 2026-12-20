@@ -517,13 +517,8 @@ where
                     return Err(VtkXmlError::DuplicateElement("Cells").into());
                 }
                 saw_cells = true;
-                cells = read_cells_catalog(
-                    xml,
-                    number_of_cells,
-                    is_empty,
-                    cancellation,
-                    on_cancelled,
-                )?;
+                cells =
+                    read_cells_catalog(xml, number_of_cells, is_empty, cancellation, on_cancelled)?;
             }
             "PointData" => {
                 if saw_point_data {
