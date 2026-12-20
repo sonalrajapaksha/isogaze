@@ -198,6 +198,8 @@ Each run was three admitted trials, a refusal with a 1 MiB shared limit, a refus
 
 Not covered. Only `format="ascii"` arrays in an uncompressed `.vtu` are streamed. Binary, appended and compressed arrays, PVD and VTM are not. The scan assumes a well-formed document and does not validate unrelated parts of the file. The Metal figures confirm the tile's allocation, but the CPU reduction runs on the CPU, so no GPU compute is claimed. The Metal budget is not enforced by the OS beyond Metal's own limits. Worker memory limits (`ISOGAZE_WORKER_MEMORY_BYTES`) apply to adapter workers and not to this in-process path, where the ledger reservation is the bound and peak footprint is measured, not enforced.
 
+The field stream's Metal tile uses CPU-visible shared storage. `DeviceTile` retains the buffer, and its mutable borrow gives the caller exclusive access to a slice over the aligned storage for the allocated number of `f64` values.
+
 ### Linux sampler
 
 `crates/isogaze-core` was built and tested for Linux aarch64 in a `rust:1.96` Docker container (kernel 7.0.12-linuxkit) using the host's offline cargo registry and the repository mounted read-write. `phase04_admission` (6 tests, including worker-over-limit kill and peak-footprint report on the `/proc` sampler) and `phase04_field_stream` (4 tests, host-tile path) passed; the log is `docs/data/phase-04-evidence/linux-sampler-container.log`. An earlier run of the same container also passed the 14 `phase04_resources` tests, but its log was overwritten by this one. The first attempt failed only because the source mount was read-only. This is a Docker VM, so it shows the code builds and passes on Linux aarch64, and it does not show behavior on x86_64 or a bare-metal host.
