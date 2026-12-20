@@ -1,4 +1,3 @@
-//! Asynchronous, indexed, lazily paged multiblock catalog and selected-leaf browser.
 use eframe::egui;
 use isogaze_core::{
     Dataset,
@@ -74,7 +73,6 @@ pub struct MultiblockBrowser {
     last_open_used_index: bool,
     last_persistent_open: Option<PersistentOpen>,
     budgets: Result<Arc<ProductBudgets>, String>,
-    /// Reservations for the published leaf; replaced only after a newer leaf publishes.
     admission: Option<SourceAdmission>,
 }
 
@@ -108,7 +106,6 @@ impl Default for MultiblockBrowser {
 }
 
 impl MultiblockBrowser {
-    /// Shares the application's budget ledger so leaf reads count against the same limits.
     pub fn set_budgets(&mut self, budgets: Result<Arc<ProductBudgets>, String>) {
         self.budgets = budgets;
     }
@@ -641,7 +638,7 @@ mod tests {
         browser.open_path(dir.join("mesh.vtm"));
         wait(&mut browser);
         assert_eq!(browser.leaf_count(), 2);
-        // Root shows only the collapsed Block [3] group initially (lazy children).
+
         assert_eq!(browser.visible_row_count(), 1);
         browser.expand_block(vec![3]);
         assert_eq!(browser.visible_row_count(), 3);

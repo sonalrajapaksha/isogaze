@@ -139,7 +139,6 @@ pub enum JobEvent {
         dataset: Arc<Dataset>,
         time_series: Option<Arc<TimeSeries>>,
         adapter_result: Option<Arc<AdapterResult>>,
-        /// Reservations held for as long as this source stays open; dropping releases them.
         admission: Option<Arc<SourceAdmission>>,
         bytes_read: u64,
     },
@@ -232,8 +231,6 @@ impl JobManager {
         Self::with_budgets(queue_capacity, budgets)
     }
 
-    /// As `new`, with explicit product budgets (or the reason they could not be derived, which
-    /// refuses every source open rather than running unbudgeted).
     pub fn with_budgets(
         queue_capacity: usize,
         budgets: Result<Arc<ProductBudgets>, String>,
@@ -707,7 +704,6 @@ fn handle_command(
                 return;
             }
 
-            // Stage 1 + 2: format-specific metadata discovery and payload decoding.
             match kind {
                 SourceKind::VtuAscii | SourceKind::PvdCollection => {
                     let admitted = match kind {

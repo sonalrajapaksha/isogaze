@@ -1,4 +1,3 @@
-//! Headless egui indexed multiblock browser frame, page expansion, search, selection, and cancel probe.
 use eframe::egui;
 use isogaze_desktop::multiblock_browser::MultiblockBrowser;
 use std::{
@@ -52,7 +51,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let search_str = format!("{last_group}/{last_leaf}");
 
     for trial in 0..trials {
-        // 1. Page expansion latency: expand parent group + render first frame.
         browser.collapse_block(&[last_group]);
         let start = Instant::now();
         browser.expand_block(vec![last_group]);
@@ -60,7 +58,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let expand_us = start.elapsed().as_micros();
         let visible_after_expand = browser.visible_row_count();
 
-        // 2. Indexed search feedback latency: filter to exact leaf + render first frame.
         let start = Instant::now();
         browser.set_search_query(search_str.clone());
         frame(&ctx, &mut browser);
@@ -70,7 +67,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         browser.set_search_query(String::new());
 
-        // 3. Selection feedback + asynchronous leaf publish latency.
         let start = Instant::now();
         browser.select(vec![last_group, last_leaf]);
         frame(&ctx, &mut browser);
@@ -86,7 +82,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
-    // 4. B09 UI cancel acknowledgement latency + prior snapshot preservation at 160k.
     if count >= 160_000 {
         let prior_rev = browser.snapshot().ok_or("missing prior snapshot")?.revision;
         for trial in 0..trials {

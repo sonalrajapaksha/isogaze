@@ -1,4 +1,3 @@
-//! Selective, indexed reader for local VTK XML multiblock manifests containing VTU leaves.
 use crate::{
     Association, Dataset,
     graph::CancellationToken,
@@ -33,7 +32,6 @@ pub struct BlockEntry {
     pub file: String,
 }
 
-/// Summary of one direct child returned by lazy paged tree expansion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeChild {
     pub indices: Vec<usize>,
@@ -44,7 +42,6 @@ pub struct TreeChild {
     pub file: Option<String>,
 }
 
-/// One bounded page of tree children or search results.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatalogPage<T> {
     pub total: usize,
@@ -60,7 +57,6 @@ pub struct PersistentOpen {
     pub index_path: Option<PathBuf>,
 }
 
-/// Statistics from opening or expanding via the disposable binary catalog index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IndexOpenStats {
     pub used_cache: bool,
@@ -84,14 +80,12 @@ pub struct SelectedBlock {
     pub files_opened: usize,
 }
 
-/// A selected block whose declared budget lease stays held until dropped.
 #[derive(Debug)]
 pub struct AdmittedBlock {
     pub selected: SelectedBlock,
     _lease: Lease,
 }
 
-/// Point counts and merged exact bounds of every leaf, without decoding point arrays.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CompositePreview {
     pub blocks: usize,
@@ -99,7 +93,6 @@ pub struct CompositePreview {
     pub bounds: Option<[[f64; 2]; 3]>,
 }
 
-/// Every leaf of a composite decoded and held together; the budget lease is held until drop.
 #[derive(Debug)]
 pub struct AssembledComposite {
     pub datasets: Vec<Dataset>,
@@ -125,7 +118,6 @@ fn merge_bounds(
     }
 }
 
-/// A catalog whose declared budget lease stays held until dropped.
 #[derive(Debug)]
 pub struct AdmittedMultiblockCatalog {
     pub catalog: MultiblockCatalog,
@@ -256,7 +248,6 @@ fn file_fingerprint(path: &Path) -> Result<(u64, u128), MultiblockError> {
 }
 
 impl MultiblockCatalog {
-    /// Discovers a catalog tied to the owner's current source generation.
     pub fn open_current(
         path: impl AsRef<Path>,
         authority: &SourceGeneration,
@@ -270,13 +261,10 @@ impl MultiblockCatalog {
         Ok(catalog)
     }
 
-    /// Reads only the manifest. Referenced files are opened only when selected.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, MultiblockError> {
         Self::open_cancellable(path, &CancellationToken::default())
     }
 
-    /// Budget-admitted and cancellable manifest discovery.
-    /// Reserves `peak_memory` before opening the manifest and holds the lease with the catalog.
     pub fn open_admitted(
         path: impl AsRef<Path>,
         budget: &Budget,
@@ -496,8 +484,6 @@ impl MultiblockCatalog {
         })
     }
 
-    /// Write a disposable, versioned binary index for this catalog alongside the manifest
-    /// (without touching the original manifest). Uses atomic temp-file + rename.
     pub fn write_disposable_index(
         &self,
         manifest_path: impl AsRef<Path>,
@@ -562,8 +548,6 @@ impl MultiblockCatalog {
         }
     }
 
-    /// Open using a disposable binary index if its format version and source fingerprint match;
-    /// otherwise fall back to parsing the original XML manifest without mutating the source.
     pub fn open_with_persistent_index(
         manifest_path: impl AsRef<Path>,
         cancellation: &CancellationToken,
@@ -735,12 +719,10 @@ impl MultiblockCatalog {
         (0..self.leaves.len()).filter_map(|i| self.block(i))
     }
 
-    /// Number of direct children under the root element.
     pub fn root_child_count(&self) -> usize {
         self.nodes.first().map_or(0, |root| root.children.len())
     }
 
-    /// Number of direct children of the block at `parent_indices` (`&[]` for root).
     pub fn children_count(&self, parent_indices: &[usize]) -> Option<usize> {
         match self.node_by_path.get(parent_indices) {
             Some(&node_id) => Some(self.nodes[node_id].children.len()),
@@ -752,7 +734,6 @@ impl MultiblockCatalog {
         self.leaves.find(indices, &self.nodes, &self.node_by_path)
     }
 
-    /// O(page_size) lazy paged expansion of direct children under `parent_indices` (`&[]` for root).
     pub fn children_page(
         &self,
         parent_indices: &[usize],
@@ -805,13 +786,10 @@ impl MultiblockCatalog {
         self.block(self.find_leaf(indices)?)
     }
 
-    /// Explicit unindexed O(N) linear scan baseline for matched benchmark comparisons.
     pub fn lookup_block_linear(&self, indices: &[usize]) -> Option<BlockEntry> {
         self.block(self.leaves.find_linear(indices, &self.nodes)?)
     }
 
-    /// Bounded paged leaf search by exact index path (e.g. "159/999" or "159,999"),
-    /// block-group prefix (e.g. "159"), or case-insensitive name/file substring.
     pub fn search_leaves_page(
         &self,
         query: &str,
@@ -911,7 +889,6 @@ impl MultiblockCatalog {
         }
     }
 
-    /// Opens a leaf only while this catalog's generation remains current.
     pub fn read_block_current(
         &self,
         indices: &[usize],
@@ -922,7 +899,6 @@ impl MultiblockCatalog {
             .dataset)
     }
 
-    /// Reads a current-generation leaf and reports its source I/O.
     pub fn read_block_current_with_stats(
         &self,
         indices: &[usize],
@@ -941,7 +917,6 @@ impl MultiblockCatalog {
         Ok(result)
     }
 
-    /// Opens a single selected VTU leaf using the O(1) index. No other leaf is visited.
     pub fn read_block(
         &self,
         indices: &[usize],
@@ -982,7 +957,6 @@ impl MultiblockCatalog {
         )
     }
 
-    /// Budget-admitted and cancellable selected-leaf read.
     pub fn read_block_admitted(
         &self,
         indices: &[usize],
@@ -1002,9 +976,6 @@ impl MultiblockCatalog {
         })
     }
 
-    /// Like [`Self::read_block_cancellable_with_stats`], but publishes the running source byte
-    /// total to `progress` after every read so another thread can confirm the decode is active
-    /// before it cancels. Dropping the result on cancellation closes the source file.
     pub fn read_block_observed(
         &self,
         indices: &[usize],
@@ -1020,8 +991,6 @@ impl MultiblockCatalog {
         self.decode_entry_observed(&entry, generation, projection, cancellation, Some(progress))
     }
 
-    /// Cheap composite preview: per-block point counts and exact merged bounds from streaming
-    /// scans, retaining no point arrays. Reserves one scan buffer per call from `budget`.
     pub fn composite_preview(
         &self,
         budget: &Budget,
@@ -1046,10 +1015,6 @@ impl MultiblockCatalog {
         Ok(preview)
     }
 
-    /// Simultaneous composite assembly: decodes every leaf and holds all of them. The whole
-    /// estimate (`estimated_bytes_per_block` per leaf) is reserved from `budget` first, so an
-    /// oversize composite is refused before any file is opened. Cancellation stops between and
-    /// inside block reads and drops everything decoded so far.
     pub fn assemble_composite(
         &self,
         generation: u64,
@@ -1095,7 +1060,6 @@ impl MultiblockCatalog {
         Ok(path)
     }
 
-    /// Matched unindexed linear-scan leaf read for B02 A/B benchmarking.
     pub fn read_block_unindexed_with_stats(
         &self,
         indices: &[usize],
@@ -1200,7 +1164,6 @@ fn parse_index_query(query: &str) -> Option<Vec<usize>> {
     if parts.is_empty() { None } else { Some(parts) }
 }
 
-/// Remove a disposable index file (for rollback or version invalidation) without touching sources.
 pub fn remove_disposable_index(index_path: impl AsRef<Path>) -> std::io::Result<()> {
     match fs::remove_file(index_path) {
         Ok(()) => Ok(()),
@@ -1233,7 +1196,6 @@ pub enum MultiblockPublicationError {
     Publication(#[from] crate::publication::PublicationError),
 }
 
-/// Discover, read and publish one leaf under the same revision cancellation ticket.
 pub fn read_and_publish_block(
     path: impl AsRef<Path>,
     indices: &[usize],
