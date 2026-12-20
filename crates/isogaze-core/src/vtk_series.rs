@@ -36,7 +36,9 @@ use crate::catalog::{VtuCatalog, catalog_vtu_ascii};
 use crate::graph::CancellationToken;
 use crate::operators::{OperatorError, probe_point_scalar};
 use crate::resources::{Budget, Lease, ResourceError, Resources};
-use crate::vtk_xml::{VtkXmlError, read_vtu_ascii, read_vtu_ascii_projected_reader};
+use crate::vtk_xml::{
+    VtkXmlError, read_vtu_ascii, read_vtu_ascii_projected_reader, with_parse_cancellation,
+};
 use crate::{Association, Dataset, VtkDtype};
 
 /// One temporal dataset frame paired with its physical timestep.
@@ -656,11 +658,13 @@ fn read_selected_vtu_frame_inner(
         cancellation,
         observer: None,
     };
-    let dataset_result = read_vtu_ascii_projected_reader(
-        BufReader::new(&mut counted),
-        source_generation,
-        projection,
-    );
+    let read = |counted: &mut CountingReader<'_, File>| {
+        read_vtu_ascii_projected_reader(BufReader::new(counted), source_generation, projection)
+    };
+    let dataset_result = match cancellation {
+        Some(token) => with_parse_cancellation(token, || read(&mut counted)),
+        None => read(&mut counted),
+    };
     if cancellation.is_some_and(CancellationToken::is_cancelled) {
         return Err(ResourceError::Cancelled.into());
     }

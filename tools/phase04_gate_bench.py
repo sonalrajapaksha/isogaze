@@ -30,6 +30,7 @@ ALL_MODES = [
     'physical_stream',
     'b03_resilience',
     'b09_unresponsive',
+    'b09_tree_cleanup',
     'cancel',
 ]
 
@@ -42,7 +43,9 @@ p.add_argument('--physical-selected-bytes', type=int, default=512 * 1024**2)
 p.add_argument('--chunk-bytes', type=int, default=65536)
 p.add_argument('--physical-chunk-bytes', type=int, default=1024 * 1024)
 p.add_argument('--trials', type=int, default=10)
+p.add_argument('--composite-nested', action='store_true', help='write the composite as 6 groups of 5 leaves instead of a flat list')
 p.add_argument('--only', choices=ALL_MODES)
+p.add_argument('--burners', type=int, default=0, help='run this many busy-loop processes while probes run')
 a = p.parse_args()
 
 if a.payload_bytes < 6 or a.logical_bytes < a.selected_bytes or a.selected_bytes <= 10 * a.chunk_bytes or a.chunk_bytes < 1 or a.trials < 1:
@@ -56,6 +59,12 @@ subprocess.run(
     check=True,
     stdout=sys.stderr,
 )
+
+import atexit
+_burners = [subprocess.Popen(['/usr/bin/yes'], stdout=subprocess.DEVNULL) for _ in range(a.burners)]
+atexit.register(lambda: [b.kill() for b in _burners])
+if a.burners:
+    print(f'burners={a.burners} load_before={os.getloadavg()}', file=sys.stderr)
 
 def run_timed(cmd_args, writer, kind, trial):
     run = subprocess.run(['/usr/bin/time', '-l', *cmd_args], capture_output=True, text=True)
@@ -196,7 +205,12 @@ with tempfile.TemporaryDirectory(prefix='isogaze-gates-') as tmp:
         with manifest.open('w') as f:
             f.write('<VTKFile type="vtkMultiBlockDataSet"><vtkMultiBlockDataSet>')
             for i in range(block_count):
-                f.write(f'<DataSet index="{i}" name="b{i:02d}" file="block_{i:02d}.vtu"/>')
+                if a.composite_nested and i % 5 == 0:
+                    f.write(f'<Block index="{i // 5}">')
+                leaf = i % 5 if a.composite_nested else i
+                f.write(f'<DataSet index="{leaf}" name="b{i:02d}" file="block_{i:02d}.vtu"/>')
+                if a.composite_nested and i % 5 == 4:
+                    f.write('</Block>')
             f.write('</vtkMultiBlockDataSet></VTKFile>')
         print(
             f'composite_blocks={block_count} block_sha256={block_sha} total_bytes={total_logical} total_allocated_bytes={total_alloc} points_per_block={tuples}',
@@ -314,3 +328,8 @@ with tempfile.TemporaryDirectory(prefix='isogaze-gates-') as tmp:
         for trial in range(a.trials):
             cmd = [str(BINARY), 'b09_unresponsive', '300']
             run_timed(cmd, writer, 'b09_unresponsive', trial)
+
+    if 'b09_tree_cleanup' in modes:
+        for trial in range(a.trials):
+            cmd = [str(BINARY), 'b09_tree_cleanup', '300']
+            run_timed(cmd, writer, 'b09_tree_cleanup', trial)

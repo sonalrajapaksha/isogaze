@@ -124,3 +124,21 @@ fn cancel_during_observed_read_stops_midfile_and_keeps_prior_result() {
     assert_eq!(catalog.read_block(&[0], 1, None).unwrap(), prior);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn numeric_parse_stage_observes_cancellation() {
+    use isogaze_core::vtk_xml::{VtkXmlError, parse_vtu_ascii, with_parse_cancellation};
+    let xml = fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu"),
+    )
+    .unwrap();
+    let token = CancellationToken::default();
+    assert!(with_parse_cancellation(&token, || parse_vtu_ascii(&xml, 1)).is_ok());
+    token.cancel();
+    assert!(matches!(
+        with_parse_cancellation(&token, || parse_vtu_ascii(&xml, 1)),
+        Err(VtkXmlError::Cancelled)
+    ));
+    // The scope ends with the call: later parses on this thread are unaffected.
+    assert!(parse_vtu_ascii(&xml, 1).is_ok());
+}

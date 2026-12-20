@@ -572,6 +572,80 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 other => return Err(format!("unexpected outcome: {other:?}").into()),
             }
         }
+        Some("b09_tree_cleanup") => {
+            // A worker that ignores SIGTERM, with a child and a grandchild that also ignore it. After
+            // cancellation every recorded pid must be gone (kill(pid, 0) fails).
+            let grace_ms: u64 = args[2].parse()?;
+            let pid_file =
+                std::env::temp_dir().join(format!("isogaze-tree-{}.pids", std::process::id()));
+            let _ = std::fs::remove_file(&pid_file);
+            let token = CancellationToken::default();
+            let cancel = token.clone();
+            let watch = pid_file.clone();
+            let trigger = thread::spawn(move || {
+                // Cancel only after the whole tree has recorded its pids, so the tree is really running.
+                let t = Instant::now();
+                while t.elapsed() < Duration::from_secs(10) {
+                    if std::fs::read_to_string(&watch).is_ok_and(|s| s.lines().count() >= 3) {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(2));
+                }
+                thread::sleep(Duration::from_millis(30));
+                cancel.cancel();
+            });
+            let script = format!(
+                "trap '' TERM; (trap '' TERM; (trap '' TERM; echo $$ >> {pf}; while :; do :; done) & echo $$ >> {pf}; while :; do :; done) & echo $$ >> {pf}; wait",
+                pf = pid_file.display()
+            );
+            let mut cmd = Command::new("sh");
+            cmd.arg("-c").arg(script);
+            let policy = ContainmentPolicy {
+                mode: ContainmentMode::ProcessGroup,
+                grace_period: Duration::from_millis(grace_ms),
+                poll_interval: Duration::from_millis(2),
+            };
+            let outcome = supervise_adapter_with_policy(&mut cmd, &token, policy)?;
+            trigger.join().map_err(|_| "trigger panic")?;
+            let SupervisedOutcome::Cancelled {
+                stop_elapsed,
+                escalated_to_kill,
+            } = outcome
+            else {
+                return Err(format!("unexpected outcome: {outcome:?}").into());
+            };
+            let pids: Vec<i32> = std::fs::read_to_string(&pid_file)?
+                .lines()
+                .filter_map(|l| l.trim().parse().ok())
+                .collect();
+            let _ = std::fs::remove_file(&pid_file);
+            if pids.len() < 3 {
+                return Err("process tree did not start".into());
+            }
+            // Give the kernel a moment to reap orphans, then require every pid to be gone.
+            thread::sleep(Duration::from_millis(100));
+            let alive: Vec<i32> = pids
+                .iter()
+                .copied()
+                .filter(|pid| {
+                    Command::new("kill")
+                        .args(["-0", &pid.to_string()])
+                        .stderr(std::process::Stdio::null())
+                        .status()
+                        .is_ok_and(|s| s.success())
+                })
+                .collect();
+            if !alive.is_empty() {
+                return Err(format!("surviving pids {alive:?}").into());
+            }
+            println!(
+                "{},{},{},{}",
+                stop_elapsed.as_micros(),
+                escalated_to_kill,
+                pids.len(),
+                alive.len()
+            );
+        }
         Some("cancel") => {
             let offset: u64 = args[3].parse()?;
             let length: u64 = args[4].parse()?;

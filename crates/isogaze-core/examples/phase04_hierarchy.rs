@@ -15,6 +15,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+fn catalog_for_index(path: &str, index_path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    MultiblockCatalog::open(path)?.write_disposable_index(path, index_path)?;
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
     let path = &args[1];
@@ -113,6 +118,52 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "select"
                 } else {
                     "select_unindexed"
+                },
+                read.dataset.points.len()
+            );
+        }
+    }
+    let _ = remove_disposable_index(&index_path);
+    // Matched end to end: cold manifest -> select the last leaf -> decode it. The baseline parses the
+    // XML and scans linearly; the indexed path loads the disposable index and uses O(1) lookup.
+    // Order alternates per trial; both paths verify the same decoded leaf.
+    catalog_for_index(path, &index_path)?;
+    for trial in 0..trials {
+        for indexed in if trial % 2 == 0 {
+            [true, false]
+        } else {
+            [false, true]
+        } {
+            let start = Instant::now();
+            let read = if indexed {
+                let (catalog, stats) = MultiblockCatalog::open_with_disposable_index(
+                    path,
+                    &index_path,
+                    DISPOSABLE_INDEX_VERSION,
+                    &CancellationToken::default(),
+                )?;
+                if !stats.used_cache {
+                    return Err("index not used".into());
+                }
+                catalog.read_block_with_stats(&target, 1, None)?
+            } else {
+                MultiblockCatalog::open(path)?.read_block_unindexed_with_stats(
+                    &target,
+                    1,
+                    None,
+                    &CancellationToken::default(),
+                )?
+            };
+            let elapsed = start.elapsed().as_micros();
+            if read.dataset.points.len() != 8 || read.files_opened != 1 {
+                return Err("end to end selected block mismatch".into());
+            }
+            println!(
+                "{},{count},{trial},{elapsed},{}",
+                if indexed {
+                    "e2e_indexed"
+                } else {
+                    "e2e_unindexed"
                 },
                 read.dataset.points.len()
             );

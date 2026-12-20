@@ -1,0 +1,15 @@
+/Users/sonalrajapaksha/orca/workspaces/isogaze/phase04-neon-resources/tools/phase04_native/native_interaction.swift:25:67: warning: 'activateIgnoringOtherApps' was deprecated in macOS 14.0: ignoringOtherApps is deprecated in macOS 14 and will have no effect. [#DeprecatedDeclaration]
+ 23 | }
+ 24 | guard let (wid, bounds) = findWindow() else { print("no window"); exit(2) }
+ 25 | NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateIgnoringOtherApps])
+    |                                                                   `- warning: 'activateIgnoringOtherApps' was deprecated in macOS 14.0: ignoringOtherApps is deprecated in macOS 14 and will have no effect. [#DeprecatedDeclaration]
+ 26 | sleep(1.0)
+ 27 | 
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+    Finished `release` profile [optimized] target(s) in 0.58s
+big_bytes=314573190 burners=8 load_before=(21.84033203125, 17.14794921875, 12.12353515625)
+app_rss_vsz_kib_before=['140016', '435800880']
+app_rss_vsz_kib_after=['514464', '437917968']
+app_rss_vsz_kib_5s_after_load_stopped=['316608', '436847200']
+load_after=(26.1396484375, 18.9833984375, 13.1328125) rc=0

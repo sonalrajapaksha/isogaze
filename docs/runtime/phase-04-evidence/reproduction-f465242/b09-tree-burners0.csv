@@ -1,0 +1,11 @@
+kind,trial,elapsed_us,peak_rss_bytes,result_values
+b09_tree_cleanup,0,300649,1949696,true|3|0
+b09_tree_cleanup,1,302680,1949696,true|3|0
+b09_tree_cleanup,2,300913,1949696,true|3|0
+b09_tree_cleanup,3,301443,1949696,true|3|0
+b09_tree_cleanup,4,300677,1949696,true|3|0
+b09_tree_cleanup,5,301426,1949696,true|3|0
+b09_tree_cleanup,6,300980,1949696,true|3|0
+b09_tree_cleanup,7,301293,1949696,true|3|0
+b09_tree_cleanup,8,301119,1949696,true|3|0
+b09_tree_cleanup,9,302153,1949696,true|3|0

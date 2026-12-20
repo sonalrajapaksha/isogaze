@@ -5,7 +5,7 @@ use crate::{
     resources::{Budget, Lease, ResourceError, Resources},
     vtk_bounds::{BoundsError, catalog_vtu_ascii_with_bounds_admitted},
     vtk_series::{CountingReader, SeriesError, SourceGeneration, validate_relative_vtu_path},
-    vtk_xml::{VtkXmlError, read_vtu_ascii_projected_reader},
+    vtk_xml::{VtkXmlError, read_vtu_ascii_projected_reader, with_parse_cancellation},
 };
 use quick_xml::{
     Reader,
@@ -1173,8 +1173,9 @@ impl MultiblockCatalog {
             cancellation: Some(cancellation),
             observer,
         };
-        let result =
-            read_vtu_ascii_projected_reader(BufReader::new(&mut counted), generation, projection);
+        let result = with_parse_cancellation(cancellation, || {
+            read_vtu_ascii_projected_reader(BufReader::new(&mut counted), generation, projection)
+        });
         check_cancel(cancellation)?;
         let dataset = result?;
         Ok(SelectedBlock {

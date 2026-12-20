@@ -1,0 +1,7 @@
+learned,idle=true,reading=true,states=3
+trial,big_file_open_while_reading,big_file_open_after_cancel
+0,true,false
+1,true,false
+2,true,false
+3,true,false
+4,true,false

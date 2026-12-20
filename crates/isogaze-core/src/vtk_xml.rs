@@ -28,7 +28,10 @@ use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use thiserror::Error;
 
-use crate::{Association, CellBlock, DataError, Dataset, Field, NumericBuffer, VtkDtype};
+use crate::{
+    Association, CellBlock, DataError, Dataset, Field, NumericBuffer, VtkDtype,
+    graph::CancellationToken,
+};
 
 /// Errors returned while reading or validating an ASCII serial `.vtu` dataset.
 #[derive(Debug, Error)]
@@ -104,6 +107,36 @@ pub enum VtkXmlError {
     },
     #[error(transparent)]
     Data(#[from] DataError),
+    #[error("request cancelled")]
+    Cancelled,
+}
+
+thread_local! {
+    static PARSE_CANCELLATION: std::cell::RefCell<Option<CancellationToken>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Numeric ASCII parsing of one array can run for seconds after its text is buffered, outside any
+/// cancellable I/O. While `body` runs on this thread, token parsing polls `token` and fails with
+/// [`VtkXmlError::Cancelled`]. The previous token is restored on return.
+pub fn with_parse_cancellation<T>(token: &CancellationToken, body: impl FnOnce() -> T) -> T {
+    struct Restore(Option<CancellationToken>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            PARSE_CANCELLATION.with(|slot| *slot.borrow_mut() = self.0.take());
+        }
+    }
+    let _restore =
+        Restore(PARSE_CANCELLATION.with(|slot| slot.borrow_mut().replace(token.clone())));
+    body()
+}
+
+fn parse_cancelled() -> bool {
+    PARSE_CANCELLATION.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .is_some_and(CancellationToken::is_cancelled)
+    })
 }
 
 /// Reads and validates an ASCII serial VTK XML UnstructuredGrid (`.vtu`) file.
@@ -1231,6 +1264,9 @@ where
 {
     let mut values = Vec::new();
     for (idx, token) in text.split_whitespace().enumerate() {
+        if idx & 0xffff == 0 && parse_cancelled() {
+            return Err(VtkXmlError::Cancelled);
+        }
         let parsed = token
             .parse::<T>()
             .map_err(|err| VtkXmlError::MalformedArray {
