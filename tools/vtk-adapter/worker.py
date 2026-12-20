@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Single-request VTK compatibility worker. JSON request on stdin; JSON result on stdout."""
 import json
+import argparse
 import os
 import sys
 
@@ -177,13 +178,29 @@ def run(request):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--request')
+    parser.add_argument('--response')
+    args = parser.parse_args()
+    if bool(args.request) != bool(args.response):
+        parser.error('--request and --response must be supplied together')
     try:
-        result = run(json.load(sys.stdin))
+        if args.request:
+            with open(args.request, encoding='utf-8') as stream:
+                request = json.load(stream)
+        else:
+            request = json.load(sys.stdin)
+        result = run(request)
     except Unsupported as exc:
         result = {'status': 'unsupported', 'error': str(exc)}
     except Exception as exc:
         result = {'status': 'failed', 'error': str(exc)}
-    print(json.dumps(result, allow_nan=False))
+    encoded = json.dumps(result, allow_nan=False)
+    if args.response:
+        with open(args.response, 'x', encoding='utf-8') as stream:
+            stream.write(encoded)
+    else:
+        print(encoded)
     return 0 if result['status'] == 'ok' else 1
 
 if __name__ == '__main__':

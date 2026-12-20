@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
+pub mod adapter;
 pub mod catalog;
 pub mod execution;
 pub mod export;

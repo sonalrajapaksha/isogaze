@@ -128,7 +128,11 @@ impl MultiblockCatalog {
             path: base.into(),
             source,
         })?;
-        let mut counted = CountingReader { inner: file, bytes: 0, cancellation: Some(cancellation) };
+        let mut counted = CountingReader {
+            inner: file,
+            bytes: 0,
+            cancellation: Some(cancellation),
+        };
         let mut reader = Reader::from_reader(BufReader::new(&mut counted));
         let mut buf = Vec::new();
         let mut hierarchy = Vec::new();
@@ -278,7 +282,12 @@ impl MultiblockCatalog {
         generation: u64,
         projection: Option<&[(Association, String)]>,
     ) -> Result<Dataset, MultiblockError> {
-        self.read_block_cancellable(indices, generation, projection, &CancellationToken::default())
+        self.read_block_cancellable(
+            indices,
+            generation,
+            projection,
+            &CancellationToken::default(),
+        )
     }
 
     pub fn read_block_cancellable(
@@ -288,7 +297,9 @@ impl MultiblockCatalog {
         projection: Option<&[(Association, String)]>,
         cancellation: &CancellationToken,
     ) -> Result<Dataset, MultiblockError> {
-        Ok(self.read_block_cancellable_with_stats(indices, generation, projection, cancellation)?.dataset)
+        Ok(self
+            .read_block_cancellable_with_stats(indices, generation, projection, cancellation)?
+            .dataset)
     }
 
     pub fn read_block_with_stats(
@@ -297,7 +308,12 @@ impl MultiblockCatalog {
         generation: u64,
         projection: Option<&[(Association, String)]>,
     ) -> Result<SelectedBlock, MultiblockError> {
-        self.read_block_cancellable_with_stats(indices, generation, projection, &CancellationToken::default())
+        self.read_block_cancellable_with_stats(
+            indices,
+            generation,
+            projection,
+            &CancellationToken::default(),
+        )
     }
 
     fn read_block_cancellable_with_stats(
