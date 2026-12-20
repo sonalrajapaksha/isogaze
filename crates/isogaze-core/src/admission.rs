@@ -242,6 +242,20 @@ impl ProductBudgets {
         })
     }
 
+    pub fn admit_decode(
+        &self,
+        estimate: SourceEstimate,
+        what: &str,
+    ) -> Result<SourceAdmission, AdmissionError> {
+        self.admit_resources(
+            Resources {
+                memory: estimate.decode_memory(),
+                ..Resources::default()
+            },
+            what,
+        )
+    }
+
     pub fn admit_vtu(&self, path: &Path) -> Result<SourceAdmission, AdmissionError> {
         let estimate = vtu_estimate(path)?;
         self.admit_estimate(estimate, 1, &path.display().to_string())

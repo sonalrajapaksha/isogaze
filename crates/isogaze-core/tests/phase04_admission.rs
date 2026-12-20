@@ -264,3 +264,30 @@ fn long_series_of_small_frames_charges_shared_overhead_once() {
     fs::remove_dir_all(long).unwrap();
     fs::remove_dir_all(single).unwrap();
 }
+
+#[test]
+fn decode_admission_reserves_no_shared_render_memory() {
+    let budgets = ProductBudgets::with_limits(isogaze_core::resources::Resources {
+        memory: 1 << 30,
+        disk: 0,
+        shared: 40 << 20,
+    });
+    let estimate = SourceEstimate {
+        points: 8,
+        cells: 1,
+        file_bytes: 1024,
+    };
+    let mut admission = budgets.admit_decode(estimate, "leaf").unwrap();
+    assert_eq!(admission.reserved.shared, 0);
+    admission
+        .extend(
+            &budgets,
+            isogaze_core::resources::Resources {
+                shared: estimate.render_shared(),
+                ..Default::default()
+            },
+            "leaf",
+        )
+        .unwrap();
+    assert_eq!(budgets.held().shared, estimate.render_shared());
+}

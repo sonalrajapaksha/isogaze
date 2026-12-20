@@ -19,18 +19,22 @@ use std::{
 
 const DEFAULT_PAGE_SIZE: usize = 100;
 
+type CatalogOpen = (
+    PathBuf,
+    Arc<MultiblockCatalog>,
+    IndexOpenStats,
+    Option<PersistentOpen>,
+);
+
 enum Event {
-    Catalog(
-        Result<
-            (
-                Arc<MultiblockCatalog>,
-                IndexOpenStats,
-                Option<PersistentOpen>,
-            ),
-            String,
-        >,
-    ),
-    Selection(Result<SourceAdmission, String>),
+    Catalog(Result<CatalogOpen, String>),
+    Selection(Result<SelectedLeaf, String>),
+}
+
+pub struct SelectedLeaf {
+    pub path: PathBuf,
+    pub dataset: Arc<Dataset>,
+    pub admission: Arc<SourceAdmission>,
 }
 
 #[derive(Debug, Clone)]
@@ -56,14 +60,18 @@ enum VisibleRow {
 
 pub struct MultiblockBrowser {
     path: String,
+    generation: u64,
+    catalog_path: Option<PathBuf>,
     catalog: Option<Arc<MultiblockCatalog>>,
+    ready: Option<SelectedLeaf>,
+    published_admission: Option<Arc<SourceAdmission>>,
     selected: Option<Vec<usize>>,
     sink: Arc<PublicationSink<Dataset>>,
     revision: u64,
     active: Option<CancellationToken>,
     cancelling: bool,
-    tx: Sender<Event>,
-    rx: Receiver<Event>,
+    tx: Sender<(u64, Event)>,
+    rx: Receiver<(u64, Event)>,
     status: String,
     page_size: usize,
     expanded: BTreeMap<Vec<usize>, usize>,
@@ -73,7 +81,6 @@ pub struct MultiblockBrowser {
     last_open_used_index: bool,
     last_persistent_open: Option<PersistentOpen>,
     budgets: Result<Arc<ProductBudgets>, String>,
-    admission: Option<SourceAdmission>,
 }
 
 impl Default for MultiblockBrowser {
@@ -81,7 +88,11 @@ impl Default for MultiblockBrowser {
         let (tx, rx) = mpsc::channel();
         Self {
             path: String::new(),
+            generation: 0,
+            catalog_path: None,
             catalog: None,
+            ready: None,
+            published_admission: None,
             selected: None,
             sink: Arc::new(PublicationSink::new()),
             revision: 0,
@@ -100,7 +111,6 @@ impl Default for MultiblockBrowser {
             budgets: ProductBudgets::detect(&std::env::temp_dir())
                 .map(Arc::new)
                 .map_err(|e| e.to_string()),
-            admission: None,
         }
     }
 }
@@ -123,6 +133,37 @@ impl MultiblockBrowser {
     pub fn open_path_with_index(&mut self, path: PathBuf, index_path: PathBuf) {
         self.path = path.display().to_string();
         self.open_with_optional_index(Some(index_path));
+    }
+
+    pub fn reset(&mut self) {
+        self.supersede();
+        self.status = "Choose a local .vtm file".into();
+        self.catalog_path = None;
+        self.catalog = None;
+        self.selected = None;
+        self.sink = Arc::new(PublicationSink::new());
+        self.published_admission = None;
+        self.revision = 0;
+        self.expanded.clear();
+        self.search_query.clear();
+        self.visible_rows.clear();
+    }
+
+    pub fn catalog_path(&self) -> Option<&std::path::Path> {
+        self.catalog_path.as_deref()
+    }
+
+    pub fn take_selected_leaf(&mut self) -> Option<SelectedLeaf> {
+        self.ready.take()
+    }
+
+    fn supersede(&mut self) {
+        if let Some(token) = self.active.take() {
+            token.cancel();
+        }
+        self.cancelling = false;
+        self.ready = None;
+        self.generation = self.generation.wrapping_add(1);
     }
 
     pub fn is_busy(&self) -> bool {
@@ -208,9 +249,8 @@ impl MultiblockBrowser {
     }
 
     fn open_persistent(&mut self) {
-        if self.active.is_some() {
-            return;
-        }
+        self.supersede();
+        let generation = self.generation;
         let token = CancellationToken::default();
         self.active = Some(token.clone());
         self.cancelling = false;
@@ -218,7 +258,7 @@ impl MultiblockBrowser {
         let tx = self.tx.clone();
         self.status = "Reading hierarchy…".into();
         thread::spawn(move || {
-            let result = MultiblockCatalog::open_with_persistent_index(path, &token)
+            let result = MultiblockCatalog::open_with_persistent_index(&path, &token)
                 .map(|(cat, outcome)| {
                     let stats = IndexOpenStats {
                         used_cache: outcome.loaded,
@@ -228,17 +268,16 @@ impl MultiblockBrowser {
                             0
                         },
                     };
-                    (Arc::new(cat), stats, Some(outcome))
+                    (path.clone(), Arc::new(cat), stats, Some(outcome))
                 })
                 .map_err(|e| e.to_string());
-            let _ = tx.send(Event::Catalog(result));
+            let _ = tx.send((generation, Event::Catalog(result)));
         });
     }
 
     fn open_with_optional_index(&mut self, index_path: Option<PathBuf>) {
-        if self.active.is_some() {
-            return;
-        }
+        self.supersede();
+        let generation = self.generation;
         let token = CancellationToken::default();
         self.active = Some(token.clone());
         self.cancelling = false;
@@ -248,16 +287,17 @@ impl MultiblockBrowser {
         thread::spawn(move || {
             let result = match index_path {
                 Some(idx) => MultiblockCatalog::open_with_disposable_index(
-                    path,
+                    &path,
                     idx,
                     DISPOSABLE_INDEX_VERSION,
                     &token,
                 )
-                .map(|(cat, stats)| (Arc::new(cat), stats, None))
+                .map(|(cat, stats)| (path.clone(), Arc::new(cat), stats, None))
                 .map_err(|e| e.to_string()),
-                None => MultiblockCatalog::open_cancellable(path, &token)
+                None => MultiblockCatalog::open_cancellable(&path, &token)
                     .map(|cat| {
                         (
+                            path.clone(),
                             Arc::new(cat),
                             IndexOpenStats {
                                 used_cache: false,
@@ -268,7 +308,7 @@ impl MultiblockBrowser {
                     })
                     .map_err(|e| e.to_string()),
             };
-            let _ = tx.send(Event::Catalog(result));
+            let _ = tx.send((generation, Event::Catalog(result)));
         });
     }
 
@@ -276,7 +316,7 @@ impl MultiblockBrowser {
         if self.active.is_some() {
             return;
         }
-        let Some(catalog) = self.catalog.clone() else {
+        let (Some(catalog), Some(base)) = (self.catalog.clone(), self.catalog_path.clone()) else {
             return;
         };
         let Some(revision) = self.revision.checked_add(1) else {
@@ -298,7 +338,7 @@ impl MultiblockBrowser {
         let sink = Arc::clone(&self.sink);
         let tx = self.tx.clone();
         let budgets = self.budgets.clone();
-        let base = PathBuf::from(self.path.trim());
+        let generation = self.generation;
         thread::spawn(move || {
             let result = budgets.and_then(|budgets| {
                 let leaf_bytes = catalog
@@ -307,13 +347,12 @@ impl MultiblockBrowser {
                     .map_or(0, |m| m.len());
                 let what = format!("multiblock leaf {indices:?}");
                 let mut admission = budgets
-                    .admit_estimate(
+                    .admit_decode(
                         SourceEstimate {
                             points: 0,
                             cells: 0,
                             file_bytes: leaf_bytes.saturating_mul(4),
                         },
-                        1,
                         &what,
                     )
                     .map_err(|e| e.to_string())?;
@@ -331,10 +370,14 @@ impl MultiblockBrowser {
                     )
                     .map_err(|e| e.to_string())?;
                 sink.try_publish(revision, revision, ticket.cancellation(), dataset)
-                    .map(|_| admission)
+                    .map(|snapshot| SelectedLeaf {
+                        path: base,
+                        dataset: snapshot.output,
+                        admission: Arc::new(admission),
+                    })
                     .map_err(|e| e.to_string())
             });
-            let _ = tx.send(Event::Selection(result));
+            let _ = tx.send((generation, Event::Selection(result)));
         });
     }
 
@@ -347,11 +390,14 @@ impl MultiblockBrowser {
     }
 
     pub fn poll(&mut self) {
-        while let Ok(event) = self.rx.try_recv() {
+        while let Ok((generation, event)) = self.rx.try_recv() {
+            if generation != self.generation {
+                continue;
+            }
             self.active = None;
             self.cancelling = false;
             match event {
-                Event::Catalog(Ok((catalog, stats, outcome))) => {
+                Event::Catalog(Ok((path, catalog, stats, outcome))) => {
                     self.last_open_used_index = stats.used_cache;
                     self.last_persistent_open = outcome;
                     self.status = format!(
@@ -360,16 +406,21 @@ impl MultiblockBrowser {
                         catalog.root_child_count(),
                         if stats.used_cache { ", indexed" } else { "" }
                     );
+                    self.catalog_path = Some(path);
                     self.catalog = Some(catalog);
                     self.selected = None;
+                    self.sink = Arc::new(PublicationSink::new());
+                    self.published_admission = None;
+                    self.revision = 0;
                     self.expanded.clear();
                     self.expanded.insert(Vec::new(), self.page_size);
                     self.search_query.clear();
                     self.search_limit = self.page_size;
                     self.rebuild_visible_rows();
                 }
-                Event::Selection(Ok(admission)) => {
-                    self.admission = Some(admission);
+                Event::Selection(Ok(leaf)) => {
+                    self.published_admission = Some(Arc::clone(&leaf.admission));
+                    self.ready = Some(leaf);
                     self.status = "Selected block ready".into();
                 }
                 Event::Catalog(Err(error)) | Event::Selection(Err(error)) => self.status = error,
@@ -662,6 +713,56 @@ mod tests {
             browser.ui(ui);
         });
         output.textures_delta.clear();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reopening_supersedes_in_flight_work_and_reset_drops_leaf() {
+        isolate_cache();
+        let dir = std::env::temp_dir().join(format!(
+            "isogaze-browser-supersede-{}-{:?}",
+            std::process::id(),
+            thread::current().id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir(&dir).unwrap();
+        let fixture =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu");
+        fs::copy(fixture, dir.join("cube.vtu")).unwrap();
+        fs::write(dir.join("a.vtm"), r#"<VTKFile type="vtkMultiBlockDataSet"><vtkMultiBlockDataSet><DataSet index="0" file="cube.vtu"/></vtkMultiBlockDataSet></VTKFile>"#).unwrap();
+        fs::write(dir.join("b.vtm"), r#"<VTKFile type="vtkMultiBlockDataSet"><vtkMultiBlockDataSet><DataSet index="0" file="cube.vtu"/><DataSet index="1" file="cube.vtu"/></vtkMultiBlockDataSet></VTKFile>"#).unwrap();
+        let budgets = Arc::new(ProductBudgets::with_limits(
+            isogaze_core::resources::Resources {
+                memory: 1 << 30,
+                disk: 0,
+                shared: 1 << 30,
+            },
+        ));
+        let mut browser = MultiblockBrowser::default();
+        browser.set_budgets(Ok(Arc::clone(&budgets)));
+        browser.open_path(dir.join("a.vtm"));
+        wait(&mut browser);
+        browser.select(vec![0]);
+        browser.open_path(dir.join("b.vtm"));
+        wait(&mut browser);
+        assert_eq!(browser.leaf_count(), 2);
+        assert_eq!(browser.catalog_path(), Some(dir.join("b.vtm").as_path()));
+        thread::sleep(Duration::from_millis(200));
+        browser.poll();
+        assert!(browser.take_selected_leaf().is_none());
+
+        browser.select(vec![1]);
+        wait(&mut browser);
+        let leaf = browser.take_selected_leaf().unwrap();
+        assert_eq!(leaf.path, dir.join("b.vtm"));
+        assert_eq!(budgets.held(), leaf.admission.reserved);
+        drop(leaf);
+        browser.reset();
+        assert!(browser.snapshot().is_none());
+        assert_eq!(
+            budgets.held(),
+            isogaze_core::resources::Resources::default()
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 

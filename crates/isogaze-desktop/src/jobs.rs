@@ -825,13 +825,12 @@ fn handle_command(
                     let leaf_bytes = std::fs::metadata(path.with_file_name(&first.file))
                         .map(|m| m.len())
                         .unwrap_or(0);
-                    let mut admission = match budgets.admit_estimate(
+                    let mut admission = match budgets.admit_decode(
                         SourceEstimate {
                             points: 0,
                             cells: 0,
                             file_bytes: leaf_bytes.saturating_mul(4),
                         },
-                        1,
                         &path.display().to_string(),
                     ) {
                         Ok(admission) => admission,

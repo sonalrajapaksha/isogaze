@@ -710,13 +710,12 @@ fn validate(args: &[String]) -> Result<(), CliError> {
             .map_or(0, |m| m.len());
         let budgets = product_budgets()?;
         let mut admission = budgets
-            .admit_estimate(
+            .admit_decode(
                 isogaze_core::admission::SourceEstimate {
                     points: 0,
                     cells: 0,
                     file_bytes: leaf_bytes.saturating_mul(4),
                 },
-                1,
                 &path.to_string(),
             )
             .map_err(CliError::from_admission)?;

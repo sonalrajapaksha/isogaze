@@ -184,7 +184,6 @@ pub struct DesktopApp {
     source_kind: Option<SourceKind>,
     opened_source: Option<Arc<OpenedSource>>,
     active_admission: Option<Arc<isogaze_core::admission::SourceAdmission>>,
-    last_multiblock_revision: u64,
     pending_catalog: Option<VtuCatalog>,
     active_dataset: Option<Arc<Dataset>>,
     committed_outputs: Option<PublishedSnapshot<GraphOutputs>>,
@@ -313,7 +312,6 @@ impl DesktopApp {
             source_kind: None,
             opened_source: None,
             active_admission: None,
-            last_multiblock_revision: 0,
             pending_catalog: None,
             active_dataset: None,
             committed_outputs: None,
@@ -398,17 +396,11 @@ impl DesktopApp {
     }
 
     fn open_path(&mut self, path: PathBuf, delay: Duration) {
-        let kind = match classify_source_path(&path) {
-            Ok(kind) => kind,
-            Err(err) => {
-                self.status_banner = Some((err, true));
-                return;
-            }
-        };
-        self.open_path_input = path.display().to_string();
-        if kind == SourceKind::VtmMultiblock {
-            self.multiblock_browser.open_path(path.clone());
+        if let Err(err) = classify_source_path(&path) {
+            self.status_banner = Some((err, true));
+            return;
         }
+        self.open_path_input = path.display().to_string();
         match self.jobs.submit_open_source(path.clone(), delay) {
             Ok(_) => {
                 self.status_banner = Some((format!("Loading {}...", path.display()), false));
@@ -466,13 +458,13 @@ impl DesktopApp {
 
     fn poll_job_events(&mut self) {
         self.multiblock_browser.poll();
-        if let Some(snap) = self.multiblock_browser.snapshot()
-            && snap.revision > self.last_multiblock_revision
+        if let Some(leaf) = self.multiblock_browser.take_selected_leaf()
+            && self.source_kind == Some(SourceKind::VtmMultiblock)
+            && self.source_path.as_deref() == Some(leaf.path.as_path())
         {
-            self.last_multiblock_revision = snap.revision;
-            let ds = Arc::clone(&snap.output);
+            let ds = leaf.dataset;
             self.opened_source = None;
-            self.active_admission = None;
+            self.active_admission = Some(leaf.admission);
             self.workflow_project = None;
             self.committed_workflow = None;
             self.active_dataset = Some(Arc::clone(&ds));
@@ -516,6 +508,11 @@ impl DesktopApp {
                     ..
                 } => {
                     let label = file_label(&path);
+                    if kind == SourceKind::VtmMultiblock {
+                        self.multiblock_browser.open_path(path.clone());
+                    } else {
+                        self.multiblock_browser.reset();
+                    }
                     self.source_path = Some(path.clone());
                     self.source_kind = Some(kind);
                     self.opened_source = opened_source.clone();
@@ -4222,6 +4219,85 @@ mod tests {
             app.committed_outputs.as_ref().unwrap().revision,
             committed_rev
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn desktop_vtm_browser_follows_admitted_source_and_releases_leaf_leases() {
+        let dir = std::env::temp_dir().join(format!(
+            "isogaze-desktop-vtm-life-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        std::fs::copy(
+            root.join("fixtures/phase-02/f-cube.vtu"),
+            dir.join("cube.vtu"),
+        )
+        .unwrap();
+        std::fs::copy(
+            root.join("fixtures/phase-02/f-mesh.vtu"),
+            dir.join("mesh.vtu"),
+        )
+        .unwrap();
+        let vtm = dir.join("scene.vtm");
+        std::fs::write(
+            &vtm,
+            r#"<VTKFile type="vtkMultiBlockDataSet"><vtkMultiBlockDataSet><Block index="0"><DataSet index="0" name="cube" file="cube.vtu"/><DataSet index="1" name="mesh" file="mesh.vtu"/></Block></vtkMultiBlockDataSet></VTKFile>"#,
+        )
+        .unwrap();
+        let budgets = Arc::new(isogaze_core::admission::ProductBudgets::with_limits(
+            isogaze_core::resources::Resources {
+                memory: 2 << 30,
+                disk: 1 << 30,
+                shared: 1 << 30,
+            },
+        ));
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".to_string(),
+            false,
+        );
+        app.jobs = JobManager::with_budgets(16, Ok(Arc::clone(&budgets))).unwrap();
+        app.multiblock_browser.set_budgets(Ok(Arc::clone(&budgets)));
+
+        app.open_path(vtm.clone(), Duration::ZERO);
+        wait_desktop_idle(&mut app, 10);
+        assert_eq!(app.multiblock_browser.leaf_count(), 2);
+
+        app.open_path(dir.join("missing.vtm"), Duration::ZERO);
+        wait_desktop_idle(&mut app, 10);
+        assert_eq!(app.source_path.as_deref(), Some(vtm.as_path()));
+        assert_eq!(app.multiblock_browser.catalog_path(), Some(vtm.as_path()));
+        assert_eq!(app.multiblock_browser.leaf_count(), 2);
+
+        app.multiblock_browser.select(vec![0, 1]);
+        app.open_path(dir.join("cube.vtu"), Duration::ZERO);
+        wait_desktop_idle(&mut app, 10);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            app.poll_job_events();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(app.source_kind, Some(SourceKind::VtuAscii));
+        assert_eq!(app.active_dataset.as_ref().unwrap().cells.types.len(), 1);
+        assert_eq!(app.multiblock_browser.leaf_count(), 0);
+        assert!(app.multiblock_browser.snapshot().is_none());
+        let held_by_source = app.active_admission.as_ref().unwrap().reserved;
+        assert_eq!(budgets.held(), held_by_source);
+
+        app.open_path(vtm.clone(), Duration::ZERO);
+        wait_desktop_idle(&mut app, 10);
+        app.multiblock_browser.select(vec![0, 1]);
+        wait_desktop_idle(&mut app, 10);
+        assert!(app.active_dataset.as_ref().unwrap().cells.types.len() > 1);
+        let leaf_reserved = app.active_admission.as_ref().unwrap().reserved;
+        assert_eq!(budgets.held(), leaf_reserved);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
