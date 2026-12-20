@@ -1,27 +1,31 @@
 #[cfg(unix)]
 use isogaze_core::resources::{
     ContainmentMode, ContainmentPolicy, SupervisedOutcome, platform_containment_capabilities,
-    supervise_adapter_with_policy,
+    supervise_adapter, supervise_adapter_with_policy,
+};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use isogaze_core::resources::{
+    HostMemorySnapshot, MemoryPolicy, available_disk_bytes, host_memory_snapshot,
+    process_memory_usage,
 };
 use isogaze_core::{
     execution::{ExecutionError, estimate_graph_peak_bytes, execute_graph_admitted},
     graph::{CancellationToken, GraphRevision, Node, NodeId, Operation},
     resources::{
-        Budget, BudgetedCache, ByteCache, CacheKey, HostMemorySnapshot, MemoryPolicy,
-        ResourceError, Resources, SharedCancellationGroup, SpillError, SpillFile, StreamError,
-        available_disk_bytes, host_memory_snapshot, process_memory_usage, project_chunks,
+        Budget, BudgetedCache, ByteCache, CacheKey, ResourceError, Resources,
+        SharedCancellationGroup, SpillError, SpillFile, StreamError, project_chunks,
         send_with_backpressure, stream_file_range, stream_file_range_with_fault_limit,
-        supervise_adapter,
     },
     vtk_xml::parse_vtu_ascii,
 };
 use std::{
     io::{Seek, SeekFrom, Write},
-    process::Command,
     sync::Arc,
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
+#[cfg(unix)]
+use std::{process::Command, time::Instant};
 
 #[test]
 fn admission_refuses_before_allocation_and_releases_on_drop() {
@@ -140,6 +144,7 @@ fn budgeted_cache_reserves_memory_and_separates_canonical_keys() {
     assert_eq!(budget.used().memory, 0);
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn host_process_disk_inspection_and_memory_policy_account_for_unified_vs_discrete() {
     let host = host_memory_snapshot().unwrap();
@@ -359,6 +364,7 @@ fn shared_dependency_continues_until_all_consumers_cancel() {
     assert_eq!(group.active_consumers(), 0);
 }
 
+#[cfg(unix)]
 #[test]
 fn cancelled_adapter_is_killed_and_reaped() {
     let token = CancellationToken::default();
