@@ -2,6 +2,7 @@
 use isogaze_core::{
     catalog::catalog_vtu_ascii,
     graph::CancellationToken,
+    publication::PublicationSink,
     resources::{
         Budget, ContainmentMode, ContainmentPolicy, MemoryPolicy, ResourceError, Resources,
         SpillFile, StreamError, SupervisedOutcome, host_memory_snapshot, process_memory_usage,
@@ -11,13 +12,14 @@ use isogaze_core::{
         BoundsError, catalog_vtu_ascii_with_bounds, catalog_vtu_ascii_with_bounds_admitted,
         catalog_vtu_ascii_with_bounds_cancellable,
     },
-    vtk_multiblock::MultiblockCatalog,
+    vtk_multiblock::{MultiblockCatalog, MultiblockError},
     vtk_xml::read_vtu_ascii,
 };
 use std::{
     fs::File,
     path::Path,
     process::Command,
+    sync::atomic::{AtomicU64, Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -264,6 +266,115 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "{bounds_us},{},{block_count},{bytes}",
                 t.elapsed().as_micros()
             );
+        }
+        Some("composite_assemble") => {
+            // Preview (streaming bounds, nothing retained) vs simultaneous assembly of all blocks.
+            let manifest = Path::new(&args[2]);
+            let block_count: usize = args[3].parse()?;
+            let expected_points: u64 = args[4].parse()?;
+            let bytes_per_block: u64 = args[5].parse()?;
+            let preview_first = args.get(6).map(String::as_str) != Some("assemble_first");
+            let expected = [[-125.75, 250.5], [-42.125, 88.25], [-0.5, 19.875]];
+            let catalog = MultiblockCatalog::open(manifest)?;
+            if catalog.blocks.len() != block_count {
+                return Err("block count mismatch".into());
+            }
+            let budget = Budget::new(Resources {
+                memory: 4 * 1024 * 1024 * 1024,
+                disk: 0,
+            });
+            let token = CancellationToken::default();
+            let run_preview = || -> Result<u128, Box<dyn std::error::Error>> {
+                let t = Instant::now();
+                let preview = catalog.composite_preview(&budget, &token)?;
+                let us = t.elapsed().as_micros();
+                if preview.blocks != block_count
+                    || preview.points != expected_points * block_count as u64
+                    || preview.bounds != Some(expected)
+                {
+                    return Err("preview mismatch".into());
+                }
+                Ok(us)
+            };
+            let (mut preview_us, mut assemble_us) = (0, 0);
+            let (mut bytes, mut peak_reserved) = (0, 0);
+            for step in 0..2 {
+                if (step == 0) == preview_first {
+                    preview_us = run_preview()?;
+                } else {
+                    let t = Instant::now();
+                    let assembled =
+                        catalog.assemble_composite(1, bytes_per_block, &budget, &token)?;
+                    assemble_us = t.elapsed().as_micros();
+                    if assembled.datasets.len() != block_count
+                        || assembled.points != expected_points * block_count as u64
+                        || assembled.bounds != Some(expected)
+                    {
+                        return Err("assembly mismatch".into());
+                    }
+                    bytes = assembled.bytes_read;
+                    peak_reserved = budget.peak_used().memory;
+                }
+            }
+            if budget.used().memory != 0 {
+                return Err("lease not released".into());
+            }
+            println!("{assemble_us},{preview_us},{block_count},{bytes},{peak_reserved}");
+        }
+        Some("read_cancel_active") => {
+            // Cancel while the decoder is verifiably mid-file; prior published output must survive.
+            let manifest = Path::new(&args[2]);
+            let percent: u64 = args[3].parse()?;
+            let prior_path = Path::new(&args[4]);
+            let catalog = MultiblockCatalog::open(manifest)?;
+            let entry = catalog.lookup_block(&[0]).ok_or("block missing")?;
+            let file_len = std::fs::metadata(manifest.parent().unwrap().join(&entry.file))?.len();
+            let sink = PublicationSink::new();
+            let prior = read_vtu_ascii(prior_path, 1)?;
+            let first = sink.begin_revision(1, 11)?;
+            sink.try_publish(1, 11, first.cancellation(), prior.clone())?;
+            let fds_before = std::fs::read_dir("/dev/fd")?.count();
+            let progress = AtomicU64::new(0);
+            let ticket = sink.begin_revision(2, 22)?;
+            let threshold = file_len * percent / 100;
+            let (result, at_cancel, cancel_at) = thread::scope(|scope| {
+                let watcher = scope.spawn(|| {
+                    while progress.load(Ordering::Acquire) < threshold {
+                        thread::sleep(Duration::from_micros(20));
+                    }
+                    let seen = progress.load(Ordering::Acquire);
+                    let at = Instant::now();
+                    ticket.cancel();
+                    (seen, at)
+                });
+                let result =
+                    catalog.read_block_observed(&[0], 2, None, ticket.cancellation(), &progress);
+                let returned = Instant::now();
+                let (seen, at) = watcher.join().unwrap();
+                (result, seen, (returned, at))
+            });
+            let stop_us = cancel_at
+                .0
+                .saturating_duration_since(cancel_at.1)
+                .as_micros();
+            let final_bytes = progress.load(Ordering::Acquire);
+            if !matches!(result, Err(MultiblockError::Cancelled)) {
+                return Err(
+                    format!("expected Cancelled, got {:?}", result.map(|r| r.bytes_read)).into(),
+                );
+            }
+            if at_cancel < threshold || final_bytes >= file_len {
+                return Err("read was not cancelled mid-file".into());
+            }
+            let saved = sink.snapshot()?.ok_or("no snapshot")?;
+            if saved.revision != 1 || *saved.output != prior {
+                return Err("prior output not preserved".into());
+            }
+            let fds_after = std::fs::read_dir("/dev/fd")?.count();
+            if fds_after != fds_before {
+                return Err(format!("fd leak {fds_before}->{fds_after}").into());
+            }
+            println!("{stop_us},{file_len},{at_cancel},{final_bytes},{fds_before},{fds_after}");
         }
         Some("exact_vs_bounds") => {
             // Time metadata+bounds independently from full exact decode on the same VTU.

@@ -24,6 +24,8 @@ ALL_MODES = [
     'exact_vs_bounds',
     'composite',
     'composite_full',
+    'composite_assemble',
+    'read_cancel_active',
     'range',
     'physical_stream',
     'b03_resilience',
@@ -168,7 +170,7 @@ with tempfile.TemporaryDirectory(prefix='isogaze-gates-') as tmp:
             run_timed(cmd, writer, 'exact_vs_bounds', trial)
         vtu.unlink()
 
-    if 'composite' in modes or 'composite_full' in modes:
+    if any(m in modes for m in ('composite', 'composite_full', 'composite_assemble')):
         # 1.5 GiB composite: 30 physically allocated ~52 MiB VTU blocks (~1.56 GiB total).
         block_bytes = 52 * 1024**2
         block_count = 30
@@ -202,10 +204,26 @@ with tempfile.TemporaryDirectory(prefix='isogaze-gates-') as tmp:
         )
         for trial in range(a.trials):
             mode = modes[0]
-            arg = block_count if mode == 'composite_full' else block_count - 1
+            arg = block_count if mode != 'composite' else block_count - 1
             cmd = [str(BINARY), mode, str(manifest), str(arg), str(tuples)]
+            if mode == 'composite_assemble':
+                # Alternate which of preview/assembly runs first to spread cache-warmth bias.
+                cmd += [str(tuples * 24), 'preview_first' if trial % 2 == 0 else 'assemble_first']
             run_timed(cmd, writer, mode, trial)
         shutil.rmtree(comp_dir)
+
+    if 'read_cancel_active' in modes:
+        # One ~192 MiB leaf; cancellation fires once the decoder has consumed >= 25% (verified by
+        # the reader's own byte counter), while a prior revision is published and must survive.
+        cdir = tmp / 'cancel_active'
+        cdir.mkdir()
+        tuples, block_sha, _ = write_varied_vtu(cdir / 'big.vtu', 192 * 1024**2)
+        (cdir / 'big.vtm').write_text('<VTKFile type="vtkMultiBlockDataSet"><vtkMultiBlockDataSet><DataSet index="0" name="big" file="big.vtu"/></vtkMultiBlockDataSet></VTKFile>')
+        prior = ROOT / 'fixtures/phase-02/f-cube.vtu'
+        print(f'cancel_active_bytes={(cdir / "big.vtu").stat().st_size} sha256={block_sha} points={tuples}', file=sys.stderr)
+        for trial in range(a.trials):
+            run_timed([str(BINARY), 'read_cancel_active', str(cdir / 'big.vtm'), '25', str(prior)], writer, 'read_cancel_active', trial)
+        shutil.rmtree(cdir)
 
     if any(m in modes for m in ('range', 'cancel')):
         sparse = tmp / 'logical.bin'
