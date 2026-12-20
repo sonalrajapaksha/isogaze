@@ -1,0 +1,4 @@
+Sun Dec 20 01:26:49 UTC 2026
+14:26  up 2 days,  5:15, 16 users, load averages: 3.32 4.56 4.93
+Filesystem   1024-blocks      Used Available Capacity iused     ifree %iused  Mounted on
+/dev/disk3s5   239362496 147099608  62266636    71% 1943689 622666360    0%   /System/Volumes/Data
