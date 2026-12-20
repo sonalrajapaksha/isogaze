@@ -19,6 +19,7 @@ ALL_MODES = [
     'catalog',
     'bounds',
     'bounds_varied',
+    'b03_scientific',
     'bounds_cancel',
     'exact_vs_bounds',
     'composite',
@@ -98,10 +99,14 @@ def write_varied_vtu(vtu: Path, target_bytes: int):
         write(f, prefix)
         big = unit * 16384
         blocks, rest = divmod(reps, 16384)
-        for _ in range(blocks):
+        for index in range(blocks):
+            if index % 512 == 0 and shutil.disk_usage(vtu.parent).free < MIN_FREE_HEADROOM:
+                raise RuntimeError('disk headroom exhausted during VTU generation')
             write(f, big)
         write(f, unit * rest)
         write(f, suffix)
+        f.flush()
+        os.fsync(f.fileno())
     return tuples, digest.hexdigest(), (-125.75, 250.5, -42.125, 88.25, -0.5, 19.875)
 
 modes = [a.only] if a.only else ['catalog', 'bounds', 'range', 'cancel']
@@ -130,8 +135,8 @@ with tempfile.TemporaryDirectory(prefix='isogaze-gates-') as tmp:
                 run_timed(cmd, writer, kind, trial)
         vtu.unlink()
 
-    if 'bounds_varied' in modes:
-        if shutil.disk_usage(tmp).free < a.payload_bytes + 512 * 1024**2:
+    if 'bounds_varied' in modes or 'b03_scientific' in modes:
+        if shutil.disk_usage(tmp).free < a.payload_bytes + MIN_FREE_HEADROOM:
             raise SystemExit('insufficient free disk space for 1 GiB varied VTU fixture')
         vtu = tmp / 'varied.vtu'
         tuples, sha, b = write_varied_vtu(vtu, a.payload_bytes)
@@ -141,8 +146,12 @@ with tempfile.TemporaryDirectory(prefix='isogaze-gates-') as tmp:
             file=sys.stderr,
         )
         for trial in range(a.trials):
-            cmd = [str(BINARY), 'bounds_varied', str(vtu), str(tuples), *[str(x) for x in b]]
-            run_timed(cmd, writer, 'bounds_varied', trial)
+            if 'b03_scientific' in modes:
+                cmd = [str(BINARY), 'b03_scientific', str(vtu), str(tuples)]
+                run_timed(cmd, writer, 'b03_scientific', trial)
+            else:
+                cmd = [str(BINARY), 'bounds_varied', str(vtu), str(tuples), *[str(x) for x in b]]
+                run_timed(cmd, writer, 'bounds_varied', trial)
         vtu.unlink()
 
     if 'exact_vs_bounds' in modes:

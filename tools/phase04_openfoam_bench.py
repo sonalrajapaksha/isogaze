@@ -607,9 +607,11 @@ def main():
             if not sel.get('p_fopen') or not sel.get('p_fread_bytes'):
                 raise RuntimeError('selected trace did not observe expected pressure reads')
             if sel.get('q_fopen', -1) != 0 or sel.get('q_fread_bytes', -1) != 0 or sel.get('q_bytes', -1) != 0:
-                raise RuntimeError(f'selected path unexpectedly read excluded q: {sel}')
+                raise RuntimeError(f'selected path unexpectedly read an excluded q field: {sel}')
             if not base_batch.get('q_fread_bytes') or not base_step.get('q_fread_bytes'):
                 raise RuntimeError('baseline trace did not observe excluded-field positive control')
+            if len(excluded) > 1 and not base_batch.get('numbered_q_fopen'):
+                raise RuntimeError('baseline trace did not observe numbered excluded fields')
             if sel.get('mesh_fopen') != single_trace.get('mesh_fopen'):
                 raise RuntimeError(
                     f"expected topology reuse (mesh_fopen {sel.get('mesh_fopen')} == single-step {single_trace.get('mesh_fopen')})"
