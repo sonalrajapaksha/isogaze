@@ -151,6 +151,8 @@ pub(crate) struct CountingReader<'a, R> {
     pub(crate) inner: R,
     pub(crate) bytes: u64,
     pub(crate) cancellation: Option<&'a CancellationToken>,
+    /// Receives the running byte total after every read, so another thread can see an active read.
+    pub(crate) observer: Option<&'a std::sync::atomic::AtomicU64>,
 }
 
 impl<R: Read> Read for CountingReader<'_, R> {
@@ -163,6 +165,9 @@ impl<R: Read> Read for CountingReader<'_, R> {
         }
         let count = self.inner.read(buf)?;
         self.bytes = self.bytes.saturating_add(count as u64);
+        if let Some(observer) = self.observer {
+            observer.store(self.bytes, std::sync::atomic::Ordering::Release);
+        }
         Ok(count)
     }
 }
@@ -584,6 +589,7 @@ fn read_selected_vtu_frame_inner(
         inner: manifest,
         bytes: 0,
         cancellation,
+        observer: None,
     };
     let entries_result = parse_pvd_entries(BufReader::new(&mut counted));
     if cancellation.is_some_and(CancellationToken::is_cancelled) {
@@ -648,6 +654,7 @@ fn read_selected_vtu_frame_inner(
         inner: file,
         bytes: 0,
         cancellation,
+        observer: None,
     };
     let dataset_result = read_vtu_ascii_projected_reader(
         BufReader::new(&mut counted),

@@ -3,6 +3,7 @@ use crate::{
     Association, Dataset,
     graph::CancellationToken,
     resources::{Budget, Lease, ResourceError, Resources},
+    vtk_bounds::{BoundsError, catalog_vtu_ascii_with_bounds_admitted},
     vtk_series::{CountingReader, SeriesError, SourceGeneration, validate_relative_vtu_path},
     vtk_xml::{VtkXmlError, read_vtu_ascii_projected_reader},
 };
@@ -15,6 +16,7 @@ use std::{
     fs::{self, File},
     io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
+    sync::atomic::AtomicU64,
     time::UNIX_EPOCH,
 };
 use thiserror::Error;
@@ -88,6 +90,40 @@ pub struct SelectedBlock {
 pub struct AdmittedBlock {
     pub selected: SelectedBlock,
     _lease: Lease,
+}
+
+/// Point counts and merged exact bounds of every leaf, without decoding point arrays.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CompositePreview {
+    pub blocks: usize,
+    pub points: u64,
+    pub bounds: Option<[[f64; 2]; 3]>,
+}
+
+/// Every leaf of a composite decoded and held together; the budget lease is held until drop.
+#[derive(Debug)]
+pub struct AssembledComposite {
+    pub datasets: Vec<Dataset>,
+    pub points: u64,
+    pub bytes_read: u64,
+    pub bounds: Option<[[f64; 2]; 3]>,
+    _lease: Lease,
+}
+
+fn merge_bounds(
+    current: Option<[[f64; 2]; 3]>,
+    next: Option<[[f64; 2]; 3]>,
+) -> Option<[[f64; 2]; 3]> {
+    match (current, next) {
+        (Some(mut a), Some(b)) => {
+            for axis in 0..3 {
+                a[axis][0] = a[axis][0].min(b[axis][0]);
+                a[axis][1] = a[axis][1].max(b[axis][1]);
+            }
+            Some(a)
+        }
+        (a, b) => a.or(b),
+    }
 }
 
 /// A catalog whose declared budget lease stays held until dropped.
@@ -282,6 +318,7 @@ impl MultiblockCatalog {
             inner: file,
             bytes: 0,
             cancellation: Some(cancellation),
+            observer: None,
         };
         let mut reader = Reader::from_reader(BufReader::with_capacity(
             MANIFEST_READER_BUFFER_BYTES,
@@ -626,6 +663,7 @@ impl MultiblockCatalog {
             inner: file,
             bytes: 0,
             cancellation: Some(cancellation),
+            observer: None,
         };
         let mut r = BufReader::with_capacity(MANIFEST_READER_BUFFER_BYTES, &mut counted);
 
@@ -975,6 +1013,98 @@ impl MultiblockCatalog {
         })
     }
 
+    /// Like [`Self::read_block_cancellable_with_stats`], but publishes the running source byte
+    /// total to `progress` after every read so another thread can confirm the decode is active
+    /// before it cancels. Dropping the result on cancellation closes the source file.
+    pub fn read_block_observed(
+        &self,
+        indices: &[usize],
+        generation: u64,
+        projection: Option<&[(Association, String)]>,
+        cancellation: &CancellationToken,
+        progress: &AtomicU64,
+    ) -> Result<SelectedBlock, MultiblockError> {
+        check_cancel(cancellation)?;
+        let entry = self
+            .lookup_block(indices)
+            .ok_or_else(|| MultiblockError::MissingBlock(indices.into()))?;
+        self.decode_entry_observed(entry, generation, projection, cancellation, Some(progress))
+    }
+
+    /// Cheap composite preview: per-block point counts and exact merged bounds from streaming
+    /// scans, retaining no point arrays. Reserves one scan buffer per call from `budget`.
+    pub fn composite_preview(
+        &self,
+        budget: &Budget,
+        cancellation: &CancellationToken,
+    ) -> Result<CompositePreview, MultiblockError> {
+        let mut preview = CompositePreview::default();
+        for entry in &self.blocks {
+            check_cancel(cancellation)?;
+            let path = self.block_path(entry)?;
+            let (catalog, bounds) =
+                catalog_vtu_ascii_with_bounds_admitted(&path, budget, cancellation).map_err(
+                    |error| match error {
+                        BoundsError::Cancelled => MultiblockError::Cancelled,
+                        BoundsError::Resource(error) => MultiblockError::Resource(error),
+                        other => MultiblockError::Unsupported(other.to_string()),
+                    },
+                )?;
+            preview.blocks += 1;
+            preview.points += catalog.number_of_points as u64;
+            preview.bounds = merge_bounds(preview.bounds, bounds);
+        }
+        Ok(preview)
+    }
+
+    /// Simultaneous composite assembly: decodes every leaf and holds all of them. The whole
+    /// estimate (`estimated_bytes_per_block` per leaf) is reserved from `budget` first, so an
+    /// oversize composite is refused before any file is opened. Cancellation stops between and
+    /// inside block reads and drops everything decoded so far.
+    pub fn assemble_composite(
+        &self,
+        generation: u64,
+        estimated_bytes_per_block: u64,
+        budget: &Budget,
+        cancellation: &CancellationToken,
+    ) -> Result<AssembledComposite, MultiblockError> {
+        check_cancel(cancellation)?;
+        let total = estimated_bytes_per_block.saturating_mul(self.blocks.len() as u64);
+        let lease = budget.try_reserve(Resources {
+            memory: total,
+            disk: 0,
+        })?;
+        let mut datasets = Vec::with_capacity(self.blocks.len());
+        let (mut points, mut bytes_read, mut bounds) = (0u64, 0u64, None);
+        for entry in &self.blocks {
+            check_cancel(cancellation)?;
+            let selected = self.decode_entry(entry, generation, None, cancellation)?;
+            points += selected.dataset.points.len() as u64;
+            bytes_read += selected.bytes_read;
+            bounds = merge_bounds(bounds, selected.dataset.bounds());
+            datasets.push(selected.dataset);
+        }
+        Ok(AssembledComposite {
+            datasets,
+            points,
+            bytes_read,
+            bounds,
+            _lease: lease,
+        })
+    }
+
+    fn block_path(&self, entry: &BlockEntry) -> Result<PathBuf, MultiblockError> {
+        let path = self.base.join(&entry.file);
+        let path =
+            fs::canonicalize(&path).map_err(|source| MultiblockError::Io { path, source })?;
+        if !path.starts_with(&self.base) {
+            return Err(MultiblockError::Unsupported(
+                "block escapes manifest directory".into(),
+            ));
+        }
+        Ok(path)
+    }
+
     /// Matched unindexed linear-scan leaf read for B02 A/B benchmarking.
     pub fn read_block_unindexed_with_stats(
         &self,
@@ -1017,6 +1147,17 @@ impl MultiblockCatalog {
         projection: Option<&[(Association, String)]>,
         cancellation: &CancellationToken,
     ) -> Result<SelectedBlock, MultiblockError> {
+        self.decode_entry_observed(entry, generation, projection, cancellation, None)
+    }
+
+    fn decode_entry_observed(
+        &self,
+        entry: &BlockEntry,
+        generation: u64,
+        projection: Option<&[(Association, String)]>,
+        cancellation: &CancellationToken,
+        observer: Option<&AtomicU64>,
+    ) -> Result<SelectedBlock, MultiblockError> {
         let path = self.base.join(&entry.file);
         let path =
             fs::canonicalize(&path).map_err(|source| MultiblockError::Io { path, source })?;
@@ -1030,6 +1171,7 @@ impl MultiblockCatalog {
             inner: file,
             bytes: 0,
             cancellation: Some(cancellation),
+            observer,
         };
         let result =
             read_vtu_ascii_projected_reader(BufReader::new(&mut counted), generation, projection);
