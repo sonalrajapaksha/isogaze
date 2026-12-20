@@ -2,6 +2,7 @@
 use eframe::egui;
 use isogaze_core::{
     Dataset,
+    admission::{ProductBudgets, SourceAdmission, SourceEstimate},
     graph::CancellationToken,
     publication::{PublicationSink, PublicationTicket},
     vtk_multiblock::MultiblockCatalog,
@@ -18,7 +19,7 @@ use std::{
 
 enum Event {
     Catalog(Result<Arc<MultiblockCatalog>, String>),
-    Selection(Result<(), String>),
+    Selection(Result<SourceAdmission, String>),
 }
 pub struct MultiblockBrowser {
     path: String,
@@ -30,6 +31,9 @@ pub struct MultiblockBrowser {
     tx: Sender<Event>,
     rx: Receiver<Event>,
     status: String,
+    budgets: Result<Arc<ProductBudgets>, String>,
+    /// Reservations for the published leaf; replaced only after a newer leaf publishes.
+    admission: Option<SourceAdmission>,
 }
 impl Default for MultiblockBrowser {
     fn default() -> Self {
@@ -44,10 +48,18 @@ impl Default for MultiblockBrowser {
             tx,
             rx,
             status: "Choose a local .vtm file".into(),
+            budgets: ProductBudgets::detect(&std::env::temp_dir())
+                .map(Arc::new)
+                .map_err(|e| e.to_string()),
+            admission: None,
         }
     }
 }
 impl MultiblockBrowser {
+    /// Shares the application's budget ledger so leaf reads count against the same limits.
+    pub fn set_budgets(&mut self, budgets: Result<Arc<ProductBudgets>, String>) {
+        self.budgets = budgets;
+    }
     pub fn open_path(&mut self, path: PathBuf) {
         self.path = path.display().to_string();
         self.open();
@@ -103,15 +115,45 @@ impl MultiblockBrowser {
         self.status = "Reading selected block…".into();
         let sink = Arc::clone(&self.sink);
         let tx = self.tx.clone();
+        let budgets = self.budgets.clone();
+        let base = PathBuf::from(self.path.trim());
         thread::spawn(move || {
-            let result = catalog
-                .read_block_cancellable(&indices, revision, None, ticket.cancellation())
-                .map_err(|e| e.to_string())
-                .and_then(|dataset| {
-                    sink.try_publish(revision, revision, ticket.cancellation(), dataset)
-                        .map(|_| ())
-                        .map_err(|e| e.to_string())
-                });
+            let result = budgets.and_then(|budgets| {
+                let leaf_bytes = catalog
+                    .blocks
+                    .iter()
+                    .find(|b| b.indices == indices)
+                    .and_then(|b| std::fs::metadata(base.with_file_name(&b.file)).ok())
+                    .map_or(0, |m| m.len());
+                let what = format!("multiblock leaf {indices:?}");
+                let mut admission = budgets
+                    .admit_estimate(
+                        SourceEstimate {
+                            points: 0,
+                            cells: 0,
+                            file_bytes: leaf_bytes.saturating_mul(4),
+                        },
+                        1,
+                        &what,
+                    )
+                    .map_err(|e| e.to_string())?;
+                let dataset = catalog
+                    .read_block_cancellable(&indices, revision, None, ticket.cancellation())
+                    .map_err(|e| e.to_string())?;
+                admission
+                    .extend(
+                        &budgets,
+                        isogaze_core::resources::Resources {
+                            shared: SourceEstimate::from_dataset(&dataset).render_shared(),
+                            ..Default::default()
+                        },
+                        &what,
+                    )
+                    .map_err(|e| e.to_string())?;
+                sink.try_publish(revision, revision, ticket.cancellation(), dataset)
+                    .map(|_| admission)
+                    .map_err(|e| e.to_string())
+            });
             let _ = tx.send(Event::Selection(result));
         });
     }
@@ -130,7 +172,10 @@ impl MultiblockBrowser {
                     self.catalog = Some(catalog);
                     self.selected = None;
                 }
-                Event::Selection(Ok(())) => self.status = "Selected block ready".into(),
+                Event::Selection(Ok(admission)) => {
+                    self.admission = Some(admission);
+                    self.status = "Selected block ready".into();
+                }
                 Event::Catalog(Err(error)) | Event::Selection(Err(error)) => self.status = error,
             }
         }

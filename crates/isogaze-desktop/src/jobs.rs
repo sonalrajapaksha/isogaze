@@ -21,6 +21,7 @@ use isogaze_core::{
         AdapterConfig, AdapterError, AdapterFormat, AdapterRequest, AdapterResult, inspect_adapter,
         read_adapter,
     },
+    admission::{ProductBudgets, SourceAdmission, SourceEstimate},
     catalog::{FieldCatalogEntry, VtuCatalog, catalog_vtu_ascii},
     export::{ExportArtifact, ExportError},
     graph::{CancellationToken, GraphRevision, SubmitError, bounded_job_queue},
@@ -29,7 +30,7 @@ use isogaze_core::{
         GraphOutputs, PublicationError, PublicationSink, PublicationTicket, PublishedSnapshot,
         execute_ticket_and_publish,
     },
-    resources::{Budget, ResourceError, Resources},
+    resources::ResourceError,
     vtk_multiblock::{MultiblockCatalog, MultiblockError},
     vtk_series::{SourceGeneration, TimeSeries, catalog_vtu_series},
     workflow::{
@@ -138,6 +139,8 @@ pub enum JobEvent {
         dataset: Arc<Dataset>,
         time_series: Option<Arc<TimeSeries>>,
         adapter_result: Option<Arc<AdapterResult>>,
+        /// Reservations held for as long as this source stays open; dropping releases them.
+        admission: Option<Arc<SourceAdmission>>,
         bytes_read: u64,
     },
     GraphCommitted {
@@ -176,6 +179,7 @@ enum WorkerCommand {
         path: PathBuf,
         cancellation: CancellationToken,
         artificial_delay: Duration,
+        budgets: Result<Arc<ProductBudgets>, String>,
     },
     RunGraph {
         job_id: u64,
@@ -216,11 +220,24 @@ pub struct JobManager {
     next_job_id: u64,
     next_workflow_revision: u64,
     records: Vec<JobRecord>,
+    budgets: Result<Arc<ProductBudgets>, String>,
 }
 
 impl JobManager {
     /// Spawns a single bounded background worker with queue capacity `queue_capacity`.
     pub fn new(queue_capacity: usize) -> Result<Self, SubmitError> {
+        let budgets = ProductBudgets::detect(&std::env::temp_dir())
+            .map(Arc::new)
+            .map_err(|e| e.to_string());
+        Self::with_budgets(queue_capacity, budgets)
+    }
+
+    /// As `new`, with explicit product budgets (or the reason they could not be derived, which
+    /// refuses every source open rather than running unbudgeted).
+    pub fn with_budgets(
+        queue_capacity: usize,
+        budgets: Result<Arc<ProductBudgets>, String>,
+    ) -> Result<Self, SubmitError> {
         let (submitter, receiver) = bounded_job_queue::<WorkerCommand>(queue_capacity)?;
         let (event_tx, event_rx) = mpsc::channel();
         let sink = Arc::new(PublicationSink::<GraphOutputs>::new());
@@ -242,7 +259,16 @@ impl JobManager {
             next_job_id: 1,
             next_workflow_revision: 1,
             records: Vec::new(),
+            budgets,
         })
+    }
+
+    pub fn budgets_result(&self) -> Result<Arc<ProductBudgets>, String> {
+        self.budgets.clone()
+    }
+
+    pub fn budgets(&self) -> Option<&Arc<ProductBudgets>> {
+        self.budgets.as_ref().ok()
     }
 
     pub fn committed_snapshot(&self) -> Option<PublishedSnapshot<GraphOutputs>> {
@@ -298,6 +324,7 @@ impl JobManager {
             path,
             cancellation: cancellation.clone(),
             artificial_delay,
+            budgets: self.budgets.clone(),
         };
         self.submitter.try_submit(cmd)?;
         self.active_cancellation = Some((job_id, cancellation));
@@ -643,11 +670,23 @@ fn handle_command(
             path,
             cancellation,
             artificial_delay,
+            budgets,
         } => {
             if cancellation.is_cancelled() {
                 let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
                 return;
             }
+            let budgets = match budgets {
+                Ok(budgets) => budgets,
+                Err(error) => {
+                    let _ = event_tx.send(JobEvent::Failed {
+                        job_id,
+                        revision,
+                        error: format!("refused: resource budgets are unavailable: {error}"),
+                    });
+                    return;
+                }
+            };
             let kind = match classify_source_path(&path) {
                 Ok(kind) => kind,
                 Err(err) => {
@@ -671,6 +710,21 @@ fn handle_command(
             // Stage 1 + 2: format-specific metadata discovery and payload decoding.
             match kind {
                 SourceKind::VtuAscii | SourceKind::PvdCollection => {
+                    let admitted = match kind {
+                        SourceKind::VtuAscii => budgets.admit_vtu(&path),
+                        _ => budgets.admit_pvd_series(&path),
+                    };
+                    let admission = match admitted {
+                        Ok(admission) => admission,
+                        Err(error) => {
+                            let _ = event_tx.send(JobEvent::Failed {
+                                job_id,
+                                revision,
+                                error: error.to_string(),
+                            });
+                            return;
+                        }
+                    };
                     let catalog_res = match kind {
                         SourceKind::VtuAscii => catalog_vtu_ascii(&path).map_err(|e| e.to_string()),
                         SourceKind::PvdCollection => catalog_vtu_series(&path)
@@ -729,6 +783,7 @@ fn handle_command(
                                 dataset,
                                 time_series,
                                 adapter_result: None,
+                                admission: Some(Arc::new(admission)),
                                 bytes_read,
                             });
                         }
@@ -773,8 +828,45 @@ fn handle_command(
                         let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
                         return;
                     }
+                    let leaf_bytes = std::fs::metadata(path.with_file_name(&first.file))
+                        .map(|m| m.len())
+                        .unwrap_or(0);
+                    let mut admission = match budgets.admit_estimate(
+                        SourceEstimate {
+                            points: 0,
+                            cells: 0,
+                            file_bytes: leaf_bytes.saturating_mul(4),
+                        },
+                        1,
+                        &path.display().to_string(),
+                    ) {
+                        Ok(admission) => admission,
+                        Err(error) => {
+                            let _ = event_tx.send(JobEvent::Failed {
+                                job_id,
+                                revision,
+                                error: error.to_string(),
+                            });
+                            return;
+                        }
+                    };
                     match catalog.read_block_cancellable(&first.indices, 1, None, &cancellation) {
                         Ok(dataset) => {
+                            if let Err(error) = admission.extend(
+                                &budgets,
+                                isogaze_core::resources::Resources {
+                                    shared: SourceEstimate::from_dataset(&dataset).render_shared(),
+                                    ..Default::default()
+                                },
+                                &path.display().to_string(),
+                            ) {
+                                let _ = event_tx.send(JobEvent::Failed {
+                                    job_id,
+                                    revision,
+                                    error: error.to_string(),
+                                });
+                                return;
+                            }
                             let vtu_catalog = catalog_from_dataset(&dataset);
                             let _ = event_tx.send(JobEvent::CatalogDiscovered {
                                 job_id,
@@ -789,6 +881,7 @@ fn handle_command(
                                 dataset: Arc::new(dataset),
                                 time_series: None,
                                 adapter_result: None,
+                                admission: Some(Arc::new(admission)),
                                 bytes_read: catalog.manifest_bytes_read,
                             });
                         }
@@ -863,25 +956,29 @@ fn handle_command(
                         time: inspected.times.first().copied(),
                         fields: None,
                     };
-                    let disk_budget = config
-                        .output_limit
-                        .saturating_mul(2)
-                        .saturating_add(64 * 1024);
-                    let budget = Budget::new(Resources {
-                        memory: config.memory_reservation,
-                        disk: disk_budget,
-                        ..Resources::default()
-                    });
                     let authority = SourceGeneration::default();
                     match read_adapter(
                         &config,
                         &request,
-                        &budget,
+                        budgets.budget(),
                         &cancellation,
                         &authority,
                         authority.current(),
                     ) {
                         Ok(result) => {
+                            let render = match budgets
+                                .admit_render(&result.dataset, &path.display().to_string())
+                            {
+                                Ok(render) => render,
+                                Err(error) => {
+                                    let _ = event_tx.send(JobEvent::Failed {
+                                        job_id,
+                                        revision,
+                                        error: error.to_string(),
+                                    });
+                                    return;
+                                }
+                            };
                             let vtu_catalog = catalog_from_dataset(&result.dataset);
                             let _ = event_tx.send(JobEvent::CatalogDiscovered {
                                 job_id,
@@ -898,6 +995,7 @@ fn handle_command(
                                 dataset,
                                 time_series: None,
                                 adapter_result: Some(Arc::new(result)),
+                                admission: Some(Arc::new(render)),
                                 bytes_read,
                             });
                         }
@@ -908,7 +1006,17 @@ fn handle_command(
                             let _ = event_tx.send(JobEvent::Failed {
                                 job_id,
                                 revision,
-                                error: err.to_string(),
+                                error: if matches!(
+                                    err,
+                                    AdapterError::WorkerMemory { .. }
+                                        | AdapterError::Resource(
+                                            ResourceError::TooLarge | ResourceError::Busy
+                                        )
+                                ) {
+                                    format!("refused: {err}; the current source was left unchanged")
+                                } else {
+                                    err.to_string()
+                                },
                             });
                         }
                     }
@@ -1086,6 +1194,98 @@ mod tests {
         synthetic::unit_cube_pressure,
         workflow::default_project_for_source,
     };
+
+    fn open_and_collect(manager: &mut JobManager, path: PathBuf) -> Vec<JobEvent> {
+        manager.submit_open_source(path, Duration::ZERO).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut events = Vec::new();
+        while Instant::now() < deadline {
+            events.extend(manager.poll_events());
+            if events.iter().any(|e| {
+                matches!(
+                    e,
+                    JobEvent::SourceLoaded { .. }
+                        | JobEvent::Failed { .. }
+                        | JobEvent::Cancelled { .. }
+                )
+            }) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        events
+    }
+
+    #[test]
+    fn open_source_over_budget_is_refused_and_keeps_the_open_source_reserved() {
+        let fixtures =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02");
+        let cube = fixtures.join("f-cube.vtu");
+        let mesh = fixtures.join("f-mesh.vtu");
+        let one_cube = ProductBudgets::with_limits(isogaze_core::resources::Resources {
+            memory: 20 * 1024 * 1024,
+            disk: 0,
+            shared: 40 * 1024 * 1024,
+        });
+        let budgets = Arc::new(one_cube);
+        let mut manager = JobManager::with_budgets(8, Ok(Arc::clone(&budgets))).unwrap();
+
+        let first = open_and_collect(&mut manager, cube.clone());
+        let admission = first
+            .into_iter()
+            .find_map(|e| match e {
+                JobEvent::SourceLoaded { admission, .. } => admission,
+                _ => None,
+            })
+            .expect("first source loads under the budget");
+        let held = budgets.held();
+        assert_eq!(held, admission.reserved);
+        assert!(held.memory > 0 && held.shared > 0);
+
+        let second = open_and_collect(&mut manager, mesh);
+        let error = second
+            .iter()
+            .find_map(|e| match e {
+                JobEvent::Failed { error, .. } => Some(error.clone()),
+                _ => None,
+            })
+            .expect("second source is refused");
+        assert!(error.contains("refused"), "{error}");
+        assert!(
+            !second
+                .iter()
+                .any(|e| matches!(e, JobEvent::SourceLoaded { .. }))
+        );
+        assert_eq!(
+            budgets.held(),
+            held,
+            "refusal must not disturb the open source"
+        );
+
+        drop(admission);
+        assert_eq!(
+            budgets.held(),
+            isogaze_core::resources::Resources::default()
+        );
+        let third = open_and_collect(&mut manager, cube);
+        assert!(
+            third
+                .iter()
+                .any(|e| matches!(e, JobEvent::SourceLoaded { .. }))
+        );
+    }
+
+    #[test]
+    fn unavailable_budgets_refuse_every_open() {
+        let cube = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase-02/f-cube.vtu");
+        let mut manager = JobManager::with_budgets(8, Err("bad override".into())).unwrap();
+        let events = open_and_collect(&mut manager, cube);
+        assert!(events.iter().any(|e| matches!(
+            e,
+            JobEvent::Failed { error, .. } if error.contains("budgets are unavailable")
+        )));
+    }
 
     #[test]
     fn cancelling_running_job_preserves_prior_committed_snapshot() {
