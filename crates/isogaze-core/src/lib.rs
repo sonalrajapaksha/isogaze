@@ -4,16 +4,26 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
+pub mod adapter;
+pub mod admission;
 pub mod catalog;
 pub mod execution;
 pub mod export;
+pub mod footprint;
+pub mod gpu;
 pub mod graph;
+pub mod multiblock_cache;
+mod multiblock_index;
 pub mod operators;
 pub mod project;
 pub mod publication;
 pub mod recipe;
+pub mod resources;
 pub mod synthetic;
+pub mod vtk_bounds;
+pub mod vtk_multiblock;
 pub mod vtk_series;
+pub mod vtk_stream;
 pub mod vtk_xml;
 pub mod workflow;
 

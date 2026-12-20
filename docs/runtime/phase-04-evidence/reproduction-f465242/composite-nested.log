@@ -1,0 +1,3 @@
+   Compiling isogaze-core v0.1.0 (/Users/sonalrajapaksha/orca/workspaces/isogaze/phase04-neon-resources/crates/isogaze-core)
+    Finished `release` profile [optimized] target(s) in 2.28s
+composite_blocks=30 block_sha256=1e0e81cf6194c6426d31af2a16d14f58109f71998f7b04e2566cc693b9c84ce0 total_bytes=1635791640 total_allocated_bytes=1635901440 points_per_block=3071884

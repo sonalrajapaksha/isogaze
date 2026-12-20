@@ -1,0 +1,14 @@
+# Verbatim console output of two pre-fix runs (idle host, 300 MB leaf). stop_us=NONE means the cancelled state was not observed before timeout classification; the 1.1-1.4 s stops are the unchecked numeric-parse phase.
+run,trial,ack_us,stop_us
+a,0,51376,1335516
+a,1,64207,1312287
+a,2,72466,1310562
+a,3,229824,229824
+a,4,49429,1250389
+a,5,46387,61123
+b,0,52417,1135058
+b,1,55829,1162296
+b,2,42570,1271922
+b,3,47746,1377215
+b,4,44093,67866
+b,5,64724,1249123

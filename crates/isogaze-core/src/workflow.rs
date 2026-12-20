@@ -8,6 +8,7 @@ use thiserror::Error;
 
 use crate::{
     Association, Dataset, FieldRange,
+    admission::{AdmissionError, ProductBudgets, SourceAdmission},
     catalog::{FieldCatalogEntry, VtuCatalog, catalog_vtu_ascii},
     execution::{ExecutionError, ExecutionOutput, execute_graph},
     graph::{CancellationToken, GraphError, GraphRevision, Node, NodeId, Operation},
@@ -150,6 +151,8 @@ pub struct WorkflowOutputs {
 pub enum WorkflowError {
     #[error("unsupported source extension for '{path}'; expected .vtu or .pvd")]
     UnsupportedSourceExtension { path: PathBuf },
+    #[error(transparent)]
+    Admission(#[from] AdmissionError),
     #[error(transparent)]
     Vtu(#[from] VtkXmlError),
     #[error(transparent)]
@@ -497,6 +500,50 @@ pub fn execute_and_publish_workflow(
 
 /// Safe-opens a saved project file, optionally enforces source SHA-256 identity, opens the
 /// referenced source, and executes the exact workflow.
+pub fn open_source_admitted(
+    path: impl AsRef<Path>,
+    budgets: &ProductBudgets,
+) -> Result<(OpenedSource, SourceAdmission), WorkflowError> {
+    let path = path.as_ref();
+    let admission = match SourceKind::from_path(path) {
+        Some(SourceKind::Vtu) => budgets.admit_vtu(path)?,
+        Some(SourceKind::Pvd) => budgets.admit_pvd_series(path)?,
+        None => {
+            return Err(WorkflowError::UnsupportedSourceExtension {
+                path: path.to_path_buf(),
+            });
+        }
+    };
+    Ok((open_source(path)?, admission))
+}
+
+pub fn run_project_file_admitted(
+    project_path: impl AsRef<Path>,
+    revision: u64,
+    strict_fingerprint: bool,
+    cancellation: &CancellationToken,
+    budgets: &ProductBudgets,
+) -> Result<
+    (
+        LoadedProject,
+        OpenedSource,
+        WorkflowOutputs,
+        SourceAdmission,
+    ),
+    WorkflowError,
+> {
+    if cancellation.is_cancelled() {
+        return Err(WorkflowError::Cancelled);
+    }
+    let loaded = PreviewProject::load_safe(project_path)?;
+    if strict_fingerprint {
+        loaded.verify_source_fingerprint()?;
+    }
+    let (source, admission) = open_source_admitted(&loaded.resolved_source_path, budgets)?;
+    let outputs = execute_workflow(&loaded.project, &source, revision, cancellation)?;
+    Ok((loaded, source, outputs, admission))
+}
+
 pub fn run_project_file(
     project_path: impl AsRef<Path>,
     revision: u64,

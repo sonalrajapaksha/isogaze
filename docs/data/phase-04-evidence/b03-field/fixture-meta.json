@@ -1,0 +1,24 @@
+{
+ "ram_bytes": 8589934592,
+ "file_bytes": 17614090651,
+ "allocated_bytes": 17616224256,
+ "ratio_to_ram": 2.0506,
+ "points": 1781000000,
+ "field_text_bytes": 6928090000,
+ "gen_seconds": 65.5,
+ "free_before": 51951480832,
+ "free_during": 35411652608,
+ "expected_count": 1781000000,
+ "expected_sum": 889609500000,
+ "load_before": [
+  3.265625,
+  4.3984375,
+  4.134765625
+ ],
+ "load_after": [
+  4.5869140625,
+  4.36767578125,
+  4.14013671875
+ ],
+ "free_after_runs": 38673686528
+}

@@ -33,8 +33,11 @@ use quick_xml::Reader;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 
+use crate::graph::CancellationToken;
 use crate::vtk_xml::VtkXmlError;
 use crate::{Association, DataError, SCHEMA_VERSION, VtkDtype};
+
+const CATALOG_READER_BUFFER_BYTES: usize = 256 * 1024;
 
 /// Metadata declaration for `<Points>` inside a serial ASCII `.vtu` `<Piece>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,7 +109,7 @@ pub fn catalog_vtu_ascii(path: impl AsRef<Path>) -> Result<VtuCatalog, VtkXmlErr
         path: path.to_path_buf(),
         source,
     })?;
-    catalog_vtu_ascii_reader(BufReader::new(file))
+    catalog_vtu_ascii_reader(BufReader::with_capacity(CATALOG_READER_BUFFER_BYTES, file))
 }
 
 /// Parses metadata declarations from an in-memory serial ASCII `.vtu` XML string without decoding
@@ -118,38 +121,77 @@ pub fn parse_vtu_catalog_ascii(xml: &str) -> Result<VtuCatalog, VtkXmlError> {
 /// Streams metadata declarations from a buffered serial ASCII `.vtu` reader without parsing
 /// numeric tokens or accumulating `<DataArray>` payload text.
 pub fn catalog_vtu_ascii_reader<R: BufRead>(reader: R) -> Result<VtuCatalog, VtkXmlError> {
+    catalog_vtu_ascii_reader_with_points(
+        reader,
+        None,
+        || unreachable!("cancellation not enabled"),
+        |xml, _points, _dtype, is_empty| skip_data_array_payload(xml, is_empty),
+    )
+}
+
+pub(crate) fn catalog_vtu_ascii_reader_with_points<R, E, C, F>(
+    reader: R,
+    cancellation: Option<&CancellationToken>,
+    on_cancelled: C,
+    mut on_points: F,
+) -> Result<VtuCatalog, E>
+where
+    R: BufRead,
+    E: From<VtkXmlError>,
+    C: Copy + Fn() -> E,
+    F: FnMut(&mut Reader<R>, usize, VtkDtype, bool) -> Result<(), E>,
+{
     let mut xml = Reader::from_reader(reader);
     let mut buf = Vec::new();
     let mut catalog: Option<VtuCatalog> = None;
 
     loop {
+        if cancellation.is_some_and(CancellationToken::is_cancelled) {
+            return Err(on_cancelled());
+        }
         buf.clear();
-        match xml.read_event_into(&mut buf)? {
+        match xml.read_event_into(&mut buf).map_err(VtkXmlError::from)? {
             Event::Decl(_) | Event::Comment(_) | Event::PI(_) => {}
             Event::DocType(_) => {
                 return Err(VtkXmlError::UnexpectedElement {
                     element: "DOCTYPE".to_string(),
                     context: "document root",
-                });
+                }
+                .into());
             }
             Event::Text(e) => {
-                if !xml.decoder().decode(e.as_ref())?.trim().is_empty() {
+                if !xml
+                    .decoder()
+                    .decode(e.as_ref())
+                    .map_err(VtkXmlError::from)?
+                    .trim()
+                    .is_empty()
+                {
                     return Err(VtkXmlError::UnexpectedText {
                         context: "document root",
-                    });
+                    }
+                    .into());
                 }
             }
             Event::CData(e) => {
-                if !xml.decoder().decode(e.as_ref())?.trim().is_empty() {
+                if !xml
+                    .decoder()
+                    .decode(e.as_ref())
+                    .map_err(VtkXmlError::from)?
+                    .trim()
+                    .is_empty()
+                {
                     return Err(VtkXmlError::UnexpectedText {
                         context: "document root",
-                    });
+                    }
+                    .into());
                 }
             }
             Event::GeneralRef(_) => {
                 return Err(VtkXmlError::UnexpectedText {
                     context: "document root",
-                });
+                }
+                .into());
             }
             Event::Start(e) => {
                 let name = decode_name(e.name().as_ref(), xml.decoder())?;
@@ -157,10 +199,17 @@ pub fn catalog_vtu_ascii_reader<R: BufRead>(reader: R) -> Result<VtuCatalog, Vtk
                     return Err(VtkXmlError::UnexpectedElement {
                         element: name,
                         context: "document root",
-                    });
+                    }
+                    .into());
                 }
                 validate_vtk_file_attrs(&e, xml.decoder())?;
-                catalog = Some(read_vtk_file(&mut xml, false)?);
+                catalog = Some(read_vtk_file(
+                    &mut xml,
+                    false,
+                    cancellation,
+                    on_cancelled,
+                    &mut on_points,
+                )?);
             }
             Event::Empty(e) => {
                 let name = decode_name(e.name().as_ref(), xml.decoder())?;
@@ -168,23 +217,31 @@ pub fn catalog_vtu_ascii_reader<R: BufRead>(reader: R) -> Result<VtuCatalog, Vtk
                     return Err(VtkXmlError::UnexpectedElement {
                         element: name,
                         context: "document root",
-                    });
+                    }
+                    .into());
                 }
                 validate_vtk_file_attrs(&e, xml.decoder())?;
-                catalog = Some(read_vtk_file(&mut xml, true)?);
+                catalog = Some(read_vtk_file(
+                    &mut xml,
+                    true,
+                    cancellation,
+                    on_cancelled,
+                    &mut on_points,
+                )?);
             }
             Event::End(e) => {
                 let name = decode_name(e.name().as_ref(), xml.decoder())?;
                 return Err(VtkXmlError::UnexpectedElement {
                     element: name,
                     context: "document root",
-                });
+                }
+                .into());
             }
             Event::Eof => break,
         }
     }
 
-    catalog.ok_or(VtkXmlError::MissingElement("VTKFile"))
+    catalog.ok_or_else(|| VtkXmlError::MissingElement("VTKFile").into())
 }
 
 struct DataArrayMeta {
@@ -234,12 +291,21 @@ fn validate_vtk_file_attrs(tag: &BytesStart<'_>, decoder: Decoder) -> Result<(),
     Ok(())
 }
 
-fn read_vtk_file<R: BufRead>(
+fn read_vtk_file<R, E, C, F>(
     xml: &mut Reader<R>,
     is_empty: bool,
-) -> Result<VtuCatalog, VtkXmlError> {
+    cancellation: Option<&CancellationToken>,
+    on_cancelled: C,
+    on_points: &mut F,
+) -> Result<VtuCatalog, E>
+where
+    R: BufRead,
+    E: From<VtkXmlError>,
+    C: Copy + Fn() -> E,
+    F: FnMut(&mut Reader<R>, usize, VtkDtype, bool) -> Result<(), E>,
+{
     if is_empty {
-        return Err(VtkXmlError::MissingElement("UnstructuredGrid"));
+        return Err(VtkXmlError::MissingElement("UnstructuredGrid").into());
     }
 
     let mut buf = Vec::new();
@@ -247,14 +313,23 @@ fn read_vtk_file<R: BufRead>(
 
     while let ChildEvent::Tag { name, is_empty, .. } = next_child_element(xml, &mut buf, "VTKFile")?
     {
+        if cancellation.is_some_and(CancellationToken::is_cancelled) {
+            return Err(on_cancelled());
+        }
         match name.as_str() {
             "UnstructuredGrid" => {
                 if catalog.is_some() {
-                    return Err(VtkXmlError::DuplicateElement("UnstructuredGrid"));
+                    return Err(VtkXmlError::DuplicateElement("UnstructuredGrid").into());
                 }
-                catalog = Some(read_unstructured_grid(xml, is_empty)?);
+                catalog = Some(read_unstructured_grid(
+                    xml,
+                    is_empty,
+                    cancellation,
+                    on_cancelled,
+                    on_points,
+                )?);
             }
-            "AppendedData" => return Err(VtkXmlError::UnsupportedAppendedData),
+            "AppendedData" => return Err(VtkXmlError::UnsupportedAppendedData.into()),
             "PolyData"
             | "ImageData"
             | "RectilinearGrid"
@@ -265,25 +340,35 @@ fn read_vtk_file<R: BufRead>(
             | "PRectilinearGrid"
             | "PStructuredGrid"
             | "vtkMultiBlockDataSet"
-            | "Collection" => return Err(VtkXmlError::UnsupportedDatasetType(name)),
+            | "Collection" => return Err(VtkXmlError::UnsupportedDatasetType(name).into()),
             _ => {
                 return Err(VtkXmlError::UnexpectedElement {
                     element: name,
                     context: "VTKFile",
-                });
+                }
+                .into());
             }
         }
     }
 
-    catalog.ok_or(VtkXmlError::MissingElement("UnstructuredGrid"))
+    catalog.ok_or_else(|| VtkXmlError::MissingElement("UnstructuredGrid").into())
 }
 
-fn read_unstructured_grid<R: BufRead>(
+fn read_unstructured_grid<R, E, C, F>(
     xml: &mut Reader<R>,
     is_empty: bool,
-) -> Result<VtuCatalog, VtkXmlError> {
+    cancellation: Option<&CancellationToken>,
+    on_cancelled: C,
+    on_points: &mut F,
+) -> Result<VtuCatalog, E>
+where
+    R: BufRead,
+    E: From<VtkXmlError>,
+    C: Copy + Fn() -> E,
+    F: FnMut(&mut Reader<R>, usize, VtkDtype, bool) -> Result<(), E>,
+{
     if is_empty {
-        return Err(VtkXmlError::MissingElement("Piece"));
+        return Err(VtkXmlError::MissingElement("Piece").into());
     }
 
     let mut buf = Vec::new();
@@ -295,13 +380,24 @@ fn read_unstructured_grid<R: BufRead>(
         is_empty,
     } = next_child_element(xml, &mut buf, "UnstructuredGrid")?
     {
+        if cancellation.is_some_and(CancellationToken::is_cancelled) {
+            return Err(on_cancelled());
+        }
         match name.as_str() {
             "Piece" => {
                 if catalog.is_some() {
-                    return Err(VtkXmlError::UnsupportedMultiplePieces);
+                    return Err(VtkXmlError::UnsupportedMultiplePieces.into());
                 }
                 let (num_points, num_cells) = parse_piece_attrs(&tag, xml.decoder())?;
-                catalog = Some(read_piece(xml, num_points, num_cells, is_empty)?);
+                catalog = Some(read_piece(
+                    xml,
+                    num_points,
+                    num_cells,
+                    is_empty,
+                    cancellation,
+                    on_cancelled,
+                    on_points,
+                )?);
             }
             "FieldData" => {
                 if !is_empty {
@@ -312,12 +408,13 @@ fn read_unstructured_grid<R: BufRead>(
                 return Err(VtkXmlError::UnexpectedElement {
                     element: name,
                     context: "UnstructuredGrid",
-                });
+                }
+                .into());
             }
         }
     }
 
-    catalog.ok_or(VtkXmlError::MissingElement("Piece"))
+    catalog.ok_or_else(|| VtkXmlError::MissingElement("Piece").into())
 }
 
 fn reject_non_empty_field_data<R: BufRead>(xml: &mut Reader<R>) -> Result<(), VtkXmlError> {
@@ -374,14 +471,23 @@ fn parse_piece_attrs(
     Ok((number_of_points, number_of_cells))
 }
 
-fn read_piece<R: BufRead>(
+fn read_piece<R, E, C, F>(
     xml: &mut Reader<R>,
     number_of_points: usize,
     number_of_cells: usize,
     is_empty: bool,
-) -> Result<VtuCatalog, VtkXmlError> {
+    cancellation: Option<&CancellationToken>,
+    on_cancelled: C,
+    on_points: &mut F,
+) -> Result<VtuCatalog, E>
+where
+    R: BufRead,
+    E: From<VtkXmlError>,
+    C: Copy + Fn() -> E,
+    F: FnMut(&mut Reader<R>, usize, VtkDtype, bool) -> Result<(), E>,
+{
     if is_empty {
-        return Err(VtkXmlError::MissingElement("Points"));
+        return Err(VtkXmlError::MissingElement("Points").into());
     }
 
     let mut buf = Vec::new();
@@ -395,24 +501,28 @@ fn read_piece<R: BufRead>(
     let mut seen_fields: HashSet<(Association, String)> = HashSet::new();
 
     while let ChildEvent::Tag { name, is_empty, .. } = next_child_element(xml, &mut buf, "Piece")? {
+        if cancellation.is_some_and(CancellationToken::is_cancelled) {
+            return Err(on_cancelled());
+        }
         match name.as_str() {
             "Points" => {
                 if saw_points {
-                    return Err(VtkXmlError::DuplicateElement("Points"));
+                    return Err(VtkXmlError::DuplicateElement("Points").into());
                 }
                 saw_points = true;
-                points = read_points_catalog(xml, number_of_points, is_empty)?;
+                points = read_points_catalog(xml, number_of_points, is_empty, on_points)?;
             }
             "Cells" => {
                 if saw_cells {
-                    return Err(VtkXmlError::DuplicateElement("Cells"));
+                    return Err(VtkXmlError::DuplicateElement("Cells").into());
                 }
                 saw_cells = true;
-                cells = read_cells_catalog(xml, number_of_cells, is_empty)?;
+                cells =
+                    read_cells_catalog(xml, number_of_cells, is_empty, cancellation, on_cancelled)?;
             }
             "PointData" => {
                 if saw_point_data {
-                    return Err(VtkXmlError::DuplicateElement("PointData"));
+                    return Err(VtkXmlError::DuplicateElement("PointData").into());
                 }
                 saw_point_data = true;
                 read_field_section_catalog(
@@ -423,11 +533,13 @@ fn read_piece<R: BufRead>(
                     is_empty,
                     &mut seen_fields,
                     &mut fields,
+                    cancellation,
+                    on_cancelled,
                 )?;
             }
             "CellData" => {
                 if saw_cell_data {
-                    return Err(VtkXmlError::DuplicateElement("CellData"));
+                    return Err(VtkXmlError::DuplicateElement("CellData").into());
                 }
                 saw_cell_data = true;
                 read_field_section_catalog(
@@ -438,6 +550,8 @@ fn read_piece<R: BufRead>(
                     is_empty,
                     &mut seen_fields,
                     &mut fields,
+                    cancellation,
+                    on_cancelled,
                 )?;
             }
             "FieldData" => {
@@ -449,16 +563,17 @@ fn read_piece<R: BufRead>(
                 return Err(VtkXmlError::UnexpectedElement {
                     element: name,
                     context: "Piece",
-                });
+                }
+                .into());
             }
         }
     }
 
     if !saw_points {
-        return Err(VtkXmlError::MissingElement("Points"));
+        return Err(VtkXmlError::MissingElement("Points").into());
     }
     if !saw_cells {
-        return Err(VtkXmlError::MissingElement("Cells"));
+        return Err(VtkXmlError::MissingElement("Cells").into());
     }
 
     Ok(VtuCatalog {
@@ -471,16 +586,22 @@ fn read_piece<R: BufRead>(
     })
 }
 
-fn read_points_catalog<R: BufRead>(
+fn read_points_catalog<R, E, F>(
     xml: &mut Reader<R>,
     number_of_points: usize,
     is_empty: bool,
-) -> Result<Option<PointsCatalog>, VtkXmlError> {
+    on_points: &mut F,
+) -> Result<Option<PointsCatalog>, E>
+where
+    R: BufRead,
+    E: From<VtkXmlError>,
+    F: FnMut(&mut Reader<R>, usize, VtkDtype, bool) -> Result<(), E>,
+{
     if is_empty {
         return if number_of_points == 0 {
             Ok(None)
         } else {
-            Err(VtkXmlError::MissingElement("DataArray"))
+            Err(VtkXmlError::MissingElement("DataArray").into())
         };
     }
 
@@ -497,10 +618,11 @@ fn read_points_catalog<R: BufRead>(
             return Err(VtkXmlError::UnexpectedElement {
                 element: name,
                 context: "Points",
-            });
+            }
+            .into());
         }
         if catalog.is_some() {
-            return Err(VtkXmlError::DuplicateElement("DataArray"));
+            return Err(VtkXmlError::DuplicateElement("DataArray").into());
         }
 
         let meta = parse_data_array_meta(&tag, xml.decoder(), false, "Points")?;
@@ -512,13 +634,15 @@ fn read_points_catalog<R: BufRead>(
                     "Points array must have NumberOfComponents=3, got {}",
                     meta.components
                 ),
-            });
+            }
+            .into());
         }
         if !matches!(meta.dtype, VtkDtype::Float32 | VtkDtype::Float64) {
             return Err(VtkXmlError::UnsupportedArrayDtype {
                 array: array_name.to_string(),
                 dtype: meta.dtype,
-            });
+            }
+            .into());
         }
         if let Some(tuples) = meta.tuples
             && tuples != number_of_points
@@ -528,10 +652,11 @@ fn read_points_catalog<R: BufRead>(
                 reason: format!(
                     "NumberOfTuples={tuples} does not match Piece NumberOfPoints={number_of_points}"
                 ),
-            });
+            }
+            .into());
         }
 
-        skip_data_array_payload(xml, is_empty)?;
+        on_points(xml, number_of_points, meta.dtype, is_empty)?;
         catalog = Some(PointsCatalog {
             name: meta.name,
             dtype: meta.dtype,
@@ -541,21 +666,28 @@ fn read_points_catalog<R: BufRead>(
     }
 
     if catalog.is_none() && number_of_points > 0 {
-        return Err(VtkXmlError::MissingElement("DataArray"));
+        return Err(VtkXmlError::MissingElement("DataArray").into());
     }
     Ok(catalog)
 }
 
-fn read_cells_catalog<R: BufRead>(
+fn read_cells_catalog<R, E, C>(
     xml: &mut Reader<R>,
     number_of_cells: usize,
     is_empty: bool,
-) -> Result<Option<CellsCatalog>, VtkXmlError> {
+    cancellation: Option<&CancellationToken>,
+    on_cancelled: C,
+) -> Result<Option<CellsCatalog>, E>
+where
+    R: BufRead,
+    E: From<VtkXmlError>,
+    C: Copy + Fn() -> E,
+{
     if is_empty {
         return if number_of_cells == 0 {
             Ok(None)
         } else {
-            Err(VtkXmlError::MissingCellsArray("connectivity"))
+            Err(VtkXmlError::MissingCellsArray("connectivity").into())
         };
     }
 
@@ -571,11 +703,15 @@ fn read_cells_catalog<R: BufRead>(
         is_empty,
     } = next_child_element(xml, &mut buf, "Cells")?
     {
+        if cancellation.is_some_and(CancellationToken::is_cancelled) {
+            return Err(on_cancelled());
+        }
         if name != "DataArray" {
             return Err(VtkXmlError::UnexpectedElement {
                 element: name,
                 context: "Cells",
-            });
+            }
+            .into());
         }
         saw_any = true;
         let meta = parse_data_array_meta(&tag, xml.decoder(), true, "Cells")?;
@@ -583,29 +719,29 @@ fn read_cells_catalog<R: BufRead>(
         match array_name {
             "connectivity" => {
                 if connectivity_dtype.is_some() {
-                    return Err(VtkXmlError::DuplicateCellsArray("connectivity".to_string()));
+                    return Err(VtkXmlError::DuplicateCellsArray("connectivity".to_string()).into());
                 }
                 validate_cells_array_meta(&meta, "connectivity", None)?;
                 connectivity_dtype = Some(meta.dtype);
             }
             "offsets" => {
                 if offsets_dtype.is_some() {
-                    return Err(VtkXmlError::DuplicateCellsArray("offsets".to_string()));
+                    return Err(VtkXmlError::DuplicateCellsArray("offsets".to_string()).into());
                 }
                 validate_cells_array_meta(&meta, "offsets", Some(number_of_cells))?;
                 offsets_dtype = Some(meta.dtype);
             }
             "types" => {
                 if types_dtype.is_some() {
-                    return Err(VtkXmlError::DuplicateCellsArray("types".to_string()));
+                    return Err(VtkXmlError::DuplicateCellsArray("types".to_string()).into());
                 }
                 validate_cells_array_meta(&meta, "types", Some(number_of_cells))?;
                 types_dtype = Some(meta.dtype);
             }
-            other => return Err(VtkXmlError::UnsupportedCellsArray(other.to_string())),
+            other => return Err(VtkXmlError::UnsupportedCellsArray(other.to_string()).into()),
         }
 
-        skip_data_array_payload(xml, is_empty)?;
+        skip_data_array_payload_cancellable(xml, is_empty, cancellation, on_cancelled)?;
     }
 
     if !saw_any && number_of_cells == 0 {
@@ -653,7 +789,8 @@ fn validate_cells_array_meta(
     Ok(())
 }
 
-fn read_field_section_catalog<R: BufRead>(
+#[allow(clippy::too_many_arguments)]
+fn read_field_section_catalog<R, E, C>(
     xml: &mut Reader<R>,
     association: Association,
     section_name: &'static str,
@@ -661,7 +798,14 @@ fn read_field_section_catalog<R: BufRead>(
     is_empty: bool,
     seen_fields: &mut HashSet<(Association, String)>,
     fields: &mut Vec<FieldCatalogEntry>,
-) -> Result<(), VtkXmlError> {
+    cancellation: Option<&CancellationToken>,
+    on_cancelled: C,
+) -> Result<(), E>
+where
+    R: BufRead,
+    E: From<VtkXmlError>,
+    C: Copy + Fn() -> E,
+{
     if is_empty {
         return Ok(());
     }
@@ -673,19 +817,23 @@ fn read_field_section_catalog<R: BufRead>(
         is_empty,
     } = next_child_element(xml, &mut buf, section_name)?
     {
+        if cancellation.is_some_and(CancellationToken::is_cancelled) {
+            return Err(on_cancelled());
+        }
         if name != "DataArray" {
             return Err(VtkXmlError::UnexpectedElement {
                 element: name,
                 context: section_name,
-            });
+            }
+            .into());
         }
         let meta = parse_data_array_meta(&tag, xml.decoder(), true, section_name)?;
         let field_name = meta.name.unwrap_or_default();
         if field_name.trim().is_empty() {
-            return Err(VtkXmlError::Data(DataError::EmptyFieldName));
+            return Err(VtkXmlError::Data(DataError::EmptyFieldName).into());
         }
         if meta.components == 0 {
-            return Err(VtkXmlError::Data(DataError::ZeroComponents(field_name)));
+            return Err(VtkXmlError::Data(DataError::ZeroComponents(field_name)).into());
         }
         if let Some(declared) = meta.tuples
             && declared != expected_tuples
@@ -695,13 +843,14 @@ fn read_field_section_catalog<R: BufRead>(
                 reason: format!(
                     "NumberOfTuples={declared} does not match expected {association:?} tuple count {expected_tuples}"
                 ),
-            });
+            }
+            .into());
         }
         if !seen_fields.insert((association, field_name.clone())) {
-            return Err(VtkXmlError::Data(DataError::DuplicateField(field_name)));
+            return Err(VtkXmlError::Data(DataError::DuplicateField(field_name)).into());
         }
 
-        skip_data_array_payload(xml, is_empty)?;
+        skip_data_array_payload_cancellable(xml, is_empty, cancellation, on_cancelled)?;
         fields.push(FieldCatalogEntry {
             name: field_name,
             association,
@@ -823,10 +972,26 @@ fn parse_data_array_meta(
 
 /// Advances past the body of `<DataArray>` without decoding numeric tokens or accumulating
 /// text/CDATA bytes.
-fn skip_data_array_payload<R: BufRead>(
+pub(crate) fn skip_data_array_payload<R: BufRead>(
     xml: &mut Reader<R>,
     is_empty: bool,
 ) -> Result<(), VtkXmlError> {
+    skip_data_array_payload_cancellable(xml, is_empty, None, || {
+        unreachable!("cancellation not enabled")
+    })
+}
+
+fn skip_data_array_payload_cancellable<R, E, C>(
+    xml: &mut Reader<R>,
+    is_empty: bool,
+    cancellation: Option<&CancellationToken>,
+    on_cancelled: C,
+) -> Result<(), E>
+where
+    R: BufRead,
+    E: From<VtkXmlError>,
+    C: Copy + Fn() -> E,
+{
     if is_empty {
         return Ok(());
     }
@@ -835,17 +1000,22 @@ fn skip_data_array_payload<R: BufRead>(
     let mut info_key_depth: usize = 0;
 
     loop {
+        if cancellation.is_some_and(CancellationToken::is_cancelled) {
+            return Err(on_cancelled());
+        }
         buf.clear();
-        skip_raw_text(xml)?;
-        match xml.read_event_into(&mut buf)? {
+        skip_raw_text(xml, cancellation, on_cancelled)?;
+        match xml.read_event_into(&mut buf).map_err(VtkXmlError::from)? {
             Event::Text(_) | Event::CData(_) | Event::Comment(_) | Event::PI(_) => {
                 // Intentionally ignored: catalog discovery neither buffers nor parses payloads.
             }
             Event::GeneralRef(e) => {
-                if info_key_depth == 0 && e.resolve_char_ref()?.is_none() {
+                if info_key_depth == 0 && e.resolve_char_ref().map_err(VtkXmlError::from)?.is_none()
+                {
                     return Err(VtkXmlError::UnexpectedText {
                         context: "DataArray",
-                    });
+                    }
+                    .into());
                 }
             }
             Event::Start(e) => {
@@ -856,7 +1026,8 @@ fn skip_data_array_payload<R: BufRead>(
                     return Err(VtkXmlError::UnexpectedElement {
                         element: name,
                         context: "DataArray",
-                    });
+                    }
+                    .into());
                 }
             }
             Event::Empty(e) => {
@@ -865,7 +1036,8 @@ fn skip_data_array_payload<R: BufRead>(
                     return Err(VtkXmlError::UnexpectedElement {
                         element: name,
                         context: "DataArray",
-                    });
+                    }
+                    .into());
                 }
             }
             Event::End(e) => {
@@ -878,19 +1050,22 @@ fn skip_data_array_payload<R: BufRead>(
                     return Err(VtkXmlError::UnexpectedElement {
                         element: name,
                         context: "DataArray",
-                    });
+                    }
+                    .into());
                 }
             }
             Event::Eof => {
                 return Err(VtkXmlError::UnexpectedEof {
                     context: "DataArray",
-                });
+                }
+                .into());
             }
             Event::Decl(_) | Event::DocType(_) => {
                 return Err(VtkXmlError::UnexpectedElement {
                     element: "declaration".to_string(),
                     context: "DataArray",
-                });
+                }
+                .into());
             }
         }
     }
@@ -901,9 +1076,21 @@ fn skip_data_array_payload<R: BufRead>(
 /// Consumes character data straight from the underlying stream up to the next `<` or `&`, so
 /// quick-xml never copies a whole payload text node into its event buffer. Markup and entity
 /// references are left for `read_event_into`, which keeps validating them.
-fn skip_raw_text<R: BufRead>(xml: &mut Reader<R>) -> Result<(), VtkXmlError> {
+fn skip_raw_text<R, E, C>(
+    xml: &mut Reader<R>,
+    cancellation: Option<&CancellationToken>,
+    on_cancelled: C,
+) -> Result<(), E>
+where
+    R: BufRead,
+    E: From<VtkXmlError>,
+    C: Copy + Fn() -> E,
+{
     let inner = xml.get_mut();
     loop {
+        if cancellation.is_some_and(CancellationToken::is_cancelled) {
+            return Err(on_cancelled());
+        }
         let available = inner
             .fill_buf()
             .map_err(|e| VtkXmlError::Xml(quick_xml::Error::Io(e.into())))?;

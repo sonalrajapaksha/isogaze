@@ -1,0 +1,26 @@
+argv: ['/Users/sonalrajapaksha/orca/workspaces/isogaze/phase04-neon-formats/target/release/isogaze', 'validate', '/var/folders/nc/bdf517gx35sdwkx6kjtqg3tc0000gn/T/isogaze-footprint-b9skezdr/tree/fixtures/phase-04/cube-time.e', '--time', '1', '--cell-arrays', 'p']
+overrides: {}
+exit_code: 0
+--- stdout (first 4096 bytes) ---
+{"status":"passed","file":"/var/folders/nc/bdf517gx35sdwkx6kjtqg3tc0000gn/T/isogaze-footprint-b9skezdr/tree/fixtures/phase-04/cube-time.e","schema_version":1,"source_generation":1,"point_count":8,"cell_count":1,"bounds":[[0.00000000000000000,1.00000000000000000],[0.00000000000000000,1.00000000000000000],[0.00000000000000000,1.00000000000000000]],"fields":[{"name":"p","association":"cell","dtype":"Float64","components":1,"tuples":1}]}
+
+--- stderr ---
+{"resource_report":{"limit":{"memory":5153960700,"staging":30182205400,"shared":6012954150},"held":{"memory":536870912,"staging":268500992,"shared":33555200},"worker_peak_footprint":46121536,"worker_metric":"phys_footprint"}}
+        0.35 real         0.27 user         0.06 sys
+           101351424  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+               17120  page reclaims
+                   2  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                   2  voluntary context switches
+                  80  involuntary context switches
+            27280464  instructions retired
+            13459787  cycles elapsed
+              950536  peak memory footprint

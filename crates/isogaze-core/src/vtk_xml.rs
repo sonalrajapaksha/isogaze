@@ -28,7 +28,10 @@ use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use thiserror::Error;
 
-use crate::{Association, CellBlock, DataError, Dataset, Field, NumericBuffer, VtkDtype};
+use crate::{
+    Association, CellBlock, DataError, Dataset, Field, NumericBuffer, VtkDtype,
+    graph::CancellationToken,
+};
 
 /// Errors returned while reading or validating an ASCII serial `.vtu` dataset.
 #[derive(Debug, Error)]
@@ -97,8 +100,40 @@ pub enum VtkXmlError {
     UnsupportedFieldData,
     #[error("malformed array '{array}': {reason}")]
     MalformedArray { array: String, reason: String },
+    #[error("requested field {name:?} with association {association:?} is absent")]
+    MissingProjectedField {
+        association: Association,
+        name: String,
+    },
     #[error(transparent)]
     Data(#[from] DataError),
+    #[error("request cancelled")]
+    Cancelled,
+}
+
+thread_local! {
+    static PARSE_CANCELLATION: std::cell::RefCell<Option<CancellationToken>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub fn with_parse_cancellation<T>(token: &CancellationToken, body: impl FnOnce() -> T) -> T {
+    struct Restore(Option<CancellationToken>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            PARSE_CANCELLATION.with(|slot| *slot.borrow_mut() = self.0.take());
+        }
+    }
+    let _restore =
+        Restore(PARSE_CANCELLATION.with(|slot| slot.borrow_mut().replace(token.clone())));
+    body()
+}
+
+fn parse_cancelled() -> bool {
+    PARSE_CANCELLATION.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .is_some_and(CancellationToken::is_cancelled)
+    })
 }
 
 /// Reads and validates an ASCII serial VTK XML UnstructuredGrid (`.vtu`) file.
@@ -123,6 +158,14 @@ pub fn parse_vtu_ascii(xml: &str, source_generation: u64) -> Result<Dataset, Vtk
 pub fn read_vtu_ascii_reader<R: BufRead>(
     reader: R,
     source_generation: u64,
+) -> Result<Dataset, VtkXmlError> {
+    read_vtu_ascii_projected_reader(reader, source_generation, None)
+}
+
+pub fn read_vtu_ascii_projected_reader<R: BufRead>(
+    reader: R,
+    source_generation: u64,
+    projection: Option<&[(Association, String)]>,
 ) -> Result<Dataset, VtkXmlError> {
     let mut xml = Reader::from_reader(reader);
     let mut buf = Vec::new();
@@ -174,7 +217,7 @@ pub fn read_vtu_ascii_reader<R: BufRead>(
                     });
                 }
                 validate_vtk_file_attrs(&e, xml.decoder())?;
-                parsed_piece = Some(read_vtk_file(&mut xml, false)?);
+                parsed_piece = Some(read_vtk_file(&mut xml, false, projection)?);
             }
             Event::Empty(e) => {
                 let name = decode_name(e.name().as_ref(), xml.decoder())?;
@@ -185,7 +228,7 @@ pub fn read_vtu_ascii_reader<R: BufRead>(
                     });
                 }
                 validate_vtk_file_attrs(&e, xml.decoder())?;
-                parsed_piece = Some(read_vtk_file(&mut xml, true)?);
+                parsed_piece = Some(read_vtk_file(&mut xml, true, projection)?);
             }
             Event::End(e) => {
                 let name = decode_name(e.name().as_ref(), xml.decoder())?;
@@ -199,7 +242,18 @@ pub fn read_vtu_ascii_reader<R: BufRead>(
     }
 
     let piece = parsed_piece.ok_or(VtkXmlError::MissingElement("VTKFile"))?;
-    build_and_validate_dataset(piece, source_generation)
+    let dataset = build_and_validate_dataset(piece, source_generation)?;
+    if let Some(projection) = projection {
+        for (association, name) in projection {
+            if dataset.field(*association, name).is_none() {
+                return Err(VtkXmlError::MissingProjectedField {
+                    association: *association,
+                    name: name.clone(),
+                });
+            }
+        }
+    }
+    Ok(dataset)
 }
 
 struct ParsedPiece {
@@ -350,6 +404,7 @@ fn next_child_element<R: BufRead>(
 fn read_vtk_file<R: BufRead>(
     xml: &mut Reader<R>,
     is_empty: bool,
+    projection: Option<&[(Association, String)]>,
 ) -> Result<ParsedPiece, VtkXmlError> {
     if is_empty {
         return Err(VtkXmlError::MissingElement("UnstructuredGrid"));
@@ -365,7 +420,7 @@ fn read_vtk_file<R: BufRead>(
                 if piece.is_some() {
                     return Err(VtkXmlError::DuplicateElement("UnstructuredGrid"));
                 }
-                piece = Some(read_unstructured_grid(xml, is_empty)?);
+                piece = Some(read_unstructured_grid(xml, is_empty, projection)?);
             }
             "AppendedData" => return Err(VtkXmlError::UnsupportedAppendedData),
             "PolyData"
@@ -394,6 +449,7 @@ fn read_vtk_file<R: BufRead>(
 fn read_unstructured_grid<R: BufRead>(
     xml: &mut Reader<R>,
     is_empty: bool,
+    projection: Option<&[(Association, String)]>,
 ) -> Result<ParsedPiece, VtkXmlError> {
     if is_empty {
         return Err(VtkXmlError::MissingElement("Piece"));
@@ -414,7 +470,9 @@ fn read_unstructured_grid<R: BufRead>(
                     return Err(VtkXmlError::UnsupportedMultiplePieces);
                 }
                 let (num_points, num_cells) = parse_piece_attrs(&tag, xml.decoder())?;
-                piece = Some(read_piece(xml, num_points, num_cells, is_empty)?);
+                piece = Some(read_piece(
+                    xml, num_points, num_cells, is_empty, projection,
+                )?);
             }
             "FieldData" => {
                 if !is_empty {
@@ -492,6 +550,7 @@ fn read_piece<R: BufRead>(
     number_of_points: usize,
     number_of_cells: usize,
     is_empty: bool,
+    projection: Option<&[(Association, String)]>,
 ) -> Result<ParsedPiece, VtkXmlError> {
     if is_empty {
         return Err(VtkXmlError::MissingElement("Points"));
@@ -523,14 +582,28 @@ fn read_piece<R: BufRead>(
                     return Err(VtkXmlError::DuplicateElement("PointData"));
                 }
                 saw_point_data = true;
-                read_field_section(xml, Association::Point, "PointData", is_empty, &mut fields)?;
+                read_field_section(
+                    xml,
+                    Association::Point,
+                    "PointData",
+                    is_empty,
+                    &mut fields,
+                    projection,
+                )?;
             }
             "CellData" => {
                 if saw_cell_data {
                     return Err(VtkXmlError::DuplicateElement("CellData"));
                 }
                 saw_cell_data = true;
-                read_field_section(xml, Association::Cell, "CellData", is_empty, &mut fields)?;
+                read_field_section(
+                    xml,
+                    Association::Cell,
+                    "CellData",
+                    is_empty,
+                    &mut fields,
+                    projection,
+                )?;
             }
             "FieldData" => {
                 if !is_empty {
@@ -699,6 +772,7 @@ fn read_field_section<R: BufRead>(
     section_name: &'static str,
     is_empty: bool,
     fields: &mut Vec<Field>,
+    projection: Option<&[(Association, String)]>,
 ) -> Result<(), VtkXmlError> {
     if is_empty {
         return Ok(());
@@ -718,8 +792,16 @@ fn read_field_section<R: BufRead>(
             });
         }
         let meta = parse_data_array_meta(&tag, xml.decoder(), true, section_name)?;
-        let text = read_data_array_text(xml, is_empty)?;
-        fields.push(parse_field_array(meta, &text, association)?);
+        if projection.is_none_or(|requested| {
+            requested
+                .iter()
+                .any(|(a, n)| *a == association && Some(n.as_str()) == meta.name.as_deref())
+        }) {
+            let text = read_data_array_text(xml, is_empty)?;
+            fields.push(parse_field_array(meta, &text, association)?);
+        } else {
+            crate::catalog::skip_data_array_payload(xml, is_empty)?;
+        }
     }
 
     Ok(())
@@ -1177,6 +1259,9 @@ where
 {
     let mut values = Vec::new();
     for (idx, token) in text.split_whitespace().enumerate() {
+        if idx & 0xffff == 0 && parse_cancelled() {
+            return Err(VtkXmlError::Cancelled);
+        }
         let parsed = token
             .parse::<T>()
             .map_err(|err| VtkXmlError::MalformedArray {

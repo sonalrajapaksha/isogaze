@@ -20,8 +20,12 @@
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{BufRead, BufReader, ErrorKind};
+use std::io::{BufRead, BufReader, ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 
 use quick_xml::Reader;
 use quick_xml::encoding::Decoder;
@@ -31,7 +35,10 @@ use thiserror::Error;
 use crate::catalog::{VtuCatalog, catalog_vtu_ascii};
 use crate::graph::CancellationToken;
 use crate::operators::{OperatorError, probe_point_scalar};
-use crate::vtk_xml::{VtkXmlError, read_vtu_ascii};
+use crate::resources::{Budget, Lease, ResourceError, Resources};
+use crate::vtk_xml::{
+    VtkXmlError, read_vtu_ascii, read_vtu_ascii_projected_reader, with_parse_cancellation,
+};
 use crate::{Association, Dataset, VtkDtype};
 
 /// One temporal dataset frame paired with its physical timestep.
@@ -80,6 +87,85 @@ pub struct PvdFrameCatalog {
 pub struct PvdCatalog {
     pub frames: Vec<PvdFrameCatalog>,
     pub reference_frame: VtuCatalog,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SelectedFrame {
+    pub frame_index: usize,
+    pub frame: Frame,
+    pub manifest_bytes_read: u64,
+    pub frame_bytes_read: u64,
+    pub frame_files_opened: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct SourceGeneration(Arc<AtomicU64>);
+
+impl Default for SourceGeneration {
+    fn default() -> Self {
+        Self(Arc::new(AtomicU64::new(1)))
+    }
+}
+
+impl SourceGeneration {
+    pub fn current(&self) -> u64 {
+        self.0.load(Ordering::Acquire)
+    }
+
+    pub fn invalidate(&self) -> Result<u64, SeriesError> {
+        self.0
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+                current.checked_add(1)
+            })
+            .map(|previous| previous + 1)
+            .map_err(|_| SeriesError::GenerationExhausted)
+    }
+
+    pub fn read_frame(
+        &self,
+        path: impl AsRef<Path>,
+        frame_index: usize,
+        expected_generation: u64,
+        projection: Option<&[(Association, String)]>,
+    ) -> Result<SelectedFrame, SeriesError> {
+        self.require_current(expected_generation)?;
+        let result =
+            read_selected_vtu_frame_projected(path, frame_index, expected_generation, projection)?;
+        self.require_current(expected_generation)?;
+        Ok(result)
+    }
+
+    pub fn require_current(&self, expected: u64) -> Result<(), SeriesError> {
+        let current = self.current();
+        if expected != current {
+            return Err(SeriesError::StaleSourceGeneration { expected, current });
+        }
+        Ok(())
+    }
+}
+
+pub(crate) struct CountingReader<'a, R> {
+    pub(crate) inner: R,
+    pub(crate) bytes: u64,
+    pub(crate) cancellation: Option<&'a CancellationToken>,
+    pub(crate) observer: Option<&'a std::sync::atomic::AtomicU64>,
+}
+
+impl<R: Read> Read for CountingReader<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self
+            .cancellation
+            .is_some_and(CancellationToken::is_cancelled)
+        {
+            return Err(std::io::Error::other("request cancelled"));
+        }
+        let count = self.inner.read(buf)?;
+        self.bytes = self.bytes.saturating_add(count as u64);
+        if let Some(observer) = self.observer {
+            observer.store(self.bytes, std::sync::atomic::Ordering::Release);
+        }
+        Ok(count)
+    }
 }
 
 impl PointScalarHistory {
@@ -149,6 +235,8 @@ impl PointScalarHistory {
 /// Typed errors returned while reading, validating, or sampling a `.pvd` temporal series.
 #[derive(Debug, Error)]
 pub enum SeriesError {
+    #[error(transparent)]
+    Resource(#[from] ResourceError),
     #[error("failed to read PVD file {path}: {source}")]
     Io {
         path: PathBuf,
@@ -240,6 +328,17 @@ pub enum SeriesError {
     },
     #[error("frame {frame_index} has invalid source generation zero or overflow")]
     InvalidSourceGeneration { frame_index: usize },
+    #[error("source generation {expected} is stale; current generation is {current}")]
+    StaleSourceGeneration { expected: u64, current: u64 },
+    #[error("source generation counter exhausted")]
+    GenerationExhausted,
+    #[error("frame index {frame_index} is outside collection of {frame_count} frames")]
+    FrameIndexOutOfRange {
+        frame_index: usize,
+        frame_count: usize,
+    },
+    #[error("source changed while reading: {path}")]
+    SourceChanged { path: PathBuf },
     #[error(
         "frame {frame_index} schema version {actual} does not match frame 0 schema version {expected}"
     )]
@@ -276,8 +375,12 @@ pub enum SeriesError {
 
 impl TimeSeries {
     /// Validates and constructs a [`TimeSeries`] from ordered frames.
-    pub fn new(frames: Vec<Frame>) -> Result<Self, SeriesError> {
+    pub fn new(mut frames: Vec<Frame>) -> Result<Self, SeriesError> {
         validate_frames(&frames)?;
+        let topology = frames[0].dataset.cells.clone();
+        for frame in frames.iter_mut().skip(1) {
+            frame.dataset.cells = topology.clone();
+        }
         Ok(Self { frames })
     }
 
@@ -399,8 +502,195 @@ impl TimeSeries {
     }
 }
 
-/// Discovers `.pvd` frame timestamps/paths and catalogs frame 0 metadata without decoding numeric
-/// array payloads (supports B02 catalog/payload separation and physical time controls).
+pub fn read_selected_vtu_frame(
+    path: impl AsRef<Path>,
+    frame_index: usize,
+    source_generation: u64,
+) -> Result<SelectedFrame, SeriesError> {
+    read_selected_vtu_frame_inner(path.as_ref(), frame_index, source_generation, None, None)
+}
+
+pub fn read_selected_vtu_frame_projected(
+    path: impl AsRef<Path>,
+    frame_index: usize,
+    source_generation: u64,
+    projection: Option<&[(Association, String)]>,
+) -> Result<SelectedFrame, SeriesError> {
+    read_selected_vtu_frame_inner(
+        path.as_ref(),
+        frame_index,
+        source_generation,
+        None,
+        projection,
+    )
+}
+
+#[derive(Debug)]
+pub struct AdmittedFrame {
+    pub selected: SelectedFrame,
+    _lease: Lease,
+}
+
+pub fn read_selected_vtu_frame_admitted(
+    path: impl AsRef<Path>,
+    frame_index: usize,
+    source_generation: u64,
+    budget: &Budget,
+    peak: Resources,
+    cancellation: &CancellationToken,
+) -> Result<AdmittedFrame, SeriesError> {
+    if cancellation.is_cancelled() {
+        return Err(ResourceError::Cancelled.into());
+    }
+    let lease = budget.try_reserve(peak)?;
+    let selected = read_selected_vtu_frame_inner(
+        path.as_ref(),
+        frame_index,
+        source_generation,
+        Some(cancellation),
+        None,
+    )?;
+    Ok(AdmittedFrame {
+        selected,
+        _lease: lease,
+    })
+}
+
+fn read_selected_vtu_frame_inner(
+    path: &Path,
+    frame_index: usize,
+    source_generation: u64,
+    cancellation: Option<&CancellationToken>,
+    projection: Option<&[(Association, String)]>,
+) -> Result<SelectedFrame, SeriesError> {
+    if source_generation == 0 {
+        return Err(SeriesError::InvalidSourceGeneration { frame_index });
+    }
+    let manifest = File::open(path).map_err(|source| SeriesError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let manifest_before = manifest.metadata().map_err(|source| SeriesError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let mut counted = CountingReader {
+        inner: manifest,
+        bytes: 0,
+        cancellation,
+        observer: None,
+    };
+    let entries_result = parse_pvd_entries(BufReader::new(&mut counted));
+    if cancellation.is_some_and(CancellationToken::is_cancelled) {
+        return Err(ResourceError::Cancelled.into());
+    }
+    let entries = entries_result?;
+    let manifest_bytes_read = counted.bytes;
+    ensure_unchanged(path, &manifest_before)?;
+    let frame_count = entries.len();
+    let entry = entries
+        .into_iter()
+        .nth(frame_index)
+        .ok_or(SeriesError::FrameIndexOutOfRange {
+            frame_index,
+            frame_count,
+        })?;
+    let base = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let canonical_base = std::fs::canonicalize(base).map_err(|source| SeriesError::Io {
+        path: base.to_path_buf(),
+        source,
+    })?;
+    let resolved = base.join(&entry.file);
+    let canonical = std::fs::canonicalize(&resolved).map_err(|source| {
+        if source.kind() == ErrorKind::NotFound {
+            SeriesError::MissingFrameFile {
+                frame_index,
+                file: entry.file.clone(),
+                path: resolved.clone(),
+            }
+        } else {
+            SeriesError::Io {
+                path: resolved.clone(),
+                source,
+            }
+        }
+    })?;
+    if !canonical.starts_with(&canonical_base) {
+        return Err(SeriesError::ParentTraversalNotAllowed {
+            frame_index,
+            value: entry.file,
+        });
+    }
+    let file = File::open(&canonical).map_err(|source| SeriesError::Io {
+        path: canonical.clone(),
+        source,
+    })?;
+    let before = file.metadata().map_err(|source| SeriesError::Io {
+        path: canonical.clone(),
+        source,
+    })?;
+    if !before.is_file() {
+        return Err(SeriesError::InvalidFileAttribute {
+            frame_index,
+            value: entry.file,
+            reason: "frame path does not refer to a regular file",
+        });
+    }
+    let mut counted = CountingReader {
+        inner: file,
+        bytes: 0,
+        cancellation,
+        observer: None,
+    };
+    let read = |counted: &mut CountingReader<'_, File>| {
+        read_vtu_ascii_projected_reader(BufReader::new(counted), source_generation, projection)
+    };
+    let dataset_result = match cancellation {
+        Some(token) => with_parse_cancellation(token, || read(&mut counted)),
+        None => read(&mut counted),
+    };
+    if cancellation.is_some_and(CancellationToken::is_cancelled) {
+        return Err(ResourceError::Cancelled.into());
+    }
+    let dataset = dataset_result.map_err(|source| SeriesError::FrameRead {
+        frame_index,
+        file: entry.file,
+        source,
+    })?;
+    let frame_bytes_read = counted.bytes;
+    ensure_unchanged(&canonical, &before)?;
+    ensure_unchanged(path, &manifest_before)?;
+    if cancellation.is_some_and(CancellationToken::is_cancelled) {
+        return Err(ResourceError::Cancelled.into());
+    }
+    Ok(SelectedFrame {
+        frame_index,
+        frame: Frame {
+            time: entry.time,
+            dataset,
+        },
+        manifest_bytes_read,
+        frame_bytes_read,
+        frame_files_opened: 1,
+    })
+}
+
+fn ensure_unchanged(path: &Path, before: &std::fs::Metadata) -> Result<(), SeriesError> {
+    let after = std::fs::metadata(path).map_err(|source| SeriesError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    if before.len() != after.len() || before.modified().ok() != after.modified().ok() {
+        return Err(SeriesError::SourceChanged {
+            path: path.to_path_buf(),
+        });
+    }
+    Ok(())
+}
+
 pub fn catalog_vtu_series(path: impl AsRef<Path>) -> Result<PvdCatalog, SeriesError> {
     let pvd_path = path.as_ref();
     let file = File::open(pvd_path).map_err(|source| SeriesError::Io {
@@ -862,7 +1152,7 @@ fn parse_dataset_entry(
     })
 }
 
-fn validate_relative_vtu_path(raw: &str, frame_index: usize) -> Result<(), SeriesError> {
+pub(crate) fn validate_relative_vtu_path(raw: &str, frame_index: usize) -> Result<(), SeriesError> {
     if raw.trim().is_empty() {
         return Err(SeriesError::InvalidFileAttribute {
             frame_index,

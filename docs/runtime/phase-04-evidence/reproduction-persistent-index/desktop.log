@@ -1,0 +1,12 @@
+   Compiling objc2-metal v0.3.2
+   Compiling objc2-quartz-core v0.3.2
+   Compiling isogaze-core v0.1.0 (/Users/sonalrajapaksha/orca/workspaces/isogaze/phase04-neon-resources/crates/isogaze-core)
+   Compiling raw-window-metal v1.1.0
+   Compiling wgpu-hal v30.0.2
+   Compiling wgpu-core-deps-apple v30.0.2
+   Compiling wgpu-core v30.0.2
+   Compiling wgpu v30.0.2
+   Compiling egui-wgpu v0.38.1
+   Compiling eframe v0.38.1
+   Compiling isogaze-desktop v0.1.0 (/Users/sonalrajapaksha/orca/workspaces/isogaze/phase04-neon-resources/crates/isogaze-desktop)
+    Finished `release` profile [optimized] target(s) in 25.45s

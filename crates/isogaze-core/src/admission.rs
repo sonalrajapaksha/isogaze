@@ -1,0 +1,399 @@
+use crate::{
+    Dataset,
+    catalog::catalog_vtu_ascii,
+    graph::CancellationToken,
+    resources::{Budget, Lease, MemoryPolicy, ResourceError, Resources, host_memory_snapshot},
+    vtk_series::{SeriesError, catalog_vtu_series},
+    vtk_xml::VtkXmlError,
+};
+use std::{
+    fmt,
+    path::{Path, PathBuf},
+};
+use thiserror::Error;
+
+pub const ENV_MEMORY_BUDGET: &str = "ISOGAZE_MEMORY_BUDGET_BYTES";
+pub const ENV_STAGING_BUDGET: &str = "ISOGAZE_STAGING_BUDGET_BYTES";
+pub const ENV_SHARED_BUDGET: &str = "ISOGAZE_SHARED_BUDGET_BYTES";
+
+const MEMORY_PERCENT: u64 = 60;
+const SHARED_PERCENT: u64 = 70;
+const STAGING_PERCENT: u64 = 50;
+const FALLBACK_HOST_MEMORY: u64 = 4 * 1024 * 1024 * 1024;
+const FIXED_DECODE_OVERHEAD: u64 = 16 * 1024 * 1024;
+const FRAMEBUFFER_ALLOWANCE: u64 = 32 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dimension {
+    Memory,
+    Staging,
+    Shared,
+}
+
+impl fmt::Display for Dimension {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Memory => "decode memory",
+            Self::Staging => "staging disk",
+            Self::Shared => "renderer/shared memory",
+        })
+    }
+}
+
+#[derive(Debug, Error)]
+pub enum AdmissionError {
+    #[error(
+        "refused: {what} needs {requested} bytes of {dimension} but the limit is {limit} bytes ({held} held by open sources); the current source was left unchanged"
+    )]
+    Refused {
+        what: String,
+        dimension: Dimension,
+        requested: u64,
+        limit: u64,
+        held: u64,
+    },
+    #[error("cannot size {path}: {reason}")]
+    Estimate { path: PathBuf, reason: String },
+    #[error(transparent)]
+    Vtu(#[from] VtkXmlError),
+    #[error(transparent)]
+    Series(#[from] SeriesError),
+    #[error("request cancelled")]
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceEstimate {
+    pub points: u64,
+    pub cells: u64,
+    pub file_bytes: u64,
+}
+
+impl SourceEstimate {
+    pub fn from_dataset(dataset: &Dataset) -> Self {
+        let field_bytes: u64 = dataset
+            .fields
+            .iter()
+            .map(|f| (f.values.len() as u64).saturating_mul(8))
+            .sum();
+        Self {
+            points: dataset.points.len() as u64,
+            cells: dataset.cells.types.len() as u64,
+            file_bytes: field_bytes,
+        }
+    }
+
+    pub fn decode_memory(self) -> u64 {
+        self.points
+            .saturating_mul(128)
+            .saturating_add(self.cells.saturating_mul(256))
+            .saturating_add(self.file_bytes)
+            .saturating_add(FIXED_DECODE_OVERHEAD)
+    }
+
+    pub fn render_shared(self) -> u64 {
+        self.points
+            .saturating_mul(64)
+            .saturating_add(self.cells.saturating_mul(256))
+            .saturating_add(FRAMEBUFFER_ALLOWANCE)
+    }
+}
+
+#[derive(Debug)]
+pub struct SourceAdmission {
+    pub reserved: Resources,
+    _leases: Vec<Lease>,
+}
+
+impl SourceAdmission {
+    pub fn extend(
+        &mut self,
+        budgets: &ProductBudgets,
+        extra: Resources,
+        what: &str,
+    ) -> Result<(), AdmissionError> {
+        let lease = budgets.reserve(extra, what)?;
+        self.reserved.memory += extra.memory;
+        self.reserved.disk += extra.disk;
+        self.reserved.shared += extra.shared;
+        self._leases.push(lease);
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ProductBudgets {
+    budget: Budget,
+    host_memory: Option<u64>,
+}
+
+impl ProductBudgets {
+    pub fn with_limits(limits: Resources) -> Self {
+        Self {
+            budget: Budget::new(limits),
+            host_memory: None,
+        }
+    }
+
+    pub fn detect(staging_root: &Path) -> Result<Self, AdmissionError> {
+        let snapshot = host_memory_snapshot().ok();
+        let policy = MemoryPolicy::default();
+        let computed = snapshot.map(|host| policy.compute_budgets(&host, None));
+        let fallback_memory = FALLBACK_HOST_MEMORY / 100 * MEMORY_PERCENT;
+        let fallback_shared = FALLBACK_HOST_MEMORY / 100 * SHARED_PERCENT;
+        let host_cap = computed.map_or(fallback_memory, |c| c.host_budget_bytes);
+        let shared_default = match crate::gpu::gpu_info() {
+            Some(gpu) => {
+                let pool = gpu.recommended_max_working_set / 100 * SHARED_PERCENT;
+                let free = pool.saturating_sub(gpu.current_allocated);
+                if gpu.unified_memory {
+                    free.min(host_cap)
+                } else {
+                    free
+                }
+            }
+            None => computed.map_or(fallback_shared, |c| c.gpu_budget_bytes),
+        };
+        let memory = env_bytes(ENV_MEMORY_BUDGET)?.unwrap_or(host_cap);
+        let shared = env_bytes(ENV_SHARED_BUDGET)?.unwrap_or(shared_default);
+        let staging = match env_bytes(ENV_STAGING_BUDGET)? {
+            Some(v) => v,
+            None => crate::resources::available_disk_bytes(staging_root)
+                .map_or(0, |free| free / 100 * STAGING_PERCENT),
+        };
+        Ok(Self {
+            budget: Budget::new(Resources {
+                memory,
+                disk: staging,
+                shared,
+            }),
+            host_memory: snapshot.map(|h| h.total_bytes),
+        })
+    }
+
+    pub fn budget(&self) -> &Budget {
+        &self.budget
+    }
+
+    pub fn limits(&self) -> Resources {
+        self.budget.limit()
+    }
+
+    pub fn held(&self) -> Resources {
+        self.budget.used()
+    }
+
+    pub fn host_memory(&self) -> Option<u64> {
+        self.host_memory
+    }
+
+    pub fn reserve(&self, amount: Resources, what: &str) -> Result<Lease, AdmissionError> {
+        let limit = self.budget.limit();
+        let held = self.budget.used();
+        self.budget.try_reserve(amount).map_err(|error| {
+            let (dimension, requested, limit, held) = if amount.memory > limit.memory - held.memory
+            {
+                (Dimension::Memory, amount.memory, limit.memory, held.memory)
+            } else if amount.disk > limit.disk - held.disk {
+                (Dimension::Staging, amount.disk, limit.disk, held.disk)
+            } else {
+                (Dimension::Shared, amount.shared, limit.shared, held.shared)
+            };
+            match error {
+                ResourceError::Cancelled => AdmissionError::Cancelled,
+                _ => AdmissionError::Refused {
+                    what: what.to_string(),
+                    dimension,
+                    requested,
+                    limit,
+                    held,
+                },
+            }
+        })
+    }
+
+    pub fn admit_resources(
+        &self,
+        request: Resources,
+        what: &str,
+    ) -> Result<SourceAdmission, AdmissionError> {
+        let lease = self.reserve(request, what)?;
+        Ok(SourceAdmission {
+            reserved: request,
+            _leases: vec![lease],
+        })
+    }
+
+    pub fn admit_estimate(
+        &self,
+        estimate: SourceEstimate,
+        copies: u64,
+        what: &str,
+    ) -> Result<SourceAdmission, AdmissionError> {
+        let request = Resources {
+            memory: estimate.decode_memory().saturating_mul(copies),
+            disk: 0,
+            shared: estimate.render_shared(),
+        };
+        let lease = self.reserve(request, what)?;
+        Ok(SourceAdmission {
+            reserved: request,
+            _leases: vec![lease],
+        })
+    }
+
+    pub fn admit_decode(
+        &self,
+        estimate: SourceEstimate,
+        what: &str,
+    ) -> Result<SourceAdmission, AdmissionError> {
+        self.admit_resources(
+            Resources {
+                memory: estimate.decode_memory(),
+                ..Resources::default()
+            },
+            what,
+        )
+    }
+
+    pub fn admit_vtu(&self, path: &Path) -> Result<SourceAdmission, AdmissionError> {
+        let estimate = vtu_estimate(path)?;
+        self.admit_estimate(estimate, 1, &path.display().to_string())
+    }
+
+    pub fn admit_pvd_series(&self, path: &Path) -> Result<SourceAdmission, AdmissionError> {
+        let catalog = catalog_vtu_series(path)?;
+        let request = pvd_series_request(path, &catalog)?;
+        self.admit_resources(request, &path.display().to_string())
+    }
+
+    pub fn admit_pvd_frame(&self, path: &Path) -> Result<SourceAdmission, AdmissionError> {
+        let catalog = catalog_vtu_series(path)?;
+        let estimate = pvd_frame_estimate(path, &catalog)?;
+        self.admit_estimate(estimate, 1, &path.display().to_string())
+    }
+
+    pub fn admit_render(
+        &self,
+        dataset: &Dataset,
+        what: &str,
+    ) -> Result<SourceAdmission, AdmissionError> {
+        let request = Resources {
+            shared: SourceEstimate::from_dataset(dataset).render_shared(),
+            ..Resources::default()
+        };
+        let lease = self.reserve(request, what)?;
+        Ok(SourceAdmission {
+            reserved: request,
+            _leases: vec![lease],
+        })
+    }
+
+    pub fn check_cancelled(token: &CancellationToken) -> Result<(), AdmissionError> {
+        if token.is_cancelled() {
+            Err(AdmissionError::Cancelled)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+fn vtu_estimate(path: &Path) -> Result<SourceEstimate, AdmissionError> {
+    let file_bytes = std::fs::metadata(path)
+        .map_err(|source| VtkXmlError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?
+        .len();
+    let catalog = catalog_vtu_ascii(path)?;
+    Ok(SourceEstimate {
+        points: catalog.number_of_points as u64,
+        cells: catalog.number_of_cells as u64,
+        file_bytes,
+    })
+}
+
+fn pvd_frame_estimate(
+    path: &Path,
+    catalog: &crate::vtk_series::PvdCatalog,
+) -> Result<SourceEstimate, AdmissionError> {
+    let first = catalog
+        .frames
+        .first()
+        .ok_or_else(|| AdmissionError::Estimate {
+            path: path.to_path_buf(),
+            reason: "series has no frames".into(),
+        })?;
+    let file_bytes = std::fs::metadata(&first.resolved_path)
+        .map_err(|source| SeriesError::Io {
+            path: first.resolved_path.clone(),
+            source,
+        })?
+        .len();
+    Ok(SourceEstimate {
+        points: catalog.reference_frame.number_of_points as u64,
+        cells: catalog.reference_frame.number_of_cells as u64,
+        file_bytes,
+    })
+}
+
+const RETAINED_POINT_BYTES: u64 = 24;
+const RETAINED_FIELD_VALUE_BYTES: u64 = 8;
+
+fn pvd_series_request(
+    path: &Path,
+    catalog: &crate::vtk_series::PvdCatalog,
+) -> Result<Resources, AdmissionError> {
+    let reference = &catalog.reference_frame;
+    if catalog.frames.is_empty() {
+        return Err(AdmissionError::Estimate {
+            path: path.to_path_buf(),
+            reason: "series has no frames".into(),
+        });
+    }
+    let mut largest_frame_file = 0u64;
+    for frame in &catalog.frames {
+        let len = std::fs::metadata(&frame.resolved_path)
+            .map_err(|source| SeriesError::Io {
+                path: frame.resolved_path.clone(),
+                source,
+            })?
+            .len();
+        largest_frame_file = largest_frame_file.max(len);
+    }
+    let parsing_frame = SourceEstimate {
+        points: reference.number_of_points as u64,
+        cells: reference.number_of_cells as u64,
+        file_bytes: largest_frame_file,
+    };
+    let field_values: u64 = reference
+        .fields
+        .iter()
+        .map(|f| (f.components as u64).saturating_mul(f.expected_tuples as u64))
+        .fold(0u64, u64::saturating_add);
+    let retained_per_frame = parsing_frame
+        .points
+        .saturating_mul(RETAINED_POINT_BYTES)
+        .saturating_add(field_values.saturating_mul(RETAINED_FIELD_VALUE_BYTES));
+    Ok(Resources {
+        memory: parsing_frame
+            .decode_memory()
+            .saturating_add(retained_per_frame.saturating_mul(catalog.frames.len() as u64)),
+        disk: 0,
+        shared: parsing_frame.render_shared(),
+    })
+}
+
+fn env_bytes(name: &str) -> Result<Option<u64>, AdmissionError> {
+    match std::env::var(name) {
+        Ok(raw) => raw
+            .trim()
+            .parse::<u64>()
+            .map(Some)
+            .map_err(|_| AdmissionError::Estimate {
+                path: PathBuf::from(name),
+                reason: format!("{name} must be a byte count, got '{raw}'"),
+            }),
+        Err(_) => Ok(None),
+    }
+}
