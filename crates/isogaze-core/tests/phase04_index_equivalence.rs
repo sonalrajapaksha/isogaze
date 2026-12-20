@@ -328,6 +328,7 @@ mod persistent {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn existing_cache_directory_keeps_its_mode_and_foreign_files_survive_pruning() {
         let _serial = serial();
@@ -373,6 +374,7 @@ mod persistent {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn symlinked_cache_entry_is_neither_read_nor_replaced() {
         let _serial = serial();

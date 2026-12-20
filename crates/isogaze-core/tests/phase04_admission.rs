@@ -1,11 +1,6 @@
 use isogaze_core::{
-    Association,
-    adapter::{AdapterConfig, AdapterError, AdapterRequest, read_adapter},
     admission::{AdmissionError, Dimension, ProductBudgets, SourceEstimate},
-    footprint,
-    graph::CancellationToken,
-    resources::{Budget, Resources},
-    vtk_series::SourceGeneration,
+    resources::Resources,
     vtk_xml::read_vtu_ascii,
 };
 use std::{
@@ -129,6 +124,14 @@ fn malformed_budget_override_is_an_error_not_a_default() {
 #[cfg(unix)]
 mod worker_memory {
     use super::*;
+    use isogaze_core::{
+        Association,
+        adapter::{AdapterConfig, AdapterError, AdapterRequest, read_adapter},
+        footprint,
+        graph::CancellationToken,
+        resources::Budget,
+        vtk_series::SourceGeneration,
+    };
     fn config(dir: &Path, worker: PathBuf, limit: u64) -> AdapterConfig {
         AdapterConfig {
             interpreter: "python3".into(),

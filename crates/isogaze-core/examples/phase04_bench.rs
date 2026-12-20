@@ -1,15 +1,18 @@
 use isogaze_core::{
     graph::CancellationToken,
-    resources::{Budget, Resources, supervise_adapter},
+    resources::{Budget, Resources},
     vtk_series::read_selected_vtu_frame_admitted,
 };
 use std::{
     fs::{self, File},
     io::{BufWriter, Write},
     path::PathBuf,
-    process::Command,
-    thread,
-    time::{Duration, Instant},
+    time::Instant,
+};
+#[cfg(unix)]
+use {
+    isogaze_core::resources::supervise_adapter,
+    std::{process::Command, thread, time::Duration},
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

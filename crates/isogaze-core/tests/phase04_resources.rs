@@ -1,13 +1,17 @@
+#[cfg(unix)]
+use isogaze_core::resources::{
+    ContainmentMode, ContainmentPolicy, SupervisedOutcome, platform_containment_capabilities,
+    supervise_adapter_with_policy,
+};
 use isogaze_core::{
     execution::{ExecutionError, estimate_graph_peak_bytes, execute_graph_admitted},
     graph::{CancellationToken, GraphRevision, Node, NodeId, Operation},
     resources::{
-        Budget, BudgetedCache, ByteCache, CacheKey, ContainmentMode, ContainmentPolicy,
-        HostMemorySnapshot, MemoryPolicy, ResourceError, Resources, SharedCancellationGroup,
-        SpillError, SpillFile, StreamError, SupervisedOutcome, available_disk_bytes,
-        host_memory_snapshot, platform_containment_capabilities, process_memory_usage,
-        project_chunks, send_with_backpressure, stream_file_range,
-        stream_file_range_with_fault_limit, supervise_adapter, supervise_adapter_with_policy,
+        Budget, BudgetedCache, ByteCache, CacheKey, HostMemorySnapshot, MemoryPolicy,
+        ResourceError, Resources, SharedCancellationGroup, SpillError, SpillFile, StreamError,
+        available_disk_bytes, host_memory_snapshot, process_memory_usage, project_chunks,
+        send_with_backpressure, stream_file_range, stream_file_range_with_fault_limit,
+        supervise_adapter,
     },
     vtk_xml::parse_vtu_ascii,
 };
@@ -551,8 +555,14 @@ fn restricted_adapter_cannot_fork_detached_descendants() {
     use std::ffi::OsStr;
     let code =
         "import os,sys\ntry:\n os.fork()\nexcept PermissionError:\n sys.exit(0)\nsys.exit(42)";
+    let interpreter = std::process::Command::new("/usr/bin/python3")
+        .args(["-c", "import sys;print(sys.executable,end='')"])
+        .output()
+        .unwrap()
+        .stdout;
+    let interpreter = String::from_utf8(interpreter).unwrap();
     let status = supervise_adapter_no_fork(
-        OsStr::new("/usr/bin/python3"),
+        OsStr::new(&interpreter),
         &[OsStr::new("-c"), OsStr::new(code)],
         &CancellationToken::default(),
     )
