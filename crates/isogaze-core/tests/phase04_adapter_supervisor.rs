@@ -84,7 +84,7 @@ const SUCCESS: &str = r#"import json,sys,shutil
 p=json.load(open(sys.argv[2]));shutil.copyfile(p['source'],p['output']);json.dump({'status':'ok'},open(sys.argv[4],'x'))
 "#;
 #[test]
-fn supervised_success_holds_reservation_and_cleans_private_files() {
+fn supervised_success_releases_reservation_and_cleans_private_files() {
     let dir = TestDir::new();
     let cfg = config(&dir, dir.worker(SUCCESS), 32768);
     let budget = budget();
@@ -108,10 +108,8 @@ fn supervised_success_holds_reservation_and_cleans_private_files() {
         Some(135.)
     );
     assert!(result.output_bytes > 0);
-    assert_eq!(budget.used().memory, 268_435_456);
-    dir.assert_clean();
-    drop(result);
     assert_eq!(budget.used(), Resources::default());
+    dir.assert_clean();
 }
 #[test]
 fn rejects_oversized_output_and_releases_reservation() {

@@ -18,8 +18,7 @@ use std::time::{Duration, Instant};
 use isogaze_core::{
     Dataset,
     adapter::{
-        AdapterConfig, AdapterError, AdapterFormat, AdapterRequest, AdapterResult, inspect_adapter,
-        read_adapter,
+        AdapterConfig, AdapterError, AdapterFormat, AdapterRequest, inspect_adapter, read_adapter,
     },
     admission::{ProductBudgets, SourceAdmission, SourceEstimate},
     catalog::{FieldCatalogEntry, VtuCatalog, catalog_vtu_ascii},
@@ -138,7 +137,6 @@ pub enum JobEvent {
         opened_source: Option<Arc<OpenedSource>>,
         dataset: Arc<Dataset>,
         time_series: Option<Arc<TimeSeries>>,
-        adapter_result: Option<Arc<AdapterResult>>,
         admission: Option<Arc<SourceAdmission>>,
         bytes_read: u64,
     },
@@ -778,7 +776,6 @@ fn handle_command(
                                 opened_source: Some(Arc::new(opened)),
                                 dataset,
                                 time_series,
-                                adapter_result: None,
                                 admission: Some(Arc::new(admission)),
                                 bytes_read,
                             });
@@ -877,7 +874,6 @@ fn handle_command(
                                 opened_source: None,
                                 dataset: Arc::new(dataset),
                                 time_series: None,
-                                adapter_result: None,
                                 admission: Some(Arc::new(admission)),
                                 bytes_read: catalog.manifest_bytes_read,
                             });
@@ -964,9 +960,11 @@ fn handle_command(
                         authority.current(),
                     ) {
                         Ok(result) => {
-                            let render = match budgets
-                                .admit_render(&result.dataset, &path.display().to_string())
-                            {
+                            let render = match budgets.admit_estimate(
+                                SourceEstimate::from_dataset(&result.dataset),
+                                1,
+                                &path.display().to_string(),
+                            ) {
                                 Ok(render) => render,
                                 Err(error) => {
                                     let _ = event_tx.send(JobEvent::Failed {
@@ -983,8 +981,8 @@ fn handle_command(
                                 path: path.clone(),
                                 catalog: vtu_catalog,
                             });
-                            let dataset = Arc::new(result.dataset.clone());
                             let bytes_read = result.output_bytes;
+                            let dataset = Arc::new(result.dataset);
                             let _ = event_tx.send(JobEvent::SourceLoaded {
                                 job_id,
                                 path,
@@ -992,7 +990,6 @@ fn handle_command(
                                 opened_source: None,
                                 dataset,
                                 time_series: None,
-                                adapter_result: Some(Arc::new(result)),
                                 admission: Some(Arc::new(render)),
                                 bytes_read,
                             });

@@ -1,9 +1,7 @@
 use crate::{
     Association, Dataset,
     graph::CancellationToken,
-    resources::{
-        Budget, Lease, ResourceError, Resources, SupervisedExit, supervise_adapter_measured,
-    },
+    resources::{Budget, ResourceError, Resources, SupervisedExit, supervise_adapter_measured},
     vtk_series::{SeriesError, SourceGeneration},
     vtk_xml::{VtkXmlError, read_vtu_ascii},
 };
@@ -142,16 +140,7 @@ fn find_worker_script() -> Result<PathBuf, AdapterError> {
     }
     let rel = Path::new("tools/vtk-adapter/worker.py");
     let mut roots = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() {
-        let mut cur = Some(cwd.as_path());
-        for _ in 0..4 {
-            if let Some(dir) = cur {
-                roots.push(dir.to_path_buf());
-                cur = dir.parent();
-            }
-        }
-    }
-    if let Ok(exe) = std::env::current_exe() {
+    if let Ok(exe) = std::env::current_exe().and_then(std::fs::canonicalize) {
         let mut cur = exe.parent();
         for _ in 0..5 {
             if let Some(dir) = cur {
@@ -185,7 +174,6 @@ pub struct AdapterResult {
     pub metadata: Value,
     pub output_bytes: u64,
     pub peak_footprint: Option<u64>,
-    _lease: Lease,
 }
 impl std::fmt::Debug for AdapterResult {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -564,12 +552,13 @@ pub fn read_adapter(
         return Err(ResourceError::Cancelled.into());
     }
     authority.require_current(generation)?;
+    drop(directory);
+    drop(lease);
     Ok(AdapterResult {
         dataset,
         metadata: response,
         output_bytes,
         peak_footprint,
-        _lease: lease,
     })
 }
 fn read_response(path: &Path) -> Result<Value, String> {

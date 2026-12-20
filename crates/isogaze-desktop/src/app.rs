@@ -183,7 +183,6 @@ pub struct DesktopApp {
     source_path: Option<PathBuf>,
     source_kind: Option<SourceKind>,
     opened_source: Option<Arc<OpenedSource>>,
-    active_adapter_result: Option<Arc<isogaze_core::adapter::AdapterResult>>,
     active_admission: Option<Arc<isogaze_core::admission::SourceAdmission>>,
     last_multiblock_revision: u64,
     pending_catalog: Option<VtuCatalog>,
@@ -313,7 +312,6 @@ impl DesktopApp {
             source_path: None,
             source_kind: None,
             opened_source: None,
-            active_adapter_result: None,
             active_admission: None,
             last_multiblock_revision: 0,
             pending_catalog: None,
@@ -474,7 +472,6 @@ impl DesktopApp {
             self.last_multiblock_revision = snap.revision;
             let ds = Arc::clone(&snap.output);
             self.opened_source = None;
-            self.active_adapter_result = None;
             self.active_admission = None;
             self.workflow_project = None;
             self.committed_workflow = None;
@@ -515,7 +512,6 @@ impl DesktopApp {
                     opened_source,
                     dataset,
                     time_series,
-                    adapter_result,
                     admission,
                     ..
                 } => {
@@ -523,7 +519,6 @@ impl DesktopApp {
                     self.source_path = Some(path.clone());
                     self.source_kind = Some(kind);
                     self.opened_source = opened_source.clone();
-                    self.active_adapter_result = adapter_result;
                     self.active_admission = admission;
                     self.recent_sources.push(path.clone());
                     self.active_dataset = Some(dataset.clone());
@@ -4289,8 +4284,10 @@ mod tests {
                 "cell count mismatch for {rel}"
             );
             assert!(
-                app.active_adapter_result.is_some(),
-                "missing adapter lease for {rel}"
+                app.active_admission
+                    .as_ref()
+                    .is_some_and(|admission| admission.reserved.memory > 0),
+                "missing adapter host-memory admission for {rel}"
             );
             assert!(
                 app.render_snapshot.is_some(),
