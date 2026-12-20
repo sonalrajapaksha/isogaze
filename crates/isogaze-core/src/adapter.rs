@@ -19,7 +19,81 @@ use thiserror::Error;
 
 const MAX_REQUEST_BYTES: u64 = 64 * 1024;
 const MAX_RESPONSE_BYTES: u64 = 64 * 1024;
+/// Default supervised adapter per-file output limit (128 MiB).
+pub const DEFAULT_ADAPTER_OUTPUT_LIMIT: u64 = 128 * 1024 * 1024;
+/// Default supervised adapter memory reservation (128 MiB).
+pub const DEFAULT_ADAPTER_MEMORY_RESERVATION: u64 = 128 * 1024 * 1024;
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
+
+/// Formats supported through the isolated VTK compatibility worker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdapterFormat {
+    OpenFoam,
+    OpenFoamDecomposed,
+    VtkHdf,
+    Exodus,
+}
+
+impl AdapterFormat {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::OpenFoam => "openfoam",
+            Self::OpenFoamDecomposed => "openfoam_decomposed",
+            Self::VtkHdf => "vtkhdf",
+            Self::Exodus => "exodus",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "openfoam" => Some(Self::OpenFoam),
+            "openfoam_decomposed" => Some(Self::OpenFoamDecomposed),
+            "vtkhdf" => Some(Self::VtkHdf),
+            "exodus" => Some(Self::Exodus),
+            _ => None,
+        }
+    }
+
+    /// Detects an adapter-backed format from a local file path.
+    ///
+    /// For `.foam` case markers, checks whether a sibling `processor0` directory exists to
+    /// distinguish decomposed cases from reconstructed cases.
+    pub fn detect_from_path(path: &Path) -> Option<Self> {
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)?;
+        match ext.as_str() {
+            "foam" => {
+                let decomposed = path
+                    .parent()
+                    .is_some_and(|dir| dir.join("processor0").is_dir());
+                Some(if decomposed {
+                    Self::OpenFoamDecomposed
+                } else {
+                    Self::OpenFoam
+                })
+            }
+            "vtkhdf" => Some(Self::VtkHdf),
+            "e" | "exo" | "ex2" => Some(Self::Exodus),
+            _ => None,
+        }
+    }
+}
+
+/// Lightweight metadata discovered by the supervised VTK worker without decoding field payloads.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AdapterCatalog {
+    pub format: String,
+    pub backend: String,
+    pub version: String,
+    pub times: Vec<f64>,
+    pub point_arrays: Vec<String>,
+    pub cell_arrays: Vec<String>,
+    pub blocks: Vec<String>,
+    pub default_block: Option<String>,
+    pub raw_metadata: Value,
+}
 
 #[derive(Debug, Clone)]
 pub struct AdapterConfig {
@@ -30,6 +104,67 @@ pub struct AdapterConfig {
     pub output_limit: u64,
     /// Reservation held for the lifetime of the decoded result; not an OS memory limit.
     pub memory_reservation: u64,
+}
+
+impl AdapterConfig {
+    /// Resolves interpreter and worker paths from environment overrides (`ISOGAZE_VTK_PYTHON`,
+    /// `ISOGAZE_VTK_WORKER`) or the local workspace/executable layout.
+    pub fn discover_default() -> Result<Self, AdapterError> {
+        let interpreter = std::env::var_os("ISOGAZE_VTK_PYTHON")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("python3"));
+        let worker = find_worker_script()?;
+        Ok(Self {
+            interpreter,
+            worker,
+            temporary_root: std::env::temp_dir(),
+            output_limit: DEFAULT_ADAPTER_OUTPUT_LIMIT,
+            memory_reservation: DEFAULT_ADAPTER_MEMORY_RESERVATION,
+        })
+    }
+}
+
+fn find_worker_script() -> Result<PathBuf, AdapterError> {
+    if let Some(explicit) = std::env::var_os("ISOGAZE_VTK_WORKER").filter(|v| !v.is_empty()) {
+        let path = PathBuf::from(explicit);
+        if path.is_file() {
+            return Ok(path);
+        }
+        return Err(AdapterError::Unavailable(format!(
+            "ISOGAZE_VTK_WORKER points to missing file {}",
+            path.display()
+        )));
+    }
+    let rel = Path::new("tools/vtk-adapter/worker.py");
+    let mut roots = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        let mut cur = Some(cwd.as_path());
+        for _ in 0..4 {
+            if let Some(dir) = cur {
+                roots.push(dir.to_path_buf());
+                cur = dir.parent();
+            }
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let mut cur = exe.parent();
+        for _ in 0..5 {
+            if let Some(dir) = cur {
+                roots.push(dir.to_path_buf());
+                cur = dir.parent();
+            }
+        }
+    }
+    for root in roots {
+        let candidate = root.join(rel);
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+    }
+    Err(AdapterError::Unavailable(
+        "VTK adapter worker tools/vtk-adapter/worker.py was not found; set ISOGAZE_VTK_WORKER and ISOGAZE_VTK_PYTHON".into(),
+    ))
 }
 #[derive(Debug, Clone)]
 pub struct AdapterRequest {
@@ -46,6 +181,15 @@ pub struct AdapterResult {
     pub metadata: Value,
     pub output_bytes: u64,
     _lease: Lease,
+}
+impl std::fmt::Debug for AdapterResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AdapterResult")
+            .field("points", &self.dataset.points.len())
+            .field("cells", &self.dataset.cells.types.len())
+            .field("output_bytes", &self.output_bytes)
+            .finish_non_exhaustive()
+    }
 }
 #[derive(Debug, Error)]
 pub enum AdapterError {
@@ -100,6 +244,143 @@ impl Drop for PrivateDirectory {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+/// Inspect adapter-backed source metadata without writing an intermediate VTU payload.
+pub fn inspect_adapter(
+    config: &AdapterConfig,
+    format: &str,
+    source: &Path,
+    cancellation: &CancellationToken,
+) -> Result<AdapterCatalog, AdapterError> {
+    if cancellation.is_cancelled() {
+        return Err(ResourceError::Cancelled.into());
+    }
+    if config.output_limit == 0 {
+        return Err(AdapterError::InvalidRequest(
+            "output limit must be positive".into(),
+        ));
+    }
+    if !config.worker.is_file() {
+        return Err(AdapterError::Unavailable(format!(
+            "worker {} is missing",
+            config.worker.display()
+        )));
+    }
+    if !source.is_file() {
+        return Err(AdapterError::Io(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("source file does not exist: {}", source.display()),
+        )));
+    }
+    let source_str = source
+        .to_str()
+        .ok_or_else(|| AdapterError::InvalidRequest("source path must be valid UTF-8".into()))?;
+    let directory = PrivateDirectory::create(&config.temporary_root)?;
+    let input_path = directory.0.join("request.json");
+    let response_path = directory.0.join("response.json");
+    let value = json!({
+        "format": format,
+        "source": source_str,
+        "inspect_only": true,
+    });
+    let serialized =
+        serde_json::to_vec(&value).map_err(|e| AdapterError::InvalidRequest(e.to_string()))?;
+    File::create(&input_path)?.write_all(&serialized)?;
+    let mut command = Command::new(&config.interpreter);
+    command
+        .arg(&config.worker)
+        .arg("--request")
+        .arg(&input_path)
+        .arg("--response")
+        .arg(&response_path);
+    set_file_limit(&mut command, config.output_limit.min(MAX_RESPONSE_BYTES * 4)).map_err(
+        |error| {
+            if error.kind() == std::io::ErrorKind::Unsupported {
+                AdapterError::Unavailable(error.to_string())
+            } else {
+                AdapterError::Io(error)
+            }
+        },
+    )?;
+    let status = supervise_adapter(&mut command, cancellation).map_err(|e| {
+        AdapterError::Unavailable(format!(
+            "cannot start or supervise {}: {e}",
+            config.interpreter.display()
+        ))
+    })?;
+    let status = status.ok_or(ResourceError::Cancelled)?;
+    if cancellation.is_cancelled() {
+        return Err(ResourceError::Cancelled.into());
+    }
+    let response = read_response(&response_path).map_err(|e| {
+        AdapterError::Worker(format!(
+            "worker exited {status} without a valid response: {e}; ensure the interpreter has VTK installed"
+        ))
+    })?;
+    let description = response
+        .get("error")
+        .and_then(Value::as_str)
+        .unwrap_or("unspecified error");
+    match response.get("status").and_then(Value::as_str) {
+        Some("unsupported") => return Err(AdapterError::Unsupported(description.into())),
+        Some("failed") if description.contains("No module named 'vtkmodules'") => {
+            return Err(AdapterError::Unavailable(format!(
+                "VTK is not installed for {}",
+                config.interpreter.display()
+            )));
+        }
+        Some("failed") => return Err(AdapterError::Worker(description.into())),
+        Some("ok") if status.success() => {}
+        _ => {
+            return Err(AdapterError::Worker(format!(
+                "inconsistent worker status: {status}"
+            )));
+        }
+    }
+    let string_list = |val: Option<&Value>| -> Vec<String> {
+        val.and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(ToOwned::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let times = response
+        .get("times")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(Value::as_f64).collect())
+        .unwrap_or_default();
+    let available = response.get("available_arrays");
+    Ok(AdapterCatalog {
+        format: response
+            .get("format")
+            .and_then(Value::as_str)
+            .unwrap_or(format)
+            .to_string(),
+        backend: response
+            .get("backend")
+            .and_then(Value::as_str)
+            .unwrap_or("VTK")
+            .to_string(),
+        version: response
+            .get("version")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown")
+            .to_string(),
+        times,
+        point_arrays: string_list(available.and_then(|v| v.get("point"))),
+        cell_arrays: string_list(available.and_then(|v| v.get("cell"))),
+        blocks: string_list(response.get("blocks")),
+        default_block: response
+            .get("default_block")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned),
+        raw_metadata: response,
+    })
 }
 
 /// Decode one adapter result. The caller must check generation and cancellation again at publication.
