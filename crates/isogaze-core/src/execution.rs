@@ -26,6 +26,7 @@ use crate::{
         CellThreshold, ContourResult, OperatorError, Plane, ProbeResult, SliceResult,
         SurfaceResult, contour_hex, extract_hex_surface, probe_hex, slice_hex, threshold_cells,
     },
+    resources::{Budget, Lease, ResourceError, Resources},
 };
 
 /// Typed output produced by one executed node in a [`GraphRevision`].
@@ -94,6 +95,61 @@ pub enum ExecutionError {
         graph_revision: u64,
         authoritative_revision: u64,
     },
+    #[error(transparent)]
+    Resource(#[from] ResourceError),
+}
+
+/// Graph execution outputs paired with the resource budget lease held until dropped.
+#[derive(Debug)]
+pub struct AdmittedExecution {
+    pub outputs: BTreeMap<NodeId, ExecutionOutput>,
+    _lease: Lease,
+}
+
+/// Conservative peak memory estimate in bytes for executing `graph` against `source`.
+pub fn estimate_graph_peak_bytes(graph: &GraphRevision, source: &Dataset) -> u64 {
+    let points_bytes = (source.points.len() as u64).saturating_mul(24);
+    let cells_bytes = (source.cells.types.len() as u64)
+        .saturating_add((source.cells.offsets.len() as u64).saturating_mul(8))
+        .saturating_add((source.cells.connectivity.len() as u64).saturating_mul(8));
+    let fields_bytes: u64 = source
+        .fields
+        .iter()
+        .map(|f| (f.values.len() as u64).saturating_mul(8))
+        .fold(0u64, u64::saturating_add);
+    let source_bytes = points_bytes
+        .saturating_add(cells_bytes)
+        .saturating_add(fields_bytes)
+        .max(4096);
+    let operator_nodes = graph
+        .nodes()
+        .iter()
+        .filter(|n| !matches!(n.operation, Operation::Source { .. }))
+        .count() as u64;
+    source_bytes.saturating_add(operator_nodes.saturating_mul(source_bytes / 2 + 4096))
+}
+
+/// Executes a validated [`GraphRevision`] under cooperative [`Budget`] admission.
+/// Refuses before running any node if `peak_memory` cannot be reserved, and releases the lease
+/// automatically on cancellation, error, or when [`AdmittedExecution`] is dropped.
+pub fn execute_graph_admitted(
+    graph: &GraphRevision,
+    source: Arc<Dataset>,
+    authoritative_revision: u64,
+    cancellation: &CancellationToken,
+    budget: &Budget,
+    peak_memory: u64,
+) -> Result<AdmittedExecution, ExecutionError> {
+    ensure_publishable(graph.revision, authoritative_revision, cancellation)?;
+    let lease = budget.try_reserve(Resources {
+        memory: peak_memory,
+        disk: 0,
+    })?;
+    let outputs = execute_graph(graph, source, authoritative_revision, cancellation)?;
+    Ok(AdmittedExecution {
+        outputs,
+        _lease: lease,
+    })
 }
 
 /// Executes a validated [`GraphRevision`] against `source` in topological order.
