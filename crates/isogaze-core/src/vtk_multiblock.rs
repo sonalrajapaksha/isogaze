@@ -209,7 +209,7 @@ fn parse_block_attrs(
 fn parse_dataset_attrs(
     tag: &BytesStart<'_>,
     decoder: quick_xml::encoding::Decoder,
-) -> Result<(usize, Option<String>, String), MultiblockError> {
+) -> Result<(usize, Option<String>, Option<String>), MultiblockError> {
     let mut idx = None;
     let mut name = None;
     let mut file = None;
@@ -230,7 +230,6 @@ fn parse_dataset_attrs(
         }
     }
     let idx = idx.ok_or_else(|| MultiblockError::Unsupported("missing or invalid index".into()))?;
-    let file = file.ok_or_else(|| MultiblockError::Unsupported("DataSet has no file".into()))?;
     Ok((idx, name, file))
 }
 
@@ -408,6 +407,9 @@ impl MultiblockCatalog {
                             if !sibling_stack.last_mut().unwrap().insert(idx) {
                                 return Err(MultiblockError::Unsupported("duplicate index".into()));
                             }
+                            let Some(file) = file else {
+                                continue;
+                            };
                             validate_relative_vtu_path(&file, blocks.len())?;
                             let mut path_vec = Vec::with_capacity(hierarchy.len() + 1);
                             path_vec.extend_from_slice(&hierarchy);

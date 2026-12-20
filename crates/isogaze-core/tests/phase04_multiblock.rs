@@ -288,3 +288,47 @@ fn cancelled_hierarchical_load_keeps_committed_output() {
     assert_eq!(*saved.output, prior);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn null_dataset_entries_are_skipped_without_relaxing_index_rules() {
+    let dir = std::env::temp_dir().join(format!("isogaze-vtm-null-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let fixture =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu");
+    fs::copy(fixture, dir.join("cube.vtu")).unwrap();
+    let write = |name: &str, body: &str| {
+        let path = dir.join(name);
+        fs::write(
+            &path,
+            format!(r#"<VTKFile type="vtkMultiBlockDataSet"><vtkMultiBlockDataSet>{body}</vtkMultiBlockDataSet></VTKFile>"#),
+        )
+        .unwrap();
+        path
+    };
+    let authority = SourceGeneration::default();
+
+    let valid = write(
+        "valid.vtm",
+        r#"<Block index="0"><DataSet index="0" name="wall" file="cube.vtu"/><DataSet index="3" name="outlet"/></Block>"#,
+    );
+    let catalog = MultiblockCatalog::open_current(&valid, &authority).unwrap();
+    assert_eq!(catalog.block_count(), 1);
+    assert_eq!(catalog.block(0).unwrap().indices, [0, 0]);
+    assert!(catalog.lookup_block(&[0, 3]).is_none());
+    assert!(catalog.read_block_current(&[0, 0], None).is_ok());
+
+    let duplicate = write(
+        "duplicate.vtm",
+        r#"<DataSet index="1" file="cube.vtu"/><DataSet index="1" name="empty"/>"#,
+    );
+    assert!(matches!(
+        MultiblockCatalog::open_current(&duplicate, &authority),
+        Err(MultiblockError::Unsupported(_))
+    ));
+
+    let empty_file = write("empty.vtm", r#"<DataSet index="0" file=""/>"#);
+    assert!(MultiblockCatalog::open_current(&empty_file, &authority).is_err());
+
+    fs::remove_dir_all(dir).unwrap();
+}

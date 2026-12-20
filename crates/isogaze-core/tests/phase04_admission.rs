@@ -222,3 +222,45 @@ mod worker_memory {
         let _ = fs::remove_dir_all(&dir);
     }
 }
+
+fn series_dir(tag: &str, frames: usize) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("isogaze-pvd-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::copy(cube(), dir.join("cube.vtu")).unwrap();
+    let entries: String = (0..frames)
+        .map(|i| format!(r#"<DataSet timestep="{i}" file="cube.vtu"/>"#))
+        .collect();
+    fs::write(
+        dir.join("series.pvd"),
+        format!(r#"<VTKFile type="Collection"><Collection>{entries}</Collection></VTKFile>"#),
+    )
+    .unwrap();
+    dir
+}
+
+#[test]
+fn long_series_of_small_frames_charges_shared_overhead_once() {
+    let long = series_dir("long", 200);
+    let single = series_dir("single", 1);
+    let budgets = ProductBudgets::with_limits(limits(64 << 20, 0, 1 << 30));
+    let many = budgets
+        .admit_pvd_series(&long.join("series.pvd"))
+        .expect("small frames fit one fixed overhead");
+    let one = budgets
+        .admit_pvd_series(&single.join("series.pvd"))
+        .unwrap();
+    let frame = read_vtu_ascii(cube(), 1).unwrap();
+    let retained = frame.points.len() as u64 * 24
+        + frame
+            .fields
+            .iter()
+            .map(|f| f.values.len() as u64 * 8)
+            .sum::<u64>();
+    assert!(retained > 0);
+    assert_eq!(many.reserved.memory - one.reserved.memory, 199 * retained);
+    assert_eq!(many.reserved.shared, one.reserved.shared);
+    drop((many, one));
+    fs::remove_dir_all(long).unwrap();
+    fs::remove_dir_all(single).unwrap();
+}

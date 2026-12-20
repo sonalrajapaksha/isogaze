@@ -249,12 +249,8 @@ impl ProductBudgets {
 
     pub fn admit_pvd_series(&self, path: &Path) -> Result<SourceAdmission, AdmissionError> {
         let catalog = catalog_vtu_series(path)?;
-        let estimate = pvd_frame_estimate(path, &catalog)?;
-        self.admit_estimate(
-            estimate,
-            catalog.frames.len() as u64,
-            &path.display().to_string(),
-        )
+        let request = pvd_series_request(path, &catalog)?;
+        self.admit_resources(request, &path.display().to_string())
     }
 
     pub fn admit_pvd_frame(&self, path: &Path) -> Result<SourceAdmission, AdmissionError> {
@@ -324,6 +320,53 @@ fn pvd_frame_estimate(
         points: catalog.reference_frame.number_of_points as u64,
         cells: catalog.reference_frame.number_of_cells as u64,
         file_bytes,
+    })
+}
+
+const RETAINED_POINT_BYTES: u64 = 24;
+const RETAINED_FIELD_VALUE_BYTES: u64 = 8;
+
+fn pvd_series_request(
+    path: &Path,
+    catalog: &crate::vtk_series::PvdCatalog,
+) -> Result<Resources, AdmissionError> {
+    let reference = &catalog.reference_frame;
+    if catalog.frames.is_empty() {
+        return Err(AdmissionError::Estimate {
+            path: path.to_path_buf(),
+            reason: "series has no frames".into(),
+        });
+    }
+    let mut largest_frame_file = 0u64;
+    for frame in &catalog.frames {
+        let len = std::fs::metadata(&frame.resolved_path)
+            .map_err(|source| SeriesError::Io {
+                path: frame.resolved_path.clone(),
+                source,
+            })?
+            .len();
+        largest_frame_file = largest_frame_file.max(len);
+    }
+    let parsing_frame = SourceEstimate {
+        points: reference.number_of_points as u64,
+        cells: reference.number_of_cells as u64,
+        file_bytes: largest_frame_file,
+    };
+    let field_values: u64 = reference
+        .fields
+        .iter()
+        .map(|f| (f.components as u64).saturating_mul(f.expected_tuples as u64))
+        .fold(0u64, u64::saturating_add);
+    let retained_per_frame = parsing_frame
+        .points
+        .saturating_mul(RETAINED_POINT_BYTES)
+        .saturating_add(field_values.saturating_mul(RETAINED_FIELD_VALUE_BYTES));
+    Ok(Resources {
+        memory: parsing_frame
+            .decode_memory()
+            .saturating_add(retained_per_frame.saturating_mul(catalog.frames.len() as u64)),
+        disk: 0,
+        shared: parsing_frame.render_shared(),
     })
 }
 
