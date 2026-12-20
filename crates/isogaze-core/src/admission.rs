@@ -96,12 +96,15 @@ impl SourceEstimate {
         }
     }
 
-    /// Conservative peak decode memory: 24 B per point, 80 B per cell (type, offset, eight
-    /// connectivity entries), field payload bounded by the text size, fixed parser overhead.
+    /// Conservative peak decode memory: 128 B per point, 256 B per cell, the text size for field
+    /// payloads and a fixed parser overhead. Calibrated against measured peak footprint of the
+    /// release CLI decoding generated hexahedral ASCII grids (see
+    /// `docs/data/phase-04-evidence/footprint`), where it stayed at least 1.25x above the
+    /// measurement. Other cell types or field layouts are not calibrated.
     pub fn decode_memory(self) -> u64 {
         self.points
-            .saturating_mul(24)
-            .saturating_add(self.cells.saturating_mul(80))
+            .saturating_mul(128)
+            .saturating_add(self.cells.saturating_mul(256))
             .saturating_add(self.file_bytes)
             .saturating_add(FIXED_DECODE_OVERHEAD)
     }
@@ -375,8 +378,10 @@ fn free_disk_bytes(path: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;
     let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
     let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    // Field widths differ between platforms, so the casts are not redundant everywhere.
+    #[allow(clippy::unnecessary_cast)]
     (unsafe { libc::statvfs(c.as_ptr(), &mut stat) } == 0)
-        .then(|| u64::from(stat.f_bavail).saturating_mul(u64::from(stat.f_frsize)))
+        .then(|| (stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64))
 }
 
 #[cfg(not(unix))]

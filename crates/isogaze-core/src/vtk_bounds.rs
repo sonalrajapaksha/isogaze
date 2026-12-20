@@ -28,11 +28,14 @@ pub enum BoundsError {
     Changed,
 }
 
+/// Per-axis `[min, max]` of the finite points.
+pub type PointBounds = [[f64; 2]; 3];
+
 /// Scan metadata and exact finite point bounds without allocating the point array.
 /// Plain ASCII Float32/Float64 point arrays are supported; markup inside point data is rejected.
 pub fn catalog_vtu_ascii_with_bounds(
     path: impl AsRef<Path>,
-) -> Result<(VtuCatalog, Option<[[f64; 2]; 3]>), BoundsError> {
+) -> Result<(VtuCatalog, Option<PointBounds>), BoundsError> {
     let path = path.as_ref();
     let metadata = std::fs::metadata(path).map_err(|source| BoundsError::Io {
         path: path.into(),

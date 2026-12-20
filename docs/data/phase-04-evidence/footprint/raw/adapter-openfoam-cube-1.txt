@@ -1,0 +1,27 @@
+argv: ['/Users/sonalrajapaksha/orca/workspaces/isogaze/phase04-neon-formats/target/release/isogaze', 'validate', '/Users/sonalrajapaksha/orca/workspaces/isogaze/phase04-neon-formats/fixtures/phase-04/openfoam-cube/case.foam', '--time', '1', '--cell-arrays', 'p']
+overrides: {}
+exit_code: 0
+--- stdout (first 4096 bytes) ---
+{"status":"passed","file":"/Users/sonalrajapaksha/orca/workspaces/isogaze/phase04-neon-formats/fixtures/phase-04/openfoam-cube/case.foam","schema_version":1,"source_generation":1,"point_count":8,"cell_count":1,"bounds":[[0.00000000000000000,1.00000000000000000],[0.00000000000000000,1.00000000000000000],[0.00000000000000000,1.00000000000000000]],"fields":[{"name":"p","association":"cell","dtype":"Float32","components":1,"tuples":1}]}
+
+--- stderr ---
+{"resource_report":{"limit":{"memory":5153960700,"staging":30182191100,"shared":6012954150},"held":{"memory":536870912,"staging":268500992,"shared":33555200},"worker_peak_footprint":45777472,"worker_metric":"phys_footprint"}}
+        0.20 real         0.15 user         0.03 sys
+            98844672  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+                9665  page reclaims
+                   0  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                   1  voluntary context switches
+                 109  involuntary context switches
+            22770623  instructions retired
+             9910112  cycles elapsed
+              950536  peak memory footprint
+
