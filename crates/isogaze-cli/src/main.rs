@@ -658,6 +658,7 @@ fn validate_via_adapter(
         object_kind,
         time,
         fields,
+        extent: None,
     };
     let disk_budget = config
         .output_limit

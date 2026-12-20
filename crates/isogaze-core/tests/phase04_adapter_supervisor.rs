@@ -67,6 +67,7 @@ fn request() -> AdapterRequest {
         object_kind: None,
         time: None,
         fields: Some(vec![(Association::Cell, "pressure".into())]),
+        extent: None,
     }
 }
 fn budget() -> Budget {
@@ -207,6 +208,7 @@ fn optional_real_vtk_worker_runs_under_supervisor() {
         object_kind: None,
         time: None,
         fields: Some(vec![(Association::Cell, "pressure".into())]),
+        extent: None,
     };
     let budget = budget();
     let generation = SourceGeneration::default();
@@ -298,4 +300,36 @@ fn source_invalidation_during_worker_rejects_result() {
     thread.join().unwrap();
     assert_eq!(budget.used(), Resources::default());
     dir.assert_clean();
+}
+
+#[test]
+fn malformed_or_misplaced_extent_is_refused_before_starting_a_worker() {
+    let dir = TestDir::new();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let cfg = config(&dir, root.join("tools/vtk-adapter/worker.py"), 65536);
+    let generation = SourceGeneration::default();
+    for (format, extent) in [
+        ("openfoam", [0, 1, 0, 1, 0, 1]),
+        ("vtkhdf", [-1, 1, 0, 1, 0, 1]),
+        ("vtkhdf", [2, 1, 0, 1, 0, 1]),
+    ] {
+        let mut bad = request();
+        bad.format = format.into();
+        bad.extent = Some(extent);
+        let budget = budget();
+        let error = read_adapter(
+            &cfg,
+            &bad,
+            &budget,
+            &CancellationToken::default(),
+            &generation,
+            generation.current(),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(error, AdapterError::InvalidRequest(_)),
+            "{format} {extent:?}: {error:?}"
+        );
+        assert_eq!(budget.used().memory, 0);
+    }
 }

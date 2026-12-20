@@ -192,6 +192,28 @@ def _stage_openfoam_view(staging_root, case_dir, has_system, proc_names, selecte
     return view_foam, has_moving_mesh
 
 
+def _voxels_to_hexahedra(grid):
+    """Image-data cells become VTK_VOXEL, which the core reader lacks; reorder them as VTK_HEXAHEDRON."""
+    from vtkmodules.vtkCommonCore import vtkIdList
+    from vtkmodules.vtkCommonDataModel import VTK_HEXAHEDRON, VTK_VOXEL, vtkUnstructuredGrid
+    count = grid.GetNumberOfCells()
+    if count == 0 or any(grid.GetCellType(i) != VTK_VOXEL for i in (0, count - 1)):
+        return grid
+    out = vtkUnstructuredGrid()
+    out.SetPoints(grid.GetPoints())
+    out.GetPointData().ShallowCopy(grid.GetPointData())
+    out.GetCellData().ShallowCopy(grid.GetCellData())
+    out.Allocate(count)
+    ids = vtkIdList()
+    for i in range(count):
+        if grid.GetCellType(i) != VTK_VOXEL:
+            raise Unsupported('mixed voxel and non-voxel image-data cells')
+        grid.GetCellPoints(i, ids)
+        p = [ids.GetId(j) for j in (0, 1, 3, 2, 4, 5, 7, 6)]
+        out.InsertNextCell(VTK_HEXAHEDRON, 8, p)
+    return out
+
+
 def _extract_and_write_dataset(reader, kind, request, time_value, output_path, object_kind, block):
     from vtkmodules.vtkIOXML import vtkXMLUnstructuredGridWriter
     from vtkmodules.vtkFiltersCore import vtkAppendFilter
@@ -220,6 +242,8 @@ def _extract_and_write_dataset(reader, kind, request, time_value, output_path, o
         data = convert.GetOutput()
     if not data.IsA('vtkUnstructuredGrid'):
         raise Unsupported(f'unsupported output type {data.GetClassName()}')
+    if original_type == 'vtkImageData':
+        data = _voxels_to_hexahedra(data)
     field_data = data.GetFieldData()
     metadata = {}
     if kind == 'exodus' and object_kind != 'element_block':
@@ -537,6 +561,18 @@ def run(request):
                     raise Unsupported(f'patch must be one of {names}')
                 reader.DisableAllPatchArrays()
                 reader.SetPatchArrayStatus(patch, 1)
+
+        extent = request.get('extent')
+        if extent is not None:
+            if kind != 'vtkhdf' or len(extent) != 6 or any(not isinstance(v, int) for v in extent):
+                raise Unsupported('extent is supported only for VTKHDF image data as six integers')
+            whole = info.Get(vtkStreamingDemandDrivenPipeline.WHOLE_EXTENT()) if info.Has(vtkStreamingDemandDrivenPipeline.WHOLE_EXTENT()) else None
+            if whole is None or any(extent[2 * a] < whole[2 * a] or extent[2 * a + 1] > whole[2 * a + 1] for a in range(3)):
+                raise Unsupported(f'extent {extent} is outside the whole extent {whole}')
+            # Array selection changes make VTK re-run RequestInformation, which resets the update
+            # extent, so refresh metadata first and set the extent last.
+            reader.UpdateInformation()
+            reader.GetOutputInformation(0).Set(vtkStreamingDemandDrivenPipeline.UPDATE_EXTENT(), extent, 6)
 
         step_results = []
         for req_t, out_path in zip(requested_times, outputs):

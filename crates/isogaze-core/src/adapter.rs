@@ -175,6 +175,8 @@ pub struct AdapterRequest {
     pub time: Option<f64>,
     /// None requests all arrays; an empty vector requests no arrays.
     pub fields: Option<Vec<(Association, String)>>,
+    /// Inclusive VTKHDF image-data point extent `[x0, x1, y0, y1, z0, z1]` to read; None reads it all.
+    pub extent: Option<[i64; 6]>,
 }
 pub struct AdapterResult {
     pub dataset: Dataset,
@@ -441,6 +443,19 @@ pub fn read_adapter(
     }
     if let Some(time) = request.time {
         value["time"] = json!(time);
+    }
+    if let Some(extent) = request.extent {
+        if request.format != "vtkhdf"
+            || extent.iter().any(|v| *v < 0)
+            || extent[0] > extent[1]
+            || extent[2] > extent[3]
+            || extent[4] > extent[5]
+        {
+            return Err(AdapterError::InvalidRequest(
+                "extent must be a non-negative, ordered VTKHDF image-data point extent".into(),
+            ));
+        }
+        value["extent"] = json!(extent);
     }
     if let Some(fields) = &request.fields {
         for (association, key) in [

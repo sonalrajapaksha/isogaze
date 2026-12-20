@@ -862,6 +862,7 @@ fn handle_command(
                         object_kind: None,
                         time: inspected.times.first().copied(),
                         fields: None,
+                        extent: None,
                     };
                     let disk_budget = config
                         .output_limit

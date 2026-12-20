@@ -5,7 +5,7 @@ Compares one 3D cell-data ROI read from layouts of the same 256^3 float64 field.
 h5py hyperslab and the stock vtkHDFReader with an update extent. This does NOT go through the
 production adapter, which has no ROI request. Stored-chunk counters come from the HDF5 chunk index.
 """
-import argparse, itertools, json, platform, statistics, sys, tempfile, time
+import argparse, itertools, json, os, platform, statistics, subprocess, sys, tempfile, time
 from pathlib import Path
 import h5py
 import numpy as np
@@ -18,6 +18,7 @@ p = argparse.ArgumentParser()
 p.add_argument('--cells', type=int, default=256)
 p.add_argument('--roi-cells', type=int, default=32)
 p.add_argument('--trials', type=int, default=9)
+p.add_argument('--adapter', action='store_true', help='also time the production Rust adapter (release probe phase04_hdf_adapter)')
 a = p.parse_args()
 N, R = a.cells, a.roi_cells
 lo = N // 2 - R // 2 + 3  # ROI is offset 3 cells from 32-cell chunk edges, so it straddles 2 chunks per axis (8 chunks)
@@ -95,6 +96,19 @@ with tempfile.TemporaryDirectory(prefix='isogaze-hdf-roi-') as tmp:
         if out.GetNumberOfCells() != R**3: raise SystemExit('vtk roi cell count')
         return arr.reshape(R, R, R)
 
+    root = Path(__file__).resolve().parent.parent
+    probe = root / 'target/release/examples/phase04_hdf_adapter'
+    expected_sum = float(expected.sum())
+
+    def read_adapter(path):
+        # Production path: Rust read_adapter -> supervised worker.py -> VTU -> core decode; the probe
+        # verifies cell count and the exact pressure sum, and reports its own elapsed time.
+        env = dict(os.environ, ISOGAZE_VTK_PYTHON=sys.executable)
+        run = subprocess.run([str(probe), str(path), *map(str, point_extent), str(R**3), repr(expected_sum)],
+                             capture_output=True, text=True, env=env)
+        if run.returncode: raise SystemExit(f'adapter failed: {run.stderr}')
+        return int(run.stdout.split(',')[0])
+
     print('variant,method,trial,elapsed_us,roi_chunks,roi_stored_bytes')
     names = [v[0] for v in variants]
     for trial in range(a.trials):
@@ -102,10 +116,12 @@ with tempfile.TemporaryDirectory(prefix='isogaze-hdf-roi-') as tmp:
         order = names[k:] + names[:k]
         if trial % 2: order.reverse()
         for name in order:
-            for method, fn in (('h5py', read_h5py), ('vtk', read_vtk)):
+            methods = [('h5py', read_h5py), ('vtk', read_vtk)] + ([('adapter', read_adapter)] if a.adapter else [])
+            for method, fn in methods:
                 t = time.monotonic_ns()
                 got = fn(paths[name])
                 us = (time.monotonic_ns() - t) // 1000
-                if not np.array_equal(got, expected): raise SystemExit(f'{name}/{method}: wrong ROI data')
+                if method == 'adapter': us = got
+                elif not np.array_equal(got, expected): raise SystemExit(f'{name}/{method}: wrong ROI data')
                 m = meta[name]
                 print(f'{name},{method},{trial},{us},{m["roi_chunks"]},{m["roi_stored_bytes"]}', flush=True)
