@@ -92,6 +92,82 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 b[2][1],
             );
         }
+        Some("b03_scientific") => {
+            let expected: usize = args[3].parse()?;
+            let host = host_memory_snapshot()?;
+            if !host.unified_memory {
+                return Err("unified memory required".into());
+            }
+            let policy = MemoryPolicy::default().compute_budgets(&host, None);
+            let cap = policy
+                .combined_unified_cap_bytes
+                .ok_or("unified memory required")?;
+            let refusal_budget = Budget::new(Resources { memory: 1, disk: 0 });
+            if !matches!(
+                catalog_vtu_ascii_with_bounds_admitted(
+                    &args[2],
+                    &refusal_budget,
+                    &CancellationToken::default()
+                ),
+                Err(BoundsError::Resource(ResourceError::TooLarge))
+            ) || refusal_budget.used().memory != 0
+            {
+                return Err("expected scanner admission refusal and cleanup".into());
+            }
+            let budget = Budget::new(Resources {
+                memory: cap,
+                disk: 0,
+            });
+            let before = process_memory_usage()?;
+            let process_bytes = before
+                .phys_footprint_bytes
+                .ok_or("physical footprint unavailable")?;
+            let process_lease = budget.try_reserve(Resources {
+                memory: process_bytes,
+                disk: 0,
+            })?;
+            let staging_lease = budget.try_reserve(Resources {
+                memory: 1024 * 1024,
+                disk: 0,
+            })?;
+            let mut staging = vec![0u8; 1024 * 1024];
+            staging.fill(1);
+            let (catalog, bounds) = catalog_vtu_ascii_with_bounds_admitted(
+                &args[2],
+                &budget,
+                &CancellationToken::default(),
+            )?;
+            let after = process_memory_usage()?;
+            let footprint = after
+                .phys_footprint_bytes
+                .ok_or("physical footprint unavailable")?;
+            if catalog.number_of_points != expected
+                || bounds != Some([[-125.75, 250.5], [-42.125, 88.25], [-0.5, 19.875]])
+                || footprint > cap
+                || budget.peak_used().memory > cap
+                || staging[0] != 1
+            {
+                return Err("scientific stream or memory check failed".into());
+            }
+            let peak_reserved = budget.peak_used().memory;
+            drop(staging);
+            drop(staging_lease);
+            drop(process_lease);
+            if budget.used().memory != 0 {
+                return Err("memory leases not released".into());
+            }
+            println!(
+                "{},{expected}|{}|{}|{}|{}|{}|{}|{}",
+                start.elapsed().as_micros(),
+                host.total_bytes,
+                host.available_bytes,
+                cap,
+                process_bytes,
+                footprint,
+                after.peak_rss_bytes,
+                peak_reserved
+            );
+        }
         Some("bounds_cancel") => {
             let delay_ms: u64 = args[3].parse()?;
             let path = args[2].clone();
