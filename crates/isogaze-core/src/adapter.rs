@@ -260,12 +260,7 @@ pub fn inspect_adapter(
             "output limit must be positive".into(),
         ));
     }
-    if !config.worker.is_file() {
-        return Err(AdapterError::Unavailable(format!(
-            "worker {} is missing",
-            config.worker.display()
-        )));
-    }
+    require_runnable(config)?;
     if !source.is_file() {
         return Err(AdapterError::Io(std::io::Error::new(
             std::io::ErrorKind::NotFound,
@@ -416,12 +411,7 @@ pub fn read_adapter(
             "output limit and memory reservation must be positive".into(),
         ));
     }
-    if !config.worker.is_file() {
-        return Err(AdapterError::Unavailable(format!(
-            "worker {} is missing",
-            config.worker.display()
-        )));
-    }
+    require_runnable(config)?;
     if request.time.is_some_and(|value| !value.is_finite()) {
         return Err(AdapterError::InvalidRequest("time must be finite".into()));
     }
@@ -563,6 +553,22 @@ pub fn read_adapter(
         output_bytes,
         peak_footprint,
     })
+}
+fn require_runnable(config: &AdapterConfig) -> Result<(), AdapterError> {
+    if !config.worker.is_file() {
+        return Err(AdapterError::Unavailable(format!(
+            "worker {} is missing",
+            config.worker.display()
+        )));
+    }
+    let names_a_path = config.interpreter.components().count() > 1;
+    if names_a_path && !config.interpreter.is_file() {
+        return Err(AdapterError::Unavailable(format!(
+            "interpreter {} is missing",
+            config.interpreter.display()
+        )));
+    }
+    Ok(())
 }
 fn read_response(path: &Path) -> Result<Value, String> {
     let mut bytes = Vec::new();
