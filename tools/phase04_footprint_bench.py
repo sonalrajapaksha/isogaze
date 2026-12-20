@@ -129,7 +129,7 @@ def write_hex_vtu(path, n):
 with tempfile.TemporaryDirectory(prefix='isogaze-footprint-') as tmp:
     tmp = Path(tmp)
 
-    # 1. Existing fixture generator, run against a scratch copy of the tree.
+
     scratch = tmp / 'tree'
     (scratch / 'tools/vtk-adapter').mkdir(parents=True)
     shutil.copy(ROOT / 'tools/vtk-adapter/generate_fixtures.py', scratch / 'tools/vtk-adapter/')
@@ -145,14 +145,14 @@ with tempfile.TemporaryDirectory(prefix='isogaze-footprint-') as tmp:
         for trial in range(args.trials):
             run(f'generated-{name}', trial, ['validate', str(generated / name), *extra], tree_bytes(generated / name))
 
-    # 2. Committed OpenFOAM fixtures through the adapter, default budgets.
+
     for rel, extra in [('openfoam-cube/case.foam', ['--time', '1', '--cell-arrays', 'p']),
                        ('openfoam-binary/case.foam', ['--time', '1', '--cell-arrays', 'p'])]:
         for trial in range(args.trials):
             run(f'adapter-{rel.split("/")[0]}', trial, ['validate', str(ROOT / 'fixtures/phase-04' / rel), *extra],
                 tree_bytes(ROOT / 'fixtures/phase-04' / rel.split('/')[0]))
 
-    # 3. Synthetic decomposed OpenFOAM archive from the existing B04 generator.
+
     spec = importlib.util.spec_from_file_location('foam_bench', ROOT / 'tools/phase04_openfoam_bench.py')
     foam = importlib.util.module_from_spec(spec)
     sys.argv = ['phase04_openfoam_bench.py']
@@ -175,7 +175,7 @@ with tempfile.TemporaryDirectory(prefix='isogaze-footprint-') as tmp:
         run('adapter-decomposed-staging-refused', trial, foam_argv, foam_bytes,
             {'ISOGAZE_STAGING_BUDGET_BYTES': '1024'})
 
-    # 4. Scaled ASCII VTUs: admitted decode footprint versus the estimate, then refusal.
+
     for n in [int(v) for v in args.sizes.split(',')]:
         vtu = tmp / f'hex{n}.vtu'
         write_hex_vtu(vtu, n)

@@ -1,4 +1,3 @@
-//! B02/B09 hierarchy probe for tools/phase04_hierarchy_bench.py.
 use isogaze_core::{
     graph::CancellationToken,
     publication::PublicationSink,
@@ -61,7 +60,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             idx_catalog.block_count()
         );
 
-        // Lazy page expansion of the last parent group (100 rows).
         let start = Instant::now();
         let page = catalog
             .children_page(&[last / 1000], 0, 100)
@@ -69,7 +67,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let elapsed = start.elapsed().as_micros();
         println!("expand_page,{count},{trial},{elapsed},{}", page.items.len());
 
-        // Alternate order to reduce cache and time drift bias.
         for indexed in if trial % 2 == 0 {
             [true, false]
         } else {
@@ -126,9 +123,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let _ = remove_disposable_index(&index_path);
-    // Matched end to end: cold manifest -> select the last leaf -> decode it. The baseline parses the
-    // XML and scans linearly; the indexed path loads the disposable index and uses O(1) lookup.
-    // Order alternates per trial; both paths verify the same decoded leaf.
+
     catalog_for_index(path, &index_path)?;
     for trial in 0..trials {
         for indexed in if trial % 2 == 0 {

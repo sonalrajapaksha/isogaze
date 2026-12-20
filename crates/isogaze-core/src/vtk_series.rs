@@ -89,20 +89,15 @@ pub struct PvdCatalog {
     pub reference_frame: VtuCatalog,
 }
 
-/// A single requested frame and the source I/O needed to produce it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SelectedFrame {
     pub frame_index: usize,
     pub frame: Frame,
-    /// Bytes read from the collection manifest, including buffered reads.
     pub manifest_bytes_read: u64,
-    /// Bytes read from the selected frame, including buffered reads.
     pub frame_bytes_read: u64,
     pub frame_files_opened: usize,
 }
 
-/// An explicit revision authority for a source monitored by its owner.
-/// The owner must invalidate it when the collection or any referenced source changes.
 #[derive(Debug, Clone)]
 pub struct SourceGeneration(Arc<AtomicU64>);
 
@@ -153,7 +148,6 @@ pub(crate) struct CountingReader<'a, R> {
     pub(crate) inner: R,
     pub(crate) bytes: u64,
     pub(crate) cancellation: Option<&'a CancellationToken>,
-    /// Receives the running byte total after every read, so another thread can see an active read.
     pub(crate) observer: Option<&'a std::sync::atomic::AtomicU64>,
 }
 
@@ -508,9 +502,6 @@ impl TimeSeries {
     }
 }
 
-/// Reads one frame without visiting the other frame files. The manifest is scanned in full,
-/// and the selected ASCII VTU is decoded in full; no array projection is performed.
-/// The caller supplies the generation associated with its source snapshot.
 pub fn read_selected_vtu_frame(
     path: impl AsRef<Path>,
     frame_index: usize,
@@ -519,7 +510,6 @@ pub fn read_selected_vtu_frame(
     read_selected_vtu_frame_inner(path.as_ref(), frame_index, source_generation, None, None)
 }
 
-/// Reads a selected frame and decodes only the requested point and cell arrays.
 pub fn read_selected_vtu_frame_projected(
     path: impl AsRef<Path>,
     frame_index: usize,
@@ -535,15 +525,12 @@ pub fn read_selected_vtu_frame_projected(
     )
 }
 
-/// A selected frame whose declared reservation remains held until the result is dropped.
 #[derive(Debug)]
 pub struct AdmittedFrame {
     pub selected: SelectedFrame,
     _lease: Lease,
 }
 
-/// The caller supplies a conservative peak estimate including parsing and returned data.
-/// This is cooperative accounting, not a limit on allocator or process RSS.
 pub fn read_selected_vtu_frame_admitted(
     path: impl AsRef<Path>,
     frame_index: usize,
@@ -704,7 +691,6 @@ fn ensure_unchanged(path: &Path, before: &std::fs::Metadata) -> Result<(), Serie
     Ok(())
 }
 
-/// Discovers frame paths and catalogs frame zero without decoding numeric payloads.
 pub fn catalog_vtu_series(path: impl AsRef<Path>) -> Result<PvdCatalog, SeriesError> {
     let pvd_path = path.as_ref();
     let file = File::open(pvd_path).map_err(|source| SeriesError::Io {

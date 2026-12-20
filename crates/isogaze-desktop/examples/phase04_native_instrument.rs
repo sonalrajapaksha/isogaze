@@ -1,4 +1,3 @@
-//! Native browser probe. Screenshot callback is GPU readback, not display presentation.
 use eframe::egui;
 use isogaze_desktop::multiblock_browser::MultiblockBrowser;
 use std::{path::PathBuf, time::Instant};

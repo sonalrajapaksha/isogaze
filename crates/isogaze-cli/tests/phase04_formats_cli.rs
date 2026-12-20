@@ -96,7 +96,6 @@ fn cli_normal_access_to_openfoam_vtkhdf_and_exodus_via_adapter() {
     };
     let fixtures = root().join("fixtures/phase-04");
 
-    // 1. OpenFOAM reconstructed (ASCII + binary) & decomposed
     for (rel, expected_kind, expected_cells, extra_args) in [
         (
             "openfoam-cube/case.foam",
@@ -174,7 +173,6 @@ fn cli_normal_access_to_openfoam_vtkhdf_and_exodus_via_adapter() {
         );
     }
 
-    // 2. Exodus side_set selection through normal CLI flags
     let side_set = Command::new(env!("CARGO_BIN_EXE_isogaze"))
         .env("ISOGAZE_VTK_PYTHON", &python)
         .arg("validate")
@@ -238,7 +236,7 @@ fn cli_refuses_over_budget_sources_with_exit_6_and_no_output() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(stderr.contains("refused"), "{stderr}");
     }
-    // The same sources are accepted under the default budgets.
+
     for source in [&cube, &pvd] {
         let out = isogaze().arg("validate").arg(source).output().unwrap();
         assert!(

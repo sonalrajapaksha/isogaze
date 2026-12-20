@@ -1,4 +1,3 @@
-//! Supervised access to the optional VTK compatibility worker.
 use crate::{
     Association, Dataset,
     graph::CancellationToken,
@@ -21,15 +20,11 @@ use thiserror::Error;
 
 const MAX_REQUEST_BYTES: u64 = 64 * 1024;
 const MAX_RESPONSE_BYTES: u64 = 64 * 1024;
-/// Default supervised adapter per-file output limit (128 MiB).
 pub const DEFAULT_ADAPTER_OUTPUT_LIMIT: u64 = 128 * 1024 * 1024;
-/// Default supervised adapter reservation and footprint limit (512 MiB).
 pub const DEFAULT_ADAPTER_MEMORY_RESERVATION: u64 = 512 * 1024 * 1024;
-/// Overrides the worker footprint limit and reservation for default-discovered configurations.
 pub const ENV_WORKER_MEMORY_LIMIT: &str = "ISOGAZE_WORKER_MEMORY_BYTES";
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
-/// Formats supported through the isolated VTK compatibility worker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AdapterFormat {
     OpenFoam,
@@ -58,10 +53,6 @@ impl AdapterFormat {
         }
     }
 
-    /// Detects an adapter-backed format from a local file path.
-    ///
-    /// For `.foam` case markers, checks whether a sibling `processor0` directory exists to
-    /// distinguish decomposed cases from reconstructed cases.
     pub fn detect_from_path(path: &Path) -> Option<Self> {
         let ext = path
             .extension()
@@ -85,7 +76,6 @@ impl AdapterFormat {
     }
 }
 
-/// Lightweight metadata discovered by the supervised VTK worker without decoding field payloads.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AdapterCatalog {
     pub format: String,
@@ -97,7 +87,6 @@ pub struct AdapterCatalog {
     pub blocks: Vec<String>,
     pub default_block: Option<String>,
     pub raw_metadata: Value,
-    /// Peak worker footprint sampled while the worker ran; `None` if the platform cannot sample.
     pub peak_footprint: Option<u64>,
 }
 
@@ -106,17 +95,11 @@ pub struct AdapterConfig {
     pub interpreter: PathBuf,
     pub worker: PathBuf,
     pub temporary_root: PathBuf,
-    /// The operating system limits each worker-created file to this size.
     pub output_limit: u64,
-    /// Reservation held for the lifetime of the decoded result. It is also the worker's footprint
-    /// limit: the supervisor samples the process group and kills it above this value, or refuses
-    /// the request where sampling is unavailable.
     pub memory_reservation: u64,
 }
 
 impl AdapterConfig {
-    /// Resolves interpreter and worker paths from environment overrides (`ISOGAZE_VTK_PYTHON`,
-    /// `ISOGAZE_VTK_WORKER`) or the local workspace/executable layout.
     pub fn discover_default() -> Result<Self, AdapterError> {
         let interpreter = std::env::var_os("ISOGAZE_VTK_PYTHON")
             .filter(|v| !v.is_empty())
@@ -194,16 +177,13 @@ pub struct AdapterRequest {
     pub block: Option<String>,
     pub object_kind: Option<String>,
     pub time: Option<f64>,
-    /// None requests all arrays; an empty vector requests no arrays.
     pub fields: Option<Vec<(Association, String)>>,
-    /// Inclusive VTKHDF image-data point extent `[x0, x1, y0, y1, z0, z1]` to read; None reads it all.
     pub extent: Option<[i64; 6]>,
 }
 pub struct AdapterResult {
     pub dataset: Dataset,
     pub metadata: Value,
     pub output_bytes: u64,
-    /// Peak worker footprint sampled while the worker ran (`footprint::metric_name`).
     pub peak_footprint: Option<u64>,
     _lease: Lease,
 }
@@ -275,7 +255,6 @@ impl Drop for PrivateDirectory {
     }
 }
 
-/// Inspect adapter-backed source metadata without writing an intermediate VTU payload.
 pub fn inspect_adapter(
     config: &AdapterConfig,
     format: &str,
@@ -429,7 +408,6 @@ fn check_worker_memory(exit: &SupervisedExit, limit: u64) -> Result<(), AdapterE
     Ok(())
 }
 
-/// Decode one adapter result. The caller must check generation and cancellation again at publication.
 pub fn read_adapter(
     config: &AdapterConfig,
     request: &AdapterRequest,
@@ -611,7 +589,7 @@ fn set_file_limit(command: &mut Command, limit: u64) -> std::io::Result<()> {
     use std::os::unix::process::CommandExt;
     let limit = libc::rlim_t::try_from(limit)
         .map_err(|_| std::io::Error::other("file limit out of range"))?;
-    // Only async-signal-safe setrlimit runs in the child between fork and exec.
+
     unsafe {
         command.pre_exec(move || {
             let value = libc::rlimit {

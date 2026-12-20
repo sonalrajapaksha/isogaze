@@ -41,7 +41,6 @@ const EXIT_INVALID_INPUT: u8 = 2;
 const EXIT_UNSUPPORTED: u8 = 3;
 const EXIT_CANCELLED: u8 = 4;
 const EXIT_RUNTIME_IO: u8 = 5;
-/// A resource budget or worker memory limit refused the request before it changed anything.
 const EXIT_REFUSED: u8 = 6;
 
 const USAGE: &str = "usage: isogaze demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
@@ -356,14 +355,10 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
     }
 }
 
-/// Product budgets for this process; limits derive from host memory, staging free space and
-/// the `ISOGAZE_*_BUDGET_BYTES` overrides.
 fn product_budgets() -> Result<ProductBudgets, CliError> {
     ProductBudgets::detect(&env::temp_dir()).map_err(CliError::from_admission)
 }
 
-/// With `ISOGAZE_RESOURCE_REPORT=1`, writes one JSON line to stderr naming the budget limits,
-/// what is held at this moment, and the adapter worker's sampled peak footprint.
 fn report_resources(budgets: &ProductBudgets, worker_peak: Option<u64>) {
     if env::var_os("ISOGAZE_RESOURCE_REPORT").is_none() {
         return;
@@ -681,7 +676,6 @@ fn validate(args: &[String]) -> Result<(), CliError> {
         return Ok(());
     }
     if SourceKind::from_path(path_ref) == Some(SourceKind::Pvd) {
-        // Selective path: scan the manifest, admit one frame, decode only that frame file.
         let catalog = catalog_vtu_series(path).map_err(CliError::from_series)?;
         let idx = match time {
             Some(t) => nearest_frame(&catalog.frames, t)
@@ -823,8 +817,6 @@ fn validate_via_adapter(
     Ok(())
 }
 
-/// Streams one ASCII VTU data array through a fixed staging tile and prints its statistics.
-/// Memory does not grow with the file, so this works on files larger than RAM.
 fn field_stats(args: &[String]) -> Result<(), CliError> {
     let path = Path::new(&args[0]);
     let mut field: Option<String> = None;

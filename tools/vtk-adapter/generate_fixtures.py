@@ -15,7 +15,7 @@ for writer_class, filename in ((vtkHDFWriter, 'cube.vtkhdf'), (vtkExodusIIWriter
     if writer.Write() != 1:
         raise RuntimeError(f'could not write {filename}')
 
-# The OpenFOAM fixture supplies two distinct physical times for the Exodus series.
+
 from vtkmodules.vtkIOGeometry import vtkOpenFOAMReader
 foam = vtkOpenFOAMReader()
 foam.SetFileName(str(root / 'fixtures/phase-04/openfoam-cube/case.foam'))
@@ -28,7 +28,7 @@ series.WriteAllTimeStepsOn()
 if series.Write() != 1:
     raise RuntimeError('could not write cube-time.e')
 
-# Add a node set and a side set to a copy of the static Exodus fixture.
+
 import shutil
 from scipy.io import netcdf_file
 sets_path = root / 'fixtures/phase-04/cube-sets.e'

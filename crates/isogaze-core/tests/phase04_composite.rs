@@ -141,6 +141,6 @@ fn numeric_parse_stage_observes_cancellation() {
         with_parse_cancellation(&token, || parse_vtu_ascii(&xml, 1)),
         Err(VtkXmlError::Cancelled)
     ));
-    // The scope ends with the call: later parses on this thread are unaffected.
+
     assert!(parse_vtu_ascii(&xml, 1).is_ok());
 }

@@ -1,10 +1,3 @@
-//! Device and shared-memory facts, and a device-visible staging tile.
-//!
-//! On macOS the figures come from Metal: `recommendedMaxWorkingSetSize` is the OS's own limit
-//! for this device and `currentAllocatedSize` is the device's live allocation total, so a tile
-//! allocated here shows up in it. Other platforms report `None` and use host memory tiles.
-
-/// Metal device limits as reported by the operating system.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GpuInfo {
     pub name: String,
@@ -33,7 +26,6 @@ mod imp {
         })
     }
 
-    /// A shared-storage Metal buffer viewed as `f64` values.
     pub struct DeviceTile {
         buffer: Retained<ProtocolObject<dyn MTLBuffer>>,
         len: usize,
@@ -51,8 +43,6 @@ mod imp {
         }
 
         pub fn as_mut_slice(&mut self) -> &mut [f64] {
-            // SAFETY: the buffer is CPU-visible shared storage of `len * 8` bytes, 16-byte
-            // aligned, and exclusively borrowed through `&mut self`.
             unsafe {
                 std::slice::from_raw_parts_mut(
                     self.buffer.contents().as_ptr().cast::<f64>(),
@@ -86,7 +76,6 @@ mod imp {
 
 pub use imp::DeviceTile;
 
-/// Metal device limits, or `None` where the platform has no queryable device.
 pub fn gpu_info() -> Option<GpuInfo> {
     imp::gpu_info()
 }

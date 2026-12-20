@@ -1,8 +1,8 @@
-// Native interaction probe for the real eframe/wgpu browser window, idle or under external load.
-// Usage: native_interaction <pid> <mode> <trials>   mode = viewport | cancel | verify
-// Needs Accessibility and Screen Recording. Fixture layout (see tools/phase04_native_under_load.py):
-// Block [0] row, then its leaf 0 (large, active read of hundreds of MB) and leaf 1 (small cube).
-// State is detected from window pixels (status line and tree), never from app internals.
+
+
+
+
+
 import AppKit
 import CoreGraphics
 
@@ -40,7 +40,7 @@ func hash(_ r: CGRect) -> UInt64 {
 let treeRect = CGRect(x: 0, y: 28, width: 520, height: 460)
 let statusRect = CGRect(x: 0, y: 112, width: 520, height: 24)
 func tree() -> UInt64 { hash(treeRect) }
-let priorRect = CGRect(x: 8, y: 339, width: 300, height: 14)  // "Last completed block: N points, M cells"
+let priorRect = CGRect(x: 8, y: 339, width: 300, height: 14)
 func prior() -> UInt64 { hash(priorRect) }
 func status() -> UInt64 { hash(statusRect) }
 
@@ -48,7 +48,7 @@ func pt(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: bounds.minX + x, y: bo
 let blockRow = pt(88, 145), leaf0 = pt(60, 169), leaf1 = pt(60, 193), cancelButton = pt(434, 79)
 func post(_ type: CGEventType, _ p: CGPoint) { CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: .left)!.post(tap: .cghidEventTap) }
 func click(_ p: CGPoint) { post(.mouseMoved, p); sleep(0.12); post(.leftMouseDown, p); sleep(0.03); post(.leftMouseUp, p) }
-/// Press now, return the post time of the release and poll `changed` until true or timeout.
+
 func timedClick(_ p: CGPoint, until changed: () -> Bool, timeoutUs: Double = 5_000_000) -> Double? {
     post(.mouseMoved, p); sleep(0.12); post(.leftMouseDown, p); sleep(0.03)
     let t0 = nowUs(); post(.leftMouseUp, p)
@@ -74,11 +74,11 @@ func shot(_ name: String) {
     let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
     p.arguments = ["-x", "-l", String(wid), dir + "/" + name + ".png"]; try! p.run(); p.waitUntilExit()
 }
-// Setup: expand Block [0], publish the small cube (prior output), learn the idle/done states.
+
 click(blockRow); sleep(0.5); shot("1-expanded")
 let hIdle = settle(status)
 click(leaf1); sleep(1.5); shot("2a-after-leaf-click"); let hCube = settle(status); shot("2-cube"); let hPrior = prior()
-// Learn the reading state: start the large read and sample the status while it runs.
+
 click(leaf0)
 var hReading: UInt64 = 0
 let learnStart = nowUs()
@@ -131,7 +131,7 @@ case "cancel":
     print("trial,active_read_at_click,ack_us,stop_us,cancelled_state,prior_result_unchanged,big_file_closed")
     for trial in 0..<trials {
         if !startBigRead() { print("\(trial),read_not_started"); continue }
-        let t0 = nowUs() + 150_000  // approximate: timedClick sleeps 0.15 s before the release
+        let t0 = nowUs() + 150_000
         _ = t0
         post(.mouseMoved, cancelButton); sleep(0.12); post(.leftMouseDown, cancelButton); sleep(0.03)
         let active = status() == hReading

@@ -1,6 +1,3 @@
-//! Resource accounting, admission, spill, bounded caching, shared cancellation, and
-//! platform-aware adapter containment primitives.
-//! Callers must hold leases for the lifetime of reserved allocations.
 use crate::graph::CancellationToken;
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -24,7 +21,6 @@ static NEXT_SPILL_ID: AtomicU64 = AtomicU64::new(0);
 pub struct Resources {
     pub memory: u64,
     pub disk: u64,
-    /// Renderer or GPU-shared memory, a separate ledger from process memory.
     pub shared: u64,
 }
 
@@ -72,7 +68,6 @@ impl Budget {
         })))
     }
 
-    /// Reserve peak memory and temporary disk before starting work. Refusal allocates nothing.
     pub fn try_reserve(&self, amount: Resources) -> Result<Lease, ResourceError> {
         let mut account = self.0.lock().unwrap();
         if amount.memory > account.limit.memory
@@ -157,7 +152,6 @@ impl Drop for Lease {
     }
 }
 
-/// Snapshot of host physical and currently available RAM.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HostMemorySnapshot {
     pub total_bytes: u64,
@@ -165,7 +159,6 @@ pub struct HostMemorySnapshot {
     pub unified_memory: bool,
 }
 
-/// Snapshot of current process resident memory and peak RSS reported by the OS.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProcessMemoryUsage {
     pub current_rss_bytes: Option<u64>,
@@ -173,7 +166,6 @@ pub struct ProcessMemoryUsage {
     pub phys_footprint_bytes: Option<u64>,
 }
 
-/// Policy computing default host and GPU/shared-memory job budgets (B03 defaults: 60% host, 70% GPU).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MemoryPolicy {
     pub host_fraction: f64,
@@ -200,9 +192,6 @@ pub struct ComputedMemoryBudgets {
 }
 
 impl MemoryPolicy {
-    /// Computes default job memory budgets from a host snapshot and optional discrete VRAM size.
-    /// On unified-memory systems (such as Apple Silicon), host and GPU draw from one shared cap
-    /// so staging + host buffers cannot double-count physical memory.
     pub fn compute_budgets(
         &self,
         host: &HostMemorySnapshot,
@@ -236,7 +225,6 @@ impl MemoryPolicy {
     }
 }
 
-/// Inspect physical and currently available host memory from the operating system.
 pub fn host_memory_snapshot() -> std::io::Result<HostMemorySnapshot> {
     #[cfg(target_os = "macos")]
     {
@@ -278,7 +266,6 @@ pub fn host_memory_snapshot() -> std::io::Result<HostMemorySnapshot> {
     }
 }
 
-/// Inspect current process resident memory and peak RSS from the operating system.
 pub fn process_memory_usage() -> std::io::Result<ProcessMemoryUsage> {
     #[cfg(unix)]
     {
@@ -313,7 +300,6 @@ pub fn process_memory_usage() -> std::io::Result<ProcessMemoryUsage> {
     }
 }
 
-/// Query free bytes available to non-privileged users on the filesystem containing `path`.
 pub fn available_disk_bytes(path: impl AsRef<Path>) -> std::io::Result<u64> {
     #[cfg(unix)]
     {
@@ -358,7 +344,6 @@ fn sysctl_u64(name_nul: &[u8]) -> std::io::Result<u64> {
 
 #[cfg(target_os = "macos")]
 fn macos_available_memory_bytes(page_size: u64) -> Option<u64> {
-    // Query Mach VM statistics64 for free + inactive + speculative + purgeable pages.
     #[repr(C)]
     #[derive(Default)]
     struct VmStatistics64 {
@@ -454,7 +439,6 @@ fn linux_current_rss_bytes() -> Option<u64> {
     None
 }
 
-/// Return physical chunk byte ranges intersecting a logical item range.
 pub fn project_chunks(
     selection: Range<u64>,
     total_items: u64,
@@ -487,8 +471,6 @@ pub fn project_chunks(
         .map(move |offset| offset..offset + bytes_per_chunk))
 }
 
-/// Canonical cache key binding source identity, generation, schema, reader version,
-/// partition, method and precision per `docs/data/ingest.md`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct CacheKey {
     pub source_id: String,
@@ -500,7 +482,6 @@ pub struct CacheKey {
     pub precision: String,
 }
 
-/// Byte cache with deterministic least-recently-used eviction and no escaped allocations.
 #[derive(Debug)]
 pub struct ByteCache<K: Ord + Clone> {
     limit: usize,
@@ -554,7 +535,6 @@ impl<K: Ord + Clone> ByteCache<K> {
     }
 }
 
-/// A [`ByteCache`] whose entire capacity is reserved from a [`Budget`] and released on drop.
 #[derive(Debug)]
 pub struct BudgetedCache<K: Ord + Clone> {
     cache: ByteCache<K>,
@@ -591,7 +571,6 @@ impl<K: Ord + Clone> BudgetedCache<K> {
     }
 }
 
-/// Errors returned by [`SpillFile`].
 #[derive(Debug, Error)]
 pub enum SpillError {
     #[error(transparent)]
@@ -604,7 +583,6 @@ pub enum SpillError {
     Io(#[from] std::io::Error),
 }
 
-/// Disk-budgeted temporary spill file that cleans up its temp file and releases its lease on drop.
 #[derive(Debug)]
 pub struct SpillFile {
     path: PathBuf,
@@ -717,8 +695,6 @@ impl Drop for SpillFile {
     }
 }
 
-/// Shared dependency cancellation group: cancelling one consumer stops only that consumer;
-/// the shared upstream token is cancelled only once all registered consumers have cancelled.
 #[derive(Debug, Clone)]
 pub struct SharedCancellationGroup {
     inner: Arc<Mutex<SharedCancelState>>,
@@ -748,7 +724,6 @@ impl SharedCancellationGroup {
         }
     }
 
-    /// Token observed by the shared upstream work unit.
     pub fn upstream_token(&self) -> &CancellationToken {
         &self.upstream
     }
@@ -757,7 +732,6 @@ impl SharedCancellationGroup {
         self.inner.lock().unwrap().active_consumers
     }
 
-    /// Register a new consumer depending on the shared upstream work.
     pub fn register_consumer(&self) -> ConsumerCancellation {
         let mut state = self.inner.lock().unwrap();
         state.active_consumers += 1;
@@ -785,8 +759,6 @@ impl ConsumerCancellation {
         self.consumer.is_cancelled()
     }
 
-    /// Cancel this consumer immediately. Cancels the shared upstream dependency only if
-    /// no other uncancelled consumers remain.
     pub fn cancel(&mut self) {
         if self.settled {
             return;
@@ -800,7 +772,6 @@ impl ConsumerCancellation {
         }
     }
 
-    /// Mark this consumer as completed normally without cancelling the upstream token.
     pub fn complete(mut self) {
         if !self.settled {
             self.settled = true;
@@ -818,23 +789,16 @@ impl Drop for ConsumerCancellation {
     }
 }
 
-/// Platform containment mode for isolated external adapters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContainmentMode {
-    /// Separate Unix process group; kills group members on cancellation.
     ProcessGroup,
-    /// macOS `sandbox-exec` profile denying `process-fork` inside a dedicated process group.
     NoFork,
-    /// Selects the strongest supported containment mode on the current host.
     PlatformStrongest,
 }
 
-/// Policy controlling adapter termination grace period and OS resource containment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContainmentPolicy {
     pub mode: ContainmentMode,
-    /// Time to wait after `SIGTERM` before escalating to `SIGKILL`.
-    /// Set to `Duration::ZERO` for immediate `SIGKILL`.
     pub grace_period: Duration,
     pub poll_interval: Duration,
 }
@@ -849,7 +813,6 @@ impl Default for ContainmentPolicy {
     }
 }
 
-/// Result of supervising a child adapter with [`supervise_adapter_with_policy`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SupervisedOutcome {
     Exited(ExitStatus),
@@ -859,7 +822,6 @@ pub enum SupervisedOutcome {
     },
 }
 
-/// Explicit report of what containment guarantees the current OS enforces vs leaves open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlatformContainmentCapabilities {
     pub os: &'static str,
@@ -873,7 +835,6 @@ pub struct PlatformContainmentCapabilities {
     pub notes: &'static str,
 }
 
-/// Report verified containment capabilities for the current platform.
 pub fn platform_containment_capabilities() -> PlatformContainmentCapabilities {
     #[cfg(target_os = "macos")]
     {
@@ -933,8 +894,6 @@ pub fn platform_containment_capabilities() -> PlatformContainmentCapabilities {
     }
 }
 
-/// Run an adapter in a separate process group. Cancellation kills the group and reaps its leader.
-/// Descendants that deliberately leave the group require a stronger OS containment mechanism.
 #[cfg(unix)]
 pub fn supervise_adapter(
     command: &mut Command,
@@ -962,22 +921,13 @@ pub fn supervise_adapter(
     ))
 }
 
-/// Outcome of a supervised run that also sampled the worker's memory footprint.
 #[derive(Debug, Clone, Copy)]
 pub struct SupervisedExit {
-    /// `None` when cancelled or killed for exceeding the memory limit.
     pub status: Option<ExitStatus>,
-    /// Largest footprint observed by polling the process group, when the platform can sample it.
-    /// A worker that exits within one poll interval can finish with no sample (`None`).
     pub peak_footprint: Option<u64>,
-    /// The group was killed because a sample exceeded the requested limit.
     pub over_limit: bool,
 }
 
-/// Run an adapter like `supervise_adapter`, sampling the group's footprint every 10 ms and
-/// killing it when a sample exceeds `memory_limit`. A limit on a platform without a sampler is
-/// refused with `ErrorKind::Unsupported` before anything is spawned. The limit is polled, so a
-/// burst shorter than one poll interval can exceed it before the kill.
 pub fn supervise_adapter_measured(
     command: &mut Command,
     cancellation: &CancellationToken,
@@ -1020,8 +970,6 @@ pub fn supervise_adapter_with_policy_measured(
     ))
 }
 
-/// Supervise an adapter with graceful `SIGTERM` -> `SIGKILL` escalation within `policy.grace_period`.
-/// On Linux, also configures `PR_SET_PDEATHSIG` so child dies if parent terminates abnormally.
 #[cfg(unix)]
 pub fn supervise_adapter_with_policy(
     command: &mut Command,
@@ -1031,7 +979,6 @@ pub fn supervise_adapter_with_policy(
     Ok(supervise_adapter_with_policy_measured(command, cancellation, policy, None)?.outcome)
 }
 
-/// As `supervise_adapter_with_policy`, with footprint sampling and an optional memory limit.
 #[cfg(unix)]
 pub fn supervise_adapter_with_policy_measured(
     command: &mut Command,
@@ -1201,7 +1148,6 @@ pub fn supervise_adapter_with_policy(
     ))
 }
 
-/// Send through a bounded channel, waiting for capacity while remaining cancellable.
 pub fn send_with_backpressure<T>(
     sender: &std::sync::mpsc::SyncSender<T>,
     mut item: T,
@@ -1222,7 +1168,6 @@ pub fn send_with_backpressure<T>(
     }
 }
 
-/// Allocate an exact zeroed byte buffer with optional fault-injection limit for allocation-refusal tests.
 pub fn try_alloc_bytes(len: usize, fault_limit: Option<usize>) -> Result<Vec<u8>, StreamError> {
     if fault_limit.is_some_and(|limit| len > limit) {
         return Err(StreamError::Allocation);
@@ -1238,8 +1183,6 @@ pub fn try_alloc_bytes(len: usize, fault_limit: Option<usize>) -> Result<Vec<u8>
     Ok(buffer)
 }
 
-/// Stream a byte range with one budgeted buffer. The callback must not retain copies
-/// without separately accounting for them. This does not limit unrelated process memory.
 pub fn stream_file_range<F>(
     file: &mut std::fs::File,
     range: Range<u64>,
@@ -1262,7 +1205,6 @@ where
     )
 }
 
-/// Fault-injectable variant of [`stream_file_range`] for testing B03 allocation refusal recovery.
 pub fn stream_file_range_with_fault_limit<F>(
     file: &mut std::fs::File,
     range: Range<u64>,
@@ -1321,8 +1263,6 @@ pub enum StreamError {
     Allocation,
 }
 
-/// Run a single-process adapter with macOS process creation denied by sandbox-exec.
-/// The profile does not restrict filesystem, network, or other operations.
 #[cfg(target_os = "macos")]
 pub fn supervise_adapter_no_fork(
     program: &std::ffi::OsStr,
@@ -1338,7 +1278,6 @@ pub fn supervise_adapter_no_fork(
     supervise_adapter(&mut command, cancellation)
 }
 
-/// macOS `sandbox-exec` no-fork supervision with explicit grace-period policy.
 #[cfg(target_os = "macos")]
 pub fn supervise_adapter_no_fork_with_policy(
     program: &std::ffi::OsStr,

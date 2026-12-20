@@ -1,10 +1,3 @@
-//! Bounded-memory streaming statistics over one ASCII VTU data array.
-//!
-//! The scanner walks the file once with a fixed reader buffer, skips every payload except the
-//! selected array, and stages parsed values through a fixed tile (a Metal shared buffer on
-//! macOS, a host vector elsewhere). Memory use does not depend on the file size, so it applies
-//! to files larger than RAM. Only the selected array and the tags around it are examined; the
-//! rest of the document is not validated.
 use crate::{
     Association,
     admission::{AdmissionError, ProductBudgets, SourceAdmission},
@@ -24,7 +17,6 @@ pub const READER_BUFFER_BYTES: usize = 1024 * 1024;
 pub const DEFAULT_TILE_VALUES: usize = 1 << 20;
 const MAX_TAG_BYTES: usize = 64 * 1024;
 const MAX_TOKEN_BYTES: usize = 128;
-/// Parser state, tag buffer, token carry and bookkeeping beyond the two named buffers.
 const FIXED_OVERHEAD_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Debug, Error)]
@@ -70,10 +62,8 @@ pub struct FieldStreamReport {
     pub components: usize,
     pub expected_values: u64,
     pub file_bytes: u64,
-    /// Bytes read from the file; less than `file_bytes` when the field ends the scan early.
     pub bytes_read: u64,
     pub reserved: Resources,
-    /// `"metal-shared"` or `"host"`.
     pub tile_kind: &'static str,
     pub tile_bytes: u64,
     pub gpu_before: Option<GpuInfo>,
@@ -133,8 +123,6 @@ impl Accumulator {
     }
 }
 
-/// Resources one stream holds: reader buffer, tile and fixed overhead in memory, the tile in
-/// the shared ledger.
 pub fn stream_reservation(tile_values: usize) -> Resources {
     let tile = tile_values as u64 * 8;
     Resources {
@@ -265,7 +253,7 @@ fn scan_field(
         if buffer.is_empty() {
             return Err(FieldStreamError::FieldNotFound(name.to_string()));
         }
-        // Skip text up to the next tag start.
+
         let Some(open) = memchr::memchr(b'<', buffer) else {
             let n = buffer.len();
             reader.consume(n);
@@ -398,7 +386,6 @@ fn read_payload(
         for (i, &byte) in chunk.iter().enumerate() {
             if byte.is_ascii_whitespace() {
                 if carry_len > 0 {
-                    // The carried prefix joins this chunk's token bytes before position i.
                     let head = &chunk[start..i];
                     if carry_len + head.len() > MAX_TOKEN_BYTES {
                         return Err(FieldStreamError::Payload("numeric token too long".into()));

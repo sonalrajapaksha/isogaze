@@ -1,4 +1,3 @@
-//! Small, repeatable Phase 04 smoke harness. See phase-04-resource-evidence.md for limits.
 use isogaze_core::{
     graph::CancellationToken,
     resources::{Budget, Resources, supervise_adapter},

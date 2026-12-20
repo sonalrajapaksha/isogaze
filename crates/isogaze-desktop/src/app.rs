@@ -184,7 +184,6 @@ pub struct DesktopApp {
     source_kind: Option<SourceKind>,
     opened_source: Option<Arc<OpenedSource>>,
     active_adapter_result: Option<Arc<isogaze_core::adapter::AdapterResult>>,
-    /// Budget reservations for the open source; replaced only when a new source loads.
     active_admission: Option<Arc<isogaze_core::admission::SourceAdmission>>,
     last_multiblock_revision: u64,
     pending_catalog: Option<VtuCatalog>,
@@ -550,7 +549,6 @@ impl DesktopApp {
                     self.outline
                         .sync_source_generation(dataset.source_generation);
 
-                    // Prepare or resume the shared-core PreviewProject for VTU/PVD sources.
                     if let Some(reopened) = self.pending_reopen_project.take()
                         && opened_source.is_some()
                     {
@@ -4210,7 +4208,6 @@ mod tests {
         assert!(app.render_snapshot.is_some());
         assert_eq!(app.multiblock_browser.leaf_count(), 2);
 
-        // Selecting the second leaf in the multiblock browser updates the main viewport dataset.
         app.multiblock_browser.select(vec![0, 1]);
         wait_desktop_idle(&mut app, 10);
         let second_cells = app.active_dataset.as_ref().unwrap().cells.types.len();
@@ -4220,7 +4217,6 @@ mod tests {
         );
         let committed_rev = app.committed_outputs.as_ref().unwrap().revision;
 
-        // Unsupported format reports error banner and preserves prior committed state.
         app.open_path(dir.join("unsupported.cgns"), Duration::ZERO);
         assert!(
             app.status_banner

@@ -1,4 +1,3 @@
-//! Single-pass bounded ASCII VTU catalog and exact point bounds discovery.
 type Bounds3d = [[f64; 2]; 3];
 
 use crate::{
@@ -56,15 +55,12 @@ pub enum BoundsError {
     Resource(#[from] ResourceError),
 }
 
-/// Scan metadata and exact finite point bounds in a single pass without retaining the point array.
-/// Plain ASCII Float32/Float64 point arrays are supported; markup inside point data is rejected.
 pub fn catalog_vtu_ascii_with_bounds(
     path: impl AsRef<Path>,
 ) -> Result<(VtuCatalog, Option<Bounds3d>), BoundsError> {
     catalog_vtu_ascii_with_bounds_cancellable(path, &CancellationToken::default())
 }
 
-/// Cancellable variant of [`catalog_vtu_ascii_with_bounds`].
 pub fn catalog_vtu_ascii_with_bounds_cancellable(
     path: impl AsRef<Path>,
     cancellation: &CancellationToken,
@@ -72,8 +68,6 @@ pub fn catalog_vtu_ascii_with_bounds_cancellable(
     catalog_vtu_ascii_with_bounds_inner(path.as_ref(), None, cancellation)
 }
 
-/// Budget-admitted and cancellable single-pass catalog + exact point bounds discovery.
-/// Reserves buffer memory from `budget` before reading and releases it on return or cancellation.
 pub fn catalog_vtu_ascii_with_bounds_admitted(
     path: impl AsRef<Path>,
     budget: &Budget,
@@ -485,9 +479,6 @@ impl LocalAccum {
     }
 }
 
-/// Parse all tokens from `slice` into `accum`, carrying any split token in `carry`.
-/// Returns `Ok(Some(idx))` if `<` was encountered at `slice[idx]`, or `Ok(None)` if all bytes
-/// in `slice` were consumed.
 fn feed_slice(
     slice: &[u8],
     dtype: VtkDtype,
@@ -553,7 +544,6 @@ fn feed_slice(
     }
 
     while i < len {
-        // Skip ASCII whitespace.
         while i < len && slice[i].is_ascii_whitespace() {
             i += 1;
         }
@@ -581,7 +571,6 @@ fn feed_slice(
             return Err(BoundsError::Payload("point token too long"));
         }
         if i == len {
-            // Token may continue into the next buffer fill.
             carry[..tok_len].copy_from_slice(&slice[start..i]);
             *carry_len = tok_len;
             return Ok(None);
@@ -751,7 +740,6 @@ fn scan_chunk_unix(
         let mut prev = [0u8; 1];
         read_exact_at(file, &mut prev, chunk_start - 1)?;
         if prev[0] == b'<' || prev[0] == b'&' {
-            // An earlier chunk already hit `<` or `&`, so this chunk will be ignored on merge.
             return Ok(ChunkOutcome {
                 accum: LocalAccum::new(),
                 hit_tag: Some(chunk_start - 1),
@@ -796,7 +784,6 @@ fn scan_chunk_unix(
         pos += n as u64;
     }
 
-    // If a token started inside this chunk and straddles `chunk_end`, finish it here.
     if carry_len > 0 && chunk_end < file_len {
         let tail_max =
             usize::try_from((file_len - chunk_end).min((MAX_TOKEN_LEN + 1) as u64)).unwrap();
@@ -838,7 +825,6 @@ fn scan_chunk_unix(
             carry_len += 1;
         }
         if chunk_end + filled as u64 >= file_len {
-            // Reached EOF without closing tag.
             return Err(BoundsError::Payload("truncated point array"));
         }
         return Err(BoundsError::Payload("point token too long"));
@@ -944,7 +930,7 @@ mod tests {
                 body.push_str(&format!("{x} {y} {z} "));
             }
         }
-        // Trim trailing whitespace so the last digit is adjacent to `<`.
+
         let body = body.trim_end();
         let xml = format!(
             "<VTKFile type=\"UnstructuredGrid\"><UnstructuredGrid><Piece NumberOfPoints=\"{n_points}\" NumberOfCells=\"0\"><Points><DataArray type=\"Float64\" NumberOfComponents=\"3\" format=\"ascii\">{body}</DataArray></Points><Cells><DataArray type=\"Int64\" Name=\"connectivity\" format=\"ascii\"></DataArray><DataArray type=\"Int64\" Name=\"offsets\" format=\"ascii\"></DataArray><DataArray type=\"UInt8\" Name=\"types\" format=\"ascii\"></DataArray></Cells></Piece></UnstructuredGrid></VTKFile>"

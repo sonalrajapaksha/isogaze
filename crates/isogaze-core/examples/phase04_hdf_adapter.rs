@@ -1,5 +1,3 @@
-//! Production adapter ROI read: `phase04_hdf_adapter <source.vtkhdf> <x0 x1 y0 y1 z0 z1> <expected_cells> <expected_sum>`.
-//! Prints `elapsed_us,cells,output_bytes` after verifying cell count and the exact sum of `pressure`.
 use isogaze_core::{
     Association,
     adapter::{AdapterConfig, AdapterRequest, read_adapter},

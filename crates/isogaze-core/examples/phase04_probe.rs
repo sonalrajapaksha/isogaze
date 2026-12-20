@@ -1,4 +1,3 @@
-//! Process-isolated probes for tools/phase04_gate_bench.py.
 use isogaze_core::{
     catalog::catalog_vtu_ascii,
     graph::CancellationToken,
@@ -197,7 +196,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("{stop_us},{delay_ms}");
         }
         Some("composite") => {
-            // Measure VTM discovery, selected block bounds, and selected block exact load separately.
             let manifest = Path::new(&args[2]);
             let block_idx: usize = args[3].parse()?;
             let expected_points: usize = args[4].parse()?;
@@ -276,7 +274,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         Some("composite_assemble") => {
-            // Preview (streaming bounds, nothing retained) vs simultaneous assembly of all blocks.
             let manifest = Path::new(&args[2]);
             let block_count: usize = args[3].parse()?;
             let expected_points: u64 = args[4].parse()?;
@@ -331,7 +328,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("{assemble_us},{preview_us},{block_count},{bytes},{peak_reserved}");
         }
         Some("read_cancel_active") => {
-            // Cancel while the decoder is verifiably mid-file; prior published output must survive.
             let manifest = Path::new(&args[2]);
             let percent: u64 = args[3].parse()?;
             let prior_path = Path::new(&args[4]);
@@ -386,7 +382,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("{stop_us},{file_len},{at_cancel},{final_bytes},{fds_before},{fds_after}");
         }
         Some("exact_vs_bounds") => {
-            // Time metadata+bounds independently from full exact decode on the same VTU.
             let expected: usize = args[3].parse()?;
             let t0 = Instant::now();
             let (cat, bounds) = catalog_vtu_ascii_with_bounds(&args[2])?;
@@ -439,8 +434,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         Some("physical_stream") => {
-            // Stream a selected range (or entire file) of a physically allocated >2x RAM file
-            // containing repeating 8-byte pattern [1,2,3,4,5,6,7,8] (byte sum = 36 per 8 bytes).
             let offset: u64 = args[3].parse()?;
             let length: u64 = args[4].parse()?;
             let chunk: usize = args[5].parse()?;
@@ -485,8 +478,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         Some("b03_resilience") => {
-            // Verify non-streamable over-budget refusal, disk-budgeted spill + cleanup,
-            // and fault-injected allocation refusal survival + subsequent recovery.
             let dir = Path::new(&args[2]);
             let file_path = Path::new(&args[3]);
             let budget = Budget::new(Resources {
@@ -496,7 +487,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
             let token = CancellationToken::default();
 
-            // 1. Over-budget refusal.
             let refusal = budget.try_reserve(Resources {
                 memory: 2 * 1024 * 1024,
                 disk: 0,
@@ -506,7 +496,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return Err("expected TooLarge refusal".into());
             }
 
-            // 2. Bounded spill write, readback, and automatic cleanup.
             let spill_path;
             {
                 let mut spill = SpillFile::create(dir, 512 * 1024, &budget)?;
@@ -522,7 +511,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return Err("spill cleanup failed".into());
             }
 
-            // 3. Fault-injected allocation refusal followed by successful retry.
             let mut file = File::open(file_path)?;
             let fault = stream_file_range_with_fault_limit(
                 &mut file,
@@ -556,7 +544,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         Some("b09_unresponsive") => {
-            // Measure unresponsive isolated CPU worker (ignoring SIGTERM) stopped within grace.
             let grace_ms: u64 = args[2].parse()?;
             let token = CancellationToken::default();
             let cancel = token.clone();
@@ -586,8 +573,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         Some("b09_tree_cleanup") => {
-            // A worker that ignores SIGTERM, with a child and a grandchild that also ignore it. After
-            // cancellation every recorded pid must be gone (kill(pid, 0) fails).
             let grace_ms: u64 = args[2].parse()?;
             let pid_file =
                 std::env::temp_dir().join(format!("isogaze-tree-{}.pids", std::process::id()));
@@ -596,7 +581,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let cancel = token.clone();
             let watch = pid_file.clone();
             let trigger = thread::spawn(move || {
-                // Cancel only after the whole tree has recorded its pids, so the tree is really running.
                 let t = Instant::now();
                 while t.elapsed() < Duration::from_secs(10) {
                     if std::fs::read_to_string(&watch).is_ok_and(|s| s.lines().count() >= 3) {
@@ -635,7 +619,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if pids.len() < 3 {
                 return Err("process tree did not start".into());
             }
-            // Give the kernel a moment to reap orphans, then require every pid to be gone.
+
             thread::sleep(Duration::from_millis(100));
             let alive: Vec<i32> = pids
                 .iter()

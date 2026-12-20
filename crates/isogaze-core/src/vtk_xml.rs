@@ -116,9 +116,6 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// Numeric ASCII parsing of one array can run for seconds after its text is buffered, outside any
-/// cancellable I/O. While `body` runs on this thread, token parsing polls `token` and fails with
-/// [`VtkXmlError::Cancelled`]. The previous token is restored on return.
 pub fn with_parse_cancellation<T>(token: &CancellationToken, body: impl FnOnce() -> T) -> T {
     struct Restore(Option<CancellationToken>);
     impl Drop for Restore {
@@ -165,8 +162,6 @@ pub fn read_vtu_ascii_reader<R: BufRead>(
     read_vtu_ascii_projected_reader(reader, source_generation, None)
 }
 
-/// Reads only the requested field arrays, while reading geometry and scanning all XML.
-/// `None` selects all fields; an empty slice selects geometry only.
 pub fn read_vtu_ascii_projected_reader<R: BufRead>(
     reader: R,
     source_generation: u64,

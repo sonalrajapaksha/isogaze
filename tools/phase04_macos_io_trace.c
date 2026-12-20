@@ -1,4 +1,4 @@
-/* Diagnostic dyld interposition for VTK B04 probes; not a complete syscall trace. */
+
 #include <ctype.h>
 #include <dirent.h>
 #include <fcntl.h>

@@ -119,7 +119,7 @@ def _parse_openfoam_patches(boundary_path):
                 text = stream.read(256 * 1024)
     except OSError:
         return patches
-    # Strip C/C++ comments and locate the patch list after the FoamFile block.
+
     cleaned = re.sub(r'/\*.*?\*/', '', text, flags=re.S)
     cleaned = re.sub(r'//.*', '', cleaned)
     foam_end = cleaned.find('}')
@@ -469,8 +469,8 @@ def run(request):
                     if unknown:
                         raise Unsupported(f'unknown arrays: {sorted(unknown)}')
 
-                # A mesh written at an unselected time can remain active later.
-                # VTK needs the full timeline to resolve it, so do not stage such cases.
+
+
                 mesh_roots = [os.path.join(case_dir, p) for p in proc_names] if proc_names else [case_dir]
                 has_moving_mesh = any(
                     os.path.isdir(os.path.join(root, name, 'polyMesh'))
@@ -569,8 +569,8 @@ def run(request):
             whole = info.Get(vtkStreamingDemandDrivenPipeline.WHOLE_EXTENT()) if info.Has(vtkStreamingDemandDrivenPipeline.WHOLE_EXTENT()) else None
             if whole is None or any(extent[2 * a] < whole[2 * a] or extent[2 * a + 1] > whole[2 * a + 1] for a in range(3)):
                 raise Unsupported(f'extent {extent} is outside the whole extent {whole}')
-            # Array selection changes make VTK re-run RequestInformation, which resets the update
-            # extent, so refresh metadata first and set the extent last.
+
+
             reader.UpdateInformation()
             reader.GetOutputInformation(0).Set(vtkStreamingDemandDrivenPipeline.UPDATE_EXTENT(), extent, 6)
 

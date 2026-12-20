@@ -1,9 +1,3 @@
-//! Product-level admission: one budget ledger over decode memory, adapter staging disk and
-//! renderer/shared memory, consulted before a source is decoded.
-//!
-//! The ledger is cooperative accounting of declared estimates. Only external adapter workers
-//! are additionally enforced (see `footprint`). Refusal happens before any decode, holds no
-//! lease, and therefore cannot disturb a source that is already open.
 use crate::{
     Dataset,
     catalog::catalog_vtu_ascii,
@@ -22,16 +16,11 @@ pub const ENV_MEMORY_BUDGET: &str = "ISOGAZE_MEMORY_BUDGET_BYTES";
 pub const ENV_STAGING_BUDGET: &str = "ISOGAZE_STAGING_BUDGET_BYTES";
 pub const ENV_SHARED_BUDGET: &str = "ISOGAZE_SHARED_BUDGET_BYTES";
 
-/// Master-spec default: decode and staging work may use at most 60% of host memory.
 const MEMORY_PERCENT: u64 = 60;
-/// Master-spec default: renderer or shared-memory work may use at most 70% of the device pool.
 const SHARED_PERCENT: u64 = 70;
-/// Staging may use at most half of the free space on the staging volume.
 const STAGING_PERCENT: u64 = 50;
-/// Used when the host cannot report its memory (non-macOS/Linux) and no override is given.
 const FALLBACK_HOST_MEMORY: u64 = 4 * 1024 * 1024 * 1024;
 const FIXED_DECODE_OVERHEAD: u64 = 16 * 1024 * 1024;
-/// CPU rasterizer framebuffer, depth and pick buffers at the largest supported window.
 const FRAMEBUFFER_ALLOWANCE: u64 = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,7 +42,6 @@ impl fmt::Display for Dimension {
 
 #[derive(Debug, Error)]
 pub enum AdmissionError {
-    /// The request alone exceeds the limit, or the limit is currently held by open sources.
     #[error(
         "refused: {what} needs {requested} bytes of {dimension} but the limit is {limit} bytes ({held} held by open sources); the current source was left unchanged"
     )]
@@ -74,7 +62,6 @@ pub enum AdmissionError {
     Cancelled,
 }
 
-/// Counts that size a decode. `file_bytes` bounds field payloads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourceEstimate {
     pub points: u64,
@@ -96,11 +83,6 @@ impl SourceEstimate {
         }
     }
 
-    /// Conservative peak decode memory: 128 B per point, 256 B per cell, the text size for field
-    /// payloads and a fixed parser overhead. Calibrated against measured peak footprint of the
-    /// release CLI decoding generated hexahedral ASCII grids (see
-    /// `docs/data/phase-04-evidence/footprint`), where it stayed at least 1.25x above the
-    /// measurement. Other cell types or field layouts are not calibrated.
     pub fn decode_memory(self) -> u64 {
         self.points
             .saturating_mul(128)
@@ -109,7 +91,6 @@ impl SourceEstimate {
             .saturating_add(FIXED_DECODE_OVERHEAD)
     }
 
-    /// Render snapshot geometry (triangles, edges, points) plus the framebuffer allowance.
     pub fn render_shared(self) -> u64 {
         self.points
             .saturating_mul(64)
@@ -118,7 +99,6 @@ impl SourceEstimate {
     }
 }
 
-/// Holds leases for an open source. Dropping it releases every reservation at once.
 #[derive(Debug)]
 pub struct SourceAdmission {
     pub reserved: Resources,
@@ -126,8 +106,6 @@ pub struct SourceAdmission {
 }
 
 impl SourceAdmission {
-    /// Adds a further reservation (for example renderer memory once the decoded size is known).
-    /// On refusal nothing is added and existing reservations stay held.
     pub fn extend(
         &mut self,
         budgets: &ProductBudgets,
@@ -157,12 +135,6 @@ impl ProductBudgets {
         }
     }
 
-    /// Derives limits from the host's *available* memory (`MemoryPolicy`: 60% of available
-    /// minus a safety reserve), the shared/device pool and staging free space. On macOS the
-    /// shared pool is 70% of Metal's `recommendedMaxWorkingSetSize` less what the device
-    /// already holds, capped by the host limit on unified memory. Environment overrides
-    /// (`ISOGAZE_MEMORY_BUDGET_BYTES`, `ISOGAZE_STAGING_BUDGET_BYTES`,
-    /// `ISOGAZE_SHARED_BUDGET_BYTES`) win, and a malformed value is an error, never ignored.
     pub fn detect(staging_root: &Path) -> Result<Self, AdmissionError> {
         let snapshot = host_memory_snapshot().ok();
         let policy = MemoryPolicy::default();
@@ -211,7 +183,6 @@ impl ProductBudgets {
         self.budget.used()
     }
 
-    /// Installed physical memory, when the platform reports it.
     pub fn host_memory(&self) -> Option<u64> {
         self.host_memory
     }
@@ -241,7 +212,6 @@ impl ProductBudgets {
         })
     }
 
-    /// Reserve an explicit resource triple for a streaming job.
     pub fn admit_resources(
         &self,
         request: Resources,
@@ -254,7 +224,6 @@ impl ProductBudgets {
         })
     }
 
-    /// Admit decoding a catalogued source before any payload is read.
     pub fn admit_estimate(
         &self,
         estimate: SourceEstimate,
@@ -273,13 +242,11 @@ impl ProductBudgets {
         })
     }
 
-    /// Admit an ASCII VTU after a streaming catalog pass, which holds no payload in memory.
     pub fn admit_vtu(&self, path: &Path) -> Result<SourceAdmission, AdmissionError> {
         let estimate = vtu_estimate(path)?;
         self.admit_estimate(estimate, 1, &path.display().to_string())
     }
 
-    /// Admit decoding every frame of a PVD series (full-series consumers such as `history`).
     pub fn admit_pvd_series(&self, path: &Path) -> Result<SourceAdmission, AdmissionError> {
         let catalog = catalog_vtu_series(path)?;
         let estimate = pvd_frame_estimate(path, &catalog)?;
@@ -290,15 +257,12 @@ impl ProductBudgets {
         )
     }
 
-    /// Admit decoding one PVD frame (selective readers).
     pub fn admit_pvd_frame(&self, path: &Path) -> Result<SourceAdmission, AdmissionError> {
         let catalog = catalog_vtu_series(path)?;
         let estimate = pvd_frame_estimate(path, &catalog)?;
         self.admit_estimate(estimate, 1, &path.display().to_string())
     }
 
-    /// Admit an already decoded dataset's render snapshot (adapter and multiblock outputs,
-    /// whose counts are unknown until decoded). Refusal drops the dataset's owner's work only.
     pub fn admit_render(
         &self,
         dataset: &Dataset,

@@ -99,14 +99,12 @@ pub enum ExecutionError {
     Resource(#[from] ResourceError),
 }
 
-/// Graph execution outputs paired with the resource budget lease held until dropped.
 #[derive(Debug)]
 pub struct AdmittedExecution {
     pub outputs: BTreeMap<NodeId, ExecutionOutput>,
     _lease: Lease,
 }
 
-/// Conservative peak memory estimate in bytes for executing `graph` against `source`.
 pub fn estimate_graph_peak_bytes(graph: &GraphRevision, source: &Dataset) -> u64 {
     let points_bytes = (source.points.len() as u64).saturating_mul(24);
     let cells_bytes = (source.cells.types.len() as u64)
@@ -129,9 +127,6 @@ pub fn estimate_graph_peak_bytes(graph: &GraphRevision, source: &Dataset) -> u64
     source_bytes.saturating_add(operator_nodes.saturating_mul(source_bytes / 2 + 4096))
 }
 
-/// Executes a validated [`GraphRevision`] under cooperative [`Budget`] admission.
-/// Refuses before running any node if `peak_memory` cannot be reserved, and releases the lease
-/// automatically on cancellation, error, or when [`AdmittedExecution`] is dropped.
 pub fn execute_graph_admitted(
     graph: &GraphRevision,
     source: Arc<Dataset>,

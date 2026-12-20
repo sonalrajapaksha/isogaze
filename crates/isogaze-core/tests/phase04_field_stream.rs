@@ -20,8 +20,6 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-/// Writes `n` points with a point field `t` = i % 1000 (a few MB so tokens cross the
-/// reader buffer) and a cell field `c` over `n / 2` cells, then returns the path.
 fn write_vtu(dir: &Path, n: usize) -> PathBuf {
     let cells = n / 2;
     let path = dir.join("big.vtu");
@@ -131,7 +129,7 @@ fn refusal_holds_nothing_and_the_next_request_recovers() {
     let b = budgets(need.memory, need.shared);
 
     let first = stream_field_stats(&path, Association::Point, "t", &b, tile, &token).unwrap();
-    // While the first stream's admission is held a second is refused and changes nothing.
+
     let busy = stream_field_stats(&path, Association::Point, "t", &b, tile, &token);
     assert!(matches!(
         busy,

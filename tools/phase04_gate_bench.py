@@ -13,7 +13,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 BINARY = ROOT / 'target/release/examples/phase04_probe'
-MIN_FREE_HEADROOM = 10 * 1024**3  # Preserve >= 10 GiB headroom during large physical writes
+MIN_FREE_HEADROOM = 10 * 1024**3
 
 ALL_MODES = [
     'catalog',
@@ -37,7 +37,7 @@ ALL_MODES = [
 p = argparse.ArgumentParser()
 p.add_argument('--payload-bytes', type=int, default=1024**3)
 p.add_argument('--logical-bytes', type=int, default=17179869185)
-p.add_argument('--physical-bytes', type=int, default=17448304640)  # 16.25 GiB (> 2x 8 GiB RAM)
+p.add_argument('--physical-bytes', type=int, default=17448304640)
 p.add_argument('--selected-bytes', type=int, default=64 * 1024**2)
 p.add_argument('--physical-selected-bytes', type=int, default=512 * 1024**2)
 p.add_argument('--chunk-bytes', type=int, default=65536)
@@ -95,8 +95,8 @@ def write_zero_vtu(vtu: Path, payload_bytes: int):
     return tuples, digest.hexdigest()
 
 def write_varied_vtu(vtu: Path, target_bytes: int):
-    # Repeating realistic varied decimal coordinate lines (negative, positive, fractional).
-    # 4 points per 104-byte block; exact bounds: x in [-125.75, 250.5], y in [-42.125, 88.25], z in [-0.5, 19.875].
+
+
     unit = b'-125.75 -42.125 -0.5 10.25 12.5 3.125 250.5 88.25 19.875 0.0 -1.25 7.5\n'
     reps = max(1, target_bytes // len(unit))
     tuples = reps * 4
@@ -166,7 +166,7 @@ with tempfile.TemporaryDirectory(prefix='isogaze-gates-') as tmp:
         vtu.unlink()
 
     if 'exact_vs_bounds' in modes:
-        # 64 MiB varied VTU so both exact full decode and bounds fit cleanly in RAM and compare apples-to-apples.
+
         vtu = tmp / 'medium.vtu'
         tuples, sha, _ = write_varied_vtu(vtu, 64 * 1024**2)
         st = vtu.stat()
@@ -180,7 +180,7 @@ with tempfile.TemporaryDirectory(prefix='isogaze-gates-') as tmp:
         vtu.unlink()
 
     if any(m in modes for m in ('composite', 'composite_full', 'composite_assemble')):
-        # 1.5 GiB composite: 30 physically allocated ~52 MiB VTU blocks (~1.56 GiB total).
+
         block_bytes = 52 * 1024**2
         block_count = 30
         if shutil.disk_usage(tmp).free < block_bytes * block_count + 1024**3:
@@ -191,7 +191,7 @@ with tempfile.TemporaryDirectory(prefix='isogaze-gates-') as tmp:
         tuples, block_sha, _ = write_varied_vtu(first_vtu, block_bytes)
         total_logical = first_vtu.stat().st_size
         total_alloc = first_vtu.stat().st_blocks * 512
-        # Write independent physical copies (not clones) by streaming bytes so APFS allocates real blocks.
+
         raw_chunk = first_vtu.read_bytes()
         for i in range(1, block_count):
             dst = comp_dir / f'block_{i:02d}.vtu'
@@ -221,14 +221,14 @@ with tempfile.TemporaryDirectory(prefix='isogaze-gates-') as tmp:
             arg = block_count if mode != 'composite' else block_count - 1
             cmd = [str(BINARY), mode, str(manifest), str(arg), str(tuples)]
             if mode == 'composite_assemble':
-                # Alternate which of preview/assembly runs first to spread cache-warmth bias.
+
                 cmd += [str(tuples * 24), 'preview_first' if trial % 2 == 0 else 'assemble_first']
             run_timed(cmd, writer, mode, trial)
         shutil.rmtree(comp_dir)
 
     if 'read_cancel_active' in modes:
-        # One ~192 MiB leaf; cancellation fires once the decoder has consumed >= 25% (verified by
-        # the reader's own byte counter), while a prior revision is published and must survive.
+
+
         cdir = tmp / 'cancel_active'
         cdir.mkdir()
         tuples, block_sha, _ = write_varied_vtu(cdir / 'big.vtu', 192 * 1024**2)
@@ -267,7 +267,7 @@ with tempfile.TemporaryDirectory(prefix='isogaze-gates-') as tmp:
                 f'insufficient free disk headroom: free={free_before}, need={a.physical_bytes + MIN_FREE_HEADROOM}'
             )
         phys = tmp / 'physical_2x_ram.bin'
-        # Write repeating 8-byte pattern [1..8] (sum=36 per 8 bytes) in 8 MiB writes.
+
         pattern_8 = bytes([1, 2, 3, 4, 5, 6, 7, 8])
         buf_8m = pattern_8 * (1024 * 1024)
         full_chunks, rem = divmod(a.physical_bytes, len(buf_8m))
@@ -286,7 +286,7 @@ with tempfile.TemporaryDirectory(prefix='isogaze-gates-') as tmp:
         )
         if st.st_blocks * 512 < st.st_size:
             raise SystemExit('physical file appears sparse; expected full physical allocation')
-        # 1. Selected 512 MiB ROI at end of >2x RAM physically stored file (a.trials runs).
+
         roi_len = a.physical_selected_bytes
         roi_off = st.st_size - roi_len
         expected_roi_sum = (roi_len // 8) * 36
@@ -301,7 +301,7 @@ with tempfile.TemporaryDirectory(prefix='isogaze-gates-') as tmp:
                 str(expected_roi_sum),
             ]
             run_timed(cmd, writer, 'physical_stream_roi', trial)
-        # 2. Full sequential streaming pass over ALL 16.25 GiB (1 expensive pass verifying bounded RSS).
+
         expected_full_sum = (st.st_size // 8) * 36
         cmd = [
             str(BINARY),

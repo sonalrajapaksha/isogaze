@@ -238,7 +238,7 @@ fn fault_injected_allocation_refusal_preserves_budget_and_recovery() {
         ..Resources::default()
     });
     let token = CancellationToken::default();
-    // Fault-inject allocation refusal for buffers > 4 bytes.
+
     assert!(matches!(
         stream_file_range_with_fault_limit(
             &mut file,
@@ -251,7 +251,7 @@ fn fault_injected_allocation_refusal_preserves_budget_and_recovery() {
         ),
         Err(StreamError::Allocation)
     ));
-    // Lease must be fully released and process remains healthy for a smaller chunked retry.
+
     assert_eq!(budget.used(), Resources::default());
     let mut recovered = Vec::new();
     let bytes = stream_file_range_with_fault_limit(

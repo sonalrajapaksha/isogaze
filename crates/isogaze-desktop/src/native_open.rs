@@ -9,7 +9,6 @@ use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
-/// Supported desktop dataset source formats (native VTK XML and supervised VTK adapter).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceKind {
     VtuAscii,
@@ -100,7 +99,6 @@ impl RecentSources {
     }
 }
 
-/// Discovers bundled Phase 02, 03 & 04 fixtures relative to the current directory or workspace root.
 pub fn discover_workspace_fixtures() -> Vec<PathBuf> {
     let candidates = [
         "fixtures/phase-03/openfoam-channel/channel.pvd",

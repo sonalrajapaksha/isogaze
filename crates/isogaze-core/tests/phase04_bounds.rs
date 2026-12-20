@@ -38,7 +38,6 @@ fn streaming_bounds_match_full_dataset_and_reject_bad_points() {
         Err(BoundsError::Payload(_))
     ));
 
-    // Markup / entity reference inside point payload must be rejected.
     let entity = dir.join("entity.vtu");
     let entity_data = std::fs::read_to_string(&fixture)
         .unwrap()
@@ -49,7 +48,6 @@ fn streaming_bounds_match_full_dataset_and_reject_bad_points() {
         Err(BoundsError::Payload(_))
     ));
 
-    // Invalid XML / metadata AFTER <Points> must still be caught in the single pass.
     let bad_after = dir.join("bad_after.vtu");
     let bad_after_xml = r#"<VTKFile type="UnstructuredGrid"><UnstructuredGrid><Piece NumberOfPoints="1" NumberOfCells="1"><Points><DataArray type="Float64" NumberOfComponents="3" format="ascii">1.5 -2.5 3.25</DataArray></Points><Cells><DataArray type="Float64" Name="connectivity" format="ascii">0</DataArray></Cells></Piece></UnstructuredGrid></VTKFile>"#;
     std::fs::write(&bad_after, bad_after_xml).unwrap();
@@ -68,7 +66,6 @@ fn bounds_discovery_respects_budget_and_cancellation() {
     let fixture =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu");
 
-    // Pre-cancelled token returns Cancelled immediately.
     let cancelled = CancellationToken::default();
     cancelled.cancel();
     assert!(matches!(
@@ -76,7 +73,6 @@ fn bounds_discovery_respects_budget_and_cancellation() {
         Err(BoundsError::Cancelled)
     ));
 
-    // Too-small budget refuses without opening.
     let tiny = Budget::new(Resources {
         memory: 1024,
         disk: 0,
@@ -89,7 +85,6 @@ fn bounds_discovery_respects_budget_and_cancellation() {
     assert_eq!(tiny.used(), Resources::default());
     assert!(tiny.snapshot().refusals >= 2);
 
-    // Tight 64 KiB budget succeeds via minimum buffer fallback and releases lease.
     let tight = Budget::new(Resources {
         memory: 64 * 1024,
         disk: 0,

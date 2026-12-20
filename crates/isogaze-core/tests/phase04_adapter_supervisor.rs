@@ -9,6 +9,7 @@ use isogaze_core::{
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -16,13 +17,15 @@ use std::{
 struct TestDir(PathBuf);
 impl TestDir {
     fn new() -> Self {
+        static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "isogaze-supervisor-test-{}-{}",
+            "isogaze-supervisor-test-{}-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
-                .as_nanos()
+                .as_nanos(),
+            NEXT_DIR.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir(&dir).unwrap();
         Self(dir)

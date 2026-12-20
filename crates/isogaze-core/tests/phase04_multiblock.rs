@@ -43,7 +43,6 @@ fn selects_nested_leaf_without_visiting_other_files() {
         catalog.lookup_block_linear(&[2, 5])
     );
 
-    // Indexed paged children and search.
     let root_page = catalog.children_page(&[], 0, 10).unwrap();
     assert_eq!(root_page.total, 2);
     assert!(root_page.items[0].is_leaf);
@@ -134,7 +133,6 @@ fn disposable_index_accelerates_reload_and_invalidates_on_version_or_source_chan
         Some((DISPOSABLE_INDEX_VERSION, original_xml.len() as u64, 3))
     );
 
-    // Matching version + source fingerprint loads from disposable index without XML parse.
     let (reloaded, stats) = MultiblockCatalog::open_with_disposable_index(
         &manifest,
         &index,
@@ -153,7 +151,6 @@ fn disposable_index_accelerates_reload_and_invalidates_on_version_or_source_chan
         vec![0, 1]
     );
 
-    // Version bump invalidates disposable cache cleanly and falls back to original XML.
     let (fallback, stats) = MultiblockCatalog::open_with_disposable_index(
         &manifest,
         &index,
@@ -164,12 +161,10 @@ fn disposable_index_accelerates_reload_and_invalidates_on_version_or_source_chan
     assert!(!stats.used_cache);
     assert_eq!(fallback.block_count(), 3);
 
-    // Rollback removes disposable index while leaving original manifest untouched.
     remove_disposable_index(&index).unwrap();
     assert!(!index.exists());
     assert_eq!(fs::read_to_string(&manifest).unwrap(), original_xml);
 
-    // Budget-admitted open and leaf read hold and release reservations.
     let fixture =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu");
     fs::copy(fixture, dir.join("cube.vtu")).unwrap();

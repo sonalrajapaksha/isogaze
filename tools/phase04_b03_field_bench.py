@@ -23,7 +23,7 @@ import time
 
 ROOT = Path(__file__).resolve().parent.parent
 CLI = ROOT / 'target/release/isogaze'
-BLOCK_VALUES = 1_000_000  # field values per repeated block; N must be a multiple of this
+BLOCK_VALUES = 1_000_000
 
 p = argparse.ArgumentParser()
 p.add_argument('--out', type=Path, required=True)
@@ -41,7 +41,7 @@ if sys.platform != 'darwin':
 
 ram = int(subprocess.check_output(['sysctl', '-n', 'hw.memsize']))
 target = int(ram * args.ram_multiple)
-# Points text is 6 B/point ("0 0 0 "); the field block is measured so N is exact.
+
 field_block = b''.join(
     b'%d%s' % (i, b'\n' if i % 10 == 9 else b' ') for i in range(1000)) * (BLOCK_VALUES * args.components // 1000)
 points_block = b'0 0 0 ' * BLOCK_VALUES
@@ -150,7 +150,7 @@ with tempfile.TemporaryDirectory(prefix='isogaze-b03-', dir=tmp_root) as d:
     r, res = run('recovery-after-refusal', 0, base)
     if r.returncode or res.get('count') != expected_values:
         raise SystemExit('recovery run failed')
-    # A non-streamable request (full decode) must refuse rather than exhaust memory.
+
     run('nonstreamable-validate', 0, ['validate', str(fixture)])
     meta['load_after'] = os.getloadavg()
     meta['free_after_runs'] = shutil.disk_usage(tmp_root).free

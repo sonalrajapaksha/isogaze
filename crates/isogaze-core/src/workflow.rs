@@ -500,8 +500,6 @@ pub fn execute_and_publish_workflow(
 
 /// Safe-opens a saved project file, optionally enforces source SHA-256 identity, opens the
 /// referenced source, and executes the exact workflow.
-/// Opens a `.vtu` or `.pvd` source after reserving its decode and renderer budgets. Refusal
-/// happens after the metadata-only catalog pass and before any payload is decoded.
 pub fn open_source_admitted(
     path: impl AsRef<Path>,
     budgets: &ProductBudgets,
@@ -519,8 +517,6 @@ pub fn open_source_admitted(
     Ok((open_source(path)?, admission))
 }
 
-/// `run_project_file` with the source admitted against `budgets`. The returned admission must
-/// be held while the opened source and its outputs are in use.
 pub fn run_project_file_admitted(
     project_path: impl AsRef<Path>,
     revision: u64,

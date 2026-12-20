@@ -195,7 +195,7 @@ def plan_target_layout(args, free_before):
     sample_p_len = 256 + ncells * 12
     p_alloc = align_up_4k(sample_p_len)
     slots = args.partitions * args.times
-    # Estimate constant/polyMesh overhead roughly (~5 files * 4KB..1MB per partition)
+
     pts, fcs, own, nei, bnd = make_hex_polymesh(nx, ny, nz, 0)
     mesh_alloc = args.partitions * sum(align_up_4k(len(x)) for x in (pts, fcs, own, nei, bnd))
     remaining = max(0, effective_target - mesh_alloc - slots * p_alloc)
@@ -245,7 +245,7 @@ def make_case(case, args, excluded_count, headroom_guard_bytes):
     ).encode('ascii')
     p_footer = b'\n)\n;\nboundaryField\n{\n walls { type zeroGradient; }\n}\n'
 
-    # Base mesh templates (faces/owner/neighbour/boundary are identical across partitions; points shifted by rank*nx)
+
     _, fcs_s, own_s, nei_s, bnd_s = make_hex_polymesh(nx, ny, nz, 0)
     fcs_b = fcs_s.encode('ascii')
     own_b = own_s.encode('ascii')
@@ -292,7 +292,7 @@ def make_case(case, args, excluded_count, headroom_guard_bytes):
                 write_counted(t / fname, body)
         return file_count, logical_bytes, allocated_bytes
 
-    total_files = 1  # case.foam
+    total_files = 1
     total_logical = 0
     total_allocated = 0
     with ThreadPoolExecutor(max_workers=min(args.workers, args.partitions)) as pool:
@@ -353,7 +353,7 @@ def verify(output, step, args):
             raise RuntimeError('wrong cell arity')
         conn = vtk_to_numpy(grid.GetCells().GetConnectivityArray()).reshape(expected_cells, 8)
         pts = vtk_to_numpy(grid.GetPoints().GetData())
-        cell_pts = pts[conn]  # (expected_cells, 8, 3)
+        cell_pts = pts[conn]
         mins = cell_pts.min(axis=1)
         maxs = cell_pts.max(axis=1)
         if not np.all((maxs - mins) == 1.0):

@@ -102,13 +102,28 @@ fn render_admission_refusal_preserves_existing_admission() {
 
 #[test]
 fn malformed_budget_override_is_an_error_not_a_default() {
-    // Child-process free: parse the same path through the public detector with a bad value.
-    let dir = std::env::temp_dir();
-    // SAFETY: this test binary runs this test alone for this variable.
-    unsafe { std::env::set_var(isogaze_core::admission::ENV_SHARED_BUDGET, "lots") };
-    let result = ProductBudgets::detect(&dir);
-    unsafe { std::env::remove_var(isogaze_core::admission::ENV_SHARED_BUDGET) };
-    assert!(matches!(result, Err(AdmissionError::Estimate { .. })));
+    const CHILD: &str = "ISOGAZE_TEST_MALFORMED_BUDGET_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        assert!(matches!(
+            ProductBudgets::detect(&std::env::temp_dir()),
+            Err(AdmissionError::Estimate { .. })
+        ));
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "malformed_budget_override_is_an_error_not_a_default",
+        ])
+        .env(CHILD, "1")
+        .env(isogaze_core::admission::ENV_SHARED_BUDGET, "lots")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}"
+    );
 }
 
 #[cfg(unix)]
@@ -144,7 +159,7 @@ mod worker_memory {
         dir
     }
     const BALLOON: &str = "import json,sys,time\nblock=bytearray(300*1024*1024)\nfor i in range(0,len(block),4096): block[i]=1\ntime.sleep(30)\n";
-    // The pause keeps the worker alive across several 10 ms polls so a sample is guaranteed.
+
     const SUCCESS: &str = "import json,sys,shutil,time\ntime.sleep(0.25)\np=json.load(open(sys.argv[2]));shutil.copyfile(p['source'],p['output']);json.dump({'status':'ok'},open(sys.argv[4],'x'))\n";
 
     #[test]

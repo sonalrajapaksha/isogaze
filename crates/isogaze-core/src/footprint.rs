@@ -1,16 +1,6 @@
-//! Sampling of an adapter process group's memory footprint.
-//!
-//! macOS reports `phys_footprint` through libproc, the figure Activity Monitor and
-//! `/usr/bin/time -l` call "peak memory footprint". Linux reports resident set size from
-//! `/proc`. Samples are taken by the supervisor's poll loop, so a spike shorter than one poll
-//! interval can be missed. Other platforms have no sampler and callers must refuse a limit.
-
-/// One observation of a process group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FootprintSample {
-    /// Sum over live group members at this instant.
     pub current: u64,
-    /// Largest value the kernel has recorded for the group leader, when the platform tracks it.
     pub leader_peak: u64,
 }
 
@@ -20,12 +10,10 @@ impl FootprintSample {
     }
 }
 
-/// Whether this build can sample a process group's memory at all.
 pub const fn sampling_available() -> bool {
     cfg!(any(target_os = "macos", target_os = "linux"))
 }
 
-/// What the figure measures on this platform, for evidence labels.
 pub const fn metric_name() -> &'static str {
     if cfg!(target_os = "macos") {
         "phys_footprint"
@@ -41,8 +29,6 @@ pub fn sample_group(leader: i32) -> Option<FootprintSample> {
     use std::ffi::c_void;
     let mut pids = [0i32; 1024];
     let bytes = unsafe {
-        // `proc_listpgrppids` returns a count rather than bytes; the underlying call with
-        // PROC_PGRP_ONLY (2) returns bytes, which is what the arithmetic below expects.
         libc::proc_listpids(
             2,
             leader as u32,
@@ -101,7 +87,7 @@ pub fn sample_group(leader: i32) -> Option<FootprintSample> {
         let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
             continue;
         };
-        // The command name may contain spaces; fields after the closing parenthesis are fixed.
+
         let Some(rest) = stat.rsplit_once(')').map(|(_, rest)| rest) else {
             continue;
         };
