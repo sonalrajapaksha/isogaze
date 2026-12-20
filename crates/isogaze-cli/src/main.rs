@@ -808,8 +808,12 @@ fn validate_via_adapter(
         authority.current(),
     )
     .map_err(CliError::from_adapter)?;
-    let _render = budgets
-        .admit_render(&result.dataset, &path.display().to_string())
+    let _admission = budgets
+        .admit_estimate(
+            isogaze_core::admission::SourceEstimate::from_dataset(&result.dataset),
+            1,
+            &path.display().to_string(),
+        )
         .map_err(CliError::from_admission)?;
     print_report(&path.display().to_string(), &result.dataset);
     report_resources(&budgets, result.peak_footprint);
