@@ -143,7 +143,8 @@ mod worker_memory {
         dir
     }
     const BALLOON: &str = "import json,sys,time\nblock=bytearray(300*1024*1024)\nfor i in range(0,len(block),4096): block[i]=1\ntime.sleep(30)\n";
-    const SUCCESS: &str = "import json,sys,shutil\np=json.load(open(sys.argv[2]));shutil.copyfile(p['source'],p['output']);json.dump({'status':'ok'},open(sys.argv[4],'x'))\n";
+    // The pause keeps the worker alive across several 10 ms polls so a sample is guaranteed.
+    const SUCCESS: &str = "import json,sys,shutil,time\ntime.sleep(0.25)\np=json.load(open(sys.argv[2]));shutil.copyfile(p['source'],p['output']);json.dump({'status':'ok'},open(sys.argv[4],'x'))\n";
 
     #[test]
     fn worker_over_limit_is_killed_and_nothing_stays_reserved() {

@@ -66,6 +66,10 @@ pub enum AdmissionError {
     },
     #[error("cannot size {path}: {reason}")]
     Estimate { path: PathBuf, reason: String },
+    #[error(transparent)]
+    Vtu(#[from] VtkXmlError),
+    #[error(transparent)]
+    Series(#[from] SeriesError),
     #[error("request cancelled")]
     Cancelled,
 }
@@ -241,7 +245,7 @@ impl ProductBudgets {
 
     /// Admit decoding every frame of a PVD series (full-series consumers such as `history`).
     pub fn admit_pvd_series(&self, path: &Path) -> Result<SourceAdmission, AdmissionError> {
-        let catalog = catalog_vtu_series(path).map_err(|e| series_error(path, e))?;
+        let catalog = catalog_vtu_series(path)?;
         let estimate = pvd_frame_estimate(path, &catalog)?;
         self.admit_estimate(
             estimate,
@@ -252,7 +256,7 @@ impl ProductBudgets {
 
     /// Admit decoding one PVD frame (selective readers).
     pub fn admit_pvd_frame(&self, path: &Path) -> Result<SourceAdmission, AdmissionError> {
-        let catalog = catalog_vtu_series(path).map_err(|e| series_error(path, e))?;
+        let catalog = catalog_vtu_series(path)?;
         let estimate = pvd_frame_estimate(path, &catalog)?;
         self.admit_estimate(estimate, 1, &path.display().to_string())
     }
@@ -286,15 +290,12 @@ impl ProductBudgets {
 
 fn vtu_estimate(path: &Path) -> Result<SourceEstimate, AdmissionError> {
     let file_bytes = std::fs::metadata(path)
-        .map_err(|e| AdmissionError::Estimate {
+        .map_err(|source| VtkXmlError::Io {
             path: path.to_path_buf(),
-            reason: e.to_string(),
+            source,
         })?
         .len();
-    let catalog = catalog_vtu_ascii(path).map_err(|e: VtkXmlError| AdmissionError::Estimate {
-        path: path.to_path_buf(),
-        reason: e.to_string(),
-    })?;
+    let catalog = catalog_vtu_ascii(path)?;
     Ok(SourceEstimate {
         points: catalog.number_of_points as u64,
         cells: catalog.number_of_cells as u64,
@@ -314,9 +315,9 @@ fn pvd_frame_estimate(
             reason: "series has no frames".into(),
         })?;
     let file_bytes = std::fs::metadata(&first.resolved_path)
-        .map_err(|e| AdmissionError::Estimate {
+        .map_err(|source| SeriesError::Io {
             path: first.resolved_path.clone(),
-            reason: e.to_string(),
+            source,
         })?
         .len();
     Ok(SourceEstimate {
@@ -324,13 +325,6 @@ fn pvd_frame_estimate(
         cells: catalog.reference_frame.number_of_cells as u64,
         file_bytes,
     })
-}
-
-fn series_error(path: &Path, error: SeriesError) -> AdmissionError {
-    AdmissionError::Estimate {
-        path: path.to_path_buf(),
-        reason: error.to_string(),
-    }
 }
 
 fn env_bytes(name: &str) -> Result<Option<u64>, AdmissionError> {

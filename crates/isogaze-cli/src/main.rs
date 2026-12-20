@@ -10,6 +10,7 @@ use isogaze_core::{
     adapter::{
         AdapterConfig, AdapterError, AdapterFormat, AdapterRequest, inspect_adapter, read_adapter,
     },
+    admission::{AdmissionError, ProductBudgets},
     catalog::catalog_vtu_ascii,
     execution::ExecutionError,
     export::{
@@ -21,14 +22,17 @@ use isogaze_core::{
     project::{PreviewProject, ProjectError, QualityMode, SourceKind, json_escape},
     publication::PublicationSink,
     recipe::{RecipeError, execute_f_cube_recipe},
-    resources::{Budget, ResourceError, Resources},
+    resources::ResourceError,
     synthetic::unit_cube_pressure,
     vtk_multiblock::{MultiblockCatalog, MultiblockError},
-    vtk_series::{SeriesError, SourceGeneration, catalog_vtu_series, read_vtu_series},
+    vtk_series::{
+        SeriesError, SourceGeneration, catalog_vtu_series, read_selected_vtu_frame,
+        read_selected_vtu_frame_projected, read_vtu_series,
+    },
     vtk_xml::{VtkXmlError, read_vtu_ascii, read_vtu_ascii_projected_reader},
     workflow::{
         WorkflowError, WorkflowOutputs, default_project_for_source, execute_and_publish_workflow,
-        execute_workflow, open_source, run_project_file,
+        execute_workflow, open_source_admitted, run_project_file_admitted,
     },
 };
 
@@ -36,6 +40,8 @@ const EXIT_INVALID_INPUT: u8 = 2;
 const EXIT_UNSUPPORTED: u8 = 3;
 const EXIT_CANCELLED: u8 = 4;
 const EXIT_RUNTIME_IO: u8 = 5;
+/// A resource budget or worker memory limit refused the request before it changed anything.
+const EXIT_REFUSED: u8 = 6;
 
 const USAGE: &str = "usage: isogaze demo | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
 
@@ -150,6 +156,7 @@ impl CliError {
                 code: EXIT_UNSUPPORTED,
                 message: error.to_string(),
             },
+            WorkflowError::Admission(e) => Self::from_admission(e),
             WorkflowError::Vtu(e) => Self::from_vtu(e),
             WorkflowError::Series(e) => Self::from_series(e),
             WorkflowError::Project(e) => Self::from_project(e),
@@ -212,8 +219,32 @@ impl CliError {
         }
     }
 
+    fn from_admission(error: AdmissionError) -> Self {
+        match error {
+            AdmissionError::Vtu(e) => return Self::from_vtu(e),
+            AdmissionError::Series(e) => return Self::from_series(e),
+            _ => {}
+        }
+        let code = match error {
+            AdmissionError::Refused { .. } => EXIT_REFUSED,
+            AdmissionError::Cancelled => EXIT_CANCELLED,
+            AdmissionError::Estimate { .. }
+            | AdmissionError::Vtu(_)
+            | AdmissionError::Series(_) => EXIT_INVALID_INPUT,
+        };
+        Self {
+            code,
+            message: error.to_string(),
+        }
+    }
+
     fn from_adapter(error: AdapterError) -> Self {
         match error {
+            AdapterError::WorkerMemory { .. }
+            | AdapterError::Resource(ResourceError::TooLarge | ResourceError::Busy) => Self {
+                code: EXIT_REFUSED,
+                message: error.to_string(),
+            },
             AdapterError::Unavailable(_) | AdapterError::Unsupported(_) => Self {
                 code: EXIT_UNSUPPORTED,
                 message: error.to_string(),
@@ -295,6 +326,32 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
         "benchmark" if !rest.is_empty() => benchmark(rest),
         _ => Err(CliError::invalid(USAGE)),
     }
+}
+
+/// Product budgets for this process; limits derive from host memory, staging free space and
+/// the `ISOGAZE_*_BUDGET_BYTES` overrides.
+fn product_budgets() -> Result<ProductBudgets, CliError> {
+    ProductBudgets::detect(&env::temp_dir()).map_err(CliError::from_admission)
+}
+
+/// With `ISOGAZE_RESOURCE_REPORT=1`, writes one JSON line to stderr naming the budget limits,
+/// what is held at this moment, and the adapter worker's sampled peak footprint.
+fn report_resources(budgets: &ProductBudgets, worker_peak: Option<u64>) {
+    if env::var_os("ISOGAZE_RESOURCE_REPORT").is_none() {
+        return;
+    }
+    let (limit, held) = (budgets.limits(), budgets.held());
+    let peak = worker_peak.map_or_else(|| "null".to_string(), |v| v.to_string());
+    eprintln!(
+        r#"{{"resource_report":{{"limit":{{"memory":{},"staging":{},"shared":{}}},"held":{{"memory":{},"staging":{},"shared":{}}},"worker_peak_footprint":{peak},"worker_metric":"{}"}}}}"#,
+        limit.memory,
+        limit.disk,
+        limit.shared,
+        held.memory,
+        held.disk,
+        held.shared,
+        isogaze_core::footprint::metric_name(),
+    );
 }
 
 fn demo() -> Result<(), CliError> {
@@ -565,6 +622,10 @@ fn validate(args: &[String]) -> Result<(), CliError> {
     }
 
     if SourceKind::from_path(path_ref) == Some(SourceKind::Vtu) {
+        let budgets = product_budgets()?;
+        let _admission = budgets
+            .admit_vtu(path_ref)
+            .map_err(CliError::from_admission)?;
         let data = match projection.as_deref() {
             Some(fields) => {
                 let file = File::open(path_ref).map_err(|source| {
@@ -579,20 +640,28 @@ fn validate(args: &[String]) -> Result<(), CliError> {
         }
         .map_err(CliError::from_vtu)?;
         print_report(path, &data);
+        report_resources(&budgets, None);
         return Ok(());
     }
     if SourceKind::from_path(path_ref) == Some(SourceKind::Pvd) {
-        let series = read_vtu_series(path).map_err(CliError::from_series)?;
+        // Selective path: scan the manifest, admit one frame, decode only that frame file.
+        let catalog = catalog_vtu_series(path).map_err(CliError::from_series)?;
         let idx = match time {
-            Some(t) => series
-                .frame_index_for_time(t)
+            Some(t) => nearest_frame(&catalog.frames, t)
                 .ok_or_else(|| CliError::invalid(format!("time {t} is not valid for series")))?,
             None => 0,
         };
-        let frame = series
-            .frame_at(idx)
-            .ok_or_else(|| CliError::invalid("series contains no frames"))?;
-        print_report(path, &frame.dataset);
+        let budgets = product_budgets()?;
+        let _admission = budgets
+            .admit_pvd_frame(path_ref)
+            .map_err(CliError::from_admission)?;
+        let selected = match projection.as_deref() {
+            Some(fields) => read_selected_vtu_frame_projected(path, idx, 1, Some(fields)),
+            None => read_selected_vtu_frame(path, idx, 1),
+        }
+        .map_err(CliError::from_series)?;
+        print_report(path, &selected.frame.dataset);
+        report_resources(&budgets, None);
         return Ok(());
     }
     if is_vtm_path(path_ref) {
@@ -605,10 +674,40 @@ fn validate(args: &[String]) -> Result<(), CliError> {
                 .map(|b| b.indices.clone())
                 .ok_or_else(|| CliError::invalid("multiblock manifest has no leaves"))?,
         };
+        let leaf_bytes = catalog
+            .blocks
+            .iter()
+            .find(|b| b.indices == indices)
+            .and_then(|b| std::fs::metadata(path_ref.with_file_name(&b.file)).ok())
+            .map_or(0, |m| m.len());
+        let budgets = product_budgets()?;
+        let mut admission = budgets
+            .admit_estimate(
+                isogaze_core::admission::SourceEstimate {
+                    points: 0,
+                    cells: 0,
+                    file_bytes: leaf_bytes.saturating_mul(4),
+                },
+                1,
+                &path.to_string(),
+            )
+            .map_err(CliError::from_admission)?;
         let data = catalog
             .read_block(&indices, 1, projection.as_deref())
             .map_err(CliError::from_multiblock)?;
+        admission
+            .extend(
+                &budgets,
+                isogaze_core::resources::Resources {
+                    shared: isogaze_core::admission::SourceEstimate::from_dataset(&data)
+                        .render_shared(),
+                    ..Default::default()
+                },
+                &path.to_string(),
+            )
+            .map_err(CliError::from_admission)?;
         print_report(path, &data);
+        report_resources(&budgets, None);
         return Ok(());
     }
     if let Some(fmt) = AdapterFormat::detect_from_path(path_ref) {
@@ -620,6 +719,17 @@ fn validate(args: &[String]) -> Result<(), CliError> {
             "unsupported source format for '{path}'; supported formats are .vtu, .pvd, .vtm, .foam, .vtkhdf, and .e/.exo/.ex2"
         ),
     })
+}
+
+fn nearest_frame(frames: &[isogaze_core::vtk_series::PvdFrameCatalog], t: f64) -> Option<usize> {
+    if !t.is_finite() {
+        return None;
+    }
+    frames
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| (a.time - t).abs().total_cmp(&(b.time - t).abs()))
+        .map(|(index, _)| index)
 }
 
 fn validate_via_adapter(
@@ -659,26 +769,22 @@ fn validate_via_adapter(
         time,
         fields,
     };
-    let disk_budget = config
-        .output_limit
-        .saturating_mul(2)
-        .saturating_add(64 * 1024);
-    let budget = Budget::new(Resources {
-        memory: config.memory_reservation,
-        disk: disk_budget,
-        ..Resources::default()
-    });
+    let budgets = product_budgets()?;
     let authority = SourceGeneration::default();
     let result = read_adapter(
         &config,
         &request,
-        &budget,
+        budgets.budget(),
         &token,
         &authority,
         authority.current(),
     )
     .map_err(CliError::from_adapter)?;
+    let _render = budgets
+        .admit_render(&result.dataset, &path.display().to_string())
+        .map_err(CliError::from_admission)?;
     print_report(&path.display().to_string(), &result.dataset);
+    report_resources(&budgets, result.peak_footprint);
     Ok(())
 }
 
@@ -700,6 +806,10 @@ fn history(args: &[String]) -> Result<(), CliError> {
         i += 1;
     }
 
+    let budgets = product_budgets()?;
+    let _admission = budgets
+        .admit_pvd_series(Path::new(path))
+        .map_err(CliError::from_admission)?;
     let series = read_vtu_series(path).map_err(CliError::from_series)?;
     let history = series
         .probe_point_scalar_history(&field, point)
@@ -733,6 +843,10 @@ fn history(args: &[String]) -> Result<(), CliError> {
 }
 
 fn recipe(path: &str) -> Result<(), CliError> {
+    let budgets = product_budgets()?;
+    let _admission = budgets
+        .admit_vtu(Path::new(path))
+        .map_err(CliError::from_admission)?;
     let dataset = read_vtu_ascii(path, 1).map_err(CliError::from_vtu)?;
     let report = execute_f_cube_recipe(&dataset, 1, &CancellationToken::default())
         .map_err(CliError::from_recipe)?;
@@ -876,7 +990,9 @@ fn save_project(args: &[String]) -> Result<(), CliError> {
 
     let out_path =
         out_path.ok_or_else(|| CliError::invalid("save-project requires --out <path>"))?;
-    let source = open_source(source_path).map_err(CliError::from_workflow)?;
+    let budgets = product_budgets()?;
+    let (source, _admission) =
+        open_source_admitted(source_path, &budgets).map_err(CliError::from_workflow)?;
     let mut project =
         default_project_for_source(&source, &out_path).map_err(CliError::from_workflow)?;
 
@@ -980,8 +1096,9 @@ fn execute_project(args: &[String]) -> Result<(), CliError> {
     if cancel_before_run {
         token.cancel();
     }
-    let (loaded, _source, outputs) =
-        run_project_file(project_path, revision, strict_fingerprint, &token)
+    let budgets = product_budgets()?;
+    let (loaded, _source, outputs, _admission) =
+        run_project_file_admitted(project_path, revision, strict_fingerprint, &token, &budgets)
             .map_err(CliError::from_workflow)?;
 
     println!(
@@ -1053,9 +1170,15 @@ fn export_project(args: &[String]) -> Result<(), CliError> {
     }
 
     let run_token = CancellationToken::default();
-    let (loaded, _source, outputs) =
-        run_project_file(project_path, revision, strict_fingerprint, &run_token)
-            .map_err(CliError::from_workflow)?;
+    let budgets = product_budgets()?;
+    let (loaded, _source, outputs, _admission) = run_project_file_admitted(
+        project_path,
+        revision,
+        strict_fingerprint,
+        &run_token,
+        &budgets,
+    )
+    .map_err(CliError::from_workflow)?;
 
     let export_token = CancellationToken::default();
     if cancel_before_commit {
@@ -1171,7 +1294,9 @@ fn benchmark(args: &[String]) -> Result<(), CliError> {
     let b02_p95_ms = catalog_us[((trials * 95).div_ceil(100)).saturating_sub(1)] as f64 / 1000.0;
 
     // Open full source for B09 and B12 checks.
-    let source = open_source(path).map_err(CliError::from_workflow)?;
+    let budgets = product_budgets()?;
+    let (source, _admission) =
+        open_source_admitted(path, &budgets).map_err(CliError::from_workflow)?;
     let dummy_project_path = std::path::Path::new(path)
         .parent()
         .unwrap_or_else(|| std::path::Path::new("."))

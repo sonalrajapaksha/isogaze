@@ -174,6 +174,7 @@ pub struct SupervisedExit {
     /// `None` when cancelled or killed for exceeding the memory limit.
     pub status: Option<ExitStatus>,
     /// Largest footprint observed by polling the process group, when the platform can sample it.
+    /// A worker that exits within one poll interval can finish with no sample (`None`).
     pub peak_footprint: Option<u64>,
     /// The group was killed because a sample exceeded the requested limit.
     pub over_limit: bool,

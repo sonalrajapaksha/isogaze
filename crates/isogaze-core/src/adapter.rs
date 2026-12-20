@@ -25,6 +25,8 @@ const MAX_RESPONSE_BYTES: u64 = 64 * 1024;
 pub const DEFAULT_ADAPTER_OUTPUT_LIMIT: u64 = 128 * 1024 * 1024;
 /// Default supervised adapter reservation and footprint limit (512 MiB).
 pub const DEFAULT_ADAPTER_MEMORY_RESERVATION: u64 = 512 * 1024 * 1024;
+/// Overrides the worker footprint limit and reservation for default-discovered configurations.
+pub const ENV_WORKER_MEMORY_LIMIT: &str = "ISOGAZE_WORKER_MEMORY_BYTES";
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
 /// Formats supported through the isolated VTK compatibility worker.
@@ -121,12 +123,25 @@ impl AdapterConfig {
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("python3"));
         let worker = find_worker_script()?;
+        let memory_reservation = match std::env::var(ENV_WORKER_MEMORY_LIMIT) {
+            Ok(raw) => raw
+                .trim()
+                .parse::<u64>()
+                .ok()
+                .filter(|v| *v > 0)
+                .ok_or_else(|| {
+                    AdapterError::InvalidRequest(format!(
+                        "{ENV_WORKER_MEMORY_LIMIT} must be a positive byte count, got '{raw}'"
+                    ))
+                })?,
+            Err(_) => DEFAULT_ADAPTER_MEMORY_RESERVATION,
+        };
         Ok(Self {
             interpreter,
             worker,
             temporary_root: std::env::temp_dir(),
             output_limit: DEFAULT_ADAPTER_OUTPUT_LIMIT,
-            memory_reservation: DEFAULT_ADAPTER_MEMORY_RESERVATION,
+            memory_reservation,
         })
     }
 }
