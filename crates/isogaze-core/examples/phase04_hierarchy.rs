@@ -34,10 +34,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let start = Instant::now();
         let catalog = MultiblockCatalog::open(path)?;
         let elapsed = start.elapsed().as_micros();
-        if catalog.blocks.len() != count || catalog.blocks[last].indices != target {
+        if catalog.block_count() != count
+            || catalog.block(last).map(|b| b.indices) != Some(target.to_vec())
+        {
             return Err("catalog mismatch".into());
         }
-        println!("open,{count},{trial},{elapsed},{}", catalog.blocks.len());
+        println!("open,{count},{trial},{elapsed},{}", catalog.block_count());
 
         if !built_index {
             catalog.write_disposable_index(path, &index_path)?;
@@ -51,12 +53,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &CancellationToken::default(),
         )?;
         let elapsed = start.elapsed().as_micros();
-        if !stats.used_cache || idx_catalog.blocks.len() != count {
+        if !stats.used_cache || idx_catalog.block_count() != count {
             return Err("disposable index reload failed".into());
         }
         println!(
             "open_indexed,{count},{trial},{elapsed},{}",
-            idx_catalog.blocks.len()
+            idx_catalog.block_count()
         );
 
         // Lazy page expansion of the last parent group (100 rows).
@@ -168,6 +170,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 read.dataset.points.len()
             );
         }
+    }
+    catalog_for_index(path, &index_path)?;
+    for trial in 0..trials {
+        let token = CancellationToken::default();
+        let worker_token = token.clone();
+        let (manifest, index) = (path.to_string(), index_path.clone());
+        let worker = thread::spawn(move || {
+            MultiblockCatalog::open_with_disposable_index(
+                manifest,
+                index,
+                DISPOSABLE_INDEX_VERSION,
+                &worker_token,
+            )
+            .map(|_| ())
+        });
+        thread::sleep(Duration::from_micros(1500));
+        let start = Instant::now();
+        token.cancel();
+        let result = worker.join().map_err(|_| "worker panic")?;
+        let elapsed = start.elapsed().as_micros();
+        let outcome = match result {
+            Err(MultiblockError::Cancelled) => "cancelled",
+            Ok(()) => "finished_first",
+            Err(other) => return Err(format!("unexpected {other}").into()),
+        };
+        println!("cancel_indexed_open,{count},{trial},{elapsed},{outcome}");
     }
     let _ = remove_disposable_index(&index_path);
 

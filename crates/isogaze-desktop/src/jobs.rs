@@ -812,7 +812,7 @@ fn handle_command(
                             return;
                         }
                     };
-                    let Some(first) = catalog.blocks.first() else {
+                    let Some(first) = catalog.block(0) else {
                         let _ = event_tx.send(JobEvent::Failed {
                             job_id,
                             revision,

@@ -2,6 +2,7 @@
 use crate::{
     Association, Dataset,
     graph::CancellationToken,
+    multiblock_index::{self, LEAF_BIT, LeafStore, TreeNode},
     resources::{Budget, Lease, ResourceError, Resources},
     vtk_bounds::{BoundsError, catalog_vtu_ascii_with_bounds_admitted},
     vtk_series::{CountingReader, SeriesError, SourceGeneration, validate_relative_vtu_path},
@@ -14,7 +15,7 @@ use quick_xml::{
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
-    io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write},
+    io::{BufReader, Read},
     path::{Path, PathBuf},
     sync::atomic::AtomicU64,
     time::UNIX_EPOCH,
@@ -22,23 +23,13 @@ use std::{
 use thiserror::Error;
 
 const MANIFEST_READER_BUFFER_BYTES: usize = 256 * 1024;
-const INDEX_MAGIC: &[u8; 8] = b"IGMBIDX1";
-pub const DISPOSABLE_INDEX_VERSION: u32 = 1;
+pub const DISPOSABLE_INDEX_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockEntry {
     pub indices: Vec<usize>,
     pub name: Option<String>,
     pub file: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct TreeNode {
-    indices: Vec<usize>,
-    name: Option<String>,
-    leaf_index: Option<usize>,
-    children: Vec<usize>,
-    subtree_leaf_count: usize,
 }
 
 /// Summary of one direct child returned by lazy paged tree expansion.
@@ -70,12 +61,11 @@ pub struct IndexOpenStats {
 #[derive(Debug, Clone)]
 pub struct MultiblockCatalog {
     base: PathBuf,
-    pub blocks: Vec<BlockEntry>,
+    leaves: LeafStore,
     pub manifest_bytes_read: u64,
     generation: Option<(SourceGeneration, u64)>,
     nodes: Vec<TreeNode>,
     node_by_path: HashMap<Vec<usize>, usize>,
-    leaf_by_path: HashMap<Vec<usize>, usize>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -333,9 +323,9 @@ impl MultiblockCatalog {
         let mut nodes: Vec<TreeNode> = vec![TreeNode {
             indices: Vec::new(),
             name: None,
-            leaf_index: None,
             children: Vec::new(),
             subtree_leaf_count: 0,
+            leaf_sorted: Vec::new(),
         }];
         let mut node_by_path: HashMap<Vec<usize>, usize> = HashMap::new();
         node_by_path.insert(Vec::new(), 0);
@@ -395,14 +385,14 @@ impl MultiblockCatalog {
                             path_vec.push(idx);
                             let node_id = nodes.len();
                             let parent_node = *node_stack.last().unwrap();
-                            nodes[parent_node].children.push(node_id);
+                            nodes[parent_node].children.push(node_id as u32);
                             node_by_path.insert(path_vec.clone(), node_id);
                             nodes.push(TreeNode {
                                 indices: path_vec,
                                 name,
-                                leaf_index: None,
                                 children: Vec::new(),
                                 subtree_leaf_count: 0,
+                                leaf_sorted: Vec::new(),
                             });
                             if !is_empty {
                                 hierarchy.push(idx);
@@ -426,21 +416,15 @@ impl MultiblockCatalog {
                             path_vec.extend_from_slice(&hierarchy);
                             path_vec.push(idx);
                             let leaf_idx = blocks.len();
-                            let node_id = nodes.len();
+                            if leaf_idx >= LEAF_BIT as usize {
+                                return Err(MultiblockError::Unsupported("too many leaves".into()));
+                            }
                             let parent_node = *node_stack.last().unwrap();
-                            nodes[parent_node].children.push(node_id);
+                            nodes[parent_node].children.push(LEAF_BIT | leaf_idx as u32);
                             for &ancestor in &node_stack {
                                 nodes[ancestor].subtree_leaf_count += 1;
                             }
-                            node_by_path.insert(path_vec.clone(), node_id);
                             leaf_by_path.insert(path_vec.clone(), leaf_idx);
-                            nodes.push(TreeNode {
-                                indices: path_vec.clone(),
-                                name: name.clone(),
-                                leaf_index: Some(leaf_idx),
-                                children: Vec::new(),
-                                subtree_leaf_count: 1,
-                            });
                             blocks.push(BlockEntry {
                                 indices: path_vec,
                                 name,
@@ -492,12 +476,14 @@ impl MultiblockCatalog {
         drop(reader);
         Ok(Self {
             base,
-            blocks,
+            leaves: LeafStore::Eager {
+                blocks,
+                by_path: leaf_by_path,
+            },
             manifest_bytes_read: counted.bytes,
             generation: None,
             nodes,
             node_by_path,
-            leaf_by_path,
         })
     }
 
@@ -523,80 +509,23 @@ impl MultiblockCatalog {
     ) -> Result<u64, MultiblockError> {
         let manifest_path = manifest_path.as_ref();
         let index_path = index_path.as_ref();
-        let (src_len, src_mtime) = file_fingerprint(manifest_path)?;
-
+        let fingerprint = file_fingerprint(manifest_path)?;
+        let bytes = multiblock_index::encode(
+            version,
+            fingerprint,
+            &self.nodes,
+            &self.leaves,
+            &self.node_by_path,
+        )
+        .ok_or_else(|| MultiblockError::Unsupported("catalog is too large to index".into()))?;
         let tmp_path = index_path.with_extension(format!(
             "tmp-{}-{:?}",
             std::process::id(),
             std::thread::current().id()
         ));
-        let write_result = (|| -> std::io::Result<u64> {
-            let file = File::create(&tmp_path)?;
-            let mut w = BufWriter::with_capacity(256 * 1024, file);
-            w.write_all(INDEX_MAGIC)?;
-            w.write_all(&version.to_le_bytes())?;
-            w.write_all(&src_len.to_le_bytes())?;
-            w.write_all(&src_mtime.to_le_bytes())?;
-            w.write_all(&(self.blocks.len() as u64).to_le_bytes())?;
-            w.write_all(&(self.nodes.len() as u64).to_le_bytes())?;
-            for block in &self.blocks {
-                w.write_all(&(block.indices.len() as u32).to_le_bytes())?;
-                for &idx in &block.indices {
-                    w.write_all(&(idx as u64).to_le_bytes())?;
-                }
-                match &block.name {
-                    Some(name) => {
-                        w.write_all(&[1u8])?;
-                        w.write_all(&(name.len() as u32).to_le_bytes())?;
-                        w.write_all(name.as_bytes())?;
-                    }
-                    None => w.write_all(&[0u8])?,
-                }
-                w.write_all(&(block.file.len() as u32).to_le_bytes())?;
-                w.write_all(block.file.as_bytes())?;
-            }
-            for node in &self.nodes {
-                w.write_all(&(node.indices.len() as u32).to_le_bytes())?;
-                for &idx in &node.indices {
-                    w.write_all(&(idx as u64).to_le_bytes())?;
-                }
-                match &node.name {
-                    Some(name) => {
-                        w.write_all(&[1u8])?;
-                        w.write_all(&(name.len() as u32).to_le_bytes())?;
-                        w.write_all(name.as_bytes())?;
-                    }
-                    None => w.write_all(&[0u8])?,
-                }
-                match node.leaf_index {
-                    Some(li) => {
-                        w.write_all(&[1u8])?;
-                        w.write_all(&(li as u64).to_le_bytes())?;
-                    }
-                    None => w.write_all(&[0u8])?,
-                }
-                w.write_all(&(node.subtree_leaf_count as u64).to_le_bytes())?;
-                w.write_all(&(node.children.len() as u32).to_le_bytes())?;
-                for &child in &node.children {
-                    w.write_all(&(child as u64).to_le_bytes())?;
-                }
-            }
-            w.flush()?;
-            let inner = w.into_inner().map_err(|e| e.into_error())?;
-            Ok(inner.metadata()?.len())
-        })();
-
-        match write_result {
-            Ok(bytes) => {
-                fs::rename(&tmp_path, index_path).map_err(|source| {
-                    let _ = fs::remove_file(&tmp_path);
-                    MultiblockError::Io {
-                        path: index_path.into(),
-                        source,
-                    }
-                })?;
-                Ok(bytes)
-            }
+        let result = fs::write(&tmp_path, &bytes).and_then(|()| fs::rename(&tmp_path, index_path));
+        match result {
+            Ok(()) => Ok(bytes.len() as u64),
             Err(source) => {
                 let _ = fs::remove_file(&tmp_path);
                 Err(MultiblockError::Io {
@@ -648,10 +577,17 @@ impl MultiblockCatalog {
         expected_version: u32,
         cancellation: &CancellationToken,
     ) -> Result<Option<(Self, u64)>, MultiblockError> {
-        let (src_len, src_mtime) = file_fingerprint(manifest_path)?;
-        let Ok(file) = File::open(index_path) else {
-            return Ok(None);
+        let fingerprint = file_fingerprint(manifest_path)?;
+        let cancelled = || cancellation.is_cancelled();
+        let buf = match multiblock_index::read_cancellable(index_path, &cancelled) {
+            Ok(Some(buf)) => buf,
+            Ok(None) => {
+                check_cancel(cancellation)?;
+                return Ok(None);
+            }
+            Err(_) => return Ok(None),
         };
+        let bytes = buf.len() as u64;
         let base = manifest_path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -660,112 +596,39 @@ impl MultiblockCatalog {
             path: base.into(),
             source,
         })?;
-        let mut counted = CountingReader {
-            inner: file,
-            bytes: 0,
-            cancellation: Some(cancellation),
-            observer: None,
+        let decoded = match multiblock_index::decode(buf, expected_version, fingerprint, &cancelled)
+        {
+            Ok(Some(decoded)) => decoded,
+            Ok(None) => return Ok(None),
+            Err(multiblock_index::Cancelled) => return Err(MultiblockError::Cancelled),
         };
-        let mut r = BufReader::with_capacity(MANIFEST_READER_BUFFER_BYTES, &mut counted);
-
-        let mut magic = [0u8; 8];
-        if r.read_exact(&mut magic).is_err() || &magic != INDEX_MAGIC {
-            return Ok(None);
-        }
-        let Some(version) = read_u32_le(&mut r) else {
-            return Ok(None);
-        };
-        if version != expected_version {
-            return Ok(None);
-        }
-        let (Some(idx_len), Some(idx_mtime)) = (read_u64_le(&mut r), read_u128_le(&mut r)) else {
-            return Ok(None);
-        };
-        if idx_len != src_len || idx_mtime != src_mtime {
-            return Ok(None);
-        }
-        let (Some(block_count), Some(node_count)) = (read_u64_le(&mut r), read_u64_le(&mut r))
-        else {
-            return Ok(None);
-        };
-        let block_count = usize::try_from(block_count).unwrap_or(0);
-        let node_count = usize::try_from(node_count).unwrap_or(0);
-        let mut blocks = Vec::with_capacity(block_count);
-        let mut leaf_by_path = HashMap::with_capacity(block_count);
-        for leaf_idx in 0..block_count {
-            if leaf_idx & 255 == 0 {
-                check_cancel(cancellation)?;
-            }
-            let Some(indices) = read_indices(&mut r) else {
-                return Ok(None);
-            };
-            let Some(name) = read_opt_string(&mut r) else {
-                return Ok(None);
-            };
-            let Some(file) = read_string(&mut r) else {
-                return Ok(None);
-            };
-            if validate_relative_vtu_path(&file, leaf_idx).is_err() {
-                return Ok(None);
-            }
-            leaf_by_path.insert(indices.clone(), leaf_idx);
-            blocks.push(BlockEntry {
-                indices,
-                name,
-                file,
-            });
-        }
-        let mut nodes = Vec::with_capacity(node_count);
-        let mut node_by_path = HashMap::with_capacity(node_count);
-        for node_id in 0..node_count {
-            if node_id & 255 == 0 {
-                check_cancel(cancellation)?;
-            }
-            let Some(indices) = read_indices(&mut r) else {
-                return Ok(None);
-            };
-            let Some(name) = read_opt_string(&mut r) else {
-                return Ok(None);
-            };
-            let Some(leaf_index) = read_opt_usize(&mut r) else {
-                return Ok(None);
-            };
-            let Some(subtree_leaf_count) =
-                read_u64_le(&mut r).and_then(|v| usize::try_from(v).ok())
-            else {
-                return Ok(None);
-            };
-            let Some(children) = read_indices(&mut r) else {
-                return Ok(None);
-            };
-            node_by_path.insert(indices.clone(), node_id);
-            nodes.push(TreeNode {
-                indices,
-                name,
-                leaf_index,
-                children,
-                subtree_leaf_count,
-            });
-        }
-        drop(r);
-        let bytes = counted.bytes;
         Ok(Some((
             Self {
                 base,
-                blocks,
+                leaves: decoded.leaves,
                 manifest_bytes_read: 0,
                 generation: None,
-                nodes,
-                node_by_path,
-                leaf_by_path,
+                nodes: decoded.nodes,
+                node_by_path: decoded.node_by_path,
             },
             bytes,
         )))
     }
 
-    /// Total number of nodes (root + groups + leaves) in the indexed hierarchy.
     pub fn node_count(&self) -> usize {
-        self.nodes.len()
+        self.nodes.len() + self.leaves.len()
+    }
+
+    pub fn block_count(&self) -> usize {
+        self.leaves.len()
+    }
+
+    pub fn block(&self, i: usize) -> Option<BlockEntry> {
+        self.leaves.entry(i, &self.nodes)
+    }
+
+    pub fn blocks(&self) -> impl Iterator<Item = BlockEntry> + '_ {
+        (0..self.leaves.len()).filter_map(|i| self.block(i))
     }
 
     /// Number of direct children under the root element.
@@ -775,8 +638,14 @@ impl MultiblockCatalog {
 
     /// Number of direct children of the block at `parent_indices` (`&[]` for root).
     pub fn children_count(&self, parent_indices: &[usize]) -> Option<usize> {
-        let &node_id = self.node_by_path.get(parent_indices)?;
-        Some(self.nodes[node_id].children.len())
+        match self.node_by_path.get(parent_indices) {
+            Some(&node_id) => Some(self.nodes[node_id].children.len()),
+            None => self.find_leaf(parent_indices).map(|_| 0),
+        }
+    }
+
+    fn find_leaf(&self, indices: &[usize]) -> Option<usize> {
+        self.leaves.find(indices, &self.nodes, &self.node_by_path)
     }
 
     /// O(page_size) lazy paged expansion of direct children under `parent_indices` (`&[]` for root).
@@ -786,22 +655,40 @@ impl MultiblockCatalog {
         offset: usize,
         limit: usize,
     ) -> Option<CatalogPage<TreeChild>> {
-        let &node_id = self.node_by_path.get(parent_indices)?;
+        let Some(&node_id) = self.node_by_path.get(parent_indices) else {
+            return self.find_leaf(parent_indices).map(|_| CatalogPage {
+                total: 0,
+                offset: 0,
+                items: Vec::new(),
+            });
+        };
         let children = &self.nodes[node_id].children;
         let total = children.len();
         let start = offset.min(total);
         let end = start.saturating_add(limit).min(total);
         let mut items = Vec::with_capacity(end - start);
-        for &child_id in &children[start..end] {
-            let child = &self.nodes[child_id];
-            items.push(TreeChild {
-                indices: child.indices.clone(),
-                name: child.name.clone(),
-                is_leaf: child.leaf_index.is_some(),
-                child_count: child.children.len(),
-                subtree_leaf_count: child.subtree_leaf_count,
-                file: child.leaf_index.map(|i| self.blocks[i].file.clone()),
-            });
+        for &child in &children[start..end] {
+            if child & LEAF_BIT != 0 {
+                let entry = self.block((child & !LEAF_BIT) as usize)?;
+                items.push(TreeChild {
+                    indices: entry.indices,
+                    name: entry.name,
+                    is_leaf: true,
+                    child_count: 0,
+                    subtree_leaf_count: 1,
+                    file: Some(entry.file),
+                });
+            } else {
+                let group = &self.nodes[child as usize];
+                items.push(TreeChild {
+                    indices: group.indices.clone(),
+                    name: group.name.clone(),
+                    is_leaf: false,
+                    child_count: group.children.len(),
+                    subtree_leaf_count: group.subtree_leaf_count,
+                    file: None,
+                });
+            }
         }
         Some(CatalogPage {
             total,
@@ -810,15 +697,13 @@ impl MultiblockCatalog {
         })
     }
 
-    /// O(1) indexed lookup of a leaf entry by its full index path.
-    pub fn lookup_block(&self, indices: &[usize]) -> Option<&BlockEntry> {
-        let &leaf_idx = self.leaf_by_path.get(indices)?;
-        self.blocks.get(leaf_idx)
+    pub fn lookup_block(&self, indices: &[usize]) -> Option<BlockEntry> {
+        self.block(self.find_leaf(indices)?)
     }
 
     /// Explicit unindexed O(N) linear scan baseline for matched benchmark comparisons.
-    pub fn lookup_block_linear(&self, indices: &[usize]) -> Option<&BlockEntry> {
-        self.blocks.iter().find(|block| block.indices == indices)
+    pub fn lookup_block_linear(&self, indices: &[usize]) -> Option<BlockEntry> {
+        self.block(self.leaves.find_linear(indices, &self.nodes)?)
     }
 
     /// Bounded paged leaf search by exact index path (e.g. "159/999" or "159,999"),
@@ -831,7 +716,7 @@ impl MultiblockCatalog {
     ) -> CatalogPage<usize> {
         let trimmed = query.trim();
         if trimmed.is_empty() {
-            let total = self.blocks.len();
+            let total = self.leaves.len();
             let start = offset.min(total);
             let end = start.saturating_add(limit).min(total);
             return CatalogPage {
@@ -841,9 +726,8 @@ impl MultiblockCatalog {
             };
         }
 
-        // Fast O(1) exact index-path or subtree lookup when query parses as numeric path segments.
         if let Some(path) = parse_index_query(trimmed) {
-            if let Some(&leaf_idx) = self.leaf_by_path.get(&path) {
+            if let Some(leaf_idx) = self.find_leaf(&path) {
                 let items = if offset == 0 && limit > 0 {
                     vec![leaf_idx]
                 } else {
@@ -871,12 +755,12 @@ impl MultiblockCatalog {
         let needle = trimmed.to_ascii_lowercase();
         let mut total = 0usize;
         let mut items = Vec::with_capacity(limit.min(64));
-        for (idx, block) in self.blocks.iter().enumerate() {
-            let matched = block
-                .name
-                .as_deref()
-                .is_some_and(|n| n.to_ascii_lowercase().contains(&needle))
-                || block.file.to_ascii_lowercase().contains(&needle);
+        for idx in 0..self.leaves.len() {
+            let Some((name, file)) = self.leaves.text(idx) else {
+                continue;
+            };
+            let matched = name.is_some_and(|n| n.to_ascii_lowercase().contains(&needle))
+                || file.to_ascii_lowercase().contains(&needle);
             if matched {
                 if total >= offset && items.len() < limit {
                     items.push(idx);
@@ -907,16 +791,16 @@ impl MultiblockCatalog {
             *skipped += node.subtree_leaf_count;
             return;
         }
-        if let Some(leaf_idx) = node.leaf_index {
-            if *skipped < offset {
-                *skipped += 1;
-            } else {
-                out.push(leaf_idx);
-            }
-            return;
-        }
         for &child in &node.children {
-            self.collect_subtree_leaves(child, offset, limit, skipped, out);
+            if child & LEAF_BIT != 0 {
+                if *skipped < offset {
+                    *skipped += 1;
+                } else {
+                    out.push((child & !LEAF_BIT) as usize);
+                }
+            } else {
+                self.collect_subtree_leaves(child as usize, offset, limit, skipped, out);
+            }
             if out.len() >= limit {
                 return;
             }
@@ -1029,7 +913,7 @@ impl MultiblockCatalog {
         let entry = self
             .lookup_block(indices)
             .ok_or_else(|| MultiblockError::MissingBlock(indices.into()))?;
-        self.decode_entry_observed(entry, generation, projection, cancellation, Some(progress))
+        self.decode_entry_observed(&entry, generation, projection, cancellation, Some(progress))
     }
 
     /// Cheap composite preview: per-block point counts and exact merged bounds from streaming
@@ -1040,9 +924,9 @@ impl MultiblockCatalog {
         cancellation: &CancellationToken,
     ) -> Result<CompositePreview, MultiblockError> {
         let mut preview = CompositePreview::default();
-        for entry in &self.blocks {
+        for entry in self.blocks() {
             check_cancel(cancellation)?;
-            let path = self.block_path(entry)?;
+            let path = self.block_path(&entry)?;
             let (catalog, bounds) =
                 catalog_vtu_ascii_with_bounds_admitted(&path, budget, cancellation).map_err(
                     |error| match error {
@@ -1070,17 +954,17 @@ impl MultiblockCatalog {
         cancellation: &CancellationToken,
     ) -> Result<AssembledComposite, MultiblockError> {
         check_cancel(cancellation)?;
-        let total = estimated_bytes_per_block.saturating_mul(self.blocks.len() as u64);
+        let total = estimated_bytes_per_block.saturating_mul(self.leaves.len() as u64);
         let lease = budget.try_reserve(Resources {
             memory: total,
             disk: 0,
             ..Resources::default()
         })?;
-        let mut datasets = Vec::with_capacity(self.blocks.len());
+        let mut datasets = Vec::with_capacity(self.leaves.len());
         let (mut points, mut bytes_read, mut bounds) = (0u64, 0u64, None);
-        for entry in &self.blocks {
+        for entry in self.blocks() {
             check_cancel(cancellation)?;
-            let selected = self.decode_entry(entry, generation, None, cancellation)?;
+            let selected = self.decode_entry(&entry, generation, None, cancellation)?;
             points += selected.dataset.points.len() as u64;
             bytes_read += selected.bytes_read;
             bounds = merge_bounds(bounds, selected.dataset.bounds());
@@ -1116,16 +1000,26 @@ impl MultiblockCatalog {
         cancellation: &CancellationToken,
     ) -> Result<SelectedBlock, MultiblockError> {
         check_cancel(cancellation)?;
-        let mut entry = None;
-        for block in &self.blocks {
-            check_cancel(cancellation)?;
-            if block.indices == indices {
-                entry = Some(block);
-                break;
+        let entry = self.unindexed_entry(indices, cancellation)?;
+        self.decode_entry(&entry, generation, projection, cancellation)
+    }
+
+    fn unindexed_entry(
+        &self,
+        indices: &[usize],
+        cancellation: &CancellationToken,
+    ) -> Result<BlockEntry, MultiblockError> {
+        for id in 0..self.leaves.len() {
+            if id % 4096 == 0 {
+                check_cancel(cancellation)?;
+            }
+            if self.leaves.find_linear_at(id, indices, &self.nodes) {
+                return self
+                    .block(id)
+                    .ok_or_else(|| MultiblockError::MissingBlock(indices.into()));
             }
         }
-        let entry = entry.ok_or_else(|| MultiblockError::MissingBlock(indices.into()))?;
-        self.decode_entry(entry, generation, projection, cancellation)
+        Err(MultiblockError::MissingBlock(indices.into()))
     }
 
     fn read_block_cancellable_with_stats(
@@ -1139,7 +1033,7 @@ impl MultiblockCatalog {
         let entry = self
             .lookup_block(indices)
             .ok_or_else(|| MultiblockError::MissingBlock(indices.into()))?;
-        self.decode_entry(entry, generation, projection, cancellation)
+        self.decode_entry(&entry, generation, projection, cancellation)
     }
 
     fn decode_entry(
@@ -1202,60 +1096,6 @@ fn parse_index_query(query: &str) -> Option<Vec<usize>> {
     if parts.is_empty() { None } else { Some(parts) }
 }
 
-fn read_u32_le<R: Read>(r: &mut R) -> Option<u32> {
-    let mut buf = [0u8; 4];
-    r.read_exact(&mut buf).ok()?;
-    Some(u32::from_le_bytes(buf))
-}
-
-fn read_u64_le<R: Read>(r: &mut R) -> Option<u64> {
-    let mut buf = [0u8; 8];
-    r.read_exact(&mut buf).ok()?;
-    Some(u64::from_le_bytes(buf))
-}
-
-fn read_u128_le<R: Read>(r: &mut R) -> Option<u128> {
-    let mut buf = [0u8; 16];
-    r.read_exact(&mut buf).ok()?;
-    Some(u128::from_le_bytes(buf))
-}
-
-fn read_indices<R: Read>(r: &mut R) -> Option<Vec<usize>> {
-    let len = read_u32_le(r)? as usize;
-    let mut out = Vec::with_capacity(len);
-    for _ in 0..len {
-        out.push(usize::try_from(read_u64_le(r)?).ok()?);
-    }
-    Some(out)
-}
-
-fn read_string<R: Read>(r: &mut R) -> Option<String> {
-    let len = read_u32_le(r)? as usize;
-    let mut buf = vec![0u8; len];
-    r.read_exact(&mut buf).ok()?;
-    String::from_utf8(buf).ok()
-}
-
-fn read_opt_string<R: Read>(r: &mut R) -> Option<Option<String>> {
-    let mut tag = [0u8; 1];
-    r.read_exact(&mut tag).ok()?;
-    match tag[0] {
-        0 => Some(None),
-        1 => Some(Some(read_string(r)?)),
-        _ => None,
-    }
-}
-
-fn read_opt_usize<R: Read>(r: &mut R) -> Option<Option<usize>> {
-    let mut tag = [0u8; 1];
-    r.read_exact(&mut tag).ok()?;
-    match tag[0] {
-        0 => Some(None),
-        1 => Some(Some(usize::try_from(read_u64_le(r)?).ok()?)),
-        _ => None,
-    }
-}
-
 /// Remove a disposable index file (for rollback or version invalidation) without touching sources.
 pub fn remove_disposable_index(index_path: impl AsRef<Path>) -> std::io::Result<()> {
     match fs::remove_file(index_path) {
@@ -1265,7 +1105,6 @@ pub fn remove_disposable_index(index_path: impl AsRef<Path>) -> std::io::Result<
     }
 }
 
-/// Open a manifest and verify its Seekable index file size without reading all entries.
 pub fn inspect_disposable_index_header(
     index_path: impl AsRef<Path>,
 ) -> std::io::Result<Option<(u32, u64, u64)>> {
@@ -1274,24 +1113,12 @@ pub fn inspect_disposable_index_header(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
-    file.seek(SeekFrom::Start(0))?;
-    let mut magic = [0u8; 8];
-    if file.read_exact(&mut magic).is_err() || &magic != INDEX_MAGIC {
+    let mut header = [0u8; 60];
+    if file.read_exact(&mut header).is_err() {
         return Ok(None);
     }
-    let Some(version) = read_u32_le(&mut file) else {
-        return Ok(None);
-    };
-    let Some(src_len) = read_u64_le(&mut file) else {
-        return Ok(None);
-    };
-    let Some(_src_mtime) = read_u128_le(&mut file) else {
-        return Ok(None);
-    };
-    let Some(blocks) = read_u64_le(&mut file) else {
-        return Ok(None);
-    };
-    Ok(Some((version, src_len, blocks)))
+    Ok(multiblock_index::peek_header(&header)
+        .map(|(version, len, leaves, _)| (version, len, leaves)))
 }
 
 #[derive(Debug, Error)]

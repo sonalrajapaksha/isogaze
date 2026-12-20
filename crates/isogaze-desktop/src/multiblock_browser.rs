@@ -131,7 +131,7 @@ impl MultiblockBrowser {
     pub fn leaf_count(&self) -> usize {
         self.catalog
             .as_ref()
-            .map_or(0, |catalog| catalog.blocks.len())
+            .map_or(0, |catalog| catalog.block_count())
     }
 
     pub fn visible_row_count(&self) -> usize {
@@ -256,9 +256,7 @@ impl MultiblockBrowser {
         thread::spawn(move || {
             let result = budgets.and_then(|budgets| {
                 let leaf_bytes = catalog
-                    .blocks
-                    .iter()
-                    .find(|b| b.indices == indices)
+                    .lookup_block(&indices)
                     .and_then(|b| std::fs::metadata(base.with_file_name(&b.file)).ok())
                     .map_or(0, |m| m.len());
                 let what = format!("multiblock leaf {indices:?}");
@@ -311,7 +309,7 @@ impl MultiblockBrowser {
                     self.last_open_used_index = stats.used_cache;
                     self.status = format!(
                         "{} leaves ({} top-level groups{})",
-                        catalog.blocks.len(),
+                        catalog.block_count(),
                         catalog.root_child_count(),
                         if stats.used_cache { ", indexed" } else { "" }
                     );
@@ -341,7 +339,9 @@ impl MultiblockBrowser {
         if !query.is_empty() {
             let page = catalog.search_leaves_page(query, 0, self.search_limit);
             for leaf_idx in page.items {
-                let block = &catalog.blocks[leaf_idx];
+                let Some(block) = catalog.block(leaf_idx) else {
+                    continue;
+                };
                 self.visible_rows.push(VisibleRow::Leaf {
                     indices: block.indices.clone(),
                     depth: 0,

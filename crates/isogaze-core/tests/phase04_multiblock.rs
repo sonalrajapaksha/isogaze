@@ -32,12 +32,12 @@ fn selects_nested_leaf_without_visiting_other_files() {
     fs::copy(fixture, dir.join("cube.vtu")).unwrap();
     let authority = SourceGeneration::default();
     let catalog = MultiblockCatalog::open_current(&manifest, &authority).unwrap();
-    assert_eq!(catalog.blocks.len(), 2);
+    assert_eq!(catalog.block_count(), 2);
     assert_eq!(
         catalog.manifest_bytes_read,
         fs::metadata(&manifest).unwrap().len()
     );
-    assert_eq!(catalog.blocks[1].indices, [2, 5]);
+    assert_eq!(catalog.block(1).unwrap().indices, [2, 5]);
     assert_eq!(
         catalog.lookup_block(&[2, 5]),
         catalog.lookup_block_linear(&[2, 5])
@@ -144,7 +144,10 @@ fn disposable_index_accelerates_reload_and_invalidates_on_version_or_source_chan
     .unwrap();
     assert!(stats.used_cache);
     assert_eq!(stats.index_bytes_read, written);
-    assert_eq!(reloaded.blocks, catalog.blocks);
+    assert_eq!(
+        reloaded.blocks().collect::<Vec<_>>(),
+        catalog.blocks().collect::<Vec<_>>()
+    );
     assert_eq!(
         reloaded.children_page(&[0], 1, 1).unwrap().items[0].indices,
         vec![0, 1]
@@ -159,7 +162,7 @@ fn disposable_index_accelerates_reload_and_invalidates_on_version_or_source_chan
     )
     .unwrap();
     assert!(!stats.used_cache);
-    assert_eq!(fallback.blocks.len(), 3);
+    assert_eq!(fallback.block_count(), 3);
 
     // Rollback removes disposable index while leaving original manifest untouched.
     remove_disposable_index(&index).unwrap();
