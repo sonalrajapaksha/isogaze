@@ -1,0 +1,24 @@
+Linux 04741ae3534a 7.0.12-linuxkit #1 SMP PREEMPT Thu Aug 27 14:02:21 UTC 2026 aarch64 GNU/Linux
+Python 3.13.5
+test malformed_budget_override_is_an_error_not_a_default ... ok
+test refusal_in_each_dimension_holds_nothing_and_names_the_dimension ... ok
+test render_admission_refusal_preserves_existing_admission ... ok
+test vtu_admission_is_refused_before_decode_and_released_on_drop ... ok
+test worker_memory::worker_over_limit_is_killed_and_nothing_stays_reserved ... ok
+test worker_memory::successful_worker_reports_a_peak_footprint_within_its_limit ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s
+test admission_refuses_before_allocation_and_releases_on_drop ... ok
+test budgeted_cache_reserves_memory_and_separates_canonical_keys ... ok
+test projected_chunks_and_cache_are_bounded_and_isolated_by_key ... ok
+test fault_injected_allocation_refusal_preserves_budget_and_recovery ... ok
+test shared_dependency_continues_until_all_consumers_cancel ... ok
+test host_process_disk_inspection_and_memory_policy_account_for_unified_vs_discrete ... ok
+test graph_execution_participates_in_budget_admission ... ok
+test streaming_reserves_buffer_and_reads_only_selected_range ... ok
+test spill_file_enforces_disk_budget_and_cleans_up_on_drop ... ok
+test blocked_producer_stops_on_cancellation ... ok
+test cancelled_adapter_is_killed_and_reaped ... ok
+test cooperative_worker_exits_gracefully_on_sigterm_without_escalation ... ok
+test unresponsive_cpu_worker_ignoring_sigterm_is_force_killed_within_grace_period ... ok
+test cancellation_stops_adapter_descendants ... ok
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.22s

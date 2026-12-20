@@ -29,6 +29,7 @@ use isogaze_core::{
         SeriesError, SourceGeneration, catalog_vtu_series, read_selected_vtu_frame,
         read_selected_vtu_frame_projected, read_vtu_series,
     },
+    vtk_stream::{FieldStreamError, stream_field_stats},
     vtk_xml::{VtkXmlError, read_vtu_ascii, read_vtu_ascii_projected_reader},
     workflow::{
         WorkflowError, WorkflowOutputs, default_project_for_source, execute_and_publish_workflow,
@@ -43,7 +44,7 @@ const EXIT_RUNTIME_IO: u8 = 5;
 /// A resource budget or worker memory limit refused the request before it changed anything.
 const EXIT_REFUSED: u8 = 6;
 
-const USAGE: &str = "usage: isogaze demo | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
+const USAGE: &str = "usage: isogaze demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
 
 #[derive(Debug)]
 struct CliError {
@@ -238,6 +239,32 @@ impl CliError {
         }
     }
 
+    fn from_stream(error: FieldStreamError) -> Self {
+        let code = match &error {
+            FieldStreamError::Admission(e) => return Self::from_admission_ref(e, &error),
+            FieldStreamError::Cancelled => EXIT_CANCELLED,
+            FieldStreamError::Io { .. } | FieldStreamError::Changed => EXIT_RUNTIME_IO,
+            FieldStreamError::TileAllocation(_) => EXIT_REFUSED,
+            FieldStreamError::FieldNotFound(_) | FieldStreamError::Payload(_) => EXIT_INVALID_INPUT,
+        };
+        Self {
+            code,
+            message: error.to_string(),
+        }
+    }
+
+    fn from_admission_ref(inner: &AdmissionError, outer: &FieldStreamError) -> Self {
+        let code = match inner {
+            AdmissionError::Refused { .. } => EXIT_REFUSED,
+            AdmissionError::Cancelled => EXIT_CANCELLED,
+            _ => EXIT_INVALID_INPUT,
+        };
+        Self {
+            code,
+            message: outer.to_string(),
+        }
+    }
+
     fn from_adapter(error: AdapterError) -> Self {
         match error {
             AdapterError::WorkerMemory { .. }
@@ -320,6 +347,7 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
         "validate" if !rest.is_empty() => validate(rest),
         "recipe" if rest.len() == 1 => recipe(&rest[0]),
         "history" if !rest.is_empty() => history(rest),
+        "field-stats" if !rest.is_empty() => field_stats(rest),
         "save-project" if !rest.is_empty() => save_project(rest),
         "execute" if !rest.is_empty() => execute_project(rest),
         "export" if !rest.is_empty() => export_project(rest),
@@ -342,8 +370,18 @@ fn report_resources(budgets: &ProductBudgets, worker_peak: Option<u64>) {
     }
     let (limit, held) = (budgets.limits(), budgets.held());
     let peak = worker_peak.map_or_else(|| "null".to_string(), |v| v.to_string());
+    let host = isogaze_core::resources::host_memory_snapshot().ok();
+    let host_json = host.map_or_else(
+        || "null".to_string(),
+        |h| {
+            format!(
+                r#"{{"total":{},"available":{}}}"#,
+                h.total_bytes, h.available_bytes
+            )
+        },
+    );
     eprintln!(
-        r#"{{"resource_report":{{"limit":{{"memory":{},"staging":{},"shared":{}}},"held":{{"memory":{},"staging":{},"shared":{}}},"worker_peak_footprint":{peak},"worker_metric":"{}"}}}}"#,
+        r#"{{"resource_report":{{"host":{host_json},"limit":{{"memory":{},"staging":{},"shared":{}}},"held":{{"memory":{},"staging":{},"shared":{}}},"worker_peak_footprint":{peak},"worker_metric":"{}"}}}}"#,
         limit.memory,
         limit.disk,
         limit.shared,
@@ -785,6 +823,92 @@ fn validate_via_adapter(
         .map_err(CliError::from_admission)?;
     print_report(&path.display().to_string(), &result.dataset);
     report_resources(&budgets, result.peak_footprint);
+    Ok(())
+}
+
+/// Streams one ASCII VTU data array through a fixed staging tile and prints its statistics.
+/// Memory does not grow with the file, so this works on files larger than RAM.
+fn field_stats(args: &[String]) -> Result<(), CliError> {
+    let path = Path::new(&args[0]);
+    let mut field: Option<String> = None;
+    let mut association = Association::Point;
+    let mut tile_values = isogaze_core::vtk_stream::DEFAULT_TILE_VALUES;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--field" => field = Some(take_value(args, &mut i, "--field")?.to_string()),
+            "--association" => {
+                association = match take_value(args, &mut i, "--association")? {
+                    "point" => Association::Point,
+                    "cell" => Association::Cell,
+                    other => {
+                        return Err(CliError::invalid(format!(
+                            "--association must be point or cell, got '{other}'"
+                        )));
+                    }
+                };
+            }
+            "--tile-values" => {
+                tile_values = take_value(args, &mut i, "--tile-values")?
+                    .parse()
+                    .ok()
+                    .filter(|v| *v > 0)
+                    .ok_or_else(|| CliError::invalid("--tile-values must be a positive integer"))?;
+            }
+            other => return Err(CliError::invalid(format!("unknown flag '{other}'"))),
+        }
+        i += 1;
+    }
+    let field = field.ok_or_else(|| CliError::invalid("field-stats requires --field <name>"))?;
+    let budgets = product_budgets()?;
+    let token = CancellationToken::default();
+    let (report, _admission) =
+        stream_field_stats(path, association, &field, &budgets, tile_values, &token)
+            .map_err(CliError::from_stream)?;
+    let stats = report.stats;
+    let gpu = |info: &Option<isogaze_core::gpu::GpuInfo>| {
+        info.as_ref().map_or_else(
+            || "null".to_string(),
+            |g| {
+                format!(
+                    r#"{{"name":"{}","unified":{},"recommended_max_working_set":{},"current_allocated":{}}}"#,
+                    json_escape(&g.name),
+                    g.unified_memory,
+                    g.recommended_max_working_set,
+                    g.current_allocated
+                )
+            },
+        )
+    };
+    println!(
+        r#"{{"status":"passed","file":"{}","field":"{}","association":"{}","components":{},"count":{},"min":{},"max":{},"sum":{},"mean":{},"non_finite":{},"file_bytes":{},"bytes_read":{},"tile_kind":"{}","tile_bytes":{},"reserved":{{"memory":{},"staging":{},"shared":{}}},"gpu_before":{},"gpu_during":{}}}"#,
+        json_escape(&path.display().to_string()),
+        json_escape(&field),
+        if association == Association::Point {
+            "point"
+        } else {
+            "cell"
+        },
+        report.components,
+        stats.count,
+        fmt_json_f64(stats.min),
+        fmt_json_f64(stats.max),
+        fmt_json_f64(stats.sum),
+        stats
+            .mean()
+            .map_or_else(|| "null".to_string(), fmt_json_f64),
+        stats.non_finite,
+        report.file_bytes,
+        report.bytes_read,
+        report.tile_kind,
+        report.tile_bytes,
+        report.reserved.memory,
+        report.reserved.disk,
+        report.reserved.shared,
+        gpu(&report.gpu_before),
+        gpu(&report.gpu_during),
+    );
+    report_resources(&budgets, None);
     Ok(())
 }
 

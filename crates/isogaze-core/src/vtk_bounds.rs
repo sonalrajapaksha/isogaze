@@ -245,7 +245,7 @@ fn select_buffers_and_reserve(
 }
 
 #[inline]
-fn parse_fast_f64(bytes: &[u8]) -> Option<f64> {
+pub(crate) fn parse_fast_f64(bytes: &[u8]) -> Option<f64> {
     if bytes.is_empty() {
         return None;
     }

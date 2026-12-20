@@ -8,7 +8,7 @@ use crate::{
     Dataset,
     catalog::catalog_vtu_ascii,
     graph::CancellationToken,
-    resources::{Budget, Lease, ResourceError, Resources},
+    resources::{Budget, Lease, MemoryPolicy, ResourceError, Resources, host_memory_snapshot},
     vtk_series::{SeriesError, catalog_vtu_series},
     vtk_xml::VtkXmlError,
 };
@@ -157,17 +157,37 @@ impl ProductBudgets {
         }
     }
 
-    /// Derives limits from host memory and staging free space, with environment overrides
+    /// Derives limits from the host's *available* memory (`MemoryPolicy`: 60% of available
+    /// minus a safety reserve), the shared/device pool and staging free space. On macOS the
+    /// shared pool is 70% of Metal's `recommendedMaxWorkingSetSize` less what the device
+    /// already holds, capped by the host limit on unified memory. Environment overrides
     /// (`ISOGAZE_MEMORY_BUDGET_BYTES`, `ISOGAZE_STAGING_BUDGET_BYTES`,
-    /// `ISOGAZE_SHARED_BUDGET_BYTES`). A malformed override is an error, never ignored.
+    /// `ISOGAZE_SHARED_BUDGET_BYTES`) win, and a malformed value is an error, never ignored.
     pub fn detect(staging_root: &Path) -> Result<Self, AdmissionError> {
-        let host = host_memory_bytes();
-        let basis = host.unwrap_or(FALLBACK_HOST_MEMORY);
-        let memory = env_bytes(ENV_MEMORY_BUDGET)?.unwrap_or(basis / 100 * MEMORY_PERCENT);
-        let shared = env_bytes(ENV_SHARED_BUDGET)?.unwrap_or(basis / 100 * SHARED_PERCENT);
+        let snapshot = host_memory_snapshot().ok();
+        let policy = MemoryPolicy::default();
+        let computed = snapshot.map(|host| policy.compute_budgets(&host, None));
+        let fallback_memory = FALLBACK_HOST_MEMORY / 100 * MEMORY_PERCENT;
+        let fallback_shared = FALLBACK_HOST_MEMORY / 100 * SHARED_PERCENT;
+        let host_cap = computed.map_or(fallback_memory, |c| c.host_budget_bytes);
+        let shared_default = match crate::gpu::gpu_info() {
+            Some(gpu) => {
+                let pool = gpu.recommended_max_working_set / 100 * SHARED_PERCENT;
+                let free = pool.saturating_sub(gpu.current_allocated);
+                if gpu.unified_memory {
+                    free.min(host_cap)
+                } else {
+                    free
+                }
+            }
+            None => computed.map_or(fallback_shared, |c| c.gpu_budget_bytes),
+        };
+        let memory = env_bytes(ENV_MEMORY_BUDGET)?.unwrap_or(host_cap);
+        let shared = env_bytes(ENV_SHARED_BUDGET)?.unwrap_or(shared_default);
         let staging = match env_bytes(ENV_STAGING_BUDGET)? {
             Some(v) => v,
-            None => free_disk_bytes(staging_root).map_or(0, |free| free / 100 * STAGING_PERCENT),
+            None => crate::resources::available_disk_bytes(staging_root)
+                .map_or(0, |free| free / 100 * STAGING_PERCENT),
         };
         Ok(Self {
             budget: Budget::new(Resources {
@@ -175,7 +195,7 @@ impl ProductBudgets {
                 disk: staging,
                 shared,
             }),
-            host_memory: host,
+            host_memory: snapshot.map(|h| h.total_bytes),
         })
     }
 
@@ -218,6 +238,19 @@ impl ProductBudgets {
                     held,
                 },
             }
+        })
+    }
+
+    /// Reserve an explicit resource triple for a streaming job.
+    pub fn admit_resources(
+        &self,
+        request: Resources,
+        what: &str,
+    ) -> Result<SourceAdmission, AdmissionError> {
+        let lease = self.reserve(request, what)?;
+        Ok(SourceAdmission {
+            reserved: request,
+            _leases: vec![lease],
         })
     }
 
@@ -342,49 +375,4 @@ fn env_bytes(name: &str) -> Result<Option<u64>, AdmissionError> {
             }),
         Err(_) => Ok(None),
     }
-}
-
-#[cfg(target_os = "macos")]
-fn host_memory_bytes() -> Option<u64> {
-    let mut value: u64 = 0;
-    let mut size = std::mem::size_of::<u64>();
-    let name = c"hw.memsize";
-    let status = unsafe {
-        libc::sysctlbyname(
-            name.as_ptr(),
-            (&mut value as *mut u64).cast(),
-            &mut size,
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    (status == 0 && value > 0).then_some(value)
-}
-
-#[cfg(target_os = "linux")]
-fn host_memory_bytes() -> Option<u64> {
-    let pages = u64::try_from(unsafe { libc::sysconf(libc::_SC_PHYS_PAGES) }).ok()?;
-    let size = u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).ok()?;
-    pages.checked_mul(size).filter(|v| *v > 0)
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn host_memory_bytes() -> Option<u64> {
-    None
-}
-
-#[cfg(unix)]
-fn free_disk_bytes(path: &Path) -> Option<u64> {
-    use std::os::unix::ffi::OsStrExt;
-    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
-    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
-    // Field widths differ between platforms, so the casts are not redundant everywhere.
-    #[allow(clippy::unnecessary_cast)]
-    (unsafe { libc::statvfs(c.as_ptr(), &mut stat) } == 0)
-        .then(|| (stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64))
-}
-
-#[cfg(not(unix))]
-fn free_disk_bytes(_path: &Path) -> Option<u64> {
-    None
 }
