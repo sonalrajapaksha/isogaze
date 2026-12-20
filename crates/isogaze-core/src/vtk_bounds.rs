@@ -8,9 +8,11 @@ use crate::{
     vtk_xml::VtkXmlError,
 };
 use quick_xml::events::Event;
+#[cfg(unix)]
+use std::io::{Seek, SeekFrom};
 use std::{
     fs::File,
-    io::{BufRead, BufReader, Seek, SeekFrom},
+    io::{BufRead, BufReader},
     path::{Path, PathBuf},
 };
 use thiserror::Error;
@@ -441,6 +443,7 @@ impl LocalAccum {
         Ok(())
     }
 
+    #[cfg(unix)]
     fn merge(&mut self, other: &LocalAccum, limit: usize) -> Result<(), BoundsError> {
         if other.count == 0 {
             return Ok(());

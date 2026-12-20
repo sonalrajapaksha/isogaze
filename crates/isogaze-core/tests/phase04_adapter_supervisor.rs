@@ -114,7 +114,7 @@ fn supervised_success_releases_reservation_and_cleans_private_files() {
 #[test]
 fn rejects_oversized_output_and_releases_reservation() {
     let dir = TestDir::new();
-    let code = "import json,sys\np=json.load(open(sys.argv[2]));open(p['output'],'wb').write(b'x'*100000)\n";
+    let code = "import json,sys\np=json.load(open(sys.argv[2]));f=open(p['output'],'wb',buffering=0)\nfor _ in range(200): f.write(b'x'*512)\n";
     let cfg = config(&dir, dir.worker(code), 1024);
     let budget = budget();
     let generation = SourceGeneration::default();
