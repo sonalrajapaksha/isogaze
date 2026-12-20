@@ -148,6 +148,47 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 selected.bytes_read
             );
         }
+        Some("composite_full") => {
+            let manifest = Path::new(&args[2]);
+            let block_count: usize = args[3].parse()?;
+            let expected_points: usize = args[4].parse()?;
+            let catalog = MultiblockCatalog::open(manifest)?;
+            if catalog.blocks.len() != block_count {
+                return Err("block count mismatch".into());
+            }
+            let t = Instant::now();
+            for i in 0..block_count {
+                let entry = catalog.lookup_block(&[i]).ok_or("block missing")?;
+                let path = manifest
+                    .parent()
+                    .unwrap_or(Path::new("."))
+                    .join(&entry.file);
+                let (meta, bounds) = catalog_vtu_ascii_with_bounds(path)?;
+                if meta.number_of_points != expected_points
+                    || bounds != Some([[-125.75, 250.5], [-42.125, 88.25], [-0.5, 19.875]])
+                {
+                    return Err("full composite bounds mismatch".into());
+                }
+            }
+            let bounds_us = t.elapsed().as_micros();
+            let t = Instant::now();
+            let mut bytes = 0;
+            for i in 0..block_count {
+                let read = catalog.read_block_with_stats(&[i], 1, None)?;
+                if read.dataset.points.len() != expected_points
+                    || read.files_opened != 1
+                    || read.dataset.bounds()
+                        != Some([[-125.75, 250.5], [-42.125, 88.25], [-0.5, 19.875]])
+                {
+                    return Err("full composite exact mismatch".into());
+                }
+                bytes += read.bytes_read;
+            }
+            println!(
+                "{bounds_us},{},{block_count},{bytes}",
+                t.elapsed().as_micros()
+            );
+        }
         Some("exact_vs_bounds") => {
             // Time metadata+bounds independently from full exact decode on the same VTU.
             let expected: usize = args[3].parse()?;

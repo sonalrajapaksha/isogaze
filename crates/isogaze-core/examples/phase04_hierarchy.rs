@@ -62,51 +62,61 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let elapsed = start.elapsed().as_micros();
         println!("expand_page,{count},{trial},{elapsed},{}", page.items.len());
 
-        // Pure indexed O(1) lookup vs unindexed O(N) linear scan baseline (1000 repeats for resolution).
-        let start = Instant::now();
-        for _ in 0..1000 {
-            let entry = catalog
-                .lookup_block(&target)
-                .ok_or("indexed lookup failed")?;
-            std::hint::black_box(entry);
+        // Alternate order to reduce cache and time drift bias.
+        for indexed in if trial % 2 == 0 {
+            [true, false]
+        } else {
+            [false, true]
+        } {
+            let start = Instant::now();
+            for _ in 0..1000 {
+                let entry = if indexed {
+                    catalog.lookup_block(&target)
+                } else {
+                    catalog.lookup_block_linear(&target)
+                }
+                .ok_or("lookup failed")?;
+                if entry.indices != target {
+                    return Err("lookup returned wrong block".into());
+                }
+                std::hint::black_box(entry);
+            }
+            println!(
+                "lookup_{}_1000,{count},{trial},{},1000",
+                if indexed { "indexed" } else { "linear" },
+                start.elapsed().as_micros()
+            );
         }
-        let elapsed = start.elapsed().as_micros();
-        println!("lookup_indexed_1000,{count},{trial},{elapsed},1000");
-
-        let start = Instant::now();
-        for _ in 0..1000 {
-            let entry = catalog
-                .lookup_block_linear(&target)
-                .ok_or("linear lookup failed")?;
-            std::hint::black_box(entry);
+        for indexed in if trial % 2 == 0 {
+            [true, false]
+        } else {
+            [false, true]
+        } {
+            let start = Instant::now();
+            let read = if indexed {
+                catalog.read_block_with_stats(&target, 1, None)?
+            } else {
+                catalog.read_block_unindexed_with_stats(
+                    &target,
+                    1,
+                    None,
+                    &CancellationToken::default(),
+                )?
+            };
+            let elapsed = start.elapsed().as_micros();
+            if read.dataset.points.len() != 8 || read.files_opened != 1 {
+                return Err("selected block mismatch".into());
+            }
+            println!(
+                "{},{count},{trial},{elapsed},{}",
+                if indexed {
+                    "select"
+                } else {
+                    "select_unindexed"
+                },
+                read.dataset.points.len()
+            );
         }
-        let elapsed = start.elapsed().as_micros();
-        println!("lookup_linear_1000,{count},{trial},{elapsed},1000");
-
-        // Full selected-leaf read: indexed vs unindexed matched comparison.
-        let start = Instant::now();
-        let dataset = catalog.read_block(&target, 1, None)?;
-        let elapsed = start.elapsed().as_micros();
-        if dataset.points.len() != 8 {
-            return Err("selected block mismatch".into());
-        }
-        println!("select,{count},{trial},{elapsed},{}", dataset.points.len());
-
-        let start = Instant::now();
-        let unindexed = catalog.read_block_unindexed_with_stats(
-            &target,
-            1,
-            None,
-            &CancellationToken::default(),
-        )?;
-        let elapsed = start.elapsed().as_micros();
-        if unindexed.dataset.points.len() != 8 {
-            return Err("unindexed selected block mismatch".into());
-        }
-        println!(
-            "select_unindexed,{count},{trial},{elapsed},{}",
-            unindexed.dataset.points.len()
-        );
     }
     let _ = remove_disposable_index(&index_path);
 
