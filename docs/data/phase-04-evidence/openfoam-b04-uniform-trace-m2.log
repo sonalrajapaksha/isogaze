@@ -1,0 +1,5 @@
+partitions=72 times=100 grid=1x1x1 excluded_fields=1 files=14761 logical_bytes=2715404 allocated_bytes=60456960 vtk_version=9.7.2 worker_sha256=ca85a9c975e69cf333cd00518bc79a98683b2a00900a49b9153e370c9c5d22ec
+trace {"fopen": 505, "mesh_fopen": 360, "mode": "selected_single", "opendir": 75, "p_bytes": 0, "p_fopen": 145, "p_fread_bytes": 27115, "q_bytes": 0, "q_fopen": 0, "q_fread_bytes": 0, "readdir_entries": 398, "times": [0]}
+trace {"fopen": 794, "mesh_fopen": 360, "mode": "selected_batch", "opendir": 75, "p_bytes": 0, "p_fopen": 434, "p_fread_bytes": 81302, "q_bytes": 0, "q_fopen": 0, "q_fread_bytes": 0, "readdir_entries": 398, "times": [0, 50, 99]}
+trace {"fopen": 1512, "mesh_fopen": 360, "mode": "baseline_batch", "opendir": 794, "p_bytes": 0, "p_fopen": 576, "p_fread_bytes": 107856, "q_bytes": 0, "q_fopen": 576, "q_fread_bytes": 108000, "readdir_entries": 1834, "times": [0, 50, 99]}
+trace {"fopen": 2808, "mesh_fopen": 1080, "mode": "baseline_per_step", "opendir": 1518, "p_bytes": 0, "p_fopen": 864, "p_fread_bytes": 161712, "q_bytes": 0, "q_fopen": 864, "q_fread_bytes": 161856, "readdir_entries": 3774, "times": [0, 50, 99]}

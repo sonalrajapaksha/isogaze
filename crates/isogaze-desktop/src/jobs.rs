@@ -17,7 +17,11 @@ use std::time::{Duration, Instant};
 
 use isogaze_core::{
     Dataset,
-    catalog::{VtuCatalog, catalog_vtu_ascii},
+    adapter::{
+        AdapterConfig, AdapterError, AdapterFormat, AdapterRequest, AdapterResult, inspect_adapter,
+        read_adapter,
+    },
+    catalog::{FieldCatalogEntry, VtuCatalog, catalog_vtu_ascii},
     export::{ExportArtifact, ExportError},
     graph::{CancellationToken, GraphRevision, SubmitError, bounded_job_queue},
     project::PreviewProject,
@@ -25,7 +29,9 @@ use isogaze_core::{
         GraphOutputs, PublicationError, PublicationSink, PublicationTicket, PublishedSnapshot,
         execute_ticket_and_publish,
     },
-    vtk_series::{TimeSeries, catalog_vtu_series},
+    resources::{Budget, ResourceError, Resources},
+    vtk_multiblock::{MultiblockCatalog, MultiblockError},
+    vtk_series::{SourceGeneration, TimeSeries, catalog_vtu_series},
     workflow::{
         OpenedSource, WorkflowError, WorkflowOutputs, build_workflow_graph, execute_workflow,
         open_source,
@@ -128,9 +134,10 @@ pub enum JobEvent {
         job_id: u64,
         path: PathBuf,
         kind: SourceKind,
-        opened_source: Arc<OpenedSource>,
+        opened_source: Option<Arc<OpenedSource>>,
         dataset: Arc<Dataset>,
         time_series: Option<Arc<TimeSeries>>,
+        adapter_result: Option<Arc<AdapterResult>>,
         bytes_read: u64,
     },
     GraphCommitted {
@@ -565,6 +572,35 @@ impl JobManager {
     }
 }
 
+fn catalog_from_dataset(dataset: &Dataset) -> VtuCatalog {
+    let fields = dataset
+        .fields
+        .iter()
+        .map(|f| {
+            let expected_tuples = match f.association {
+                isogaze_core::Association::Point => dataset.points.len(),
+                isogaze_core::Association::Cell => dataset.cells.types.len(),
+            };
+            FieldCatalogEntry {
+                name: f.name.clone(),
+                association: f.association,
+                dtype: f.values.dtype(),
+                components: f.components,
+                declared_tuples: Some(f.tuple_count()),
+                expected_tuples,
+            }
+        })
+        .collect();
+    VtuCatalog {
+        schema_version: dataset.schema_version,
+        number_of_points: dataset.points.len(),
+        number_of_cells: dataset.cells.types.len(),
+        points: None,
+        cells: None,
+        fields,
+    }
+}
+
 fn sleep_cancellable(duration: Duration, cancel: &CancellationToken) -> bool {
     if duration.is_zero() {
         return !cancel.is_cancelled();
@@ -632,71 +668,249 @@ fn handle_command(
                 return;
             }
 
-            // Stage 1: metadata-only catalog discovery (B02 separation).
-            let catalog_res = match kind {
-                SourceKind::VtuAscii => catalog_vtu_ascii(&path).map_err(|e| e.to_string()),
-                SourceKind::PvdCollection => catalog_vtu_series(&path)
-                    .map(|pvd| pvd.reference_frame)
-                    .map_err(|e| e.to_string()),
-            };
-            match catalog_res {
-                Ok(catalog) => {
-                    let _ = event_tx.send(JobEvent::CatalogDiscovered {
-                        job_id,
-                        path: path.clone(),
-                        catalog,
-                    });
-                }
-                Err(error) => {
-                    let _ = event_tx.send(JobEvent::Failed {
-                        job_id,
-                        revision,
-                        error,
-                    });
-                    return;
-                }
-            }
+            // Stage 1 + 2: format-specific metadata discovery and payload decoding.
+            match kind {
+                SourceKind::VtuAscii | SourceKind::PvdCollection => {
+                    let catalog_res = match kind {
+                        SourceKind::VtuAscii => catalog_vtu_ascii(&path).map_err(|e| e.to_string()),
+                        SourceKind::PvdCollection => catalog_vtu_series(&path)
+                            .map(|pvd| pvd.reference_frame)
+                            .map_err(|e| e.to_string()),
+                        _ => unreachable!(),
+                    };
+                    match catalog_res {
+                        Ok(catalog) => {
+                            let _ = event_tx.send(JobEvent::CatalogDiscovered {
+                                job_id,
+                                path: path.clone(),
+                                catalog,
+                            });
+                        }
+                        Err(error) => {
+                            let _ = event_tx.send(JobEvent::Failed {
+                                job_id,
+                                revision,
+                                error,
+                            });
+                            return;
+                        }
+                    }
 
-            let _ = event_tx.send(JobEvent::Stage {
-                job_id,
-                stage: JobStage::Decoding,
-            });
-            if !sleep_cancellable(artificial_delay / 2, &cancellation) {
-                let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
-                return;
-            }
-
-            // Stage 2: validated full payload + SHA-256 fingerprint via shared-core open_source.
-            let bytes_read = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-            match open_source(&path) {
-                Ok(opened) => {
-                    if cancellation.is_cancelled() {
+                    let _ = event_tx.send(JobEvent::Stage {
+                        job_id,
+                        stage: JobStage::Decoding,
+                    });
+                    if !sleep_cancellable(artificial_delay / 2, &cancellation) {
                         let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
                         return;
                     }
-                    let dataset = opened
-                        .frame_dataset(0)
-                        .expect("validated OpenedSource always has frame 0");
-                    let time_series = match &opened {
-                        OpenedSource::Series { series, .. } => Some(Arc::new(series.clone())),
-                        OpenedSource::Static { .. } => None,
-                    };
-                    let _ = event_tx.send(JobEvent::SourceLoaded {
-                        job_id,
-                        path,
-                        kind,
-                        opened_source: Arc::new(opened),
-                        dataset,
-                        time_series,
-                        bytes_read,
-                    });
+
+                    let bytes_read = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                    match open_source(&path) {
+                        Ok(opened) => {
+                            if cancellation.is_cancelled() {
+                                let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                                return;
+                            }
+                            let dataset = opened
+                                .frame_dataset(0)
+                                .expect("validated OpenedSource always has frame 0");
+                            let time_series = match &opened {
+                                OpenedSource::Series { series, .. } => {
+                                    Some(Arc::new(series.clone()))
+                                }
+                                OpenedSource::Static { .. } => None,
+                            };
+                            let _ = event_tx.send(JobEvent::SourceLoaded {
+                                job_id,
+                                path,
+                                kind,
+                                opened_source: Some(Arc::new(opened)),
+                                dataset,
+                                time_series,
+                                adapter_result: None,
+                                bytes_read,
+                            });
+                        }
+                        Err(err) => {
+                            let _ = event_tx.send(JobEvent::Failed {
+                                job_id,
+                                revision,
+                                error: err.to_string(),
+                            });
+                        }
+                    }
                 }
-                Err(err) => {
-                    let _ = event_tx.send(JobEvent::Failed {
+                SourceKind::VtmMultiblock => {
+                    let catalog = match MultiblockCatalog::open_cancellable(&path, &cancellation) {
+                        Ok(cat) => cat,
+                        Err(MultiblockError::Cancelled) => {
+                            let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                            return;
+                        }
+                        Err(err) => {
+                            let _ = event_tx.send(JobEvent::Failed {
+                                job_id,
+                                revision,
+                                error: err.to_string(),
+                            });
+                            return;
+                        }
+                    };
+                    let Some(first) = catalog.blocks.first() else {
+                        let _ = event_tx.send(JobEvent::Failed {
+                            job_id,
+                            revision,
+                            error: "multiblock manifest contains no dataset leaves".to_string(),
+                        });
+                        return;
+                    };
+                    let _ = event_tx.send(JobEvent::Stage {
                         job_id,
-                        revision,
-                        error: err.to_string(),
+                        stage: JobStage::Decoding,
                     });
+                    if !sleep_cancellable(artificial_delay / 2, &cancellation) {
+                        let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                        return;
+                    }
+                    match catalog.read_block_cancellable(&first.indices, 1, None, &cancellation) {
+                        Ok(dataset) => {
+                            let vtu_catalog = catalog_from_dataset(&dataset);
+                            let _ = event_tx.send(JobEvent::CatalogDiscovered {
+                                job_id,
+                                path: path.clone(),
+                                catalog: vtu_catalog,
+                            });
+                            let _ = event_tx.send(JobEvent::SourceLoaded {
+                                job_id,
+                                path,
+                                kind,
+                                opened_source: None,
+                                dataset: Arc::new(dataset),
+                                time_series: None,
+                                adapter_result: None,
+                                bytes_read: catalog.manifest_bytes_read,
+                            });
+                        }
+                        Err(MultiblockError::Cancelled) => {
+                            let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                        }
+                        Err(err) => {
+                            let _ = event_tx.send(JobEvent::Failed {
+                                job_id,
+                                revision,
+                                error: err.to_string(),
+                            });
+                        }
+                    }
+                }
+                SourceKind::OpenFoam | SourceKind::VtkHdf | SourceKind::Exodus => {
+                    let Some(format) = AdapterFormat::detect_from_path(&path) else {
+                        let _ = event_tx.send(JobEvent::Failed {
+                            job_id,
+                            revision,
+                            error: format!("cannot detect adapter format for {}", path.display()),
+                        });
+                        return;
+                    };
+                    let config = match AdapterConfig::discover_default() {
+                        Ok(cfg) => cfg,
+                        Err(err) => {
+                            let _ = event_tx.send(JobEvent::Failed {
+                                job_id,
+                                revision,
+                                error: err.to_string(),
+                            });
+                            return;
+                        }
+                    };
+                    let inspected =
+                        match inspect_adapter(&config, format.as_str(), &path, &cancellation) {
+                            Ok(cat) => cat,
+                            Err(AdapterError::Resource(ResourceError::Cancelled)) => {
+                                let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                                return;
+                            }
+                            Err(err) => {
+                                let _ = event_tx.send(JobEvent::Failed {
+                                    job_id,
+                                    revision,
+                                    error: err.to_string(),
+                                });
+                                return;
+                            }
+                        };
+                    let _ = event_tx.send(JobEvent::Stage {
+                        job_id,
+                        stage: JobStage::Decoding,
+                    });
+                    if !sleep_cancellable(artificial_delay / 2, &cancellation) {
+                        let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                        return;
+                    }
+                    let block = inspected.default_block.or_else(|| {
+                        matches!(
+                            format,
+                            AdapterFormat::OpenFoam | AdapterFormat::OpenFoamDecomposed
+                        )
+                        .then(|| "internalMesh".to_string())
+                    });
+                    let request = AdapterRequest {
+                        format: format.as_str().to_string(),
+                        source: path.clone(),
+                        block,
+                        object_kind: None,
+                        time: inspected.times.first().copied(),
+                        fields: None,
+                    };
+                    let disk_budget = config
+                        .output_limit
+                        .saturating_mul(2)
+                        .saturating_add(64 * 1024);
+                    let budget = Budget::new(Resources {
+                        memory: config.memory_reservation,
+                        disk: disk_budget,
+                    });
+                    let authority = SourceGeneration::default();
+                    match read_adapter(
+                        &config,
+                        &request,
+                        &budget,
+                        &cancellation,
+                        &authority,
+                        authority.current(),
+                    ) {
+                        Ok(result) => {
+                            let vtu_catalog = catalog_from_dataset(&result.dataset);
+                            let _ = event_tx.send(JobEvent::CatalogDiscovered {
+                                job_id,
+                                path: path.clone(),
+                                catalog: vtu_catalog,
+                            });
+                            let dataset = Arc::new(result.dataset.clone());
+                            let bytes_read = result.output_bytes;
+                            let _ = event_tx.send(JobEvent::SourceLoaded {
+                                job_id,
+                                path,
+                                kind,
+                                opened_source: None,
+                                dataset,
+                                time_series: None,
+                                adapter_result: Some(Arc::new(result)),
+                                bytes_read,
+                            });
+                        }
+                        Err(AdapterError::Resource(ResourceError::Cancelled)) => {
+                            let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                        }
+                        Err(err) => {
+                            let _ = event_tx.send(JobEvent::Failed {
+                                job_id,
+                                revision,
+                                error: err.to_string(),
+                            });
+                        }
+                    }
                 }
             }
         }

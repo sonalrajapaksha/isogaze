@@ -1,0 +1,4 @@
+mode,trial,selected_times,elapsed_us,output_bytes,signature
+selected_batch,0,0|1|2,282223,8052,f78c5c1ebc7c2e3a9b6d55e7020b202214353c30e2e552e574a4f4d3b3680c80
+baseline_batch,0,0|1|2,225847,8052,f78c5c1ebc7c2e3a9b6d55e7020b202214353c30e2e552e574a4f4d3b3680c80
+baseline_per_step,0,0|1|2,750993,8052,f78c5c1ebc7c2e3a9b6d55e7020b202214353c30e2e552e574a4f4d3b3680c80

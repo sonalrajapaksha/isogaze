@@ -9,11 +9,15 @@ use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
-/// Supported Phase 02/03 dataset source formats.
+/// Supported desktop dataset source formats (native VTK XML and supervised VTK adapter).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceKind {
     VtuAscii,
     PvdCollection,
+    VtmMultiblock,
+    OpenFoam,
+    VtkHdf,
+    Exodus,
 }
 
 impl SourceKind {
@@ -21,6 +25,10 @@ impl SourceKind {
         match self {
             Self::VtuAscii => "VTK XML UnstructuredGrid (.vtu ASCII)",
             Self::PvdCollection => "ParaView Collection (.pvd Time Series)",
+            Self::VtmMultiblock => "VTK XML MultiBlock (.vtm Hierarchy)",
+            Self::OpenFoam => "OpenFOAM Case (.foam via VTK adapter)",
+            Self::VtkHdf => "VTKHDF Dataset (.vtkhdf via VTK adapter)",
+            Self::Exodus => "Exodus II Dataset (.e/.exo via VTK adapter)",
         }
     }
 }
@@ -34,12 +42,16 @@ pub fn classify_source_path(path: &Path) -> Result<SourceKind, String> {
     match ext.as_deref() {
         Some("vtu") => Ok(SourceKind::VtuAscii),
         Some("pvd") => Ok(SourceKind::PvdCollection),
+        Some("vtm") => Ok(SourceKind::VtmMultiblock),
+        Some("foam") => Ok(SourceKind::OpenFoam),
+        Some("vtkhdf") => Ok(SourceKind::VtkHdf),
+        Some("e" | "exo" | "ex2") => Ok(SourceKind::Exodus),
         Some(other) => Err(format!(
-            "Unsupported format '.{other}' for '{}'; Phase 03 preview supports serial ASCII .vtu and .pvd collections",
+            "Unsupported format '.{other}' for '{}'; supported formats are .vtu, .pvd, .vtm, .foam, .vtkhdf, and .e/.exo/.ex2",
             path.display()
         )),
         None => Err(format!(
-            "Cannot detect format for '{}'; expected .vtu or .pvd extension",
+            "Cannot detect format for '{}'; expected .vtu, .pvd, .vtm, .foam, .vtkhdf, or .e/.exo/.ex2",
             path.display()
         )),
     }
@@ -88,13 +100,17 @@ impl RecentSources {
     }
 }
 
-/// Discovers bundled Phase 02 & Phase 03 fixtures relative to the current directory or workspace root.
+/// Discovers bundled Phase 02, 03 & 04 fixtures relative to the current directory or workspace root.
 pub fn discover_workspace_fixtures() -> Vec<PathBuf> {
     let candidates = [
         "fixtures/phase-03/openfoam-channel/channel.pvd",
         "fixtures/phase-02/f-mesh.vtu",
         "fixtures/phase-02/f-cube.vtu",
         "fixtures/phase-02/time-series/f-time.pvd",
+        "fixtures/phase-04/openfoam-cube/case.foam",
+        "fixtures/phase-04/openfoam-decomposed/case.foam",
+        "fixtures/phase-04/cube.vtkhdf",
+        "fixtures/phase-04/cube-time.e",
     ];
     let mut found = Vec::new();
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
@@ -126,7 +142,7 @@ pub fn discover_workspace_fixtures() -> Vec<PathBuf> {
 #[cfg(target_os = "macos")]
 fn run_native_file_dialog(initial_dir: Option<&Path>) -> NativeOpenResult {
     let mut script = String::from(
-        "try\nset chosen to choose file of type {\"vtu\", \"pvd\"} with prompt \"Open Isogaze VTK (.vtu) or PVD (.pvd) dataset\"",
+        "try\nset chosen to choose file of type {\"vtu\", \"pvd\", \"vtm\", \"foam\", \"vtkhdf\", \"e\", \"exo\", \"ex2\"} with prompt \"Open Isogaze dataset (.vtu, .pvd, .vtm, .foam, .vtkhdf, .e)\"",
     );
     if let Some(dir) = initial_dir
         && dir.is_dir()
@@ -158,8 +174,10 @@ fn run_native_file_dialog(initial_dir: Option<&Path>) -> NativeOpenResult {
     let mut zenity = Command::new("zenity");
     zenity
         .arg("--file-selection")
-        .arg("--title=Open Isogaze Dataset (.vtu / .pvd)")
-        .arg("--file-filter=VTK/PVD datasets | *.vtu *.pvd");
+        .arg("--title=Open Isogaze Dataset (.vtu / .pvd / .vtm / .foam / .vtkhdf / .e)")
+        .arg(
+            "--file-filter=Supported datasets | *.vtu *.pvd *.vtm *.foam *.vtkhdf *.e *.exo *.ex2",
+        );
     if let Some(dir) = initial_dir
         && dir.is_dir()
     {
@@ -185,7 +203,7 @@ fn run_native_file_dialog(initial_dir: Option<&Path>) -> NativeOpenResult {
             .map(|d| d.display().to_string())
             .unwrap_or_else(|| ".".to_string()),
     );
-    kdialog.arg("*.vtu *.pvd | VTK/PVD datasets");
+    kdialog.arg("*.vtu *.pvd *.vtm *.foam *.vtkhdf *.e *.exo *.ex2 | Supported datasets");
     match kdialog.output() {
         Ok(out) if out.status.success() => {
             let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -215,7 +233,7 @@ fn run_native_file_dialog(initial_dir: Option<&Path>) -> NativeOpenResult {
         "Add-Type -AssemblyName System.Windows.Forms; \
          $d = New-Object System.Windows.Forms.OpenFileDialog; \
          $d.Title = 'Open Isogaze Dataset'; \
-         $d.Filter = 'VTK/PVD Datasets (*.vtu;*.pvd)|*.vtu;*.pvd|All files (*.*)|*.*'; \
+         $d.Filter = 'Supported Datasets (*.vtu;*.pvd;*.vtm;*.foam;*.vtkhdf;*.e;*.exo;*.ex2)|*.vtu;*.pvd;*.vtm;*.foam;*.vtkhdf;*.e;*.exo;*.ex2|All files (*.*)|*.*'; \
          {init_line} \
          if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ Write-Output $d.FileName }}"
     );
@@ -258,7 +276,23 @@ mod tests {
             classify_source_path(Path::new("case/f-time.PVD")),
             Ok(SourceKind::PvdCollection)
         );
-        assert!(classify_source_path(Path::new("case/mesh.foam")).is_err());
+        assert_eq!(
+            classify_source_path(Path::new("case/mesh.vtm")),
+            Ok(SourceKind::VtmMultiblock)
+        );
+        assert_eq!(
+            classify_source_path(Path::new("case/case.foam")),
+            Ok(SourceKind::OpenFoam)
+        );
+        assert_eq!(
+            classify_source_path(Path::new("case/cube.vtkhdf")),
+            Ok(SourceKind::VtkHdf)
+        );
+        assert_eq!(
+            classify_source_path(Path::new("case/cube.e")),
+            Ok(SourceKind::Exodus)
+        );
+        assert!(classify_source_path(Path::new("case/mesh.cgns")).is_err());
         assert!(classify_source_path(Path::new("case/noext")).is_err());
     }
 

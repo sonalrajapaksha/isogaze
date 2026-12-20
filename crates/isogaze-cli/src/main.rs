@@ -1,10 +1,15 @@
-use std::path::PathBuf;
+use std::fs::File;
+use std::io::BufReader;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 use std::{env, fmt::Write as _};
 
 use isogaze_core::{
     Association, Dataset,
+    adapter::{
+        AdapterConfig, AdapterError, AdapterFormat, AdapterRequest, inspect_adapter, read_adapter,
+    },
     catalog::catalog_vtu_ascii,
     execution::ExecutionError,
     export::{
@@ -16,9 +21,11 @@ use isogaze_core::{
     project::{PreviewProject, ProjectError, QualityMode, SourceKind, json_escape},
     publication::PublicationSink,
     recipe::{RecipeError, execute_f_cube_recipe},
+    resources::{Budget, ResourceError, Resources},
     synthetic::unit_cube_pressure,
-    vtk_series::{SeriesError, catalog_vtu_series, read_vtu_series},
-    vtk_xml::{VtkXmlError, read_vtu_ascii},
+    vtk_multiblock::{MultiblockCatalog, MultiblockError},
+    vtk_series::{SeriesError, SourceGeneration, catalog_vtu_series, read_vtu_series},
+    vtk_xml::{VtkXmlError, read_vtu_ascii, read_vtu_ascii_projected_reader},
     workflow::{
         WorkflowError, WorkflowOutputs, default_project_for_source, execute_and_publish_workflow,
         execute_workflow, open_source, run_project_file,
@@ -30,7 +37,7 @@ const EXIT_UNSUPPORTED: u8 = 3;
 const EXIT_CANCELLED: u8 = 4;
 const EXIT_RUNTIME_IO: u8 = 5;
 
-const USAGE: &str = "usage: isogaze demo | inspect <file.vtu|file.pvd> | validate <file.vtu> | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
+const USAGE: &str = "usage: isogaze demo | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
 
 #[derive(Debug)]
 struct CliError {
@@ -184,6 +191,50 @@ impl CliError {
             message: error.to_string(),
         }
     }
+
+    fn from_multiblock(error: MultiblockError) -> Self {
+        match error {
+            MultiblockError::Cancelled => Self::cancelled("multiblock read cancelled"),
+            MultiblockError::Io { .. } => Self {
+                code: EXIT_RUNTIME_IO,
+                message: error.to_string(),
+            },
+            MultiblockError::Unsupported(_) => Self {
+                code: EXIT_UNSUPPORTED,
+                message: error.to_string(),
+            },
+            MultiblockError::Vtu(e) => Self::from_vtu(e),
+            MultiblockError::Reference(e) | MultiblockError::Generation(e) => Self::from_series(e),
+            other => Self {
+                code: EXIT_INVALID_INPUT,
+                message: other.to_string(),
+            },
+        }
+    }
+
+    fn from_adapter(error: AdapterError) -> Self {
+        match error {
+            AdapterError::Unavailable(_) | AdapterError::Unsupported(_) => Self {
+                code: EXIT_UNSUPPORTED,
+                message: error.to_string(),
+            },
+            AdapterError::Resource(ResourceError::Cancelled) => {
+                Self::cancelled("adapter request cancelled")
+            }
+            AdapterError::Io(_) | AdapterError::OutputLimit(_) | AdapterError::Resource(_) => {
+                Self {
+                    code: EXIT_RUNTIME_IO,
+                    message: error.to_string(),
+                }
+            }
+            AdapterError::Vtu(e) => Self::from_vtu(e),
+            AdapterError::Generation(e) => Self::from_series(e),
+            AdapterError::InvalidRequest(_) | AdapterError::Worker(_) => Self {
+                code: EXIT_INVALID_INPUT,
+                message: error.to_string(),
+            },
+        }
+    }
 }
 
 fn classify_vtu(error: &VtkXmlError) -> u8 {
@@ -234,8 +285,8 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
             Ok(())
         }
         "demo" if rest.is_empty() => demo(),
-        "inspect" if rest.len() == 1 => inspect(&rest[0]),
-        "validate" if rest.len() == 1 => validate(&rest[0]),
+        "inspect" if !rest.is_empty() => inspect(rest),
+        "validate" if !rest.is_empty() => validate(rest),
         "recipe" if rest.len() == 1 => recipe(&rest[0]),
         "history" if !rest.is_empty() => history(rest),
         "save-project" if !rest.is_empty() => save_project(rest),
@@ -252,8 +303,45 @@ fn demo() -> Result<(), CliError> {
     Ok(())
 }
 
-fn inspect(path: &str) -> Result<(), CliError> {
-    if SourceKind::from_path(std::path::Path::new(path)) == Some(SourceKind::Pvd) {
+fn is_vtm_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("vtm"))
+}
+
+fn format_json_string_list(items: &[String]) -> String {
+    items
+        .iter()
+        .map(|s| format!("\"{}\"", json_escape(s)))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn inspect(args: &[String]) -> Result<(), CliError> {
+    let path = &args[0];
+    let mut format_override: Option<AdapterFormat> = None;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--format" => {
+                let raw = take_value(args, &mut i, "--format")?;
+                format_override = Some(AdapterFormat::parse(raw).ok_or_else(|| {
+                    CliError::invalid(format!(
+                        "unsupported --format '{raw}'; expected openfoam, openfoam_decomposed, vtkhdf, or exodus"
+                    ))
+                })?);
+            }
+            other => return Err(CliError::invalid(format!("unknown flag '{other}'"))),
+        }
+        i += 1;
+    }
+
+    let path_ref = Path::new(path);
+    if let Some(fmt) = format_override {
+        return inspect_via_adapter(path_ref, fmt);
+    }
+
+    if SourceKind::from_path(path_ref) == Some(SourceKind::Pvd) {
         let catalog = catalog_vtu_series(path).map_err(CliError::from_series)?;
         let frames = catalog
             .frames
@@ -277,11 +365,93 @@ fn inspect(path: &str) -> Result<(), CliError> {
         );
         return Ok(());
     }
-    let catalog = catalog_vtu_ascii(path).map_err(CliError::from_vtu)?;
-    let fields = format_catalog_fields(&catalog.fields);
+    if SourceKind::from_path(path_ref) == Some(SourceKind::Vtu) {
+        let catalog = catalog_vtu_ascii(path).map_err(CliError::from_vtu)?;
+        let fields = format_catalog_fields(&catalog.fields);
+        println!(
+            r#"{{"point_count":{},"cell_count":{},"fields":[{fields}]}}"#,
+            catalog.number_of_points, catalog.number_of_cells,
+        );
+        return Ok(());
+    }
+    if is_vtm_path(path_ref) {
+        let catalog = MultiblockCatalog::open(path_ref).map_err(CliError::from_multiblock)?;
+        let limit = 256;
+        let truncated = catalog.blocks.len() > limit;
+        let blocks = catalog
+            .blocks
+            .iter()
+            .take(limit)
+            .map(|b| {
+                let idx = b
+                    .indices
+                    .iter()
+                    .map(usize::to_string)
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let name_json = b
+                    .name
+                    .as_deref()
+                    .map_or_else(|| "null".to_string(), |n| format!("\"{}\"", json_escape(n)));
+                format!(
+                    r#"{{"indices":[{idx}],"name":{name_json},"file":"{}"}}"#,
+                    json_escape(&b.file)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        println!(
+            r#"{{"source_kind":"vtm","block_count":{},"manifest_bytes_read":{},"truncated":{},"blocks":[{blocks}]}}"#,
+            catalog.blocks.len(),
+            catalog.manifest_bytes_read,
+            truncated,
+        );
+        return Ok(());
+    }
+    if let Some(fmt) = AdapterFormat::detect_from_path(path_ref) {
+        return inspect_via_adapter(path_ref, fmt);
+    }
+    Err(CliError {
+        code: EXIT_UNSUPPORTED,
+        message: format!(
+            "unsupported source format for '{path}'; supported formats are .vtu, .pvd, .vtm, .foam, .vtkhdf, and .e/.exo/.ex2"
+        ),
+    })
+}
+
+fn inspect_via_adapter(path: &Path, format: AdapterFormat) -> Result<(), CliError> {
+    if !path.is_file() {
+        return Err(CliError {
+            code: EXIT_RUNTIME_IO,
+            message: format!("source file does not exist: {}", path.display()),
+        });
+    }
+    let config = AdapterConfig::discover_default().map_err(CliError::from_adapter)?;
+    let catalog = inspect_adapter(
+        &config,
+        format.as_str(),
+        path,
+        &CancellationToken::default(),
+    )
+    .map_err(CliError::from_adapter)?;
+    let times = catalog
+        .times
+        .iter()
+        .map(|t| fmt_json_f64(*t))
+        .collect::<Vec<_>>()
+        .join(",");
+    let blocks = format_json_string_list(&catalog.blocks);
+    let point_arrays = format_json_string_list(&catalog.point_arrays);
+    let cell_arrays = format_json_string_list(&catalog.cell_arrays);
+    let default_block = catalog
+        .default_block
+        .as_deref()
+        .map_or_else(|| "null".to_string(), |b| format!("\"{}\"", json_escape(b)));
     println!(
-        r#"{{"point_count":{},"cell_count":{},"fields":[{fields}]}}"#,
-        catalog.number_of_points, catalog.number_of_cells,
+        r#"{{"source_kind":"{}","backend":"{}","version":"{}","times":[{times}],"default_block":{default_block},"blocks":[{blocks}],"available_arrays":{{"point":[{point_arrays}],"cell":[{cell_arrays}]}}}}"#,
+        json_escape(&catalog.format),
+        json_escape(&catalog.backend),
+        json_escape(&catalog.version),
     );
     Ok(())
 }
@@ -303,9 +473,211 @@ fn format_catalog_fields(fields: &[isogaze_core::catalog::FieldCatalogEntry]) ->
         .join(",")
 }
 
-fn validate(path: &str) -> Result<(), CliError> {
-    let data = read_vtu_ascii(path, 1).map_err(CliError::from_vtu)?;
-    print_report(path, &data);
+fn parse_csv_names(raw: &str) -> Vec<String> {
+    if raw.trim().is_empty() {
+        Vec::new()
+    } else {
+        raw.split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .collect()
+    }
+}
+
+fn parse_block_indices(raw: &str) -> Result<Vec<usize>, CliError> {
+    let parts: Result<Vec<usize>, _> = raw
+        .split(',')
+        .map(|s| {
+            s.trim()
+                .parse::<usize>()
+                .map_err(|_| CliError::invalid(format!("invalid block index list '{raw}'")))
+        })
+        .collect();
+    let indices = parts?;
+    if indices.is_empty() {
+        return Err(CliError::invalid("--block index list must not be empty"));
+    }
+    Ok(indices)
+}
+
+fn validate(args: &[String]) -> Result<(), CliError> {
+    let path = &args[0];
+    let mut format_override: Option<AdapterFormat> = None;
+    let mut block: Option<String> = None;
+    let mut object_kind: Option<String> = None;
+    let mut time: Option<f64> = None;
+    let mut point_arrays: Option<Vec<String>> = None;
+    let mut cell_arrays: Option<Vec<String>> = None;
+
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--format" => {
+                let raw = take_value(args, &mut i, "--format")?;
+                format_override = Some(AdapterFormat::parse(raw).ok_or_else(|| {
+                    CliError::invalid(format!(
+                        "unsupported --format '{raw}'; expected openfoam, openfoam_decomposed, vtkhdf, or exodus"
+                    ))
+                })?);
+            }
+            "--block" => block = Some(take_value(args, &mut i, "--block")?.to_string()),
+            "--object-kind" => {
+                object_kind = Some(take_value(args, &mut i, "--object-kind")?.to_string());
+            }
+            "--time" => {
+                time = Some(parse_f64_arg(
+                    take_value(args, &mut i, "--time")?,
+                    "--time",
+                )?);
+            }
+            "--point-arrays" => {
+                point_arrays = Some(parse_csv_names(take_value(args, &mut i, "--point-arrays")?));
+            }
+            "--cell-arrays" => {
+                cell_arrays = Some(parse_csv_names(take_value(args, &mut i, "--cell-arrays")?));
+            }
+            other => return Err(CliError::invalid(format!("unknown flag '{other}'"))),
+        }
+        i += 1;
+    }
+
+    let projection = if point_arrays.is_some() || cell_arrays.is_some() {
+        let mut fields = Vec::new();
+        if let Some(pts) = &point_arrays {
+            for name in pts {
+                fields.push((Association::Point, name.clone()));
+            }
+        }
+        if let Some(cells) = &cell_arrays {
+            for name in cells {
+                fields.push((Association::Cell, name.clone()));
+            }
+        }
+        Some(fields)
+    } else {
+        None
+    };
+
+    let path_ref = Path::new(path);
+    if let Some(fmt) = format_override {
+        return validate_via_adapter(path_ref, fmt, block, object_kind, time, projection);
+    }
+
+    if SourceKind::from_path(path_ref) == Some(SourceKind::Vtu) {
+        let data = match projection.as_deref() {
+            Some(fields) => {
+                let file = File::open(path_ref).map_err(|source| {
+                    CliError::from_vtu(VtkXmlError::Io {
+                        path: path_ref.to_path_buf(),
+                        source,
+                    })
+                })?;
+                read_vtu_ascii_projected_reader(BufReader::new(file), 1, Some(fields))
+            }
+            None => read_vtu_ascii(path, 1),
+        }
+        .map_err(CliError::from_vtu)?;
+        print_report(path, &data);
+        return Ok(());
+    }
+    if SourceKind::from_path(path_ref) == Some(SourceKind::Pvd) {
+        let series = read_vtu_series(path).map_err(CliError::from_series)?;
+        let idx = match time {
+            Some(t) => series
+                .frame_index_for_time(t)
+                .ok_or_else(|| CliError::invalid(format!("time {t} is not valid for series")))?,
+            None => 0,
+        };
+        let frame = series
+            .frame_at(idx)
+            .ok_or_else(|| CliError::invalid("series contains no frames"))?;
+        print_report(path, &frame.dataset);
+        return Ok(());
+    }
+    if is_vtm_path(path_ref) {
+        let catalog = MultiblockCatalog::open(path_ref).map_err(CliError::from_multiblock)?;
+        let indices = match block.as_deref() {
+            Some(raw) => parse_block_indices(raw)?,
+            None => catalog
+                .blocks
+                .first()
+                .map(|b| b.indices.clone())
+                .ok_or_else(|| CliError::invalid("multiblock manifest has no leaves"))?,
+        };
+        let data = catalog
+            .read_block(&indices, 1, projection.as_deref())
+            .map_err(CliError::from_multiblock)?;
+        print_report(path, &data);
+        return Ok(());
+    }
+    if let Some(fmt) = AdapterFormat::detect_from_path(path_ref) {
+        return validate_via_adapter(path_ref, fmt, block, object_kind, time, projection);
+    }
+    Err(CliError {
+        code: EXIT_UNSUPPORTED,
+        message: format!(
+            "unsupported source format for '{path}'; supported formats are .vtu, .pvd, .vtm, .foam, .vtkhdf, and .e/.exo/.ex2"
+        ),
+    })
+}
+
+fn validate_via_adapter(
+    path: &Path,
+    format: AdapterFormat,
+    mut block: Option<String>,
+    object_kind: Option<String>,
+    time: Option<f64>,
+    fields: Option<Vec<(Association, String)>>,
+) -> Result<(), CliError> {
+    if !path.is_file() {
+        return Err(CliError {
+            code: EXIT_RUNTIME_IO,
+            message: format!("source file does not exist: {}", path.display()),
+        });
+    }
+    let config = AdapterConfig::discover_default().map_err(CliError::from_adapter)?;
+    let token = CancellationToken::default();
+    if block.is_none() {
+        match format {
+            AdapterFormat::OpenFoam | AdapterFormat::OpenFoamDecomposed => {
+                block = Some("internalMesh".to_string());
+            }
+            AdapterFormat::Exodus => {
+                let catalog = inspect_adapter(&config, format.as_str(), path, &token)
+                    .map_err(CliError::from_adapter)?;
+                block = catalog.default_block;
+            }
+            AdapterFormat::VtkHdf => {}
+        }
+    }
+    let request = AdapterRequest {
+        format: format.as_str().to_string(),
+        source: path.to_path_buf(),
+        block,
+        object_kind,
+        time,
+        fields,
+    };
+    let disk_budget = config
+        .output_limit
+        .saturating_mul(2)
+        .saturating_add(64 * 1024);
+    let budget = Budget::new(Resources {
+        memory: config.memory_reservation,
+        disk: disk_budget,
+    });
+    let authority = SourceGeneration::default();
+    let result = read_adapter(
+        &config,
+        &request,
+        &budget,
+        &token,
+        &authority,
+        authority.current(),
+    )
+    .map_err(CliError::from_adapter)?;
+    print_report(&path.display().to_string(), &result.dataset);
     Ok(())
 }
 
