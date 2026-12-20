@@ -1,0 +1,26 @@
+argv: ['/Users/sonalrajapaksha/orca/workspaces/isogaze/phase04-neon-formats/target/release/isogaze', 'validate', '/var/folders/nc/bdf517gx35sdwkx6kjtqg3tc0000gn/T/isogaze-b03-wf_8wawe/field.vtu']
+overrides: {}
+exit_code: 6
+--- stdout ---
+
+--- stderr ---
+isogaze: refused: /var/folders/nc/bdf517gx35sdwkx6kjtqg3tc0000gn/T/isogaze-b03-wf_8wawe/field.vtu needs 219832807868 bytes of decode memory but the limit is 666412646 bytes (0 held by open sources); the current source was left unchanged
+       26.15 real        13.11 user         4.35 sys
+            11943936  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+                 807  page reclaims
+                1438  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                 517  voluntary context switches
+              135674  involuntary context switches
+        257015249045  instructions retired
+         54177007226  cycles elapsed
+             3834288  peak memory footprint
+

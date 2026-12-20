@@ -30,6 +30,9 @@ p.add_argument('--out', type=Path, required=True)
 p.add_argument('--ram-multiple', type=float, default=2.05)
 p.add_argument('--trials', type=int, default=3)
 p.add_argument('--headroom-gb', type=float, default=10.0)
+p.add_argument('--components', type=int, default=1, help='field components per point')
+p.add_argument('--size-by', choices=['file', 'field'], default='file',
+               help='make the whole file or the selected field text exceed ram-multiple x RAM')
 p.add_argument('--allow-small', action='store_true', help='dry run: skip the >2x RAM requirement')
 p.add_argument('--temp-root', type=Path, default=None)
 args = p.parse_args()
@@ -40,12 +43,13 @@ ram = int(subprocess.check_output(['sysctl', '-n', 'hw.memsize']))
 target = int(ram * args.ram_multiple)
 # Points text is 6 B/point ("0 0 0 "); the field block is measured so N is exact.
 field_block = b''.join(
-    b'%d%s' % (i, b'\n' if i % 10 == 9 else b' ') for i in range(1000)) * (BLOCK_VALUES // 1000)
+    b'%d%s' % (i, b'\n' if i % 10 == 9 else b' ') for i in range(1000)) * (BLOCK_VALUES * args.components // 1000)
 points_block = b'0 0 0 ' * BLOCK_VALUES
 per_block = len(field_block) + len(points_block)
-blocks = -(-target // per_block)
+blocks = -(-target // (len(field_block) if args.size_by == 'field' else per_block))
 n = blocks * BLOCK_VALUES
-expected_sum = blocks * (BLOCK_VALUES // 1000) * 499500
+expected_values = blocks * BLOCK_VALUES * args.components
+expected_sum = blocks * (BLOCK_VALUES * args.components // 1000) * 499500
 subprocess.run(['cargo', 'build', '--release', '-p', 'isogaze'], cwd=ROOT, check=True, stderr=sys.stderr)
 raw = args.out / 'raw'
 if raw.exists():
@@ -106,8 +110,8 @@ with tempfile.TemporaryDirectory(prefix='isogaze-b03-', dir=tmp_root) as d:
             f'<Points>\n<DataArray type="Float64" NumberOfComponents="3" format="ascii">\n').encode()
     mid = (b'</DataArray>\n</Points>\n<Cells>\n<DataArray type="Int64" Name="connectivity" format="ascii">\n</DataArray>\n'
            b'<DataArray type="Int64" Name="offsets" format="ascii">\n</DataArray>\n'
-           b'<DataArray type="UInt8" Name="types" format="ascii">\n</DataArray>\n</Cells>\n'
-           b'<PointData Scalars="temperature">\n<DataArray type="Float64" Name="temperature" format="ascii">\n')
+           b'<DataArray type="UInt8" Name="types" format="ascii">\n</DataArray>\n</Cells>\n') + (
+           f'<PointData>\n<DataArray type="Float64" Name="temperature" NumberOfComponents="{args.components}" format="ascii">\n'.encode())
     tail = b'</DataArray>\n</PointData>\n</Piece>\n</UnstructuredGrid>\n</VTKFile>\n'
     with fixture.open('wb') as f:
         f.write(head)
@@ -126,10 +130,11 @@ with tempfile.TemporaryDirectory(prefix='isogaze-b03-', dir=tmp_root) as d:
         'ratio_to_ram': round(st.st_size / ram, 4), 'points': n,
         'field_text_bytes': blocks * len(field_block), 'gen_seconds': round(time.perf_counter() - started, 1),
         'free_before': free, 'free_during': shutil.disk_usage(tmp_root).free,
-        'expected_count': n, 'expected_sum': expected_sum,
+        'expected_count': expected_values, 'components': args.components, 'size_by': args.size_by, 'expected_sum': expected_sum,
         'load_before': os.getloadavg(),
     }
-    if (st.st_size <= 2 * ram and not args.allow_small) or allocated < st.st_size * 0.98:
+    if (args.size_by == 'field' and meta['field_text_bytes'] <= 2 * ram and not args.allow_small) \
+            or (st.st_size <= 2 * ram and not args.allow_small) or allocated < st.st_size * 0.98:
         raise SystemExit(f'fixture not physically >2x RAM: {meta}')
     (args.out / 'fixture-meta.json').write_text(json.dumps(meta, indent=1) + '\n')
     print(json.dumps(meta), file=sys.stderr)
@@ -137,13 +142,13 @@ with tempfile.TemporaryDirectory(prefix='isogaze-b03-', dir=tmp_root) as d:
     base = ['field-stats', str(fixture), '--field', 'temperature', '--association', 'point']
     for trial in range(args.trials):
         r, res = run('stream-admitted', trial, base)
-        if r.returncode or res.get('count') != n or res.get('sum') != expected_sum \
+        if r.returncode or res.get('count') != expected_values or res.get('sum') != expected_sum \
                 or res.get('min') != 0 or res.get('max') != 999:
             raise SystemExit(f'stream trial {trial} failed or mismatched: exit {r.returncode} {res} {r.stderr[-400:]}')
     run('refused-shared-1MiB', 0, base, {'ISOGAZE_SHARED_BUDGET_BYTES': '1048576'})
     run('refused-memory-1MiB', 0, base, {'ISOGAZE_MEMORY_BUDGET_BYTES': '1048576'})
     r, res = run('recovery-after-refusal', 0, base)
-    if r.returncode or res.get('count') != n:
+    if r.returncode or res.get('count') != expected_values:
         raise SystemExit('recovery run failed')
     # A non-streamable request (full decode) must refuse rather than exhaust memory.
     run('nonstreamable-validate', 0, ['validate', str(fixture)])

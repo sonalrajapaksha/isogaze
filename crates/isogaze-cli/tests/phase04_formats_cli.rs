@@ -313,3 +313,43 @@ fn cli_adapter_refusals_cover_staging_and_worker_memory() {
         );
     }
 }
+
+#[test]
+fn cli_field_stats_streams_a_field_and_refuses_over_budget() {
+    let cube = root().join("fixtures/phase-02/f-cube.vtu");
+    let ok = isogaze()
+        .args(["field-stats"])
+        .arg(&cube)
+        .args(["--field", "pressure", "--association", "cell"])
+        .output()
+        .unwrap();
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    let out = String::from_utf8(ok.stdout).unwrap();
+    assert!(
+        out.contains("\"count\":1") && out.contains("\"sum\":135"),
+        "{out}"
+    );
+    assert!(out.contains("\"reserved\":"), "{out}");
+
+    let refused = isogaze()
+        .env("ISOGAZE_SHARED_BUDGET_BYTES", "1024")
+        .args(["field-stats"])
+        .arg(&cube)
+        .args(["--field", "pressure", "--association", "cell"])
+        .output()
+        .unwrap();
+    assert_eq!(refused.status.code(), Some(6));
+    assert!(refused.stdout.is_empty());
+
+    let missing = isogaze()
+        .args(["field-stats"])
+        .arg(&cube)
+        .args(["--field", "nope"])
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(2));
+}

@@ -161,3 +161,37 @@ Reproduce with `python3 tools/phase04_footprint_bench.py --out docs/data/phase-0
 The decode estimate (128 B per point, 256 B per cell, plus the text size and 16 MiB) was fitted after a first formula of 24 and 80 bytes per point and cell understated the 2.1 M-cell case by 1.8×. The final estimate stayed at least 1.28× above the measured footprint for these hexahedral grids. Other cell types, vector-heavy fields and multi-piece inputs are not calibrated, and the largest decode tried was 4.1 M cells because the host has 8 GiB. The estimate is a reservation, not a limit: the in-process VTU decoder is not killed when it exceeds it.
 
 The renderer/shared reservation is 64 B per point plus 256 B per cell plus a 32 MiB framebuffer allowance. It is an unmeasured estimate: the CPU rasterizer's snapshot and framebuffer sizes were not instrumented, so this run shows that the shared dimension refuses and releases, not that the figure matches real renderer memory. No GPU memory was measured. The desktop binary was exercised through job-manager and headless widget tests, not native pointer events. No independent review was available in this worker assignment.
+
+## 2026-12-20 B03 product field streaming above twice RAM
+
+`isogaze field-stats <file.vtu> --field <name> [--association point|cell]` streams one ASCII VTU data array through a fixed tile (`crates/isogaze-core/src/vtk_stream.rs`). The reader buffer is 1 MiB and the tile is 8 MiB by default, so memory does not depend on file size. Non-selected arrays are skipped by tag search, and the scan stops when the array closes. It reports count, min, max, sum and mean, and rejects a value count that differs from the piece's declared tuples times components.
+
+Accounting uses the product ledger with three dimensions. Memory is the reader buffer plus 4 MiB of overhead. Shared is the tile. On macOS the tile is a real shared-storage Metal buffer, and the report prints Metal's `currentAllocatedSize` before and during the stream. Budgets now come from available host memory: `MemoryPolicy` takes 60% of available memory minus a 256 MiB reserve, from `host_memory_snapshot()`. The shared limit is 70% of Metal's `recommendedMaxWorkingSetSize` less what the device already holds, capped by the host limit because the unified-memory flag is set. Staging is 50% of free space at the temp root. The `ISOGAZE_*_BUDGET_BYTES` overrides still win. The resource report on stderr adds host total and available bytes. The CLI exits 6 on refusal before reading any payload.
+
+Runs used `tools/phase04_b03_field_bench.py` on the Apple M2 with 8 GiB RAM, release build, under `/usr/bin/time -l`. The fixture is physically written (allocated bytes within 2% of file size) and removed after the run. Statistics matched the analytic values exactly on every run.
+
+| Run | File | Selected field text | Peak footprint | Peak RSS | Time per run |
+| --- | --- | --- | --- | --- | --- |
+| `b03-field` (1 component) | 17.61 GB, 2.05x RAM | 6.93 GB | 12.96 to 13.03 MB | 13.2 to 13.8 MB | 22.3 to 27.1 s |
+| `b03-field-vector` (3 components) | 26.66 GB, 3.10x RAM | 17.61 GB, 2.05x RAM | 12.96 to 13.04 MB | 13.9 to 16.7 MB | 47.8 to 69.6 s |
+
+Each run was three admitted trials, a refusal with a 1 MiB shared limit, a refusal with a 1 MiB memory limit, a recovery run, and a non-streamable `validate`. Refusals exit 6 with peak footprint 3.6 to 3.7 MB and read nothing. Recovery after the refusals produced the same statistics, so the ledger holds nothing after a refusal. `validate` on the same file is refused (6) because its decode estimate of 245.6 GB (1-component file) exceeds the limit. Metal `currentAllocatedSize` went from 65,536 to 8,454,144 bytes during each stream, which accounts for the 8 MiB tile. Raw stdout and stderr of every run, fixture metadata and a CSV are in `docs/data/phase-04-evidence/b03-field/` and `b03-field-vector/`. Time per run was taken on a shared machine (load average 3 to 4 before the first run and 1.7 before the second) and I did not profile the limiter, so the durations are not a throughput claim.
+
+Not covered. Only `format="ascii"` arrays in an uncompressed `.vtu` are streamed. Binary, appended and compressed arrays, PVD and VTM are not. The scan assumes a well-formed document and does not validate unrelated parts of the file. The Metal figures confirm the tile's allocation, but the CPU reduction runs on the CPU, so no GPU compute is claimed. The Metal budget is not enforced by the OS beyond Metal's own limits. Worker memory limits (`ISOGAZE_WORKER_MEMORY_BYTES`) apply to adapter workers and not to this in-process path, where the ledger reservation is the bound and peak footprint is measured, not enforced.
+
+### Linux sampler
+
+`crates/isogaze-core` was built and tested for Linux aarch64 in a `rust:1.96` Docker container (kernel 7.0.12-linuxkit) using the host's offline cargo registry and the repository mounted read-write. `phase04_admission` (6 tests, including worker-over-limit kill and peak-footprint report on the `/proc` sampler) and `phase04_field_stream` (4 tests, host-tile path) passed; the log is `docs/data/phase-04-evidence/linux-sampler-container.log`. An earlier run of the same container also passed the 14 `phase04_resources` tests, but its log was overwritten by this one. The first attempt failed only because the source mount was read-only. This is a Docker VM, so it shows the code builds and passes on Linux aarch64, and it does not show behavior on x86_64 or a bare-metal host.
+
+## 2026-12-20 B04 30 GB fixture with all excluded fields traced
+
+`python3 tools/phase04_openfoam_bench.py --partitions 72 --times 100 --grid 10,10,10 --excluded-type tensor --target-gb 31.2 --headroom-gb 16 --trials 5 --trace`. The fixture has 158,761 files, 30,316,503,601 logical bytes and 30,413,680,640 allocated bytes, with 21 excluded tensor fields (`q` through `q21`). The interposer counts `q` and every numbered `q` field. All 15 trial outputs have the same normalized signature, and the temporary directory was removed (free space returned to 51 GB).
+
+| Mode | Excluded-field opens (`q` plus numbered) | Excluded `fread` bytes | Mesh opens |
+| --- | --- | --- | --- |
+| Selected single step | 0 | 0 | 360 |
+| Selected batch (3 times) | 0 | 0 | 360 |
+| Baseline batch | 12,096 (11,520 numbered) | 923,625,720 | 360 |
+| Baseline per step (3 steps) | 18,144 (17,280 numbered) | 936,024,120 | 1,080 |
+
+Timings (5 matched trials, include process start, output write and normalization): selected batch median 2.19 s (1.67 to 8.49 s), baseline batch median 19.66 s (15.83 to 40.90 s), baseline per step median 20.34 s (17.70 to 22.31 s). The first selected trial was an outlier at 8.49 s and the machine was shared (load average was 30.6 right after launch), and I did not profile the limiter, so this supports the I/O reduction and output equivalence and not a general speedup claim. The tracer reports library calls (`fopen`, `fread`) and is not a syscall trace. Raw files: `openfoam-b04-30gb-timings.csv` and `openfoam-b04-30gb-trace.log`. The 200 GB fixture was not generated.
