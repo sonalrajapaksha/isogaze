@@ -22,6 +22,7 @@ ALL_MODES = [
     'bounds_cancel',
     'exact_vs_bounds',
     'composite',
+    'composite_full',
     'range',
     'physical_stream',
     'b03_resilience',
@@ -158,7 +159,7 @@ with tempfile.TemporaryDirectory(prefix='isogaze-gates-') as tmp:
             run_timed(cmd, writer, 'exact_vs_bounds', trial)
         vtu.unlink()
 
-    if 'composite' in modes:
+    if 'composite' in modes or 'composite_full' in modes:
         # 1.5 GiB composite: 30 physically allocated ~52 MiB VTU blocks (~1.56 GiB total).
         block_bytes = 52 * 1024**2
         block_count = 30
@@ -191,8 +192,10 @@ with tempfile.TemporaryDirectory(prefix='isogaze-gates-') as tmp:
             file=sys.stderr,
         )
         for trial in range(a.trials):
-            cmd = [str(BINARY), 'composite', str(manifest), str(block_count - 1), str(tuples)]
-            run_timed(cmd, writer, 'composite', trial)
+            mode = modes[0]
+            arg = block_count if mode == 'composite_full' else block_count - 1
+            cmd = [str(BINARY), mode, str(manifest), str(arg), str(tuples)]
+            run_timed(cmd, writer, mode, trial)
         shutil.rmtree(comp_dir)
 
     if any(m in modes for m in ('range', 'cancel')):
