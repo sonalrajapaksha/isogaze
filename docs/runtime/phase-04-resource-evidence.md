@@ -4,7 +4,9 @@ Run `cargo test -p isogaze-core --test phase04_resources` to reproduce the resou
 
 The tests cover reservation refusal and release, projection extent overflow, key-separated bounded cache eviction, cancellation of a blocked producer, and cancellation of a child process and a descendant in its process group. The macOS no-fork adapter mode also checks process creation denial; detached descendants outside that mode, graceful shutdown, RSS enforcement and device work remain open. The cache's keys must include source identity, generation, schema, reader version, partition, method and precision, and callers must reserve its memory as part of their budget. The budget accounts for declared reservations, not measured process RSS, external allocations, or available disk space. All consumers must cooperate with the budget. The product entry points listed in the product admission section below use it; graph execution, export and the in-process VTU decoder do not enforce it.
 
-| Measure | Status and missing evidence |
+The initial worker snapshot below predates the subsequent production measurements. The [closeout](../product/phase-04-status.md) records the Phase 04 exit evidence and the remaining release verification.
+
+| Measure | Initial status and missing evidence |
 | --- | --- |
 | B01 | Partial: 1 GiB ASCII metadata scan measured below; bounds, chunking and composite comparisons remain pending. |
 | B02 | Partial: nested synthetic hierarchies at 900, 30k and 160k leaves measured below; indexed page latency and matched indexing comparison remain pending. |
@@ -206,6 +208,8 @@ The field stream's Metal tile uses CPU-visible shared storage. `DeviceTile` reta
 
 ## 2026-12-20 B04 30 GB fixture with all excluded fields traced
 
+The [OpenFOAM benchmark notes](../data/phase-04-evidence/openfoam-b04-notes.md) describe the earlier fixture and the initial tracing setup.
+
 `python3 tools/phase04_openfoam_bench.py --partitions 72 --times 100 --grid 10,10,10 --excluded-type tensor --target-gb 31.2 --headroom-gb 16 --trials 5 --trace`. The fixture has 158,761 files, 30,316,503,601 logical bytes and 30,413,680,640 allocated bytes, with 21 excluded tensor fields (`q` through `q21`). The interposer counts `q` and every numbered `q` field. All 15 trial outputs have the same normalized signature, and the temporary directory was removed (free space returned to 51 GB).
 
 | Mode | Excluded-field opens (`q` plus numbered) | Excluded `fread` bytes | Mesh opens |
@@ -235,7 +239,7 @@ At 160,000 leaves the indexed end-to-end range was 2,742 to 3,512 us (p95 3,443)
 
 Index load cancellation. `cancel_indexed_open` starts a load on a thread, cancels 1.5 ms later and measures cancel to return. At 160,000 leaves all 30 trials ended as `Cancelled`, with a median of 127.5 us and p95 of 362 us (range 25 to 426 us). At 900 and 30,000 leaves the load finished before the 1.5 ms cancel in all 60 trials, so those rows show no cancellation behaviour and are not counted as evidence. The load is checked at chunk and loop boundaries, so cancellation at 160,000 leaves is within the 100 ms acknowledgement gate on this host; a stall inside one blocking `read` of a slow disk is not covered.
 
-Desktop reach. `MultiblockBrowser::open_path` in the production desktop still opens without an index; only the benchmark examples call `open_path_with_index`. The gain above is therefore measured through the library and examples and is not yet what a user gets when opening a manifest in the desktop app. Wiring the index into that entry point is not done in this change.
+At the packed-index benchmark revision, the examples called `open_path_with_index` and the normal desktop path still parsed XML. The numbers above measure the library path with a prebuilt index. The later section records the desktop integration and its separate measurements.
 
 GPU cancellation scope (B09). No Isogaze job submits GPU compute. The viewport rasterizer is CPU-side and uploads one framebuffer texture per frame, and the B03 field stream allocates a Metal shared tile but reduces on the CPU. A cancelled job therefore has no queued GPU command buffers to drain, which is what the earlier lifecycle measurement of the framebuffer upload and the tile allocation reflected. What is provided is cancellation between CPU stages and release of the tile and texture when a job drops. What is not provided: revoking a command buffer already committed to the GPU, since wgpu and Metal give no revoke; draining a hypothetical GPU compute stage, which would have to be cancelled between submissions and completion-awaited (`Queue::on_submitted_work_done`) before its buffers are released; and cluster or remote worker cancellation. I did not write a synthetic GPU compute probe, because it would measure a path the product does not have, and I make no claim about GPU cancel latency.
 
