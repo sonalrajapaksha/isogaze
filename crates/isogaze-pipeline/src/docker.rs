@@ -255,7 +255,7 @@ exit "$status""#,
                         termination.cancel();
                         return;
                     }
-                    if tree_bytes(staging.path()).map_or(true, |bytes| bytes > DISK_BYTES) {
+                    if tree_bytes(staging.path()).is_ok_and(|bytes| bytes > DISK_BYTES) {
                         disk_full.store(true, Ordering::Relaxed);
                         termination.cancel();
                         return;
@@ -304,6 +304,7 @@ exit "$status""#,
         if disk_full.load(Ordering::Relaxed) || tree_bytes(staging.path())? > DISK_BYTES {
             return Err(SolveError::Budget("staging bytes".into()));
         }
+        require_regular_tree(staging.path())?;
         if exit.over_limit {
             return Err(SolveError::Budget("Docker client memory".into()));
         }
@@ -518,19 +519,89 @@ fn container_user() -> String {
 }
 
 fn tree_bytes(path: &Path) -> io::Result<u64> {
-    fs::read_dir(path)?.try_fold(0_u64, |sum, entry| {
-        let entry = entry?;
-        let meta = entry.path().symlink_metadata()?;
+    let Some(entries) = unless_vanished(fs::read_dir(path))? else {
+        return Ok(0);
+    };
+    entries.into_iter().try_fold(0_u64, |sum, entry| {
+        let Some(entry) = unless_vanished(entry)? else {
+            return Ok(sum);
+        };
+        let Some(meta) = unless_vanished(entry.path().symlink_metadata())? else {
+            return Ok(sum);
+        };
         let bytes = if meta.is_dir() {
             tree_bytes(&entry.path())?
         } else if meta.is_file() {
             meta.len()
         } else {
+            0
+        };
+        Ok(sum.saturating_add(bytes))
+    })
+}
+
+fn unless_vanished<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+    match result {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        result => result.map(Some),
+    }
+}
+
+fn require_regular_tree(path: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            require_regular_tree(&entry.path())?;
+        } else if !kind.is_file() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "non-regular file in solver staging",
             ));
-        };
-        Ok(sum.saturating_add(bytes))
-    })
+        }
+    }
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::{require_regular_tree, tree_bytes};
+    use std::{
+        fs,
+        os::unix::fs::symlink,
+        sync::atomic::{AtomicBool, Ordering},
+    };
+
+    #[test]
+    fn files_vanishing_during_measurement_are_skipped() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("kept"), [0; 7]).unwrap();
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    for index in 0..64 {
+                        let path = root.path().join(format!("sed{index}"));
+                        let _ = fs::write(&path, []);
+                        let _ = fs::remove_file(&path);
+                    }
+                }
+            });
+            let measured: Vec<_> = (0..2000).map(|_| tree_bytes(root.path())).collect();
+            done.store(true, Ordering::Relaxed);
+            for bytes in measured {
+                assert_eq!(bytes.unwrap(), 7);
+            }
+        });
+    }
+
+    #[test]
+    fn non_regular_entries_count_as_zero() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("kept"), [0; 7]).unwrap();
+        symlink(root.path().join("kept"), root.path().join("link")).unwrap();
+        symlink(root.path().join("absent"), root.path().join("dangling")).unwrap();
+        assert_eq!(tree_bytes(root.path()).unwrap(), 7);
+        assert!(require_regular_tree(root.path()).is_err());
+    }
 }
