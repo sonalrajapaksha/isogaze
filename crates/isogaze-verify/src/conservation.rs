@@ -1,8 +1,9 @@
+use isogaze_core::operators::balance::{PatchMassBalance, patch_mass_balance, sum_nodal_forces};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CheckDefinition, CheckOutcome, NodalForce, ResultKind, VerificationInputs, check_outcome,
-    measurement, unsupported_result, within_tolerance,
+    CheckDefinition, CheckOutcome, ResultKind, VerificationInputs, check_outcome, measurement,
+    unsupported_result, within_tolerance,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -41,18 +42,25 @@ pub fn cfd_conservation(inputs: &VerificationInputs, limits: &BalanceTolerance) 
         .patch_fluxes
         .iter()
         .map(|patch| patch.outward_mass_flow_kg_s.unwrap_or(f64::NAN));
-    let inward = compensated_sum(fluxes.clone().filter(|rate| *rate < 0.0).map(f64::abs));
-    let outward = compensated_sum(fluxes.clone().filter(|rate| *rate > 0.0));
-    let net = compensated_sum(fluxes);
-    let pass = !inputs.patch_fluxes.is_empty()
-        && inward.is_finite()
-        && outward.is_finite()
-        && within_tolerance(
-            net.abs(),
-            inward.max(outward),
-            limits.absolute,
-            limits.relative,
+    let Some(PatchMassBalance {
+        inward,
+        outward,
+        net_outward: net,
+    }) = patch_mass_balance(fluxes)
+    else {
+        return check_outcome(
+            false,
+            "",
+            "Boundary mass flow is missing or invalid.",
+            Vec::new(),
         );
+    };
+    let pass = within_tolerance(
+        net.abs(),
+        inward.max(outward),
+        limits.absolute,
+        limits.relative,
+    );
     check_outcome(
         pass,
         "Signed boundary mass flow is balanced.",
@@ -69,14 +77,21 @@ pub fn fea_conservation(inputs: &VerificationInputs, limits: &BalanceTolerance) 
     let VerificationInputs::CalculixLinearCantilever(inputs) = inputs else {
         return unsupported_result();
     };
-    let reaction = sum_forces(&inputs.reactions);
-    let load = sum_forces(&inputs.applied_loads);
+    let (Some(reaction), Some(load)) = (
+        sum_nodal_forces(inputs.reactions.iter().map(|force| force.force_n)),
+        sum_nodal_forces(inputs.applied_loads.iter().map(|force| force.force_n)),
+    ) else {
+        return check_outcome(
+            false,
+            "",
+            "Nodal forces are missing or invalid.",
+            Vec::new(),
+        );
+    };
     let net = std::array::from_fn(|axis| reaction[axis] + load[axis]);
     let error = norm(net);
     let scale = norm(reaction).max(norm(load));
-    let pass = !inputs.reactions.is_empty()
-        && !inputs.applied_loads.is_empty()
-        && within_tolerance(error, scale, limits.absolute, limits.relative);
+    let pass = within_tolerance(error, scale, limits.absolute, limits.relative);
     let mut evidence = vec![measurement("net_force_norm", "N", error)];
     for (axis, label) in ["x", "y", "z"].into_iter().enumerate() {
         evidence.push(measurement(
@@ -101,23 +116,4 @@ pub fn fea_conservation(inputs: &VerificationInputs, limits: &BalanceTolerance) 
 
 fn norm([x, y, z]: [f64; 3]) -> f64 {
     x.hypot(y).hypot(z)
-}
-
-fn sum_forces(forces: &[NodalForce]) -> [f64; 3] {
-    std::array::from_fn(|axis| compensated_sum(forces.iter().map(|force| force.force_n[axis])))
-}
-
-fn compensated_sum(values: impl Iterator<Item = f64>) -> f64 {
-    let mut sum: f64 = 0.0;
-    let mut correction = 0.0;
-    for value in values {
-        let next = sum + value;
-        correction += if sum.abs() >= value.abs() {
-            (sum - next) + value
-        } else {
-            (value - next) + sum
-        };
-        sum = next;
-    }
-    sum + correction
 }

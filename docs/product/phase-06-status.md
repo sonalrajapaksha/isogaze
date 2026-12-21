@@ -22,3 +22,20 @@ Both samples met 100 ms p95 acknowledgement and the 5 s isolated-worker stop tar
 ## Open evidence
 
 Windows needs a filesystem backend and process-tree supervision. Linux x86-64 and additional macOS versions need runtime coverage. Solver and mesher connectors, solver cancellation, and verification remain in later steps of Phase 06 and Phase 07.
+
+## Verification
+
+### B12 balance operator tolerances
+
+The analytic inputs are recorded in `crates/isogaze-core/tests/phase06_balance.rs`.
+The fixture acceptance threshold is absolute error ≤ 10⁻¹² in each output's
+units, with relative tolerance zero. Nonfinite input, empty populations and
+nonpositive face areas use exact refusal assertions.
+
+| Operator | Analytic expected output | Observed output |
+| --- | --- | --- |
+| `surface_integral@1` | −2 kg/s through a 1 m² patch sampled on two unequal faces | −2 kg/s |
+| `patch_mass_balance@1` | Inward and outward magnitudes 10¹⁶ kg/s, net outward 0.25 kg/s | 10¹⁶ kg/s, 10¹⁶ kg/s, 0.25 kg/s |
+| `sum_nodal_forces@1` | [1, 0, 3] N under cancellation of opposing 10¹⁶ N terms | [1, 0, 3] N |
+
+Run the records with `cargo test -p isogaze-core --test phase06_balance --locked`.

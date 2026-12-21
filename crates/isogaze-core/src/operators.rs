@@ -39,6 +39,8 @@ use thiserror::Error;
 
 use crate::{Association, Dataset, Field, VtkDtype};
 
+pub mod balance;
+
 /// VTK cell type identifier for a linear 8-node hexahedron (`VTK_HEXAHEDRON`).
 pub const VTK_HEXAHEDRON: u8 = 12;
 
