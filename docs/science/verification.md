@@ -137,3 +137,16 @@ or duplicate patches, missing condition maps and differences fail.
 constraint region, positive node counts for every declared region, and
 affirmative evidence that all rigid body modes are constrained. These
 discrete checks use exact comparisons.
+
+### Analytic reference comparison
+
+`cfd.reference-comparison@1` compares volume flow with the case-declared
+Hagen–Poiseuille value, πR⁴Δp/(8μL) for fully developed flow in a circular
+pipe. `fea.reference-comparison@1` compares signed transverse tip
+displacement with FL³/(3EI) for an Euler–Bernoulli cantilever with a transverse
+tip load. The case supplies the analytic value in the same coordinate and
+sign conventions as the measured value.
+
+Both checks compare absolute error with absolute tolerance plus relative
+tolerance times the absolute reference value. Missing references give
+`not-applicable`. Present nonfinite values and invalid tolerances fail.

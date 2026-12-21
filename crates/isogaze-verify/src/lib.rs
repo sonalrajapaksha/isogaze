@@ -7,6 +7,7 @@ mod convergence;
 
 mod inputs;
 mod mesh;
+mod reference;
 
 pub use boundary::{
     cfd_boundary_consistency, cfd_boundary_definition, fea_boundary_consistency,
@@ -20,6 +21,7 @@ pub use convergence::{CfdConvergence, FeaConvergence, cfd_convergence, fea_conve
 
 pub use inputs::*;
 pub use mesh::{CfdMeshLimits, FeaMeshLimits, cfd_mesh_quality, fea_mesh_quality};
+pub use reference::{ReferenceTolerance, cfd_reference_comparison, fea_reference_comparison};
 
 use serde::{Deserialize, Serialize};
 
@@ -95,4 +97,14 @@ fn measurement(quantity: &str, unit: &str, value: f64) -> Evidence {
         unit: unit.into(),
         value: value.is_finite().then_some(value),
     }
+}
+
+fn within_tolerance(error: f64, scale: f64, absolute: f64, relative: f64) -> bool {
+    let limit = absolute + relative * scale;
+    absolute >= 0.0
+        && relative >= 0.0
+        && scale.is_finite()
+        && error.is_finite()
+        && limit.is_finite()
+        && error <= limit
 }

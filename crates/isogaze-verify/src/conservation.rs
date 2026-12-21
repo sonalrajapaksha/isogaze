@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     CheckDefinition, CheckOutcome, NodalForce, ResultKind, VerificationInputs, check_outcome,
-    measurement, unsupported_result,
+    measurement, unsupported_result, within_tolerance,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -31,16 +31,6 @@ impl BalanceTolerance {
             thresholds: self,
         }
     }
-
-    fn accepts(&self, error: f64, scale: f64) -> bool {
-        let limit = self.absolute + self.relative * scale;
-        self.absolute >= 0.0
-            && self.relative >= 0.0
-            && scale.is_finite()
-            && error.is_finite()
-            && limit.is_finite()
-            && error <= limit
-    }
 }
 
 pub fn cfd_conservation(inputs: &VerificationInputs, limits: &BalanceTolerance) -> CheckOutcome {
@@ -57,7 +47,12 @@ pub fn cfd_conservation(inputs: &VerificationInputs, limits: &BalanceTolerance) 
     let pass = !inputs.patch_fluxes.is_empty()
         && inward.is_finite()
         && outward.is_finite()
-        && limits.accepts(net.abs(), inward.max(outward));
+        && within_tolerance(
+            net.abs(),
+            inward.max(outward),
+            limits.absolute,
+            limits.relative,
+        );
     check_outcome(
         pass,
         "Signed boundary mass flow is balanced.",
@@ -81,7 +76,7 @@ pub fn fea_conservation(inputs: &VerificationInputs, limits: &BalanceTolerance) 
     let scale = norm(reaction).max(norm(load));
     let pass = !inputs.reactions.is_empty()
         && !inputs.applied_loads.is_empty()
-        && limits.accepts(error, scale);
+        && within_tolerance(error, scale, limits.absolute, limits.relative);
     let mut evidence = vec![measurement("net_force_norm", "N", error)];
     for (axis, label) in ["x", "y", "z"].into_iter().enumerate() {
         evidence.push(measurement(
