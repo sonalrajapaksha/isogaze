@@ -1516,6 +1516,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "isogaze-pipeline"
+version = "0.1.0"
+dependencies = [
+ "isogaze-core",
+ "libc",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "itertools"
 version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

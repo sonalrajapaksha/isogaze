@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "reference_relative_tolerance": 0.03,
+  "physics": {
+    "problem": "cantilever",
+    "length_m": 1.0,
+    "width_m": 0.04,
+    "height_m": 0.04,
+    "young_modulus_pa": 210000000000.0,
+    "poisson_ratio": 0.3,
+    "tip_force_n": 100.0,
+    "axial_elements": 40
+  }
+}
