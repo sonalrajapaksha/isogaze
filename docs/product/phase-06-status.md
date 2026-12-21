@@ -55,3 +55,16 @@ displacement of −1.998035 × 10⁻⁵ m against the Euler–Bernoulli referenc
 −2.0 × 10⁻⁵ m. The real-value fixture passed the case-declared tolerance.
 The B16 corpus still needs normalized OpenFOAM output and full normalized
 CalculiX check inputs from the connector.
+
+### Report integration
+
+The verification crate builds a deterministic versioned report from
+normalized solver evidence and case thresholds. The CLI and MCP use the
+same report type and project extension. The MCP stdio test exercises a
+failed check, verifies that the same report is printed by the CLI, checks
+a refusal when the project leaves writable scope and checks that changing
+the source invalidates the stored report.
+
+Automatic attachment during `solve.run`, the workbench report view and a
+graph Verify executor still need integration with the normalized solver
+result producer.

@@ -9,5 +9,5 @@ rust-version.workspace = true
 isogaze-core = { path = "../isogaze-core" }
 isogaze-agent = { path = "../isogaze-agent" }
 
-[dev-dependencies]
+isogaze-verify = { path = "../isogaze-verify" }
 serde_json = "1"

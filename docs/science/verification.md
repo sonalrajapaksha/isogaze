@@ -150,3 +150,21 @@ sign conventions as the measured value.
 Both checks compare absolute error with absolute tolerance plus relative
 tolerance times the absolute reference value. Missing references give
 `not-applicable`. Present nonfinite values and invalid tolerances fail.
+
+### Report and command interfaces
+
+A verification result input is JSON containing `result`, `provenance`,
+`inputs` and `thresholds`. The result records a stable ID, source SHA-256
+and source generation. Provenance records the case ID and solver version.
+Both the normalized inputs and the predeclared thresholds carry the same
+`kind` tag. The report records check IDs, versions, methods, declared
+thresholds, verdicts and numeric evidence, plus bounded CFD residual series
+for plotting. Its overall verdict is the worst individual verdict.
+Coverage lists skipped checks and limits of the assessment.
+
+`isogaze verify result.json` computes and prints the JSON report.
+`isogaze verify result.json --project project.json` also stores it in the
+`verification_report` project extension after checking the source digest.
+`isogaze verify project.json` reads the current stored report. A failed
+report is still emitted as JSON, with process exit status 7. A stored report
+is stale if its source fingerprint no longer matches.

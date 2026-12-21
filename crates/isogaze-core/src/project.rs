@@ -123,6 +123,20 @@ pub struct ManifestExtensions {
     loaded_from: Option<PathBuf>,
 }
 
+impl ManifestExtensions {
+    pub fn get(&self, key: &str) -> Option<String> {
+        let value = self.fields.get(key)?;
+        let mut json = String::new();
+        value.write_json(&mut json, 0);
+        Some(json)
+    }
+
+    pub fn insert(&mut self, key: &str, json: &str) -> Result<(), ProjectError> {
+        self.fields.insert(key.to_owned(), parse_json(json)?);
+        Ok(())
+    }
+}
+
 /// Result of safe-opening a project manifest, including resolved source path and fingerprint status.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoadedProject {

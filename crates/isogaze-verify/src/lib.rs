@@ -8,6 +8,7 @@ mod convergence;
 mod inputs;
 mod mesh;
 mod reference;
+mod report;
 
 pub use boundary::{
     cfd_boundary_consistency, cfd_boundary_definition, fea_boundary_consistency,
@@ -23,9 +24,16 @@ pub use inputs::*;
 pub use mesh::{CfdMeshLimits, FeaMeshLimits, cfd_mesh_quality, fea_mesh_quality};
 pub use reference::{ReferenceTolerance, cfd_reference_comparison, fea_reference_comparison};
 
+pub use report::{
+    CfdThresholds, Coverage, EvidenceSeries, FeaThresholds, ReportCheck, ReportError,
+    ResultIdentity, SolverProvenance, VerificationReport, VerificationRequest,
+    VerificationThresholds,
+};
+
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum ResultKind {
     SimpleFoamLaminarDuct,
@@ -47,7 +55,9 @@ impl<T> CheckDefinition<T> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum Verdict {
     NotApplicable,
@@ -56,14 +66,14 @@ pub enum Verdict {
     Fail,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CheckOutcome {
     pub verdict: Verdict,
     pub reason: String,
     pub evidence: Vec<Evidence>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Evidence {
     pub quantity: String,
     pub unit: String,

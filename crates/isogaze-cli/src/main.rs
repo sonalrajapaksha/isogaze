@@ -42,8 +42,9 @@ const EXIT_UNSUPPORTED: u8 = 3;
 const EXIT_CANCELLED: u8 = 4;
 const EXIT_RUNTIME_IO: u8 = 5;
 const EXIT_REFUSED: u8 = 6;
+const EXIT_VERIFICATION_FAILED: u8 = 7;
 
-const USAGE: &str = "usage: isogaze agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
+const USAGE: &str = "usage: isogaze verify <result-or-project> [--project <manifest>] | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
 
 #[derive(Debug)]
 struct CliError {
@@ -350,6 +351,7 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
             }
             _ => Err(CliError::invalid(USAGE)),
         },
+        "verify" => verify(rest),
         "demo" if rest.is_empty() => demo(),
         "inspect" if !rest.is_empty() => inspect(rest),
         "validate" if !rest.is_empty() => validate(rest),
@@ -362,6 +364,58 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
         "benchmark" if !rest.is_empty() => benchmark(rest),
         _ => Err(CliError::invalid(USAGE)),
     }
+}
+
+fn verify(args: &[String]) -> Result<(), CliError> {
+    use isogaze_core::project::LoadedProject;
+    use isogaze_verify::{Verdict, VerificationReport, VerificationRequest};
+
+    let (input, destination) = match args {
+        [input] => (input, None),
+        [input, flag, destination] if flag == "--project" => (input, Some(destination)),
+        _ => return Err(CliError::invalid(USAGE)),
+    };
+    let raw = std::fs::read(input).map_err(|error| CliError {
+        code: EXIT_RUNTIME_IO,
+        message: error.to_string(),
+    })?;
+    let value: serde_json::Value =
+        serde_json::from_slice(&raw).map_err(|error| CliError::invalid(error.to_string()))?;
+    let report = if value.get("inputs").is_some() {
+        let request: VerificationRequest =
+            serde_json::from_value(value).map_err(|error| CliError::invalid(error.to_string()))?;
+        let report = request
+            .run()
+            .map_err(|error| CliError::invalid(error.to_string()))?;
+        if let Some(path) = destination {
+            let loaded = PreviewProject::load_safe(path).map_err(CliError::from_project)?;
+            report
+                .store_project(loaded)
+                .map_err(|error| CliError::invalid(error.to_string()))?;
+        }
+        report
+    } else if destination.is_none() {
+        let loaded: LoadedProject =
+            PreviewProject::load_safe(input).map_err(CliError::from_project)?;
+        VerificationReport::read_project(&loaded)
+            .map_err(|error| CliError::invalid(error.to_string()))?
+    } else {
+        return Err(CliError::invalid(
+            "--project requires a verification result input",
+        ));
+    };
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&report)
+            .map_err(|error| CliError::invalid(error.to_string()))?
+    );
+    if report.verdict == Verdict::Fail {
+        return Err(CliError {
+            code: EXIT_VERIFICATION_FAILED,
+            message: "Verification failed".into(),
+        });
+    }
+    Ok(())
 }
 
 fn product_budgets() -> Result<ProductBudgets, CliError> {

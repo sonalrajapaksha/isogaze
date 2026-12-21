@@ -11,7 +11,7 @@ use isogaze_core::{
     admission::ProductBudgets,
     confinement::FilesystemConfinement,
     graph::CancellationToken,
-    project::{LoadedProject, PreviewProject, source_fingerprint},
+    project::{LoadedProject, PreviewProject, SourceKind, source_fingerprint},
     resources::Resources,
 };
 use serde::{Deserialize, Serialize};
@@ -194,7 +194,13 @@ impl ScopedProject {
                 self.source()?;
                 return Ok(None);
             }
-            ToolArgs::Project(_) => {
+            ToolArgs::Verify(args) => {
+                self.check_root(&self.path, true)?;
+                args.path = self.source_path(&args.path)?;
+                self.source()?;
+                return Ok(None);
+            }
+            ToolArgs::VerifyReport(_) | ToolArgs::Project(_) => {
                 self.source()?;
                 return Ok(None);
             }
@@ -297,6 +303,16 @@ impl ScopedProject {
 
     fn source(&self) -> Result<PathBuf, ToolError> {
         self.source_path(Path::new(&self.project.source_path))
+    }
+
+    pub(crate) fn verification_project(&self) -> Result<LoadedProject, ToolError> {
+        if self.project.source_kind != SourceKind::Vtu {
+            return Err(ToolError::new(
+                ErrorCode::Unsupported,
+                "Project verification supports an exact VTU solver result source",
+            ));
+        }
+        self.loaded()
     }
 
     pub(crate) fn loaded(&self) -> Result<LoadedProject, ToolError> {

@@ -110,3 +110,14 @@ Scoped stdio supports native VTU, PVD and VTM. With process starts authorized, `
 Inspection and validation support explicit adapter format selection. Validation also accepts its existing time, block, object and field selections. Statistics and operators use the adapter's default dataset selection. Adapter statistics decode one projected field and report `tile_kind` as `adapter-decoded`. Stream-specific byte counts, reservations and GPU measurements are null. The adapter worker uses a fixed memory reservation and a file limit, so scope budgets must admit those reservations. [Adapter format coverage](../data/phase-04-vtk-adapter.md)
 
 On hosts without a confinement backend, adapter calls require `approval.allow_unconfined_adapters` in addition to process-start authorization. The server records `unconfined_adapter_approved` under the request ID before the worker can start. Windows also requires process-tree supervision before an approved worker can run. [Platform evidence](../product/phase-06-status.md)
+
+### Phase 06 verification tools
+
+`verify_run` takes `{"path":"result.json"}`, evaluates the normalized solver
+evidence and stores the report in the active project. The tool requires the
+evidence file and project source in readable roots and the project manifest
+in a writable root. `verify_report` takes `{}` and returns the stored report
+for the current project source. A stale report returns `SourceChanged`.
+Tool receipts and decisions are journaled, including the report verdict in
+the successful decision. The returned report and project summary carry the
+failure label when verification fails.

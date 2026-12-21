@@ -238,7 +238,17 @@ fn mcp_stdio_session_matches_cli() {
                 .bytes()
                 .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
     }));
-    assert_eq!(tools.len(), 13);
+    let expected = isogaze_agent::definitions()
+        .into_iter()
+        .map(|tool| tool.name)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        tools
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        expected
+    );
     assert!(
         tools
             .iter()
@@ -1022,5 +1032,94 @@ fn unavailable_filesystem_confinement_requires_journaled_approval() {
             .any(|row| row["request_id"] == approval["request_id"]
                 && ["allowed", "refused"].contains(&row["decision"].as_str().unwrap_or_default())),
         "{result}"
+    );
+}
+
+#[test]
+fn mcp_verification_persists_failed_reports_and_cli_prints_the_same_report() {
+    let project = Project::new();
+    let digest = isogaze_core::project::source_fingerprint(&project.source).unwrap();
+    let mut case: Value = serde_json::from_str(
+        include_str!("../../../fixtures/phase-06/verification.jsonl")
+            .lines()
+            .next()
+            .unwrap(),
+    )
+    .unwrap();
+    case["inputs"]["mesh"]["minimum_volume_m3"] = json!(-0.001);
+    let request = json!({
+        "result": {"id":"pipe", "source_sha256":digest, "source_generation":3},
+        "provenance": {"case_id":"pipe-b16", "solver_version":"2412"},
+        "inputs": case["inputs"],
+        "thresholds":{
+            "kind":"simple-foam-laminar-duct",
+            "convergence":{"final_residual_max":{"p":1e-5,"Ux":1e-5},"monitor_relative_span_max":{"volume_flow":0.001},"monitor_window":3},
+            "mesh":{"minimum_volume_m3":0,"maximum_non_orthogonality_deg":65,"maximum_skewness":4,"maximum_aspect_ratio":10},
+            "conservation":{"absolute":1e-9,"relative":1e-6},
+            "bounds":{"absolute_pressure_max_pa":200000,"temperature_max_k":null},
+            "reference":{"absolute":1e-12,"relative":0.01}
+        }
+    });
+    let path = project.root.join("result.json");
+    fs::write(&path, request.to_string()).unwrap();
+
+    let mut client = Client::open(&project);
+    let result = client.tool("verify_run", json!({"path":"result.json"}));
+    assert_eq!(result["verdict"], "fail");
+    assert_eq!(result["checks"][1]["id"], "cfd.mesh-quality");
+    assert_eq!(result["checks"][1]["verdict"], "fail");
+    assert_eq!(client.tool("verify_report", json!({})), result);
+    assert_eq!(
+        client.tool("project_read", json!({}))["verification_verdict"],
+        "fail"
+    );
+
+    for file in [&path, &project.manifest] {
+        let output = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+            .arg("verify")
+            .arg(file)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(7), "{output:?}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+            result
+        );
+    }
+
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(&project.manifest).unwrap()).unwrap();
+    assert_eq!(manifest["verification_report"], result);
+    manifest["agent_scope"]["writable_roots"] = json!([]);
+    fs::write(&project.manifest, manifest.to_string()).unwrap();
+    let denied = client.request(
+        "tools/call",
+        json!({
+            "name":"verify_run", "arguments":{"path":"result.json"}
+        }),
+    );
+    assert_eq!(denied["isError"], true);
+    assert_eq!(denied["structuredContent"]["code"], "PermissionDenied");
+
+    let mut source = fs::OpenOptions::new()
+        .append(true)
+        .open(&project.source)
+        .unwrap();
+    writeln!(source).unwrap();
+    let stale = client.request(
+        "tools/call",
+        json!({"name":"verify_report", "arguments":{}}),
+    );
+    assert_eq!(stale["isError"], true);
+    assert_eq!(stale["structuredContent"]["code"], "SourceChanged");
+    assert!(
+        journal(&project)
+            .iter()
+            .any(|entry| entry["summary"]["verification_verdict"] == "fail")
+    );
+    assert!(
+        journal(&project)
+            .iter()
+            .any(|entry| entry["summary"]["code"] == "PermissionDenied")
     );
 }

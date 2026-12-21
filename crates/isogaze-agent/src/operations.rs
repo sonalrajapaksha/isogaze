@@ -548,6 +548,9 @@ pub(crate) fn project(loaded: LoadedProject) -> Result<Value, ToolError> {
         .map_err(|error| ToolError::new(ErrorCode::ToolFailed, error.to_string()))?;
     value["source_fingerprint_matches"] = json!(loaded.source_fingerprint_matches);
     value["observed_source_sha256"] = json!(loaded.observed_source_sha256);
+    if let Ok(report) = isogaze_verify::VerificationReport::read_project(&loaded) {
+        value["verification_verdict"] = json!(report.verdict);
+    }
     Ok(value)
 }
 
@@ -613,15 +616,17 @@ pub(crate) fn export(
     })?;
     artifact.path = dest;
     let p = artifact.provenance;
-    Ok(
-        json!({"status":"exported","project":path,"revision":out.revision,"graph_signature":out.graph_signature,"quality":out.quality.as_str(),
+    let mut data = json!({"status":"exported","project":path,"revision":out.revision,"graph_signature":out.graph_signature,"quality":out.quality.as_str(),
         "artifacts":[{"path":artifact.path,"format":artifact.format.as_str(),"bytes":artifact.bytes,"sha256":artifact.sha256,
             "provenance":{"software_version":p.software_version,"schema_version":p.schema_version,"source_path":p.source_path,
                 "source_sha256":p.source_sha256,"revision":p.revision,"graph_signature":p.graph_signature,"field":p.field,
                 "association":p.association,"dtype":p.dtype,"precision":p.precision,"backend":p.backend,
                 "requested_quality":p.requested_quality,"effective_quality":p.effective_quality,"resolution":p.resolution,
-                "dpi":p.dpi,"sample_count":p.sample_count}}]}),
-    )
+                "dpi":p.dpi,"sample_count":p.sample_count}}]});
+    if let Ok(report) = isogaze_verify::VerificationReport::read_project(&loaded) {
+        data["verification_verdict"] = json!(report.verdict);
+    }
+    Ok(data)
 }
 
 struct ExportStage(PathBuf);

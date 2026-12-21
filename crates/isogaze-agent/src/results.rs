@@ -141,6 +141,8 @@ record!(ProjectResult {
     history_field: String,
     source_fingerprint_matches: bool,
     observed_source_sha256: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    verification_verdict: Option<isogaze_verify::Verdict>,
 });
 
 record!(ProjectSlice {
@@ -264,6 +266,8 @@ record!(ExportResult {
     graph_signature:u64,
     quality:Quality,
     artifacts:Vec<Artifact>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    verification_verdict: Option<isogaze_verify::Verdict>,
 });
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
