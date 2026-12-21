@@ -263,6 +263,7 @@ pub fn default_project_for_source(
         .to_string();
 
     let project = PreviewProject {
+        extensions: Default::default(),
         schema_version: PROJECT_SCHEMA_VERSION,
         name,
         source_path: rel_path,

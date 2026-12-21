@@ -414,7 +414,7 @@ pub(crate) fn history(
 }
 
 pub(crate) fn project(loaded: LoadedProject) -> Result<Value, ToolError> {
-    let raw = loaded.project.to_json().map_err(ToolError::project)?;
+    let raw = loaded.project.to_core_json().map_err(ToolError::project)?;
     let mut value: Value = serde_json::from_str(&raw)
         .map_err(|error| ToolError::new(ErrorCode::ToolFailed, error.to_string()))?;
     value["source_fingerprint_matches"] = json!(loaded.source_fingerprint_matches);

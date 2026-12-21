@@ -570,6 +570,12 @@ fn agent_scope_is_required_and_compute_limits_are_enforced() {
         .remove("agent_scope")
         .unwrap();
     fs::write(&p.manifest, manifest.to_string()).unwrap();
+    cli(&[
+        "save-project",
+        p.source.to_str().unwrap(),
+        "--out",
+        p.manifest.to_str().unwrap(),
+    ]);
     {
         let mut client = Client::open(&p);
         let result = client.request(
@@ -602,5 +608,59 @@ fn agent_scope_is_required_and_compute_limits_are_enforced() {
             .as_str()
             .unwrap()
             .contains("concurrent_processes")
+    );
+}
+
+#[test]
+fn cli_and_shared_project_saves_preserve_manifest_extensions() {
+    let p = Project::new();
+    let mut document: Value = serde_json::from_slice(&fs::read(&p.manifest).unwrap()).unwrap();
+    let scope = document["agent_scope"].clone();
+    document["extension"] = json!({"id":u64::MAX,"entries":[null,true,{"text":"a\nb"}]});
+    document["slice"]["extension"] = json!({"description":"retained"});
+    fs::write(&p.manifest, document.to_string()).unwrap();
+    cli(&[
+        "save-project",
+        p.source.to_str().unwrap(),
+        "--out",
+        p.manifest.to_str().unwrap(),
+        "--name",
+        "cli-renamed",
+    ]);
+    let saved: Value = serde_json::from_slice(&fs::read(&p.manifest).unwrap()).unwrap();
+    assert_eq!(saved["agent_scope"], scope);
+    assert_eq!(saved["extension"], document["extension"]);
+    assert_eq!(saved["slice"]["extension"], document["slice"]["extension"]);
+    assert_eq!(saved["name"], "cli-renamed");
+
+    let mut loaded = isogaze_core::project::PreviewProject::load_safe(&p.manifest)
+        .unwrap()
+        .project;
+    loaded.name = "desktop-renamed".into();
+    let copy = p.root.join("copy.json");
+    loaded.save_atomic(&copy).unwrap();
+    let saved: Value = serde_json::from_slice(&fs::read(&copy).unwrap()).unwrap();
+    assert_eq!(saved["agent_scope"], scope);
+    assert_eq!(saved["extension"], document["extension"]);
+    assert_eq!(saved["slice"]["extension"], document["slice"]["extension"]);
+    assert_eq!(
+        isogaze_core::project::PreviewProject::load_safe(&copy)
+            .unwrap()
+            .project
+            .name,
+        "desktop-renamed"
+    );
+
+    let mut changed = saved;
+    changed.as_object_mut().unwrap().remove("agent_scope");
+    fs::write(&copy, changed.to_string()).unwrap();
+    loaded.save_atomic(&copy).unwrap();
+    let saved: Value = serde_json::from_slice(&fs::read(&copy).unwrap()).unwrap();
+    assert!(saved.get("agent_scope").is_none());
+
+    let mut client = Client::open(&p);
+    assert_eq!(
+        client.tool("catalog.inspect", json!({"path":p.source}))["point_count"],
+        8
     );
 }

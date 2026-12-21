@@ -114,7 +114,11 @@ pub struct PreviewProject {
     pub threshold: ThresholdSpec,
     pub probe_point: [f64; 3],
     pub history_field: String,
+    pub extensions: ManifestExtensions,
 }
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ManifestExtensions(BTreeMap<String, JsonValue>);
 
 /// Result of safe-opening a project manifest, including resolved source path and fingerprint status.
 #[derive(Debug, Clone, PartialEq)]
@@ -248,6 +252,14 @@ impl PreviewProject {
 
     /// Serializes this validated project to deterministic formatted JSON.
     pub fn to_json(&self) -> Result<String, ProjectError> {
+        let owned = self.to_core_json()?;
+        if self.extensions.0.is_empty() {
+            return Ok(owned);
+        }
+        merge_manifest(JsonValue::Object(self.extensions.0.clone()), &owned)
+    }
+
+    pub fn to_core_json(&self) -> Result<String, ProjectError> {
         self.validate()?;
         let assoc = match self.display_association {
             Association::Point => "point",
@@ -379,7 +391,7 @@ impl PreviewProject {
         let probe_point = require_vec3(root, "probe_point")?;
         let history_field = require_string(root, "history_field")?;
 
-        let project = Self {
+        let mut project = Self {
             schema_version,
             name,
             source_path,
@@ -395,8 +407,15 @@ impl PreviewProject {
             threshold,
             probe_point,
             history_field,
+            extensions: ManifestExtensions::default(),
         };
-        project.validate()?;
+        let owned = parse_json(&project.to_core_json()?)?;
+        let mut extensions = root.clone();
+        retain_extensions(
+            &mut extensions,
+            owned.as_object().expect("core manifest is an object"),
+        );
+        project.extensions = ManifestExtensions(extensions);
         Ok(project)
     }
 
@@ -404,7 +423,16 @@ impl PreviewProject {
     /// leaving any prior project file intact if serialization or I/O fails.
     pub fn save_atomic(&self, path: impl AsRef<Path>) -> Result<(), ProjectError> {
         let dest = path.as_ref();
-        let json = self.to_json()?;
+        let json = match fs::read_to_string(dest) {
+            Ok(existing) => merge_manifest(parse_json(&existing)?, &self.to_core_json()?)?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => self.to_json()?,
+            Err(source) => {
+                return Err(ProjectError::Io {
+                    path: dest.to_path_buf(),
+                    source,
+                });
+            }
+        };
         let parent = dest
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -862,7 +890,7 @@ impl Sha256 {
 enum JsonValue {
     Null,
     Bool(bool),
-    Number(f64),
+    Number(String),
     String(String),
     Array(Vec<JsonValue>),
     Object(BTreeMap<String, JsonValue>),
@@ -873,6 +901,103 @@ impl JsonValue {
         match self {
             Self::Object(map) => Some(map),
             _ => None,
+        }
+    }
+
+    fn as_finite_number(&self) -> Option<f64> {
+        match self {
+            Self::Number(raw) => raw.parse::<f64>().ok().filter(|number| number.is_finite()),
+            _ => None,
+        }
+    }
+
+    fn write_json(&self, out: &mut String, depth: usize) {
+        match self {
+            Self::Null => out.push_str("null"),
+            Self::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
+            Self::Number(raw) => out.push_str(raw),
+            Self::String(value) => {
+                out.push('"');
+                out.push_str(&json_escape(value));
+                out.push('"');
+            }
+            Self::Array(values) => {
+                out.push('[');
+                for (index, value) in values.iter().enumerate() {
+                    if index > 0 {
+                        out.push_str(", ");
+                    }
+                    value.write_json(out, depth);
+                }
+                out.push(']');
+            }
+            Self::Object(fields) => {
+                out.push('{');
+                for (index, (key, value)) in fields.iter().enumerate() {
+                    if index > 0 {
+                        out.push(',');
+                    }
+                    out.push('\n');
+                    out.extend(std::iter::repeat_n(' ', (depth + 1) * 2));
+                    out.push('"');
+                    out.push_str(&json_escape(key));
+                    out.push_str("\": ");
+                    value.write_json(out, depth + 1);
+                }
+                if !fields.is_empty() {
+                    out.push('\n');
+                    out.extend(std::iter::repeat_n(' ', depth * 2));
+                }
+                out.push('}');
+            }
+        }
+    }
+}
+
+fn retain_extensions(
+    fields: &mut BTreeMap<String, JsonValue>,
+    owned: &BTreeMap<String, JsonValue>,
+) {
+    fields.retain(|key, value| match (value, owned.get(key)) {
+        (_, None) => true,
+        (JsonValue::Object(fields), Some(JsonValue::Object(owned))) => {
+            retain_extensions(fields, owned);
+            !fields.is_empty()
+        }
+        _ => false,
+    });
+}
+
+fn merge_manifest(mut existing: JsonValue, owned: &str) -> Result<String, ProjectError> {
+    let JsonValue::Object(fields) = &mut existing else {
+        return Err(ProjectError::InvalidField {
+            field: "root",
+            reason: "project manifest must be a JSON object".into(),
+        });
+    };
+    let JsonValue::Object(owned_fields) = parse_json(owned)? else {
+        unreachable!("core manifest is an object");
+    };
+    retain_extensions(fields, &owned_fields);
+    if fields.is_empty() {
+        return Ok(owned.to_owned());
+    }
+    merge_fields(fields, owned_fields);
+    let mut out = String::new();
+    existing.write_json(&mut out, 0);
+    out.push('\n');
+    Ok(out)
+}
+
+fn merge_fields(fields: &mut BTreeMap<String, JsonValue>, owned: BTreeMap<String, JsonValue>) {
+    for (key, value) in owned {
+        match (fields.get_mut(&key), value) {
+            (Some(JsonValue::Object(fields)), JsonValue::Object(owned)) => {
+                merge_fields(fields, owned)
+            }
+            (_, value) => {
+                fields.insert(key, value);
+            }
         }
     }
 }
@@ -1171,15 +1296,7 @@ impl<'a> JsonParser<'a> {
                 reason: "invalid UTF-8 in number".to_string(),
             }
         })?;
-        let parsed = slice
-            .parse::<f64>()
-            .ok()
-            .filter(|v| v.is_finite())
-            .ok_or_else(|| ProjectError::JsonSyntax {
-                offset: start,
-                reason: format!("number '{slice}' is not finite"),
-            })?;
-        Ok(JsonValue::Number(parsed))
+        Ok(JsonValue::Number(slice.to_owned()))
     }
 }
 
@@ -1215,14 +1332,18 @@ fn require_f64(
     obj: &BTreeMap<String, JsonValue>,
     field: &'static str,
 ) -> Result<f64, ProjectError> {
-    match obj.get(field) {
-        Some(JsonValue::Number(v)) if v.is_finite() => Ok(*v),
-        Some(_) => Err(ProjectError::InvalidField {
-            field,
-            reason: "expected finite number".to_string(),
-        }),
-        None => Err(ProjectError::MissingField(field)),
-    }
+    obj.get(field)
+        .and_then(JsonValue::as_finite_number)
+        .ok_or_else(|| {
+            if obj.contains_key(field) {
+                ProjectError::InvalidField {
+                    field,
+                    reason: "expected finite number".into(),
+                }
+            } else {
+                ProjectError::MissingField(field)
+            }
+        })
 }
 
 fn optional_f64(
@@ -1231,7 +1352,7 @@ fn optional_f64(
 ) -> Result<Option<f64>, ProjectError> {
     match obj.get(field) {
         None | Some(JsonValue::Null) => Ok(None),
-        Some(JsonValue::Number(v)) if v.is_finite() => Ok(Some(*v)),
+        Some(value) if let Some(number) = value.as_finite_number() => Ok(Some(number)),
         Some(_) => Err(ProjectError::InvalidField {
             field,
             reason: "expected finite number or null".to_string(),
@@ -1275,15 +1396,12 @@ fn require_vec3(
         Some(JsonValue::Array(items)) if items.len() == 3 => {
             let mut out = [0.0; 3];
             for (slot, item) in out.iter_mut().zip(items.iter()) {
-                match item {
-                    JsonValue::Number(v) if v.is_finite() => *slot = *v,
-                    _ => {
-                        return Err(ProjectError::InvalidField {
-                            field,
-                            reason: "expected 3 finite numbers".to_string(),
-                        });
-                    }
-                }
+                *slot = item
+                    .as_finite_number()
+                    .ok_or_else(|| ProjectError::InvalidField {
+                        field,
+                        reason: "expected 3 finite numbers".into(),
+                    })?;
             }
             Ok(out)
         }
@@ -1347,6 +1465,7 @@ mod tests {
             },
             probe_point: [2.0, 0.5, 0.5],
             history_field: "p".into(),
+            extensions: ManifestExtensions::default(),
         };
         let json = project.to_json().unwrap();
         let parsed = PreviewProject::from_json(&json).unwrap();
