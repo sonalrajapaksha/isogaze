@@ -19,7 +19,8 @@ use isogaze_core::{
     project::{LoadedProject, SourceKind},
     vtk_multiblock::MultiblockCatalog,
     vtk_series::{
-        SourceGeneration, catalog_vtu_series, read_selected_vtu_frame_projected, read_vtu_series,
+        PointScalarHistory, SourceGeneration, catalog_vtu_series,
+        read_selected_vtu_frame_projected, read_vtu_series,
     },
     vtk_stream::{DEFAULT_TILE_VALUES, stream_field_stats},
     vtk_xml::read_vtu_ascii_projected_reader,
@@ -27,7 +28,9 @@ use isogaze_core::{
 };
 use serde_json::{Value, json};
 
-use crate::{ErrorCode, ExportArgs, ExportFormat, InspectArgs, ToolError, ValidateArgs};
+use crate::{
+    ErrorCode, ExportArgs, ExportFormat, HistorySample, InspectArgs, ToolError, ValidateArgs,
+};
 
 pub(crate) const SAMPLE_LIMIT: usize = 256;
 
@@ -405,12 +408,27 @@ pub(crate) fn history(
     let history = series
         .probe_point_scalar_history_cancellable(&args.field, args.point, token)
         .map_err(ToolError::series)?;
-    Ok(
-        json!({"field":history.field_name,"association":"point","dtype":format!("{:?}",history.source_dtype),"point":args.point,
+    Ok(history_data(&history))
+}
+
+fn history_data(history: &PointScalarHistory) -> Value {
+    let samples: Vec<_> = history
+        .samples
+        .iter()
+        .take(SAMPLE_LIMIT)
+        .map(|sample| {
+            let value = sample.value.is_finite().then_some(sample.value);
+            HistorySample {
+                time: sample.time,
+                source_generation: sample.source_generation,
+                pressure: value,
+                value,
+            }
+        })
+        .collect();
+    json!({"field":history.field_name,"association":"point","dtype":format!("{:?}",history.source_dtype),"point":history.point,
         "sample_mean":history.sample_mean(),"time_weighted_mean":history.time_weighted_mean(),"trapezoidal_integral":history.trapezoidal_time_integral(),
-        "samples":history.samples.iter().take(SAMPLE_LIMIT).map(|s|json!({"time":s.time,"source_generation":s.source_generation,
-            "pressure":s.value,"value":s.value})).collect::<Vec<_>>()}),
-    )
+        "samples":samples})
 }
 
 pub(crate) fn project(loaded: LoadedProject) -> Result<Value, ToolError> {
@@ -541,4 +559,36 @@ fn export_bound(out: &isogaze_core::workflow::WorkflowOutputs, format: ExportFor
         ExportFormat::FigurePng => 8 * 1024 * 1024,
     };
     encoded_rows.saturating_add(format_bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use isogaze_core::{Association, VtkDtype, vtk_series::ScalarHistorySample};
+
+    #[test]
+    fn history_nan_samples_match_the_advertised_schema() {
+        let history = PointScalarHistory {
+            field_name: "pressure".into(),
+            point: [0.5; 3],
+            source_association: Association::Point,
+            source_dtype: VtkDtype::Float64,
+            samples: vec![ScalarHistorySample {
+                time: 0.0,
+                source_generation: 1,
+                value: f64::NAN,
+            }],
+        };
+        let data = history_data(&history);
+        let status = crate::definitions()
+            .into_iter()
+            .find(|tool| tool.name == "job_status")
+            .unwrap();
+        let schema = serde_json::to_value(status.output_schema).unwrap();
+        for field in ["pressure", "value"] {
+            assert_eq!(data["samples"][0].get(field), Some(&Value::Null));
+            let types = &schema["$defs"]["HistorySample"]["properties"][field]["type"];
+            assert_eq!(types, &json!(["number", "null"]));
+        }
+    }
 }

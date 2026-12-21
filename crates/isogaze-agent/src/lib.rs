@@ -211,19 +211,19 @@ macro_rules! tools {
 }
 
 tools! {
-    Inspect: InspectArgs, "catalog.inspect", Instant, None, CatalogResult;
-    Validate: ValidateArgs, "dataset.validate", Bounded, None, ValidationResult;
-    Stats: FieldArgs, "field.stats", Long, None, JobHandle;
-    Slice: SliceArgs, "operator.slice", Bounded, None, SliceResult;
-    Contour: ContourArgs, "operator.contour", Bounded, None, ContourResult;
-    Threshold: ThresholdArgs, "operator.threshold", Bounded, None, ThresholdResult;
-    Probe: ProbeArgs, "operator.probe", Bounded, None, ProbeResult;
-    Surface: SourceArgs, "operator.surface", Bounded, None, SurfaceResult;
-    History: HistoryArgs, "series.history", Long, None, JobHandle;
-    Project: ProjectArgs, "project.read", Instant, None, ProjectResult;
-    Export: ExportArgs, "export.result", Long, WritesOutputs, JobHandle;
-    Status: JobArgs, "job.status", Instant, None, JobResult<CompletedData>;
-    Cancel: JobArgs, "job.cancel", Instant, None, JobResult<CompletedData>;
+    Inspect: InspectArgs, "catalog_inspect", Instant, None, CatalogResult;
+    Validate: ValidateArgs, "dataset_validate", Bounded, None, ValidationResult;
+    Stats: FieldArgs, "field_stats", Long, None, JobHandle;
+    Slice: SliceArgs, "operator_slice", Bounded, None, SliceResult;
+    Contour: ContourArgs, "operator_contour", Bounded, None, ContourResult;
+    Threshold: ThresholdArgs, "operator_threshold", Bounded, None, ThresholdResult;
+    Probe: ProbeArgs, "operator_probe", Bounded, None, ProbeResult;
+    Surface: SourceArgs, "operator_surface", Bounded, None, SurfaceResult;
+    History: HistoryArgs, "series_history", Long, None, JobHandle;
+    Project: ProjectArgs, "project_read", Instant, None, ProjectResult;
+    Export: ExportArgs, "export_result", Long, WritesOutputs, JobHandle;
+    Status: JobArgs, "job_status", Instant, None, JobResult<CompletedData>;
+    Cancel: JobArgs, "job_cancel", Instant, None, JobResult<CompletedData>;
 }
 
 mod errors;

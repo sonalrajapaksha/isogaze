@@ -118,7 +118,10 @@ pub struct PreviewProject {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct ManifestExtensions(BTreeMap<String, JsonValue>);
+pub struct ManifestExtensions {
+    fields: BTreeMap<String, JsonValue>,
+    loaded_from: Option<PathBuf>,
+}
 
 /// Result of safe-opening a project manifest, including resolved source path and fingerprint status.
 #[derive(Debug, Clone, PartialEq)]
@@ -253,10 +256,10 @@ impl PreviewProject {
     /// Serializes this validated project to deterministic formatted JSON.
     pub fn to_json(&self) -> Result<String, ProjectError> {
         let owned = self.to_core_json()?;
-        if self.extensions.0.is_empty() {
+        if self.extensions.fields.is_empty() {
             return Ok(owned);
         }
-        merge_manifest(JsonValue::Object(self.extensions.0.clone()), &owned)
+        merge_manifest(JsonValue::Object(self.extensions.fields.clone()), &owned)
     }
 
     pub fn to_core_json(&self) -> Result<String, ProjectError> {
@@ -415,7 +418,7 @@ impl PreviewProject {
             &mut extensions,
             owned.as_object().expect("core manifest is an object"),
         );
-        project.extensions = ManifestExtensions(extensions);
+        project.extensions.fields = extensions;
         Ok(project)
     }
 
@@ -423,16 +426,32 @@ impl PreviewProject {
     /// leaving any prior project file intact if serialization or I/O fails.
     pub fn save_atomic(&self, path: impl AsRef<Path>) -> Result<(), ProjectError> {
         let dest = path.as_ref();
-        let json = match fs::read_to_string(dest) {
-            Ok(existing) => merge_manifest(parse_json(&existing)?, &self.to_core_json()?)?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => self.to_json()?,
-            Err(source) => {
-                return Err(ProjectError::Io {
-                    path: dest.to_path_buf(),
-                    source,
-                });
+        let owned = self.to_core_json()?;
+        let mut extensions = BTreeMap::new();
+        if self.extensions.loaded_from.is_some()
+            && self.extensions.loaded_from == manifest_location(dest)
+        {
+            match fs::read(dest) {
+                Ok(existing) => {
+                    if let Some(JsonValue::Object(mut fields)) = std::str::from_utf8(&existing)
+                        .ok()
+                        .and_then(|text| parse_json(text).ok())
+                    {
+                        fields.remove("agent_scope");
+                        extensions = fields;
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(source) => {
+                    return Err(ProjectError::Io {
+                        path: dest.to_path_buf(),
+                        source,
+                    });
+                }
             }
-        };
+        }
+        merge_fields(&mut extensions, self.extensions.fields.clone());
+        let json = merge_manifest(JsonValue::Object(extensions), &owned)?;
         let parent = dest
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -486,7 +505,8 @@ impl PreviewProject {
             path: project_path.clone(),
             source,
         })?;
-        let project = Self::from_json(&raw)?;
+        let mut project = Self::from_json(&raw)?;
+        project.extensions.loaded_from = manifest_location(&project_path);
 
         let project_dir = project_path
             .parent()
@@ -966,6 +986,14 @@ fn retain_extensions(
         }
         _ => false,
     });
+}
+
+fn manifest_location(path: &Path) -> Option<PathBuf> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    Some(parent.canonicalize().ok()?.join(path.file_name()?))
 }
 
 fn merge_manifest(mut existing: JsonValue, owned: &str) -> Result<String, ProjectError> {

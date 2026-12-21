@@ -1482,10 +1482,12 @@ name = "isogaze-agent"
 version = "0.1.0"
 dependencies = [
  "isogaze-core",
+ "libc",
  "rmcp",
  "schemars",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 

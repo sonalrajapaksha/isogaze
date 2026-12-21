@@ -1,11 +1,11 @@
-use std::{path::Path, time::Duration};
+use std::path::Path;
 
 use isogaze_core::graph::CancellationToken;
 use rmcp::{
     RoleServer, ServerHandler, ServiceExt,
     model::{
         CallToolRequestParams, CallToolResponse, CallToolResult, ErrorData, ListToolsResult,
-        PaginatedRequestParams, ProgressNotificationParam, ServerCapabilities, ServerConfig, Tool,
+        PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
     },
     service::RequestContext,
 };
@@ -84,39 +84,7 @@ impl ServerHandler for Server {
             )
             .await;
         let response = match result {
-            Ok(value) => {
-                if let Some(job_id) = value.data["job_id"]
-                    .as_u64()
-                    .filter(|id| *id == value.request_id)
-                {
-                    let agent = self.0.clone();
-                    tokio::spawn(async move {
-                        let progress = context.meta.get_progress_token();
-                        if let Some(progress) = progress {
-                            let _ = context
-                                .peer
-                                .notify_progress(
-                                    ProgressNotificationParam::new(progress.clone(), 0.0)
-                                        .with_total(1.0)
-                                        .with_message("Running"),
-                                )
-                                .await;
-                            while agent.job_active(job_id) {
-                                tokio::time::sleep(Duration::from_millis(50)).await;
-                            }
-                            let _ = context
-                                .peer
-                                .notify_progress(
-                                    ProgressNotificationParam::new(progress, 1.0)
-                                        .with_total(1.0)
-                                        .with_message("Finished"),
-                                )
-                                .await;
-                        }
-                    });
-                }
-                CallToolResult::structured(json!(value))
-            }
+            Ok(value) => CallToolResult::structured(json!(value)),
             Err(error) => CallToolResult::structured_error(json!(error)),
         };
         Ok(response.into())

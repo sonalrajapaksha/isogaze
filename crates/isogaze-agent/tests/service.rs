@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 async fn complete(agent: &Agent, job: ToolResult) -> Value {
     for _ in 0..1000 {
         let status = agent
-            .call("job.status", json!({"job_id":job.data["job_id"]}))
+            .call("job_status", json!({"job_id":job.data["job_id"]}))
             .await
             .unwrap();
         match status.data["state"].as_str().unwrap() {
@@ -53,25 +53,25 @@ fn fixture_tools_return_summary_values_and_journal_requests() {
     let agent = Agent::open(&project).unwrap();
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         for (name,args,key,expected) in [
-            ("catalog.inspect",json!({"path":cube}),"point_count",8),
-            ("dataset.validate",json!({"path":cube}),"cell_count",1),
-            ("operator.slice",json!({"path":cube,"field":"pressure","normal":[0,0,1],"offset":0.5}),"polygon_count",1),
-            ("operator.contour",json!({"path":cube,"field":"pressure","isovalue":135}),"polygon_count",1),
-            ("operator.threshold",json!({"path":cube,"field":"pressure","minimum":130,"maximum":140}),"selected_count",1),
-            ("operator.probe",json!({"path":cube,"point":[0.5,0.5,0.5]}),"cell_index",0),
-            ("operator.surface",json!({"path":cube}),"boundary_faces",6),
-            ("project.read",json!({}),"schema_version",1),
+            ("catalog_inspect",json!({"path":cube}),"point_count",8),
+            ("dataset_validate",json!({"path":cube}),"cell_count",1),
+            ("operator_slice",json!({"path":cube,"field":"pressure","normal":[0,0,1],"offset":0.5}),"polygon_count",1),
+            ("operator_contour",json!({"path":cube,"field":"pressure","isovalue":135}),"polygon_count",1),
+            ("operator_threshold",json!({"path":cube,"field":"pressure","minimum":130,"maximum":140}),"selected_count",1),
+            ("operator_probe",json!({"path":cube,"point":[0.5,0.5,0.5]}),"cell_index",0),
+            ("operator_surface",json!({"path":cube}),"boundary_faces",6),
+            ("project_read",json!({}),"schema_version",1),
         ] {
             assert_eq!(agent.call(name,args).await.unwrap().data[key],expected,"{name}");
         }
-        let job = agent.call("field.stats",json!({"path":cube,"field":"pressure"})).await.unwrap();
+        let job = agent.call("field_stats",json!({"path":cube,"field":"pressure"})).await.unwrap();
         assert_eq!(complete(&agent,job).await["count"],8);
-        let job = agent.call("series.history",json!({"path":fixtures.join("time-series/f-time.pvd"),"field":"pressure","point":[0.5,0.5,0.5]})).await.unwrap();
+        let job = agent.call("series_history",json!({"path":fixtures.join("time-series/f-time.pvd"),"field":"pressure","point":[0.5,0.5,0.5]})).await.unwrap();
         assert_eq!(complete(&agent,job).await["samples"].as_array().unwrap().len(),3);
-        let job = agent.call("export.result",json!({"destination":root.join("slice.csv"),"format":"slice_csv"})).await.unwrap();
+        let job = agent.call("export_result",json!({"destination":root.join("slice.csv"),"format":"slice_csv"})).await.unwrap();
         assert_eq!(complete(&agent,job).await["status"],"exported");
         assert!(root.join("slice.csv").is_file());
-        let bad = agent.call("operator.slice",json!({"path":cube})).await.unwrap_err();
+        let bad = agent.call("operator_slice",json!({"path":cube})).await.unwrap_err();
         assert_eq!(bad.code,ErrorCode::InvalidInput);
     });
     let journal = fs::read_to_string(root.join("project.json.agent.jsonl")).unwrap();

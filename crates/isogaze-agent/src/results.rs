@@ -215,8 +215,8 @@ record!(StatsResult {
 record!(HistorySample {
     time: f64,
     source_generation: u64,
-    pressure: f64,
-    value: f64,
+    pressure: Option<f64>,
+    value: Option<f64>,
 });
 
 record!(HistoryResult {

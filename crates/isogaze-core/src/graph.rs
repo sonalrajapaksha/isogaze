@@ -420,7 +420,20 @@ fn topological_order(stages: &[Stage]) -> Result<Vec<usize>, GraphError> {
             }
         }
     }
-    if let Some(index) = in_degree.iter().position(|&degree| degree != 0) {
+    if let Some(mut index) = in_degree.iter().position(|&degree| degree != 0) {
+        let mut visited = BTreeSet::new();
+        while visited.insert(index) {
+            index = stages[index]
+                .inputs
+                .iter()
+                .map(|input| {
+                    stages
+                        .binary_search_by_key(&input.source.stage, |stage| stage.id)
+                        .expect("stage inputs were validated")
+                })
+                .find(|&upstream| in_degree[upstream] != 0)
+                .expect("unresolved stage has an unresolved input");
+        }
         return Err(GraphError::Cycle(stages[index].id));
     }
     Ok(order)

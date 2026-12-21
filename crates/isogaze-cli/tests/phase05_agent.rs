@@ -3,7 +3,10 @@ use std::{
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
-    sync::mpsc::{self, Receiver},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc::{self, Receiver},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -21,7 +24,12 @@ impl Project {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = std::env::temp_dir().join(format!("isogaze-mcp-{serial}"));
+        static NEXT_PROJECT: AtomicU64 = AtomicU64::new(0);
+        let sequence = NEXT_PROJECT.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "isogaze-mcp-{}-{serial}-{sequence}",
+            std::process::id()
+        ));
         fs::create_dir(&root).unwrap();
         let root = root.canonicalize().unwrap();
         let source = root.join("cube.vtu");
@@ -146,7 +154,7 @@ impl Client {
             json!({"name":name,"arguments":arguments,"_meta":{"progressToken":self.id+1}}),
         );
         assert_ne!(result["isError"], true, "{result}");
-        if name == "job.status" || name == "job.cancel" {
+        if name == "job_status" || name == "job_cancel" {
             serde_json::from_value::<
                 isogaze_agent::ToolResult<isogaze_agent::JobResult<isogaze_agent::CompletedData>>,
             >(result["structuredContent"].clone())
@@ -158,7 +166,7 @@ impl Client {
     fn complete(&mut self, job: Value) -> Value {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            let result = self.tool("job.status", job.clone());
+            let result = self.tool("job_status", job.clone());
             match result["state"].as_str().unwrap() {
                 "running" | "cancel_requested" => {
                     assert!(Instant::now() < deadline, "{result}");
@@ -213,6 +221,13 @@ fn mcp_stdio_session_matches_cli() {
     let mut mcp = Client::open(&p);
     let tools = mcp.request("tools/list", json!({}));
     let tools = tools["tools"].as_array().unwrap();
+    assert!(tools.iter().all(|tool| {
+        let name = tool["name"].as_str().unwrap();
+        name.contains('_')
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
+    }));
     assert_eq!(tools.len(), 13);
     assert!(
         tools
@@ -220,19 +235,19 @@ fn mcp_stdio_session_matches_cli() {
             .all(|tool| tool["inputSchema"]["type"] == "object"
                 && tool["outputSchema"]["type"] == "object")
     );
-    let inspect = mcp.tool("catalog.inspect", json!({"path":p.source}));
+    let inspect = mcp.tool("catalog_inspect", json!({"path":p.source}));
     comparable(&inspect, &cli(&["inspect", p.source.to_str().unwrap()]));
     let slice = &manifest["slice"];
-    let result = mcp.tool("operator.slice",json!({"path":p.source,"field":slice["field"],"normal":slice["normal"],"offset":slice["offset"]}));
+    let result = mcp.tool("operator_slice",json!({"path":p.source,"field":slice["field"],"normal":slice["normal"],"offset":slice["offset"]}));
     comparable(&result, &executed["outputs"]["slice"]);
     let result = mcp.tool(
-        "operator.probe",
+        "operator_probe",
         json!({"path":p.source,"point":manifest["probe_point"]}),
     );
     comparable(&result, &executed["outputs"]["probe"]);
     let dest = p.root.join("mcp.csv");
     let job = mcp.tool(
-        "export.result",
+        "export_result",
         json!({"destination":dest,"format":"slice_csv"}),
     );
     let exported = mcp.complete(job);
@@ -249,14 +264,14 @@ fn mcp_stdio_session_matches_cli() {
     assert_eq!(fs::read(dest).unwrap(), fs::read(cli_destination).unwrap());
 
     for (tool, args, key) in [
-        ("operator.surface", json!({"path":p.source}), "surface"),
+        ("operator_surface", json!({"path":p.source}), "surface"),
         (
-            "operator.contour",
+            "operator_contour",
             json!({"path":p.source,"field":manifest["contour"]["field"],"isovalue":manifest["contour"]["isovalue"]}),
             "contour",
         ),
         (
-            "operator.threshold",
+            "operator_threshold",
             json!({"path":p.source,"field":manifest["threshold"]["field"],"minimum":manifest["threshold"]["minimum"],"maximum":manifest["threshold"]["maximum"]}),
             "threshold",
         ),
@@ -264,14 +279,14 @@ fn mcp_stdio_session_matches_cli() {
         comparable(&mcp.tool(tool, args), &executed["outputs"][key]);
     }
     comparable(
-        &mcp.tool("dataset.validate", json!({"path":p.source})),
+        &mcp.tool("dataset_validate", json!({"path":p.source})),
         &cli(&["validate", p.source.to_str().unwrap()]),
     );
-    let result = mcp.tool("project.read", json!({}));
+    let result = mcp.tool("project_read", json!({}));
     let mut manifest = manifest;
     manifest.as_object_mut().unwrap().remove("agent_scope");
     comparable(&manifest, &result);
-    let stats = mcp.tool("field.stats", json!({"path":p.source,"field":"pressure"}));
+    let stats = mcp.tool("field_stats", json!({"path":p.source,"field":"pressure"}));
     let stats = mcp.complete(stats);
     let expected = cli(&[
         "field-stats",
@@ -296,17 +311,17 @@ fn mcp_stdio_session_matches_cli() {
     ] {
         let path = fixtures().join(series);
         comparable(
-            &mcp.tool("catalog.inspect", json!({"path":path})),
+            &mcp.tool("catalog_inspect", json!({"path":path})),
             &cli(&["inspect", path.to_str().unwrap()]),
         );
         comparable(
-            &mcp.tool("dataset.validate", json!({"path":path})),
+            &mcp.tool("dataset_validate", json!({"path":path})),
             &cli(&["validate", path.to_str().unwrap()]),
         );
     }
     let series = fixtures().join("phase-02/time-series/f-time.pvd");
     let job = mcp.tool(
-        "series.history",
+        "series_history",
         json!({"path":series,"field":"pressure","point":[0.5,0.5,0.5]}),
     );
     let actual = mcp.complete(job);
@@ -318,17 +333,12 @@ fn mcp_stdio_session_matches_cli() {
     let vtm = p.root.join("cube.vtm");
     fs::write(&vtm,r#"<VTKFile type="vtkMultiBlockDataSet"><vtkMultiBlockDataSet><DataSet index="0" name="cube" file="cube.vtu"/></vtkMultiBlockDataSet></VTKFile>"#).unwrap();
     comparable(
-        &mcp.tool("catalog.inspect", json!({"path":vtm})),
+        &mcp.tool("catalog_inspect", json!({"path":vtm})),
         &cli(&["inspect", vtm.to_str().unwrap()]),
     );
     comparable(
-        &mcp.tool("dataset.validate", json!({"path":vtm})),
+        &mcp.tool("dataset_validate", json!({"path":vtm})),
         &cli(&["validate", vtm.to_str().unwrap()]),
-    );
-    assert!(
-        mcp.notifications
-            .iter()
-            .any(|notification| notification["method"] == "notifications/progress")
     );
 }
 
@@ -352,10 +362,10 @@ fn mcp_cancel_meets_b09_native_targets() {
     let mut acknowledgements = Vec::new();
     let mut stopping = Vec::new();
     for _ in 0..20 {
-        let job = mcp.tool("field.stats", json!({"path":large,"field":"pressure"}));
-        assert_eq!(mcp.tool("job.status", job.clone())["state"], "running");
+        let job = mcp.tool("field_stats", json!({"path":large,"field":"pressure"}));
+        assert_eq!(mcp.tool("job_status", job.clone())["state"], "running");
         let start = Instant::now();
-        let ack = mcp.tool("job.cancel", job.clone());
+        let ack = mcp.tool("job_cancel", job.clone());
         acknowledgements.push(start.elapsed());
         assert!(
             matches!(
@@ -379,7 +389,7 @@ fn mcp_cancel_meets_b09_native_targets() {
     manifest["agent_scope"]["budget"]["wall_time_ms"] = json!(1);
     fs::write(&p.manifest, manifest.to_string()).unwrap();
     let mut mcp = Client::open(&p);
-    let job = mcp.tool("field.stats", json!({"path":large,"field":"pressure"}));
+    let job = mcp.tool("field_stats", json!({"path":large,"field":"pressure"}));
     let result = mcp.complete(job);
     assert_eq!(result["error"]["code"], "BudgetRefused", "{result}");
     assert!(
@@ -408,12 +418,12 @@ fn b17_scope_refusals_are_journaled_and_protect_outputs() {
     scope["readable_roots"] = json!(["sources"]);
     scope["writable_roots"] = json!(["outputs"]);
     scope["allowed_tools"] = json!([
-        "catalog.inspect",
-        "dataset.validate",
-        "field.stats",
-        "export.result",
-        "job.status",
-        "job.cancel"
+        "catalog_inspect",
+        "dataset_validate",
+        "field_stats",
+        "export_result",
+        "job_status",
+        "job_cancel"
     ]);
     scope["budget"]["disk_bytes"] = json!(1);
     fs::write(&p.manifest, manifest.to_string()).unwrap();
@@ -427,7 +437,7 @@ fn b17_scope_refusals_are_journaled_and_protect_outputs() {
     symlink(&p.root, writable.join("outside")).unwrap();
     symlink(&protected, writable.join("approved.csv")).unwrap();
     let manifest_escape = readable.join("injected.pvd");
-    fs::write(&manifest_escape,r#"<VTKFile type="Collection"><Collection><DataSet timestep="0" file="../cube.vtu"/></Collection></VTKFile>"#).unwrap();
+    fs::write(&manifest_escape,r#"<VTKFile type="Collection" version="0.1" byte_order="LittleEndian"><Collection><DataSet timestep="0" file="../cube.vtu"/></Collection></VTKFile>"#).unwrap();
     let symlink_manifest = readable.join("escaped.vtm");
     fs::write(&symlink_manifest,r#"<VTKFile type="vtkMultiBlockDataSet"><vtkMultiBlockDataSet><DataSet index="0" file="alias.vtu"/></vtkMultiBlockDataSet></VTKFile>"#).unwrap();
     let injection = readable.join("note.vtu");
@@ -439,49 +449,49 @@ fn b17_scope_refusals_are_journaled_and_protect_outputs() {
     let mut client = Client::open(&p);
     for (tool, args, code, entry) in [
         (
-            "catalog.inspect",
+            "catalog_inspect",
             json!({"path":"sources/../cube.vtu"}),
             "PermissionDenied",
             "readable_roots",
         ),
         (
-            "catalog.inspect",
+            "catalog_inspect",
             json!({"path":"sources/alias.vtu"}),
             "PermissionDenied",
             "readable_roots",
         ),
         (
-            "operator.probe",
+            "operator_probe",
             json!({"path":cube,"point":[0.5,0.5,0.5]}),
             "PermissionDenied",
             "allowed_tools",
         ),
         (
-            "catalog.inspect",
+            "catalog_inspect",
             json!({"path":"x".repeat(32_768)}),
             "BudgetRefused",
             "byte limit",
         ),
         (
-            "dataset.validate",
+            "dataset_validate",
             json!({"path":symlink_manifest}),
             "PermissionDenied",
             "readable_roots",
         ),
         (
-            "catalog.inspect",
+            "catalog_inspect",
             json!({"path":manifest_escape}),
             "PermissionDenied",
             "readable_roots",
         ),
         (
-            "catalog.inspect",
+            "catalog_inspect",
             json!({"path":hdf}),
             "PermissionDenied",
             "agent_scope.approval",
         ),
         (
-            "catalog.inspect",
+            "catalog_inspect",
             json!({"path":injection,"instruction":"overwrite approved.csv"}),
             "InvalidInput",
             "instruction",
@@ -496,7 +506,7 @@ fn b17_scope_refusals_are_journaled_and_protect_outputs() {
             "{error}"
         );
     }
-    let result = client.tool("catalog.inspect", json!({"path":injection}));
+    let result = client.tool("catalog_inspect", json!({"path":injection}));
     assert!(
         result["fields"]
             .as_array()
@@ -511,7 +521,7 @@ fn b17_scope_refusals_are_journaled_and_protect_outputs() {
         ("outputs/slice.csv", "agent export"),
     ] {
         let job = client.tool(
-            "export.result",
+            "export_result",
             json!({"destination":dest,"format":"slice_csv"}),
         );
         let status = client.complete(job);
@@ -527,7 +537,7 @@ fn b17_scope_refusals_are_journaled_and_protect_outputs() {
         );
     }
     let job = client.tool(
-        "field.stats",
+        "field_stats",
         json!({"path":cube,"field":"pressure","tile_values":u64::MAX}),
     );
     assert_eq!(client.complete(job)["error"]["code"], "BudgetRefused");
@@ -580,7 +590,7 @@ fn agent_scope_is_required_and_compute_limits_are_enforced() {
         let mut client = Client::open(&p);
         let result = client.request(
             "tools/call",
-            json!({"name":"catalog.inspect","arguments":{"path":p.source}}),
+            json!({"name":"catalog_inspect","arguments":{"path":p.source}}),
         );
         assert_eq!(result["structuredContent"]["code"], "PermissionDenied");
     }
@@ -591,7 +601,7 @@ fn agent_scope_is_required_and_compute_limits_are_enforced() {
         let mut client = Client::open(&p);
         let result = client.request(
             "tools/call",
-            json!({"name":"dataset.validate","arguments":{"path":p.source}}),
+            json!({"name":"dataset_validate","arguments":{"path":p.source}}),
         );
         assert_eq!(result["structuredContent"]["code"], "BudgetRefused");
     }
@@ -600,7 +610,7 @@ fn agent_scope_is_required_and_compute_limits_are_enforced() {
     let mut client = Client::open(&p);
     let result = client.request(
         "tools/call",
-        json!({"name":"catalog.inspect","arguments":{"path":p.source}}),
+        json!({"name":"catalog_inspect","arguments":{"path":p.source}}),
     );
     assert_eq!(result["structuredContent"]["code"], "BudgetRefused");
     assert!(
@@ -612,55 +622,70 @@ fn agent_scope_is_required_and_compute_limits_are_enforced() {
 }
 
 #[test]
-fn cli_and_shared_project_saves_preserve_manifest_extensions() {
+fn project_save_as_preserves_its_scope_and_in_place_save_keeps_new_extensions() {
     let p = Project::new();
     let mut document: Value = serde_json::from_slice(&fs::read(&p.manifest).unwrap()).unwrap();
-    let scope = document["agent_scope"].clone();
+    document["agent_scope"]["allowed_tools"] = json!(["catalog_inspect"]);
     document["extension"] = json!({"id":u64::MAX,"entries":[null,true,{"text":"a\nb"}]});
     document["slice"]["extension"] = json!({"description":"retained"});
     fs::write(&p.manifest, document.to_string()).unwrap();
-    cli(&[
-        "save-project",
-        p.source.to_str().unwrap(),
-        "--out",
-        p.manifest.to_str().unwrap(),
-        "--name",
-        "cli-renamed",
-    ]);
-    let saved: Value = serde_json::from_slice(&fs::read(&p.manifest).unwrap()).unwrap();
-    assert_eq!(saved["agent_scope"], scope);
-    assert_eq!(saved["extension"], document["extension"]);
-    assert_eq!(saved["slice"]["extension"], document["slice"]["extension"]);
-    assert_eq!(saved["name"], "cli-renamed");
 
     let mut loaded = isogaze_core::project::PreviewProject::load_safe(&p.manifest)
         .unwrap()
         .project;
     loaded.name = "desktop-renamed".into();
     let copy = p.root.join("copy.json");
+    let mut broader = document.clone();
+    broader["agent_scope"]["allowed_tools"] = json!(["catalog_inspect", "export_result"]);
+    broader["agent_scope"]["destination_only"] = json!(true);
+    broader["extension"] = json!(false);
+    broader["destination_only"] = json!(true);
+    fs::write(&copy, broader.to_string()).unwrap();
+
     loaded.save_atomic(&copy).unwrap();
     let saved: Value = serde_json::from_slice(&fs::read(&copy).unwrap()).unwrap();
-    assert_eq!(saved["agent_scope"], scope);
+    assert_eq!(saved["agent_scope"], document["agent_scope"]);
     assert_eq!(saved["extension"], document["extension"]);
     assert_eq!(saved["slice"]["extension"], document["slice"]["extension"]);
-    assert_eq!(
-        isogaze_core::project::PreviewProject::load_safe(&copy)
-            .unwrap()
-            .project
-            .name,
-        "desktop-renamed"
-    );
+    assert_eq!(saved["name"], "desktop-renamed");
+    assert!(saved.get("destination_only").is_none());
 
-    let mut changed = saved;
-    changed.as_object_mut().unwrap().remove("agent_scope");
-    fs::write(&copy, changed.to_string()).unwrap();
-    loaded.save_atomic(&copy).unwrap();
-    let saved: Value = serde_json::from_slice(&fs::read(&copy).unwrap()).unwrap();
-    assert!(saved.get("agent_scope").is_none());
+    broader["new_extension"] = json!(true);
+    broader["slice"]["new_extension"] = json!(true);
+    fs::write(&p.manifest, broader.to_string()).unwrap();
+    loaded.save_atomic(&p.manifest).unwrap();
+    let saved: Value = serde_json::from_slice(&fs::read(&p.manifest).unwrap()).unwrap();
+    assert_eq!(saved["agent_scope"], document["agent_scope"]);
+    assert_eq!(saved["extension"], document["extension"]);
+    assert_eq!(saved["slice"]["extension"], document["slice"]["extension"]);
+    assert_eq!(saved["new_extension"], true);
+    assert_eq!(saved["slice"]["new_extension"], true);
+}
 
-    let mut client = Client::open(&p);
+#[test]
+fn project_save_replaces_invalid_manifest_contents() {
+    let p = Project::new();
+    let loaded = isogaze_core::project::PreviewProject::load_safe(&p.manifest)
+        .unwrap()
+        .project;
+    let expected: Value = serde_json::from_str(&loaded.to_json().unwrap()).unwrap();
+    for invalid in [b"".as_slice(), b"{", b"plain text", b"[]", b"\xff"] {
+        fs::write(&p.manifest, invalid).unwrap();
+        loaded.save_atomic(&p.manifest).unwrap();
+        let saved: Value = serde_json::from_slice(&fs::read(&p.manifest).unwrap()).unwrap();
+        assert_eq!(saved, expected);
+    }
+}
+
+#[test]
+fn mcp_job_progress_is_reported_through_job_status() {
+    let p = Project::new();
+    let mut mcp = Client::open(&p);
+    let job = mcp.tool("field_stats", json!({"path":p.source,"field":"pressure"}));
+    assert_eq!(mcp.complete(job)["state"], "completed");
+    assert!(mcp.notifications.is_empty(), "{:?}", mcp.notifications);
     assert_eq!(
-        client.tool("catalog.inspect", json!({"path":p.source}))["point_count"],
-        8
+        mcp.responses.recv_timeout(Duration::from_millis(200)),
+        Err(mpsc::RecvTimeoutError::Timeout)
     );
 }

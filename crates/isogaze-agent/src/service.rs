@@ -49,17 +49,7 @@ impl Agent {
         let mut journal = project.as_os_str().to_owned();
         journal.push(".agent.jsonl");
         let project = ScopedProject::open(project)?;
-        if fs::symlink_metadata(&journal).is_ok_and(|meta| !meta.is_file()) {
-            return Err(ToolError::new(
-                ErrorCode::PermissionDenied,
-                "Project journal must be a regular file",
-            ));
-        }
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(journal)
-            .map_err(ToolError::io)?;
+        let file = open_journal(Path::new(&journal))?;
         let budget = project.budget()?;
         let compute = Arc::new(Semaphore::new(project.concurrent_processes()));
         let start_id = SystemTime::now()
@@ -108,7 +98,19 @@ impl Agent {
         } else {
             arguments.clone()
         };
-        self.append(json!({"request_id":id,"tool":logged_name,"arguments":logged_arguments,"decision":"received"}))?;
+        let receipt = json!({"request_id":id,"tool":logged_name,"arguments":logged_arguments,"decision":"received"});
+        if let Err(error) = self.append(receipt) {
+            if !oversized
+                && name == "job_status"
+                && self.0.project.allow_tool(name).is_ok()
+                && let Ok(ToolArgs::Status(args)) = ToolArgs::parse(name, arguments)
+                && let Ok(result) = self.job(id, args.job_id, false)
+                && result.data["result"]["data"]["status"] == "exported"
+            {
+                return Ok(with_journal_warning(result, error));
+            }
+            return Err(error);
+        }
         if oversized {
             return self.finish(
                 id,
@@ -184,8 +186,19 @@ impl Agent {
             ),
             Err(error) => ("refused", json!(error)),
         };
-        self.append(json!({"request_id":id,"duration_ms":start.elapsed().as_millis(),"decision":decision,"summary":summary}))?;
-        result
+        let appended = self.append(json!({"request_id":id,"duration_ms":start.elapsed().as_millis(),"decision":decision,"summary":summary}));
+        match (result, appended) {
+            (Ok(result), Err(error))
+                if result.data["status"] == "exported"
+                    || result.data["result"]["data"]["status"] == "exported" =>
+            {
+                Ok(with_journal_warning(result, error))
+            }
+            (result, appended) => {
+                appended?;
+                result
+            }
+        }
     }
 
     async fn run(
@@ -407,15 +420,6 @@ impl Agent {
 }
 
 impl Agent {
-    pub(crate) fn job_active(&self, id: u64) -> bool {
-        self.0
-            .jobs
-            .lock()
-            .expect("job lock poisoned")
-            .get(&id)
-            .is_some_and(|job| job.result.is_none())
-    }
-
     pub(crate) async fn shutdown(&self) {
         {
             let jobs = self.0.jobs.lock().expect("job lock poisoned");
@@ -439,6 +443,45 @@ impl Agent {
     }
 }
 
+fn with_journal_warning(mut result: ToolResult, error: ToolError) -> ToolResult {
+    result.warnings.push(format!(
+        "Could not append to the project journal: {}",
+        error.message
+    ));
+    result
+}
+
+fn open_journal(path: &Path) -> Result<File, ToolError> {
+    let invalid = || {
+        ToolError::new(
+            ErrorCode::PermissionDenied,
+            "Project journal must be a regular file",
+        )
+    };
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(not(unix))]
+    if fs::symlink_metadata(path).is_ok_and(|metadata| !metadata.is_file()) {
+        return Err(invalid());
+    }
+    let file = options.open(path).map_err(|error| {
+        #[cfg(unix)]
+        if matches!(error.raw_os_error(), Some(libc::ELOOP | libc::EISDIR)) {
+            return invalid();
+        }
+        ToolError::io(error)
+    })?;
+    if !file.metadata().map_err(ToolError::io)?.is_file() {
+        return Err(invalid());
+    }
+    Ok(file)
+}
+
 fn was_sampled(data: &Value) -> bool {
     data["truncated"] == true
         || ["frames", "fields", "samples", "selected_cell_indices"]
@@ -448,4 +491,105 @@ fn was_sampled(data: &Value) -> bool {
                     .as_array()
                     .is_some_and(|values| values.len() == operations::SAMPLE_LIMIT)
             })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use isogaze_core::workflow::{default_project_for_source, open_source};
+
+    #[cfg(unix)]
+    #[test]
+    fn journal_open_rejects_symlinks_and_nonregular_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let journal = directory.path().join("journal.jsonl");
+        let target = directory.path().join("target.jsonl");
+        fs::write(&target, "existing data").unwrap();
+        std::os::unix::fs::symlink(&target, &journal).unwrap();
+        assert_eq!(
+            open_journal(&journal).unwrap_err().code,
+            ErrorCode::PermissionDenied
+        );
+        assert_eq!(fs::read_to_string(&target).unwrap(), "existing data");
+
+        fs::remove_file(&journal).unwrap();
+        fs::create_dir(&journal).unwrap();
+        assert_eq!(
+            open_journal(&journal).unwrap_err().code,
+            ErrorCode::PermissionDenied
+        );
+
+        fs::remove_dir(&journal).unwrap();
+        assert!(
+            open_journal(&journal)
+                .unwrap()
+                .metadata()
+                .unwrap()
+                .is_file()
+        );
+    }
+
+    #[test]
+    fn committed_export_survives_journal_append_failure() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let source = root.join("cube.vtu");
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu"),
+            &source,
+        )
+        .unwrap();
+        let manifest = root.join("project.json");
+        let project =
+            default_project_for_source(&open_source(&source).unwrap(), &manifest).unwrap();
+        let mut document: Value = serde_json::from_str(&project.to_json().unwrap()).unwrap();
+        document["agent_scope"] = json!({
+            "readable_roots":[root],
+            "writable_roots":[root],
+            "allowed_tools":["export_result","job_status"],
+            "budget":{"memory_bytes":536870912_u64,"disk_bytes":16777216,"wall_time_ms":30000,"concurrent_processes":2},
+            "approval":{"starts_process_requires_approval":true}
+        });
+        fs::write(&manifest, document.to_string()).unwrap();
+        let agent = Agent::open(&manifest).unwrap();
+        let destination = root.join("slice.csv");
+        let args = ToolArgs::parse(
+            "export_result",
+            json!({"destination":destination,"format":"slice_csv"}),
+        )
+        .unwrap();
+        let result = agent
+            .execute(1, args, &CancellationToken::default())
+            .unwrap();
+        assert!(destination.is_file());
+        *agent.0.journal.lock().unwrap() = File::open(manifest).unwrap();
+
+        let result = agent.finish(1, Instant::now(), Ok(result)).unwrap();
+        assert_eq!(result.data["status"], "exported");
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("journal"))
+        );
+        agent.0.jobs.lock().unwrap().insert(
+            1,
+            Job {
+                token: CancellationToken::default(),
+                result: Some(Ok(result)),
+            },
+        );
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let status = runtime
+            .block_on(agent.call("job_status", json!({"job_id":1})))
+            .unwrap();
+        assert_eq!(status.data["state"], "completed");
+        assert_eq!(status.data["result"]["data"]["status"], "exported");
+        assert!(
+            status
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("journal"))
+        );
+    }
 }

@@ -11,7 +11,7 @@ fn schemas_and_arguments_round_trip() {
         serde_json::from_value::<schemars::Schema>(encoded).unwrap(),
         schema
     );
-    let ToolArgs::Slice(parsed) = ToolArgs::parse("operator.slice", raw.clone()).unwrap() else {
+    let ToolArgs::Slice(parsed) = ToolArgs::parse("operator_slice", raw.clone()).unwrap() else {
         panic!("expected slice arguments");
     };
     assert_eq!(parsed.plane().normal, [0.0, 0.0, 1.0]);
@@ -21,7 +21,7 @@ fn schemas_and_arguments_round_trip() {
     let field: FieldArgs =
         serde_json::from_value(json!({"path":"cube.vtu","field":"pressure"})).unwrap();
     assert_eq!(field.association, Association::Point);
-    assert!(ToolArgs::parse("operator.slice", json!({"path":"cube.vtu"})).is_err());
+    assert!(ToolArgs::parse("operator_slice", json!({"path":"cube.vtu"})).is_err());
 }
 
 #[test]
@@ -42,7 +42,7 @@ fn generated_outputs_describe_tool_specific_payloads() {
     }
     let slice = tools
         .iter()
-        .find(|tool| tool.name == "operator.slice")
+        .find(|tool| tool.name == "operator_slice")
         .unwrap();
     assert_eq!(
         slice.output_schema,
@@ -50,7 +50,7 @@ fn generated_outputs_describe_tool_specific_payloads() {
     );
     let export = tools
         .iter()
-        .find(|tool| tool.name == "export.result")
+        .find(|tool| tool.name == "export_result")
         .unwrap();
     assert_eq!(
         export.output_schema,

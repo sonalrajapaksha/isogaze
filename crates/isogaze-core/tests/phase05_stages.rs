@@ -275,3 +275,40 @@ fn typed_analysis_stages_execute_with_the_legacy_signature_and_outputs() {
         Some(isogaze_core::execution::ExecutionOutput::Surface(surface)) if surface.total_area == 6.0
     ));
 }
+
+#[test]
+fn cycle_error_names_a_cycle_member() {
+    let stages = vec![
+        Stage {
+            id: NodeId(1),
+            inputs: vec![],
+            operation: StageOperation::Analysis(Operation::Source { generation: 1 }),
+        },
+        pipeline(
+            2,
+            StageKind::Mesh,
+            vec![input(3, 0, PortType::Mesh)],
+            vec![PortType::Mesh],
+            1,
+        ),
+        pipeline(
+            3,
+            StageKind::Mesh,
+            vec![input(4, 0, PortType::Mesh)],
+            vec![PortType::Mesh],
+            1,
+        ),
+        pipeline(
+            4,
+            StageKind::Mesh,
+            vec![input(3, 0, PortType::Mesh)],
+            vec![PortType::Mesh],
+            1,
+        ),
+    ];
+    let error = GraphRevision::build_stages(1, stages).unwrap_err();
+    assert!(
+        matches!(error, GraphError::Cycle(NodeId(3 | 4))),
+        "{error:?}"
+    );
+}
