@@ -40,7 +40,7 @@ Phase 05 exposes the capabilities the core already has. Later phases add pipelin
 | `export_result` | long | writes-outputs | `export` with atomic commit |
 | `job_status`, `job_cancel` | instant | none | `graph::CancellationToken`, job queue |
 
-Phase 06 adds `solve.run`, `verify.run` and `verify.report`. Phase 07 adds `mesh.generate` and `case.write`. Phase 08 adds `proposal.submit` and `proposal.status`.
+Phase 06 adds `solve_run`, `verify_run` and `verify_report`. Phase 07 adds `mesh_generate` and `case_write`. Phase 08 adds `proposal_submit` and `proposal_status`.
 
 ## Scope and approval
 
