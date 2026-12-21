@@ -135,7 +135,7 @@ pub fn serve(project: impl AsRef<Path>) -> Result<(), ToolError> {
             .waiting()
             .await
             .map_err(|error| ToolError::new(ErrorCode::ToolFailed, error.to_string()));
-        agent.cancel_jobs();
+        agent.shutdown().await;
         result.map(|_| ())
     })
 }

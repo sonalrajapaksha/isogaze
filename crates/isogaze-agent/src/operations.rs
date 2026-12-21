@@ -1,4 +1,9 @@
-use std::{fs::File, io::BufReader, path::Path, sync::Arc};
+use std::{
+    fs::{self, File},
+    io::BufReader,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use isogaze_core::{
     Dataset,
@@ -11,14 +16,14 @@ use isogaze_core::{
         export_slice_csv,
     },
     graph::{CancellationToken, GraphRevision, Node, NodeId, Operation},
-    project::{PreviewProject, SourceKind},
+    project::{LoadedProject, SourceKind},
     vtk_multiblock::MultiblockCatalog,
     vtk_series::{
         SourceGeneration, catalog_vtu_series, read_selected_vtu_frame_projected, read_vtu_series,
     },
     vtk_stream::{DEFAULT_TILE_VALUES, stream_field_stats},
     vtk_xml::read_vtu_ascii_projected_reader,
-    workflow::run_project_file_admitted,
+    workflow::{execute_workflow, open_source_admitted},
 };
 use serde_json::{Value, json};
 
@@ -210,9 +215,15 @@ pub(crate) fn validate(
                 .catalog
                 .lookup_block(&indices)
                 .ok_or_else(|| ToolError::new(ErrorCode::InvalidInput, "Unknown block"))?;
-            let bytes = std::fs::metadata(path.with_file_name(&leaf.file))
-                .map_err(ToolError::io)?
-                .len();
+            let base = path.parent().expect("canonical source has a parent");
+            let leaf = fs::canonicalize(base.join(&leaf.file)).map_err(ToolError::io)?;
+            if !leaf.starts_with(base) {
+                return Err(ToolError::new(
+                    ErrorCode::PermissionDenied,
+                    "Missing agent_scope.readable_roots entry for multiblock leaf",
+                ));
+            }
+            let bytes = fs::metadata(leaf).map_err(ToolError::io)?.len();
             let peak = isogaze_core::resources::Resources {
                 memory: bytes.saturating_mul(8),
                 ..Default::default()
@@ -288,25 +299,61 @@ pub(crate) fn operator(
         execute_graph_admitted(&graph, Arc::new(dataset), 1, token, budget.budget(), peak)
             .map_err(ToolError::execution)?;
     let data = match &outputs.outputs[&NodeId(2)] {
-        ExecutionOutput::Surface(out) => {
-            json!({"boundary_faces":out.faces.len(),"area":out.total_area})
-        }
-        ExecutionOutput::Slice(out) => {
-            json!({"field":out.field_name,"polygon_count":out.polygons.len(),"point_count":out.points.len(),
-            "area":out.area,"value_range":out.value_range(),"area_weighted_mean":out.area_weighted_mean()})
-        }
-        ExecutionOutput::Contour(out) => {
-            json!({"field":out.field_name,"isovalue":out.isovalue,"polygon_count":out.polygons.len(),"area":out.area,"centroid":out.centroid()})
-        }
-        ExecutionOutput::Threshold(out) => {
-            json!({"field":out.field_name,"selected_count":out.len(),
-            "selected_cell_indices":out.selected_cell_indices.iter().take(SAMPLE_LIMIT).collect::<Vec<_>>(),"skipped_non_finite":out.skipped_non_finite})
-        }
-        ExecutionOutput::Probe(out) => {
-            json!({"cell_index":out.cell_index,"point":out.point,"fields":out.fields.iter().take(SAMPLE_LIMIT).map(|f|
-            json!({"name":f.name,"association":association(f.source_association),"dtype":format!("{:?}",f.source_dtype),"components":f.components,
-                "interpolated":f.interpolated_from_points,"values":f.values.iter().take(SAMPLE_LIMIT).collect::<Vec<_>>()})).collect::<Vec<_>>()})
-        }
+        ExecutionOutput::Surface(out) => json!(crate::SurfaceResult {
+            boundary_faces: out.faces.len(),
+            area: out.total_area
+        }),
+        ExecutionOutput::Slice(out) => json!(crate::SliceResult {
+            field: out.field_name.clone(),
+            polygon_count: out.polygons.len(),
+            point_count: out.points.len(),
+            area: out.area,
+            value_range: out.value_range(),
+            area_weighted_mean: out.area_weighted_mean(),
+        }),
+        ExecutionOutput::Contour(out) => json!(crate::ContourResult {
+            field: out.field_name.clone(),
+            isovalue: out.isovalue,
+            polygon_count: out.polygons.len(),
+            area: out.area,
+            centroid: out.centroid(),
+        }),
+        ExecutionOutput::Threshold(out) => json!(crate::ThresholdResult {
+            field: out.field_name.clone(),
+            selected_count: out.len(),
+            selected_cell_indices: out
+                .selected_cell_indices
+                .iter()
+                .take(SAMPLE_LIMIT)
+                .copied()
+                .collect(),
+            skipped_non_finite: out.skipped_non_finite,
+        }),
+        ExecutionOutput::Probe(out) => json!(crate::ProbeResult {
+            cell_index: out.cell_index,
+            point: out.point,
+            fields: out
+                .fields
+                .iter()
+                .take(SAMPLE_LIMIT)
+                .map(|field| crate::ProbedField {
+                    name: field.name.clone(),
+                    association: match field.source_association {
+                        isogaze_core::Association::Point => crate::Association::Point,
+                        isogaze_core::Association::Cell => crate::Association::Cell,
+                    },
+                    dtype: format!("{:?}", field.source_dtype),
+                    components: field.components,
+                    interpolated: field.interpolated_from_points,
+                    values: field
+                        .values
+                        .iter()
+                        .take(SAMPLE_LIMIT)
+                        .map(|&value| value.is_finite().then_some(value))
+                        .collect(),
+                })
+                .collect(),
+        }),
         ExecutionOutput::Source(_) => {
             return Err(ToolError::new(
                 ErrorCode::ToolFailed,
@@ -323,10 +370,10 @@ pub(crate) fn stats(
     token: &CancellationToken,
 ) -> Result<Value, ToolError> {
     let tile = args.tile_values.unwrap_or(DEFAULT_TILE_VALUES);
-    if tile == 0 {
+    if (tile as u64).checked_mul(8).is_none() {
         return Err(ToolError::new(
-            ErrorCode::InvalidInput,
-            "tile_values must be positive",
+            ErrorCode::BudgetRefused,
+            "tile_values exceeds the maximum byte size",
         ));
     }
     let assoc = args.association.into();
@@ -366,8 +413,7 @@ pub(crate) fn history(
     )
 }
 
-pub(crate) fn project(path: &Path) -> Result<Value, ToolError> {
-    let loaded = PreviewProject::load_safe(path).map_err(ToolError::project)?;
+pub(crate) fn project(loaded: LoadedProject) -> Result<Value, ToolError> {
     let raw = loaded.project.to_json().map_err(ToolError::project)?;
     let mut value: Value = serde_json::from_str(&raw)
         .map_err(|error| ToolError::new(ErrorCode::ToolFailed, error.to_string()))?;
@@ -377,29 +423,66 @@ pub(crate) fn project(path: &Path) -> Result<Value, ToolError> {
 }
 
 pub(crate) fn export(
-    path: &Path,
+    loaded: LoadedProject,
     args: ExportArgs,
     budget: &ProductBudgets,
     token: &CancellationToken,
+    request_id: u64,
 ) -> Result<Value, ToolError> {
-    let (loaded, _, out, _lease) =
-        run_project_file_admitted(path, 1, true, token, budget).map_err(ToolError::workflow)?;
+    loaded
+        .verify_source_fingerprint()
+        .map_err(ToolError::project)?;
+    let path = &loaded.project_path;
+    let (source, _lease) =
+        open_source_admitted(&loaded.resolved_source_path, budget).map_err(ToolError::workflow)?;
+    let out = execute_workflow(&loaded.project, &source, 1, token).map_err(ToolError::workflow)?;
+    let export_bytes = export_bound(&out, args.format);
+    let _export = budget
+        .reserve(
+            isogaze_core::resources::Resources {
+                disk: export_bytes,
+                memory: export_bytes,
+                shared: 0,
+            },
+            "agent export",
+        )
+        .map_err(ToolError::admission)?;
     let project = &loaded.project;
     let sha = &loaded.observed_source_sha256;
     let dest = args.destination;
+    let stage = ExportStage::create(&dest, request_id)?;
+    let staged = stage.0.join("artifact");
     let overwrite = OverwritePolicy::FailIfExists;
     let spec = FigureSpec::default_history(&out.history.field_name);
-    let artifact = match args.format {
-        ExportFormat::SliceCsv => export_slice_csv(&out, project, sha, &dest, overwrite, token),
-        ExportFormat::HistoryCsv => export_history_csv(&out, project, sha, &dest, overwrite, token),
+    let mut artifact = match args.format {
+        ExportFormat::SliceCsv => export_slice_csv(&out, project, sha, &staged, overwrite, token),
+        ExportFormat::HistoryCsv => {
+            export_history_csv(&out, project, sha, &staged, overwrite, token)
+        }
         ExportFormat::FigureSvg => {
-            export_history_svg(&out, project, sha, &spec, &dest, overwrite, token)
+            export_history_svg(&out, project, sha, &spec, &staged, overwrite, token)
         }
         ExportFormat::FigurePng => {
-            export_history_png(&out, project, sha, &spec, &dest, overwrite, token)
+            export_history_png(&out, project, sha, &spec, &staged, overwrite, token)
         }
     }
     .map_err(ToolError::export)?;
+    if token.is_cancelled() {
+        return Err(ToolError::export(
+            isogaze_core::export::ExportError::Cancelled,
+        ));
+    }
+    fs::hard_link(&staged, &dest).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            ToolError::new(
+                ErrorCode::PermissionDenied,
+                "Missing agent_scope.approval for replacing an existing destination",
+            )
+        } else {
+            ToolError::io(error)
+        }
+    })?;
+    artifact.path = dest;
     let p = artifact.provenance;
     Ok(
         json!({"status":"exported","project":path,"revision":out.revision,"graph_signature":out.graph_signature,"quality":out.quality.as_str(),
@@ -410,4 +493,52 @@ pub(crate) fn export(
                 "requested_quality":p.requested_quality,"effective_quality":p.effective_quality,"resolution":p.resolution,
                 "dpi":p.dpi,"sample_count":p.sample_count}}]}),
     )
+}
+
+struct ExportStage(PathBuf);
+
+impl ExportStage {
+    fn create(destination: &Path, request_id: u64) -> Result<Self, ToolError> {
+        let stage = destination.with_file_name(format!(
+            ".isogaze-agent-{}-{request_id}",
+            std::process::id()
+        ));
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&stage).map_err(ToolError::io)?;
+        Ok(Self(stage))
+    }
+}
+
+impl Drop for ExportStage {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn export_bound(out: &isogaze_core::workflow::WorkflowOutputs, format: ExportFormat) -> u64 {
+    let rows = match format {
+        ExportFormat::SliceCsv => out
+            .slice
+            .polygons
+            .iter()
+            .map(|polygon| polygon.points.len() as u64)
+            .sum(),
+        _ => out.history.samples.len() as u64,
+    };
+    let field_bytes = match format {
+        ExportFormat::SliceCsv => out.slice.field_name.len(),
+        _ => out.history.field_name.len(),
+    } as u64;
+    let encoded_rows = rows.saturating_mul(2048_u64.saturating_add(field_bytes.saturating_mul(8)));
+    let format_bytes = match format {
+        ExportFormat::SliceCsv | ExportFormat::HistoryCsv => 1024,
+        ExportFormat::FigureSvg => 64 * 1024,
+        ExportFormat::FigurePng => 8 * 1024 * 1024,
+    };
+    encoded_rows.saturating_add(format_bytes)
 }

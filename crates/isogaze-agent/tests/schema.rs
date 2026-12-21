@@ -23,3 +23,37 @@ fn schemas_and_arguments_round_trip() {
     assert_eq!(field.association, Association::Point);
     assert!(ToolArgs::parse("operator.slice", json!({"path":"cube.vtu"})).is_err());
 }
+
+#[test]
+fn generated_outputs_describe_tool_specific_payloads() {
+    use isogaze_agent::{JobHandle, SliceResult, ToolResult, definitions};
+
+    let tools = definitions();
+    assert_eq!(tools.len(), 13);
+    for tool in &tools {
+        for schema in [&tool.input_schema, &tool.output_schema] {
+            let value = serde_json::to_value(schema).unwrap();
+            assert_eq!(value["type"], "object");
+            assert_eq!(
+                &serde_json::from_value::<schemars::Schema>(value).unwrap(),
+                schema
+            );
+        }
+    }
+    let slice = tools
+        .iter()
+        .find(|tool| tool.name == "operator.slice")
+        .unwrap();
+    assert_eq!(
+        slice.output_schema,
+        schemars::schema_for!(ToolResult<SliceResult>)
+    );
+    let export = tools
+        .iter()
+        .find(|tool| tool.name == "export.result")
+        .unwrap();
+    assert_eq!(
+        export.output_schema,
+        schemars::schema_for!(ToolResult<JobHandle>)
+    );
+}

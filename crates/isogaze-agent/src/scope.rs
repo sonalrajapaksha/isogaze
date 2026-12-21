@@ -1,0 +1,294 @@
+use std::{
+    collections::BTreeSet,
+    fs,
+    io::{self, Read},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use isogaze_core::{
+    adapter::AdapterFormat,
+    admission::ProductBudgets,
+    project::{LoadedProject, PreviewProject, source_fingerprint},
+    resources::Resources,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::{ErrorCode, ToolArgs, ToolError};
+
+const MAX_PROJECT_BYTES: u64 = 1024 * 1024;
+pub(crate) const MAX_ARGUMENT_BYTES: usize = 16 * 1024;
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentScope {
+    pub readable_roots: Vec<PathBuf>,
+    pub writable_roots: Vec<PathBuf>,
+    pub allowed_tools: BTreeSet<String>,
+    pub budget: ComputeBudget,
+    pub approval: ApprovalRules,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComputeBudget {
+    pub memory_bytes: u64,
+    pub disk_bytes: u64,
+    pub wall_time_ms: u64,
+    pub concurrent_processes: usize,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalRules {
+    pub starts_process_requires_approval: bool,
+}
+
+impl Default for AgentScope {
+    fn default() -> Self {
+        Self {
+            readable_roots: vec![],
+            writable_roots: vec![],
+            allowed_tools: BTreeSet::new(),
+            budget: ComputeBudget {
+                memory_bytes: 0,
+                disk_bytes: 0,
+                wall_time_ms: 1,
+                concurrent_processes: 0,
+            },
+            approval: ApprovalRules {
+                starts_process_requires_approval: true,
+            },
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct ManifestScope {
+    #[serde(default)]
+    agent_scope: AgentScope,
+}
+
+pub(crate) struct ScopedProject {
+    path: PathBuf,
+    directory: PathBuf,
+    project: PreviewProject,
+    scope: AgentScope,
+}
+
+impl ScopedProject {
+    pub(crate) fn open(path: PathBuf) -> Result<Self, ToolError> {
+        let directory = path
+            .parent()
+            .ok_or_else(|| {
+                ToolError::new(ErrorCode::InvalidInput, "Project needs a parent directory")
+            })?
+            .to_path_buf();
+        let file = fs::File::open(&path).map_err(ToolError::io)?;
+        let mut raw = String::new();
+        file.take(MAX_PROJECT_BYTES + 1)
+            .read_to_string(&mut raw)
+            .map_err(ToolError::io)?;
+        if raw.len() as u64 > MAX_PROJECT_BYTES {
+            return Err(ToolError::new(
+                ErrorCode::BudgetRefused,
+                "Project exceeds the manifest byte limit",
+            ));
+        }
+        let project = PreviewProject::from_json(&raw).map_err(ToolError::project)?;
+        let ManifestScope {
+            agent_scope: mut scope,
+        } = serde_json::from_str(&raw).map_err(|error| {
+            ToolError::new(ErrorCode::InvalidInput, format!("agent_scope: {error}"))
+        })?;
+        if scope.budget.wall_time_ms == 0
+            || scope.budget.concurrent_processes > tokio::sync::Semaphore::MAX_PERMITS
+        {
+            return Err(ToolError::new(
+                ErrorCode::InvalidInput,
+                "agent_scope.budget needs positive wall_time_ms and a supported concurrent_processes limit",
+            ));
+        }
+        for root in scope
+            .readable_roots
+            .iter_mut()
+            .chain(&mut scope.writable_roots)
+        {
+            *root = fs::canonicalize(directory.join(&*root)).map_err(ToolError::io)?;
+            if !root.is_dir() {
+                return Err(ToolError::new(
+                    ErrorCode::InvalidInput,
+                    format!("Scope root {} must be a directory", root.display()),
+                ));
+            }
+        }
+        Ok(Self {
+            path,
+            directory,
+            project,
+            scope,
+        })
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(crate) fn budget(&self) -> Result<ProductBudgets, ToolError> {
+        let host = ProductBudgets::detect(&self.directory)
+            .map_err(ToolError::admission)?
+            .limits();
+        Ok(ProductBudgets::with_limits(Resources {
+            memory: host.memory.min(self.scope.budget.memory_bytes),
+            disk: host.disk.min(self.scope.budget.disk_bytes),
+            shared: host.shared.min(self.scope.budget.memory_bytes),
+        }))
+    }
+
+    pub(crate) fn wall_time(&self) -> Duration {
+        Duration::from_millis(self.scope.budget.wall_time_ms)
+    }
+
+    pub(crate) fn concurrent_processes(&self) -> usize {
+        self.scope.budget.concurrent_processes
+    }
+
+    pub(crate) fn allow_tool(&self, name: &str) -> Result<(), ToolError> {
+        if self.scope.allowed_tools.contains(name) {
+            Ok(())
+        } else {
+            Err(ToolError::new(
+                ErrorCode::PermissionDenied,
+                format!("Missing agent_scope.allowed_tools entry {name}"),
+            ))
+        }
+    }
+
+    pub(crate) fn authorize(&self, args: &mut ToolArgs) -> Result<(), ToolError> {
+        let (path, format) = match args {
+            ToolArgs::Inspect(args) => (&mut args.path, args.format.as_deref()),
+            ToolArgs::Validate(args) => (&mut args.path, args.format.as_deref()),
+            ToolArgs::Stats(args) => (&mut args.path, None),
+            ToolArgs::Slice(args) => (&mut args.path, None),
+            ToolArgs::Contour(args) => (&mut args.path, None),
+            ToolArgs::Threshold(args) => (&mut args.path, None),
+            ToolArgs::Probe(args) => (&mut args.path, None),
+            ToolArgs::Surface(args) => (&mut args.path, None),
+            ToolArgs::History(args) => (&mut args.path, None),
+            ToolArgs::Export(args) => {
+                args.destination = self.destination(&args.destination)?;
+                self.source()?;
+                return Ok(());
+            }
+            ToolArgs::Project(_) => {
+                self.source()?;
+                return Ok(());
+            }
+            ToolArgs::Status(_) | ToolArgs::Cancel(_) => return Ok(()),
+        };
+        *path = self.source_path(path)?;
+        if format
+            .and_then(AdapterFormat::parse)
+            .or_else(|| AdapterFormat::detect_from_path(path))
+            .is_some()
+        {
+            let entry = if self.scope.approval.starts_process_requires_approval {
+                "agent_scope.approval for an isolated adapter process"
+            } else {
+                "adapter filesystem isolation"
+            };
+            return Err(ToolError::new(
+                ErrorCode::PermissionDenied,
+                format!("Missing {entry}"),
+            ));
+        }
+        Ok(())
+    }
+
+    fn source_path(&self, path: &Path) -> Result<PathBuf, ToolError> {
+        let path = self.directory.join(path);
+        let canonical = match fs::canonicalize(&path) {
+            Ok(path) => path,
+            Err(error) => {
+                if let Some(parent) = path.parent()
+                    && let Ok(parent) = fs::canonicalize(parent)
+                {
+                    self.check_root(&parent, false)?;
+                }
+                return Err(ToolError::io(error));
+            }
+        };
+        self.check_root(&canonical, false)?;
+        if !canonical.is_file() {
+            return Err(ToolError::new(
+                ErrorCode::InvalidInput,
+                "Source must be a regular file",
+            ));
+        }
+        Ok(canonical)
+    }
+
+    fn source(&self) -> Result<PathBuf, ToolError> {
+        self.source_path(Path::new(&self.project.source_path))
+    }
+
+    pub(crate) fn loaded(&self) -> Result<LoadedProject, ToolError> {
+        let resolved_source_path = self.source()?;
+        let observed_source_sha256 =
+            source_fingerprint(&resolved_source_path).map_err(ToolError::project)?;
+        let source_fingerprint_matches = observed_source_sha256 == self.project.source_sha256;
+        Ok(LoadedProject {
+            project_path: self.path.clone(),
+            resolved_source_path,
+            observed_source_sha256,
+            source_fingerprint_matches,
+            project: self.project.clone(),
+        })
+    }
+
+    fn destination(&self, path: &Path) -> Result<PathBuf, ToolError> {
+        let path = self.directory.join(path);
+        let name = path.file_name().ok_or_else(|| {
+            ToolError::new(
+                ErrorCode::InvalidInput,
+                "Export needs a destination filename",
+            )
+        })?;
+        let parent = fs::canonicalize(path.parent().expect("absolute export path has a parent"))
+            .map_err(ToolError::io)?;
+        self.check_root(&parent, true)?;
+        let dest = parent.join(name);
+        match fs::symlink_metadata(&dest) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    let target = fs::canonicalize(&dest).map_err(|_| ToolError::new(
+                        ErrorCode::PermissionDenied,
+                        "Missing agent_scope.writable_roots entry for unresolved destination symlink",
+                    ))?;
+                    self.check_root(&target, true)?;
+                }
+                Err(ToolError::new(
+                    ErrorCode::PermissionDenied,
+                    "Missing agent_scope.approval for replacing an existing destination",
+                ))
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(dest),
+            Err(error) => Err(ToolError::io(error)),
+        }
+    }
+
+    fn check_root(&self, path: &Path, write: bool) -> Result<(), ToolError> {
+        let (entry, roots) = if write {
+            ("writable_roots", &self.scope.writable_roots)
+        } else {
+            ("readable_roots", &self.scope.readable_roots)
+        };
+        if roots.iter().any(|root| path.starts_with(root)) {
+            return Ok(());
+        }
+        Err(ToolError::new(
+            ErrorCode::PermissionDenied,
+            format!("Missing agent_scope.{entry} entry for {}", path.display()),
+        ))
+    }
+}

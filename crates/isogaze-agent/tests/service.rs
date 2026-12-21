@@ -41,6 +41,15 @@ fn fixture_tools_return_summary_values_and_journal_requests() {
         .unwrap()
         .save_atomic(&project)
         .unwrap();
+    let mut document: Value = serde_json::from_slice(&fs::read(&project).unwrap()).unwrap();
+    document["agent_scope"] = json!({
+        "readable_roots":[root,fixtures],
+        "writable_roots":[root],
+        "allowed_tools":isogaze_agent::definitions().iter().map(|tool|tool.name).collect::<Vec<_>>(),
+        "budget":{"memory_bytes":536870912_u64,"disk_bytes":16777216,"wall_time_ms":30000,"concurrent_processes":2},
+        "approval":{"starts_process_requires_approval":true},
+    });
+    fs::write(&project, document.to_string()).unwrap();
     let agent = Agent::open(&project).unwrap();
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         for (name,args,key,expected) in [

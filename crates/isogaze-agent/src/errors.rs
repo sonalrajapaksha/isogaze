@@ -1,6 +1,6 @@
 use isogaze_core::{
     adapter::AdapterError, admission::AdmissionError, execution::ExecutionError,
-    export::ExportError, project::ProjectError, resources::ResourceError,
+    export::ExportError, operators::OperatorError, project::ProjectError, resources::ResourceError,
     vtk_multiblock::MultiblockError, vtk_series::SeriesError, vtk_stream::FieldStreamError,
     vtk_xml::VtkXmlError, workflow::WorkflowError,
 };
@@ -69,6 +69,7 @@ impl ToolError {
         Self::new(
             match error {
                 VtkXmlError::Io { .. } => ErrorCode::ToolFailed,
+                VtkXmlError::Cancelled => ErrorCode::Cancelled,
                 VtkXmlError::UnsupportedDatasetType(_)
                 | VtkXmlError::UnsupportedMultiplePieces
                 | VtkXmlError::UnsupportedCompression(_)
@@ -88,14 +89,20 @@ impl ToolError {
     pub(crate) fn series(error: SeriesError) -> Self {
         match error {
             SeriesError::FrameRead { source, .. } => Self::vtu(source),
+            SeriesError::Operator { source, .. } => Self::operator(source),
             SeriesError::Resource(error) => Self::resource(error),
+            SeriesError::AbsolutePathNotAllowed { .. }
+            | SeriesError::ParentTraversalNotAllowed { .. } => Self::new(
+                ErrorCode::PermissionDenied,
+                format!(
+                    "Missing agent_scope.readable_roots entry within the manifest directory: {error}"
+                ),
+            ),
             error => Self::new(
                 match error {
                     SeriesError::Cancelled => ErrorCode::Cancelled,
                     SeriesError::StaleSourceGeneration { .. }
                     | SeriesError::SourceChanged { .. } => ErrorCode::SourceChanged,
-                    SeriesError::AbsolutePathNotAllowed { .. }
-                    | SeriesError::ParentTraversalNotAllowed { .. } => ErrorCode::PermissionDenied,
                     SeriesError::Io { .. } | SeriesError::MissingFrameFile { .. } => {
                         ErrorCode::ToolFailed
                     }
@@ -168,9 +175,21 @@ impl ToolError {
         }
     }
 
+    fn operator(error: OperatorError) -> Self {
+        let code = match error {
+            OperatorError::UnsupportedCellCount { .. }
+            | OperatorError::UnsupportedCellType { .. }
+            | OperatorError::UnsupportedHexahedronShape { .. }
+            | OperatorError::UnsupportedNonLinearField { .. } => ErrorCode::Unsupported,
+            _ => ErrorCode::InvalidInput,
+        };
+        Self::new(code, error.to_string())
+    }
+
     pub(crate) fn execution(error: ExecutionError) -> Self {
         match error {
             ExecutionError::Resource(error) => Self::resource(error),
+            ExecutionError::Operator { source, .. } => Self::operator(source),
             error => Self::new(
                 match error {
                     ExecutionError::Cancelled => ErrorCode::Cancelled,
@@ -208,6 +227,7 @@ impl ToolError {
             WorkflowError::Vtu(error) => Self::vtu(error),
             WorkflowError::Series(error) => Self::series(error),
             WorkflowError::Project(error) => Self::project(error),
+            WorkflowError::Operator(error) => Self::operator(error),
             WorkflowError::Execution(error) => Self::execution(error),
             error => Self::new(
                 match error {

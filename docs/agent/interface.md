@@ -62,3 +62,46 @@ Tools return typed errors with a stable code, a message and a suggested next act
 - B09 cancel timing holds for `long` tools called through MCP.
 - B17 adversarial suite: path escapes, out-of-scope tools, oversized requests and injected instructions in file contents are refused and journaled.
 - An MCP client test drives a full inspect → slice → probe → export session over stdio.
+
+## Local project configuration
+
+Add an `agent_scope` object to the saved project JSON before starting `isogaze agent serve --project project.json`. An absent scope grants zero tools. The server snapshots the project and scope at startup. Restart it after editing either.
+
+```json
+{
+  "agent_scope": {
+    "readable_roots": ["data"],
+    "writable_roots": ["outputs"],
+    "allowed_tools": [
+      "catalog.inspect",
+      "dataset.validate",
+      "field.stats",
+      "operator.slice",
+      "operator.probe",
+      "project.read",
+      "export.result",
+      "job.status",
+      "job.cancel"
+    ],
+    "budget": {
+      "memory_bytes": 536870912,
+      "disk_bytes": 16777216,
+      "wall_time_ms": 30000,
+      "concurrent_processes": 2
+    },
+    "approval": {
+      "starts_process_requires_approval": true
+    }
+  }
+}
+```
+
+Create the listed directories before serving. Relative roots and tool paths resolve from the directory containing the project manifest. The server and native readers check canonical paths. PVD frame and VTM leaf references also stay within their manifest directories. Exports require an existing authorized parent directory and a new destination. They use the core exact renderer and a private staging directory, followed by atomic publication that refuses an existing destination.
+
+Request arguments are limited to 16 KiB of serialized JSON. Summaries sample at most 256 items per collection. The response byte limit is 256 KiB. Scope budgets narrow the host's resource limits. Native work keeps its concurrency slot until the worker stops. Wall time requests cooperative cancellation and the terminal status follows worker completion. An accepted export commit wins over a cancellation request at its commit boundary.
+
+MCP tool names are unversioned identifiers such as `operator.slice`. The tool list exposes the schema and version together. A long tool returns a job ID in the result's `data` object. Poll `job.status` for the terminal result or error and pass the same ID to `job.cancel`. Supply an MCP progress token to receive start and finish notifications. The server retains up to 256 jobs per session and evicts the oldest finished job when space is needed.
+
+The journal is the adjacent `<project filename>.agent.jsonl` file. Entries share a request ID across receipt and terminal decision. Oversized requests record their size in place of their argument payload. Keep the project directory and journal under engineer control. CLI and desktop manifest rewrites currently serialize the core project fields, so reapply the agent scope after replacing a manifest through those surfaces.
+
+Scoped stdio currently supports the native VTU, PVD and VTM paths. Adapter-backed formats require filesystem isolation for their subprocess and indirect file reads. The service refuses those calls with a typed permission error while the standalone CLI retains its adapter commands.

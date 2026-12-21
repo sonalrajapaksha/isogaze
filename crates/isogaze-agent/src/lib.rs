@@ -134,18 +134,23 @@ pub enum Quality {
     Preview,
 }
 
-record!(ToolResult {
-    request_id: u64,
-    project_revision: u64,
-    source_generations: Vec<u64>,
-    complete: bool,
-    quality: Quality,
-    provenance: Vec<String>,
-    warnings: Vec<String>,
-    data: Value,
-});
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolResult<T = Value> {
+    pub request_id: u64,
+    pub project_revision: u64,
+    pub source_generations: Vec<u64>,
+    pub complete: bool,
+    pub quality: Quality,
+    pub provenance: Vec<String>,
+    pub warnings: Vec<String>,
+    pub data: T,
+}
 
 record!(JobHandle { job_id: u64 });
+
+mod results;
+pub use results::*;
 
 pub struct ToolDefinition {
     pub name: &'static str,
@@ -158,7 +163,7 @@ pub struct ToolDefinition {
 }
 
 macro_rules! tools {
-    ($($variant:ident: $args:ident, $name:literal, $cost:ident, $effects:ident, $output:ident;)*) => {
+    ($($variant:ident: $args:ident, $name:literal, $cost:ident, $effects:ident, $output:ty;)*) => {
         #[derive(Debug)]
         pub enum ToolArgs { $($variant($args)),* }
 
@@ -172,11 +177,19 @@ macro_rules! tools {
                         next_action: "Choose a tool from the catalog".into(),
                     }),
                 };
-                parsed.map_err(|error| ToolError {
-                    code: ErrorCode::InvalidInput,
-                    message: error.to_string(),
-                    next_action: "Check the tool input schema".into(),
-                })
+                let args = parsed.map_err(|error| ToolError::new(ErrorCode::InvalidInput,error.to_string()))?;
+                match &args {
+                    Self::Slice(args) if args.normal.iter().all(|value| *value==0.0) => {
+                        Err(ToolError::new(ErrorCode::InvalidInput,"Slice normal must be nonzero"))
+                    }
+                    Self::Threshold(args) if args.minimum > args.maximum => {
+                        Err(ToolError::new(ErrorCode::InvalidInput,"Threshold minimum must not exceed maximum"))
+                    }
+                    Self::Stats(args) if args.tile_values == Some(0) => {
+                        Err(ToolError::new(ErrorCode::InvalidInput,"tile_values must be positive"))
+                    }
+                    _ => Ok(args),
+                }
             }
 
             pub fn name(&self) -> &'static str {
@@ -191,26 +204,26 @@ macro_rules! tools {
         pub fn definitions() -> Vec<ToolDefinition> {
             vec![$(ToolDefinition {
                 name: $name, version: 1, cost: Cost::$cost, side_effects: SideEffects::$effects,
-                permission: $name, input_schema: schema_for!($args), output_schema: schema_for!($output),
+                permission: $name, input_schema: schema_for!($args), output_schema: schema_for!(ToolResult<$output>),
             }),*]
         }
     };
 }
 
 tools! {
-    Inspect: InspectArgs, "catalog.inspect", Instant, None, ToolResult;
-    Validate: ValidateArgs, "dataset.validate", Bounded, None, ToolResult;
-    Stats: FieldArgs, "field.stats", Long, None, ToolResult;
-    Slice: SliceArgs, "operator.slice", Bounded, None, ToolResult;
-    Contour: ContourArgs, "operator.contour", Bounded, None, ToolResult;
-    Threshold: ThresholdArgs, "operator.threshold", Bounded, None, ToolResult;
-    Probe: ProbeArgs, "operator.probe", Bounded, None, ToolResult;
-    Surface: SourceArgs, "operator.surface", Bounded, None, ToolResult;
-    History: HistoryArgs, "series.history", Long, None, ToolResult;
-    Project: ProjectArgs, "project.read", Instant, None, ToolResult;
-    Export: ExportArgs, "export.result", Long, WritesOutputs, ToolResult;
-    Status: JobArgs, "job.status", Instant, None, ToolResult;
-    Cancel: JobArgs, "job.cancel", Instant, None, ToolResult;
+    Inspect: InspectArgs, "catalog.inspect", Instant, None, CatalogResult;
+    Validate: ValidateArgs, "dataset.validate", Bounded, None, ValidationResult;
+    Stats: FieldArgs, "field.stats", Long, None, JobHandle;
+    Slice: SliceArgs, "operator.slice", Bounded, None, SliceResult;
+    Contour: ContourArgs, "operator.contour", Bounded, None, ContourResult;
+    Threshold: ThresholdArgs, "operator.threshold", Bounded, None, ThresholdResult;
+    Probe: ProbeArgs, "operator.probe", Bounded, None, ProbeResult;
+    Surface: SourceArgs, "operator.surface", Bounded, None, SurfaceResult;
+    History: HistoryArgs, "series.history", Long, None, JobHandle;
+    Project: ProjectArgs, "project.read", Instant, None, ProjectResult;
+    Export: ExportArgs, "export.result", Long, WritesOutputs, JobHandle;
+    Status: JobArgs, "job.status", Instant, None, JobResult<CompletedData>;
+    Cancel: JobArgs, "job.cancel", Instant, None, JobResult<CompletedData>;
 }
 
 mod errors;
@@ -221,3 +234,6 @@ pub use service::Agent;
 
 mod mcp;
 pub use mcp::serve;
+
+mod scope;
+pub use scope::{AgentScope, ApprovalRules, ComputeBudget};
