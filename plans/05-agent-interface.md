@@ -2,7 +2,7 @@
 
 Requires Phase 04. Use the [agent interface](../docs/agent/interface.md), [graph](../docs/runtime/graph.md), [jobs](../docs/runtime/jobs.md) and [threat model](../docs/security/threat-model.md).
 
-1. Add the `isogaze-agent` crate with tool definitions, JSON Schema inputs and outputs, and parsing into core types at the boundary. Record the JSON library choice in the decision register; the CLI currently formats JSON by hand.
+1. Add the `isogaze-agent` crate with tool definitions, JSON Schema inputs and outputs, and parsing into core types at the boundary. Use the libraries chosen in [ADR 0003](../docs/architecture/decisions/0003-agent-interface-libraries.md).
 2. Expose the Phase 05 tools from the interface spec over a library API, with typed errors and journaled calls. Prove each against the matching CLI command on the Phase 02–04 fixtures.
 3. Serve the tools over MCP on stdio with `isogaze agent serve`. Add job handles, progress notifications and cancellation for `long` tools.
 4. Add project agent scope (roots, tools, budgets, approval rules), enforcement and the B17 adversarial suite.

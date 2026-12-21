@@ -20,7 +20,7 @@ Each row is a starting pull request or explicitly named PR series. Split a serie
 | **04A** Introduce budgeting, leases, eviction and cancellation supervisor | — | B03/B09 fixtures, with cancellation of shared work and rejection before allocation. |
 | **04B** Add advanced local readers | 04A | One family per PR (VTK collections, OpenFOAM, VTKHDF, Exodus and pilot adapters); B01/B04 and variant preservation. |
 | **04C** Implement source generations, scalable browsing and optional analysis cache | 04A | B02, changed input, reuse, and bounds above RAM-scale input. |
-| **05A** Add `isogaze-agent` with tool schemas and boundary parsing | — | Schema round-trip tests and the JSON library decision record. |
+| **05A** Add `isogaze-agent` with tool schemas and boundary parsing | — | Schema round-trip tests; dependencies as recorded in ADR 0003. |
 | **05B** Expose Phase 05 tools through the library API | 05A | Each tool matches its CLI command on Phase 02–04 fixtures; typed errors and journal entries. |
 | **05C** Serve tools over MCP stdio with jobs and cancel | 05B | MCP client session test; B09 timing through MCP. |
 | **05D** Add agent scope, enforcement and adversarial suite | 05B | B17 for Phase 05 tools; path, tool and budget refusals journaled. |

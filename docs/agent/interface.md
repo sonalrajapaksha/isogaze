@@ -6,7 +6,7 @@ This spec covers AGT-01, AGT-02 and AGT-03. Agents reach Isogaze through typed t
 
 ## Transport
 
-The `isogaze-agent` crate serves tools over the Model Context Protocol (MCP) on stdio. An MCP client starts `isogaze agent serve --project <path>` as a child process. No network listener is opened. A later remote transport follows the [remote execution contract](../platform/compute.md) and needs its own decision record.
+The `isogaze-agent` crate serves tools over the Model Context Protocol (MCP) on stdio, using the libraries in [ADR 0003](../architecture/decisions/0003-agent-interface-libraries.md). An MCP client starts `isogaze agent serve --project <path>` as a child process. No network listener is opened. A later remote transport follows the [remote execution contract](../platform/compute.md) and needs its own decision record.
 
 The same tool definitions are exposed as a Rust library API so tests and the desktop workbench can call them without a transport.
 
