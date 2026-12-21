@@ -189,6 +189,17 @@ impl ScopedProject {
             ToolArgs::Probe(args) => (&mut args.path, None),
             ToolArgs::Surface(args) => (&mut args.path, None),
             ToolArgs::History(args) => (&mut args.path, None),
+            ToolArgs::Solve(args) => {
+                if self.scope.approval.starts_process_requires_approval {
+                    return Err(ToolError::new(
+                        ErrorCode::PermissionDenied,
+                        "Missing agent_scope.approval for a solver process",
+                    ));
+                }
+                args.path = self.source_path(&args.path)?;
+                args.destination = self.destination(&args.destination)?;
+                return Ok(None);
+            }
             ToolArgs::Export(args) => {
                 args.destination = self.destination(&args.destination)?;
                 self.source()?;

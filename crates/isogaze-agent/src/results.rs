@@ -175,6 +175,8 @@ pub enum JobState {
 pub struct JobResult<T = Value> {
     pub job_id: u64,
     pub state: JobState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<isogaze_pipeline::Progress>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub result: Option<ToolResult<T>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -276,4 +278,5 @@ pub enum CompletedData {
     Stats(Box<StatsResult>),
     History(HistoryResult),
     Export(ExportResult),
+    Solve(isogaze_pipeline::SolveSummary),
 }

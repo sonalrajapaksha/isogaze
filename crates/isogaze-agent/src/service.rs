@@ -43,6 +43,7 @@ struct ProjectSession {
 
 struct Job {
     token: CancellationToken,
+    progress: Option<isogaze_pipeline::Progress>,
     result: Option<Result<ToolResult, ToolError>>,
 }
 
@@ -109,7 +110,10 @@ impl Agent {
                 && self.0.project.allow_tool(name).is_ok()
                 && let Ok(ToolArgs::Status(args)) = ToolArgs::parse(name, arguments)
                 && let Ok(result) = self.job(id, args.job_id, false)
-                && result.data["result"]["data"]["status"] == "exported"
+                && matches!(
+                    result.data["result"]["data"]["status"].as_str(),
+                    Some("exported" | "solved")
+                )
             {
                 return Ok(with_journal_warning(result, error));
             }
@@ -159,6 +163,7 @@ impl Agent {
                     id,
                     Job {
                         token: token.clone(),
+                        progress: None,
                         result: None,
                     },
                 );
@@ -200,8 +205,11 @@ impl Agent {
         let appended = self.append(json!({"request_id":id,"duration_ms":start.elapsed().as_millis(),"decision":decision,"summary":summary}));
         match (result, appended) {
             (Ok(result), Err(error))
-                if result.data["status"] == "exported"
-                    || result.data["result"]["data"]["status"] == "exported"
+                if matches!(result.data["status"].as_str(), Some("exported" | "solved"))
+                    || matches!(
+                        result.data["result"]["data"]["status"].as_str(),
+                        Some("exported" | "solved")
+                    )
                     || stores_report =>
             {
                 Ok(with_journal_warning(result, error))
@@ -242,7 +250,7 @@ impl Agent {
             Err(_) => {
                 token.cancel();
                 let result = work.await;
-                if !matches!(&result,Ok(Ok(result)) if result.data["status"] == "exported" || stores_report)
+                if !matches!(&result,Ok(Ok(result)) if matches!(result.data["status"].as_str(), Some("exported" | "solved")) || stores_report)
                 {
                     return Err(ToolError::new(
                         ErrorCode::BudgetRefused,
@@ -287,6 +295,7 @@ impl Agent {
             json!(JobResult {
                 job_id,
                 state,
+                progress: job.progress.clone(),
                 result,
                 error
             }),
@@ -402,6 +411,51 @@ impl Agent {
                 let report = verification::read(project)?;
                 generations.extend(report["result"]["source_generation"].as_u64());
                 report
+            }
+            ToolArgs::Solve(args) => {
+                use isogaze_pipeline::{Case, DISK_BYTES, Docker, MEMORY_BYTES, SolveLimits};
+
+                let case = Case::read(&args.path).map_err(ToolError::solve)?;
+                let _lease = budget
+                    .reserve(
+                        isogaze_core::resources::Resources {
+                            memory: MEMORY_BYTES * 2,
+                            disk: DISK_BYTES,
+                            shared: 0,
+                        },
+                        "solver and Docker client",
+                    )
+                    .map_err(ToolError::admission)?;
+                let stage = case.stage().map_err(ToolError::solve)?;
+                let result = Docker::local()
+                    .and_then(|docker| {
+                        docker.execute_with_progress(
+                            &stage,
+                            &case,
+                            args.destination
+                                .parent()
+                                .expect("scoped destination has a parent"),
+                            SolveLimits {
+                                wall_time: self.0.project.wall_time(),
+                            },
+                            token,
+                            |event| {
+                                if let Some(job) =
+                                    self.0.jobs.lock().expect("job lock poisoned").get_mut(&id)
+                                {
+                                    job.progress = Some(event);
+                                }
+                            },
+                        )
+                    })
+                    .map_err(ToolError::solve)?;
+                generations.push(result.dataset.source_generation);
+                provenance.push(result.provenance.image.into());
+                provenance.push(args.path.display().to_string());
+                result
+                    .publish(&args.destination, token)
+                    .map_err(ToolError::solve)?;
+                json!(result.summary(Some(args.destination)))
             }
             ToolArgs::Export(args) => {
                 provenance.push(self.0.project.path().display().to_string());
@@ -645,6 +699,7 @@ mod tests {
             1,
             Job {
                 token: CancellationToken::default(),
+                progress: None,
                 result: Some(Ok(result)),
             },
         );

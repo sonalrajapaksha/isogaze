@@ -6,6 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+isogaze-pipeline = { path = "../isogaze-pipeline" }
 isogaze-core = { path = "../isogaze-core" }
 isogaze-verify = { path = "../isogaze-verify" }
 serde = { version = "1", features = ["derive"] }
