@@ -60,6 +60,7 @@ fn config(dir: &TestDir, worker: PathBuf, limit: u64) -> AdapterConfig {
         temporary_root: dir.0.clone(),
         output_limit: limit,
         memory_reservation: 268_435_456,
+        readable_roots: None,
     }
 }
 fn request() -> AdapterRequest {
@@ -338,4 +339,65 @@ fn malformed_or_misplaced_extent_is_refused_before_starting_a_worker() {
         );
         assert_eq!(budget.used().memory, 0);
     }
+}
+
+#[test]
+fn confined_worker_reads_sources_and_writes_only_its_own_staging() {
+    use isogaze_core::confinement::FilesystemConfinement;
+    use std::os::unix::fs::symlink;
+
+    if !FilesystemConfinement::available() {
+        eprintln!("skipping worker filesystem test: confinement unavailable");
+        return;
+    }
+    let dir = TestDir::new();
+    let readable = dir.0.join("readable");
+    fs::create_dir(&readable).unwrap();
+    let source = readable.join("cube.vtu");
+    fs::copy(fixture(), &source).unwrap();
+    let outside = dir.0.join("outside");
+    fs::write(&outside, b"outside").unwrap();
+    symlink(&outside, readable.join("link")).unwrap();
+    let worker = dir.worker(
+        r#"import json, pathlib, shutil, socket, sys
+
+def denied(action):
+    try:
+        action()
+    except PermissionError:
+        return
+    raise AssertionError("confinement did not deny operation")
+
+def bind():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as handle:
+        handle.bind(("127.0.0.1", 0))
+
+request = json.load(open(sys.argv[2]))
+source = pathlib.Path(request["source"])
+denied(lambda: source.with_name("link").read_bytes())
+denied(lambda: source.with_name("link").write_bytes(b"changed"))
+denied(lambda: source.with_name("new").write_bytes(b"changed"))
+denied(bind)
+shutil.copyfile(source, request["output"])
+json.dump({"status":"ok"}, open(sys.argv[4], "x"))
+"#,
+    );
+    let mut cfg = config(&dir, worker, 32768);
+    cfg.readable_roots = Some(vec![readable.canonicalize().unwrap()]);
+    let mut request = request();
+    request.source = source;
+    let generation = SourceGeneration::default();
+    let result = read_adapter(
+        &cfg,
+        &request,
+        &budget(),
+        &CancellationToken::default(),
+        &generation,
+        generation.current(),
+    )
+    .unwrap();
+    assert_eq!(result.dataset.cells.types.len(), 1);
+    assert_eq!(fs::read(outside).unwrap(), b"outside");
+    assert!(!readable.join("new").exists());
+    dir.assert_clean();
 }

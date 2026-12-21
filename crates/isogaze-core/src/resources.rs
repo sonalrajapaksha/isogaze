@@ -1,4 +1,4 @@
-use crate::graph::CancellationToken;
+use crate::{confinement::FilesystemConfinement, graph::CancellationToken};
 use std::{
     collections::{BTreeMap, VecDeque},
     fs::{self, File, OpenOptions},
@@ -940,6 +940,28 @@ pub fn supervise_adapter_measured(
         grace_period: Duration::ZERO,
         poll_interval: Duration::from_millis(2),
     };
+    supervise_adapter_exit(command, cancellation, policy, memory_limit)
+}
+
+pub fn supervise_filesystem_process(
+    program: &Path,
+    filesystem: &FilesystemConfinement,
+    cancellation: &CancellationToken,
+    policy: ContainmentPolicy,
+    memory_limit: Option<u64>,
+    configure: impl FnOnce(&mut Command) -> std::io::Result<()>,
+) -> std::io::Result<SupervisedExit> {
+    let mut command = filesystem.command(program)?;
+    configure(&mut command)?;
+    supervise_adapter_exit(&mut command, cancellation, policy, memory_limit)
+}
+
+fn supervise_adapter_exit(
+    command: &mut Command,
+    cancellation: &CancellationToken,
+    policy: ContainmentPolicy,
+    memory_limit: Option<u64>,
+) -> std::io::Result<SupervisedExit> {
     let measured =
         supervise_adapter_with_policy_measured(command, cancellation, policy, memory_limit)?;
     Ok(SupervisedExit {

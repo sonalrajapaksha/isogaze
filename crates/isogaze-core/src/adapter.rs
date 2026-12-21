@@ -1,14 +1,18 @@
 use crate::{
     Association, Dataset,
+    confinement::FilesystemConfinement,
     graph::CancellationToken,
-    resources::{Budget, ResourceError, Resources, SupervisedExit, supervise_adapter_measured},
+    resources::{
+        Budget, ContainmentPolicy, ResourceError, Resources, SupervisedExit,
+        supervise_adapter_measured, supervise_filesystem_process,
+    },
     vtk_series::{SeriesError, SourceGeneration},
-    vtk_xml::{VtkXmlError, read_vtu_ascii},
+    vtk_xml::{VtkXmlError, read_vtu_ascii_reader},
 };
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
-    io::{Read, Write},
+    io::{BufReader, Read, Write},
     path::{Path, PathBuf},
     process::Command,
     sync::atomic::{AtomicU64, Ordering},
@@ -95,6 +99,7 @@ pub struct AdapterConfig {
     pub temporary_root: PathBuf,
     pub output_limit: u64,
     pub memory_reservation: u64,
+    pub readable_roots: Option<Vec<PathBuf>>,
 }
 
 impl AdapterConfig {
@@ -123,6 +128,7 @@ impl AdapterConfig {
             temporary_root: std::env::temp_dir(),
             output_limit: DEFAULT_ADAPTER_OUTPUT_LIMIT,
             memory_reservation,
+            readable_roots: None,
         })
     }
 }
@@ -212,6 +218,7 @@ pub enum AdapterError {
 struct PrivateDirectory(PathBuf);
 impl PrivateDirectory {
     fn create(root: &Path) -> std::io::Result<Self> {
+        let root = root.canonicalize()?;
         for _ in 0..100 {
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -281,32 +288,14 @@ pub fn inspect_adapter(
     let serialized =
         serde_json::to_vec(&value).map_err(|e| AdapterError::InvalidRequest(e.to_string()))?;
     File::create(&input_path)?.write_all(&serialized)?;
-    let mut command = Command::new(&config.interpreter);
-    command
-        .arg(&config.worker)
-        .arg("--request")
-        .arg(&input_path)
-        .arg("--response")
-        .arg(&response_path);
-    set_file_limit(
-        &mut command,
+    let exit = run_worker(
+        config,
+        &directory.0,
+        &input_path,
+        &response_path,
         config.output_limit.min(MAX_RESPONSE_BYTES * 4),
-    )
-    .map_err(|error| {
-        if error.kind() == std::io::ErrorKind::Unsupported {
-            AdapterError::Unavailable(error.to_string())
-        } else {
-            AdapterError::Io(error)
-        }
-    })?;
-    let exit =
-        supervise_adapter_measured(&mut command, cancellation, Some(config.memory_reservation))
-            .map_err(|e| {
-                AdapterError::Unavailable(format!(
-                    "cannot start or supervise {}: {e}",
-                    config.interpreter.display()
-                ))
-            })?;
+        cancellation,
+    )?;
     check_worker_memory(&exit, config.memory_reservation)?;
     let peak_footprint = exit.peak_footprint;
     let status = exit.status.ok_or(ResourceError::Cancelled)?;
@@ -481,35 +470,26 @@ pub fn read_adapter(
         ));
     }
     File::create(&input_path)?.write_all(&serialized)?;
-    let mut command = Command::new(&config.interpreter);
-    command
-        .arg(&config.worker)
-        .arg("--request")
-        .arg(&input_path)
-        .arg("--response")
-        .arg(&response_path);
-    set_file_limit(&mut command, config.output_limit).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::Unsupported {
-            AdapterError::Unavailable(error.to_string())
-        } else {
-            AdapterError::Io(error)
-        }
-    })?;
-    let exit =
-        supervise_adapter_measured(&mut command, cancellation, Some(config.memory_reservation))
-            .map_err(|e| {
-                AdapterError::Unavailable(format!(
-                    "cannot start or supervise {}: {e}",
-                    config.interpreter.display()
-                ))
-            })?;
+    let exit = run_worker(
+        config,
+        &directory.0,
+        &input_path,
+        &response_path,
+        config.output_limit,
+        cancellation,
+    )?;
     check_worker_memory(&exit, config.memory_reservation)?;
     let peak_footprint = exit.peak_footprint;
     let status = exit.status.ok_or(ResourceError::Cancelled)?;
     if cancellation.is_cancelled() {
         return Err(ResourceError::Cancelled.into());
     }
-    let output_bytes = fs::metadata(&output_path).map(|m| m.len()).unwrap_or(0);
+    let output = open_worker_file(&output_path);
+    let output_bytes = output
+        .as_ref()
+        .ok()
+        .and_then(|file| file.metadata().ok())
+        .map_or(0, |m| m.len());
     if output_bytes > config.output_limit
         || (!status.success() && output_bytes == config.output_limit)
     {
@@ -540,7 +520,7 @@ pub fn read_adapter(
         return Err(AdapterError::Worker("worker produced no VTU output".into()));
     }
     authority.require_current(generation)?;
-    let dataset = read_vtu_ascii(&output_path, generation)?;
+    let dataset = read_vtu_ascii_reader(BufReader::new(output?), generation)?;
     if cancellation.is_cancelled() {
         return Err(ResourceError::Cancelled.into());
     }
@@ -554,6 +534,173 @@ pub fn read_adapter(
         peak_footprint,
     })
 }
+fn run_worker(
+    config: &AdapterConfig,
+    staging: &Path,
+    request: &Path,
+    response: &Path,
+    file_limit: u64,
+    cancellation: &CancellationToken,
+) -> Result<SupervisedExit, AdapterError> {
+    let worker = if config.readable_roots.is_some() {
+        config.worker.canonicalize()?
+    } else {
+        config.worker.clone()
+    };
+    let configure = |command: &mut Command| {
+        command
+            .arg(&worker)
+            .arg("--request")
+            .arg(request)
+            .arg("--response")
+            .arg(response);
+        set_file_limit(command, file_limit)
+    };
+    let memory = Some(config.memory_reservation);
+    let exit = if let Some(readable) = &config.readable_roots {
+        let interpreter = resolve_interpreter(&config.interpreter)?;
+        let staging = staging.canonicalize()?;
+        let filesystem = FilesystemConfinement {
+            readable: readable.clone(),
+            runtime: python_runtime(&interpreter, &worker, &staging, memory, cancellation)?,
+            staging,
+        };
+        supervise_filesystem_process(
+            &interpreter,
+            &filesystem,
+            cancellation,
+            ContainmentPolicy::default(),
+            memory,
+            |command| {
+                command
+                    .env_clear()
+                    .env("HOME", &filesystem.staging)
+                    .env("TMPDIR", &filesystem.staging)
+                    .args(["-I", "-B"]);
+                configure(command)
+            },
+        )
+    } else {
+        let mut command = Command::new(&config.interpreter);
+        configure(&mut command).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::Unsupported {
+                AdapterError::Unavailable(error.to_string())
+            } else {
+                AdapterError::Io(error)
+            }
+        })?;
+        supervise_adapter_measured(&mut command, cancellation, memory)
+    };
+    exit.map_err(|error| {
+        AdapterError::Unavailable(format!(
+            "cannot start or supervise {}: {error}",
+            config.interpreter.display()
+        ))
+    })
+}
+
+fn python_runtime(
+    interpreter: &Path,
+    worker: &Path,
+    staging: &Path,
+    memory_limit: Option<u64>,
+    cancellation: &CancellationToken,
+) -> Result<Vec<PathBuf>, AdapterError> {
+    let response = staging.join("python-runtime.json");
+    let venv_configs: Vec<_> = interpreter
+        .ancestors()
+        .skip(1)
+        .take(2)
+        .map(|directory| directory.join("pyvenv.cfg"))
+        .filter(|path| path.is_file())
+        .collect();
+    let mut probe = Command::new(interpreter);
+    probe.env_clear().current_dir(staging).args([
+        "-I", "-S", "-B", "-c",
+        r#"import json, os, site, sys, sysconfig
+paths = sys.path + site.getsitepackages()
+scheme = 'venv' if 'venv' in sysconfig.get_scheme_names() else 'posix_prefix'
+for config in sys.argv[2:]:
+    prefix = os.path.dirname(config)
+    libraries = sysconfig.get_paths(scheme, vars={'base': prefix, 'platbase': prefix})
+    paths.extend([libraries['purelib'], libraries['platlib']])
+with open(sys.argv[1], 'x') as response:
+    json.dump(sorted({os.path.realpath(path) for path in paths if path and os.path.isdir(path)}), response)
+"#,
+    ]).arg(&response).args(&venv_configs);
+    set_file_limit(&mut probe, MAX_RESPONSE_BYTES)?;
+    let exit = supervise_adapter_measured(&mut probe, cancellation, memory_limit)?;
+    if let Some(limit) = memory_limit {
+        check_worker_memory(&exit, limit)?;
+    }
+    if !exit.status.ok_or(ResourceError::Cancelled)?.success() {
+        return Err(AdapterError::Unavailable(
+            "cannot locate Python runtime libraries".into(),
+        ));
+    }
+    let mut runtime: Vec<PathBuf> =
+        serde_json::from_value(read_response(&response).map_err(AdapterError::Unavailable)?)
+            .map_err(|error| AdapterError::Unavailable(error.to_string()))?;
+    fs::remove_file(response)?;
+    runtime.push(interpreter.canonicalize()?);
+    runtime.push(worker.to_path_buf());
+    for config in venv_configs {
+        runtime.push(config.canonicalize()?);
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(framework) = interpreter
+        .canonicalize()?
+        .ancestors()
+        .find(|path| {
+            path.parent()
+                .and_then(Path::file_name)
+                .is_some_and(|name| name == "Versions")
+                && path
+                    .parent()
+                    .and_then(Path::parent)
+                    .and_then(Path::file_name)
+                    .is_some_and(|name| name == "Python.framework")
+        })
+        .map(Path::to_path_buf)
+    {
+        runtime.push(framework.join("Python"));
+    }
+    Ok(runtime)
+}
+
+fn resolve_interpreter(program: &Path) -> Result<PathBuf, AdapterError> {
+    if program.components().count() > 1 {
+        return Ok(std::env::current_dir()?.join(program));
+    }
+    std::env::var_os("PATH")
+        .into_iter()
+        .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
+        .filter(|path| path.is_absolute())
+        .map(|path| path.join(program))
+        .find(|path| path.is_file())
+        .ok_or_else(|| {
+            AdapterError::Unavailable(format!("interpreter {} is missing", program.display()))
+        })
+}
+
+fn open_worker_file(path: &Path) -> std::io::Result<File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "worker output must be a regular file",
+        ));
+    }
+    Ok(file)
+}
+
 fn require_runnable(config: &AdapterConfig) -> Result<(), AdapterError> {
     if !config.worker.is_file() {
         return Err(AdapterError::Unavailable(format!(
@@ -572,7 +719,7 @@ fn require_runnable(config: &AdapterConfig) -> Result<(), AdapterError> {
 }
 fn read_response(path: &Path) -> Result<Value, String> {
     let mut bytes = Vec::new();
-    File::open(path)
+    open_worker_file(path)
         .map_err(|e| e.to_string())?
         .take(MAX_RESPONSE_BYTES + 1)
         .read_to_end(&mut bytes)
