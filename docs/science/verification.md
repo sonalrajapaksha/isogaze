@@ -92,3 +92,11 @@ finite, nonnegative residual force norm. Both checks accept values equal to
 the declared limit and fail on missing required evidence or invalid limits.
 No default limits are selected for these checks. Supply the limits from case
 settings established before the solve.
+
+### Mesh quality
+
+`cfd.mesh-quality@1` tests minimum signed cell volume and maximum
+non-orthogonality, skewness and aspect ratio. `fea.mesh-quality@1` tests
+minimum scaled Jacobian and maximum aspect ratio and distortion. Zero or
+negative cell volumes and scaled Jacobians fail regardless of declared limits.
+Missing or nonfinite extrema fail. Case limits apply inclusively.

@@ -2,7 +2,10 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{CheckDefinition, CheckOutcome, Evidence, ResultKind, Verdict, VerificationInputs};
+use crate::{
+    CheckDefinition, CheckOutcome, Evidence, ResultKind, VerificationInputs, check_outcome,
+    unsupported_result,
+};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CfdConvergence {
@@ -76,7 +79,7 @@ pub fn cfd_convergence(inputs: &VerificationInputs, limits: &CfdConvergence) -> 
             value,
         });
     }
-    convergence_outcome(
+    check_outcome(
         pass,
         "Final residuals and monitor spans meet the declared limits.",
         "Residual or monitor evidence is missing, invalid, or outside the declared limits.",
@@ -92,7 +95,7 @@ pub fn fea_convergence(inputs: &VerificationInputs, limits: &FeaConvergence) -> 
     let value = solver
         .residual_force_norm_n
         .filter(|value| value.is_finite() && *value >= 0.0);
-    convergence_outcome(
+    check_outcome(
         solver.converged == Some(true) && within_limit(value, limits.residual_force_max_n),
         "The solver converged within the residual force limit.",
         "Solver convergence or the residual force limit could not be confirmed.",
@@ -135,30 +138,4 @@ fn relative_span(samples: &[f64]) -> Option<f64> {
     } else {
         max / scale - min / scale
     })
-}
-
-fn convergence_outcome(
-    pass: bool,
-    passed: &str,
-    failed: &str,
-    evidence: Vec<Evidence>,
-) -> CheckOutcome {
-    let (verdict, reason) = if pass {
-        (Verdict::Pass, passed)
-    } else {
-        (Verdict::Fail, failed)
-    };
-    CheckOutcome {
-        verdict,
-        reason: reason.into(),
-        evidence,
-    }
-}
-
-fn unsupported_result() -> CheckOutcome {
-    CheckOutcome {
-        verdict: Verdict::NotApplicable,
-        reason: "The check does not apply to this result kind.".into(),
-        evidence: Vec::new(),
-    }
 }

@@ -1,10 +1,12 @@
 mod convergence;
 
 mod inputs;
+mod mesh;
 
 pub use convergence::{CfdConvergence, FeaConvergence, cfd_convergence, fea_convergence};
 
 pub use inputs::*;
+pub use mesh::{CfdMeshLimits, FeaMeshLimits, cfd_mesh_quality, fea_mesh_quality};
 
 use serde::{Deserialize, Serialize};
 
@@ -51,4 +53,25 @@ pub struct Evidence {
     pub quantity: String,
     pub unit: String,
     pub value: Option<f64>,
+}
+
+fn check_outcome(pass: bool, passed: &str, failed: &str, evidence: Vec<Evidence>) -> CheckOutcome {
+    let (verdict, reason) = if pass {
+        (Verdict::Pass, passed)
+    } else {
+        (Verdict::Fail, failed)
+    };
+    CheckOutcome {
+        verdict,
+        reason: reason.into(),
+        evidence,
+    }
+}
+
+fn unsupported_result() -> CheckOutcome {
+    CheckOutcome {
+        verdict: Verdict::NotApplicable,
+        reason: "The check does not apply to this result kind.".into(),
+        evidence: Vec::new(),
+    }
 }
