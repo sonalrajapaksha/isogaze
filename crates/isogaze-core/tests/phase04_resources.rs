@@ -387,15 +387,22 @@ fn unresponsive_cpu_worker_ignoring_sigterm_is_force_killed_within_grace_period(
     assert!(caps.process_group_termination);
     assert!(caps.graceful_term_then_kill);
 
+    let ready = std::env::temp_dir().join(format!("isogaze-sigterm-ready-{}", std::process::id()));
+    let _ = std::fs::remove_file(&ready);
     let token = CancellationToken::default();
     let cancel = token.clone();
+    let ready_marker = ready.clone();
     let trigger = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(120));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !ready_marker.exists() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
         cancel.cancel();
     });
     let mut cmd = Command::new("python3");
     cmd.arg("-c")
-        .arg("import signal,time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nwhile True:\n x=0\n for i in range(10000): x+=i\n");
+        .arg("import signal,sys\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nopen(sys.argv[1], 'w').close()\nwhile True:\n x=0\n for i in range(10000): x+=i\n")
+        .arg(&ready);
     let policy = ContainmentPolicy {
         mode: ContainmentMode::ProcessGroup,
         grace_period: Duration::from_millis(250),
@@ -403,6 +410,7 @@ fn unresponsive_cpu_worker_ignoring_sigterm_is_force_killed_within_grace_period(
     };
     let outcome = supervise_adapter_with_policy(&mut cmd, &token, policy).unwrap();
     trigger.join().unwrap();
+    let _ = std::fs::remove_file(&ready);
     match outcome {
         SupervisedOutcome::Cancelled {
             escalated_to_kill,
