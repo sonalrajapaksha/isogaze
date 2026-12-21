@@ -127,3 +127,13 @@ tuples and three-component nodal displacement. It compares the largest
 displacement magnitude divided by the undeformed beam length with the case
 limit. This is a displacement screening check for the linear cantilever
 assumption. It does not compute local strain.
+
+### Boundary consistency
+
+`cfd.boundary-consistency@1` compares the complete sets of declared and
+observed patch names and their field-to-condition maps. Empty lists, unnamed
+or duplicate patches, missing condition maps and differences fail.
+`fea.boundary-consistency@1` requires at least one load region and one
+constraint region, positive node counts for every declared region, and
+affirmative evidence that all rigid body modes are constrained. These
+discrete checks use exact comparisons.

@@ -1,3 +1,5 @@
+mod boundary;
+
 mod bounds;
 mod conservation;
 
@@ -5,6 +7,11 @@ mod convergence;
 
 mod inputs;
 mod mesh;
+
+pub use boundary::{
+    cfd_boundary_consistency, cfd_boundary_definition, fea_boundary_consistency,
+    fea_boundary_definition,
+};
 
 pub use bounds::{CfdBounds, FeaBounds, cfd_bounds, fea_bounds};
 pub use conservation::{BalanceTolerance, cfd_conservation, fea_conservation};
