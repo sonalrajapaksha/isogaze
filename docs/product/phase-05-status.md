@@ -23,6 +23,6 @@ The TDD schema check initially failed with unresolved agent argument imports and
 
 ## Open evidence
 
-- Adapter-backed OpenFOAM, VTKHDF and Exodus parity through MCP requires a filesystem isolation boundary for indirect reads. Scoped calls for these formats currently return `PermissionDenied`. The Phase 05 MCP suite therefore has no isolated worker timing for the B09 5 s target. Existing core supervisor tests cover isolated workers separately.
+- Phase 06 records scoped adapter parity, indirect-path B17 coverage, and the isolated-worker B09 sample. Windows worker supervision remains open. [Phase 06 evidence](phase-06-status.md)
 - Artifact publication requires hard-link support on the output filesystem. Native cancellation is cooperative through core checkpoints. GPU and cluster timing need their respective runtime paths.
 - The graph generalization (05E) is in this branch: `dc13ea0` and `92e9c69`, with tests in `crates/isogaze-core/tests/phase05_stages.rs`.

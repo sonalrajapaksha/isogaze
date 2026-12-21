@@ -10,7 +10,7 @@ A connector wraps one external tool family and provides:
 
 1. **Discovery.** Locate the executable, report its version and refuse unpinned or untested versions with an `Unsupported` error.
 2. **Input writing.** Turn a typed case or mesh request into the tool's input files inside a scoped working directory.
-3. **Supervised run.** Start the tool under the Phase 04 supervisor (`resources::supervise_adapter_with_policy`). The run gets process-group containment, a memory and wall-time budget, cancellation with a grace period and escalation, and sampled footprint.
+3. **Supervised run.** Start the tool under the Phase 04 supervisor (`resources::supervise_filesystem_process`) with readable case and runtime paths, private writable staging, and network denied. The run gets process-group containment, a memory and wall-time budget, cancellation with a grace period and escalation, and sampled footprint.
 4. **Progress.** Parse logs into typed progress events (iteration, residuals, time step) without trusting log text as commands.
 5. **Result reading.** Read outputs through the existing readers or a converter into the canonical model.
 6. **Provenance.** Record tool version, inputs, settings, environment and exit status.

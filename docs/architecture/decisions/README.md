@@ -5,6 +5,7 @@
 | [ADR 0001 — Rust core and isolated adapters](0001-rust-core-and-isolated-adapters.md) | Proposed in the master, supported by Phase 04 supervisor evidence | Phase 01 |
 | [ADR 0002 — Local agentic simulation platform](0002-local-agentic-simulation-platform.md) | Accepted 21 December 2026; revisit after the Phase 09 pilot | Phase 05 |
 | [ADR 0003 — Agent interface libraries](0003-agent-interface-libraries.md) | Accepted 21 December 2026 from prototype evidence | Phase 05 |
+| [ADR 0004. Supervised process filesystem isolation](0004-supervised-process-filesystem-isolation.md) | Accepted 22 December 2026 from prototype evidence | Phase 06 |
 
 | Open decision | Evidence needed | Required by |
 | --- | --- | --- |
