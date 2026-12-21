@@ -134,3 +134,7 @@ project, which must be within a writable root. `verify_report` reads the
 latest solver report when the project has one, until a later `verify_run`
 stores a newer report. The project summary exposes
 its verdict as `latest_solve_verification_verdict`.
+
+A confined OpenFOAM read fails when VTK reports a file that it could not
+open. Other VTK messages from that read are returned in the result
+`warnings`.

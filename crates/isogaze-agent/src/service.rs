@@ -382,13 +382,13 @@ impl Agent {
             }
             ToolArgs::Validate(args) => {
                 provenance.push(args.path.display().to_string());
-                let data = operations::validate(args, adapter, budget, token)?;
+                let data = operations::validate(args, adapter, budget, token, &mut warnings)?;
                 generations.extend(data["source_generation"].as_u64());
                 data
             }
             ToolArgs::Stats(args) => {
                 provenance.push(args.path.display().to_string());
-                operations::stats(args, adapter, budget, token)?
+                operations::stats(args, adapter, budget, token, &mut warnings)?
             }
             ToolArgs::History(args) => {
                 provenance.push(args.path.display().to_string());
@@ -512,7 +512,7 @@ impl Agent {
                 };
                 provenance.push(path.display().to_string());
                 let (data, generation) =
-                    operations::operator(&path, operation, adapter, budget, token)?;
+                    operations::operator(&path, operation, adapter, budget, token, &mut warnings)?;
                 generations.push(generation);
                 data
             }

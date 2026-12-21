@@ -821,6 +821,47 @@ fn scoped_adapters_match_cli() {
     }
 }
 
+#[test]
+fn scoped_openfoam_reads_report_reader_warnings() {
+    if !scoped_vtk_available() {
+        return;
+    }
+    let project = adapter_project();
+    let source = fixtures().join("phase-04/openfoam-cube");
+    let case = project.root.join("case");
+    for name in [
+        "case.foam",
+        "constant/polyMesh/boundary",
+        "constant/polyMesh/faces",
+        "constant/polyMesh/neighbour",
+        "constant/polyMesh/owner",
+        "constant/polyMesh/points",
+        "0/p",
+        "1/p",
+    ] {
+        let destination = case.join(name);
+        fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        fs::copy(source.join(name), destination).unwrap();
+    }
+    let field = case.join("1/p");
+    let renamed = fs::read_to_string(&field)
+        .unwrap()
+        .replace("walls", "renamed");
+    fs::write(field, renamed).unwrap();
+    let mut client = Client::open(&project);
+    let response = client.request(
+        "tools/call",
+        json!({"name":"dataset_validate",
+            "arguments":{"path":case.join("case.foam"),"time":1,"cell_arrays":["p"]}}),
+    );
+    assert!(
+        response["structuredContent"]["warnings"]
+            .to_string()
+            .contains("boundaryField walls not found"),
+        "{response}"
+    );
+}
+
 fn scoped_vtk_available() -> bool {
     if !isogaze_core::confinement::FilesystemConfinement::available() {
         eprintln!("skipping scoped VTK evidence: filesystem confinement is unavailable");

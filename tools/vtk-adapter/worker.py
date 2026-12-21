@@ -18,6 +18,38 @@ class Unsupported(Exception):
 
 PROCESSOR_RE = re.compile(r'^processor(\d+)$')
 FOAM_CLASS_RE = re.compile(r'\bclass\s+([A-Za-z0-9_]+)\s*;')
+FILE_ACCESS_RE = re.compile(
+    r"(cannot|can'?t|could ?n[o']t|failed to|unable to) open|error opening|permission denied"
+    r'|operation not permitted|no such file|does not exist',
+    re.IGNORECASE,
+)
+VTK_MESSAGE_START_RE = re.compile(r'(?m)^(?=(?:Generic )?(?:Warning|ERROR): )')
+MESSAGE_LIMIT = 20
+MESSAGE_LENGTH_LIMIT = 500
+
+
+class VtkDiagnostics:
+    def __init__(self, reader):
+        from vtkmodules.vtkCommonCore import vtkOutputWindow, vtkStringOutputWindow
+
+        self.window = vtkStringOutputWindow()
+        vtkOutputWindow.SetInstance(self.window)
+        self.reader_warnings = []
+
+        def note(_caller, _event, message):
+            self.reader_warnings.append(message)
+
+        note.CallDataType = 'string0'
+        reader.AddObserver('WarningEvent', note)
+
+    def warnings(self):
+        raw = self.reader_warnings + VTK_MESSAGE_START_RE.split(self.window.GetOutput())
+        messages = dict.fromkeys(' '.join(message.split()) for message in raw)
+        messages.pop('', None)
+        denied = [message for message in messages if FILE_ACCESS_RE.search(message)]
+        if denied:
+            raise RuntimeError(f'VTK could not read a case file: {denied[0][:MESSAGE_LENGTH_LIMIT]}')
+        return [message[:MESSAGE_LENGTH_LIMIT] for message in list(messages)[:MESSAGE_LIMIT]]
 
 
 def select_arrays(selection, requested):
@@ -512,8 +544,10 @@ def run(request):
         reader = readers[kind]()
         errors = []
         reader.AddObserver('ErrorEvent', lambda *_: errors.append('VTK reader reported an error'))
+        diagnostics = None
         if request.get('confined') and kind in ('openfoam', 'openfoam_decomposed'):
-            reader.AddObserver('WarningEvent', lambda *_: errors.append('VTK reader reported a warning'))
+            diagnostics = VtkDiagnostics(reader)
+        warnings = diagnostics.warnings if diagnostics else list
         reader.SetFileName(effective_source)
         if kind in ('openfoam', 'openfoam_decomposed'):
             reader.CreateCellToPointOff()
@@ -523,6 +557,7 @@ def run(request):
             if selective_path == 'openfoam_staged_view' and hasattr(reader, 'ReadAllFilesToDetermineStructureOff'):
                 reader.ReadAllFilesToDetermineStructureOff()
         reader.UpdateInformation()
+        warnings()
         if reader.GetErrorCode() or errors:
             raise RuntimeError(f'VTK metadata error {reader.GetErrorCode()}: {source}: {errors}')
         info = reader.GetOutputInformation(0)
@@ -597,6 +632,7 @@ def run(request):
                 reader.Update()
             else:
                 reader.UpdateTimeStep(req_t)
+            warnings()
             if reader.GetErrorCode() or errors:
                 raise RuntimeError(f'VTK payload error {reader.GetErrorCode()}: {source}: {errors}')
             step_results.append(_extract_and_write_dataset(reader, kind, request, req_t, out_path, object_kind, block))
@@ -614,6 +650,7 @@ def run(request):
                 'topology_reused': topology_reused,
                 'projection_pushed_down': projection_pushed_down,
                 'selective_path': selective_path,
+                'warnings': warnings(),
             }
         first = step_results[0]
         return {
@@ -628,6 +665,7 @@ def run(request):
             'metadata': first['metadata'],
             'projection_pushed_down': projection_pushed_down,
             'selective_path': selective_path,
+            'warnings': warnings(),
         }
     finally:
         if staging_ctx is not None:

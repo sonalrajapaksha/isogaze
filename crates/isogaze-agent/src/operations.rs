@@ -94,6 +94,7 @@ fn adapter_dataset(
     mut request: AdapterRequest,
     budget: &ProductBudgets,
     token: &CancellationToken,
+    warnings: &mut Vec<String>,
 ) -> Result<(Dataset, SourceAdmission), ToolError> {
     if request.block.is_none() {
         request.block = match AdapterFormat::parse(&request.format) {
@@ -123,6 +124,9 @@ fn adapter_dataset(
         generation.current(),
     )
     .map_err(ToolError::adapter)?;
+    if let Some(reported) = result.metadata["warnings"].as_array() {
+        warnings.extend(reported.iter().filter_map(Value::as_str).map(String::from));
+    }
     let lease = budget
         .admit_estimate(
             SourceEstimate::from_dataset(&result.dataset),
@@ -198,6 +202,7 @@ pub(crate) fn validate(
     config: Option<&AdapterConfig>,
     budget: &ProductBudgets,
     token: &CancellationToken,
+    warnings: &mut Vec<String>,
 ) -> Result<Value, ToolError> {
     let path = args.path;
     let projection: Vec<_> = args
@@ -221,7 +226,8 @@ pub(crate) fn validate(
             fields,
             extent: None,
         };
-        let (dataset, _lease) = adapter_dataset(require_adapter(config)?, request, budget, token)?;
+        let (dataset, _lease) =
+            adapter_dataset(require_adapter(config)?, request, budget, token, warnings)?;
         return Ok(dataset_value(&path, &dataset));
     }
     match SourceKind::from_path(&path) {
@@ -324,6 +330,7 @@ pub(crate) fn operator(
     config: Option<&AdapterConfig>,
     budget: &ProductBudgets,
     token: &CancellationToken,
+    warnings: &mut Vec<String>,
 ) -> Result<(Value, u64), ToolError> {
     let (dataset, _lease) = match SourceKind::from_path(path) {
         Some(SourceKind::Vtu) => {
@@ -356,6 +363,7 @@ pub(crate) fn operator(
                 },
                 budget,
                 token,
+                warnings,
             )?
         }
     };
@@ -451,6 +459,7 @@ pub(crate) fn stats(
     config: Option<&AdapterConfig>,
     budget: &ProductBudgets,
     token: &CancellationToken,
+    warnings: &mut Vec<String>,
 ) -> Result<Value, ToolError> {
     let tile = args.tile_values.unwrap_or(DEFAULT_TILE_VALUES);
     if (tile as u64).checked_mul(8).is_none() {
@@ -474,6 +483,7 @@ pub(crate) fn stats(
             },
             budget,
             token,
+            warnings,
         )?;
         let field = data.field(assoc, &args.field).ok_or_else(|| {
             ToolError::new(
