@@ -4,7 +4,7 @@ Accepted for Phase 06 step 1 on 22 December 2026.
 
 ## Decision
 
-Check the canonical entry path against the project's readable roots. For OpenFOAM, check its enclosing case directory as well. Give the supervised worker a private staging directory. Let the OS decide whether each file access is inside the granted paths, including accesses through links created during OpenFOAM field and time selection.
+Check the canonical entry path against the project's readable roots. For OpenFOAM, walk its enclosing case directory before worker discovery. Canonicalize each entry, follow directory links within the readable roots, and visit each resolved directory once. If a path resolves outside the roots, refuse with `PermissionDenied`, name the case entry and its resolved target, and journal the refusal. Give the supervised worker a private staging directory. Let the OS decide whether each file access is inside the granted paths, including accesses through links created during OpenFOAM field and time selection.
 
 `FilesystemConfinement` describes readable source paths, trusted executable and library paths, and one writable staging directory. `supervise_filesystem_process` applies that policy before running the command under the existing process-group, memory and cancellation supervisor. The existing unscoped CLI and desktop entry points keep their standalone adapter policy.
 
@@ -23,7 +23,7 @@ The prototype copied the Phase 04 OpenFOAM cube into an approved directory. It m
 | Landlock | Linux 7.0.12 arm64, ABI 8 | `EACCES`, 0 bytes | Open succeeded |
 | Windows | No Windows host | Filesystem backend unavailable by design | Pending |
 
-The Rust prototype also canonicalized the known boundary reference directly and rejected its resolved path. Canonicalizing known files is useful for refusing entry path symlinks. Enumerating and canonicalizing every input would require modeling each reader's includes, sidecar files and file-open timing. Copying a resolved case to staging would also add a full dataset copy. The OS boundary covers file opens while leaving the source in place. B17 repeats the OpenFOAM check through VTK and MCP. It also checks VTKHDF and Exodus entry paths through symlinked parents. [Phase 06 evidence](../../product/phase-06-status.md)
+The Rust prototype also canonicalized the known boundary reference directly and rejected its resolved path. Canonicalizing known files is useful for refusing entry path symlinks. The case walk checks filesystem entries. The OS still enforces accesses initiated by include directives and protects against changes after preflight. The OpenFOAM catalog fails when boundary metadata or a field header cannot be read. It refuses boundary includes because its catalog parser cannot expand them. Copying a resolved case to staging would also add a full dataset copy. The OS boundary covers file opens while leaving the source in place. B17 repeats the OpenFOAM check through VTK and MCP. It also checks VTKHDF and Exodus entry paths through symlinked parents. [Phase 06 evidence](../../product/phase-06-status.md)
 
 ## Limits
 

@@ -847,47 +847,53 @@ fn b17_refuses_adapter_paths_through_symlinked_parents() {
 
 #[cfg(unix)]
 #[test]
-fn b17_confines_openfoam_indirect_reads() {
+fn b17_refuses_openfoam_indirect_reads() {
     use std::os::unix::fs::symlink;
 
-    if !scoped_vtk_available() {
-        return;
-    }
     let project = adapter_project();
     let source = fixtures().join("phase-04/openfoam-cube");
     let case = project.root.join("case");
     fs::create_dir(&case).unwrap();
     fs::copy(source.join("case.foam"), case.join("case.foam")).unwrap();
     fs::create_dir(case.join("0")).unwrap();
-    fs::copy(source.join("0/p"), case.join("0/p")).unwrap();
     let mut manifest: Value =
         serde_json::from_slice(&fs::read(&project.manifest).unwrap()).unwrap();
     manifest["agent_scope"]["readable_roots"] = json!([case]);
     fs::write(&project.manifest, manifest.to_string()).unwrap();
-    symlink(source.join("constant"), case.join("constant")).unwrap();
     let path = case.join("case.foam");
-    let unconfined = cli(&["inspect", path.to_str().unwrap()]);
-    assert!(
-        unconfined["blocks"].as_array().unwrap().len() > 1,
-        "{unconfined}"
-    );
-    let mut client = Client::open(&project);
-    let catalog = client.tool("catalog_inspect", json!({"path":path}));
-    assert_eq!(catalog["blocks"], json!(["internalMesh"]));
-    let validation = client.request(
-        "tools/call",
-        json!({"name":"dataset_validate","arguments":{"path":path}}),
-    );
-    assert_eq!(validation["isError"], true, "{validation}");
-    let records = journal(&project);
-    assert_eq!(
-        records
-            .iter()
-            .filter(|row| row["decision"] == "allowed" || row["decision"] == "refused")
-            .count(),
-        2
-    );
-    assert!(records.iter().any(|row| row["decision"] == "refused"));
+    let mut client = Client::open_with(&project, |command| {
+        command.env(
+            "ISOGAZE_VTK_WORKER",
+            project.root.join("worker-must-not-start.py"),
+        );
+    });
+    for entry in ["constant", "0/p"] {
+        let escaped = case.join(entry);
+        symlink(source.join(entry), &escaped).unwrap();
+        let escaped_path = escaped.to_str().unwrap();
+        for name in ["catalog_inspect", "dataset_validate"] {
+            let result =
+                client.request("tools/call", json!({"name":name,"arguments":{"path":path}}));
+            let error = &result["structuredContent"];
+            assert_eq!(error["code"], "PermissionDenied", "{result}");
+            assert!(
+                error["message"].as_str().unwrap().contains(escaped_path),
+                "{result}"
+            );
+        }
+        assert_eq!(
+            journal(&project)
+                .iter()
+                .filter(|row| row["decision"] == "refused"
+                    && row["summary"]["code"] == "PermissionDenied"
+                    && row["summary"]["message"]
+                        .as_str()
+                        .is_some_and(|message| message.contains(escaped_path)))
+                .count(),
+            2
+        );
+        fs::remove_file(escaped).unwrap();
+    }
 }
 
 fn journal(project: &Project) -> Vec<Value> {

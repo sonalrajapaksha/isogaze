@@ -6,7 +6,7 @@
 
 `scoped_adapters_match_cli` compares MCP and CLI catalog and validation results for the Phase 04 OpenFOAM, VTKHDF and Exodus cubes. It compares cell field statistics with CLI results for the matching native cube and checks surface extraction for each adapter. The tests print a skip reason if isolated Python with VTK or a supported confinement backend is unavailable.
 
-B17 checks Exodus and VTKHDF entry paths through a symlinked parent and OpenFOAM with a `constant` directory linked outside the scope. MCP refuses the two file paths. The OpenFOAM catalog can still list its in-scope field and internal block, but omits the external patch. Validation fails when it cannot read the mesh. The journal records each terminal result. A Linux run that masked Landlock verified default refusal and the separate approval entry for an explicitly unconfined request. A core supervisor test checks allowed reads and staging writes, denied writes through two paths, and denied loopback socket use.
+B17 checks Exodus and VTKHDF entry paths through a symlinked parent and OpenFOAM with either a `constant` directory or a time-step field linked outside the scope. MCP names the offending path in each refusal. OpenFOAM inspection and validation both refuse the case before worker discovery, and the journal records the same path. A macOS supervisor regression bypasses MCP preflight to exercise a denied boundary read. The worker returns an error with the boundary path. A Linux run that masked Landlock verified default refusal and the separate approval entry for an explicitly unconfined request. A core supervisor test checks allowed reads and staging writes, denied writes through two paths, and denied loopback socket use.
 
 ## B09 isolated cancellation
 

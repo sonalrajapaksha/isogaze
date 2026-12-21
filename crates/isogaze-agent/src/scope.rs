@@ -10,6 +10,7 @@ use isogaze_core::{
     adapter::AdapterFormat,
     admission::ProductBudgets,
     confinement::FilesystemConfinement,
+    graph::CancellationToken,
     project::{LoadedProject, PreviewProject, source_fingerprint},
     resources::Resources,
 };
@@ -176,6 +177,7 @@ impl ScopedProject {
     pub(crate) fn authorize(
         &self,
         args: &mut ToolArgs,
+        token: &CancellationToken,
     ) -> Result<Option<AdapterAccess>, ToolError> {
         let (path, format) = match args {
             ToolArgs::Inspect(args) => (&mut args.path, args.format.as_deref()),
@@ -215,7 +217,7 @@ impl ScopedProject {
             adapter,
             AdapterFormat::OpenFoam | AdapterFormat::OpenFoamDecomposed
         ) {
-            self.check_root(path.parent().expect("canonical source has a parent"), false)?;
+            self.check_case(path.parent().expect("canonical source has a parent"), token)?;
         }
         if FilesystemConfinement::available() {
             return Ok(Some(AdapterAccess::Confined(
@@ -229,6 +231,45 @@ impl ScopedProject {
             ErrorCode::PermissionDenied,
             "Adapter filesystem isolation is unavailable and agent_scope.approval.allow_unconfined_adapters is false",
         ))
+    }
+
+    fn check_case(&self, case: &Path, token: &CancellationToken) -> Result<(), ToolError> {
+        self.check_root(case, false)?;
+        let mut visited = BTreeSet::from([case.to_path_buf()]);
+        let mut pending = vec![fs::read_dir(case).map_err(ToolError::io)?];
+        while let Some(entries) = pending.last_mut() {
+            if token.is_cancelled() {
+                return Err(ToolError::new(
+                    ErrorCode::Cancelled,
+                    "OpenFOAM scope check cancelled",
+                ));
+            }
+            let Some(entry) = entries.next() else {
+                pending.pop();
+                continue;
+            };
+            let path = entry.map_err(ToolError::io)?.path();
+            let resolved = path.canonicalize().map_err(|error| {
+                ToolError::new(
+                    if error.kind() == io::ErrorKind::PermissionDenied {
+                        ErrorCode::PermissionDenied
+                    } else {
+                        ErrorCode::ToolFailed
+                    },
+                    format!("Cannot resolve OpenFOAM entry {}: {error}", path.display()),
+                )
+            })?;
+            self.check_root(&resolved, false).map_err(|mut error| {
+                error.message = format!("OpenFOAM entry {}: {}", path.display(), error.message);
+                error
+            })?;
+            if fs::metadata(&resolved).map_err(ToolError::io)?.is_dir()
+                && visited.insert(resolved.clone())
+            {
+                pending.push(fs::read_dir(&resolved).map_err(ToolError::io)?);
+            }
+        }
+        Ok(())
     }
 
     fn source_path(&self, path: &Path) -> Result<PathBuf, ToolError> {

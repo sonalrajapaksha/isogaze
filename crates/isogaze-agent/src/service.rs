@@ -295,7 +295,7 @@ impl Agent {
                 "Request cancelled before execution",
             ));
         }
-        let access = self.0.project.authorize(&mut args)?;
+        let access = self.0.project.authorize(&mut args, token)?;
         if matches!(
             access,
             Some(crate::scope::AdapterAccess::UnconfinedApproved)

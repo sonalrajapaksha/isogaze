@@ -284,6 +284,7 @@ pub fn inspect_adapter(
         "format": format,
         "source": source_str,
         "inspect_only": true,
+        "confined": config.readable_roots.is_some(),
     });
     let serialized =
         serde_json::to_vec(&value).map_err(|e| AdapterError::InvalidRequest(e.to_string()))?;
@@ -425,7 +426,7 @@ pub fn read_adapter(
     let output = output_path
         .to_str()
         .ok_or_else(|| AdapterError::InvalidRequest("temporary path must be valid UTF-8".into()))?;
-    let mut value = json!({"format": request.format, "source": source, "output": output});
+    let mut value = json!({"format": request.format, "source": source, "output": output, "confined": config.readable_roots.is_some()});
     if let Some(block) = &request.block {
         value["block"] = json!(block);
     }

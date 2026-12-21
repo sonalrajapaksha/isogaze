@@ -1,7 +1,7 @@
 #![cfg(unix)]
 use isogaze_core::{
     Association,
-    adapter::{AdapterConfig, AdapterError, AdapterRequest, read_adapter},
+    adapter::{AdapterConfig, AdapterError, AdapterRequest, inspect_adapter, read_adapter},
     graph::CancellationToken,
     resources::{Budget, ResourceError, Resources},
     vtk_series::SourceGeneration,
@@ -399,5 +399,45 @@ json.dump({"status":"ok"}, open(sys.argv[4], "x"))
     assert_eq!(result.dataset.cells.types.len(), 1);
     assert_eq!(fs::read(outside).unwrap(), b"outside");
     assert!(!readable.join("new").exists());
+    dir.assert_clean();
+}
+
+#[test]
+fn confined_openfoam_catalog_rejects_denied_boundary_read() {
+    use isogaze_core::confinement::FilesystemConfinement;
+    use std::os::unix::fs::symlink;
+
+    let Some(python) = std::env::var_os("ISOGAZE_VTK_PYTHON") else {
+        eprintln!("skipping confined OpenFOAM catalog test: set ISOGAZE_VTK_PYTHON");
+        return;
+    };
+    if !FilesystemConfinement::available() {
+        eprintln!("skipping confined OpenFOAM catalog test: filesystem confinement unavailable");
+        return;
+    }
+    let dir = TestDir::new();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let case = dir.0.join("case");
+    fs::create_dir(&case).unwrap();
+    let source = case.join("case.foam");
+    fs::write(&source, b"").unwrap();
+    symlink(
+        root.join("fixtures/phase-04/openfoam-cube/constant"),
+        case.join("constant"),
+    )
+    .unwrap();
+    let mut config = config(&dir, root.join("tools/vtk-adapter/worker.py"), 65536);
+    config.interpreter = python.into();
+    config.readable_roots = Some(vec![case.canonicalize().unwrap()]);
+    let error =
+        inspect_adapter(&config, "openfoam", &source, &CancellationToken::default()).unwrap_err();
+    assert!(
+        matches!(&error, AdapterError::Worker(message) if message.contains("constant/polyMesh/boundary")
+            && (message.contains("[Errno 1]") || message.contains("[Errno 13]"))),
+        "{error}"
+    );
     dir.assert_clean();
 }

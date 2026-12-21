@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+import stat
 import sys
 import tempfile
 
@@ -91,37 +92,37 @@ def _scan_time_dir_fields(time_dir_path):
 
 def _read_foam_header_class(path):
     """Read only the initial FoamFile header chunk to classify point vs cell fields."""
-    try:
-        if path.endswith('.gz'):
-            with gzip.open(path, 'rb') as stream:
-                head = stream.read(1024)
-        else:
-            with open(path, 'rb') as stream:
-                head = stream.read(1024)
-    except OSError:
-        return None
+    opener = gzip.open if path.endswith('.gz') else open
+    with opener(path, 'rb') as stream:
+        head = stream.read(1024)
     text = head.decode('latin-1', errors='ignore')
     match = FOAM_CLASS_RE.search(text)
     return match.group(1) if match else None
 
 
+def _path_mode(path):
+    try:
+        return os.stat(path).st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return 0
+
+
 def _parse_openfoam_patches(boundary_path):
     patches = ['internalMesh']
-    actual = boundary_path if os.path.isfile(boundary_path) else (boundary_path + '.gz')
-    if not os.path.isfile(actual):
-        return patches
+    limit = 256 * 1024
     try:
-        if actual.endswith('.gz'):
-            with gzip.open(actual, 'rt', encoding='latin-1', errors='ignore') as stream:
-                text = stream.read(256 * 1024)
-        else:
-            with open(actual, 'rt', encoding='latin-1', errors='ignore') as stream:
-                text = stream.read(256 * 1024)
-    except OSError:
-        return patches
+        with open(boundary_path, 'rt', encoding='latin-1', errors='ignore') as stream:
+            text = stream.read(limit + 1)
+    except FileNotFoundError:
+        with gzip.open(boundary_path + '.gz', 'rt', encoding='latin-1', errors='ignore') as stream:
+            text = stream.read(limit + 1)
 
+    if len(text) > limit:
+        raise Unsupported(f'OpenFOAM boundary exceeds the catalog read limit: {boundary_path}')
     cleaned = re.sub(r'/\*.*?\*/', '', text, flags=re.S)
     cleaned = re.sub(r'//.*', '', cleaned)
+    if re.search(r'(?m)^\s*#include', cleaned):
+        raise Unsupported(f'OpenFOAM boundary includes cannot be cataloged completely: {boundary_path}')
     foam_end = cleaned.find('}')
     body = cleaned[foam_end + 1:] if foam_end != -1 else cleaned
     list_start = body.find('(')
@@ -161,20 +162,20 @@ def _stage_openfoam_view(staging_root, case_dir, has_system, proc_names, selecte
         if dst_root != staging_root:
             os.mkdir(dst_root)
         src_const = os.path.join(src_root, 'constant')
-        if os.path.isdir(src_const):
+        if stat.S_ISDIR(_path_mode(src_const)):
             os.symlink(src_const, os.path.join(dst_root, 'constant'))
         for tname in selected_time_names:
             src_time = os.path.join(src_root, tname)
-            if not os.path.isdir(src_time):
+            if not stat.S_ISDIR(_path_mode(src_time)):
                 raise Unsupported(f'time directory {tname} missing under {src_root}')
             dst_time = os.path.join(dst_root, tname)
             os.mkdir(dst_time)
             src_polymesh = os.path.join(src_time, 'polyMesh')
-            if os.path.isdir(src_polymesh):
+            if stat.S_ISDIR(_path_mode(src_polymesh)):
                 has_moving_mesh = True
                 os.symlink(src_polymesh, os.path.join(dst_time, 'polyMesh'))
             src_uniform = os.path.join(src_time, 'uniform')
-            if os.path.isdir(src_uniform):
+            if stat.S_ISDIR(_path_mode(src_uniform)):
                 os.symlink(src_uniform, os.path.join(dst_time, 'uniform'))
             if requested_fields is None:
                 with os.scandir(src_time) as entries:
@@ -185,9 +186,9 @@ def _stage_openfoam_view(staging_root, case_dir, has_system, proc_names, selecte
                 for field in requested_fields:
                     plain = os.path.join(src_time, field)
                     gz = plain + '.gz'
-                    if os.path.isfile(plain):
+                    if stat.S_ISREG(_path_mode(plain)):
                         os.symlink(plain, os.path.join(dst_time, field))
-                    elif os.path.isfile(gz):
+                    elif stat.S_ISREG(_path_mode(gz)):
                         os.symlink(gz, os.path.join(dst_time, field + '.gz'))
     return view_foam, has_moving_mesh
 
@@ -349,7 +350,7 @@ def inspect_source(request):
     reader.SetFileName(source)
     reader.UpdateInformation()
     if reader.GetErrorCode() or errors:
-        raise RuntimeError(f'VTK metadata error {reader.GetErrorCode()}')
+        raise RuntimeError(f'VTK metadata error {reader.GetErrorCode()}: {source}: {errors}')
     info = reader.GetOutputInformation(0)
     key = vtkStreamingDemandDrivenPipeline.TIME_STEPS()
     times = [info.Get(key, i) for i in range(info.Length(key))] if info.Has(key) else []
@@ -473,7 +474,7 @@ def run(request):
 
                 mesh_roots = [os.path.join(case_dir, p) for p in proc_names] if proc_names else [case_dir]
                 has_moving_mesh = any(
-                    os.path.isdir(os.path.join(root, name, 'polyMesh'))
+                    stat.S_ISDIR(_path_mode(os.path.join(root, name, 'polyMesh')))
                     for root in mesh_roots for _, name in time_dirs
                 )
                 if not has_moving_mesh and (explicit_projection or len(selected_time_names) < len(time_dirs)):
@@ -490,6 +491,8 @@ def run(request):
                         requested_times = resolved_times
                         selective_path = 'openfoam_staged_view'
                         projection_pushed_down = explicit_projection
+                    except PermissionError:
+                        raise
                     except OSError:
                         if staging_ctx is not None:
                             staging_ctx.cleanup()
@@ -500,6 +503,8 @@ def run(request):
         reader = readers[kind]()
         errors = []
         reader.AddObserver('ErrorEvent', lambda *_: errors.append('VTK reader reported an error'))
+        if request.get('confined') and kind in ('openfoam', 'openfoam_decomposed'):
+            reader.AddObserver('WarningEvent', lambda *_: errors.append('VTK reader reported a warning'))
         reader.SetFileName(effective_source)
         if kind in ('openfoam', 'openfoam_decomposed'):
             reader.CreateCellToPointOff()
@@ -510,7 +515,7 @@ def run(request):
                 reader.ReadAllFilesToDetermineStructureOff()
         reader.UpdateInformation()
         if reader.GetErrorCode() or errors:
-            raise RuntimeError(f'VTK metadata error {reader.GetErrorCode()}')
+            raise RuntimeError(f'VTK metadata error {reader.GetErrorCode()}: {source}: {errors}')
         info = reader.GetOutputInformation(0)
         key = vtkStreamingDemandDrivenPipeline.TIME_STEPS()
         reader_times = [info.Get(key, i) for i in range(info.Length(key))] if info.Has(key) else []
@@ -584,7 +589,7 @@ def run(request):
             else:
                 reader.UpdateTimeStep(req_t)
             if reader.GetErrorCode() or errors:
-                raise RuntimeError(f'VTK payload error {reader.GetErrorCode()}')
+                raise RuntimeError(f'VTK payload error {reader.GetErrorCode()}: {source}: {errors}')
             step_results.append(_extract_and_write_dataset(reader, kind, request, req_t, out_path, object_kind, block))
 
         topology_reused = kind in ('openfoam', 'openfoam_decomposed') and len(step_results) > 1 and not has_moving_mesh
