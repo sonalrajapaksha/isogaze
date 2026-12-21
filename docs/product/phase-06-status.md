@@ -44,6 +44,10 @@ Each trial starts a 100,000-iteration pipe solve through MCP stdio and waits for
 | ---: | ---: | ---: | ---: |
 | 20 | 0.884 ms | 173.781 ms | 253.256 ms |
 
+The Phase 06 exit run, after report attachment, recorded 1.612 ms
+acknowledgement p95, 203.786 ms stop p95 and a 232.409 ms longest stop over
+20 trials. The table gives the earlier sample.
+
 This serial sample met the 100 ms acknowledgement and 5 s external solver stop targets. An earlier sample while building the workspace recorded 135.694 ms acknowledgement p95 and 1.923 s maximum stop. Run the dedicated sample on an otherwise idle build with `cargo test -p isogaze --test phase05_agent mcp_cancel_meets_b09_solver_targets --locked -- --nocapture`. [B09 acceptance targets](../quality/benchmarks.md)
 
 ## Verification
@@ -85,7 +89,22 @@ through the CLI and MCP stdio on macOS arm64. `solver_results_match_cli_and_mcp`
 checks that both surfaces produce the same check outcomes, that the result
 artifact contains the report, and that `isogaze verify` and `verify_report`
 retrieve the stored report. The separate failed-report stdio regression
-checks the failure label, journal, writable scope and stale-source refusal.
+checks the failure label, journal, writable scope, stale-source refusal and
+that a later `verify_run` supersedes a stored solve report.
+
+The exit run used the code of commit `67e1099` on an 8 GB machine shared with
+other work, one test at a time:
+
+```sh
+cargo test -p isogaze-pipeline --lib --test connectors --locked -- --test-threads=1 --nocapture
+cargo test -p isogaze --test phase05_agent --locked -- --test-threads=1 --nocapture solver_results_match_cli_and_mcp b09_solver
+ISOGAZE_MEMORY_BUDGET_BYTES=1073741824 cargo test -p isogaze --test phase05_agent --locked -- --test-threads=1 --nocapture solver_results_match_cli_and_mcp
+```
+
+The pipeline tests and solver B09 passed. In the second command, admission
+refused the parity solve before it started, because free host memory allowed
+531,687,014 bytes and a solve reserves 536,870,912. The third command ran that
+test with a 1 GiB memory budget and passed.
 
 | Check | OpenFOAM pipe, overall pass | CalculiX cantilever, overall warn |
 | --- | --- | --- |

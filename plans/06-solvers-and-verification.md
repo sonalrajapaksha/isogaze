@@ -12,7 +12,12 @@ Exit with both solvers run locally from the CLI and through MCP on reference cas
 
 [Phase 06 status and exit evidence](../docs/product/phase-06-status.md)
 
-The workbench report panel and a general graph executor that schedules
-Solve and Verify as separate stages carry to Phase 07. The solver
-connectors execute verification in the CLI and MCP solve pipeline. The
-gmsh connector and broader case generation remain Phase 07 work.
+Carried to Phase 07:
+
+- The workbench report panel.
+- A graph executor that schedules Solve and Verify as separate stages. The
+  solver connectors run verification inside the CLI and MCP solve path today.
+- The gmsh connector and broader case generation.
+- The B15 full mesh, solve and verification loop measurement.
+- Windows filesystem confinement and process-tree supervision, and runtime
+  coverage on Linux x86-64 and further macOS versions.
