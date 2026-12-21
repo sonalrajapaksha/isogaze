@@ -40,7 +40,7 @@ Phase 05 exposes the capabilities the core already has. Later phases add pipelin
 | `export_result` | long | writes-outputs | `export` with atomic commit |
 | `job_status`, `job_cancel` | instant | none | `graph::CancellationToken`, job queue |
 
-Phase 06 adds `solve_run`, `verify_run` and `verify_report`. Phase 07 adds `mesh_generate` and `case_write`. Phase 08 adds `proposal_submit` and `proposal_status`.
+Phase 06 adds `solve_run` (long, starts-process) and the verification tools `verify_run` and `verify_report`. Phase 07 adds `mesh_generate` and `case_write`. Phase 08 adds `proposal_submit` and `proposal_status`.
 
 ## Scope and approval
 
@@ -110,3 +110,9 @@ Scoped stdio supports native VTU, PVD and VTM. With process starts authorized, `
 Inspection and validation support explicit adapter format selection. Validation also accepts its existing time, block, object and field selections. Statistics and operators use the adapter's default dataset selection. Adapter statistics decode one projected field and report `tile_kind` as `adapter-decoded`. Stream-specific byte counts, reservations and GPU measurements are null. The adapter worker uses a fixed memory reservation and a file limit, so scope budgets must admit those reservations. [Adapter format coverage](../data/phase-04-vtk-adapter.md)
 
 On hosts without a confinement backend, adapter calls require `approval.allow_unconfined_adapters` in addition to process-start authorization. The server records `unconfined_adapter_approved` under the request ID before the worker can start. Windows also requires process-tree supervision before an approved worker can run. [Platform evidence](../product/phase-06-status.md)
+
+## Solver jobs
+
+Call `solve_run` with `{"path":"data/pipe.json","destination":"outputs/pipe-result.json"}`. The project must grant `solve_run`, read access to the case and write access to the destination parent. The owner must authorize process starts with `approval.starts_process_requires_approval: false`. The destination must be new. The agent reserves 512 MiB of memory and 64 MiB of disk for the job and applies the project wall-time and concurrency limits. Install the pinned image locally before starting the job.
+
+The call returns a job handle. `job_status` can include the latest typed solver progress, and a completed job returns the result path, counts, solver provenance identifiers and compact scientific evidence. The artifact holds the full fields, log and progress history. `job_cancel` acknowledges immediately, and the terminal status follows container removal and staging cleanup. The journal records the request and its terminal decision. [Connector contract and local setup](../pipeline/connectors.md)

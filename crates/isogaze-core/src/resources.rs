@@ -1006,11 +1006,12 @@ pub struct MeasuredOutcome {
 }
 
 #[cfg(not(unix))]
-pub fn supervise_adapter_with_policy_measured(
+pub fn supervise_process_with_io(
     _command: &mut Command,
     _cancellation: &CancellationToken,
     _policy: ContainmentPolicy,
     _memory_limit: Option<u64>,
+    _configure_io: impl FnOnce(&mut Command),
 ) -> std::io::Result<MeasuredOutcome> {
     Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,
@@ -1027,12 +1028,22 @@ pub fn supervise_adapter_with_policy(
     Ok(supervise_adapter_with_policy_measured(command, cancellation, policy, None)?.outcome)
 }
 
-#[cfg(unix)]
 pub fn supervise_adapter_with_policy_measured(
     command: &mut Command,
     cancellation: &CancellationToken,
     policy: ContainmentPolicy,
     memory_limit: Option<u64>,
+) -> std::io::Result<MeasuredOutcome> {
+    supervise_process_with_io(command, cancellation, policy, memory_limit, |_| {})
+}
+
+#[cfg(unix)]
+pub fn supervise_process_with_io(
+    command: &mut Command,
+    cancellation: &CancellationToken,
+    policy: ContainmentPolicy,
+    memory_limit: Option<u64>,
+    configure_io: impl FnOnce(&mut Command),
 ) -> std::io::Result<MeasuredOutcome> {
     use crate::footprint;
     use std::os::unix::process::CommandExt;
@@ -1071,12 +1082,13 @@ pub fn supervise_adapter_with_policy_measured(
         });
     }
 
-    let mut child = command
+    command
         .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
+        .stderr(Stdio::null());
+    configure_io(command);
+    let mut child = command.spawn()?;
     let group =
         i32::try_from(child.id()).map_err(|_| std::io::Error::other("child PID out of range"))?;
     let signal_group = |sig: libc::c_int| -> std::io::Result<()> {

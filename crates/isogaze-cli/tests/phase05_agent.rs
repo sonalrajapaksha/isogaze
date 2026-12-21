@@ -174,7 +174,11 @@ impl Client {
     }
 
     fn complete(&mut self, job: Value) -> Value {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        self.complete_with_timeout(job, Duration::from_secs(10))
+    }
+
+    fn complete_with_timeout(&mut self, job: Value, timeout: Duration) -> Value {
+        let deadline = Instant::now() + timeout;
         loop {
             let result = self.tool("job_status", job.clone());
             match result["state"].as_str().unwrap() {
@@ -238,7 +242,7 @@ fn mcp_stdio_session_matches_cli() {
                 .bytes()
                 .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
     }));
-    assert_eq!(tools.len(), 13);
+    assert_eq!(tools.len(), 14);
     assert!(
         tools
             .iter()
@@ -1023,4 +1027,177 @@ fn unavailable_filesystem_confinement_requires_journaled_approval() {
                 && ["allowed", "refused"].contains(&row["decision"].as_str().unwrap_or_default())),
         "{result}"
     );
+}
+
+static DOCKER_SOLVES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn authorize_solves(project: &Project) {
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(&project.manifest).unwrap()).unwrap();
+    manifest["agent_scope"]["approval"]["starts_process_requires_approval"] = json!(false);
+    manifest["agent_scope"]["budget"]["disk_bytes"] = json!(134217728);
+    manifest["agent_scope"]["budget"]["wall_time_ms"] = json!(120000);
+    fs::write(&project.manifest, manifest.to_string()).unwrap();
+}
+
+fn solver_available(solver: isogaze_pipeline::Solver) -> bool {
+    use isogaze_pipeline::{Docker, SolveError};
+
+    match Docker::local().and_then(|docker| docker.discover(solver, &Default::default())) {
+        Ok(_) => true,
+        Err(error @ (SolveError::Unavailable(_) | SolveError::Unsupported(_))) => {
+            eprintln!("skipping Docker {solver:?} test: {error}");
+            false
+        }
+        Err(error) => panic!("{error}"),
+    }
+}
+
+#[test]
+fn solve_scope_refusals_are_journaled_without_docker() {
+    let project = Project::new();
+    let path = fixtures().join("phase06/pipe.json");
+    {
+        let mut client = Client::open(&project);
+        let job = client.tool(
+            "solve_run",
+            json!({"path":path,"destination":"result.json"}),
+        );
+        let result = client.complete(job);
+        assert_eq!(result["error"]["code"], "PermissionDenied");
+        assert!(
+            result["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("approval")
+        );
+    }
+    authorize_solves(&project);
+    let mut client = Client::open(&project);
+    let outside = project.root.parent().unwrap().join("result.json");
+    let job = client.tool("solve_run", json!({"path":path,"destination":outside}));
+    let result = client.complete(job);
+    assert_eq!(result["error"]["code"], "PermissionDenied");
+    assert!(
+        result["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("writable_roots")
+    );
+    assert_eq!(
+        journal(&project)
+            .iter()
+            .filter(|row| row["decision"] == "refused")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn solver_results_match_cli_and_mcp() {
+    use isogaze_pipeline::Solver;
+
+    let _docker = DOCKER_SOLVES.lock().unwrap();
+    let project = Project::new();
+    authorize_solves(&project);
+    let mut client = Client::open(&project);
+    for (solver, fixture) in [
+        (Solver::OpenFoam, "pipe.json"),
+        (Solver::Calculix, "cantilever.json"),
+    ] {
+        if !solver_available(solver) {
+            continue;
+        }
+        let path = fixtures().join("phase06").join(fixture);
+        let destination = project.root.join(fixture);
+        let expected = cli(&["solve", path.to_str().unwrap()]);
+        let job = client.tool("solve_run", json!({"path":path,"destination":destination}));
+        let outcome = client.complete_with_timeout(job, Duration::from_secs(120));
+        assert_eq!(outcome["state"], "completed", "{outcome}");
+        let result = &outcome["result"]["data"];
+        assert_eq!(result["image"], expected["image"]);
+        comparable(&result["evidence"], &expected["evidence"]);
+        let artifact: Value = serde_json::from_slice(&fs::read(&destination).unwrap()).unwrap();
+        assert_eq!(artifact["provenance"]["image"], result["image"]);
+        assert!(artifact["dataset"]["fields"].as_array().unwrap().len() >= 2);
+        assert!(!artifact["log"].as_str().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn mcp_cancel_meets_b09_solver_targets() {
+    let _docker = DOCKER_SOLVES.lock().unwrap();
+    if !solver_available(isogaze_pipeline::Solver::OpenFoam) {
+        return;
+    }
+    let project = Project::new();
+    authorize_solves(&project);
+    let mut client = Client::open(&project);
+    let mut case: Value =
+        serde_json::from_slice(&fs::read(fixtures().join("phase06/pipe.json")).unwrap()).unwrap();
+    case["physics"]["iterations"] = json!(100000);
+    case["physics"]["axial_cells"] = json!(480);
+    let path = project.root.join("long-pipe.json");
+    fs::write(&path, case.to_string()).unwrap();
+    let prior = project.root.join("prior-result.json");
+    fs::write(&prior, "prior").unwrap();
+    let output = project.root.join("cancelled.json");
+    let mut acknowledgement = Vec::new();
+    let mut stop = Vec::new();
+
+    for _ in 0..20 {
+        let job = client.tool("solve_run", json!({"path":path,"destination":output}));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let result = client.tool("job_status", job.clone());
+            assert_eq!(result["state"], "running", "{result}");
+            if matches!(
+                result["progress"]["event"].as_str(),
+                Some("iteration" | "residual")
+            ) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "solver never started: {result}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let name = fs::read_dir(&project.root)
+            .unwrap()
+            .flatten()
+            .find_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                name.starts_with("isogaze-solve-").then_some(name)
+            })
+            .unwrap();
+        let start = Instant::now();
+        let ack = client.tool("job_cancel", job.clone());
+        acknowledgement.push(start.elapsed());
+        assert_eq!(ack["state"], "cancel_requested", "{ack}");
+        let final_status = client.complete(job);
+        stop.push(start.elapsed());
+        assert_eq!(final_status["state"], "cancelled", "{final_status}");
+        let inspect = Command::new("docker")
+            .args(["container", "inspect", &name])
+            .output()
+            .unwrap();
+        assert!(!inspect.status.success());
+        assert!(String::from_utf8_lossy(&inspect.stderr).contains("No such container"));
+        let process_list = Command::new("ps").args(["-axo", "args="]).output().unwrap();
+        assert!(process_list.status.success());
+        assert!(
+            !String::from_utf8_lossy(&process_list.stdout)
+                .lines()
+                .any(|line| line.contains("start --attach") && line.ends_with(&name))
+        );
+        assert!(!project.root.join(name).exists());
+        assert!(!output.exists());
+        assert_eq!(fs::read_to_string(&prior).unwrap(), "prior");
+    }
+    acknowledgement.sort_unstable();
+    stop.sort_unstable();
+    eprintln!(
+        "B09 solver n=20 ack p95={:?}, stop p95={:?}, stop max={:?}",
+        acknowledgement[18], stop[18], stop[19]
+    );
+    assert!(acknowledgement[18] <= Duration::from_millis(100));
+    assert!(stop[19] <= Duration::from_secs(5));
 }

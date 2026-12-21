@@ -43,7 +43,7 @@ const EXIT_CANCELLED: u8 = 4;
 const EXIT_RUNTIME_IO: u8 = 5;
 const EXIT_REFUSED: u8 = 6;
 
-const USAGE: &str = "usage: isogaze agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
+const USAGE: &str = "usage: isogaze solve <case.json> [--out <result.json>] | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
 
 #[derive(Debug)]
 struct CliError {
@@ -350,6 +350,11 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
             }
             _ => Err(CliError::invalid(USAGE)),
         },
+        "solve" => match rest {
+            [case] => solve(case, None),
+            [case, flag, output] if flag == "--out" => solve(case, Some(output)),
+            _ => Err(CliError::invalid(USAGE)),
+        },
         "demo" if rest.is_empty() => demo(),
         "inspect" if !rest.is_empty() => inspect(rest),
         "validate" if !rest.is_empty() => validate(rest),
@@ -362,6 +367,45 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
         "benchmark" if !rest.is_empty() => benchmark(rest),
         _ => Err(CliError::invalid(USAGE)),
     }
+}
+
+fn solve(case: &str, output: Option<&String>) -> Result<(), CliError> {
+    use isogaze_pipeline::{Case, DISK_BYTES, Docker, MEMORY_BYTES, SolveLimits};
+
+    let map_error = |error: isogaze_pipeline::SolveError| CliError {
+        code: EXIT_RUNTIME_IO,
+        message: error.to_string(),
+    };
+    let case = Case::read(Path::new(case)).map_err(map_error)?;
+    let budgets = product_budgets()?;
+    let _lease = budgets
+        .reserve(
+            isogaze_core::resources::Resources {
+                memory: MEMORY_BYTES * 2,
+                disk: DISK_BYTES,
+                shared: 0,
+            },
+            "solver and Docker client",
+        )
+        .map_err(CliError::from_admission)?;
+    let token = isogaze_core::graph::CancellationToken::default();
+    let result = Docker::local()
+        .and_then(|docker| {
+            docker.execute(
+                &case.stage()?,
+                &case,
+                &env::temp_dir(),
+                SolveLimits::default(),
+                &token,
+            )
+        })
+        .map_err(map_error)?;
+    let destination = output.map(PathBuf::from);
+    if let Some(path) = &destination {
+        result.publish(path, &token).map_err(map_error)?;
+    }
+    println!("{}", serde_json::json!(result.summary(destination)));
+    Ok(())
 }
 
 fn product_budgets() -> Result<ProductBudgets, CliError> {

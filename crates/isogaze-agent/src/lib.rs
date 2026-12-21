@@ -75,6 +75,10 @@ record!(ExportArgs {
     destination: PathBuf,
     format: ExportFormat
 });
+record!(SolveArgs {
+    path: PathBuf,
+    destination: PathBuf
+});
 record!(JobArgs { job_id: u64 });
 
 impl SliceArgs {
@@ -123,6 +127,7 @@ pub enum Cost {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SideEffects {
+    StartsProcess,
     None,
     WritesOutputs,
 }
@@ -222,6 +227,7 @@ tools! {
     History: HistoryArgs, "series_history", Long, None, JobHandle;
     Project: ProjectArgs, "project_read", Instant, None, ProjectResult;
     Export: ExportArgs, "export_result", Long, WritesOutputs, JobHandle;
+    Solve: SolveArgs, "solve_run", Long, StartsProcess, JobHandle;
     Status: JobArgs, "job_status", Instant, None, JobResult<CompletedData>;
     Cancel: JobArgs, "job_cancel", Instant, None, JobResult<CompletedData>;
 }
