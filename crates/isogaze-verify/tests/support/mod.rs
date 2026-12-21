@@ -3,6 +3,7 @@ use isogaze_verify::{CfdInputs, FeaInputs, SolverLogSummary};
 pub fn cfd() -> CfdInputs {
     CfdInputs {
         residual_history: Default::default(),
+        exempt_residuals: Default::default(),
         monitor_history: Default::default(),
         mesh: None,
         patch_fluxes: Vec::new(),

@@ -6,7 +6,9 @@ use isogaze_verify::{
 };
 use std::{collections::BTreeMap, fs, path::Path};
 
+const WEDGE_PATCH_TYPE: &str = "wedge";
 const WEDGE_CIRCUMFERENTIAL_VELOCITY: &str = "Uz";
+const WEDGE_EXEMPTION: &str = "it is the circumferential velocity of a wedge mesh, which this swirl-free case holds at zero, so its normalized residual is round-off";
 
 const SCRIPT: &str = r#"
 set +e
@@ -323,7 +325,6 @@ pub(crate) fn verification_inputs(
         if let Progress::Residual {
             equation, initial, ..
         } = event
-            && equation != WEDGE_CIRCUMFERENTIAL_VELOCITY
         {
             residual_history
                 .entry(equation.clone())
@@ -356,6 +357,18 @@ pub(crate) fn verification_inputs(
                 .insert((*field).into(), (*condition).into());
         }
     }
+    let wedge_mesh = conditions
+        .values()
+        .any(|fields| fields.values().any(|kind| kind == WEDGE_PATCH_TYPE));
+    let exempt_residuals = wedge_mesh
+        .then(|| {
+            (
+                WEDGE_CIRCUMFERENTIAL_VELOCITY.into(),
+                WEDGE_EXEMPTION.into(),
+            )
+        })
+        .into_iter()
+        .collect();
     let patch_fluxes = nonempty_patches(log)
         .map(|name| PatchFlux {
             patch: PatchCondition {
@@ -401,6 +414,7 @@ pub(crate) fn verification_inputs(
         .collect();
     CfdInputs {
         residual_history,
+        exempt_residuals,
         monitor_history,
         mesh: mesh_quality(log),
         patch_fluxes,
@@ -480,7 +494,7 @@ mod tests {
             patches: Vec::new(),
             pressure_drop_pa: 0.32,
         };
-        let verdict = |initial: &str| {
+        let check = |initial: &str, velocity_type: &str| {
             let log: String = (1..=3)
                 .flat_map(|iteration| {
                     let residual = |equation: &str, initial: &str| {
@@ -497,6 +511,9 @@ mod tests {
                         "sum(outlet) of phi = 2e-06\n".into(),
                     ]
                 })
+                .chain([format!(
+                    "isogaze_patch_condition wedgeMinus U {velocity_type}\n"
+                )])
                 .collect();
             let mut parser = ProgressParser::default();
             let progress: Vec<_> = log.lines().filter_map(|line| parser.line(line)).collect();
@@ -505,12 +522,19 @@ mod tests {
                 &VerificationInputs::SimpleFoamLaminarDuct(inputs),
                 &limits.convergence,
             )
-            .verdict
         };
 
-        assert_eq!(verdict("5e-04"), Verdict::Fail);
-        assert_eq!(verdict("5e-07"), Verdict::Pass);
+        assert_eq!(check("5e-04", "wedge").verdict, Verdict::Fail);
+        let wedge = check("5e-07", "wedge");
+        assert_eq!(wedge.verdict, Verdict::Pass);
+        assert!(wedge.reason.contains("Uz is exempt"), "{}", wedge.reason);
+        assert!(wedge.reason.contains("wedge"), "{}", wedge.reason);
+        assert!(wedge.evidence.iter().any(|evidence| {
+            evidence.quantity == "exempt_initial_residual.Uz" && evidence.value == Some(9e-4)
+        }));
+        assert_eq!(check("5e-07", "noSlip").verdict, Verdict::Fail);
     }
+
     #[test]
     fn check_mesh_parses_sentence_punctuation_after_minimum_volume() {
         let report = "Max aspect ratio = 48.04572888 OK.\n\

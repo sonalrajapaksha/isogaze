@@ -107,7 +107,7 @@ its own. A deterministic test covers that path.
 
 | Check | OpenFOAM pipe, overall pass | CalculiX cantilever, overall warn |
 | --- | --- | --- |
-| Convergence | Pass, initial residuals Ux 4.6002 × 10⁻¹⁰, Uy 3.9816 × 10⁻¹⁰ and p 1.2516 × 10⁻¹⁰, with zero relative outlet flow span in the last three samples. `Uz`, the wedge circumferential velocity, is [not judged](../science/verification.md) | Warn, direct linear static solution completed and the solver supplied no residual force norm |
+| Convergence | Pass, initial residuals Ux 4.6002 × 10⁻¹⁰, Uy 3.9816 × 10⁻¹⁰ and p 1.2516 × 10⁻¹⁰, with zero relative outlet flow span in the last three samples. `Uz`, the wedge circumferential velocity, is [exempt and recorded as evidence](../science/verification.md) | Warn, direct linear static solution completed and the solver supplied no residual force norm |
 | Mesh quality | Pass, minimum volume 9.4570 × 10⁻¹² m³, maximum non-orthogonality 0°, skewness 0.3308 and aspect ratio 48.0457 | Pass, minimum scaled Jacobian 1, maximum aspect ratio 1.25 and maximum distortion 0 |
 | Conservation | Pass, net outward mass flow 1.0783 × 10⁻¹⁶ kg/s, with inward flow 2.1789 × 10⁻⁶ kg/s | Pass, support reaction 99.999 N against the 100 N applied load, net force norm 0.001 N |
 | Physical bounds | Pass, maximum speed 0.004060 m/s against the 0.0044 m/s limit | Pass, peak displacement to beam length ratio 0.00074093 against the 0.01 limit, with finite stress and a 9.722 MPa peak absolute stress component |

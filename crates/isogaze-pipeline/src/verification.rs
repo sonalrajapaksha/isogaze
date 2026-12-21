@@ -19,7 +19,7 @@ pub(crate) fn thresholds(case: &Case) -> VerificationThresholds {
             ..
         } => VerificationThresholds::SimpleFoamLaminarDuct(CfdThresholds {
             convergence: CfdConvergence {
-                initial_residual_max: ["p", "Ux", "Uy"]
+                initial_residual_max: ["p", "Ux", "Uy", "Uz"]
                     .into_iter()
                     .map(|equation| (equation.into(), 1e-5))
                     .collect(),

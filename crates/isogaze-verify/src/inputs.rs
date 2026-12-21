@@ -23,6 +23,8 @@ impl VerificationInputs {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CfdInputs {
     pub residual_history: BTreeMap<String, Vec<f64>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub exempt_residuals: BTreeMap<String, String>,
     pub monitor_history: BTreeMap<String, Vec<f64>>,
     pub mesh: Option<CfdMeshQuality>,
     pub patch_fluxes: Vec<PatchFlux>,

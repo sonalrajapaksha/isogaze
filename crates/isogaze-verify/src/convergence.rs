@@ -48,22 +48,37 @@ pub fn cfd_convergence(inputs: &VerificationInputs, limits: &CfdConvergence) -> 
         return unsupported_result();
     };
 
-    let mut pass = !limits.initial_residual_max.is_empty()
+    let judged = |equation: &&String| !inputs.exempt_residuals.contains_key(*equation);
+    let judged_limits = limits
+        .initial_residual_max
+        .iter()
+        .filter(|(equation, _)| judged(equation));
+    let mut pass = judged_limits.clone().count() > 0
         && !limits.monitor_relative_span_max.is_empty()
         && limits.monitor_window >= 2
-        && limits.initial_residual_max.len() == inputs.residual_history.len();
-    let mut evidence = Vec::new();
-    for (equation, &limit) in &limits.initial_residual_max {
-        let value = inputs
+        && judged_limits.clone().count() == inputs.residual_history.keys().filter(judged).count();
+    let last_residual = |equation: &str| {
+        inputs
             .residual_history
             .get(equation)
             .and_then(|samples| samples.last().copied())
-            .filter(|sample| sample.is_finite() && *sample >= 0.0);
+            .filter(|sample| sample.is_finite() && *sample >= 0.0)
+    };
+    let mut evidence = Vec::new();
+    for (equation, &limit) in judged_limits {
+        let value = last_residual(equation);
         pass &= within_limit(value, limit);
         evidence.push(Evidence {
             quantity: format!("initial_residual.{equation}"),
             unit: "1".into(),
             value,
+        });
+    }
+    for equation in inputs.exempt_residuals.keys() {
+        evidence.push(Evidence {
+            quantity: format!("exempt_initial_residual.{equation}"),
+            unit: "1".into(),
+            value: last_residual(equation),
         });
     }
     for (monitor, &limit) in &limits.monitor_relative_span_max {
@@ -79,12 +94,18 @@ pub fn cfd_convergence(inputs: &VerificationInputs, limits: &CfdConvergence) -> 
             value,
         });
     }
-    check_outcome(
+    let mut outcome = check_outcome(
         pass,
         "Final residuals and monitor spans meet the declared limits.",
         "Residual or monitor evidence is missing, invalid, or outside the declared limits.",
         evidence,
-    )
+    );
+    for (equation, why) in &inputs.exempt_residuals {
+        outcome
+            .reason
+            .push_str(&format!(" {equation} is exempt: {why}."));
+    }
+    outcome
 }
 
 pub fn fea_convergence(inputs: &VerificationInputs, limits: &FeaConvergence) -> CheckOutcome {

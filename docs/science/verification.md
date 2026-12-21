@@ -183,8 +183,12 @@ OpenFOAM supplies initial equation residuals, the outlet flow history, face
 patch topology and conditions, `checkMesh` extrema, signed mass flows and
 cell velocity. The pipe is a 5° wedge along x, so `Uz` is the
 circumferential velocity, which is zero in this swirl-free case. Its
-normalized residual stays near 10⁻³ on a field of order 10⁻¹⁶ m/s, so the
-connector judges `p`, `Ux` and `Uy` only. CalculiX supplies nodal displacements, stresses and support
+normalized residual stays near 10⁻³ on a field of order 10⁻¹⁶ m/s. When the
+parsed patch conditions show a wedge patch, the connector exempts `Uz` from
+`cfd.residuals`. The report keeps its initial residual as
+`exempt_initial_residual.Uz` and states the reason. Any other mesh is judged
+on all of `p`, `Ux`, `Uy` and `Uz`. A wedge case with swirl would need this
+exemption revisited. CalculiX supplies nodal displacements, stresses and support
 reactions, and the exact applied loads, constraint sets and mesh geometry
 from the generated case. The report identity uses the SHA-256 of the raw
 VTU or FRD produced by the connector.
