@@ -43,3 +43,36 @@ Each P0 check ships with clean reference cases and seeded-defect cases, for exam
 ## Sensitivity studies (P1)
 
 VER-03 runs a case on a mesh or time-step family. It reports observed order of convergence and a discretization error estimate, such as Richardson extrapolation or a grid convergence index, where the method's assumptions hold. Otherwise it reports why the estimate does not apply.
+
+## Connector input contract
+
+`isogaze-verify` accepts exact result data as `VerificationInputs`. The
+`kind` tag identifies the supported solver, problem class and result kind
+together. The crate has no connector dependency. Case settings and solver output
+jointly supply the input record. Each check definition records the threshold
+configuration selected before the solve.
+
+- `CfdInputs` is the steady, incompressible laminar duct result from
+  `simpleFoam`. Residual and monitor maps use equation and monitor names as
+  keys. Samples are ordered oldest to newest, one per solver iteration.
+  `CfdMeshQuality` summarizes the full mesh. Each `PatchFlux` gives the
+  integrated mass flow in kg/s, positive outward, with the patch name and
+  observed condition types keyed by field. The case declares expected patches
+  and conditions using the same representation. The reference comparison uses
+  volume flow in m³/s for the Hagen–Poiseuille pipe case.
+- `FeaInputs` is the linear static cantilever result from CalculiX.
+  `SolverLogSummary` records the solver's convergence status and residual
+  force norm in newtons when available. `FeaMeshQuality` summarizes element
+  extrema over the full mesh. Supply all nodal load and reaction contributions
+  in newtons and their undeformed positions in metres, in a common Cartesian
+  frame. Supply node counts for all case load and constraint regions,
+  including zero for unresolved regions. Report whether the constraints
+  eliminate rigid-body modes when established. The reference comparison uses
+  signed transverse tip displacement in metres for the Euler–Bernoulli case.
+- `ResultField` carries point or cell association, unit, tuple width and
+  flattened tuple-major values. Use Pa for absolute pressure and stress, K
+  for temperature and m for displacement. Pressure stored by the solver in
+  kinematic or gauge units requires a valid conversion to absolute pressure
+  before supplying that field. A null component records an invalid sample.
+  Omit unavailable reference comparisons and use null for unavailable optional
+  solver or mesh measurements.
