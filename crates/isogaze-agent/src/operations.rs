@@ -1,0 +1,413 @@
+use std::{fs::File, io::BufReader, path::Path, sync::Arc};
+
+use isogaze_core::{
+    Dataset,
+    adapter::{AdapterConfig, AdapterFormat, AdapterRequest, inspect_adapter, read_adapter},
+    admission::ProductBudgets,
+    catalog::{VtuCatalog, catalog_vtu_ascii},
+    execution::{ExecutionOutput, estimate_graph_peak_bytes, execute_graph_admitted},
+    export::{
+        FigureSpec, OverwritePolicy, export_history_csv, export_history_png, export_history_svg,
+        export_slice_csv,
+    },
+    graph::{CancellationToken, GraphRevision, Node, NodeId, Operation},
+    project::{PreviewProject, SourceKind},
+    vtk_multiblock::MultiblockCatalog,
+    vtk_series::{
+        SourceGeneration, catalog_vtu_series, read_selected_vtu_frame_projected, read_vtu_series,
+    },
+    vtk_stream::{DEFAULT_TILE_VALUES, stream_field_stats},
+    vtk_xml::read_vtu_ascii_projected_reader,
+    workflow::run_project_file_admitted,
+};
+use serde_json::{Value, json};
+
+use crate::{ErrorCode, ExportArgs, ExportFormat, InspectArgs, ToolError, ValidateArgs};
+
+pub(crate) const SAMPLE_LIMIT: usize = 256;
+
+pub(crate) fn association(value: isogaze_core::Association) -> &'static str {
+    match value {
+        isogaze_core::Association::Point => "point",
+        isogaze_core::Association::Cell => "cell",
+    }
+}
+
+fn format(path: &Path, requested: Option<&str>) -> Result<Option<AdapterFormat>, ToolError> {
+    match requested {
+        Some(name) => AdapterFormat::parse(name).map(Some).ok_or_else(|| {
+            ToolError::new(ErrorCode::InvalidInput, format!("Unknown format {name}"))
+        }),
+        None => Ok(AdapterFormat::detect_from_path(path)),
+    }
+}
+
+pub(crate) fn inspect(args: InspectArgs, token: &CancellationToken) -> Result<Value, ToolError> {
+    let path = args.path;
+    if let Some(format) = format(&path, args.format.as_deref())? {
+        let config = AdapterConfig::discover_default().map_err(ToolError::adapter)?;
+        let catalog =
+            inspect_adapter(&config, format.as_str(), &path, token).map_err(ToolError::adapter)?;
+        return Ok(
+            json!({"source_kind":catalog.format,"backend":catalog.backend,"version":catalog.version,
+            "times":catalog.times.iter().take(SAMPLE_LIMIT).collect::<Vec<_>>(),"default_block":catalog.default_block,
+            "blocks":catalog.blocks.iter().take(SAMPLE_LIMIT).collect::<Vec<_>>(),
+            "available_arrays":{"point":catalog.point_arrays.iter().take(SAMPLE_LIMIT).collect::<Vec<_>>(),
+            "cell":catalog.cell_arrays.iter().take(SAMPLE_LIMIT).collect::<Vec<_>>()}}),
+        );
+    }
+    match SourceKind::from_path(&path) {
+        Some(SourceKind::Vtu) => Ok(catalog_value(
+            &catalog_vtu_ascii(path).map_err(ToolError::vtu)?,
+        )),
+        Some(SourceKind::Pvd) => {
+            let catalog = catalog_vtu_series(path).map_err(ToolError::series)?;
+            let mut value = catalog_value(&catalog.reference_frame);
+            value["source_kind"] = json!("pvd");
+            value["frame_count"] = json!(catalog.frames.len());
+            value["frames"] = json!(catalog.frames.iter().take(SAMPLE_LIMIT).map(|frame|
+                json!({"frame_index":frame.frame_index,"time":frame.time,"file":frame.file})
+            ).collect::<Vec<_>>());
+            Ok(value)
+        }
+        _ if is_multiblock(&path) => {
+            let catalog = MultiblockCatalog::open(&path).map_err(ToolError::multiblock)?;
+            Ok(
+                json!({"source_kind":"vtm","block_count":catalog.block_count(),
+                "manifest_bytes_read":catalog.manifest_bytes_read,
+                "truncated":catalog.block_count() > SAMPLE_LIMIT,
+                "blocks":catalog.blocks().take(SAMPLE_LIMIT).map(|b| json!({"indices":b.indices,"name":b.name,"file":b.file})).collect::<Vec<_>>()}),
+            )
+        }
+        _ => Err(ToolError::new(
+            ErrorCode::Unsupported,
+            "Unsupported source format",
+        )),
+    }
+}
+
+fn catalog_value(catalog: &VtuCatalog) -> Value {
+    json!({"point_count":catalog.number_of_points,"cell_count":catalog.number_of_cells,
+        "fields":catalog.fields.iter().take(SAMPLE_LIMIT).map(|field|
+            json!({"name":field.name,"association":association(field.association),
+                "dtype":format!("{:?}",field.dtype),"components":field.components,"expected_tuples":field.expected_tuples})
+        ).collect::<Vec<_>>()})
+}
+
+fn is_multiblock(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("vtm"))
+}
+
+pub(crate) fn validate(
+    args: ValidateArgs,
+    budget: &ProductBudgets,
+    token: &CancellationToken,
+) -> Result<Value, ToolError> {
+    let path = args.path;
+    let projection: Vec<_> = args
+        .point_arrays
+        .into_iter()
+        .map(|name| (isogaze_core::Association::Point, name))
+        .chain(
+            args.cell_arrays
+                .into_iter()
+                .map(|name| (isogaze_core::Association::Cell, name)),
+        )
+        .collect();
+    let fields = (!projection.is_empty()).then_some(projection);
+    if let Some(format) = format(&path, args.format.as_deref())? {
+        let config = AdapterConfig::discover_default().map_err(ToolError::adapter)?;
+        let block = match (args.block, format) {
+            (None, AdapterFormat::OpenFoam | AdapterFormat::OpenFoamDecomposed) => {
+                Some("internalMesh".into())
+            }
+            (None, AdapterFormat::Exodus) => {
+                inspect_adapter(&config, format.as_str(), &path, token)
+                    .map_err(ToolError::adapter)?
+                    .default_block
+            }
+            (given, _) => given,
+        };
+        let request = AdapterRequest {
+            format: format.as_str().into(),
+            source: path.clone(),
+            block,
+            object_kind: args.object_kind,
+            time: args.time,
+            fields,
+            extent: None,
+        };
+        let generation = SourceGeneration::default();
+        let result = read_adapter(
+            &config,
+            &request,
+            budget.budget(),
+            token,
+            &generation,
+            generation.current(),
+        )
+        .map_err(ToolError::adapter)?;
+        return Ok(dataset_value(&path, &result.dataset));
+    }
+    match SourceKind::from_path(&path) {
+        Some(SourceKind::Vtu) => {
+            let _lease = budget.admit_vtu(&path).map_err(ToolError::admission)?;
+            let file = File::open(&path).map_err(ToolError::io)?;
+            let data = read_vtu_ascii_projected_reader(BufReader::new(file), 1, fields.as_deref())
+                .map_err(ToolError::vtu)?;
+            Ok(dataset_value(&path, &data))
+        }
+        Some(SourceKind::Pvd) => {
+            let _lease = budget
+                .admit_pvd_frame(&path)
+                .map_err(ToolError::admission)?;
+            let catalog = catalog_vtu_series(&path).map_err(ToolError::series)?;
+            let index = args
+                .time
+                .and_then(|time| {
+                    catalog
+                        .frames
+                        .iter()
+                        .min_by(|a, b| (a.time - time).abs().total_cmp(&(b.time - time).abs()))
+                })
+                .map_or(0, |f| f.frame_index);
+            let frame = read_selected_vtu_frame_projected(&path, index, 1, fields.as_deref())
+                .map_err(ToolError::series)?;
+            Ok(dataset_value(&path, &frame.frame.dataset))
+        }
+        _ if is_multiblock(&path) => {
+            let catalog = MultiblockCatalog::open_admitted(
+                &path,
+                budget.budget(),
+                std::fs::metadata(&path)
+                    .map_err(ToolError::io)?
+                    .len()
+                    .saturating_mul(8),
+                token,
+            )
+            .map_err(ToolError::multiblock)?;
+            let indices = match args.block {
+                Some(block) => block
+                    .split(',')
+                    .map(|segment| segment.trim().parse::<usize>())
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|error| ToolError::new(ErrorCode::InvalidInput, error.to_string()))?,
+                None => {
+                    catalog
+                        .catalog
+                        .block(0)
+                        .ok_or_else(|| {
+                            ToolError::new(
+                                ErrorCode::InvalidInput,
+                                "Multiblock manifest has no leaves",
+                            )
+                        })?
+                        .indices
+                }
+            };
+            let leaf = catalog
+                .catalog
+                .lookup_block(&indices)
+                .ok_or_else(|| ToolError::new(ErrorCode::InvalidInput, "Unknown block"))?;
+            let bytes = std::fs::metadata(path.with_file_name(&leaf.file))
+                .map_err(ToolError::io)?
+                .len();
+            let peak = isogaze_core::resources::Resources {
+                memory: bytes.saturating_mul(8),
+                ..Default::default()
+            };
+            let admitted = catalog
+                .catalog
+                .read_block_admitted(&indices, 1, fields.as_deref(), budget.budget(), peak, token)
+                .map_err(ToolError::multiblock)?;
+            Ok(dataset_value(&path, &admitted.selected.dataset))
+        }
+        _ => Err(ToolError::new(
+            ErrorCode::Unsupported,
+            "Unsupported source format",
+        )),
+    }
+}
+
+fn dataset_value(path: &Path, data: &Dataset) -> Value {
+    json!({"status":"passed","file":path,"schema_version":data.schema_version,"source_generation":data.source_generation,
+        "point_count":data.points.len(),"cell_count":data.cells.types.len(),"bounds":data.bounds(),
+        "fields":data.fields.iter().take(SAMPLE_LIMIT).map(|field|
+            json!({"name":field.name,"association":association(field.association),"dtype":format!("{:?}",field.values.dtype()),
+            "components":field.components,"tuples":field.tuple_count()})).collect::<Vec<_>>()})
+}
+
+pub(crate) fn operator(
+    path: &Path,
+    frame: usize,
+    operation: Operation,
+    budget: &ProductBudgets,
+    token: &CancellationToken,
+) -> Result<(Value, u64), ToolError> {
+    let (dataset, _lease) = match SourceKind::from_path(path) {
+        Some(SourceKind::Vtu) => {
+            let lease = budget.admit_vtu(path).map_err(ToolError::admission)?;
+            (
+                isogaze_core::vtk_xml::read_vtu_ascii(path, 1).map_err(ToolError::vtu)?,
+                lease,
+            )
+        }
+        Some(SourceKind::Pvd) => {
+            let lease = budget.admit_pvd_frame(path).map_err(ToolError::admission)?;
+            let selected = read_selected_vtu_frame_projected(path, frame, frame as u64 + 1, None)
+                .map_err(ToolError::series)?;
+            (selected.frame.dataset, lease)
+        }
+        _ => {
+            return Err(ToolError::new(
+                ErrorCode::Unsupported,
+                "Operators require VTU or PVD",
+            ));
+        }
+    };
+    let generation = dataset.source_generation;
+    let graph = GraphRevision::build(
+        1,
+        vec![
+            Node {
+                id: NodeId(1),
+                operation: Operation::Source { generation },
+                inputs: vec![],
+            },
+            Node {
+                id: NodeId(2),
+                operation,
+                inputs: vec![NodeId(1)],
+            },
+        ],
+    )
+    .map_err(|error| ToolError::new(ErrorCode::InvalidInput, error.to_string()))?;
+    let peak = estimate_graph_peak_bytes(&graph, &dataset);
+    let outputs =
+        execute_graph_admitted(&graph, Arc::new(dataset), 1, token, budget.budget(), peak)
+            .map_err(ToolError::execution)?;
+    let data = match &outputs.outputs[&NodeId(2)] {
+        ExecutionOutput::Surface(out) => {
+            json!({"boundary_faces":out.faces.len(),"area":out.total_area})
+        }
+        ExecutionOutput::Slice(out) => {
+            json!({"field":out.field_name,"polygon_count":out.polygons.len(),"point_count":out.points.len(),
+            "area":out.area,"value_range":out.value_range(),"area_weighted_mean":out.area_weighted_mean()})
+        }
+        ExecutionOutput::Contour(out) => {
+            json!({"field":out.field_name,"isovalue":out.isovalue,"polygon_count":out.polygons.len(),"area":out.area,"centroid":out.centroid()})
+        }
+        ExecutionOutput::Threshold(out) => {
+            json!({"field":out.field_name,"selected_count":out.len(),
+            "selected_cell_indices":out.selected_cell_indices.iter().take(SAMPLE_LIMIT).collect::<Vec<_>>(),"skipped_non_finite":out.skipped_non_finite})
+        }
+        ExecutionOutput::Probe(out) => {
+            json!({"cell_index":out.cell_index,"point":out.point,"fields":out.fields.iter().take(SAMPLE_LIMIT).map(|f|
+            json!({"name":f.name,"association":association(f.source_association),"dtype":format!("{:?}",f.source_dtype),"components":f.components,
+                "interpolated":f.interpolated_from_points,"values":f.values.iter().take(SAMPLE_LIMIT).collect::<Vec<_>>()})).collect::<Vec<_>>()})
+        }
+        ExecutionOutput::Source(_) => {
+            return Err(ToolError::new(
+                ErrorCode::ToolFailed,
+                "Operator produced a source",
+            ));
+        }
+    };
+    Ok((data, generation))
+}
+
+pub(crate) fn stats(
+    args: crate::FieldArgs,
+    budget: &ProductBudgets,
+    token: &CancellationToken,
+) -> Result<Value, ToolError> {
+    let tile = args.tile_values.unwrap_or(DEFAULT_TILE_VALUES);
+    if tile == 0 {
+        return Err(ToolError::new(
+            ErrorCode::InvalidInput,
+            "tile_values must be positive",
+        ));
+    }
+    let assoc = args.association.into();
+    let (report, _) = stream_field_stats(&args.path, assoc, &args.field, budget, tile, token)
+        .map_err(ToolError::stream)?;
+    let stats = report.stats;
+    let gpu = |info: &Option<isogaze_core::gpu::GpuInfo>| {
+        info.as_ref().map(|g| json!({"name":g.name,"unified":g.unified_memory,
+        "recommended_max_working_set":g.recommended_max_working_set,"current_allocated":g.current_allocated}))
+    };
+    Ok(
+        json!({"status":"passed","file":args.path,"field":args.field,"association":association(assoc),
+        "components":report.components,"count":stats.count,"min":stats.min,"max":stats.max,"sum":stats.sum,"mean":stats.mean(),
+        "non_finite":stats.non_finite,"file_bytes":report.file_bytes,"bytes_read":report.bytes_read,"tile_kind":report.tile_kind,"tile_bytes":report.tile_bytes,
+        "reserved":{"memory":report.reserved.memory,"staging":report.reserved.disk,"shared":report.reserved.shared},
+        "gpu_before":gpu(&report.gpu_before),"gpu_during":gpu(&report.gpu_during)}),
+    )
+}
+
+pub(crate) fn history(
+    args: crate::HistoryArgs,
+    budget: &ProductBudgets,
+    token: &CancellationToken,
+) -> Result<Value, ToolError> {
+    let _lease = budget
+        .admit_pvd_series(&args.path)
+        .map_err(ToolError::admission)?;
+    let series = read_vtu_series(&args.path).map_err(ToolError::series)?;
+    let history = series
+        .probe_point_scalar_history_cancellable(&args.field, args.point, token)
+        .map_err(ToolError::series)?;
+    Ok(
+        json!({"field":history.field_name,"association":"point","dtype":format!("{:?}",history.source_dtype),"point":args.point,
+        "sample_mean":history.sample_mean(),"time_weighted_mean":history.time_weighted_mean(),"trapezoidal_integral":history.trapezoidal_time_integral(),
+        "samples":history.samples.iter().take(SAMPLE_LIMIT).map(|s|json!({"time":s.time,"source_generation":s.source_generation,
+            "pressure":s.value,"value":s.value})).collect::<Vec<_>>()}),
+    )
+}
+
+pub(crate) fn project(path: &Path) -> Result<Value, ToolError> {
+    let loaded = PreviewProject::load_safe(path).map_err(ToolError::project)?;
+    let raw = loaded.project.to_json().map_err(ToolError::project)?;
+    let mut value: Value = serde_json::from_str(&raw)
+        .map_err(|error| ToolError::new(ErrorCode::ToolFailed, error.to_string()))?;
+    value["source_fingerprint_matches"] = json!(loaded.source_fingerprint_matches);
+    value["observed_source_sha256"] = json!(loaded.observed_source_sha256);
+    Ok(value)
+}
+
+pub(crate) fn export(
+    path: &Path,
+    args: ExportArgs,
+    budget: &ProductBudgets,
+    token: &CancellationToken,
+) -> Result<Value, ToolError> {
+    let (loaded, _, out, _lease) =
+        run_project_file_admitted(path, 1, true, token, budget).map_err(ToolError::workflow)?;
+    let project = &loaded.project;
+    let sha = &loaded.observed_source_sha256;
+    let dest = args.destination;
+    let overwrite = OverwritePolicy::FailIfExists;
+    let spec = FigureSpec::default_history(&out.history.field_name);
+    let artifact = match args.format {
+        ExportFormat::SliceCsv => export_slice_csv(&out, project, sha, &dest, overwrite, token),
+        ExportFormat::HistoryCsv => export_history_csv(&out, project, sha, &dest, overwrite, token),
+        ExportFormat::FigureSvg => {
+            export_history_svg(&out, project, sha, &spec, &dest, overwrite, token)
+        }
+        ExportFormat::FigurePng => {
+            export_history_png(&out, project, sha, &spec, &dest, overwrite, token)
+        }
+    }
+    .map_err(ToolError::export)?;
+    let p = artifact.provenance;
+    Ok(
+        json!({"status":"exported","project":path,"revision":out.revision,"graph_signature":out.graph_signature,"quality":out.quality.as_str(),
+        "artifacts":[{"path":artifact.path,"format":artifact.format.as_str(),"bytes":artifact.bytes,"sha256":artifact.sha256,
+            "provenance":{"software_version":p.software_version,"schema_version":p.schema_version,"source_path":p.source_path,
+                "source_sha256":p.source_sha256,"revision":p.revision,"graph_signature":p.graph_signature,"field":p.field,
+                "association":p.association,"dtype":p.dtype,"precision":p.precision,"backend":p.backend,
+                "requested_quality":p.requested_quality,"effective_quality":p.effective_quality,"resolution":p.resolution,
+                "dpi":p.dpi,"sample_count":p.sample_count}}]}),
+    )
+}

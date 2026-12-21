@@ -1,0 +1,239 @@
+use isogaze_core::{
+    adapter::AdapterError, admission::AdmissionError, execution::ExecutionError,
+    export::ExportError, project::ProjectError, resources::ResourceError,
+    vtk_multiblock::MultiblockError, vtk_series::SeriesError, vtk_stream::FieldStreamError,
+    vtk_xml::VtkXmlError, workflow::WorkflowError,
+};
+
+use crate::{ErrorCode, ToolError};
+
+impl std::fmt::Display for ToolError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{:?}: {}", self.code, self.message)
+    }
+}
+
+impl std::error::Error for ToolError {}
+
+impl ToolError {
+    pub(crate) fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        let next_action = match code {
+            ErrorCode::InvalidInput => "Check the input and tool schema",
+            ErrorCode::PermissionDenied => "Ask the project owner for the missing scope entry",
+            ErrorCode::Unsupported => "Choose a supported tool or source format",
+            ErrorCode::BudgetRefused => {
+                "Reduce the request or ask the owner to increase the budget"
+            }
+            ErrorCode::Cancelled => "Start a new request if the result is still needed",
+            ErrorCode::SourceChanged => "Reopen the source and retry with the current revision",
+            ErrorCode::ToolFailed => "Check the project journal and source availability",
+        };
+        Self {
+            code,
+            message: message.into(),
+            next_action: next_action.into(),
+        }
+    }
+
+    pub(crate) fn io(error: std::io::Error) -> Self {
+        Self::new(ErrorCode::ToolFailed, error.to_string())
+    }
+
+    pub(crate) fn resource(error: ResourceError) -> Self {
+        Self::new(
+            match error {
+                ResourceError::TooLarge | ResourceError::Busy => ErrorCode::BudgetRefused,
+                ResourceError::Cancelled => ErrorCode::Cancelled,
+                ResourceError::InvalidExtent => ErrorCode::InvalidInput,
+            },
+            error.to_string(),
+        )
+    }
+
+    pub(crate) fn admission(error: AdmissionError) -> Self {
+        match error {
+            AdmissionError::Vtu(error) => Self::vtu(error),
+            AdmissionError::Series(error) => Self::series(error),
+            error => Self::new(
+                match error {
+                    AdmissionError::Refused { .. } => ErrorCode::BudgetRefused,
+                    AdmissionError::Cancelled => ErrorCode::Cancelled,
+                    _ => ErrorCode::InvalidInput,
+                },
+                error.to_string(),
+            ),
+        }
+    }
+
+    pub(crate) fn vtu(error: VtkXmlError) -> Self {
+        Self::new(
+            match error {
+                VtkXmlError::Io { .. } => ErrorCode::ToolFailed,
+                VtkXmlError::UnsupportedDatasetType(_)
+                | VtkXmlError::UnsupportedMultiplePieces
+                | VtkXmlError::UnsupportedCompression(_)
+                | VtkXmlError::UnsupportedFormat { .. }
+                | VtkXmlError::UnsupportedAppendedData
+                | VtkXmlError::UnsupportedEncoding { .. }
+                | VtkXmlError::UnsupportedScalarType(_)
+                | VtkXmlError::UnsupportedArrayDtype { .. }
+                | VtkXmlError::UnsupportedCellsArray(_)
+                | VtkXmlError::UnsupportedFieldData => ErrorCode::Unsupported,
+                _ => ErrorCode::InvalidInput,
+            },
+            error.to_string(),
+        )
+    }
+
+    pub(crate) fn series(error: SeriesError) -> Self {
+        match error {
+            SeriesError::FrameRead { source, .. } => Self::vtu(source),
+            SeriesError::Resource(error) => Self::resource(error),
+            error => Self::new(
+                match error {
+                    SeriesError::Cancelled => ErrorCode::Cancelled,
+                    SeriesError::StaleSourceGeneration { .. }
+                    | SeriesError::SourceChanged { .. } => ErrorCode::SourceChanged,
+                    SeriesError::AbsolutePathNotAllowed { .. }
+                    | SeriesError::ParentTraversalNotAllowed { .. } => ErrorCode::PermissionDenied,
+                    SeriesError::Io { .. } | SeriesError::MissingFrameFile { .. } => {
+                        ErrorCode::ToolFailed
+                    }
+                    SeriesError::UnsupportedCollectionType(_)
+                    | SeriesError::UnsupportedCompression(_)
+                    | SeriesError::UnsupportedGroup { .. }
+                    | SeriesError::UnsupportedPart { .. }
+                    | SeriesError::UnsupportedUriScheme { .. }
+                    | SeriesError::UnsupportedFrameExtension { .. } => ErrorCode::Unsupported,
+                    _ => ErrorCode::InvalidInput,
+                },
+                error.to_string(),
+            ),
+        }
+    }
+
+    pub(crate) fn multiblock(error: MultiblockError) -> Self {
+        match error {
+            MultiblockError::Resource(error) => Self::resource(error),
+            MultiblockError::Reference(error) | MultiblockError::Generation(error) => {
+                Self::series(error)
+            }
+            MultiblockError::Vtu(error) => Self::vtu(error),
+            error => Self::new(
+                match error {
+                    MultiblockError::Cancelled => ErrorCode::Cancelled,
+                    MultiblockError::Io { .. } => ErrorCode::ToolFailed,
+                    MultiblockError::Unsupported(_) => ErrorCode::Unsupported,
+                    _ => ErrorCode::InvalidInput,
+                },
+                error.to_string(),
+            ),
+        }
+    }
+
+    pub(crate) fn stream(error: FieldStreamError) -> Self {
+        match error {
+            FieldStreamError::Admission(error) => Self::admission(error),
+            error => Self::new(
+                match error {
+                    FieldStreamError::Cancelled => ErrorCode::Cancelled,
+                    FieldStreamError::Changed => ErrorCode::SourceChanged,
+                    FieldStreamError::TileAllocation(_) => ErrorCode::BudgetRefused,
+                    FieldStreamError::Io { .. } => ErrorCode::ToolFailed,
+                    _ => ErrorCode::InvalidInput,
+                },
+                error.to_string(),
+            ),
+        }
+    }
+
+    pub(crate) fn adapter(error: AdapterError) -> Self {
+        match error {
+            AdapterError::Resource(error) => Self::resource(error),
+            AdapterError::Generation(error) => Self::series(error),
+            AdapterError::Vtu(error) => Self::vtu(error),
+            error => Self::new(
+                match error {
+                    AdapterError::InvalidRequest(_) => ErrorCode::InvalidInput,
+                    AdapterError::Unavailable(_) | AdapterError::Unsupported(_) => {
+                        ErrorCode::Unsupported
+                    }
+                    AdapterError::WorkerMemory { .. } | AdapterError::OutputLimit(_) => {
+                        ErrorCode::BudgetRefused
+                    }
+                    _ => ErrorCode::ToolFailed,
+                },
+                error.to_string(),
+            ),
+        }
+    }
+
+    pub(crate) fn execution(error: ExecutionError) -> Self {
+        match error {
+            ExecutionError::Resource(error) => Self::resource(error),
+            error => Self::new(
+                match error {
+                    ExecutionError::Cancelled => ErrorCode::Cancelled,
+                    ExecutionError::SourceGenerationMismatch { .. }
+                    | ExecutionError::StaleRevision { .. } => ErrorCode::SourceChanged,
+                    ExecutionError::UnsupportedPortConnection { .. } => ErrorCode::Unsupported,
+                    _ => ErrorCode::InvalidInput,
+                },
+                error.to_string(),
+            ),
+        }
+    }
+
+    pub(crate) fn project(error: ProjectError) -> Self {
+        match error {
+            ProjectError::Series(error) => Self::series(error),
+            error => Self::new(
+                match error {
+                    ProjectError::SourceFingerprintMismatch { .. } => ErrorCode::SourceChanged,
+                    ProjectError::UnsupportedSchemaVersion { .. } => ErrorCode::Unsupported,
+                    ProjectError::UnsafeSourcePath { .. } => ErrorCode::PermissionDenied,
+                    ProjectError::Io { .. } | ProjectError::MissingSourceFile { .. } => {
+                        ErrorCode::ToolFailed
+                    }
+                    _ => ErrorCode::InvalidInput,
+                },
+                error.to_string(),
+            ),
+        }
+    }
+
+    pub(crate) fn workflow(error: WorkflowError) -> Self {
+        match error {
+            WorkflowError::Admission(error) => Self::admission(error),
+            WorkflowError::Vtu(error) => Self::vtu(error),
+            WorkflowError::Series(error) => Self::series(error),
+            WorkflowError::Project(error) => Self::project(error),
+            WorkflowError::Execution(error) => Self::execution(error),
+            error => Self::new(
+                match error {
+                    WorkflowError::Cancelled => ErrorCode::Cancelled,
+                    WorkflowError::UnsupportedSourceExtension { .. } => ErrorCode::Unsupported,
+                    WorkflowError::UnexpectedOutputs | WorkflowError::Publication(_) => {
+                        ErrorCode::ToolFailed
+                    }
+                    _ => ErrorCode::InvalidInput,
+                },
+                error.to_string(),
+            ),
+        }
+    }
+
+    pub(crate) fn export(error: ExportError) -> Self {
+        Self::new(
+            match error {
+                ExportError::Cancelled => ErrorCode::Cancelled,
+                ExportError::PreviewSubstitutionForbidden => ErrorCode::Unsupported,
+                ExportError::InvalidFigureSpec { .. } | ExportError::EmptyData { .. } => {
+                    ErrorCode::InvalidInput
+                }
+                _ => ErrorCode::ToolFailed,
+            },
+            error.to_string(),
+        )
+    }
+}

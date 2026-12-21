@@ -200,15 +200,21 @@ macro_rules! tools {
 tools! {
     Inspect: InspectArgs, "catalog.inspect", Instant, None, ToolResult;
     Validate: ValidateArgs, "dataset.validate", Bounded, None, ToolResult;
-    Stats: FieldArgs, "field.stats", Long, None, JobHandle;
+    Stats: FieldArgs, "field.stats", Long, None, ToolResult;
     Slice: SliceArgs, "operator.slice", Bounded, None, ToolResult;
     Contour: ContourArgs, "operator.contour", Bounded, None, ToolResult;
     Threshold: ThresholdArgs, "operator.threshold", Bounded, None, ToolResult;
     Probe: ProbeArgs, "operator.probe", Bounded, None, ToolResult;
     Surface: SourceArgs, "operator.surface", Bounded, None, ToolResult;
-    History: HistoryArgs, "series.history", Long, None, JobHandle;
+    History: HistoryArgs, "series.history", Long, None, ToolResult;
     Project: ProjectArgs, "project.read", Instant, None, ToolResult;
-    Export: ExportArgs, "export.result", Long, WritesOutputs, JobHandle;
+    Export: ExportArgs, "export.result", Long, WritesOutputs, ToolResult;
     Status: JobArgs, "job.status", Instant, None, ToolResult;
     Cancel: JobArgs, "job.cancel", Instant, None, ToolResult;
 }
+
+mod errors;
+mod operations;
+mod service;
+
+pub use service::Agent;
