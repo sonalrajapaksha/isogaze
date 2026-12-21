@@ -38,6 +38,7 @@ fn report_records_all_checks_and_preserves_failed_verdict() {
             bounds: CfdBounds {
                 absolute_pressure_max_pa: None,
                 temperature_max_k: None,
+                velocity_max_m_s: None,
             },
             reference: ReferenceTolerance {
                 absolute: 1e-12,

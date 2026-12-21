@@ -1,6 +1,10 @@
-use crate::{Evidence, Patch, Physics, SolveError};
-use isogaze_core::{Dataset, vtk_xml::read_vtu_ascii};
-use std::{fs, path::Path};
+use crate::{Evidence, Patch, Physics, Progress, SolveError};
+use isogaze_core::{Association, Dataset, project::sha256_file, vtk_xml::read_vtu_ascii};
+use isogaze_verify::{
+    CfdInputs, CfdMeshQuality, CfdReferenceQuantity, FieldAssociation, FieldQuantity,
+    PatchCondition, PatchFlux, ReferenceComparison, ResultField,
+};
+use std::{collections::BTreeMap, fs, path::Path};
 
 const SCRIPT: &str = r#"
 set +e
@@ -9,7 +13,15 @@ set -e
 test "${WM_PROJECT_VERSION#v}" = 2412 || exit 78
 cp -R /input/. /work/
 TIMEFORMAT="isogaze_compute_seconds %R"
-time { blockMesh; simpleFoam; }
+time { blockMesh; checkMesh -constant; simpleFoam; }
+latest=$(foamListTimes -latestTime)
+for field in p U; do
+    for patch in inlet outlet wall wedgeMinus wedgePlus; do
+        if condition=$(foamDictionary "$latest/$field" -entry "boundaryField.$patch.type" -value); then
+            printf 'isogaze_patch_condition %s %s %s\n' "$patch" "$field" "$condition"
+        fi
+    done
+done
 foamToVTK -ascii -latestTime -no-point-data -fields '(p U)'
 for grid in VTK/*/internal.vtu; do
     sed -i '/<FieldData>/,/<\/FieldData>/d' "$grid"
@@ -119,6 +131,11 @@ boundaryField {
     let mut functions = String::new();
     for patch in ["inlet", "outlet", "wall", "wedgeMinus", "wedgePlus"] {
         for (operation, field) in [("areaAverage", "p"), ("sum", "phi")] {
+            let write_control = if patch == "outlet" && field == "phi" {
+                "timeStep; writeInterval 1"
+            } else {
+                "writeTime"
+            };
             functions.push_str(&format!(
                 r#"
 {patch}_{field} {{
@@ -130,7 +147,7 @@ boundaryField {
     fields ({field});
     writeFields false;
     log true;
-    writeControl writeTime;
+    writeControl {write_control};
 }}
 "#
             ));
@@ -191,7 +208,7 @@ pub(crate) fn read(
     work: &Path,
     log: &str,
     generation: u64,
-) -> Result<(Dataset, Evidence), SolveError> {
+) -> Result<(Dataset, Evidence, String), SolveError> {
     let Physics::Pipe { density_kg_m3, .. } = physics else {
         unreachable!()
     };
@@ -250,6 +267,7 @@ pub(crate) fn read(
             patches,
             pressure_drop_pa,
         },
+        sha256_file(output)?,
     ))
 }
 
@@ -271,4 +289,181 @@ fn metric(log: &str, label: &str) -> Option<f64> {
             .ok()
             .filter(|v| v.is_finite())
     })
+}
+
+pub(crate) fn verification_inputs(
+    physics: &Physics,
+    dataset: &Dataset,
+    log: &str,
+    progress: &[Progress],
+    evidence: &Evidence,
+) -> CfdInputs {
+    let Physics::Pipe {
+        radius_m,
+        length_m,
+        density_kg_m3,
+        kinematic_viscosity_m2_s,
+        inlet_mean_velocity_m_s,
+        ..
+    } = *physics
+    else {
+        unreachable!()
+    };
+    let Evidence::Pipe {
+        patches,
+        pressure_drop_pa,
+    } = evidence
+    else {
+        unreachable!()
+    };
+    let mut residual_history = BTreeMap::<String, Vec<f64>>::new();
+    for event in progress {
+        if let Progress::Residual {
+            equation,
+            final_value,
+            ..
+        } = event
+        {
+            residual_history
+                .entry(equation.clone())
+                .or_default()
+                .push(*final_value);
+        }
+    }
+    let monitor_history = [(
+        "outlet_volume_flow".into(),
+        log.lines()
+            .filter_map(|line| {
+                line.trim()
+                    .strip_prefix("sum(outlet) of phi = ")?
+                    .trim()
+                    .parse()
+                    .ok()
+            })
+            .collect(),
+    )]
+    .into();
+    let mut conditions = BTreeMap::<&str, BTreeMap<String, String>>::new();
+    for line in log.lines() {
+        if let Some(values) = line.trim().strip_prefix("isogaze_patch_condition ")
+            && let [patch, field, condition] =
+                values.split_whitespace().collect::<Vec<_>>().as_slice()
+        {
+            conditions
+                .entry(patch)
+                .or_default()
+                .insert((*field).into(), (*condition).into());
+        }
+    }
+    let patch_fluxes = nonempty_patches(log)
+        .map(|name| PatchFlux {
+            patch: PatchCondition {
+                name: name.into(),
+                conditions: conditions.remove(name).unwrap_or_default(),
+            },
+            outward_mass_flow_kg_s: patches
+                .iter()
+                .find(|patch| patch.name == name)
+                .and_then(|patch| patch.outward_flow_m3_s)
+                .map(|flow| flow * density_kg_m3),
+        })
+        .collect();
+    let expected_patches = [
+        ("inlet", "zeroGradient", "fixedValue"),
+        ("outlet", "fixedValue", "zeroGradient"),
+        ("wall", "zeroGradient", "noSlip"),
+        ("wedgeMinus", "wedge", "wedge"),
+        ("wedgePlus", "wedge", "wedge"),
+    ]
+    .into_iter()
+    .map(|(name, pressure, velocity)| PatchCondition {
+        name: name.into(),
+        conditions: [("p".into(), pressure.into()), ("U".into(), velocity.into())].into(),
+    })
+    .collect();
+    let fields = dataset
+        .fields
+        .iter()
+        .filter(|field| field.name == "U")
+        .map(|field| ResultField {
+            quantity: FieldQuantity::Velocity,
+            association: match field.association {
+                Association::Point => FieldAssociation::Point,
+                Association::Cell => FieldAssociation::Cell,
+            },
+            unit: "m/s".into(),
+            components: field.components,
+            values: (0..field.values.len())
+                .map(|index| field.values.value_f64(index))
+                .collect(),
+        })
+        .collect();
+    CfdInputs {
+        residual_history,
+        monitor_history,
+        mesh: mesh_quality(log),
+        patch_fluxes,
+        expected_patches,
+        fields,
+        reference: Some(ReferenceComparison {
+            measured: *pressure_drop_pa,
+            expected: 8.0
+                * density_kg_m3
+                * kinematic_viscosity_m2_s
+                * length_m
+                * inlet_mean_velocity_m_s
+                / radius_m.powi(2),
+        }),
+        reference_quantity: Some(CfdReferenceQuantity::PressureDrop),
+    }
+}
+
+fn nonempty_patches(log: &str) -> impl Iterator<Item = &str> {
+    log.lines()
+        .skip_while(|line| !line.starts_with("Checking patch topology"))
+        .skip(2)
+        .take_while(|line| !line.trim().is_empty())
+        .filter_map(|line| {
+            let mut columns = line.split_whitespace();
+            let name = columns.next()?;
+            let faces: usize = columns.next()?.parse().ok()?;
+            (faces > 0 && name != "\".*\"").then_some(name)
+        })
+}
+
+fn mesh_quality(log: &str) -> Option<CfdMeshQuality> {
+    let value = |marker: &str| {
+        let value: f64 = log.lines().find_map(|line| {
+            line.split_once(marker)?
+                .1
+                .split_whitespace()
+                .next()?
+                .trim_end_matches('.')
+                .parse()
+                .ok()
+        })?;
+        value.is_finite().then_some(value)
+    };
+    Some(CfdMeshQuality {
+        minimum_volume_m3: value("Min volume =")?,
+        maximum_non_orthogonality_deg: value("Mesh non-orthogonality Max:")?,
+        maximum_skewness: value("Max skewness =")?,
+        maximum_aspect_ratio: value("Max aspect ratio =")?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mesh_quality;
+
+    #[test]
+    fn check_mesh_parses_sentence_punctuation_after_minimum_volume() {
+        let report = "Max aspect ratio = 48.04572888 OK.\n\
+            Min volume = 9.457003338e-12. Max volume = 4.444791565e-10.\n\
+            Mesh non-orthogonality Max: 0 average: 0\n\
+            Max skewness = 0.3307964654 OK.";
+        let quality = mesh_quality(report).expect("complete checkMesh quality report");
+        assert_eq!(quality.minimum_volume_m3, 9.457003338e-12);
+        assert_eq!(quality.maximum_aspect_ratio, 48.04572888);
+    }
 }

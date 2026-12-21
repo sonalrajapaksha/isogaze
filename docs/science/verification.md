@@ -59,7 +59,8 @@ configuration selected before the solve.
   integrated mass flow in kg/s, positive outward, with the patch name and
   observed condition types keyed by field. The case declares expected patches
   and conditions using the same representation. The reference comparison uses
-  volume flow in m³/s for the Hagen–Poiseuille pipe case.
+  volume flow in m³/s for a pressure-driven case or pressure drop in Pa for
+  the pinned velocity-driven case.
 - `FeaInputs` is the linear static cantilever result from CalculiX.
   `SolverLogSummary` records the solver's convergence status and residual
   force norm in newtons when available. `FeaMeshQuality` summarizes element
@@ -88,8 +89,9 @@ The case must declare at least one equation and monitor, and a window of at
 least two samples.
 
 `fea.convergence@1` requires an affirmative solver convergence status and a
-finite, nonnegative residual force norm. Both checks accept values equal to
-the declared limit and fail on missing required evidence or invalid limits.
+finite, nonnegative residual force norm. Both checks accept values equal to the declared limit. A completed CalculiX
+linear direct solve with no reported residual force norm gives a warning.
+Unconfirmed solver completion and invalid supplied residuals or limits fail.
 No default limits are selected for these checks. Supply the limits from case
 settings established before the solve.
 
@@ -120,7 +122,10 @@ contribution sets are required. This check covers translational balance.
 `cfd.physical-bounds@1` checks strictly positive, finite absolute pressure
 and temperature where supplied. An optional case upper limit also makes that
 quantity required. If neither field nor either limit is present, the check
-is not applicable.
+is not applicable unless the case declares a speed limit. A declared speed
+limit requires a finite three-component velocity field and checks its largest
+sample norm against that limit. The pipe uses this check for its kinematic
+gauge-pressure formulation.
 
 `fea.physical-bounds@1` requires finite six- or nine-component stress
 tuples and three-component nodal displacement. It compares the largest
@@ -141,8 +146,9 @@ discrete checks use exact comparisons.
 ### Analytic reference comparison
 
 `cfd.reference-comparison@1` compares volume flow with the case-declared
-Hagen–Poiseuille value, πR⁴Δp/(8μL) for fully developed flow in a circular
-pipe. `fea.reference-comparison@1` compares signed transverse tip
+Hagen–Poiseuille value for fully developed flow in a circular pipe. A
+pressure-driven case compares volume flow with πR⁴Δp/(8μL). The pinned
+velocity-driven pipe compares pressure drop with 8μLU/R². `fea.reference-comparison@1` compares signed transverse tip
 displacement with FL³/(3EI) for an Euler–Bernoulli cantilever with a transverse
 tip load. The case supplies the analytic value in the same coordinate and
 sign conventions as the measured value.
@@ -168,3 +174,20 @@ Coverage lists skipped checks and limits of the assessment.
 `isogaze verify project.json` reads the current stored report. A failed
 report is still emitted as JSON, with process exit status 7. A stored report
 is stale if its source fingerprint no longer matches.
+
+The pinned connectors run verification after reading their exact results.
+OpenFOAM supplies final equation residuals, the outlet flow history, face
+patch topology and conditions, `checkMesh` extrema, signed mass flows and
+cell velocity. CalculiX supplies nodal displacements, stresses and support
+reactions, and the exact applied loads, constraint sets and mesh geometry
+from the generated case. The report identity uses the SHA-256 of the raw
+VTU or FRD produced by the connector.
+
+`isogaze solve` prints an attached verification report and verdict. Its
+optional `--out` artifact carries both, and `isogaze verify` reads the
+report from that artifact. With `--project`, the CLI stores the latest
+solver report in the manifest. MCP `solve_run` stores it in the active
+project as `latest_solve_verification`. The project report readers return
+the stored solver report when present. A later `verify_run` clears it, so
+the readers return the most recently stored report. The manual `verification_report`
+extension remains bound to the active VTU source fingerprint.

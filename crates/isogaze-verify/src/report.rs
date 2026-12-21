@@ -1,4 +1,6 @@
-use isogaze_core::project::{LoadedProject, ProjectError, source_fingerprint};
+use std::path::Path;
+
+use isogaze_core::project::{LoadedProject, PreviewProject, ProjectError, source_fingerprint};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -13,6 +15,7 @@ use crate::{
 };
 
 const EXTENSION: &str = "verification_report";
+const SOLVER_EXTENSION: &str = "latest_solve_verification";
 const REPORT_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -240,6 +243,9 @@ impl VerificationReport {
             .project
             .extensions
             .insert(EXTENSION, &serde_json::to_string(self)?)?;
+        if loaded.project.extensions.get(SOLVER_EXTENSION).is_some() {
+            loaded.project.extensions.insert(SOLVER_EXTENSION, "null")?;
+        }
         if source_fingerprint(&loaded.resolved_source_path)? != self.result.source_sha256 {
             return Err(ReportError::SourceMismatch);
         }
@@ -247,13 +253,42 @@ impl VerificationReport {
         Ok(())
     }
 
-    fn validate_for_project(&self, loaded: &LoadedProject) -> Result<(), ReportError> {
+    pub fn read_solver_project(project: &PreviewProject) -> Result<Self, ReportError> {
+        let json = project
+            .extensions
+            .get(SOLVER_EXTENSION)
+            .ok_or(ReportError::MissingReport)?;
+        let report =
+            serde_json::from_str::<Option<Self>>(&json)?.ok_or(ReportError::MissingReport)?;
+        report.validate()?;
+        Ok(report)
+    }
+
+    pub fn store_solver_project(
+        &self,
+        mut project: PreviewProject,
+        path: &Path,
+    ) -> Result<(), ReportError> {
+        self.validate()?;
+        project
+            .extensions
+            .insert(SOLVER_EXTENSION, &serde_json::to_string(self)?)?;
+        project.save_atomic(path)?;
+        Ok(())
+    }
+
+    pub fn validate(&self) -> Result<(), ReportError> {
         if self.schema_version != REPORT_VERSION
             || self.checks.len() != 6
             || self.verdict != worst(&self.checks)
         {
             return Err(ReportError::InvalidReport);
         }
+        Ok(())
+    }
+
+    fn validate_for_project(&self, loaded: &LoadedProject) -> Result<(), ReportError> {
+        self.validate()?;
         if !loaded.source_fingerprint_matches
             || self.result.source_sha256 != loaded.observed_source_sha256
         {

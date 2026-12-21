@@ -127,3 +127,10 @@ failure label when verification fails.
 Call `solve_run` with `{"path":"data/pipe.json","destination":"outputs/pipe-result.json"}`. The project must grant `solve_run`, read access to the case and write access to the destination parent. The owner must authorize process starts with `approval.starts_process_requires_approval: false`. The destination must be new. The agent reserves 512 MiB of memory and 64 MiB of disk for the job and applies the project wall-time and concurrency limits. Install the pinned image locally before starting the job.
 
 The call returns a job handle. `job_status` can include the latest typed solver progress, and a completed job returns the result path, counts, solver provenance identifiers and compact scientific evidence. The artifact holds the full fields, log and progress history. `job_cancel` acknowledges immediately, and the terminal status follows container removal and staging cleanup. The journal records the request and its terminal decision. [Connector contract and local setup](../pipeline/connectors.md)
+
+`solve_run` includes `verification_verdict` and `verification_report` in its
+completed job result and artifact. It stores the report in the active
+project, which must be within a writable root. `verify_report` reads the
+latest solver report when the project has one, until a later `verify_run`
+stores a newer report. The project summary exposes
+its verdict as `latest_solve_verification_verdict`.

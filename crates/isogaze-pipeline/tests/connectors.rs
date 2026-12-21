@@ -155,3 +155,38 @@ fn discovery_accepts_a_slow_pinned_image_and_rejects_the_wrong_platform() {
         matches!(error, SolveError::Unsupported(message) if message.contains(platform) && message.contains("linux/s390x"))
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn slow_container_creation_and_removal_still_report_the_solver_failure() {
+    use isogaze_pipeline::{Case, SolveLimits};
+    use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+
+    let root = tempfile::tempdir().unwrap();
+    let executable = root.path().join("docker");
+    let socket = root.path().join("socket");
+    fs::write(&socket, []).unwrap();
+    fs::write(
+        &executable,
+        "#!/bin/sh\nshift 4\ncase \"$1\" in\nimage) echo linux/amd64 ;;\ncreate|rm) /bin/sleep 2.2 ;;\nstart) echo '*ERROR deliberate solver failure'; exit 1 ;;\nesac\n",
+    )
+    .unwrap();
+    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase06");
+    let case = Case::read(&fixtures.join("cantilever.json")).unwrap();
+
+    let error = Docker::new(executable, socket)
+        .execute(
+            &case.stage().unwrap(),
+            &case,
+            root.path(),
+            SolveLimits::default(),
+            &CancellationToken::default(),
+        )
+        .unwrap_err();
+
+    assert!(
+        matches!(&error, SolveError::Failed(message) if message.contains("deliberate solver failure")),
+        "{error}"
+    );
+}

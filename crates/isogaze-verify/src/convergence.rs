@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CheckDefinition, CheckOutcome, Evidence, ResultKind, VerificationInputs, check_outcome,
-    unsupported_result,
+    CheckDefinition, CheckOutcome, Evidence, ResultKind, Verdict, VerificationInputs,
+    check_outcome, unsupported_result,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -95,7 +95,7 @@ pub fn fea_convergence(inputs: &VerificationInputs, limits: &FeaConvergence) -> 
     let value = solver
         .residual_force_norm_n
         .filter(|value| value.is_finite() && *value >= 0.0);
-    check_outcome(
+    let mut outcome = check_outcome(
         solver.converged == Some(true) && within_limit(value, limits.residual_force_max_n),
         "The solver converged within the residual force limit.",
         "Solver convergence or the residual force limit could not be confirmed.",
@@ -111,7 +111,17 @@ pub fn fea_convergence(inputs: &VerificationInputs, limits: &FeaConvergence) -> 
                 value,
             },
         ],
-    )
+    );
+    if solver.converged == Some(true)
+        && solver.residual_force_norm_n.is_none()
+        && limits.residual_force_max_n.is_finite()
+        && limits.residual_force_max_n >= 0.0
+    {
+        outcome.verdict = Verdict::Warn;
+        outcome.reason =
+            "The direct static solve completed without reporting a force residual norm.".into();
+    }
+    outcome
 }
 
 fn within_limit(value: Option<f64>, limit: f64) -> bool {

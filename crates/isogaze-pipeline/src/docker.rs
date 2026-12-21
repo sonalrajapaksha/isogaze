@@ -1,9 +1,10 @@
 use crate::{
     Case, DISK_BYTES, MEMORY_BYTES, Progress, ProgressParser, Provenance, SolveError, SolveLimits,
-    SolveResult, Solver, calculix, openfoam,
+    SolveResult, Solver, calculix, openfoam, verification,
 };
 use isogaze_core::{
     graph::{CancellationToken, StageOperation},
+    project::sha256_file,
     resources::{ContainmentPolicy, MeasuredOutcome, SupervisedOutcome, supervise_process_with_io},
 };
 use std::{
@@ -89,18 +90,7 @@ impl Docker {
             "{{.Os}}/{{.Architecture}}",
             solver.image(),
         ]);
-        let discovery_timeout = Duration::from_secs(10);
-        let (exit, output) = bounded_command(command, cancellation, discovery_timeout)?;
-        if exit.over_limit {
-            return Err(SolveError::Budget("Docker image inspection memory".into()));
-        }
-        if matches!(exit.outcome, SupervisedOutcome::Cancelled { .. }) {
-            return Err(SolveError::Unavailable(format!(
-                "Docker image inspection for {} exceeded {} seconds",
-                solver.image(),
-                discovery_timeout.as_secs()
-            )));
-        }
+        let (exit, output) = bounded_command(command, cancellation, "Docker image inspection")?;
         if !successful(&exit) {
             return Err(SolveError::Unavailable(format!(
                 "local Docker image {}: {:?}: {}",
@@ -164,6 +154,7 @@ impl Docker {
             Solver::OpenFoam => openfoam::write(&case.physics, &input)?,
             Solver::Calculix => calculix::write(&case.physics, &input)?,
         };
+        let thresholds = verification::thresholds(case);
         let logfile = staging.path().join("solver.log");
         let platform = platform(solver);
         let name = staging.path().file_name().unwrap().to_str().unwrap();
@@ -217,13 +208,23 @@ exit "$status""#,
         let log = File::create(&logfile)?;
         let stderr = log.try_clone()?;
         let mut log_reader = BufReader::new(File::open(&logfile)?);
-        let (created, detail) = bounded_command(
+        let created = bounded_command(
             create,
             &CancellationToken::default(),
-            Duration::from_secs(2),
-        )?;
-        if !successful(&created) {
-            return Err(SolveError::Failed(detail));
+            "Docker container creation",
+        );
+        if !matches!(&created, Ok((exit, _)) if successful(exit)) {
+            let mut remove = self.command(&config);
+            remove.args(["rm", "--force", name]);
+            let _ = bounded_command(
+                remove,
+                &CancellationToken::default(),
+                "Docker container removal",
+            );
+            let (_, detail) = created?;
+            return Err(SolveError::Failed(format!(
+                "container creation failed: {detail}"
+            )));
         }
 
         let mut attach = self.command(&config);
@@ -284,7 +285,7 @@ exit "$status""#,
         let (removed, detail) = bounded_command(
             remove,
             &CancellationToken::default(),
-            Duration::from_secs(2),
+            "Docker container removal",
         )?;
         if !successful(&removed) {
             return Err(SolveError::Failed(format!(
@@ -333,15 +334,28 @@ exit "$status""#,
             ));
         }
         let generation = stage.content_signature().max(1);
-        let (dataset, evidence) = match solver {
+        let (dataset, evidence, source_digest) = match solver {
             Solver::OpenFoam => openfoam::read(&case.physics, &work, &log, generation)?,
-            Solver::Calculix => calculix::read(&case.physics, &work, &log, generation)?,
+            Solver::Calculix => {
+                let (dataset, evidence) = calculix::read(&case.physics, &work, &log, generation)?;
+                (dataset, evidence, sha256_file(work.join("beam.frd"))?)
+            }
         };
+        let mut parser = ProgressParser::default();
+        let progress: Vec<_> = log.lines().filter_map(|line| parser.line(line)).collect();
+        let inputs = match solver {
+            Solver::OpenFoam => isogaze_verify::VerificationInputs::SimpleFoamLaminarDuct(
+                openfoam::verification_inputs(&case.physics, &dataset, &log, &progress, &evidence),
+            ),
+            Solver::Calculix => isogaze_verify::VerificationInputs::CalculixLinearCantilever(
+                calculix::verification_inputs(&case.physics, &dataset, &log, &evidence)?,
+            ),
+        };
+        let verification_report =
+            verification::report(case, thresholds, inputs, source_digest, generation)?;
         if cancellation.is_cancelled() {
             return Err(SolveError::Cancelled);
         }
-        let mut parser = ProgressParser::default();
-        let progress = log.lines().filter_map(|line| parser.line(line)).collect();
         let solver_wall_ms = log
             .lines()
             .rev()
@@ -362,6 +376,7 @@ exit "$status""#,
         });
         Ok(SolveResult {
             dataset,
+            verification_report,
             progress,
             evidence,
             log,
@@ -418,10 +433,12 @@ fn platform(solver: Solver) -> &'static str {
     }
 }
 
+const DOCKER_CONTROL_TIMEOUT: Duration = Duration::from_secs(30);
+
 fn bounded_command(
     mut command: Command,
     cancellation: &CancellationToken,
-    timeout: Duration,
+    action: &str,
 ) -> Result<(MeasuredOutcome, String), SolveError> {
     let mut output = tempfile::tempfile()?;
     let stdout = output.try_clone()?;
@@ -436,7 +453,7 @@ fn bounded_command(
                 wait.recv_timeout(Duration::from_millis(10)),
                 Err(mpsc::RecvTimeoutError::Timeout)
             ) {
-                if cancellation.is_cancelled() || started.elapsed() >= timeout {
+                if cancellation.is_cancelled() || started.elapsed() >= DOCKER_CONTROL_TIMEOUT {
                     stop.cancel();
                     return;
                 }
@@ -459,6 +476,15 @@ fn bounded_command(
     })?;
     if cancellation.is_cancelled() {
         return Err(SolveError::Cancelled);
+    }
+    if exit.over_limit {
+        return Err(SolveError::Budget(format!("{action} memory")));
+    }
+    if matches!(exit.outcome, SupervisedOutcome::Cancelled { .. }) {
+        return Err(SolveError::Unavailable(format!(
+            "{action} exceeded {} seconds",
+            DOCKER_CONTROL_TIMEOUT.as_secs()
+        )));
     }
     output.rewind()?;
     let mut bytes = Vec::new();

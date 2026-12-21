@@ -95,4 +95,19 @@ fn fea_requires_solver_completion_and_small_force_residual() {
         residual_force_norm_n: Some(0.1),
     };
     assert_eq!(fea_convergence(&inputs, &limits).verdict, Verdict::Fail);
+
+    for (converged, verdict) in [
+        (Some(true), Verdict::Warn),
+        (Some(false), Verdict::Fail),
+        (None, Verdict::Fail),
+    ] {
+        let VerificationInputs::CalculixLinearCantilever(data) = &mut inputs else {
+            unreachable!()
+        };
+        data.solver = SolverLogSummary {
+            converged,
+            residual_force_norm_n: None,
+        };
+        assert_eq!(fea_convergence(&inputs, &limits).verdict, verdict);
+    }
 }

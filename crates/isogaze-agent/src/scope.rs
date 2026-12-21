@@ -198,6 +198,7 @@ impl ScopedProject {
                 }
                 args.path = self.source_path(&args.path)?;
                 args.destination = self.destination(&args.destination)?;
+                self.check_root(&self.path, true)?;
                 return Ok(None);
             }
             ToolArgs::Export(args) => {
@@ -314,6 +315,24 @@ impl ScopedProject {
 
     fn source(&self) -> Result<PathBuf, ToolError> {
         self.source_path(Path::new(&self.project.source_path))
+    }
+
+    pub(crate) fn read_solver_report(
+        &self,
+    ) -> Result<isogaze_verify::VerificationReport, isogaze_verify::ReportError> {
+        isogaze_verify::VerificationReport::read_solver_project(&self.project)
+    }
+
+    pub(crate) fn store_solver_report(
+        &self,
+        report: &isogaze_verify::VerificationReport,
+    ) -> Result<(), ToolError> {
+        let latest = Self::open(self.path.clone())?;
+        latest.allow_tool("solve_run")?;
+        latest.check_root(&latest.path, true)?;
+        report
+            .store_solver_project(latest.project, &latest.path)
+            .map_err(|error| ToolError::new(ErrorCode::ToolFailed, error.to_string()))
     }
 
     pub(crate) fn verification_project(&self) -> Result<LoadedProject, ToolError> {

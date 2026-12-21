@@ -1,6 +1,7 @@
 mod calculix;
 mod docker;
 mod openfoam;
+mod verification;
 
 pub use docker::Docker;
 use isogaze_core::{
@@ -306,6 +307,7 @@ pub struct SolveResult {
     pub log: String,
     pub evidence: Evidence,
     pub provenance: Provenance,
+    pub verification_report: isogaze_verify::VerificationReport,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -334,6 +336,8 @@ pub struct SolveSummary {
     pub evidence: Evidence,
     pub solver_wall_ms: u64,
     pub connector_wall_ms: u64,
+    pub verification_verdict: isogaze_verify::Verdict,
+    pub verification_report: isogaze_verify::VerificationReport,
 }
 
 impl SolveResult {
@@ -350,6 +354,8 @@ impl SolveResult {
             evidence: self.evidence.clone(),
             solver_wall_ms: self.provenance.solver_wall_ms as u64,
             connector_wall_ms: self.provenance.connector_wall_ms as u64,
+            verification_verdict: self.verification_report.verdict,
+            verification_report: self.verification_report.clone(),
         }
     }
 
@@ -370,13 +376,16 @@ impl SolveResult {
             let result = (|| {
                 let mut serializer = serde_json::Serializer::new(&mut writer);
                 let mut artifact =
-                    serde::Serializer::serialize_struct(&mut serializer, "SolveArtifact", 6)?;
+                    serde::Serializer::serialize_struct(&mut serializer, "SolveArtifact", 8)?;
                 artifact.serialize_field("schema_version", &1)?;
                 artifact.serialize_field("provenance", &self.provenance)?;
                 artifact.serialize_field("progress", &self.progress)?;
                 artifact.serialize_field("log", &self.log)?;
                 artifact.serialize_field("evidence", &self.evidence)?;
                 artifact.serialize_field("dataset", &DatasetArtifact(&self.dataset))?;
+                artifact
+                    .serialize_field("verification_verdict", &self.verification_report.verdict)?;
+                artifact.serialize_field("verification_report", &self.verification_report)?;
                 artifact.end()?;
                 Ok::<_, serde_json::Error>(())
             })();

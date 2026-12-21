@@ -92,6 +92,7 @@ fn evaluate(inputs: &VerificationInputs) -> [(&'static str, Verdict); 6] {
             let bounds = CfdBounds {
                 absolute_pressure_max_pa: Some(200_000.0),
                 temperature_max_k: None,
+                velocity_max_m_s: None,
             };
             [
                 (

@@ -18,6 +18,7 @@ fn cfd_flags_nonpositive_absolute_pressure() {
     let limits = CfdBounds {
         absolute_pressure_max_pa: Some(200_000.0),
         temperature_max_k: None,
+        velocity_max_m_s: None,
     };
     assert_eq!(
         cfd_bounds(
@@ -79,4 +80,33 @@ fn fea_flags_large_displacement_and_invalid_stress() {
         fea_bounds(&VerificationInputs::CalculixLinearCantilever(data), &limits).verdict,
         Verdict::Fail
     );
+}
+
+#[test]
+fn cfd_flags_a_speed_above_the_declared_limit_or_missing_velocity() {
+    let limits = CfdBounds {
+        absolute_pressure_max_pa: None,
+        temperature_max_k: None,
+        velocity_max_m_s: Some(5.0),
+    };
+    let verdict = |values: Option<Vec<Option<f64>>>| {
+        let mut data = support::cfd();
+        data.fields.extend(values.map(|values| ResultField {
+            quantity: FieldQuantity::Velocity,
+            association: FieldAssociation::Cell,
+            unit: "m/s".into(),
+            components: 3,
+            values,
+        }));
+        cfd_bounds(&VerificationInputs::SimpleFoamLaminarDuct(data), &limits).verdict
+    };
+    assert_eq!(
+        verdict(Some(vec![Some(3.0), Some(4.0), Some(0.0)])),
+        Verdict::Pass
+    );
+    assert_eq!(
+        verdict(Some(vec![Some(3.0), Some(4.0), Some(1.0)])),
+        Verdict::Fail
+    );
+    assert_eq!(verdict(None), Verdict::Fail);
 }

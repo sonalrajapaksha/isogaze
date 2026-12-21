@@ -143,6 +143,8 @@ record!(ProjectResult {
     observed_source_sha256: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     verification_verdict: Option<isogaze_verify::Verdict>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    latest_solve_verification_verdict: Option<isogaze_verify::Verdict>,
 });
 
 record!(ProjectSlice {
@@ -278,5 +280,5 @@ pub enum CompletedData {
     Stats(Box<StatsResult>),
     History(HistoryResult),
     Export(ExportResult),
-    Solve(isogaze_pipeline::SolveSummary),
+    Solve(Box<isogaze_pipeline::SolveSummary>),
 }

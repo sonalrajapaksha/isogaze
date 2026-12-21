@@ -21,7 +21,7 @@ Both samples met 100 ms p95 acknowledgement and the 5 s isolated-worker stop tar
 
 ## Open evidence
 
-Windows needs a filesystem backend and process-tree supervision. Linux x86-64 and additional macOS versions need runtime coverage. The verification report attachment and full B15 loop remain open in Phase 06. The gmsh connector is scheduled for Phase 07.
+Windows needs a filesystem backend and process-tree supervision. Linux x86-64 and additional macOS versions need runtime coverage. The workbench report panel, general graph scheduling and the gmsh connector carry to Phase 07.
 
 ## Connectors
 
@@ -76,18 +76,40 @@ comparison for both problem classes.
 The pinned CalculiX 2.23 image also produced a mean transverse tip
 displacement of −1.998035 × 10⁻⁵ m against the Euler–Bernoulli reference of
 −2.0 × 10⁻⁵ m. The real-value fixture passed the case-declared tolerance.
-The B16 corpus still needs normalized OpenFOAM output and full normalized
-CalculiX check inputs from the connector.
+The live connector tests below exercise the normalized outputs separately from the synthetic defect corpus.
 
-### Report integration
+### Report integration and Phase 06 exit evidence
 
-The verification crate builds a deterministic versioned report from
-normalized solver evidence and case thresholds. The CLI and MCP use the
-same report type and project extension. The MCP stdio test exercises a
-failed check, verifies that the same report is printed by the CLI, checks
-a refusal when the project leaves writable scope and checks that changing
-the source invalidates the stored report.
+The pinned OpenFOAM 2412 and CalculiX 2.23 pipe and cantilever cases ran
+through the CLI and MCP stdio on macOS arm64. `solver_results_match_cli_and_mcp`
+checks that both surfaces produce the same check outcomes, that the result
+artifact contains the report, and that `isogaze verify` and `verify_report`
+retrieve the stored report. The separate failed-report stdio regression
+checks the failure label, journal, writable scope and stale-source refusal.
 
-Automatic attachment during `solve.run`, the workbench report view and a
-graph Verify executor still need integration with the normalized solver
-result producer.
+| Check | OpenFOAM pipe, overall pass | CalculiX cantilever, overall warn |
+| --- | --- | --- |
+| Convergence | Pass, final residuals Ux 7.8992 × 10⁻¹², Uy 8.4975 × 10⁻¹², Uz 8.1402 × 10⁻⁶ and p 8.9188 × 10⁻¹¹, with zero relative outlet flow span in the last three samples | Warn, direct linear static solution completed and the solver supplied no residual force norm |
+| Mesh quality | Pass, minimum volume 9.4570 × 10⁻¹² m³, maximum non-orthogonality 0°, skewness 0.3308 and aspect ratio 48.0457 | Pass, minimum scaled Jacobian 1, maximum aspect ratio 1.25 and maximum distortion 0 |
+| Conservation | Pass, net outward mass flow 1.0783 × 10⁻¹⁶ kg/s, with inward flow 2.1789 × 10⁻⁶ kg/s | Pass, support reaction 99.999 N against the 100 N applied load, net force norm 0.001 N |
+| Physical bounds | Pass, maximum speed 0.004060 m/s against the 0.0044 m/s limit | Pass, peak displacement to beam length ratio 0.00074093 against the 0.01 limit, with finite stress and a 9.722 MPa peak absolute stress component |
+| Boundary consistency | Pass, five nonempty mesh patches with matching pressure and velocity conditions | Pass, nine loaded tip nodes, nine clamped root nodes and no free rigid body modes |
+| Reference comparison | Pass, pressure drop 0.323424 Pa versus 0.320000 Pa, within 8% | Pass, signed tip displacement −0.000740593 m versus −0.000744048 m, within 3% |
+
+The CLI projects store the report when invoked with `solve --project`.
+MCP solve jobs store it in the active project. Each emitted artifact stores
+the report and verdict alongside the dataset. B16 still passes with
+12 clean passes, 12 detected defects and 0/12 false warnings. The real
+CalculiX coverage warning is separate from the synthetic B16 count.
+
+Discovery rejects unsupported image platforms using the same platform
+choice as container creation. Image inspection, container creation and
+container removal had a two-second limit that killed the Docker client
+under load and left an empty diagnostic. They now share a 30-second limit,
+and a command that exceeds it names itself in the error. A failed creation
+also attempts to remove the container. Docker-free tests delay each command
+beyond two seconds.
+
+The workbench report panel and separate scheduling of the Verify graph
+stage carry to Phase 07. The shared connector executes both checks and the
+solver in its current CLI and MCP path.

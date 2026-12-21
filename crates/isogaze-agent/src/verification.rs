@@ -77,8 +77,14 @@ pub(crate) fn run(
 }
 
 pub(crate) fn read(project: &ScopedProject) -> Result<Value, ToolError> {
-    let loaded = project.verification_project()?;
-    let report = VerificationReport::read_project(&loaded).map_err(report_error)?;
+    let report = match project.read_solver_report() {
+        Ok(report) => report,
+        Err(ReportError::MissingReport) => {
+            let loaded = project.verification_project()?;
+            VerificationReport::read_project(&loaded).map_err(report_error)?
+        }
+        Err(error) => return Err(report_error(error)),
+    };
     serde_json::to_value(report)
         .map_err(|error| ToolError::new(ErrorCode::ToolFailed, error.to_string()))
 }

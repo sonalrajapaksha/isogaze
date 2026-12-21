@@ -1524,6 +1524,7 @@ name = "isogaze-pipeline"
 version = "0.1.0"
 dependencies = [
  "isogaze-core",
+ "isogaze-verify",
  "libc",
  "schemars",
  "serde",

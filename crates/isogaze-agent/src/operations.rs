@@ -551,6 +551,9 @@ pub(crate) fn project(loaded: LoadedProject) -> Result<Value, ToolError> {
     if let Ok(report) = isogaze_verify::VerificationReport::read_project(&loaded) {
         value["verification_verdict"] = json!(report.verdict);
     }
+    if let Ok(report) = isogaze_verify::VerificationReport::read_solver_project(&loaded.project) {
+        value["latest_solve_verification_verdict"] = json!(report.verdict);
+    }
     Ok(value)
 }
 

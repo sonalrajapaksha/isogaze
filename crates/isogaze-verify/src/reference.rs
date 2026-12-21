@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CheckDefinition, CheckOutcome, ReferenceComparison, ResultKind, Verdict, VerificationInputs,
-    check_outcome, measurement, unsupported_result, within_tolerance,
+    CfdReferenceQuantity, CheckDefinition, CheckOutcome, ReferenceComparison, ResultKind, Verdict,
+    VerificationInputs, check_outcome, measurement, unsupported_result, within_tolerance,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -17,7 +17,7 @@ impl ReferenceTolerance {
             id: "cfd.reference-comparison",
             version: 1,
             applies_to: ResultKind::SimpleFoamLaminarDuct,
-            method: "Compare measured volume flow against the declared Hagen–Poiseuille reference.",
+            method: "Compare the measured flow or pressure drop against the declared Hagen–Poiseuille reference.",
             thresholds: self,
         }
     }
@@ -40,7 +40,11 @@ pub fn cfd_reference_comparison(
     let VerificationInputs::SimpleFoamLaminarDuct(inputs) = inputs else {
         return unsupported_result();
     };
-    compare(inputs.reference, tolerance, "m³/s")
+    let unit = match inputs.reference_quantity {
+        Some(CfdReferenceQuantity::PressureDrop) => "Pa",
+        _ => "m³/s",
+    };
+    compare(inputs.reference, tolerance, unit)
 }
 
 pub fn fea_reference_comparison(

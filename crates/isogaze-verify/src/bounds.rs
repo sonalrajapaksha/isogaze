@@ -9,6 +9,7 @@ use crate::{
 pub struct CfdBounds {
     pub absolute_pressure_max_pa: Option<f64>,
     pub temperature_max_k: Option<f64>,
+    pub velocity_max_m_s: Option<f64>,
 }
 
 impl CfdBounds {
@@ -17,7 +18,7 @@ impl CfdBounds {
             id: "cfd.physical-bounds",
             version: 1,
             applies_to: ResultKind::SimpleFoamLaminarDuct,
-            method: "Check finite, positive absolute pressure and temperature and any declared upper limits.",
+            method: "Check finite absolute pressure, temperature and velocity against their applicable physical bounds.",
             thresholds: self,
         }
     }
@@ -87,10 +88,17 @@ pub fn cfd_bounds(inputs: &VerificationInputs, limits: &CfdBounds) -> CheckOutco
         evidence.push(measurement(&format!("{name}.minimum"), unit, min));
         evidence.push(measurement(&format!("{name}.maximum"), unit, max));
     }
+    if let Some(limit) = limits.velocity_max_m_s {
+        let speed = maximum_field(&inputs.fields, FieldQuantity::Velocity, |field| {
+            maximum_vector_norm(field, "m/s")
+        });
+        pass &= speed.is_finite() && limit.is_finite() && speed <= limit;
+        evidence.push(measurement("maximum_speed", "m/s", speed));
+    }
     if evidence.is_empty() {
         return CheckOutcome {
             verdict: Verdict::NotApplicable,
-            reason: "The result supplies neither absolute pressure nor temperature.".into(),
+            reason: "No absolute pressure, temperature or required velocity bounds apply.".into(),
             evidence,
         };
     }
@@ -107,20 +115,10 @@ pub fn fea_bounds(inputs: &VerificationInputs, limits: &FeaBounds) -> CheckOutco
         return unsupported_result();
     };
     let displacement = maximum_field(&inputs.fields, FieldQuantity::Displacement, |field| {
-        if field.association != FieldAssociation::Point || !valid_field(field, "m", &[3]) {
+        if field.association != FieldAssociation::Point {
             return None;
         }
-        field
-            .values
-            .chunks_exact(3)
-            .try_fold(0.0_f64, |max, tuple| {
-                let [Some(x), Some(y), Some(z)] = tuple else {
-                    return None;
-                };
-                let norm = x.hypot(*y).hypot(*z);
-                (norm.is_finite() && x.is_finite() && y.is_finite() && z.is_finite())
-                    .then_some(max.max(norm))
-            })
+        maximum_vector_norm(field, "m")
     });
     let stress = maximum_field(&inputs.fields, FieldQuantity::Stress, |field| {
         if !valid_field(field, "Pa", &[6, 9]) {
@@ -148,6 +146,22 @@ pub fn fea_bounds(inputs: &VerificationInputs, limits: &FeaBounds) -> CheckOutco
             measurement("maximum_absolute_stress_component", "Pa", stress),
         ],
     )
+}
+
+fn maximum_vector_norm(field: &ResultField, unit: &str) -> Option<f64> {
+    if !valid_field(field, unit, &[3]) {
+        return None;
+    }
+    field
+        .values
+        .chunks_exact(3)
+        .try_fold(0.0_f64, |max, tuple| {
+            let [Some(x), Some(y), Some(z)] = tuple else {
+                return None;
+            };
+            let norm = x.hypot(*y).hypot(*z);
+            norm.is_finite().then_some(max.max(norm))
+        })
 }
 
 fn valid_field(field: &ResultField, unit: &str, allowed_components: &[usize]) -> bool {

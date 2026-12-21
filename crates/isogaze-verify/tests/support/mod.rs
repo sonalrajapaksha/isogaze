@@ -9,6 +9,7 @@ pub fn cfd() -> CfdInputs {
         expected_patches: Vec::new(),
         fields: Vec::new(),
         reference: None,
+        reference_quantity: None,
     }
 }
 

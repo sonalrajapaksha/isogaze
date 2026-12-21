@@ -195,7 +195,11 @@ impl Agent {
         let (decision, summary) = match &result {
             Ok(result) => ("allowed", {
                 let mut summary = json!({"complete":result.complete,"quality":result.quality});
-                if let Some(verdict) = result.data.get("verdict") {
+                if let Some(verdict) = result
+                    .data
+                    .get("verdict")
+                    .or_else(|| result.data.get("verification_verdict"))
+                {
                     summary["verification_verdict"] = verdict.clone();
                 }
                 summary
@@ -331,6 +335,7 @@ impl Agent {
                 | ToolArgs::VerifyReport(_)
                 | ToolArgs::Project(_)
                 | ToolArgs::Export(_)
+                | ToolArgs::Solve(_)
         ) {
             refreshed = ScopedProject::open(self.0.project.path().to_path_buf())?;
             refreshed.allow_tool(args.name())?;
@@ -353,6 +358,7 @@ impl Agent {
         let budget = &self.0.budget;
         let mut generations = Vec::new();
         let mut provenance = Vec::new();
+        let mut warnings = Vec::new();
         let data = match args {
             ToolArgs::Inspect(args) => {
                 provenance.push(args.path.display().to_string());
@@ -436,7 +442,7 @@ impl Agent {
                                 .parent()
                                 .expect("scoped destination has a parent"),
                             SolveLimits {
-                                wall_time: self.0.project.wall_time(),
+                                wall_time: project.wall_time(),
                             },
                             token,
                             |event| {
@@ -455,6 +461,17 @@ impl Agent {
                 result
                     .publish(&args.destination, token)
                     .map_err(ToolError::solve)?;
+                let _update = self
+                    .0
+                    .verification_update
+                    .lock()
+                    .expect("verification lock poisoned");
+                if let Err(error) = project.store_solver_report(&result.verification_report) {
+                    warnings.push(format!(
+                        "The result artifact contains its report. Project storage failed ({})",
+                        error.message
+                    ));
+                }
                 json!(result.summary(Some(args.destination)))
             }
             ToolArgs::Export(args) => {
@@ -507,10 +524,14 @@ impl Agent {
             ));
         }
         let mut result = Self::envelope(id, data, generations, provenance);
+        result.warnings = warnings;
         if result.data["quality"] == "preview" {
             result.quality = Quality::Preview;
         }
-        if result.data["verdict"] == "fail" || result.data["verification_verdict"] == "fail" {
+        if result.data["verdict"] == "fail"
+            || result.data["verification_verdict"] == "fail"
+            || result.data["latest_solve_verification_verdict"] == "fail"
+        {
             result
                 .warnings
                 .push("The solver result failed verification.".into());

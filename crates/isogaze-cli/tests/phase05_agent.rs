@@ -1094,6 +1094,18 @@ fn mcp_verification_persists_failed_reports_and_cli_prints_the_same_report() {
     let mut manifest: Value =
         serde_json::from_slice(&fs::read(&project.manifest).unwrap()).unwrap();
     assert_eq!(manifest["verification_report"], result);
+    let mut earlier_solve = result.clone();
+    earlier_solve["provenance"]["case_id"] = json!("earlier-solve");
+    manifest["latest_solve_verification"] = earlier_solve.clone();
+    fs::write(&project.manifest, manifest.to_string()).unwrap();
+    assert_eq!(client.tool("verify_report", json!({})), earlier_solve);
+    assert_eq!(
+        client.tool("verify_run", json!({"path":"result.json"})),
+        result
+    );
+    assert_eq!(client.tool("verify_report", json!({})), result);
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(&project.manifest).unwrap()).unwrap();
     manifest["agent_scope"]["writable_roots"] = json!([]);
     fs::write(&project.manifest, manifest.to_string()).unwrap();
     let denied = client.request(
@@ -1209,15 +1221,49 @@ fn solver_results_match_cli_and_mcp() {
         }
         let path = fixtures().join("phase06").join(fixture);
         let destination = project.root.join(fixture);
-        let expected = cli(&["solve", path.to_str().unwrap()]);
+        let expected = cli(&[
+            "solve",
+            path.to_str().unwrap(),
+            "--project",
+            project.manifest.to_str().unwrap(),
+        ]);
+        assert_eq!(
+            cli(&["verify", project.manifest.to_str().unwrap()]),
+            expected["verification_report"]
+        );
         let job = client.tool("solve_run", json!({"path":path,"destination":destination}));
         let outcome = client.complete_with_timeout(job, Duration::from_secs(120));
         assert_eq!(outcome["state"], "completed", "{outcome}");
         let result = &outcome["result"]["data"];
         assert_eq!(result["image"], expected["image"]);
         comparable(&result["evidence"], &expected["evidence"]);
+        assert_eq!(
+            result["verification_verdict"],
+            expected["verification_verdict"]
+        );
+        assert_eq!(
+            result["verification_verdict"],
+            if solver == Solver::Calculix {
+                "warn"
+            } else {
+                "pass"
+            }
+        );
+        let report = &result["verification_report"];
+        assert_eq!(report["checks"].as_array().unwrap().len(), 6);
+        comparable(
+            &report["checks"],
+            &expected["verification_report"]["checks"],
+        );
+        assert_eq!(client.tool("verify_report", json!({})), *report);
+        println!(
+            "{fixture} verdict {} checks {}",
+            report["verdict"], report["checks"]
+        );
         let artifact: Value = serde_json::from_slice(&fs::read(&destination).unwrap()).unwrap();
         assert_eq!(artifact["provenance"]["image"], result["image"]);
+        assert_eq!(artifact["verification_report"], *report);
+        assert_eq!(cli(&["verify", destination.to_str().unwrap()]), *report);
         assert!(artifact["dataset"]["fields"].as_array().unwrap().len() >= 2);
         assert!(!artifact["log"].as_str().unwrap().is_empty());
     }

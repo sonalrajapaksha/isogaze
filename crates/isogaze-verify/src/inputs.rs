@@ -29,6 +29,8 @@ pub struct CfdInputs {
     pub expected_patches: Vec<PatchCondition>,
     pub fields: Vec<ResultField>,
     pub reference: Option<ReferenceComparison>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference_quantity: Option<CfdReferenceQuantity>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -105,6 +107,7 @@ pub struct ResultField {
 pub enum FieldQuantity {
     AbsolutePressure,
     Temperature,
+    Velocity,
     Displacement,
     Stress,
 }
@@ -120,4 +123,11 @@ pub enum FieldAssociation {
 pub struct ReferenceComparison {
     pub measured: f64,
     pub expected: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CfdReferenceQuantity {
+    VolumeFlow,
+    PressureDrop,
 }
