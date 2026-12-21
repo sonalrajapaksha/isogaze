@@ -1,4 +1,8 @@
+mod convergence;
+
 mod inputs;
+
+pub use convergence::{CfdConvergence, FeaConvergence, cfd_convergence, fea_convergence};
 
 pub use inputs::*;
 

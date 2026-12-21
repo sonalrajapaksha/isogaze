@@ -76,3 +76,19 @@ configuration selected before the solve.
   before supplying that field. A null component records an invalid sample.
   Omit unavailable reference comparisons and use null for unavailable optional
   solver or mesh measurements.
+
+### Convergence
+
+`cfd.residuals@1` checks the last finite, nonnegative residual for each
+case-declared equation. Every supplied equation needs a declared residual
+limit. For each declared monitor it takes the last `monitor_window` samples
+and compares the range divided by the largest absolute value in that window
+with the monitor's relative span limit. An all-zero window has zero span.
+The case must declare at least one equation and monitor, and a window of at
+least two samples.
+
+`fea.convergence@1` requires an affirmative solver convergence status and a
+finite, nonnegative residual force norm. Both checks accept values equal to
+the declared limit and fail on missing required evidence or invalid limits.
+No default limits are selected for these checks. Supply the limits from case
+settings established before the solve.
