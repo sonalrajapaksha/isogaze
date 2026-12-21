@@ -44,9 +44,9 @@ Each trial starts a 100,000-iteration pipe solve through MCP stdio and waits for
 | ---: | ---: | ---: | ---: |
 | 20 | 0.884 ms | 173.781 ms | 253.256 ms |
 
-The Phase 06 exit run, after report attachment, recorded 1.612 ms
-acknowledgement p95, 203.786 ms stop p95 and a 232.409 ms longest stop over
-20 trials. The table gives the earlier sample.
+The Phase 06 exit run, after report attachment and the review fixes,
+recorded 1.282 ms acknowledgement p95, 133.692 ms stop p95 and a 134.482 ms
+longest stop over 20 trials. The table gives the earlier sample.
 
 This serial sample met the 100 ms acknowledgement and 5 s external solver stop targets. An earlier sample while building the workspace recorded 135.694 ms acknowledgement p95 and 1.923 s maximum stop. Run the dedicated sample on an otherwise idle build with `cargo test -p isogaze --test phase05_agent mcp_cancel_meets_b09_solver_targets --locked -- --nocapture`. [B09 acceptance targets](../quality/benchmarks.md)
 
@@ -92,23 +92,22 @@ retrieve the stored report. The separate failed-report stdio regression
 checks the failure label, journal, writable scope, stale-source refusal and
 that a later `verify_run` supersedes a stored solve report.
 
-The exit run used the code of commit `67e1099` on an 8 GB machine shared with
+The exit run used the code of commit `d39a663` on an 8 GB machine shared with
 other work, one test at a time:
 
 ```sh
 cargo test -p isogaze-pipeline --lib --test connectors --locked -- --test-threads=1 --nocapture
 cargo test -p isogaze --test phase05_agent --locked -- --test-threads=1 --nocapture solver_results_match_cli_and_mcp b09_solver
-ISOGAZE_MEMORY_BUDGET_BYTES=1073741824 cargo test -p isogaze --test phase05_agent --locked -- --test-threads=1 --nocapture solver_results_match_cli_and_mcp
 ```
 
-The pipeline tests and solver B09 passed. In the second command, admission
-refused the parity solve before it started, because free host memory allowed
-531,687,014 bytes and a solve reserves 536,870,912. The third command ran that
-test with a 1 GiB memory budget and passed.
+Both commands passed. The first attempt on `15b49ee` failed one B09 trial,
+in which a new solve reported `cancelled` before any cancel request. A long
+job shared the token of the request that started it, and `d39a663` gives it
+its own. A deterministic test covers that path.
 
 | Check | OpenFOAM pipe, overall pass | CalculiX cantilever, overall warn |
 | --- | --- | --- |
-| Convergence | Pass, final residuals Ux 7.8992 × 10⁻¹², Uy 8.4975 × 10⁻¹², Uz 8.1402 × 10⁻⁶ and p 8.9188 × 10⁻¹¹, with zero relative outlet flow span in the last three samples | Warn, direct linear static solution completed and the solver supplied no residual force norm |
+| Convergence | Pass, initial residuals Ux 4.6002 × 10⁻¹⁰, Uy 3.9816 × 10⁻¹⁰ and p 1.2516 × 10⁻¹⁰, with zero relative outlet flow span in the last three samples. `Uz`, the wedge circumferential velocity, is [not judged](../science/verification.md) | Warn, direct linear static solution completed and the solver supplied no residual force norm |
 | Mesh quality | Pass, minimum volume 9.4570 × 10⁻¹² m³, maximum non-orthogonality 0°, skewness 0.3308 and aspect ratio 48.0457 | Pass, minimum scaled Jacobian 1, maximum aspect ratio 1.25 and maximum distortion 0 |
 | Conservation | Pass, net outward mass flow 1.0783 × 10⁻¹⁶ kg/s, with inward flow 2.1789 × 10⁻⁶ kg/s | Pass, support reaction 99.999 N against the 100 N applied load, net force norm 0.001 N |
 | Physical bounds | Pass, maximum speed 0.004060 m/s against the 0.0044 m/s limit | Pass, peak displacement to beam length ratio 0.00074093 against the 0.01 limit, with finite stress and a 9.722 MPa peak absolute stress component |
