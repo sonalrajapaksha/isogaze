@@ -13,6 +13,7 @@ use std::{
 use serde_json::{Value, json};
 
 const TEST_ADAPTER_MEMORY_BYTES: &str = "268435456";
+const SOLVER_TEST_MEMORY_BUDGET_BYTES: &str = "1073741824";
 
 struct Project {
     root: PathBuf,
@@ -74,11 +75,34 @@ fn fixtures() -> PathBuf {
 }
 
 fn cli(args: &[&str]) -> Value {
-    let output = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+    cli_with(args, |_| {})
+}
+
+fn solver_cli(args: &[&str]) -> Value {
+    cli_with(args, |command| {
+        command.env(
+            "ISOGAZE_MEMORY_BUDGET_BYTES",
+            SOLVER_TEST_MEMORY_BUDGET_BYTES,
+        );
+    })
+}
+
+fn solver_client(project: &Project) -> Client {
+    Client::open_with(project, |command| {
+        command.env(
+            "ISOGAZE_MEMORY_BUDGET_BYTES",
+            SOLVER_TEST_MEMORY_BUDGET_BYTES,
+        );
+    })
+}
+
+fn cli_with(args: &[&str], configure: impl FnOnce(&mut Command)) -> Value {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_isogaze"));
+    command
         .args(args)
-        .env("ISOGAZE_WORKER_MEMORY_BYTES", TEST_ADAPTER_MEMORY_BYTES)
-        .output()
-        .unwrap();
+        .env("ISOGAZE_WORKER_MEMORY_BYTES", TEST_ADAPTER_MEMORY_BYTES);
+    configure(&mut command);
+    let output = command.output().unwrap();
     assert!(
         output.status.success(),
         "{args:?}: {}",
@@ -1211,7 +1235,7 @@ fn solver_results_match_cli_and_mcp() {
     let _docker = DOCKER_SOLVES.lock().unwrap();
     let project = Project::new();
     authorize_solves(&project);
-    let mut client = Client::open(&project);
+    let mut client = solver_client(&project);
     for (solver, fixture) in [
         (Solver::OpenFoam, "pipe.json"),
         (Solver::Calculix, "cantilever.json"),
@@ -1221,14 +1245,14 @@ fn solver_results_match_cli_and_mcp() {
         }
         let path = fixtures().join("phase06").join(fixture);
         let destination = project.root.join(fixture);
-        let expected = cli(&[
+        let expected = solver_cli(&[
             "solve",
             path.to_str().unwrap(),
             "--project",
             project.manifest.to_str().unwrap(),
         ]);
         assert_eq!(
-            cli(&["verify", project.manifest.to_str().unwrap()]),
+            solver_cli(&["verify", project.manifest.to_str().unwrap()]),
             expected["verification_report"]
         );
         let job = client.tool("solve_run", json!({"path":path,"destination":destination}));
@@ -1263,7 +1287,10 @@ fn solver_results_match_cli_and_mcp() {
         let artifact: Value = serde_json::from_slice(&fs::read(&destination).unwrap()).unwrap();
         assert_eq!(artifact["provenance"]["image"], result["image"]);
         assert_eq!(artifact["verification_report"], *report);
-        assert_eq!(cli(&["verify", destination.to_str().unwrap()]), *report);
+        assert_eq!(
+            solver_cli(&["verify", destination.to_str().unwrap()]),
+            *report
+        );
         assert!(artifact["dataset"]["fields"].as_array().unwrap().len() >= 2);
         assert!(!artifact["log"].as_str().unwrap().is_empty());
     }
@@ -1277,7 +1304,7 @@ fn mcp_cancel_meets_b09_solver_targets() {
     }
     let project = Project::new();
     authorize_solves(&project);
-    let mut client = Client::open(&project);
+    let mut client = solver_client(&project);
     let mut case: Value =
         serde_json::from_slice(&fs::read(fixtures().join("phase06/pipe.json")).unwrap()).unwrap();
     case["physics"]["iterations"] = json!(100000);
