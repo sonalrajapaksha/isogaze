@@ -21,7 +21,7 @@ fn report_records_all_checks_and_preserves_failed_verdict() {
         inputs: VerificationInputs::SimpleFoamLaminarDuct(support::cfd()),
         thresholds: VerificationThresholds::SimpleFoamLaminarDuct(CfdThresholds {
             convergence: CfdConvergence {
-                final_residual_max: [("p".into(), 1e-5)].into(),
+                initial_residual_max: [("p".into(), 1e-5)].into(),
                 monitor_relative_span_max: [("volume_flow".into(), 0.001)].into(),
                 monitor_window: 3,
             },

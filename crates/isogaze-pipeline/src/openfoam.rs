@@ -6,6 +6,8 @@ use isogaze_verify::{
 };
 use std::{collections::BTreeMap, fs, path::Path};
 
+const WEDGE_CIRCUMFERENTIAL_VELOCITY: &str = "Uz";
+
 const SCRIPT: &str = r#"
 set +e
 source /usr/lib/openfoam/openfoam2412/etc/bashrc
@@ -319,15 +321,14 @@ pub(crate) fn verification_inputs(
     let mut residual_history = BTreeMap::<String, Vec<f64>>::new();
     for event in progress {
         if let Progress::Residual {
-            equation,
-            final_value,
-            ..
+            equation, initial, ..
         } = event
+            && equation != WEDGE_CIRCUMFERENTIAL_VELOCITY
         {
             residual_history
                 .entry(equation.clone())
                 .or_default()
-                .push(*final_value);
+                .push(*initial);
         }
     }
     let monitor_history = [(
@@ -454,8 +455,62 @@ fn mesh_quality(log: &str) -> Option<CfdMeshQuality> {
 
 #[cfg(test)]
 mod tests {
-    use super::mesh_quality;
+    use super::{mesh_quality, verification_inputs};
+    use crate::{Case, Evidence, ProgressParser, verification::thresholds};
+    use isogaze_core::{CellBlock, Dataset};
+    use isogaze_verify::{Verdict, VerificationInputs, VerificationThresholds, cfd_convergence};
 
+    #[test]
+    fn convergence_is_judged_on_initial_residuals() {
+        let case = Case::read(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/phase06/pipe.json"),
+        )
+        .unwrap();
+        let VerificationThresholds::SimpleFoamLaminarDuct(limits) = thresholds(&case) else {
+            unreachable!()
+        };
+        let cells = CellBlock {
+            types: Vec::new().into(),
+            offsets: Vec::new().into(),
+            connectivity: Vec::new().into(),
+        };
+        let dataset = Dataset::new(1, Vec::new(), cells, Vec::new()).unwrap();
+        let evidence = Evidence::Pipe {
+            patches: Vec::new(),
+            pressure_drop_pa: 0.32,
+        };
+        let verdict = |initial: &str| {
+            let log: String = (1..=3)
+                .flat_map(|iteration| {
+                    let residual = |equation: &str, initial: &str| {
+                        format!(
+                            "smoothSolver:  Solving for {equation}, Initial residual = {initial}, Final residual = 5e-08, No Iterations 2\n"
+                        )
+                    };
+                    [
+                        format!("Time = {iteration}\n"),
+                        residual("Ux", initial),
+                        residual("Uy", "1e-07"),
+                        residual("Uz", "9e-04"),
+                        residual("p", "1e-07"),
+                        "sum(outlet) of phi = 2e-06\n".into(),
+                    ]
+                })
+                .collect();
+            let mut parser = ProgressParser::default();
+            let progress: Vec<_> = log.lines().filter_map(|line| parser.line(line)).collect();
+            let inputs = verification_inputs(&case.physics, &dataset, &log, &progress, &evidence);
+            cfd_convergence(
+                &VerificationInputs::SimpleFoamLaminarDuct(inputs),
+                &limits.convergence,
+            )
+            .verdict
+        };
+
+        assert_eq!(verdict("5e-04"), Verdict::Fail);
+        assert_eq!(verdict("5e-07"), Verdict::Pass);
+    }
     #[test]
     fn check_mesh_parses_sentence_punctuation_after_minimum_volume() {
         let report = "Max aspect ratio = 48.04572888 OK.\n\

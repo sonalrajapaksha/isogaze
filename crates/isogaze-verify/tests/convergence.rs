@@ -18,7 +18,7 @@ fn cfd_checks_final_residuals_and_monitor_range() {
     }))
     .unwrap();
     let limits = CfdConvergence {
-        final_residual_max: [("p".into(), 1e-5)].into(),
+        initial_residual_max: [("p".into(), 1e-5)].into(),
         monitor_relative_span_max: [("flow".into(), 0.05)].into(),
         monitor_window: 3,
     };

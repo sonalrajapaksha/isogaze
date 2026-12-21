@@ -9,7 +9,7 @@ use crate::{
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CfdConvergence {
-    pub final_residual_max: BTreeMap<String, f64>,
+    pub initial_residual_max: BTreeMap<String, f64>,
     pub monitor_relative_span_max: BTreeMap<String, f64>,
     pub monitor_window: usize,
 }
@@ -18,9 +18,9 @@ impl CfdConvergence {
     pub fn definition(&self) -> CheckDefinition<&Self> {
         CheckDefinition {
             id: "cfd.residuals",
-            version: 1,
+            version: 2,
             applies_to: ResultKind::SimpleFoamLaminarDuct,
-            method: "Check final equation residuals and monitor relative spans over the trailing iteration window.",
+            method: "Check initial equation residuals of the last iteration and monitor relative spans over the trailing iteration window.",
             thresholds: self,
         }
     }
@@ -48,12 +48,12 @@ pub fn cfd_convergence(inputs: &VerificationInputs, limits: &CfdConvergence) -> 
         return unsupported_result();
     };
 
-    let mut pass = !limits.final_residual_max.is_empty()
+    let mut pass = !limits.initial_residual_max.is_empty()
         && !limits.monitor_relative_span_max.is_empty()
         && limits.monitor_window >= 2
-        && limits.final_residual_max.len() == inputs.residual_history.len();
+        && limits.initial_residual_max.len() == inputs.residual_history.len();
     let mut evidence = Vec::new();
-    for (equation, &limit) in &limits.final_residual_max {
+    for (equation, &limit) in &limits.initial_residual_max {
         let value = inputs
             .residual_history
             .get(equation)
@@ -61,7 +61,7 @@ pub fn cfd_convergence(inputs: &VerificationInputs, limits: &CfdConvergence) -> 
             .filter(|sample| sample.is_finite() && *sample >= 0.0);
         pass &= within_limit(value, limit);
         evidence.push(Evidence {
-            quantity: format!("final_residual.{equation}"),
+            quantity: format!("initial_residual.{equation}"),
             unit: "1".into(),
             value,
         });

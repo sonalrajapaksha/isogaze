@@ -79,7 +79,7 @@ fn evaluate(inputs: &VerificationInputs) -> [(&'static str, Verdict); 6] {
     match inputs {
         VerificationInputs::SimpleFoamLaminarDuct(_) => {
             let convergence = CfdConvergence {
-                final_residual_max: [("p".into(), 1e-5), ("Ux".into(), 1e-5)].into(),
+                initial_residual_max: [("p".into(), 1e-5), ("Ux".into(), 1e-5)].into(),
                 monitor_relative_span_max: [("volume_flow".into(), 0.001)].into(),
                 monitor_window: 3,
             };

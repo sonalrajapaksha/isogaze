@@ -190,7 +190,7 @@ impl VerificationRequest {
                     .map(|(name, values)| {
                         let first_sample_index = values.len().saturating_sub(64);
                         EvidenceSeries {
-                            quantity: format!("residual.{name}"),
+                            quantity: format!("initial_residual.{name}"),
                             first_sample_index,
                             values: values[first_sample_index..]
                                 .iter()

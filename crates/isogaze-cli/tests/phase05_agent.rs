@@ -1081,7 +1081,7 @@ fn mcp_verification_persists_failed_reports_and_cli_prints_the_same_report() {
         "inputs": case["inputs"],
         "thresholds":{
             "kind":"simple-foam-laminar-duct",
-            "convergence":{"final_residual_max":{"p":1e-5,"Ux":1e-5},"monitor_relative_span_max":{"volume_flow":0.001},"monitor_window":3},
+            "convergence":{"initial_residual_max":{"p":1e-5,"Ux":1e-5},"monitor_relative_span_max":{"volume_flow":0.001},"monitor_window":3},
             "mesh":{"minimum_volume_m3":0,"maximum_non_orthogonality_deg":65,"maximum_skewness":4,"maximum_aspect_ratio":10},
             "conservation":{"absolute":1e-9,"relative":1e-6},
             "bounds":{"absolute_pressure_max_pa":200000,"temperature_max_k":null},

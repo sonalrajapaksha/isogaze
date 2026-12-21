@@ -10,7 +10,7 @@ Verification here means checking that a computed result solves the stated model 
 
 | Field | Meaning |
 | --- | --- |
-| ID and version | Stable identifier, for example `cfd.residuals@1`. |
+| ID and version | Stable identifier, for example `cfd.residuals@2`. |
 | Applies to | Problem class, solver and result kinds the check accepts. Otherwise the verdict is `not-applicable` with a reason. |
 | Inputs | Result fields, solver logs, mesh, case document. |
 | Method | Exact computation, with operators and associations named. |
@@ -80,8 +80,11 @@ configuration selected before the solve.
 
 ### Convergence
 
-`cfd.residuals@1` checks the last finite, nonnegative residual for each
-case-declared equation. Every supplied equation needs a declared residual
+`cfd.residuals@2` checks the initial residual of the last iteration, finite
+and nonnegative, for each case-declared equation. SIMPLE judges convergence
+on the initial residual. The final residual of the linear solve is smaller
+by about the solver's relative tolerance and says nothing about the outer
+iteration. Every supplied equation needs a declared residual
 limit. For each declared monitor it takes the last `monitor_window` samples
 and compares the range divided by the largest absolute value in that window
 with the monitor's relative span limit. An all-zero window has zero span.
@@ -176,9 +179,12 @@ report is still emitted as JSON, with process exit status 7. A stored report
 is stale if its source fingerprint no longer matches.
 
 The pinned connectors run verification after reading their exact results.
-OpenFOAM supplies final equation residuals, the outlet flow history, face
+OpenFOAM supplies initial equation residuals, the outlet flow history, face
 patch topology and conditions, `checkMesh` extrema, signed mass flows and
-cell velocity. CalculiX supplies nodal displacements, stresses and support
+cell velocity. The pipe is a 5° wedge along x, so `Uz` is the
+circumferential velocity, which is zero in this swirl-free case. Its
+normalized residual stays near 10⁻³ on a field of order 10⁻¹⁶ m/s, so the
+connector judges `p`, `Ux` and `Uy` only. CalculiX supplies nodal displacements, stresses and support
 reactions, and the exact applied loads, constraint sets and mesh geometry
 from the generated case. The report identity uses the SHA-256 of the raw
 VTU or FRD produced by the connector.
