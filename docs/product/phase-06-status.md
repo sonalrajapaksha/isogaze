@@ -39,3 +39,19 @@ nonpositive face areas use exact refusal assertions.
 | `sum_nodal_forces@1` | [1, 0, 3] N under cancellation of opposing 10¹⁶ N terms | [1, 0, 3] N |
 
 Run the records with `cargo test -p isogaze-core --test phase06_balance --locked`.
+
+### B16 defect detection
+
+The [Phase 06 corpus](../../fixtures/phase-06/README.md) tests six checks on a
+clean synthetic CFD pipe and six on a clean synthetic FEA cantilever. All
+12 clean checks passed, and each of the 12 single-defect cases failed its
+target check. The false-warning rate was 0/12 (0%) across clean check
+evaluations. The synthetic check coverage includes convergence, mesh
+quality, conservation, bounds, boundary consistency and analytic reference
+comparison for both problem classes.
+
+The pinned CalculiX 2.23 image also produced a mean transverse tip
+displacement of −1.998035 × 10⁻⁵ m against the Euler–Bernoulli reference of
+−2.0 × 10⁻⁵ m. The real-value fixture passed the case-declared tolerance.
+The B16 corpus still needs normalized OpenFOAM output and full normalized
+CalculiX check inputs from the connector.
