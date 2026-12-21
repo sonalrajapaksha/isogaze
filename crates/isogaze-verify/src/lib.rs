@@ -1,7 +1,11 @@
+mod conservation;
+
 mod convergence;
 
 mod inputs;
 mod mesh;
+
+pub use conservation::{BalanceTolerance, cfd_conservation, fea_conservation};
 
 pub use convergence::{CfdConvergence, FeaConvergence, cfd_convergence, fea_convergence};
 

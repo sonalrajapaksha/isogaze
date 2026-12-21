@@ -100,3 +100,17 @@ non-orthogonality, skewness and aspect ratio. `fea.mesh-quality@1` tests
 minimum scaled Jacobian and maximum aspect ratio and distortion. Zero or
 negative cell volumes and scaled Jacobians fail regardless of declared limits.
 Missing or nonfinite extrema fail. Case limits apply inclusively.
+
+### Conservation
+
+`cfd.mass-balance@1` compares the absolute signed net mass flow to an
+absolute tolerance in kg/s plus a relative tolerance times the larger
+aggregate inward or outward flow. Every observed patch must supply a finite
+integrated mass flow. The boundary consistency check establishes that the
+observed patches match the case. The steady isothermal template does not
+solve energy balance.
+
+`fea.force-balance@1` compares the Euclidean norm of the net force vector
+to an absolute tolerance in newtons plus a relative tolerance times the
+larger norm of the summed reaction and summed applied force vectors. Both
+contribution sets are required. This check covers translational balance.
