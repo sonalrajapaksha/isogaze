@@ -82,17 +82,42 @@ impl Docker {
         }
         let config = tempfile::tempdir()?;
         let mut command = self.command(config.path());
-        command.args(["image", "inspect", "--format", "{{.Id}}", solver.image()]);
-        let (exit, output) = bounded_command(command, cancellation)?;
-        if successful(&exit) {
-            Ok(solver.version())
-        } else {
-            Err(SolveError::Unavailable(format!(
-                "local Docker image {}: {}",
-                solver.image(),
-                output.trim()
-            )))
+        command.args([
+            "image",
+            "inspect",
+            "--format",
+            "{{.Os}}/{{.Architecture}}",
+            solver.image(),
+        ]);
+        let discovery_timeout = Duration::from_secs(10);
+        let (exit, output) = bounded_command(command, cancellation, discovery_timeout)?;
+        if exit.over_limit {
+            return Err(SolveError::Budget("Docker image inspection memory".into()));
         }
+        if matches!(exit.outcome, SupervisedOutcome::Cancelled { .. }) {
+            return Err(SolveError::Unavailable(format!(
+                "Docker image inspection for {} exceeded {} seconds",
+                solver.image(),
+                discovery_timeout.as_secs()
+            )));
+        }
+        if !successful(&exit) {
+            return Err(SolveError::Unavailable(format!(
+                "local Docker image {}: {:?}: {}",
+                solver.image(),
+                exit.outcome,
+                output.trim()
+            )));
+        }
+        let reported = output.trim();
+        let required = platform(solver);
+        if reported != required {
+            return Err(SolveError::Unsupported(format!(
+                "Docker image {} is {reported}; this connector requires {required}",
+                solver.image()
+            )));
+        }
+        Ok(solver.version())
     }
 
     pub fn execute(
@@ -140,11 +165,7 @@ impl Docker {
             Solver::Calculix => calculix::write(&case.physics, &input)?,
         };
         let logfile = staging.path().join("solver.log");
-        let platform = match solver {
-            Solver::Calculix => "linux/amd64",
-            Solver::OpenFoam if cfg!(target_arch = "aarch64") => "linux/arm64",
-            Solver::OpenFoam => "linux/amd64",
-        };
+        let platform = platform(solver);
         let name = staging.path().file_name().unwrap().to_str().unwrap();
         let mut create = self.command(&config);
         create.args([
@@ -196,7 +217,11 @@ exit "$status""#,
         let log = File::create(&logfile)?;
         let stderr = log.try_clone()?;
         let mut log_reader = BufReader::new(File::open(&logfile)?);
-        let (created, detail) = bounded_command(create, &CancellationToken::default())?;
+        let (created, detail) = bounded_command(
+            create,
+            &CancellationToken::default(),
+            Duration::from_secs(2),
+        )?;
         if !successful(&created) {
             return Err(SolveError::Failed(detail));
         }
@@ -256,7 +281,11 @@ exit "$status""#,
         });
         let mut remove = self.command(&config);
         remove.args(["rm", "--force", name]);
-        let (removed, detail) = bounded_command(remove, &CancellationToken::default())?;
+        let (removed, detail) = bounded_command(
+            remove,
+            &CancellationToken::default(),
+            Duration::from_secs(2),
+        )?;
         if !successful(&removed) {
             return Err(SolveError::Failed(format!(
                 "container cleanup failed: {detail}"
@@ -381,9 +410,18 @@ fn latest_progress(
     latest
 }
 
+fn platform(solver: Solver) -> &'static str {
+    match solver {
+        Solver::Calculix => "linux/amd64",
+        Solver::OpenFoam if cfg!(target_arch = "aarch64") => "linux/arm64",
+        Solver::OpenFoam => "linux/amd64",
+    }
+}
+
 fn bounded_command(
     mut command: Command,
     cancellation: &CancellationToken,
+    timeout: Duration,
 ) -> Result<(MeasuredOutcome, String), SolveError> {
     let mut output = tempfile::tempfile()?;
     let stdout = output.try_clone()?;
@@ -398,7 +436,7 @@ fn bounded_command(
                 wait.recv_timeout(Duration::from_millis(10)),
                 Err(mpsc::RecvTimeoutError::Timeout)
             ) {
-                if cancellation.is_cancelled() || started.elapsed() >= Duration::from_secs(2) {
+                if cancellation.is_cancelled() || started.elapsed() >= timeout {
                     stop.cancel();
                     return;
                 }

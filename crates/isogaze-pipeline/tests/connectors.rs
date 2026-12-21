@@ -110,3 +110,48 @@ fn calculix_cantilever_matches_euler_bernoulli() {
             .any(|event| matches!(event, Progress::Step { step: 1 }))
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn discovery_accepts_a_slow_pinned_image_and_rejects_the_wrong_platform() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    let root = tempfile::tempdir().unwrap();
+    let executable = root.path().join("docker");
+    let socket = root.path().join("socket");
+    fs::write(&socket, []).unwrap();
+    let runtime = Docker::new(executable.clone(), socket);
+    let platform = if cfg!(target_arch = "aarch64") {
+        "linux/arm64"
+    } else {
+        "linux/amd64"
+    };
+
+    let configure = |reported: &str, delay: &str| {
+        fs::write(
+            &executable,
+            format!(
+                "#!/bin/sh\nshift 4\ntest \"$1 $2\" = 'image inspect' || exit 1\ncase \"${{4}}\" in '{{{{.Id}}}}'|'{{{{.Os}}}}/{{{{.Architecture}}}}') ;; *) exit 1 ;; esac\ntest \"${{5}}\" = '{}' || exit 1\n/bin/sleep {delay}\nprintf '%s\\n' '{reported}'\n",
+                Solver::OpenFoam.image(),
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+    };
+
+    configure(platform, "2.2");
+    assert_eq!(
+        runtime
+            .discover(Solver::OpenFoam, &CancellationToken::default())
+            .unwrap(),
+        Solver::OpenFoam.version()
+    );
+
+    configure("linux/s390x", "0");
+    let error = runtime
+        .discover(Solver::OpenFoam, &CancellationToken::default())
+        .unwrap_err();
+    assert!(
+        matches!(error, SolveError::Unsupported(message) if message.contains(platform) && message.contains("linux/s390x"))
+    );
+}
