@@ -9,6 +9,7 @@ import re
 import stat
 import sys
 import tempfile
+import zlib
 
 
 class Unsupported(Exception):
@@ -93,8 +94,13 @@ def _scan_time_dir_fields(time_dir_path):
 def _read_foam_header_class(path):
     """Read only the initial FoamFile header chunk to classify point vs cell fields."""
     opener = gzip.open if path.endswith('.gz') else open
-    with opener(path, 'rb') as stream:
-        head = stream.read(1024)
+    try:
+        with opener(path, 'rb') as stream:
+            head = stream.read(1024)
+    except PermissionError:
+        raise
+    except (OSError, EOFError, zlib.error):
+        return None
     text = head.decode('latin-1', errors='ignore')
     match = FOAM_CLASS_RE.search(text)
     return match.group(1) if match else None
@@ -114,8 +120,11 @@ def _parse_openfoam_patches(boundary_path):
         with open(boundary_path, 'rt', encoding='latin-1', errors='ignore') as stream:
             text = stream.read(limit + 1)
     except FileNotFoundError:
-        with gzip.open(boundary_path + '.gz', 'rt', encoding='latin-1', errors='ignore') as stream:
-            text = stream.read(limit + 1)
+        try:
+            with gzip.open(boundary_path + '.gz', 'rt', encoding='latin-1', errors='ignore') as stream:
+                text = stream.read(limit + 1)
+        except FileNotFoundError:
+            return patches
 
     if len(text) > limit:
         raise Unsupported(f'OpenFOAM boundary exceeds the catalog read limit: {boundary_path}')
