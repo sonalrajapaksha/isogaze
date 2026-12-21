@@ -66,11 +66,6 @@ impl Docker {
         solver: Solver,
         cancellation: &CancellationToken,
     ) -> Result<&'static str, SolveError> {
-        if !cfg!(unix) {
-            return Err(SolveError::Unsupported(
-                "solver process supervision requires Unix".into(),
-            ));
-        }
         if !self.executable.is_absolute()
             || !self.executable.is_file()
             || !self.socket.is_absolute()
@@ -78,6 +73,11 @@ impl Docker {
         {
             return Err(SolveError::Unavailable(
                 "local Docker executable or socket is missing".into(),
+            ));
+        }
+        if !cfg!(unix) {
+            return Err(SolveError::Unsupported(
+                "solver process supervision requires Unix".into(),
             ));
         }
         let config = tempfile::tempdir()?;

@@ -21,4 +21,27 @@ Both samples met 100 ms p95 acknowledgement and the 5 s isolated-worker stop tar
 
 ## Open evidence
 
-Windows needs a filesystem backend and process-tree supervision. Linux x86-64 and additional macOS versions need runtime coverage. Solver and mesher connectors, solver cancellation, and verification remain in later steps of Phase 06 and Phase 07.
+Windows needs a filesystem backend and process-tree supervision. Linux x86-64 and additional macOS versions need runtime coverage. The verification report attachment and full B15 loop remain open in Phase 06. The gmsh connector is scheduled for Phase 07.
+
+## Connectors
+
+The pinned OpenFOAM 2412 and CalculiX 2.23 images completed the same cases through the shared Solve executor. The references live in `fixtures/phase06`. The OpenFOAM tolerance includes the developing inlet profile and wedge discretization. The CalculiX tolerance applies to vertical tip displacement. The beam's analytic deflection is `−FL³/(3EI)` with rectangular section inertia `I = bh³/12`. The pipe's analytic pressure drop is `8ρνLU/R²` at the prescribed mean inlet velocity.
+
+| Case | Measured | Analytic | Relative error | Tolerance |
+| --- | ---: | ---: | ---: | ---: |
+| OpenFOAM pressure drop | 0.323424 Pa | 0.320000 Pa | 1.07% | 8% |
+| CalculiX tip displacement | −0.740593 mm | −0.744048 mm | 0.46% | 3% |
+
+The CalculiX fixed face returned a 99.999 N vertical reaction for the 100 N downward load and a peak absolute nodal axial stress of 9.72174 MPa. The computed peak is 3.7% above the 9.375 MPa nominal Euler–Bernoulli root stress. The beam reference gate uses tip displacement. The OpenFOAM artifact includes per-equation residual histories and the five named patches with face counts, areas, pressure and outward flux. Both artifacts carry the solver log and the exact case and image pin. [Solver ADR](../architecture/decisions/0005-solver-versions-and-distribution.md)
+
+A serial debug-build reference sample on macOS arm64 with Docker Desktop recorded 6.587 s for `blockMesh` and `simpleFoam`, with 0.601 s for the rest of the connector. CalculiX, running in the amd64 container, took 0.194 s with 0.722 s for the rest of the connector. The solver intervals are measured inside the container. Connector overhead covers discovery, staging, container setup and removal, conversion and canonical read-back. This sample excludes artifact publication and verification. The full mesh, solve and verification loop remains open for B15.
+
+### B09 solver cancellation
+
+Each trial starts a 100,000-iteration pipe solve through MCP stdio and waits for an iteration or residual in `job_status`, then measures the `job_cancel` response and arrival of the terminal `cancelled` state. The harness checks container removal, host attachment process exit, private staging cleanup and preservation of a prior result. It polls terminal status at five-millisecond intervals. Docker Desktop ran the Linux arm64 image on macOS arm64.
+
+| Trials | Acknowledgement p95 | Stop p95 | Longest stop |
+| ---: | ---: | ---: | ---: |
+| 20 | 0.884 ms | 173.781 ms | 253.256 ms |
+
+This serial sample met the 100 ms acknowledgement and 5 s external solver stop targets. An earlier sample while building the workspace recorded 135.694 ms acknowledgement p95 and 1.923 s maximum stop. Run the dedicated sample on an otherwise idle build with `cargo test -p isogaze --test phase05_agent mcp_cancel_meets_b09_solver_targets --locked -- --nocapture`. [B09 acceptance targets](../quality/benchmarks.md)
