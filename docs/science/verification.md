@@ -114,3 +114,16 @@ solve energy balance.
 to an absolute tolerance in newtons plus a relative tolerance times the
 larger norm of the summed reaction and summed applied force vectors. Both
 contribution sets are required. This check covers translational balance.
+
+### Physical bounds
+
+`cfd.physical-bounds@1` checks strictly positive, finite absolute pressure
+and temperature where supplied. An optional case upper limit also makes that
+quantity required. If neither field nor either limit is present, the check
+is not applicable.
+
+`fea.physical-bounds@1` requires finite six- or nine-component stress
+tuples and three-component nodal displacement. It compares the largest
+displacement magnitude divided by the undeformed beam length with the case
+limit. This is a displacement screening check for the linear cantilever
+assumption. It does not compute local strain.

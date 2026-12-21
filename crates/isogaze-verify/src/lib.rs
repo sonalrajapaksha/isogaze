@@ -1,3 +1,4 @@
+mod bounds;
 mod conservation;
 
 mod convergence;
@@ -5,6 +6,7 @@ mod convergence;
 mod inputs;
 mod mesh;
 
+pub use bounds::{CfdBounds, FeaBounds, cfd_bounds, fea_bounds};
 pub use conservation::{BalanceTolerance, cfd_conservation, fea_conservation};
 
 pub use convergence::{CfdConvergence, FeaConvergence, cfd_convergence, fea_convergence};
@@ -77,5 +79,13 @@ fn unsupported_result() -> CheckOutcome {
         verdict: Verdict::NotApplicable,
         reason: "The check does not apply to this result kind.".into(),
         evidence: Vec::new(),
+    }
+}
+
+fn measurement(quantity: &str, unit: &str, value: f64) -> Evidence {
+    Evidence {
+        quantity: quantity.into(),
+        unit: unit.into(),
+        value: value.is_finite().then_some(value),
     }
 }

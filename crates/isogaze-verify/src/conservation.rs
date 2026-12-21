@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CheckDefinition, CheckOutcome, Evidence, NodalForce, ResultKind, VerificationInputs,
-    check_outcome, unsupported_result,
+    CheckDefinition, CheckOutcome, NodalForce, ResultKind, VerificationInputs, check_outcome,
+    measurement, unsupported_result,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -102,14 +102,6 @@ pub fn fea_conservation(inputs: &VerificationInputs, limits: &BalanceTolerance) 
         "Force contributions are missing, invalid, or outside the declared balance tolerance.",
         evidence,
     )
-}
-
-fn measurement(quantity: &str, unit: &str, value: f64) -> Evidence {
-    Evidence {
-        quantity: quantity.into(),
-        unit: unit.into(),
-        value: value.is_finite().then_some(value),
-    }
 }
 
 fn norm([x, y, z]: [f64; 3]) -> f64 {
