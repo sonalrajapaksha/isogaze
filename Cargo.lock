@@ -1502,6 +1502,7 @@ dependencies = [
  "quick-xml 0.38.3",
  "serde_json",
  "thiserror 2.0.21",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

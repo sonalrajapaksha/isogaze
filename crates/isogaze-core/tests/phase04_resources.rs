@@ -1,3 +1,4 @@
+use isogaze_core::resources::available_disk_bytes;
 #[cfg(unix)]
 use isogaze_core::resources::{
     ContainmentMode, ContainmentPolicy, SupervisedOutcome, platform_containment_capabilities,
@@ -5,8 +6,7 @@ use isogaze_core::resources::{
 };
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use isogaze_core::resources::{
-    HostMemorySnapshot, MemoryPolicy, available_disk_bytes, host_memory_snapshot,
-    process_memory_usage,
+    HostMemorySnapshot, MemoryPolicy, host_memory_snapshot, process_memory_usage,
 };
 use isogaze_core::{
     execution::{ExecutionError, estimate_graph_peak_bytes, execute_graph_admitted},
@@ -142,6 +142,11 @@ fn budgeted_cache_reserves_memory_and_separates_canonical_keys() {
     assert_eq!(cache.bytes(), 6);
     drop(cache);
     assert_eq!(budget.used().memory, 0);
+}
+
+#[test]
+fn available_disk_bytes_reports_free_space_on_every_supported_platform() {
+    assert!(available_disk_bytes(std::env::temp_dir()).unwrap() > 0);
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
