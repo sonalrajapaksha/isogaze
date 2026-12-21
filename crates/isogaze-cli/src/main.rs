@@ -43,7 +43,7 @@ const EXIT_CANCELLED: u8 = 4;
 const EXIT_RUNTIME_IO: u8 = 5;
 const EXIT_REFUSED: u8 = 6;
 
-const USAGE: &str = "usage: isogaze demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
+const USAGE: &str = "usage: isogaze agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
 
 #[derive(Debug)]
 struct CliError {
@@ -341,6 +341,15 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
             println!("{USAGE}");
             Ok(())
         }
+        "agent" => match rest {
+            [serve, flag, project] if serve == "serve" && flag == "--project" => {
+                isogaze_agent::serve(project).map_err(|error| CliError {
+                    code: EXIT_RUNTIME_IO,
+                    message: error.to_string(),
+                })
+            }
+            _ => Err(CliError::invalid(USAGE)),
+        },
         "demo" if rest.is_empty() => demo(),
         "inspect" if !rest.is_empty() => inspect(rest),
         "validate" if !rest.is_empty() => validate(rest),

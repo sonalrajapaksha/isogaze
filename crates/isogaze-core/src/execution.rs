@@ -14,14 +14,17 @@
 //!   execution starts and immediately before returning outputs, and checks cancellation before
 //!   every node. Stale or cancelled executions return no outputs.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use thiserror::Error;
 
 use crate::{
     Dataset,
-    graph::{CancellationToken, GraphError, GraphRevision, Node, NodeId, Operation, may_publish},
+    graph::{
+        CancellationToken, GraphError, GraphRevision, NodeId, Operation, StageKind, StageOperation,
+        may_publish,
+    },
     operators::{
         CellThreshold, ContourResult, OperatorError, Plane, ProbeResult, SliceResult,
         SurfaceResult, contour_hex, extract_hex_surface, probe_hex, slice_hex, threshold_cells,
@@ -59,6 +62,8 @@ impl ExecutionOutput {
 pub enum ExecutionError {
     #[error(transparent)]
     Graph(#[from] GraphError),
+    #[error("stage {node:?} of kind {kind:?} is unsupported")]
+    Unsupported { node: NodeId, kind: StageKind },
     #[error("graph must contain exactly one source node; found {actual}")]
     InvalidSourceCount { actual: usize },
     #[error(
@@ -120,9 +125,14 @@ pub fn estimate_graph_peak_bytes(graph: &GraphRevision, source: &Dataset) -> u64
         .saturating_add(fields_bytes)
         .max(4096);
     let operator_nodes = graph
-        .nodes()
+        .stages()
         .iter()
-        .filter(|n| !matches!(n.operation, Operation::Source { .. }))
+        .filter(|stage| {
+            !matches!(
+                stage.operation,
+                StageOperation::Analysis(Operation::Source { .. })
+            )
+        })
         .count() as u64;
     source_bytes.saturating_add(operator_nodes.saturating_mul(source_bytes / 2 + 4096))
 }
@@ -136,6 +146,7 @@ pub fn execute_graph_admitted(
     peak_memory: u64,
 ) -> Result<AdmittedExecution, ExecutionError> {
     ensure_publishable(graph.revision, authoritative_revision, cancellation)?;
+    reject_unsupported(graph)?;
     let lease = budget.try_reserve(Resources {
         memory: peak_memory,
         disk: 0,
@@ -174,19 +185,37 @@ where
 {
     ensure_publishable(graph.revision, authoritative_revision, cancellation)?;
 
-    let nodes = graph.nodes();
-    let (id_to_index, order) = topological_order(nodes)?;
-    validate_plan(nodes, &id_to_index, &order, &source)?;
+    reject_unsupported(graph)?;
+    validate_source(graph, &source)?;
+    graph.validate_ports().map_err(|error| match error {
+        GraphError::PortTypeMismatch {
+            node,
+            source_port,
+            expected,
+            actual,
+        } => ExecutionError::UnsupportedPortConnection {
+            node,
+            input: source_port.stage,
+            expected: expected.label(),
+            actual: actual.label(),
+        },
+        other => ExecutionError::Graph(other),
+    })?;
 
     let mut outputs = BTreeMap::new();
-    for &index in &order {
+    for stage in graph.ordered_stages() {
         if cancellation.is_cancelled() {
             return Err(ExecutionError::Cancelled);
         }
-        let node = &nodes[index];
-        let output = execute_node(node, &source, &outputs)?;
-        outputs.insert(node.id, output);
-        on_node_executed(node.id);
+        let StageOperation::Analysis(operation) = &stage.operation else {
+            return Err(ExecutionError::Unsupported {
+                node: stage.id,
+                kind: stage.operation.kind(),
+            });
+        };
+        let output = execute_analysis(stage.id, operation, &source)?;
+        outputs.insert(stage.id, output);
+        on_node_executed(stage.id);
     }
 
     ensure_publishable(graph.revision, authoritative_revision, cancellation)?;
@@ -210,157 +239,56 @@ fn ensure_publishable(
     })
 }
 
-fn topological_order(
-    nodes: &[Node],
-) -> Result<(BTreeMap<NodeId, usize>, Vec<usize>), ExecutionError> {
-    let mut id_to_index = BTreeMap::new();
-    for (index, node) in nodes.iter().enumerate() {
-        if id_to_index.insert(node.id, index).is_some() {
-            return Err(ExecutionError::Graph(GraphError::DuplicateNode(node.id)));
-        }
+fn reject_unsupported(graph: &GraphRevision) -> Result<(), ExecutionError> {
+    if let Some(stage) = graph
+        .ordered_stages()
+        .find(|stage| stage.operation.kind() != StageKind::Analysis)
+    {
+        return Err(ExecutionError::Unsupported {
+            node: stage.id,
+            kind: stage.operation.kind(),
+        });
     }
-
-    let mut in_degree = vec![0_usize; nodes.len()];
-    let mut dependents = vec![Vec::new(); nodes.len()];
-    for (index, node) in nodes.iter().enumerate() {
-        in_degree[index] = node.inputs.len();
-        for &input_id in &node.inputs {
-            let Some(&upstream_index) = id_to_index.get(&input_id) else {
-                return Err(ExecutionError::Graph(GraphError::MissingInput {
-                    node: node.id,
-                    input: input_id,
-                }));
-            };
-            dependents[upstream_index].push(index);
-        }
-    }
-
-    let mut ready = BTreeSet::new();
-    for (index, &degree) in in_degree.iter().enumerate() {
-        if degree == 0 {
-            ready.insert((nodes[index].id, index));
-        }
-    }
-
-    let mut order = Vec::with_capacity(nodes.len());
-    while let Some((_, index)) = ready.pop_first() {
-        order.push(index);
-        for &dependent in &dependents[index] {
-            in_degree[dependent] -= 1;
-            if in_degree[dependent] == 0 {
-                ready.insert((nodes[dependent].id, dependent));
-            }
-        }
-    }
-
-    if order.len() != nodes.len() {
-        let cycle_node = in_degree
-            .iter()
-            .enumerate()
-            .find_map(|(index, &degree)| (degree > 0).then_some(nodes[index].id))
-            .unwrap_or(NodeId(0));
-        return Err(ExecutionError::Graph(GraphError::Cycle(cycle_node)));
-    }
-
-    Ok((id_to_index, order))
+    Ok(())
 }
 
-fn validate_plan(
-    nodes: &[Node],
-    id_to_index: &BTreeMap<NodeId, usize>,
-    order: &[usize],
-    source: &Dataset,
-) -> Result<(), ExecutionError> {
-    let mut source_node: Option<(&Node, u64)> = None;
-    let mut source_count = 0_usize;
-
-    for node in nodes {
-        if let Operation::Source { generation } = node.operation {
-            source_count += 1;
-            source_node = Some((node, generation));
+fn validate_source(graph: &GraphRevision, source: &Dataset) -> Result<(), ExecutionError> {
+    let mut sources = graph.stages().iter().filter_map(|stage| {
+        if let StageOperation::Analysis(Operation::Source { generation }) = stage.operation {
+            Some((stage.id, generation))
+        } else {
+            None
         }
-    }
-
-    let (source_node, expected_generation) = match source_node {
-        Some(found) if source_count == 1 => found,
-        _ => {
-            return Err(ExecutionError::InvalidSourceCount {
-                actual: source_count,
-            });
-        }
+    });
+    let Some((node, expected_generation)) = sources.next() else {
+        return Err(ExecutionError::InvalidSourceCount { actual: 0 });
     };
-    if !source_node.inputs.is_empty() {
-        return Err(ExecutionError::Graph(GraphError::InvalidInputCount {
-            node: source_node.id,
-            expected: 0,
-            actual: source_node.inputs.len(),
-        }));
+    let remaining = sources.count();
+    if remaining > 0 {
+        return Err(ExecutionError::InvalidSourceCount {
+            actual: remaining + 1,
+        });
     }
     if expected_generation != source.source_generation {
         return Err(ExecutionError::SourceGenerationMismatch {
-            node: source_node.id,
+            node,
             expected_generation,
             dataset_generation: source.source_generation,
         });
     }
-
-    for &index in order {
-        let node = &nodes[index];
-        if matches!(node.operation, Operation::Source { .. }) {
-            continue;
-        }
-        if node.inputs.len() != 1 {
-            return Err(ExecutionError::Graph(GraphError::InvalidInputCount {
-                node: node.id,
-                expected: 1,
-                actual: node.inputs.len(),
-            }));
-        }
-        let input_id = node.inputs[0];
-        let upstream_index =
-            *id_to_index
-                .get(&input_id)
-                .ok_or(ExecutionError::Graph(GraphError::MissingInput {
-                    node: node.id,
-                    input: input_id,
-                }))?;
-        let upstream = &nodes[upstream_index];
-        if !matches!(upstream.operation, Operation::Source { .. }) {
-            return Err(ExecutionError::UnsupportedPortConnection {
-                node: node.id,
-                input: input_id,
-                expected: "source",
-                actual: operation_kind(&upstream.operation),
-            });
-        }
-    }
-
     Ok(())
 }
 
-fn execute_node(
-    node: &Node,
-    source: &Arc<Dataset>,
-    outputs: &BTreeMap<NodeId, ExecutionOutput>,
+fn execute_analysis(
+    node: NodeId,
+    operation: &Operation,
+    dataset: &Arc<Dataset>,
 ) -> Result<ExecutionOutput, ExecutionError> {
-    match &node.operation {
-        Operation::Source { generation } => {
-            if *generation != source.source_generation {
-                return Err(ExecutionError::SourceGenerationMismatch {
-                    node: node.id,
-                    expected_generation: *generation,
-                    dataset_generation: source.source_generation,
-                });
-            }
-            Ok(ExecutionOutput::Source(Arc::clone(source)))
-        }
+    match operation {
+        Operation::Source { .. } => Ok(ExecutionOutput::Source(Arc::clone(dataset))),
         Operation::Surface => {
-            let dataset = require_source_input(node, outputs)?;
-            let result =
-                extract_hex_surface(dataset).map_err(|source| ExecutionError::Operator {
-                    node: node.id,
-                    source,
-                })?;
+            let result = extract_hex_surface(dataset)
+                .map_err(|source| ExecutionError::Operator { node, source })?;
             Ok(ExecutionOutput::Surface(result))
         }
         Operation::Slice {
@@ -368,7 +296,6 @@ fn execute_node(
             offset,
             field,
         } => {
-            let dataset = require_source_input(node, outputs)?;
             let result = slice_hex(
                 dataset,
                 Plane {
@@ -377,19 +304,12 @@ fn execute_node(
                 },
                 field,
             )
-            .map_err(|source| ExecutionError::Operator {
-                node: node.id,
-                source,
-            })?;
+            .map_err(|source| ExecutionError::Operator { node, source })?;
             Ok(ExecutionOutput::Slice(result))
         }
         Operation::Contour { field, value } => {
-            let dataset = require_source_input(node, outputs)?;
-            let result =
-                contour_hex(dataset, field, *value).map_err(|source| ExecutionError::Operator {
-                    node: node.id,
-                    source,
-                })?;
+            let result = contour_hex(dataset, field, *value)
+                .map_err(|source| ExecutionError::Operator { node, source })?;
             Ok(ExecutionOutput::Contour(result))
         }
         Operation::Threshold {
@@ -397,64 +317,15 @@ fn execute_node(
             minimum,
             maximum,
         } => {
-            let dataset = require_source_input(node, outputs)?;
-            let result = threshold_cells(dataset, field, *minimum, *maximum).map_err(|source| {
-                ExecutionError::Operator {
-                    node: node.id,
-                    source,
-                }
-            })?;
+            let result = threshold_cells(dataset, field, *minimum, *maximum)
+                .map_err(|source| ExecutionError::Operator { node, source })?;
             Ok(ExecutionOutput::Threshold(result))
         }
         Operation::Probe { point } => {
-            let dataset = require_source_input(node, outputs)?;
-            let result = probe_hex(dataset, *point).map_err(|source| ExecutionError::Operator {
-                node: node.id,
-                source,
-            })?;
+            let result = probe_hex(dataset, *point)
+                .map_err(|source| ExecutionError::Operator { node, source })?;
             Ok(ExecutionOutput::Probe(result))
         }
-    }
-}
-
-fn require_source_input<'a>(
-    node: &Node,
-    outputs: &'a BTreeMap<NodeId, ExecutionOutput>,
-) -> Result<&'a Dataset, ExecutionError> {
-    if node.inputs.len() != 1 {
-        return Err(ExecutionError::Graph(GraphError::InvalidInputCount {
-            node: node.id,
-            expected: 1,
-            actual: node.inputs.len(),
-        }));
-    }
-    let input_id = node.inputs[0];
-    let upstream =
-        outputs
-            .get(&input_id)
-            .ok_or(ExecutionError::Graph(GraphError::MissingInput {
-                node: node.id,
-                input: input_id,
-            }))?;
-    match upstream {
-        ExecutionOutput::Source(dataset) => Ok(dataset.as_ref()),
-        other => Err(ExecutionError::UnsupportedPortConnection {
-            node: node.id,
-            input: input_id,
-            expected: "source",
-            actual: other.kind(),
-        }),
-    }
-}
-
-fn operation_kind(operation: &Operation) -> &'static str {
-    match operation {
-        Operation::Source { .. } => "source",
-        Operation::Surface => "surface",
-        Operation::Slice { .. } => "slice",
-        Operation::Contour { .. } => "contour",
-        Operation::Threshold { .. } => "threshold",
-        Operation::Probe { .. } => "probe",
     }
 }
 
@@ -462,6 +333,7 @@ fn operation_kind(operation: &Operation) -> &'static str {
 mod tests {
     use super::*;
     use crate::Association;
+    use crate::graph::Node;
     use crate::{VtkDtype, vtk_xml::parse_vtu_ascii};
 
     const F_CUBE: &str = include_str!("../../../fixtures/phase-02/f-cube.vtu");

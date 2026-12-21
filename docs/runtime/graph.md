@@ -6,6 +6,18 @@ A graph edit produces an immutable revision with stable node IDs and typed ports
 
 Cache keys bind source generations, operation versions, normalized parameters, output port, fields, time, ROI, partitions/halos, backend, precision and quality. Share identical in-flight demands with independent consumer interest. Invalidate affected descendants and leave independent branches reusable. A view-only camera change should leave compute keys intact. Explain cache misses, unsupported combinations, full reads, spill and pass counts.
 
+## Stage declarations and revision plans
+
+`GraphRevision::build_stages` accepts a list of `Stage` declarations keyed by stable `NodeId`. The six kinds are Geometry, Mesh, Case, Solve, Verify and Analysis. Each input names an upstream stage, a zero-based output index and the required `PortType`. Declaration validates stage IDs, references, acyclicity and port compatibility. Ready stages are ordered by ID when dependencies leave a choice.
+
+A `PipelineStage` declares its ordered output types and a cost class. Its author supplies a content signature that changes with the implementation version, parameters or external input identity. Analysis wraps the existing `Operation`, which determines the ports, cost and content signature from its parameters or source generation. Analysis sources have an input cost, no dependencies and a Dataset output. Existing operators have a compute cost and each consumes one Dataset.
+
+`GraphRevision::plan` compares the current revision with an optional prior revision. It lists stage IDs to rerun and prior output ports eligible for reuse, both in dependency order. A new stage, a changed declaration or a changed upstream stage invalidates all its outputs. Removed stages are omitted. With no prior revision, every stage is scheduled. Reuse assumes the caller has retained valid outputs from the prior revision. The plan describes eligibility and leaves artifact storage and execution to the caller.
+
+`GraphRevision::build` maps existing nodes to Analysis stages and preserves their graph signature format. `nodes()` exposes the Analysis nodes for existing callers, and `stages()` exposes the full graph. The planner validates port compatibility for legacy graphs before producing a plan. The executor preserves the legacy input-edge error and supports the existing Analysis operations. Executing a graph that contains Geometry, Mesh, Case, Solve or Verify returns `ExecutionError::Unsupported` with the stage ID and kind.
+
+Publication uses the existing revision ticket. A newer revision invalidates older tickets even when graph signatures match or the newer plan can reuse all outputs.
+
 ## Temporal fusion
 
 Group consumers only when source version, data selectors and prerequisites are compatible. Read each legal time/chunk once, execute shared upstream work once, update reducers and release the frame after dependent consumers finish. Track moment state and weights explicitly. Operators with temporal neighborhoods, topology dependence, exact global sort or random access declare their restrictions; surface multipass and spill when required.

@@ -1,0 +1,20 @@
+[package]
+name = "isogaze-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+isogaze-core = { path = "../isogaze-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+schemars = "1"
+rmcp = { version = "3", default-features = false, features = ["macros", "server", "transport-io"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

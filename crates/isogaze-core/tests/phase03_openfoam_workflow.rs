@@ -48,6 +48,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 fn make_channel_project(project_path: &std::path::Path, source_sha256: String) -> PreviewProject {
     let rel = portable_relative_source_path(project_path, channel_pvd()).unwrap();
     PreviewProject {
+        extensions: Default::default(),
         schema_version: PROJECT_SCHEMA_VERSION,
         name: "openfoam-channel-preview".to_string(),
         source_path: rel,

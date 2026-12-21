@@ -34,7 +34,7 @@ Checks are pure functions of their inputs, deterministic and independently testa
 
 A verification report is stored beside the result in the project and contains the result identity and provenance, each check's verdict with evidence values and plots, the overall verdict (the worst individual verdict), and a coverage statement listing what the checks do not establish.
 
-The workbench shows the report next to the result. The CLI prints it as JSON with `isogaze verify`. The agent interface returns it from `verify.report`. A failed result carries its failed label in every view, export and tool result.
+The workbench shows the report next to the result. The CLI prints it as JSON with `isogaze verify`. The agent interface returns it from `verify_report`. A failed result carries its failed label in every view, export and tool result.
 
 ## Defect corpus
 

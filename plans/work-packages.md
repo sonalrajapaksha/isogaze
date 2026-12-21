@@ -28,7 +28,7 @@ Each row is a starting pull request or explicitly named PR series. Split a serie
 | **06A** Add connector contract and OpenFOAM connector | 05E | Pinned-version conformance, supervised run, progress, cancel and read-back on a reference case. |
 | **06B** Add CalculiX connector | 06A | Linear static reference case with result read-back. |
 | **06C** Add verification checks | 06A | One check family per PR with clean and seeded-defect cases; B16 per check. |
-| **06D** Produce verification reports and solve tools | 06B, 06C | `isogaze verify`, `solve.run`, `verify.report` on both solvers. |
+| **06D** Produce verification reports and solve tools | 06B, 06C | `isogaze verify`, `solve_run`, `verify_report` on both solvers. |
 | **07A** Add gmsh connector | 06A | STEP to mesh with quality metrics exported for both solvers. |
 | **07B** Add case document and templates | 06D | Validation refusals and generated input for both P0 classes. |
 | **07C** Wire pipeline stages with reuse | 07A, 07B, 05E | Full local loop from one project; B15; stage reuse on parameter change. |

@@ -1,3 +1,4 @@
+use isogaze_core::resources::available_disk_bytes;
 #[cfg(unix)]
 use isogaze_core::resources::{
     ContainmentMode, ContainmentPolicy, SupervisedOutcome, platform_containment_capabilities,
@@ -5,8 +6,7 @@ use isogaze_core::resources::{
 };
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use isogaze_core::resources::{
-    HostMemorySnapshot, MemoryPolicy, available_disk_bytes, host_memory_snapshot,
-    process_memory_usage,
+    HostMemorySnapshot, MemoryPolicy, host_memory_snapshot, process_memory_usage,
 };
 use isogaze_core::{
     execution::{ExecutionError, estimate_graph_peak_bytes, execute_graph_admitted},
@@ -142,6 +142,11 @@ fn budgeted_cache_reserves_memory_and_separates_canonical_keys() {
     assert_eq!(cache.bytes(), 6);
     drop(cache);
     assert_eq!(budget.used().memory, 0);
+}
+
+#[test]
+fn available_disk_bytes_reports_free_space_on_every_supported_platform() {
+    assert!(available_disk_bytes(std::env::temp_dir()).unwrap() > 0);
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -387,15 +392,22 @@ fn unresponsive_cpu_worker_ignoring_sigterm_is_force_killed_within_grace_period(
     assert!(caps.process_group_termination);
     assert!(caps.graceful_term_then_kill);
 
+    let ready = std::env::temp_dir().join(format!("isogaze-sigterm-ready-{}", std::process::id()));
+    let _ = std::fs::remove_file(&ready);
     let token = CancellationToken::default();
     let cancel = token.clone();
+    let ready_marker = ready.clone();
     let trigger = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(120));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !ready_marker.exists() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
         cancel.cancel();
     });
     let mut cmd = Command::new("python3");
     cmd.arg("-c")
-        .arg("import signal,time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nwhile True:\n x=0\n for i in range(10000): x+=i\n");
+        .arg("import signal,sys\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nopen(sys.argv[1], 'w').close()\nwhile True:\n x=0\n for i in range(10000): x+=i\n")
+        .arg(&ready);
     let policy = ContainmentPolicy {
         mode: ContainmentMode::ProcessGroup,
         grace_period: Duration::from_millis(250),
@@ -403,6 +415,7 @@ fn unresponsive_cpu_worker_ignoring_sigterm_is_force_killed_within_grace_period(
     };
     let outcome = supervise_adapter_with_policy(&mut cmd, &token, policy).unwrap();
     trigger.join().unwrap();
+    let _ = std::fs::remove_file(&ready);
     match outcome {
         SupervisedOutcome::Cancelled {
             escalated_to_kill,

@@ -11,3 +11,5 @@ Requires Phase 04. Use the [agent interface](../docs/agent/interface.md), [graph
 Exit with an MCP client test that drives inspect → slice → probe → export over stdio, matching CLI output, B09 cancel timing through MCP, and a passing B17 suite for the Phase 05 tools.
 
 Carry-over from Phase 04: release-grade repeat runs on reference configurations move to the Phase 09 entry gate.
+
+See the [Phase 05 status](../docs/product/phase-05-status.md) for implementation evidence. Carried to Phase 06: agent access to adapter-backed formats (OpenFOAM, VTKHDF, Exodus) and isolated-worker B09 timing through MCP both need a filesystem isolation boundary for indirect reads, which the solver connectors also require.

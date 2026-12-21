@@ -16,14 +16,14 @@ Each tool declares:
 
 | Field | Meaning |
 | --- | --- |
-| Name and version | Stable identifier, for example `catalog.inspect@1`. A breaking change gets a new version. |
+| Name and version | Stable identifier, for example `catalog_inspect@1`. A breaking change gets a new version. |
 | Input schema | JSON Schema for arguments. Inputs are parsed into core types at the boundary and rejected before any work starts. |
 | Output schema | JSON Schema for the result. Results carry handles, summaries and bounded samples, never full arrays or meshes. |
 | Cost class | `instant` (metadata only), `bounded` (admitted under the resource budget), or `long` (job with progress and cancel). |
 | Side effects | `none`, `writes-outputs`, `starts-process` or `changes-design`. |
 | Permission | The scope entry an agent needs before the tool runs. |
 
-Every result includes the request ID, project revision, source generations, completeness, quality (exact or preview), provenance and warnings, using the fields the [graph](../runtime/graph.md) and [jobs](../runtime/jobs.md) specs define. `long` tools return a job handle at once. Agents poll `job.status` or subscribe to progress notifications, and call `job.cancel` to stop.
+Every result includes the request ID, project revision, source generations, completeness, quality (exact or preview), provenance and warnings, using the fields the [graph](../runtime/graph.md) and [jobs](../runtime/jobs.md) specs define. `long` tools return a job handle at once. Agents poll `job_status` for the current state and call `job_cancel` to stop.
 
 ## Phase 05 tools
 
@@ -31,16 +31,16 @@ Phase 05 exposes the capabilities the core already has. Later phases add pipelin
 
 | Tool | Cost | Side effects | Backed by |
 | --- | --- | --- | --- |
-| `catalog.inspect` | instant | none | `catalog`, `vtk_series`, `vtk_multiblock`, `adapter::inspect_adapter` |
-| `dataset.validate` | bounded | none | `validate` CLI path |
-| `field.stats` | long | none | `field-stats` streaming path, admission budgets |
-| `operator.slice`, `operator.contour`, `operator.threshold`, `operator.probe`, `operator.surface` | bounded | none | `graph::Operation`, `execution::execute_graph_admitted` |
-| `series.history` | long | none | `vtk_series` point history |
-| `project.read` | instant | none | `project::LoadedProject` |
-| `export.result` | long | writes-outputs | `export` with atomic commit |
-| `job.status`, `job.cancel` | instant | none | `graph::CancellationToken`, job queue |
+| `catalog_inspect` | instant | none | `catalog`, `vtk_series`, `vtk_multiblock`, `adapter::inspect_adapter` |
+| `dataset_validate` | bounded | none | `validate` CLI path |
+| `field_stats` | long | none | `field-stats` streaming path, admission budgets |
+| `operator_slice`, `operator_contour`, `operator_threshold`, `operator_probe`, `operator_surface` | bounded | none | `graph::Operation`, `execution::execute_graph_admitted` |
+| `series_history` | long | none | `vtk_series` point history |
+| `project_read` | instant | none | `project::LoadedProject` |
+| `export_result` | long | writes-outputs | `export` with atomic commit |
+| `job_status`, `job_cancel` | instant | none | `graph::CancellationToken`, job queue |
 
-Phase 06 adds `solve.run`, `verify.run` and `verify.report`. Phase 07 adds `mesh.generate` and `case.write`. Phase 08 adds `proposal.submit` and `proposal.status`.
+Phase 06 adds `solve_run`, `verify_run` and `verify_report`. Phase 07 adds `mesh_generate` and `case_write`. Phase 08 adds `proposal_submit` and `proposal_status`.
 
 ## Scope and approval
 
@@ -62,3 +62,46 @@ Tools return typed errors with a stable code, a message and a suggested next act
 - B09 cancel timing holds for `long` tools called through MCP.
 - B17 adversarial suite: path escapes, out-of-scope tools, oversized requests and injected instructions in file contents are refused and journaled.
 - An MCP client test drives a full inspect → slice → probe → export session over stdio.
+
+## Local project configuration
+
+Add an `agent_scope` object to the saved project JSON before starting `isogaze agent serve --project project.json`. An absent scope grants zero tools. The server snapshots the project and scope at startup. Restart it after editing either.
+
+```json
+{
+  "agent_scope": {
+    "readable_roots": ["data"],
+    "writable_roots": ["outputs"],
+    "allowed_tools": [
+      "catalog_inspect",
+      "dataset_validate",
+      "field_stats",
+      "operator_slice",
+      "operator_probe",
+      "project_read",
+      "export_result",
+      "job_status",
+      "job_cancel"
+    ],
+    "budget": {
+      "memory_bytes": 536870912,
+      "disk_bytes": 16777216,
+      "wall_time_ms": 30000,
+      "concurrent_processes": 2
+    },
+    "approval": {
+      "starts_process_requires_approval": true
+    }
+  }
+}
+```
+
+Create the listed directories before serving. Relative roots and tool paths resolve from the directory containing the project manifest. The server and native readers check canonical paths. PVD frame and VTM leaf references also stay within their manifest directories. Exports require an existing authorized parent directory and a new destination. They use the core exact renderer and a private staging directory, followed by atomic publication that refuses an existing destination.
+
+Request arguments are limited to 16 KiB of serialized JSON. Summaries sample at most 256 items per collection. The response byte limit is 256 KiB. Scope budgets narrow the host's resource limits. Native work keeps its concurrency slot until the worker stops. Wall time requests cooperative cancellation and the terminal status follows worker completion. An accepted export commit wins over a cancellation request at its commit boundary.
+
+MCP tool names are unversioned identifiers such as `operator_slice`. The tool list exposes the schema and version together. A long tool returns a job ID in the result's `data` object. Poll `job_status` for the terminal result or error and pass the same ID to `job_cancel`. The server retains up to 256 jobs per session and evicts the oldest finished job when space is needed.
+
+The journal is the adjacent `<project filename>.agent.jsonl` file. Entries share a request ID across receipt and terminal decision. Oversized requests record their size in place of their argument payload. Once an export publishes an artifact, a journal append failure appears as a warning on the successful export result. Keep the project directory and journal under engineer control. Saving a loaded project carries its own agent scope and other extension fields forward. Saving back to the original manifest also preserves additional extension keys from disk, while the loaded project determines the entire agent scope. A new project starts with no agent scope. Relative roots resolve from the new manifest directory.
+
+Scoped stdio currently supports the native VTU, PVD and VTM paths. Adapter-backed formats require filesystem isolation for their subprocess and indirect file reads. The service refuses those calls with a typed permission error while the standalone CLI retains its adapter commands.

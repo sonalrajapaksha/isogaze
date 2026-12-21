@@ -772,12 +772,7 @@ mod tests {
             std::env::temp_dir().join(format!("isogaze-browser-persist-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir(&dir).unwrap();
-        unsafe {
-            std::env::set_var(
-                isogaze_core::multiblock_cache::INDEX_CACHE_DIR_ENV,
-                dir.join("cache"),
-            )
-        };
+        isolate_cache();
         let manifest = dir.join("mesh.vtm");
         fs::write(&manifest, r#"<VTKFile type="vtkMultiBlockDataSet"><vtkMultiBlockDataSet><Block index="0"><DataSet index="0" file="a.vtu"/><DataSet index="1" file="b.vtu"/></Block></vtkMultiBlockDataSet></VTKFile>"#).unwrap();
         let mut browser = MultiblockBrowser::default();
