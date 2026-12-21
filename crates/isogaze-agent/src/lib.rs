@@ -218,3 +218,6 @@ mod operations;
 mod service;
 
 pub use service::Agent;
+
+mod mcp;
+pub use mcp::serve;

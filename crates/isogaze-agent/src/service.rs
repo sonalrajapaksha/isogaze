@@ -269,3 +269,22 @@ impl Agent {
         }
     }
 }
+
+impl Agent {
+    pub(crate) fn job_active(&self, id: u64) -> bool {
+        self.0
+            .jobs
+            .lock()
+            .expect("job lock poisoned")
+            .get(&id)
+            .is_some_and(|job| job.result.is_none())
+    }
+
+    pub(crate) fn cancel_jobs(&self) {
+        for job in self.0.jobs.lock().expect("job lock poisoned").values() {
+            if job.result.is_none() {
+                job.token.cancel();
+            }
+        }
+    }
+}
