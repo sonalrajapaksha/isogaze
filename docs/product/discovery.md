@@ -1,6 +1,6 @@
 # Discovery and commercial validation
 
-[Master §§1–2, 14–15](../../ParaView-Alternative-Master-Spec.md)
+[Master §§1–2, 14–15](../archive/paraview-alternative-master-spec.md)
 
 Interview 10–15 CFD/FEA users across labs and consultancies. Capture last real failure or slow workflow, solver and exporter versions, frequency, data shape, workarounds, acceptable latency, and switching constraints. Ask about evaluation participation and permission for each dataset separately. Record sample limitations and anonymize external reports.
 

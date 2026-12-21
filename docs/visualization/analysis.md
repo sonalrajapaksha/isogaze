@@ -1,6 +1,6 @@
 # Linked charts, time and comparison
 
-[Master §6](../../ParaView-Alternative-Master-Spec.md) · VIS-03, VIS-04
+[Master §6](../archive/paraview-alternative-master-spec.md) · VIS-03, VIS-04
 
 Charts support line, scatter, bar, histogram, and time/XY/probe series. Use titled axes with units and scientific scales, inspectable values and sources, tooltip precision, multiple axes with explicit scaling, and legends that carry selection identity. The virtual table keeps typed sorting and stable row identity. Brushing propagates stable IDs/time and selection group to linked views with origin information so feedback loops cannot reissue the same edit. Display decimation preserves extrema and remains independent of raw export.
 

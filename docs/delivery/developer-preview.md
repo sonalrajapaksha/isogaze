@@ -4,7 +4,7 @@
 
 ## Scope and artifact status
 
-Phase 03 distributes **unsigned, portable CI workflow artifacts** for pull requests to `main` and on manual dispatch via [Developer Preview Artifacts](../../.github/workflows/preview-artifacts.yml) (read-only `contents: read`, no release publishing). Signed installers, notarization, SBOMs, and auto-update rollback remain Phase 07 scope.
+Phase 03 distributes **unsigned, portable CI workflow artifacts** for pull requests to `main` and on manual dispatch via [Developer Preview Artifacts](../../.github/workflows/preview-artifacts.yml) (read-only `contents: read`, no release publishing). Signed installers, notarization, SBOMs, and auto-update rollback remain Phase 09 scope.
 
 | Platform | Runner | Archive format | Binaries |
 | --- | --- | --- | --- |

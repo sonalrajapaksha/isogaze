@@ -1,33 +1,42 @@
 # System architecture and boundary contracts
 
-[Master §11](../../ParaView-Alternative-Master-Spec.md) · [Architecture decisions](decisions/README.md)
+[Master §4](../../Master-Spec.md) · [Archived master §11](../archive/paraview-alternative-master-spec.md) · [Architecture decisions](decisions/README.md)
 
 ```mermaid
 flowchart LR
-    UI[Desktop UI] --> CMD[Project and command service]
-    CLI[CLI and Python] --> CMD
-    CMD --> STATE[Manifest and journal]
-    CMD --> PLAN[Typed graph planner]
-    PLAN --> RUN[Resource scheduler]
-    RUN --> IO[Catalog and reader workers]
-    RUN --> K[CPU, GPU and compatibility kernels]
+    AGENT[MCP agent] --> TOOLS[isogaze-agent]
+    UI[isogaze-desktop] --> CMD[Command service in isogaze-core]
+    CLI[isogaze CLI] --> CMD
+    TOOLS --> CMD
+    CMD --> STATE[Project manifest and journal]
+    CMD --> PLAN[Typed pipeline graph]
+    PLAN --> RUN[Scheduler and budgets]
+    RUN --> SUP[Adapter supervisor]
+    SUP --> PIPE[isogaze-pipeline: gmsh, OpenFOAM, CalculiX]
+    RUN --> IO[Catalog and readers]
     IO --> DATA[Immutable mesh and field chunks]
-    K --> DATA
+    PIPE --> IO
+    DATA --> K[Operators]
+    K --> VER[isogaze-verify]
     DATA --> VIEW[Render and charts]
-    DATA --> OUT[Exact export]
-    RUN -. P1/P2 .-> WORKER[Remote and cluster worker]
+    VER --> STATE
 ```
 
-| Boundary | Owns | Contract |
-| --- | --- | --- |
-| app-ui / app-state | Event loop, commands, view state, project revisions and undo | Render immutable snapshots. Cheap view edits cannot invalidate analytical results. GUI, CLI and Python submit equivalent validated commands. |
-| sci-data / sci-io | Typed chunks, schemas, ownership, field selection and I/O | Catalog precedes payload requests. Reader handles bind source generation and capabilities. Invalid offsets/types fail before allocating dependent buffers. |
-| sci-graph / sci-runtime | Type checks, plans, jobs, budgets, caching and traces | Planner accepts demands and returns execution requirements. Scheduler admits under bounded leases and preserves revision/cancel invariants. |
-| sci-kernels / sci-gpu | Algorithm definitions and validated implementations | Explicit method, precision, supported data and partition behavior. GPU facilities expose device limits and recovery outcomes. |
-| sci-render / sci-charts / sci-export | Visual representation and output boundaries | Rendering may consume labeled approximations. Analytical outputs request validated precision and full selected resolution from the planner. |
-| sci-protocol / sci-worker | Isolated native operations and later remote execution | Version negotiation and bounded framed messages. Large payloads travel as typed chunks. Isolate faults and prohibit worker access beyond job scope. |
-| sci-cli / sci-python / sci-tests / sci-bench | Automation, compatibility and evidence | Shared contracts and fixtures across surfaces. Benchmark and validation tools remain independently runnable. |
+## Crates
 
-The names above are proposed boundaries. Create crates as implementation lands. The command service owns graph mutation. The executor publishes immutable results. A request carries request/session IDs, graph and source generations, demanded node output, fields/time/ROI, precision, quality, resource budget and cancellation identity. A result returns schema version, typed handles, completeness, effective quality and precision, provenance, warnings, integrity and metrics. Late events and duplicate retries must never create additional commits.
+| Crate | Status | Owns | Contract |
+| --- | --- | --- | --- |
+| `isogaze-core` | Built (Phases 02–04) | Data model, readers, catalog, graph, execution, operators, admission, resources, adapter supervision, projects, publication, export | Catalog precedes payload. Invalid input fails before allocation. Only the current revision publishes. External processes run only under the supervisor. |
+| `isogaze` (CLI) | Built | Headless commands and JSON output | Same graph and kernels as the desktop. Stable exit codes, machine-readable stdout. |
+| `isogaze-desktop` | Built | Workbench, catalog, outline, render, time, jobs | Renders immutable snapshots. Never blocks on I/O or compute. Gains review panels in Phase 08. |
+| `isogaze-agent` | Phase 05 | Tool schemas, boundary parsing, MCP transport, scope enforcement, journal entries | Tools call the command service only. Results carry provenance and quality labels. Out-of-scope calls fail typed. See [agent interface](../agent/interface.md). |
+| `isogaze-pipeline` | Phase 06 | Solver, mesher and geometry connectors, case documents | Pinned tool versions, scoped working directories, supervised runs. See [connectors](../pipeline/connectors.md). |
+| `isogaze-verify` | Phase 06 | Verification checks and reports | Pure, deterministic checks over exact data with predeclared thresholds. See [verification](../science/verification.md). |
 
-Use UI-thread handoffs appropriate for the platform. Share transferable handles, never thread-unsafe GPU objects. The architecture supports optional isolated compatibility adapters and exact CPU execution if a GPU capability is unavailable. Decide Rust/UI/FFI library choices from [recorded decision criteria](decisions/README.md).
+Create a crate only when its first change lands. Split `isogaze-core` only when a boundary above needs it, for example if the agent or pipeline crates would otherwise depend on desktop-only code.
+
+## Shared contracts
+
+The command service owns state changes. The desktop, CLI, Python and agent tools submit equivalent validated commands. A request carries request and session IDs, graph and source generations, the demanded output, fields, time and region, precision, quality, resource budget and cancellation identity. A result returns schema version, typed handles, completeness, effective quality and precision, provenance, verification status, warnings and metrics. Late events and duplicate retries never create extra commits.
+
+Share transferable handles across threads, never thread-unsafe GPU objects. Exact CPU execution stays available when a GPU capability is missing. Record library choices in the [decision register](decisions/README.md).

@@ -1,6 +1,6 @@
 # CLI, Python, exact exports and reports
 
-[Master §§9–10](../../ParaView-Alternative-Master-Spec.md) · API-01, EXP-01, EXP-02
+[Master §§9–10](../archive/paraview-alternative-master-spec.md) · API-01, EXP-01, EXP-02
 
 The CLI supports inspect, validate, convert, execute, benchmark and export. Accept declarative graphs/projects and route to the same planner and kernels as the GUI. JSON mode has no human progress text on stdout; send diagnostics to stderr. Document stable exit categories for success, invalid input, unsupported capability, cancelled job, runtime and I/O failures. Integrate signal cancellation. P0 Python offers build/execute/inspect/export with the same semantic rules and optional installation. P1 adds typed exchange, event subscriptions, sweeps, reusable pipelines and reporting.
 

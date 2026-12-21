@@ -1,6 +1,6 @@
 # Numerical correctness contract
 
-[Master §5](../../ParaView-Alternative-Master-Spec.md) · SCI-01, SCI-02
+[Master §5](../archive/paraview-alternative-master-spec.md) · SCI-01, SCI-02
 
 An exact result uses a validated method at the requested input resolution and within predeclared numerical tolerance. Provenance records versions, backend, effective precision, associations, source coverage, parameters, warnings and quality. A display approximation must carry separate provenance and cannot satisfy exact demands.
 

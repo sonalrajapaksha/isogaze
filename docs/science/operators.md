@@ -1,6 +1,6 @@
 # Scientific operators and acceptance fixtures
 
-[Master §5](../../ParaView-Alternative-Master-Spec.md) · SCI-01, SCI-02
+[Master §5](../archive/paraview-alternative-master-spec.md) · SCI-01, SCI-02
 
 Every operator declares stable ID/version, typed inputs/outputs, associations, units, parameters and defaults, required halos, global/time dependencies, streaming support, estimated resources, cancellation points, validated backends and quality/determinism. A signature rejects unsupported inputs before scheduling. The method choices below identify specification points for the operator author. Record exact conventions and limits before marking an operator supported.
 

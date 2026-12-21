@@ -1,6 +1,6 @@
 # Phase 02 Time-Series Fixture (`F-TIME` Minimal Analytic Slice)
 
-[Master §§4–5, 12–13](../../ParaView-Alternative-Master-Spec.md) · [Canonical data model](model.md) · [Format coverage](formats.md) · [Phase 02 static fixtures](phase-02-fixtures.md) · [Numerical contract](../science/numerics.md) · [Validation plan](../quality/validation.md) · [Phase 02 plan](../../plans/02-core.md)
+[Master §§4–5, 12–13](../archive/paraview-alternative-master-spec.md) · [Canonical data model](model.md) · [Format coverage](formats.md) · [Phase 02 static fixtures](phase-02-fixtures.md) · [Numerical contract](../science/numerics.md) · [Validation plan](../quality/validation.md) · [Phase 02 plan](../../plans/02-core.md)
 
 This record specifies the deterministic analytic 3-frame ParaView Collection (`.pvd`) temporal fixture committed under `fixtures/phase-02/time-series/` for the Phase 02 pressure-history vertical slice. Per [Format coverage](formats.md), passing this fixture establishes support only for the documented single-part, empty-group, local-relative serial ASCII `.pvd` + `.vtu` subset and does not imply general temporal or partitioned collection support.
 

@@ -1,6 +1,6 @@
 # Scientific validation and fixture plan
 
-[Master §§5, 12–13](../../ParaView-Alternative-Master-Spec.md) · SCI-02, REL-03
+[Master §§5, 12–13](../archive/paraview-alternative-master-spec.md) · SCI-02, REL-03
 
 Each fixture record supplies ID, generator or origin and rights, version/seed, checksum, geometry/grids, associations, expected numerical or discrete terms, tested methods and quality, and allowed storage and sharing. Keep deterministic small cases in pull-request CI. Generate scale cases or fetch vetted licensed archives by explicit request under known disk and runtime budgets. Publish size/checksum manifests and use protected storage for private pilot data.
 

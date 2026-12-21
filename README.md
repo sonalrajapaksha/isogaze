@@ -1,14 +1,15 @@
 # Isogaze
 
-Isogaze is a planned Rust-native scientific visualization and post-processing workbench. Its first release targets time-dependent and partitioned CFD and FEA data on a workstation.
+Isogaze is a planned local agentic simulation platform for CFD and FEA engineering. Engineers and agents take a design through meshing, case setup, solving, verification and review on hardware the customer controls. Isogaze drives existing open solvers and attaches a verification report and provenance to every result.
 
+- [Read the master specification](Master-Spec.md)
+- [Read the decision to pivot from post-processing](docs/architecture/decisions/0002-local-agentic-simulation-platform.md)
 - [Start with the specification map](docs/README.md)
-- [Read the proposed master specification](ParaView-Alternative-Master-Spec.md)
 - [Follow the phased build plan](plans/README.md)
 - [Review requirements and acceptance coverage](docs/quality/traceability.md)
 - [Run or extend CI](docs/delivery/ci.md)
 
-The repository contains product specifications and development infrastructure. Product capabilities and performance targets are pending implementation and validation.
+Phases 02–04 built the Rust core: typed data, selective readers for large VTK, OpenFOAM, VTKHDF and Exodus results, a typed graph, resource budgets, supervised adapter processes and a desktop workbench. The agent interface, solver connectors and verification subsystem are planned from Phase 05. Product capabilities and performance targets beyond the recorded phase evidence are pending implementation and validation.
 
 ## Headless Rust slice
 

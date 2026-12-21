@@ -1,6 +1,6 @@
 # Canonical data model
 
-[Master §4](../../ParaView-Alternative-Master-Spec.md) · DAT-01
+[Master §4](../archive/paraview-alternative-master-spec.md) · DAT-01
 
 | Entity | Required contents and invariants |
 | --- | --- |

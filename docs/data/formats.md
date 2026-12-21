@@ -1,6 +1,6 @@
 # Format coverage and compatibility
 
-[Master §4](../../ParaView-Alternative-Master-Spec.md) · DAT-02
+[Master §4](../archive/paraview-alternative-master-spec.md) · DAT-02
 
 All entries are targets. Before advertising a variant, record producer and format versions, encoding/compression, mesh/cell types, arrays and associations, time support, parallel layout, preserved semantics, limitations, write capability and fixtures. Publish the result for each release. Every reader must distinguish unsupported variant, malformed input and partial discovery.
 

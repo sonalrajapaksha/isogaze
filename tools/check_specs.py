@@ -8,12 +8,11 @@ import sys
 from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
-MASTER = ROOT / "ParaView-Alternative-Master-Spec.md"
+MASTER = ROOT / "Master-Spec.md"
 TRACE = ROOT / "docs/quality/traceability.md"
 BENCHMARKS = ROOT / "docs/quality/benchmarks.md"
 LINK = re.compile(r"(?<!!)\[[^\]\n]+\]\(<?([^\s)>]+)>?\)")
-REQUIREMENT = re.compile(r"\b(?:UX|DAT|SCI|VIS|RUN|HPC|LIVE|PROJ|MIG|API|AI|EXP|SEC|REL|OPS|DOC)-\d{2}\b")
-COMPLAINT = re.compile(r"\bC\d{2}\b")
+REQUIREMENT = re.compile(r"\b(?:UX|DAT|SCI|VIS|RUN|HPC|PROJ|API|EXP|SEC|REL|OPS|DOC|AGT|VER|SOL|MESH|CASE|GEO)-\d{2}\b")
 BENCHMARK = re.compile(r"\bB\d{2}\b")
 
 
@@ -62,7 +61,6 @@ def verify_sources(documents, errors):
     trace = list(rows(documents[TRACE]))
     for label, pattern in (
         ("Requirements", REQUIREMENT),
-        ("Complaints", COMPLAINT),
         ("Benchmarks", BENCHMARK),
     ):
         expected = set(pattern.findall(master))

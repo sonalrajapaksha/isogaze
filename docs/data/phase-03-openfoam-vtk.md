@@ -1,6 +1,6 @@
 # Phase 03 OpenFOAM-Derived VTK Fixture and Workflow Validation (`F-FOAM-VTK-PREVIEW`)
 
-[Master §§4–5, 9–10, 12–13](../../ParaView-Alternative-Master-Spec.md) · [Canonical data model](model.md) · [Format coverage](formats.md) · [Phase 02 static fixtures](phase-02-fixtures.md) · [Phase 02 time series](phase-02-time-series.md) · [Numerical contract](../science/numerics.md) · [CLI and exports](../projects/automation-and-export.md) · [Phase 03 plan](../../plans/03-preview.md)
+[Master §§4–5, 9–10, 12–13](../archive/paraview-alternative-master-spec.md) · [Canonical data model](model.md) · [Format coverage](formats.md) · [Phase 02 static fixtures](phase-02-fixtures.md) · [Phase 02 time series](phase-02-time-series.md) · [Numerical contract](../science/numerics.md) · [CLI and exports](../projects/automation-and-export.md) · [Phase 03 plan](../../plans/03-preview.md)
 
 This record specifies the deterministic OpenFOAM-derived VTK XML transient channel-flow fixture (`F-FOAM-VTK-PREVIEW`) committed under `fixtures/phase-03/openfoam-channel/`, together with its exact analytical references, Phase 03 open → slice → plot → export workflow contract, headless/desktop parity verification, and preview subset evidence for `B02`, `B09`, and `B12`.
 
