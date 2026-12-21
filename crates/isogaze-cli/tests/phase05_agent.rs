@@ -1123,11 +1123,23 @@ fn mcp_verification_persists_failed_reports_and_cli_prints_the_same_report() {
     manifest["latest_solve_verification"] = earlier_solve.clone();
     fs::write(&project.manifest, manifest.to_string()).unwrap();
     assert_eq!(client.tool("verify_report", json!({})), earlier_solve);
+    let mut passing = result.clone();
+    passing["verdict"] = json!("pass");
+    manifest["verification_report"] = passing;
+    fs::write(&project.manifest, manifest.to_string()).unwrap();
+    let held_open = isogaze_core::project::PreviewProject::load_safe(&project.manifest).unwrap();
     assert_eq!(
         client.tool("verify_run", json!({"path":"result.json"})),
         result
     );
     assert_eq!(client.tool("verify_report", json!({})), result);
+    held_open
+        .project
+        .save_atomic(&held_open.project_path)
+        .unwrap();
+    let saved: Value = serde_json::from_slice(&fs::read(&project.manifest).unwrap()).unwrap();
+    assert_eq!(saved["verification_report"], result);
+    assert_eq!(saved["latest_solve_verification"], Value::Null);
     let mut manifest: Value =
         serde_json::from_slice(&fs::read(&project.manifest).unwrap()).unwrap();
     manifest["agent_scope"]["writable_roots"] = json!([]);

@@ -1,6 +1,9 @@
 use std::path::Path;
 
-use isogaze_core::project::{LoadedProject, PreviewProject, ProjectError, source_fingerprint};
+use isogaze_core::project::{
+    LoadedProject, PreviewProject, ProjectError, SOLVE_VERIFICATION_EXTENSION as SOLVER_EXTENSION,
+    VERIFICATION_REPORT_EXTENSION as EXTENSION, source_fingerprint,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -14,8 +17,6 @@ use crate::{
     fea_convergence, fea_mesh_quality, fea_reference_comparison,
 };
 
-const EXTENSION: &str = "verification_report";
-const SOLVER_EXTENSION: &str = "latest_solve_verification";
 const REPORT_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
