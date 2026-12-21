@@ -138,6 +138,10 @@ impl Agent {
             Err(error) => return self.finish(id, start, false, Err(error)),
         };
         if args.cost() == Cost::Long {
+            let job_token = CancellationToken::default();
+            if token.is_cancelled() {
+                job_token.cancel();
+            }
             {
                 let mut jobs = self.0.jobs.lock().expect("job lock poisoned");
                 if jobs.len() >= RETAINED_JOBS {
@@ -162,7 +166,7 @@ impl Agent {
                 jobs.insert(
                     id,
                     Job {
-                        token: token.clone(),
+                        token: job_token.clone(),
                         progress: None,
                         result: None,
                     },
@@ -170,7 +174,7 @@ impl Agent {
             }
             let agent = self.clone();
             tokio::spawn(async move {
-                let result = agent.run(id, args, token).await;
+                let result = agent.run(id, args, job_token).await;
                 let result = agent.finish(id, start, false, result);
                 if let Some(job) = agent.0.jobs.lock().expect("job lock poisoned").get_mut(&id) {
                     job.result = Some(result);
@@ -736,5 +740,57 @@ mod tests {
                 .iter()
                 .any(|warning| warning.contains("journal"))
         );
+    }
+
+    #[test]
+    fn a_job_outlives_the_token_of_the_request_that_started_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let source = root.join("cube.vtu");
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu"),
+            &source,
+        )
+        .unwrap();
+        let manifest = root.join("project.json");
+        let project =
+            default_project_for_source(&open_source(&source).unwrap(), &manifest).unwrap();
+        let mut document: Value = serde_json::from_str(&project.to_json().unwrap()).unwrap();
+        document["agent_scope"] = json!({
+            "readable_roots":[root],
+            "writable_roots":[root],
+            "allowed_tools":["field_stats","job_status"],
+            "budget":{"memory_bytes":536870912_u64,"disk_bytes":16777216,"wall_time_ms":30000,"concurrent_processes":2},
+            "approval":{"starts_process_requires_approval":true}
+        });
+        fs::write(&manifest, document.to_string()).unwrap();
+        let agent = Agent::open(&manifest).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let request = CancellationToken::default();
+            let job = agent
+                .call_with_token(
+                    "field_stats",
+                    json!({"path":source,"field":"pressure"}),
+                    request.clone(),
+                )
+                .await
+                .unwrap();
+            request.cancel();
+            let state = loop {
+                let status = agent
+                    .call("job_status", json!({"job_id":job.data["job_id"]}))
+                    .await
+                    .unwrap();
+                if status.data["state"] != "running" && status.data["state"] != "cancel_requested" {
+                    break status.data["state"].clone();
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            };
+            assert_eq!(state, "completed");
+        });
     }
 }
