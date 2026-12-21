@@ -295,34 +295,51 @@ impl Agent {
                 "Request cancelled before execution",
             ));
         }
-        self.0.project.authorize(&mut args)?;
+        let access = self.0.project.authorize(&mut args)?;
+        if matches!(
+            access,
+            Some(crate::scope::AdapterAccess::UnconfinedApproved)
+        ) {
+            self.append(
+                json!({"request_id":id,"decision":"unconfined_adapter_approved",
+                "scope_entry":"agent_scope.approval.allow_unconfined_adapters"}),
+            )?;
+        }
+        let adapter = access.map(operations::adapter_config).transpose()?;
+        let adapter = adapter.as_ref();
         let budget = &self.0.budget;
         let mut generations = Vec::new();
         let mut provenance = Vec::new();
         let data = match args {
             ToolArgs::Inspect(args) => {
                 provenance.push(args.path.display().to_string());
-                let bytes = fs::metadata(&args.path).map_err(ToolError::io)?.len();
-                let _metadata = budget
-                    .reserve(
-                        isogaze_core::resources::Resources {
-                            memory: bytes.saturating_mul(8),
-                            ..Default::default()
-                        },
-                        "catalog metadata",
+                let _metadata = if adapter.is_none() {
+                    let bytes = fs::metadata(&args.path).map_err(ToolError::io)?.len();
+                    Some(
+                        budget
+                            .reserve(
+                                isogaze_core::resources::Resources {
+                                    memory: bytes.saturating_mul(8),
+                                    ..Default::default()
+                                },
+                                "catalog metadata",
+                            )
+                            .map_err(ToolError::admission)?,
                     )
-                    .map_err(ToolError::admission)?;
-                operations::inspect(args, token)?
+                } else {
+                    None
+                };
+                operations::inspect(args, adapter, budget, token)?
             }
             ToolArgs::Validate(args) => {
                 provenance.push(args.path.display().to_string());
-                let data = operations::validate(args, budget, token)?;
+                let data = operations::validate(args, adapter, budget, token)?;
                 generations.extend(data["source_generation"].as_u64());
                 data
             }
             ToolArgs::Stats(args) => {
                 provenance.push(args.path.display().to_string());
-                operations::stats(args, budget, token)?
+                operations::stats(args, adapter, budget, token)?
             }
             ToolArgs::History(args) => {
                 provenance.push(args.path.display().to_string());
@@ -377,7 +394,8 @@ impl Agent {
                     _ => unreachable!("job operations handled before compute"),
                 };
                 provenance.push(path.display().to_string());
-                let (data, generation) = operations::operator(&path, 0, operation, budget, token)?;
+                let (data, generation) =
+                    operations::operator(&path, operation, adapter, budget, token)?;
                 generations.push(generation);
                 data
             }

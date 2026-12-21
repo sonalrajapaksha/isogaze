@@ -204,10 +204,10 @@ record!(StatsResult {
     mean:Option<f64>,
     non_finite:u64,
     file_bytes:u64,
-    bytes_read:u64,
+    bytes_read:Option<u64>,
     tile_kind:String,
-    tile_bytes:u64,
-    reserved:StatsResources,
+    tile_bytes:Option<u64>,
+    reserved:Option<StatsResources>,
     gpu_before:Option<GpuSummary>,
     gpu_during:Option<GpuSummary>,
 });
@@ -269,7 +269,7 @@ record!(ExportResult {
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(untagged)]
 pub enum CompletedData {
-    Stats(StatsResult),
+    Stats(Box<StatsResult>),
     History(HistoryResult),
     Export(ExportResult),
 }

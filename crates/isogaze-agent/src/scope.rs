@@ -9,6 +9,7 @@ use std::{
 use isogaze_core::{
     adapter::AdapterFormat,
     admission::ProductBudgets,
+    confinement::FilesystemConfinement,
     project::{LoadedProject, PreviewProject, source_fingerprint},
     resources::Resources,
 };
@@ -42,6 +43,8 @@ pub struct ComputeBudget {
 #[serde(deny_unknown_fields)]
 pub struct ApprovalRules {
     pub starts_process_requires_approval: bool,
+    #[serde(default)]
+    pub allow_unconfined_adapters: bool,
 }
 
 impl Default for AgentScope {
@@ -58,6 +61,7 @@ impl Default for AgentScope {
             },
             approval: ApprovalRules {
                 starts_process_requires_approval: true,
+                allow_unconfined_adapters: false,
             },
         }
     }
@@ -67,6 +71,11 @@ impl Default for AgentScope {
 struct ManifestScope {
     #[serde(default)]
     agent_scope: AgentScope,
+}
+
+pub(crate) enum AdapterAccess {
+    Confined(Vec<PathBuf>),
+    UnconfinedApproved,
 }
 
 pub(crate) struct ScopedProject {
@@ -164,7 +173,10 @@ impl ScopedProject {
         }
     }
 
-    pub(crate) fn authorize(&self, args: &mut ToolArgs) -> Result<(), ToolError> {
+    pub(crate) fn authorize(
+        &self,
+        args: &mut ToolArgs,
+    ) -> Result<Option<AdapterAccess>, ToolError> {
         let (path, format) = match args {
             ToolArgs::Inspect(args) => (&mut args.path, args.format.as_deref()),
             ToolArgs::Validate(args) => (&mut args.path, args.format.as_deref()),
@@ -178,31 +190,45 @@ impl ScopedProject {
             ToolArgs::Export(args) => {
                 args.destination = self.destination(&args.destination)?;
                 self.source()?;
-                return Ok(());
+                return Ok(None);
             }
             ToolArgs::Project(_) => {
                 self.source()?;
-                return Ok(());
+                return Ok(None);
             }
-            ToolArgs::Status(_) | ToolArgs::Cancel(_) => return Ok(()),
+            ToolArgs::Status(_) | ToolArgs::Cancel(_) => return Ok(None),
         };
         *path = self.source_path(path)?;
-        if format
+        let Some(adapter) = format
             .and_then(AdapterFormat::parse)
             .or_else(|| AdapterFormat::detect_from_path(path))
-            .is_some()
-        {
-            let entry = if self.scope.approval.starts_process_requires_approval {
-                "agent_scope.approval for an isolated adapter process"
-            } else {
-                "adapter filesystem isolation"
-            };
+        else {
+            return Ok(None);
+        };
+        if self.scope.approval.starts_process_requires_approval {
             return Err(ToolError::new(
                 ErrorCode::PermissionDenied,
-                format!("Missing {entry}"),
+                "Missing agent_scope.approval for an adapter process",
             ));
         }
-        Ok(())
+        if matches!(
+            adapter,
+            AdapterFormat::OpenFoam | AdapterFormat::OpenFoamDecomposed
+        ) {
+            self.check_root(path.parent().expect("canonical source has a parent"), false)?;
+        }
+        if FilesystemConfinement::available() {
+            return Ok(Some(AdapterAccess::Confined(
+                self.scope.readable_roots.clone(),
+            )));
+        }
+        if self.scope.approval.allow_unconfined_adapters {
+            return Ok(Some(AdapterAccess::UnconfinedApproved));
+        }
+        Err(ToolError::new(
+            ErrorCode::PermissionDenied,
+            "Adapter filesystem isolation is unavailable and agent_scope.approval.allow_unconfined_adapters is false",
+        ))
     }
 
     fn source_path(&self, path: &Path) -> Result<PathBuf, ToolError> {

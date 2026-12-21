@@ -51,6 +51,20 @@ pub struct FieldStats {
 }
 
 impl FieldStats {
+    pub fn from_buffer(
+        values: &crate::NumericBuffer,
+        token: &CancellationToken,
+    ) -> Result<Self, FieldStreamError> {
+        let mut accumulator = Accumulator::new();
+        for index in 0..values.len() {
+            if index % DEFAULT_TILE_VALUES == 0 && token.is_cancelled() {
+                return Err(FieldStreamError::Cancelled);
+            }
+            accumulator.reduce(&[values.value_f64(index).expect("in bounds")]);
+        }
+        Ok(accumulator.stats)
+    }
+
     pub fn mean(&self) -> Option<f64> {
         (self.count > self.non_finite).then(|| self.sum / (self.count - self.non_finite) as f64)
     }
@@ -105,6 +119,18 @@ struct Accumulator {
 }
 
 impl Accumulator {
+    fn new() -> Self {
+        Self {
+            stats: FieldStats {
+                count: 0,
+                min: f64::INFINITY,
+                max: f64::NEG_INFINITY,
+                sum: 0.0,
+                non_finite: 0,
+            },
+        }
+    }
+
     fn reduce(&mut self, tile: &[f64]) {
         for &value in tile {
             self.stats.count += 1;
@@ -155,15 +181,7 @@ pub fn stream_field_stats(
     let gpu_during = gpu_info();
     let file = File::open(path).map_err(io)?;
     let mut reader = BufReader::with_capacity(READER_BUFFER_BYTES, file);
-    let mut acc = Accumulator {
-        stats: FieldStats {
-            count: 0,
-            min: f64::INFINITY,
-            max: f64::NEG_INFINITY,
-            sum: 0.0,
-            non_finite: 0,
-        },
-    };
+    let mut acc = Accumulator::new();
     let scan = scan_field(
         &mut reader,
         association,

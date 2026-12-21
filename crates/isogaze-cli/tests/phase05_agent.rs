@@ -12,6 +12,8 @@ use std::{
 
 use serde_json::{Value, json};
 
+const TEST_ADAPTER_MEMORY_BYTES: &str = "268435456";
+
 struct Project {
     root: PathBuf,
     manifest: PathBuf,
@@ -74,6 +76,7 @@ fn fixtures() -> PathBuf {
 fn cli(args: &[&str]) -> Value {
     let output = Command::new(env!("CARGO_BIN_EXE_isogaze"))
         .args(args)
+        .env("ISOGAZE_WORKER_MEMORY_BYTES", TEST_ADAPTER_MEMORY_BYTES)
         .output()
         .unwrap();
     assert!(
@@ -94,7 +97,14 @@ struct Client {
 
 impl Client {
     fn open(project: &Project) -> Self {
-        let mut process = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+        Self::open_with(project, |_| {})
+    }
+
+    fn open_with(project: &Project, configure: impl FnOnce(&mut Command)) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_isogaze"));
+        command.env("ISOGAZE_WORKER_MEMORY_BYTES", TEST_ADAPTER_MEMORY_BYTES);
+        configure(&mut command);
+        let mut process = command
             .args(["agent", "serve", "--project"])
             .arg(&project.manifest)
             .stdin(Stdio::piped())
@@ -687,5 +697,324 @@ fn mcp_job_progress_is_reported_through_job_status() {
     assert_eq!(
         mcp.responses.recv_timeout(Duration::from_millis(200)),
         Err(mpsc::RecvTimeoutError::Timeout)
+    );
+}
+
+fn adapter_project() -> Project {
+    let project = Project::new();
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(&project.manifest).unwrap()).unwrap();
+    manifest["agent_scope"]["budget"]["disk_bytes"] = json!(1024 * 1024 * 1024);
+    manifest["agent_scope"]["budget"]["memory_bytes"] = json!(1024 * 1024 * 1024);
+    manifest["agent_scope"]["approval"]["starts_process_requires_approval"] = json!(false);
+    fs::write(&project.manifest, manifest.to_string()).unwrap();
+    project
+}
+
+#[test]
+fn scoped_adapters_match_cli() {
+    if !scoped_vtk_available() {
+        return;
+    }
+    let project = adapter_project();
+    let mut client = Client::open(&project);
+    for fixture in ["openfoam-cube/case.foam", "cube.vtkhdf", "cube.e"] {
+        let path = fixtures().join("phase-04").join(fixture);
+        let cli_path = path.to_str().unwrap();
+        let expected = cli(&["inspect", cli_path]);
+        let actual = client.tool("catalog_inspect", json!({"path":path}));
+        for key in [
+            "source_kind",
+            "backend",
+            "version",
+            "times",
+            "available_arrays",
+            "blocks",
+            "default_block",
+        ] {
+            comparable(&actual[key], &expected[key]);
+        }
+        let expected = cli(&["validate", cli_path]);
+        let actual = client.tool("dataset_validate", json!({"path":path}));
+        for key in ["point_count", "cell_count", "bounds", "fields"] {
+            comparable(&actual[key], &expected[key]);
+        }
+        if fixture.ends_with(".foam") {
+            let selected = client.tool(
+                "dataset_validate",
+                json!({"path":path,"time":1,"cell_arrays":["p"]}),
+            );
+            let expected = cli(&["validate", cli_path, "--time", "1", "--cell-arrays", "p"]);
+            comparable(&selected, &expected);
+        }
+        let field = if fixture.ends_with(".foam") {
+            "p"
+        } else {
+            "pressure"
+        };
+        let job = client.tool(
+            "field_stats",
+            json!({"path":path,"field":field,"association":"cell"}),
+        );
+        let stats = client.complete(job);
+        assert_eq!(stats["state"], "completed", "{stats}");
+        let data = &stats["result"]["data"];
+        let expected = cli(&[
+            "field-stats",
+            fixtures().join("phase-02/f-cube.vtu").to_str().unwrap(),
+            "--field",
+            "pressure",
+            "--association",
+            "cell",
+        ]);
+        for key in [
+            "min",
+            "max",
+            "count",
+            "components",
+            "sum",
+            "mean",
+            "non_finite",
+        ] {
+            comparable(&data[key], &expected[key]);
+        }
+        let surface = client.tool("operator_surface", json!({"path":path}));
+        comparable(&surface["boundary_faces"], &json!(6));
+    }
+}
+
+fn scoped_vtk_available() -> bool {
+    if !isogaze_core::confinement::FilesystemConfinement::available() {
+        eprintln!("skipping scoped VTK evidence: filesystem confinement is unavailable");
+        return false;
+    }
+    let Some(python) = std::env::var_os("ISOGAZE_VTK_PYTHON") else {
+        eprintln!("skipping scoped VTK evidence: set ISOGAZE_VTK_PYTHON to Python with VTK");
+        return false;
+    };
+    let output = Command::new(python)
+        .args(["-I", "-c", "import vtkmodules.vtkCommonCore"])
+        .output()
+        .unwrap();
+    if !output.status.success() {
+        eprintln!(
+            "skipping scoped VTK evidence: VTK unavailable in isolated Python: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    output.status.success()
+}
+
+#[cfg(unix)]
+#[test]
+fn b17_refuses_adapter_paths_through_symlinked_parents() {
+    use std::os::unix::fs::symlink;
+
+    let project = adapter_project();
+    let inside = project.root.join("inside");
+    let outside = project.root.join("outside");
+    fs::create_dir(&inside).unwrap();
+    fs::create_dir(&outside).unwrap();
+    symlink(&outside, inside.join("linked")).unwrap();
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(&project.manifest).unwrap()).unwrap();
+    manifest["agent_scope"]["readable_roots"] = json!([inside]);
+    fs::write(&project.manifest, manifest.to_string()).unwrap();
+    let mut client = Client::open(&project);
+    for name in ["cube.e", "cube.vtkhdf"] {
+        fs::copy(fixtures().join("phase-04").join(name), outside.join(name)).unwrap();
+        let result = client.request(
+            "tools/call",
+            json!({"name":"catalog_inspect",
+            "arguments":{"path":inside.join("linked").join(name)}}),
+        );
+        assert_eq!(
+            result["structuredContent"]["code"], "PermissionDenied",
+            "{result}"
+        );
+    }
+    let records = journal(&project);
+    assert_eq!(
+        records
+            .iter()
+            .filter(
+                |row| row["decision"] == "refused" && row["summary"]["code"] == "PermissionDenied"
+            )
+            .count(),
+        2
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn b17_confines_openfoam_indirect_reads() {
+    use std::os::unix::fs::symlink;
+
+    if !scoped_vtk_available() {
+        return;
+    }
+    let project = adapter_project();
+    let source = fixtures().join("phase-04/openfoam-cube");
+    let case = project.root.join("case");
+    fs::create_dir(&case).unwrap();
+    fs::copy(source.join("case.foam"), case.join("case.foam")).unwrap();
+    fs::create_dir(case.join("0")).unwrap();
+    fs::copy(source.join("0/p"), case.join("0/p")).unwrap();
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(&project.manifest).unwrap()).unwrap();
+    manifest["agent_scope"]["readable_roots"] = json!([case]);
+    fs::write(&project.manifest, manifest.to_string()).unwrap();
+    symlink(source.join("constant"), case.join("constant")).unwrap();
+    let path = case.join("case.foam");
+    let unconfined = cli(&["inspect", path.to_str().unwrap()]);
+    assert!(
+        unconfined["blocks"].as_array().unwrap().len() > 1,
+        "{unconfined}"
+    );
+    let mut client = Client::open(&project);
+    let catalog = client.tool("catalog_inspect", json!({"path":path}));
+    assert_eq!(catalog["blocks"], json!(["internalMesh"]));
+    let validation = client.request(
+        "tools/call",
+        json!({"name":"dataset_validate","arguments":{"path":path}}),
+    );
+    assert_eq!(validation["isError"], true, "{validation}");
+    let records = journal(&project);
+    assert_eq!(
+        records
+            .iter()
+            .filter(|row| row["decision"] == "allowed" || row["decision"] == "refused")
+            .count(),
+        2
+    );
+    assert!(records.iter().any(|row| row["decision"] == "refused"));
+}
+
+fn journal(project: &Project) -> Vec<Value> {
+    fs::read_to_string(project.root.join("project.json.agent.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn mcp_cancel_meets_b09_isolated_targets() {
+    if !scoped_vtk_available() {
+        return;
+    }
+    let project = adapter_project();
+    let staging = project.root.join("staging");
+    fs::create_dir(&staging).unwrap();
+    let worker = project.root.join("unresponsive_worker.py");
+    fs::write(
+        &worker,
+        r#"import os, pathlib, signal, time
+from vtkmodules.vtkCommonCore import vtkVersion
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+pathlib.Path("pid").write_text(str(os.getpid()))
+time.sleep(60)
+"#,
+    )
+    .unwrap();
+    let mut client = Client::open_with(&project, |command| {
+        command
+            .env("TMPDIR", &staging)
+            .env("ISOGAZE_VTK_WORKER", &worker);
+    });
+    let path = fixtures().join("phase-04/cube.vtkhdf");
+    let mut acknowledgement = Vec::new();
+    let mut stop = Vec::new();
+    for _ in 0..20 {
+        let job = client.tool(
+            "field_stats",
+            json!({"path":path,"field":"pressure","association":"cell"}),
+        );
+        let ready = Instant::now() + Duration::from_secs(10);
+        let pid = loop {
+            if let Some(pid) = fs::read_dir(&staging).unwrap().flatten().find_map(|entry| {
+                fs::read_to_string(entry.path().join("pid"))
+                    .ok()
+                    .filter(|pid| !pid.is_empty())
+            }) {
+                break pid;
+            }
+            assert!(
+                Instant::now() < ready,
+                "worker never became ready: {}",
+                client.tool("job_status", job.clone())
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let start = Instant::now();
+        let ack = client.tool("job_cancel", job.clone());
+        acknowledgement.push(start.elapsed());
+        assert_eq!(ack["state"], "cancel_requested", "{ack}");
+        assert_eq!(client.complete(job)["state"], "cancelled");
+        stop.push(start.elapsed());
+        let status = Command::new("/bin/kill")
+            .args(["-0", &pid])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!status.success(), "worker {pid} survived cancellation");
+        assert_eq!(fs::read_dir(&staging).unwrap().count(), 0);
+    }
+    acknowledgement.sort_unstable();
+    stop.sort_unstable();
+    let ack_p95 = acknowledgement[18];
+    let stop_p95 = stop[18];
+    let stop_max = stop[19];
+    eprintln!(
+        "B09 isolated n=20 ack p95={ack_p95:?}, stop p95={stop_p95:?}, stop max={stop_max:?}"
+    );
+    assert!(ack_p95 <= Duration::from_millis(100));
+    assert!(stop_max <= Duration::from_secs(5));
+}
+
+#[test]
+fn unavailable_filesystem_confinement_requires_journaled_approval() {
+    if isogaze_core::confinement::FilesystemConfinement::available() {
+        eprintln!("skipping fallback evidence: filesystem confinement is available");
+        return;
+    }
+    let project = adapter_project();
+    let path = fixtures().join("phase-04/cube.vtkhdf");
+    let mut client = Client::open(&project);
+    let refused = client.request(
+        "tools/call",
+        json!({"name":"catalog_inspect","arguments":{"path":path}}),
+    );
+    assert_eq!(
+        refused["structuredContent"]["code"], "PermissionDenied",
+        "{refused}"
+    );
+    drop(client);
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(&project.manifest).unwrap()).unwrap();
+    manifest["agent_scope"]["approval"]["allow_unconfined_adapters"] = json!(true);
+    fs::write(&project.manifest, manifest.to_string()).unwrap();
+    let mut client = Client::open(&project);
+    let result = client.request(
+        "tools/call",
+        json!({"name":"catalog_inspect","arguments":{"path":path}}),
+    );
+    let records = journal(&project);
+    let approval = records
+        .iter()
+        .find(|row| row["decision"] == "unconfined_adapter_approved")
+        .unwrap();
+    assert_eq!(
+        approval["scope_entry"],
+        "agent_scope.approval.allow_unconfined_adapters"
+    );
+    assert!(
+        records
+            .iter()
+            .any(|row| row["request_id"] == approval["request_id"]
+                && ["allowed", "refused"].contains(&row["decision"].as_str().unwrap_or_default())),
+        "{result}"
     );
 }
