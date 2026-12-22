@@ -193,7 +193,7 @@ The first amd64 cantilever had a sliver with a scaled Jacobian of 0.013. The mes
 | STEP → mesh → case → solve → verify run locally | Met | `isogaze run` completes all five stages from a STEP file, with a passing report for both templates |
 | From one project | Met | One manifest with a `pipeline` entry per problem. The report is stored in that manifest |
 | For both P0 problem classes | Met | Laminar pipe with OpenFOAM and cantilever with CalculiX, on macOS arm64 |
-| With B15 recorded | Recorded. **The overhead target is missed** | [B15](#b15) |
+| With B15 recorded | Recorded. **One of 24 runs misses the overhead target** | [B15](#b15) |
 | Stage reuse shown on a parameter change | Met | [Stage reuse](#stage-reuse) |
 
 ### Stage reuse
@@ -227,7 +227,26 @@ The MCP results of `mesh_generate`, `case_write` and `solve_run` match the CLI f
 
 ### B15
 
-**The target is missed.** The overhead may be at most 2 s, or 10% of the solver time if that is larger. Only 13 of the 24 runs that started a container met it.
+The overhead may be at most 2 s, or 10% of the solver time if that is larger. In the final measurement, 23 of the 24 runs that started a container met it. **The target is missed by one run**, the first of the series, at 2.17 s.
+
+#### Final measurement
+
+Release build of `f7c2436` with the merged default meshes, on the machine described below. Nothing else of this project was running, and the load average was 2.9 to 5.2. Six trials, no run left out, every report passed.
+
+| Template and run | Mesher, median | Solver, median | Overhead, median | Largest overhead | Within target |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Pipe, full | 5.96 s | 14.71 s | 1.73 s | 2.17 s | 5 of 6 |
+| Pipe, parameter change | 0.00 s | 14.18 s | 1.37 s | 1.46 s | 6 of 6 |
+| Pipe, unchanged | 0.00 s | 0.00 s | 0.61 s | 0.65 s | 6 of 6 |
+| Cantilever, full | 0.33 s | 0.38 s | 0.70 s | 0.74 s | 6 of 6 |
+| Cantilever, parameter change | 0.00 s | 0.38 s | 0.45 s | 0.46 s | 6 of 6 |
+| Cantilever, unchanged | 0.00 s | 0.00 s | 0.05 s | 0.06 s | 6 of 6 |
+
+The pipe is the 13,892-prism sweep with 200 iterations. The other five full pipe runs took 1.71 to 1.84 s. The cause of the slower first run was not isolated.
+
+#### First measurement
+
+These runs came before the overhead work and the final meshes. Only 13 of the 24 runs that started a container met the target.
 
 | Template and run | Mesher, median | Solver, median | Overhead, median | Overhead, range | Within target |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -300,13 +319,21 @@ Inspecting, creating, starting and removing a container that only runs `true` to
 
 The largest remaining host cost that grows with the mesh is hashing, at about 180 MB/s and 45 MB for a full run at 80,285 cells. A digest that uses the processor instructions would need a new dependency. Rewriting the existing code gained only 15%, so it is unchanged.
 
-**The final B15 result is still open.** It needs a quiet machine and the merged default meshes.
+Run the measurement again with `cargo build --release -p isogaze --locked` and `python3 tools/measure_b15.py target/release/isogaze`. It exits with 1 when a run misses the target.
 
-Run the measurement again with `cargo build --release -p isogaze --locked` and `python3 tools/measure_b15.py target/release/isogaze`. It exits with 1 when a run misses the target. Repeat it on an idle machine and when the default meshes are final.
+### B09 after the merge
+
+Run alone on `f7c2436`, with 20 trials each for the isolated worker and the solver. All targets were met.
+
+| Job | Acknowledgement p95 | Stop p95 | Longest stop |
+| --- | ---: | ---: | ---: |
+| Native | 0.23 ms | Not reported | 8.3 ms |
+| Isolated worker | 0.68 ms | 2.02 s | 2.02 s |
+| Solver container | 1.60 ms | 71 ms | 75 ms |
 
 ### Review fixes
 
-An independent review of Phase 07 found ten defects. Nine are fixed here. The tenth, the reference radius tolerance of a flow case, belongs to the accuracy work.
+An independent review of Phase 07 found ten defects. Nine are fixed here. The accuracy work fixed the tenth: the declared radius and length of a flow reference are now checked against the mesh facets, not within 10%.
 
 | Defect | Change |
 | --- | --- |
@@ -336,7 +363,7 @@ The accuracy work is merged at `caf17c7`. Swept prism meshes now work through `i
 
 ### Limits and open points
 
-- B15 has no final result. It needs a rerun on a quiet machine when the default meshes are final.
+- B15 misses its target in one of 24 runs, by 0.17 s. Large unswept meshes were not part of the final measurement.
 - An agent with a shell under the engineer's account can record an override. [Trust limits](../security/threat-model.md#mesh-quality-overrides)
 - The stage store keeps one result per stage and holds no history.
 - `isogaze run` has no MCP tool and shows no live progress.
