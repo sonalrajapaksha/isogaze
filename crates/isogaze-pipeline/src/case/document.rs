@@ -448,6 +448,21 @@ impl FlowCase {
         )?;
         if let Some(reference) = self.reference {
             self.require_laminar("reference.radius_m", reference.radius_m)?;
+            let is_developed = |boundary: &FlowBoundary| {
+                matches!(
+                    boundary.condition,
+                    FlowCondition::VelocityInlet {
+                        profile: InletProfile::FullyDeveloped,
+                        ..
+                    }
+                )
+            };
+            if !self.boundaries.iter().any(is_developed) {
+                return Err(CaseError::InconsistentReference {
+                    field: "reference.formula",
+                    detail: "hagen_poiseuille holds for developed flow, and behind a uniform inlet the flow still develops. Set the inlet profile to fully_developed or remove the reference".into(),
+                });
+            }
         }
         Ok(())
     }

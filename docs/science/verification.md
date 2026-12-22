@@ -299,7 +299,9 @@ observed patch names and their field-to-condition maps. Empty lists, unnamed
 or duplicate patches, missing condition maps and differences fail.
 `fea.boundary-consistency@1` requires at least one load region and one
 constraint region, positive node counts for every declared region, and
-affirmative evidence that all rigid body modes are constrained. These
+affirmative evidence that all rigid body modes are constrained. The connector
+takes that evidence from [each body](../pipeline/connectors.md#supported-bodies),
+where only a shared face joins elements into one body. These
 discrete checks use exact comparisons.
 
 ### Analytic reference comparison
@@ -307,7 +309,13 @@ discrete checks use exact comparisons.
 `cfd.reference-comparison@1` compares volume flow with the case-declared
 Hagen–Poiseuille value for fully developed flow in a circular pipe. A
 pressure-driven case compares volume flow with πR⁴Δp/(8μL). The pinned
-velocity-driven pipe compares pressure drop with 8μLU/R². `fea.reference-comparison@3` compares signed transverse tip
+velocity-driven pipe compares pressure drop with 8μLU/R². A version 2 case with
+this reference and a `uniform` inlet is refused, because the flow behind that
+inlet still develops and [its inlet-plane pressure does not converge](#behind-a-uniform-inlet).
+On one pipe (Re 20, L/D 10, tolerance 4%) the verdict changed with the mesh: at
+2.5, 1.25 and 0.8 mm the drop was −5.1%, +2.7% and +6.1% from the formula, so the
+report failed, passed and failed. The version 1 pipe keeps its uniform inlet and
+its own tolerance. `fea.reference-comparison@3` compares signed transverse tip
 displacement with FL³/(3EI) for an Euler–Bernoulli cantilever with a transverse
 tip load. The case supplies the analytic value in the same coordinate and
 sign conventions as the measured value. For an external mesh the measured

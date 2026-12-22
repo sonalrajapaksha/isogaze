@@ -266,6 +266,61 @@ fn an_unsupported_second_body_is_refused() {
     );
 }
 
+fn beam_with_a_tetrahedron(corners: [[f64; 3]; 4]) -> support::Tets {
+    let mut mesh = support::beam(1., 0.04, 0.04, 1, 25);
+    let mut cell = corners.map(|corner| {
+        let shared = mesh.points.iter().position(|point| {
+            point
+                .iter()
+                .zip(corner)
+                .all(|(at, wanted)| (at - wanted).abs() < 1e-9)
+        });
+        shared.unwrap_or_else(|| {
+            mesh.points.push(corner);
+            mesh.points.len() - 1
+        })
+    });
+    if support::signed_volume(cell.map(|node| mesh.points[node])) < 0. {
+        cell.swap(0, 1);
+    }
+    mesh.cells.push(cell);
+    mesh
+}
+
+#[test]
+fn a_body_that_can_swing_on_a_shared_node_or_edge_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let mesh = root.path().join("mesh.inp");
+    let hinge = [0.48, 0.02, 0.02];
+    for (second, held) in [
+        ([0.52, 0.025, 0.02], "3 of 6"),
+        ([0.52, 0.02, 0.02], "5 of 6"),
+    ] {
+        let far = [[0.5, 0.048, 0.], [0.5, 0.048, 0.04]];
+        let hinged = beam_with_a_tetrahedron([hinge, second, far[0], far[1]]);
+        small_beam(&mesh, &hinged);
+        let error = refusal(Template::LinearCantilever.document(), &mesh);
+        assert!(
+            matches!(&error, CaseError::UnderConstrained { detail } if detail.contains(held)),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn a_body_tied_by_three_shared_nodes_out_of_line_is_accepted() {
+    let root = tempfile::tempdir().unwrap();
+    let mesh = root.path().join("mesh.inp");
+    let tied = beam_with_a_tetrahedron([
+        [0.48, 0.02, -0.02],
+        [0.48, 0.02, 0.02],
+        [0.56, 0.02, 0.02],
+        [0.5, 0.07, 0.],
+    ]);
+    small_beam(&mesh, &tied);
+    prepare(Template::LinearCantilever.document(), &mesh).unwrap();
+}
+
 #[test]
 fn a_reference_that_does_not_describe_the_mesh_is_refused() {
     let root = tempfile::tempdir().unwrap();

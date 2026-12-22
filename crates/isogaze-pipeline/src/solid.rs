@@ -3,10 +3,20 @@ use crate::{
     geometry::*, tetmesh::TetMesh,
 };
 use isogaze_verify::{BeamAccuracyInputs, ReferenceBeam};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub(crate) const TRANSVERSE_TOLERANCE: f64 = 1e-3;
 const INDEPENDENCE: f64 = 1e-6;
+const RIGID_MOTIONS: usize = 6;
+const TETRAHEDRON_FACES: [&[usize]; 4] = [&[0, 1, 2], &[0, 1, 3], &[1, 2, 3], &[0, 2, 3]];
+const HEXAHEDRON_FACES: [&[usize]; 6] = [
+    &[0, 1, 2, 3],
+    &[4, 5, 6, 7],
+    &[0, 1, 5, 4],
+    &[1, 2, 6, 5],
+    &[2, 3, 7, 6],
+    &[3, 0, 4, 7],
+];
 
 #[derive(Debug, Clone)]
 pub(crate) enum Elements {
@@ -26,6 +36,13 @@ impl Elements {
         match self {
             Self::Hexahedra(cells) => Box::new(cells.iter().map(|cell| cell.as_slice())),
             Self::QuadraticTetrahedra(cells) => Box::new(cells.iter().map(|cell| cell.as_slice())),
+        }
+    }
+
+    fn corner_faces(&self) -> &'static [&'static [usize]] {
+        match self {
+            Self::Hexahedra(_) => &HEXAHEDRON_FACES,
+            Self::QuadraticTetrahedra(_) => &TETRAHEDRON_FACES,
         }
     }
 }
@@ -310,75 +327,135 @@ fn extent(points: &[Vector]) -> f64 {
         .fold(0., f64::max)
 }
 
+struct Body {
+    nodes: BTreeSet<usize>,
+    centre: Vector,
+    size: f64,
+    held: Vec<[f64; RIGID_MOTIONS]>,
+}
+
+impl Body {
+    fn new(nodes: BTreeSet<usize>, points: &[Vector]) -> Self {
+        let members: Vec<Vector> = nodes.iter().map(|&node| points[node]).collect();
+        Self {
+            nodes,
+            centre: centroid(members.iter().copied()).expect("a body has nodes"),
+            size: extent(&members).max(f64::MIN_POSITIVE),
+            held: Vec::new(),
+        }
+    }
+
+    fn is_supported(&self) -> bool {
+        self.held.len() == RIGID_MOTIONS
+    }
+
+    fn hold(&mut self, point: Vector, axes: [bool; 3]) {
+        let [x, y, z] = scale(subtract(point, self.centre), 1. / self.size);
+        let motions = [
+            [1., 0., 0., 0., z, -y],
+            [0., 1., 0., -z, 0., x],
+            [0., 0., 1., y, -x, 0.],
+        ];
+        for (motion, _) in motions.into_iter().zip(axes).filter(|(_, on)| *on) {
+            if self.is_supported() {
+                return;
+            }
+            let mut rest = motion;
+            for known in &self.held {
+                let shared: f64 = rest.iter().zip(known).map(|(a, b)| a * b).sum();
+                rest.iter_mut()
+                    .zip(known)
+                    .for_each(|(value, other)| *value -= shared * other);
+            }
+            let length = rest.iter().map(|value| value * value).sum::<f64>().sqrt();
+            if length > INDEPENDENCE {
+                self.held.push(rest.map(|value| value / length));
+            }
+        }
+    }
+}
+
 fn require_supported_bodies(
     points: &[Vector],
     elements: &Elements,
     supports: &[Support],
 ) -> Result<(), CaseError> {
-    let mut parent: Vec<usize> = (0..points.len()).collect();
-    fn find(parent: &mut [usize], mut node: usize) -> usize {
-        while parent[node] != node {
-            parent[node] = parent[parent[node]];
-            node = parent[node];
-        }
-        node
-    }
-    for element in elements.iter() {
-        let first = find(&mut parent, element[0]);
-        for &node in &element[1..] {
-            let other = find(&mut parent, node);
-            parent[other] = first;
+    let mut bodies: Vec<Body> = bodies_joined_by_faces(elements)
+        .into_iter()
+        .map(|nodes| Body::new(nodes, points))
+        .collect();
+    let mut bodies_at = vec![Vec::new(); points.len()];
+    for (body, Body { nodes, .. }) in bodies.iter().enumerate() {
+        for &node in nodes {
+            bodies_at[node].push(body);
         }
     }
-    let mut bodies = BTreeMap::<usize, Vec<Vector>>::new();
-    for (node, &point) in points.iter().enumerate() {
-        bodies
-            .entry(find(&mut parent, node))
-            .or_default()
-            .push(point);
+    for support in supports {
+        for &node in &support.nodes {
+            for &body in &bodies_at[node] {
+                bodies[body].hold(points[node], support.axes);
+            }
+        }
     }
-    let count = bodies.len();
-    for (body, members) in bodies {
-        let centre = centroid(members.iter().copied()).expect("a body has nodes");
-        let size = extent(&members).max(f64::MIN_POSITIVE);
-        let mut held = Vec::<[f64; 6]>::new();
-        'supports: for support in supports {
-            for &node in &support.nodes {
-                if find(&mut parent, node) != body {
-                    continue;
-                }
-                let [x, y, z] = scale(subtract(points[node], centre), 1. / size);
-                let motions = [
-                    [1., 0., 0., 0., z, -y],
-                    [0., 1., 0., -z, 0., x],
-                    [0., 0., 1., y, -x, 0.],
-                ];
-                for (motion, _) in motions.iter().zip(support.axes).filter(|(_, on)| *on) {
-                    let mut rest = *motion;
-                    for known in &held {
-                        let shared: f64 = rest.iter().zip(known).map(|(a, b)| a * b).sum();
-                        rest.iter_mut()
-                            .zip(known)
-                            .for_each(|(value, other)| *value -= shared * other);
-                    }
-                    let length = rest.iter().map(|value| value * value).sum::<f64>().sqrt();
-                    if length > INDEPENDENCE {
-                        held.push(rest.map(|value| value / length));
-                    }
-                    if held.len() == 6 {
-                        break 'supports;
+
+    let mut supported: Vec<usize> = (0..bodies.len())
+        .filter(|&body| bodies[body].is_supported())
+        .collect();
+    let mut is_carried = vec![false; points.len()];
+    while let Some(body) = supported.pop() {
+        for node in std::mem::take(&mut bodies[body].nodes) {
+            if std::mem::replace(&mut is_carried[node], true) {
+                continue;
+            }
+            for &other in &bodies_at[node] {
+                if !bodies[other].is_supported() {
+                    bodies[other].hold(points[node], [true; 3]);
+                    if bodies[other].is_supported() {
+                        supported.push(other);
                     }
                 }
             }
         }
-        if held.len() < 6 {
-            return Err(CaseError::UnderConstrained {
-                detail: format!(
-                    "the fixed regions hold {} of 6 rigid motions of one of the {count} connected bodies in the mesh",
-                    held.len()
-                ),
-            });
+    }
+
+    match bodies.iter().find(|body| !body.is_supported()) {
+        None => Ok(()),
+        Some(loose) => Err(CaseError::UnderConstrained {
+            detail: format!(
+                "the fixed regions and the supported bodies hold {} of {RIGID_MOTIONS} rigid motions of one of the {} bodies in the mesh. Elements form one body only where they share a face, so join the bodies over a face or fix each of them",
+                loose.held.len(),
+                bodies.len()
+            ),
+        }),
+    }
+}
+
+fn bodies_joined_by_faces(elements: &Elements) -> Vec<BTreeSet<usize>> {
+    fn find(parent: &mut [usize], mut element: usize) -> usize {
+        while parent[element] != element {
+            parent[element] = parent[parent[element]];
+            element = parent[element];
+        }
+        element
+    }
+    let mut parent: Vec<usize> = (0..elements.len()).collect();
+    let mut open = HashMap::new();
+    for (element, nodes) in elements.iter().enumerate() {
+        for face in elements.corner_faces() {
+            let mut key: Vec<usize> = face.iter().map(|&corner| nodes[corner]).collect();
+            key.sort_unstable();
+            if let Some(other) = open.insert(key, element) {
+                let [a, b] = [element, other].map(|element| find(&mut parent, element));
+                parent[a] = b;
+            }
         }
     }
-    Ok(())
+    let mut bodies = BTreeMap::<usize, BTreeSet<usize>>::new();
+    for (element, nodes) in elements.iter().enumerate() {
+        bodies
+            .entry(find(&mut parent, element))
+            .or_default()
+            .extend(nodes);
+    }
+    bodies.into_values().collect()
 }

@@ -196,6 +196,20 @@ fn nonfinite_and_unphysical_values_are_refused() {
 }
 
 #[test]
+fn a_developed_flow_reference_needs_a_developed_inlet() {
+    let uniform = |case: &mut Value| case["boundaries"][0]["profile"] = json!("uniform");
+    let error = pipe(uniform);
+    assert!(
+        matches!(&error, CaseError::InconsistentReference { field, .. } if *field == "reference.formula"),
+        "{error}"
+    );
+    let mut document: Value = serde_json::from_str(Template::LaminarPipe.document()).unwrap();
+    uniform(&mut document);
+    document.as_object_mut().unwrap().remove("reference");
+    ExternalCase::parse(document.to_string().as_bytes()).unwrap();
+}
+
+#[test]
 fn unsupported_versions_are_refused() {
     for version in [0., 1.5, 3.] {
         let mut document: Value = serde_json::from_str(Template::LaminarPipe.document()).unwrap();

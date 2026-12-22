@@ -51,14 +51,14 @@ Start from a shipped template. `isogaze case template laminar-pipe` and `isogaze
 | Materials | `fluid` with its volume `regions`, density and kinematic viscosity | `materials`, each with volume `regions`, Young's modulus and Poisson ratio |
 | `boundaries` | `velocity_inlet` with a `uniform` or `fully_developed` profile, `pressure_outlet`, `no_slip_wall` | `fixed` on listed `axes`, `surface_force` with the total force vector, `traction_free` |
 | `solver` | `iterations`, `non_orthogonal_correctors`, `pressure_relaxation`, `velocity_relaxation` | `equation_solver`, which must be `direct` |
-| `reference`, optional | `hagen_poiseuille` with radius, length and `relative_tolerance` | `euler_bernoulli_tip_deflection` with length, width, height along the force and `relative_tolerance` |
+| `reference`, optional | `hagen_poiseuille` with radius, length and `relative_tolerance`. Needs a `fully_developed` inlet | `euler_bernoulli_tip_deflection` with length, width, height along the force and `relative_tolerance` |
 
 Units are SI and part of each field name. A field such as `radius_mm` is refused with the name of the supported field. Mesh coordinates are metres.
 
 Validation runs in two steps, both before any process starts:
 
 1. The document alone. This covers field names, types, ranges, versions, region names, duplicate regions and condition counts. The fixed regions together must hold x, y and z.
-2. The document against the mesh. `ExternalCase::check_regions` takes the available region names and kinds. It refuses unknown regions, a boundary used as a volume or the reverse, boundary regions without a condition and volume regions without a material. Binding then checks that inlet and outlet are flat, that a fully developed inlet is circular, that the fixed nodes remove all six rigid motions of every connected body, and that the reference dimensions match the mesh.
+2. The document against the mesh. `ExternalCase::check_regions` takes the available region names and kinds. It refuses unknown regions, a boundary used as a volume or the reverse, boundary regions without a condition and volume regions without a material. Binding then checks that inlet and outlet are flat, that a fully developed inlet is circular, that [every body is supported](#supported-bodies), and that the reference dimensions match the mesh.
 
 Each refusal is a `CaseError` that names the field or region. The CLI exits with 2 for an invalid case and 3 for an unsupported version.
 
@@ -81,6 +81,16 @@ A mesh has two limits, which the reader applies to all of its files together:
 - 8,388,608 entries. Every list length, card value and set member counts, and the reader checks a length or a `GENERATE` range before it allocates memory for it.
 
 A short file can ask for a long list with `N{value}`. The reader accepts that form for label lists such as `owner` and `cellLabels`, and refuses it for `points`, `faces`, `boundary` and `cellZones`. A cancelled run stops reading the mesh. A tetrahedral flow mesh is also charged for its [median dual](#limits-of-the-median-dual), which a cancelled run stops building.
+
+### Supported bodies
+
+A body that can move freely has no unique solution, but CalculiX can still return one without an error. The connector therefore refuses it before the solve.
+
+Elements form one body only where they share a face. A shared node or edge is a hinge. Each body needs six independent restraints. They come from the nodes in `fixed` regions and from nodes that it shares with a body that is already supported. A single shared node gives 3 restraints and a straight shared edge gives 5. Three shared nodes that are not in line give all 6, so such a body is accepted.
+
+The check does not combine unsupported bodies. A group of bodies that hold each other up only together, such as a hinged triangle, is refused although it could be stable. Join its bodies over faces or fix each of them.
+
+On a cantilever with a loose tetrahedron on one node, the earlier check found no fault. The report passed while the tetrahedron moved 4.1 mm, 5.5 times the tip deflection.
 
 ### Generated conditions
 

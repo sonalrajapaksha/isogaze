@@ -347,6 +347,13 @@ An independent review of Phase 07 found ten defects. Nine are fixed here. The ac
 | An interrupted first run blocked the store | The next run [recovers it](../projects/persistence.md#stage-store) |
 | Changed stage code reused old output | Each stage has a [revision](../runtime/graph.md#pipeline-stage-reuse) |
 
+The review of the pull request found two more cases that could pass by mistake. Neither changes a stored result, because every run checks the case and the mesh first, so no stage revision changed.
+
+| Defect | Change |
+| --- | --- |
+| A body that touched a supported one at a single node or edge counted as supported | [Only a shared face joins elements](../pipeline/connectors.md#supported-bodies), and a loose body is refused |
+| The developed-flow formula judged a flow behind a uniform inlet, so the verdict depended on the mesh | [Refused](../science/verification.md#analytic-reference-comparison) in version 2 cases |
+
 ### Accuracy checks
 
 The accuracy work is merged at `caf17c7`. Swept prism meshes now work through `isogaze run`, `mesh_generate`, `case_write` and `solve_run`. The stage revisions are 3 for `Mesh`, 5 for `Case`, 4 for `Solve` and 9 for `Verify`, so stored stages from earlier builds run again.
