@@ -145,3 +145,72 @@ The U-bend cannot be swept along one direction. It has R 4 mm, a bend radius of 
 | Gradient between 120° and 165° against Ito (1959), `21.5 De / (1.56 + log₁₀ De)^5.73` times the straight-pipe gradient | 0% | −8 to +8% |
 
 Ito's formula is for fully developed flow in a coil and holds for 13.5 < De < 2000. The flow here may not be fully developed at 120°, and scaling with the Dean number alone is approximate when the bend is tight. The range allows for both.
+
+## Second round results
+
+Each case ran once. Up to three solves ran side by side with other work, so the times are not a benchmark. Every case passed `cfd.residuals`.
+
+| Case | Cells in the source mesh | Error | Predicted range | Inside | Container peak |
+| --- | ---: | ---: | --- | --- | ---: |
+| Thin oil pipe, Re 60 | 111,615 tetrahedra | −1.10% | −1.4 to −0.6% | Yes | 130 MiB |
+| Wide air pipe, Re 500 | 137,290 tetrahedra | −1.16% | −2.2 to −0.8% | Yes | 158 MiB |
+| Narrow water pipe, Re 1200 | 165,779 tetrahedra | −1.92% | −3.0 to −1.0% | Yes | 189 MiB |
+| Swept fast pipe, Re 1000 | 16,308 prisms | −0.28% | −0.5 to 0% | Yes | 48 MiB |
+| Swept long pipe, Re 300 | 41,208 prisms | −0.05% | −0.2 to +0.05% | Yes | 104 MiB |
+
+In the narrow water pipe the gradient between 70% and 95% of the length is +1.32%, and in the wide air pipe +0.73%. The total is negative because the ends pull the other way. Part of the agreement in the total is therefore cancellation, and a long unswept pipe at high Reynolds number can read high.
+
+| U-bend mesh | Tetrahedra | Total drop | Bend gradient against Ito | Container peak |
+| --- | ---: | ---: | ---: | ---: |
+| `D/10` | 46,900 | 1.6763 Pa | +5.39% | 63 MiB |
+| `D/12.8` | 95,015 | 1.6968 Pa | +5.02% | 121 MiB |
+| `D/16` | 176,513 | 1.7141 Pa | +5.22% | 196 MiB |
+
+The gradient is inside its range. The total rises with each mesh and by less each time, 1.2% and then 1.0%, as predicted. The prediction for the extrapolated value holds in form only. A second-order fit to the three meshes gives an error of −1.3% at `D/16`, inside the range of −3 to 0%. The observed order is 0.3, so these meshes do not show second-order convergence and that fit is not reliable. First-order extrapolation from the two finest meshes gives −3.9%. Use 4% as the discretisation uncertainty of the bend. A finer mesh does not fit in the 256 MiB limit.
+
+### First-round cases with the new settings
+
+These cases are no longer held out, because the misses led to the new settings.
+
+| Case | First round | Now |
+| --- | ---: | ---: |
+| Viscous pipe | +0.066% | −0.007% |
+| Short air pipe | +0.587% | −0.216% |
+| Fast water pipe | +1.001% | −0.285% |
+| Short air pipe, tetrahedra | +6.878% | −1.812% |
+
+## Supported range
+
+- **Straight round pipes, swept.** Within 0.4% from Re 1 to 1500 and L/D 5 to 30 at the default density.
+- **Straight round pipes, tetrahedra at `D/16`.** Within 2% up to Re 1200 on the held-out cases, and 2.5% at Re 1500 on the reference pipe.
+- **A bend.** One case, Re 200 and bend radius 5 R: 5% from a published correlation, with a discretisation uncertainty of about 4%. This does not show accuracy at other Reynolds numbers or tighter bends.
+- **Junctions, branches, sudden changes of section and other complex parts.** No evidence. Results on straight pipes and beams do not transfer to them.
+- **Beams.** Within 0.4% of a three-dimensional solution. Comparison with Euler-Bernoulli theory also includes the error of that theory.
+
+## Which mesh to use
+
+| Part | Default | Quick test |
+| --- | --- | --- |
+| Straight pipe | Sweep, 56 edges per turn | Sweep, 40 edges per turn: 5,024 cells, at most 0.6% on the reference pipe |
+| Flow in a part that cannot be swept | Tetrahedra at `D/16` | `D/12.5`: 1.5% to Re 200 and 3.2% at Re 1500 on the reference pipe |
+| Beam | Half of the thinnest side | The same mesh, which solves in under a second |
+
+## Tolerances
+
+Proposed and committed before the final confirming run. Both are tighter than before.
+
+| Template | Before | Now | Reason |
+| --- | ---: | ---: | --- |
+| Laminar pipe | 8% | 4% | The largest error at the default density is 2.5%, at Re 1500 on tetrahedra. The coarse generated test meshes give −3.7% and −2.0% |
+| Linear cantilever | 3% | 1.5% | The largest held-out difference from Euler-Bernoulli inside the range of that theory is 1.35%, at L/h 5 |
+
+The flat beam (−3.4%) must fail against Euler-Bernoulli, because the theory does not hold for it. The version 1 cases keep their own tolerances.
+
+## Version 1 wedge
+
+The version 1 result stays at 0.323424 Pa, 1.07% above theory. It uses first-order boundary treatment at the inlet, where a uniform inlet pressure gradient of zero is wrong for developed flow. The external-mesh path removes the same kind of error with `fixedFluxExtrapolatedPressure` and a profile solved on the section. A future version of the wedge case could adopt both. Changing version 1 would break its reference.
+
+## Related work
+
+- Cortellessa, Giacomini and Huerta ([arXiv 2501.00450](https://arxiv.org/abs/2501.00450)) report that the cell-centred solver of OpenFOAM stops improving on triangular meshes, and reaches second order only on structured orthogonal quadrilaterals. Their cases and settings differ from ours, and they did not test pipes, prisms or polyhedra.
+- Domino, Sakievich and Barone (2018, [doi 10.1016/j.compfluid.2018.12.002](https://doi.org/10.1016/j.compfluid.2018.12.002)) report, in the abstract, that hexahedra are better for aligned laminar flow and that prisms are nearly the same.

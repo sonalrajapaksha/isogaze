@@ -637,9 +637,11 @@ fn viscous_pipe() {
 }
 
 #[test]
-#[ignore = "held out"]
 fn short_air_pipe() {
-    SHORT_AIR_PIPE.solve();
+    let Some(error) = SHORT_AIR_PIPE.solve() else {
+        return;
+    };
+    assert!(error.abs() < 0.005);
 }
 
 #[test]
@@ -683,9 +685,11 @@ fn fast_water_pipe_on_tetrahedra() {
 }
 
 #[test]
-#[ignore = "held out"]
 fn deep_beam() {
-    DEEP_BEAM.solve();
+    let Some((error, _)) = DEEP_BEAM.solve() else {
+        return;
+    };
+    assert!(error.abs() < 0.008);
 }
 
 #[test]
@@ -791,9 +795,11 @@ fn narrow_water_pipe() {
 }
 
 #[test]
-#[ignore = "held out"]
 fn swept_fast_pipe() {
-    SWEPT_FAST_PIPE.solve();
+    let Some(error) = SWEPT_FAST_PIPE.solve() else {
+        return;
+    };
+    assert!(error.abs() < 0.005);
 }
 
 #[test]
@@ -803,9 +809,11 @@ fn swept_long_pipe() {
 }
 
 #[test]
-#[ignore = "held out"]
 fn u_bend_coarse() {
-    U_BEND.solve(TETRAHEDRA_ACROSS_DIAMETER / 1.6);
+    let Some((_, gradient)) = U_BEND.solve(TETRAHEDRA_ACROSS_DIAMETER / 1.6) else {
+        return;
+    };
+    assert!((gradient / U_BEND.ito_gradient() - 1.).abs() < 0.08);
 }
 
 #[test]

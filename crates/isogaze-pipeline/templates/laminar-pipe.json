@@ -33,6 +33,6 @@
     "formula": "hagen_poiseuille",
     "radius_m": 0.005,
     "length_m": 0.03,
-    "relative_tolerance": 0.08
+    "relative_tolerance": 0.04
   }
 }
