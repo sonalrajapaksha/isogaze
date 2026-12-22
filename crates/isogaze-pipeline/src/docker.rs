@@ -1,8 +1,7 @@
 use crate::{
-    Case, DISK_BYTES, MEMORY_BYTES, PreparedCase, Progress, ProgressParser, Provenance, SolveError,
-    SolveLimits, SolveResult, Solver, calculix, openfoam,
-    prepared::Setup,
-    verification::{self, ResultSources},
+    AdmittedCase, DISK_BYTES, MEMORY_BYTES, Progress, ProgressParser, Provenance, Solution,
+    SolveError, SolveLimits, Solver, calculix, openfoam, prepared::Setup,
+    verification::ResultSources,
 };
 use isogaze_core::{
     graph::{CancellationToken, StageOperation},
@@ -118,54 +117,52 @@ impl Docker {
         Ok(())
     }
 
-    pub fn execute(
+    pub fn solve(
         &self,
         stage: &StageOperation,
-        case: &Case,
-        staging_root: &Path,
-        limits: SolveLimits,
-        cancellation: &CancellationToken,
-    ) -> Result<SolveResult, SolveError> {
-        self.execute_with_progress(stage, case, staging_root, limits, cancellation, |_| {})
-    }
-
-    pub fn execute_with_progress(
-        &self,
-        stage: &StageOperation,
-        case: &Case,
+        case: &AdmittedCase,
         staging_root: &Path,
         limits: SolveLimits,
         cancellation: &CancellationToken,
         report: impl FnMut(Progress) + Send,
-    ) -> Result<SolveResult, SolveError> {
-        let prepared = PreparedCase::structured(case.clone())?;
-        self.execute_prepared(stage, &prepared, staging_root, limits, cancellation, report)
-    }
-
-    pub fn execute_prepared(
-        &self,
-        stage: &StageOperation,
-        case: &PreparedCase,
-        staging_root: &Path,
-        limits: SolveLimits,
-        cancellation: &CancellationToken,
-        mut report: impl FnMut(Progress) + Send,
-    ) -> Result<SolveResult, SolveError> {
-        let started = Instant::now();
-        if *stage != case.stage()? {
+    ) -> Result<Solution, SolveError> {
+        if *stage != case.case().stage()? {
             return Err(SolveError::InvalidCase(
                 "stage declaration does not match this case".into(),
             ));
         }
+        self.solve_input(
+            stage.content_signature(),
+            case,
+            |input| case.case().write(input).map(str::to_owned),
+            staging_root,
+            limits,
+            cancellation,
+            report,
+        )
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    pub(crate) fn solve_input(
+        &self,
+        signature: u64,
+        case: &AdmittedCase,
+        write_input: impl FnOnce(&Path) -> Result<String, SolveError>,
+        staging_root: &Path,
+        limits: SolveLimits,
+        cancellation: &CancellationToken,
+        report: impl FnMut(Progress) + Send,
+    ) -> Result<Solution, SolveError> {
+        let started = Instant::now();
         if cancellation.is_cancelled() {
             return Err(SolveError::Cancelled);
         }
+        let case = case.case();
         let solver = case.solver();
         self.discover(solver, cancellation)?;
         let staging = Staging::new(staging_root, "isogaze-solve-")?;
-        let (input, work) = (staging.input(), staging.work());
-        let script = case.write(&input)?;
-        let thresholds = verification::thresholds(case);
+        let work = staging.work();
+        let script = write_input(&staging.input())?;
         let platform = platform(solver);
         let mut live = ProgressParser::default();
         let run = self.run_container(
@@ -173,82 +170,69 @@ impl Docker {
                 image: solver.image(),
                 version: solver.version(),
                 platform,
-                script,
+                script: &script,
                 staging: &staging,
                 started,
                 wall_time: limits.wall_time,
             },
             cancellation,
             |line| live.line(line),
-            &mut report,
+            report,
         )?;
         if run.exit_code != 0 {
             return Err(run.failure());
         }
-        let solver_wall_ms = run.compute_wall_ms()?;
+        let solver_wall_ms = run.compute_wall_ms()? as u64;
         let ContainerRun {
             log,
             exit_code,
             docker_client_peak_bytes,
             container_peak_bytes,
         } = run;
-        let generation = stage.content_signature().max(1);
-        let (dataset, evidence, sources) = match &case.setup {
+        let generation = signature.max(1);
+        let (dataset, evidence, sources, equilibrium_residual) = match &case.setup {
             Setup::Flow(setup) => {
                 let (dataset, evidence, digest) = openfoam::read(setup, &work, &log, generation)?;
-                (dataset, evidence, ResultSources::single(digest))
+                (dataset, evidence, ResultSources::single(digest), None)
             }
             Setup::Solid(setup) => {
                 let (dataset, evidence) = calculix::read(setup, &work, &log, generation)?;
-                (dataset, evidence, ResultSources::calculix(&work)?)
+                let residual = calculix::read_equilibrium_residual(setup, &work)?;
+                let sources = ResultSources::calculix(&work)?;
+                (dataset, evidence, sources, Some(residual))
             }
         };
         let mut parser = ProgressParser::default();
-        let progress: Vec<_> = log.lines().filter_map(|line| parser.line(line)).collect();
-        let inputs = match &case.setup {
-            Setup::Flow(setup) => isogaze_verify::VerificationInputs::SimpleFoamLaminarDuct(
-                openfoam::verification_inputs(setup, &dataset, &log, &progress, &evidence),
-            ),
-            Setup::Solid(setup) => isogaze_verify::VerificationInputs::CalculixLinearCantilever(
-                calculix::verification_inputs(
-                    setup,
-                    &dataset,
-                    &log,
-                    &evidence,
-                    Some(calculix::read_equilibrium_residual(setup, &work)?),
-                )?,
-            ),
-        };
-        let supporting_sha256 = sources.supporting_sha256().clone();
-        let verification_report =
-            verification::report(case, thresholds, inputs, sources, generation)?;
+        let progress = log.lines().filter_map(|line| parser.line(line)).collect();
         if cancellation.is_cancelled() {
             return Err(SolveError::Cancelled);
         }
-        Ok(SolveResult {
+        Ok(Solution {
             dataset,
-            verification_report,
             progress,
             evidence,
             log,
             provenance: Provenance {
                 solver,
-                version: solver.version(),
-                image: solver.image(),
-                platform,
-                host_os: std::env::consts::OS,
+                version: solver.version().into(),
+                image: solver.image().into(),
+                platform: platform.into(),
+                host_os: std::env::consts::OS.into(),
                 container_memory_limit_bytes: MEMORY_BYTES,
                 staging_limit_bytes: DISK_BYTES,
-                wall_time_limit_ms: limits.wall_time.as_millis(),
+                wall_time_limit_ms: limits.wall_time.as_millis() as u64,
                 case: case.document.clone(),
                 mesh_sha256: case.mesh_sha256.clone(),
-                supporting_sha256,
+                supporting_sha256: sources.supporting_sha256().clone(),
                 exit_code,
                 solver_wall_ms,
-                connector_wall_ms: started.elapsed().as_millis().saturating_sub(solver_wall_ms),
+                connector_wall_ms: (started.elapsed().as_millis() as u64)
+                    .saturating_sub(solver_wall_ms),
                 docker_client_peak_bytes,
                 container_peak_bytes,
             },
+            identity: sources.identity(generation),
+            equilibrium_residual,
         })
     }
 
@@ -411,7 +395,7 @@ exit "$status""#,
         if timed_out.load(Ordering::Relaxed)
             || matches!(exit.outcome, SupervisedOutcome::Exited(status) if status.code() == Some(124))
         {
-            return Err(SolveError::Budget("wall time".into()));
+            return Err(SolveLimits { wall_time }.exceeded());
         }
         if disk_full.load(Ordering::Relaxed) || tree_bytes(staging)? > DISK_BYTES {
             return Err(SolveError::Budget("staging bytes".into()));

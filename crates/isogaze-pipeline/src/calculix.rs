@@ -578,7 +578,7 @@ fn read_field(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Case, Docker, SolveLimits, Solver};
+    use crate::{Case, Docker, PreparedCase, SolveLimits, Solver};
     use isogaze_core::graph::CancellationToken;
 
     #[test]
@@ -598,12 +598,16 @@ mod tests {
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase06");
         let case = Case::read(&fixtures.join("cantilever.json")).unwrap();
         let result = docker
-            .execute(
+            .solve(
                 &case.stage().unwrap(),
-                &case,
+                &PreparedCase::structured(case.clone())
+                    .unwrap()
+                    .admit()
+                    .unwrap(),
                 &fixtures,
                 SolveLimits::default(),
                 &token,
+                |_| {},
             )
             .unwrap();
 

@@ -11,13 +11,17 @@ mod mesh_export;
 mod mesh_quality;
 mod openfoam;
 mod polymesh;
+mod polymesh_quality;
 mod prepared;
+mod quality;
 mod solid;
+mod solution;
 #[cfg(test)]
 #[path = "../tests/support/mod.rs"]
 mod test_meshes;
 mod tetmesh;
 mod verification;
+mod wall_time;
 
 pub use case::*;
 pub use docker::Docker;
@@ -26,25 +30,23 @@ pub use gmsh::{
     GeometryFormat, MeshJob, MeshProgress, MeshProvenance, MeshRequest, MeshResult, MeshSummary,
     VolumeSelection, VolumeSelector,
 };
-use isogaze_core::{
-    Dataset,
-    graph::{CancellationToken, StageOperation},
-};
+use isogaze_core::graph::{CancellationToken, StageOperation};
 pub use mesh::{
     BoundaryRegion, CellFace, Element, MeshParts, RegionSummary, VolumeMesh, VolumeRegion,
 };
 pub use mesh_export::{write_calculix_mesh, write_poly_mesh};
 pub use mesh_quality::MeshQuality;
-pub use prepared::PreparedCase;
+pub use prepared::{CaseSummary, PreparedCase};
+pub use quality::AdmittedCase;
 use serde::{Deserialize, Serialize};
+pub use solution::{Provenance, Solution, SolveResult, SolveSummary};
 use std::{
-    collections::BTreeMap,
     fs::File,
     io::{self, Write},
     path::Path,
-    time::Duration,
 };
 use thiserror::Error;
+pub use wall_time::{SolveLimits, WallTime};
 
 pub const MEMORY_BYTES: u64 = 256 * 1024 * 1024;
 pub const DISK_BYTES: u64 = 64 * 1024 * 1024;
@@ -61,6 +63,14 @@ pub enum SolveError {
     Case(#[from] CaseError),
     #[error("invalid mesh request: {0}")]
     InvalidMesh(String),
+    #[error(
+        "mesh {mesh_sha256} fails its quality limits, so it was not solved: {}. Change the mesh, or have an engineer review it",
+        list(failures)
+    )]
+    MeshQuality {
+        mesh_sha256: String,
+        failures: Vec<isogaze_verify::MeshFailure>,
+    },
     #[error("run cancelled")]
     Cancelled,
     #[error("external tool resource limit exceeded: {0}")]
@@ -69,6 +79,14 @@ pub enum SolveError {
     Failed(String),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+}
+
+fn list(failures: &[isogaze_verify::MeshFailure]) -> String {
+    failures
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
@@ -140,7 +158,7 @@ impl Case {
             1 => {}
             version => {
                 return Err(SolveError::Unsupported(format!(
-                    "case version {version} needs an exported mesh, prepare it with `isogaze case write`"
+                    "case version {version} needs an exported mesh"
                 )));
             }
         }
@@ -224,7 +242,7 @@ impl Case {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Progress {
     Iteration {
@@ -309,117 +327,6 @@ pub enum Evidence {
         root_stress_pa: f64,
         root_reaction_n: [f64; 3],
     },
-}
-
-#[derive(Debug, Serialize)]
-pub struct Provenance {
-    pub solver: Solver,
-    pub version: &'static str,
-    pub image: &'static str,
-    pub platform: &'static str,
-    pub host_os: &'static str,
-    pub container_memory_limit_bytes: u64,
-    pub staging_limit_bytes: u64,
-    pub wall_time_limit_ms: u128,
-    pub case: CaseDocument,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub mesh_sha256: Option<String>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub supporting_sha256: BTreeMap<String, String>,
-    pub exit_code: i32,
-    pub solver_wall_ms: u128,
-    pub connector_wall_ms: u128,
-    pub docker_client_peak_bytes: Option<u64>,
-    pub container_peak_bytes: Option<u64>,
-}
-
-#[derive(Debug)]
-pub struct SolveResult {
-    pub dataset: Dataset,
-    pub progress: Vec<Progress>,
-    pub log: String,
-    pub evidence: Evidence,
-    pub provenance: Provenance,
-    pub verification_report: isogaze_verify::VerificationReport,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct SolveLimits {
-    pub wall_time: Duration,
-}
-
-impl Default for SolveLimits {
-    fn default() -> Self {
-        Self {
-            wall_time: Duration::from_secs(120),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct SolveSummary {
-    pub status: String,
-    pub destination: Option<std::path::PathBuf>,
-    pub solver: Solver,
-    pub version: String,
-    pub image: String,
-    pub points: usize,
-    pub cells: usize,
-    pub progress_events: usize,
-    pub evidence: Evidence,
-    pub solver_wall_ms: u64,
-    pub connector_wall_ms: u64,
-    pub verification_verdict: isogaze_verify::Verdict,
-    pub verification_report: isogaze_verify::VerificationReport,
-}
-
-impl SolveResult {
-    pub fn summary(&self, destination: Option<std::path::PathBuf>) -> SolveSummary {
-        SolveSummary {
-            status: "solved".into(),
-            destination,
-            solver: self.provenance.solver,
-            version: self.provenance.version.into(),
-            image: self.provenance.image.into(),
-            points: self.dataset.points.len(),
-            cells: self.dataset.cells.types.len(),
-            progress_events: self.progress.len(),
-            evidence: self.evidence.clone(),
-            solver_wall_ms: self.provenance.solver_wall_ms as u64,
-            connector_wall_ms: self.provenance.connector_wall_ms as u64,
-            verification_verdict: self.verification_report.verdict,
-            verification_report: self.verification_report.clone(),
-        }
-    }
-
-    pub fn publish(&self, destination: &Path, token: &CancellationToken) -> Result<(), SolveError> {
-        #[derive(Serialize)]
-        struct SolveArtifact<'a> {
-            schema_version: u32,
-            provenance: &'a Provenance,
-            progress: &'a [Progress],
-            log: &'a str,
-            evidence: &'a Evidence,
-            dataset: DatasetArtifact<'a>,
-            verification_verdict: isogaze_verify::Verdict,
-            verification_report: &'a isogaze_verify::VerificationReport,
-        }
-
-        publish_artifact(
-            &SolveArtifact {
-                schema_version: 1,
-                provenance: &self.provenance,
-                progress: &self.progress,
-                log: &self.log,
-                evidence: &self.evidence,
-                dataset: DatasetArtifact(&self.dataset),
-                verification_verdict: self.verification_report.verdict,
-                verification_report: &self.verification_report,
-            },
-            destination,
-            token,
-        )
-    }
 }
 
 fn publish_directory(
@@ -509,62 +416,5 @@ impl Write for ArtifactWriter<'_> {
 
     fn flush(&mut self) -> io::Result<()> {
         self.file.flush()
-    }
-}
-
-struct DatasetArtifact<'a>(&'a Dataset);
-
-impl Serialize for DatasetArtifact<'_> {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        use serde::ser::SerializeStruct;
-
-        #[derive(Serialize)]
-        struct Cells<'a> {
-            types: &'a [u8],
-            offsets: &'a [u64],
-            connectivity: &'a [u64],
-        }
-
-        #[derive(Serialize)]
-        struct Field<'a> {
-            name: &'a str,
-            association: &'static str,
-            components: usize,
-            values: Vec<f64>,
-        }
-
-        let data = self.0;
-        let mut dataset = serializer.serialize_struct("Dataset", 5)?;
-        dataset.serialize_field("schema_version", &data.schema_version)?;
-        dataset.serialize_field("source_generation", &data.source_generation)?;
-        dataset.serialize_field("points", data.points.as_ref())?;
-        dataset.serialize_field(
-            "cells",
-            &Cells {
-                types: &data.cells.types,
-                offsets: &data.cells.offsets,
-                connectivity: &data.cells.connectivity,
-            },
-        )?;
-        let fields = data
-            .fields
-            .iter()
-            .map(|field| Field {
-                name: &field.name,
-                association: match field.association {
-                    isogaze_core::Association::Point => "point",
-                    isogaze_core::Association::Cell => "cell",
-                },
-                components: field.components,
-                values: (0..field.values.len())
-                    .map(|index| field.values.value_f64(index).unwrap())
-                    .collect(),
-            })
-            .collect::<Vec<_>>();
-        dataset.serialize_field("fields", &fields)?;
-        dataset.end()
     }
 }

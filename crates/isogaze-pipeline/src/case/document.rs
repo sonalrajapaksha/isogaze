@@ -107,6 +107,31 @@ impl CaseDocument {
     }
 }
 
+impl CaseDocument {
+    pub(crate) fn solver_settings(&self) -> Result<serde_json::Value, SolveError> {
+        let mut settings = serde_json::to_value(self)
+            .map_err(|error| SolveError::InvalidCase(error.to_string()))?;
+        match self {
+            Self::Structured(_) => settings
+                .as_object_mut()
+                .map(|case| case.remove("reference_relative_tolerance")),
+            Self::External(_) => settings
+                .get_mut("reference")
+                .and_then(serde_json::Value::as_object_mut)
+                .map(|reference| reference.remove("relative_tolerance")),
+        };
+        Ok(settings)
+    }
+}
+
+impl<'de> Deserialize<'de> for CaseDocument {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        let document = serde_json::Value::deserialize(deserializer)?;
+        Self::parse(document.to_string().as_bytes()).map_err(D::Error::custom)
+    }
+}
+
 pub(crate) fn read_document(path: &Path) -> Result<Vec<u8>, SolveError> {
     let mut bytes = Vec::new();
     File::open(path)?

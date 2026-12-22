@@ -74,21 +74,18 @@ fn solve(document: &str, mesh: &Path) -> Option<SolveResult> {
         Err(error) => panic!("{error}"),
     };
     let staging = tempfile::tempdir().unwrap();
+    let stage = case.stage().unwrap();
+    let case = case.admit().unwrap();
     let result = docker
-        .execute_prepared(
-            &case.stage().unwrap(),
-            &case,
-            staging.path(),
-            LIMITS,
-            &token,
-            |_| {},
-        )
+        .solve(&stage, &case, staging.path(), LIMITS, &token, |_| {})
+        .unwrap()
+        .verify(&case)
         .unwrap();
     println!(
         "{:?}\nsolver {} ms, container peak {:?}\n{}",
-        result.evidence,
-        result.provenance.solver_wall_ms,
-        result.provenance.container_peak_bytes,
+        result.solution.evidence,
+        result.solution.provenance.solver_wall_ms,
+        result.solution.provenance.container_peak_bytes,
         serde_json::to_string_pretty(&result.verification_report.checks).unwrap()
     );
     Some(result)
@@ -101,7 +98,7 @@ fn full_pipe_on_tetrahedra_matches_hagen_poiseuille() {
     let Some(result) = solve(Template::LaminarPipe.document(), &mesh) else {
         return;
     };
-    let Evidence::Pipe { patches, .. } = &result.evidence else {
+    let Evidence::Pipe { patches, .. } = &result.solution.evidence else {
         panic!()
     };
     assert_eq!(result.verification_report.verdict, Verdict::Pass);
@@ -132,7 +129,7 @@ fn quadratic_tetrahedral_cantilever_matches_euler_bernoulli() {
     assert_eq!(result.verification_report.verdict, Verdict::Pass);
     let Evidence::Cantilever {
         root_reaction_n, ..
-    } = result.evidence
+    } = result.solution.evidence
     else {
         panic!()
     };
@@ -155,7 +152,7 @@ fn step_pipe_meshed_by_gmsh_passes_every_check() {
     assert_eq!(result.verification_report.verdict, Verdict::Pass);
     let Evidence::Pipe {
         pressure_drop_pa, ..
-    } = result.evidence
+    } = result.solution.evidence
     else {
         panic!()
     };

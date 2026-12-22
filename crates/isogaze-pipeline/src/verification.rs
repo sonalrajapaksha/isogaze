@@ -7,10 +7,26 @@ use isogaze_verify::{
 };
 use std::{collections::BTreeMap, path::Path};
 
-use crate::{PreparedCase, SolveError, prepared::Setup, solid::Elements};
+use crate::{
+    AdmittedCase, PreparedCase, Solution, SolveError, SolveResult, calculix, openfoam,
+    prepared::Setup, solid::Elements,
+};
 
-const HEXAHEDRAL_DISTORTION_LIMIT: f64 = 0.5;
-const TETRAHEDRAL_DISTORTION_LIMIT: f64 = 0.75;
+pub(crate) const FLOW_MESH_LIMITS: CfdMeshLimits = CfdMeshLimits {
+    minimum_volume_m3: 0.0,
+    maximum_non_orthogonality_deg: 70.0,
+    maximum_skewness: 4.0,
+    maximum_aspect_ratio: 250.0,
+};
+const HEXAHEDRAL_MESH_LIMITS: FeaMeshLimits = FeaMeshLimits {
+    minimum_scaled_jacobian: 0.2,
+    maximum_aspect_ratio: 20.0,
+    maximum_distortion: 0.5,
+};
+pub(crate) const TETRAHEDRAL_MESH_LIMITS: FeaMeshLimits = FeaMeshLimits {
+    maximum_distortion: 0.75,
+    ..HEXAHEDRAL_MESH_LIMITS
+};
 
 pub(crate) fn thresholds(case: &PreparedCase) -> VerificationThresholds {
     let reference = ReferenceTolerance {
@@ -30,12 +46,7 @@ pub(crate) fn thresholds(case: &PreparedCase) -> VerificationThresholds {
                 monitor_relative_span_max: [("outlet_volume_flow".into(), 1e-3)].into(),
                 monitor_window: 3,
             },
-            mesh: CfdMeshLimits {
-                minimum_volume_m3: 0.0,
-                maximum_non_orthogonality_deg: 70.0,
-                maximum_skewness: 4.0,
-                maximum_aspect_ratio: 250.0,
-            },
+            mesh: FLOW_MESH_LIMITS,
             conservation: BalanceTolerance {
                 absolute: 1e-12,
                 relative: 1e-5,
@@ -110,13 +121,56 @@ impl ResultSources {
 }
 
 fn element_limits(elements: &Elements) -> FeaMeshLimits {
-    FeaMeshLimits {
-        minimum_scaled_jacobian: 0.2,
-        maximum_aspect_ratio: 20.0,
-        maximum_distortion: match elements {
-            Elements::Hexahedra(_) => HEXAHEDRAL_DISTORTION_LIMIT,
-            Elements::QuadraticTetrahedra(_) => TETRAHEDRAL_DISTORTION_LIMIT,
-        },
+    match elements {
+        Elements::Hexahedra(_) => HEXAHEDRAL_MESH_LIMITS,
+        Elements::QuadraticTetrahedra(_) => TETRAHEDRAL_MESH_LIMITS,
+    }
+}
+
+impl Solution {
+    pub fn verify(self, case: &AdmittedCase) -> Result<SolveResult, SolveError> {
+        let verification_report = self.report(case)?;
+        Ok(SolveResult {
+            solution: self,
+            verification_report,
+        })
+    }
+
+    pub(crate) fn report(&self, admitted: &AdmittedCase) -> Result<VerificationReport, SolveError> {
+        let case = admitted.case();
+        if self.provenance.mesh_sha256 != case.mesh_sha256
+            || self.provenance.case.solver_settings()? != case.document.solver_settings()?
+        {
+            return Err(SolveError::InvalidCase(
+                "the solution belongs to another case or mesh".into(),
+            ));
+        }
+        let inputs = match &case.setup {
+            Setup::Flow(setup) => {
+                VerificationInputs::SimpleFoamLaminarDuct(openfoam::verification_inputs(
+                    setup,
+                    &self.dataset,
+                    &self.log,
+                    &self.progress,
+                    &self.evidence,
+                ))
+            }
+            Setup::Solid(setup) => {
+                VerificationInputs::CalculixLinearCantilever(calculix::verification_inputs(
+                    setup,
+                    &self.dataset,
+                    &self.log,
+                    &self.evidence,
+                    self.equilibrium_residual,
+                )?)
+            }
+        };
+        let report = report(case, thresholds(case), inputs, self.identity.clone())?;
+        match admitted.mesh_quality_override() {
+            Some(accepted) => report.with_mesh_quality_override(accepted.clone()),
+            None => Ok(report),
+        }
+        .map_err(|error| SolveError::Failed(error.to_string()))
     }
 }
 
@@ -124,13 +178,12 @@ pub(crate) fn report(
     case: &PreparedCase,
     thresholds: VerificationThresholds,
     inputs: VerificationInputs,
-    sources: ResultSources,
-    generation: u64,
+    result: ResultIdentity,
 ) -> Result<VerificationReport, SolveError> {
     let case_bytes = serde_json::to_vec(case.document())
         .map_err(|error| SolveError::Failed(error.to_string()))?;
     VerificationRequest {
-        result: sources.identity(generation),
+        result,
         provenance: SolverProvenance {
             case_id: sha256_bytes(&case_bytes),
             solver_version: case.solver().version().into(),

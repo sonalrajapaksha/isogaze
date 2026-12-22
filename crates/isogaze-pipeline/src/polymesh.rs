@@ -244,6 +244,14 @@ impl PolyMesh {
         self.patches.iter().find(|patch| patch.name == *name)
     }
 
+    pub(crate) fn face_count(&self) -> usize {
+        self.faces.len()
+    }
+
+    pub(crate) fn face_cells(&self, face: usize) -> (usize, Option<usize>) {
+        (self.owner[face], self.neighbour.get(face).copied())
+    }
+
     pub(crate) fn face_points(&self, face: usize) -> Vec<Vector> {
         self.faces[face]
             .iter()

@@ -44,7 +44,7 @@ const EXIT_RUNTIME_IO: u8 = 5;
 const EXIT_REFUSED: u8 = 6;
 const EXIT_VERIFICATION_FAILED: u8 = 7;
 
-const USAGE: &str = "usage: isogaze verify <result-or-project> [--project <manifest>] | solve <case.json> [--out <result.json>] [--project <manifest>] | mesh <request.json> [--out <mesh.json>] [--export <new-directory>] [--wall <region>]... | case write <case.json> [--mesh <polyMesh|mesh.inp>] --out <directory> | case template <laminar-pipe|linear-cantilever> | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
+const USAGE: &str = "usage: isogaze verify <result-or-project> [--project <manifest>] | solve <case.json> [--mesh <polyMesh|mesh.inp>] [--wall-time <seconds>] [--out <result.json>] [--project <manifest>] | mesh <request.json> [--wall-time <seconds>] [--out <mesh.json>] [--export <new-directory>] [--wall <region>]... | case write <case.json> [--mesh <polyMesh|mesh.inp>] --out <directory> | case template <laminar-pipe|linear-cantilever> | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
 
 #[derive(Debug)]
 struct CliError {
@@ -73,7 +73,11 @@ impl CliError {
             SolveError::Unsupported(_) | SolveError::Case(CaseError::UnsupportedVersion { .. }) => {
                 EXIT_UNSUPPORTED
             }
-            SolveError::InvalidCase(_) | SolveError::Case(_) => EXIT_INVALID_INPUT,
+            SolveError::InvalidCase(_) | SolveError::InvalidMesh(_) | SolveError::Case(_) => {
+                EXIT_INVALID_INPUT
+            }
+            SolveError::MeshQuality { .. } => EXIT_VERIFICATION_FAILED,
+            SolveError::Cancelled => EXIT_CANCELLED,
             _ => EXIT_RUNTIME_IO,
         };
         Self {
@@ -481,16 +485,7 @@ fn case(args: &[String]) -> Result<(), CliError> {
                 .and_then(|document| PreparedCase::new(document, mesh))
                 .map_err(CliError::from_case)?;
             prepared.write_input(output).map_err(CliError::from_case)?;
-            println!(
-                "{}",
-                serde_json::json!({
-                    "status": "written",
-                    "destination": output,
-                    "solver": prepared.solver(),
-                    "solver_version": prepared.solver().version(),
-                    "mesh_sha256": prepared.mesh_sha256(),
-                })
-            );
+            println!("{}", serde_json::json!(prepared.summary(output.into())));
             Ok(())
         }
         _ => Err(CliError::invalid(USAGE)),
@@ -498,21 +493,23 @@ fn case(args: &[String]) -> Result<(), CliError> {
 }
 
 fn solve(args: &[String]) -> Result<(), CliError> {
-    use isogaze_pipeline::{Case, DISK_BYTES, Docker, MEMORY_BYTES, SolveLimits};
+    use isogaze_pipeline::{CaseDocument, DISK_BYTES, Docker, MEMORY_BYTES, PreparedCase};
 
-    let map_error = |error: isogaze_pipeline::SolveError| CliError {
-        code: EXIT_RUNTIME_IO,
-        message: error.to_string(),
-    };
     let [case, options @ ..] = args else {
         return Err(CliError::invalid(USAGE));
     };
     let mut output = None;
     let mut project = None;
+    let mut mesh = None;
+    let mut wall_time = None;
     for option in options.chunks(2) {
         match option {
             [flag, path] if flag == "--out" && output.is_none() => output = Some(path),
             [flag, path] if flag == "--project" && project.is_none() => project = Some(path),
+            [flag, path] if flag == "--mesh" && mesh.is_none() => mesh = Some(Path::new(path)),
+            [flag, seconds] if flag == "--wall-time" && wall_time.is_none() => {
+                wall_time = Some(parse_wall_time(seconds)?);
+            }
             _ => return Err(CliError::invalid(USAGE)),
         }
     }
@@ -523,7 +520,11 @@ fn solve(args: &[String]) -> Result<(), CliError> {
             .map_err(CliError::from_project)
     };
     load_project()?;
-    let case = Case::read(Path::new(case)).map_err(map_error)?;
+    let prepared = CaseDocument::read(Path::new(case))
+        .and_then(|document| PreparedCase::new(document, mesh))
+        .map_err(CliError::from_case)?;
+    let stage = prepared.stage().map_err(CliError::from_case)?;
+    let admitted = prepared.admit().map_err(CliError::from_case)?;
     let budgets = product_budgets()?;
     let _lease = budgets
         .reserve(
@@ -538,18 +539,20 @@ fn solve(args: &[String]) -> Result<(), CliError> {
     let token = isogaze_core::graph::CancellationToken::default();
     let result = Docker::local()
         .and_then(|docker| {
-            docker.execute(
-                &case.stage()?,
-                &case,
+            docker.solve(
+                &stage,
+                &admitted,
                 &env::temp_dir(),
-                SolveLimits::default(),
+                wall_time.unwrap_or_default().into(),
                 &token,
+                |_| {},
             )
         })
-        .map_err(map_error)?;
+        .and_then(|solution| solution.verify(&admitted))
+        .map_err(CliError::from_case)?;
     let destination = output.map(PathBuf::from);
     if let Some(path) = &destination {
-        result.publish(path, &token).map_err(map_error)?;
+        result.publish(path, &token).map_err(CliError::from_case)?;
     }
     if let Some(loaded) = load_project()? {
         result
@@ -561,10 +564,17 @@ fn solve(args: &[String]) -> Result<(), CliError> {
     Ok(())
 }
 
+fn parse_wall_time(seconds: &str) -> Result<isogaze_pipeline::WallTime, CliError> {
+    seconds
+        .parse()
+        .map_err(|_| CliError::invalid("--wall-time needs a whole number of seconds"))
+        .and_then(|seconds| {
+            isogaze_pipeline::WallTime::from_seconds(seconds).map_err(CliError::from_case)
+        })
+}
+
 fn mesh(args: &[String]) -> Result<(), CliError> {
-    use isogaze_pipeline::{
-        DISK_BYTES, Docker, MEMORY_BYTES, MeshJob, SolveError, SolveLimits, Solver,
-    };
+    use isogaze_pipeline::{DISK_BYTES, Docker, MEMORY_BYTES, MeshJob, SolveError, Solver};
 
     let map_error = |error: SolveError| match error {
         SolveError::InvalidMesh(_) => CliError::invalid(error.to_string()),
@@ -579,6 +589,7 @@ fn mesh(args: &[String]) -> Result<(), CliError> {
     let mut output = None;
     let mut export = None;
     let mut walls = Vec::new();
+    let mut wall_time = None;
     for option in options.chunks(2) {
         match option {
             [flag, path] if flag == "--out" && output.is_none() => {
@@ -588,6 +599,9 @@ fn mesh(args: &[String]) -> Result<(), CliError> {
                 export = Some(PathBuf::from(path));
             }
             [flag, region] if flag == "--wall" => walls.push(region.clone()),
+            [flag, seconds] if flag == "--wall-time" && wall_time.is_none() => {
+                wall_time = Some(parse_wall_time(seconds)?);
+            }
             _ => return Err(CliError::invalid(USAGE)),
         }
     }
@@ -624,7 +638,7 @@ fn mesh(args: &[String]) -> Result<(), CliError> {
                 &job.stage()?,
                 &job,
                 &env::temp_dir(),
-                SolveLimits::default(),
+                wall_time.unwrap_or_default().into(),
                 &token,
             )
         })

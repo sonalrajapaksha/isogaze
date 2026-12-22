@@ -1,10 +1,11 @@
 use crate::{
     Case, CaseDocument, CaseError, ExternalCase, Problem, SolveError, Solver, calculix,
-    flow::FlowSetup, openfoam, polymesh::PolyMesh, publish_directory, solid::SolidSetup,
-    tetmesh::TetMesh,
+    docker::platform, flow::FlowSetup, openfoam, polymesh::PolyMesh, publish_directory,
+    solid::SolidSetup, tetmesh::TetMesh,
 };
 use isogaze_core::graph::{CostClass, PipelineStage, PortType, StageOperation};
-use std::path::Path;
+use serde::Serialize;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone)]
 pub(crate) enum Setup {
@@ -17,6 +18,15 @@ pub struct PreparedCase {
     pub(crate) document: CaseDocument,
     pub(crate) setup: Setup,
     pub(crate) mesh_sha256: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CaseSummary {
+    pub status: &'static str,
+    pub destination: PathBuf,
+    pub solver: Solver,
+    pub solver_version: &'static str,
+    pub mesh_sha256: Option<String>,
 }
 
 impl PreparedCase {
@@ -86,8 +96,10 @@ impl PreparedCase {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut signature = DefaultHasher::new();
         self.solver().image().hash(&mut signature);
-        serde_json::to_vec(&self.document)
-            .map_err(|e| SolveError::InvalidCase(e.to_string()))?
+        platform(self.solver()).hash(&mut signature);
+        self.document
+            .solver_settings()?
+            .to_string()
             .hash(&mut signature);
         if let Some(mesh) = &self.mesh_sha256 {
             mesh.hash(&mut signature);
@@ -97,6 +109,16 @@ impl PreparedCase {
             cost: CostClass::External,
             content_signature: signature.finish(),
         }))
+    }
+
+    pub fn summary(&self, destination: PathBuf) -> CaseSummary {
+        CaseSummary {
+            status: "written",
+            destination,
+            solver: self.solver(),
+            solver_version: self.solver().version(),
+            mesh_sha256: self.mesh_sha256.clone(),
+        }
     }
 
     pub(crate) fn write(&self, directory: &Path) -> Result<&'static str, SolveError> {

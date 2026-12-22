@@ -42,16 +42,19 @@ fn solve(case: &PreparedCase) -> Option<SolveResult> {
         Err(error) => panic!("{error}"),
     };
     let staging = tempfile::tempdir().unwrap();
+    let case = case.clone().admit().unwrap();
     Some(
         docker
-            .execute_prepared(
-                &case.stage().unwrap(),
-                case,
+            .solve(
+                &case.case().stage().unwrap(),
+                &case,
                 staging.path(),
                 SolveLimits::default(),
                 &token,
                 |_| {},
             )
+            .unwrap()
+            .verify(&case)
             .unwrap(),
     )
 }
@@ -184,8 +187,7 @@ fn verdicts(case: &PreparedCase, forces: &[Vector]) -> (Verdict, Verdict, f64) {
         case,
         verification::thresholds(case),
         VerificationInputs::CalculixLinearCantilever(inputs),
-        verification::ResultSources::single("0".repeat(64)),
-        1,
+        verification::ResultSources::single("0".repeat(64)).identity(1),
     )
     .unwrap();
     (
