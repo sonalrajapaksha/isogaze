@@ -4,13 +4,30 @@ use crate::{
 };
 use std::{collections::HashMap, str::FromStr};
 
-const GMSH_TO_VTK: [usize; 10] = [0, 1, 2, 3, 4, 5, 6, 7, 9, 8];
+const TETRAHEDRON_TO_VTK: [usize; 10] = [0, 1, 2, 3, 4, 5, 6, 7, 9, 8];
+const WEDGE_TO_VTK: [usize; 6] = [0, 2, 1, 3, 5, 4];
+const TRIANGLE: u32 = 2;
+const QUADRANGLE: u32 = 3;
+const QUADRATIC_TRIANGLE: u32 = 9;
 
-const fn element_codes(element: Element) -> (u32, usize, u32) {
+const fn volume_code(element: Element) -> u32 {
     match element {
-        Element::Tetrahedron4 => (2, 3, 4),
-        Element::Tetrahedron10 => (9, 6, 11),
+        Element::Tetrahedron4 => 4,
+        Element::Tetrahedron10 => 11,
+        Element::Wedge6 => 6,
     }
+}
+
+fn face_corners(element: Element, code: u64, nodes: usize) -> Option<usize> {
+    let kinds: &[(u32, usize, usize)] = match element {
+        Element::Tetrahedron4 => &[(TRIANGLE, 3, 3)],
+        Element::Tetrahedron10 => &[(QUADRATIC_TRIANGLE, 6, 3)],
+        Element::Wedge6 => &[(TRIANGLE, 3, 3), (QUADRANGLE, 4, 4)],
+    };
+    kinds
+        .iter()
+        .find(|(kind, count, _)| u64::from(*kind) == code && *count == nodes)
+        .map(|(_, _, corners)| *corners)
 }
 
 pub(super) fn read(
@@ -38,8 +55,11 @@ pub(super) fn read(
         return Err(malformed("node section"));
     }
 
-    let (triangle, triangle_nodes, tetrahedron) = element_codes(element);
-    let mut triangles = Vec::new();
+    let order: &[usize] = match element {
+        Element::Tetrahedron4 | Element::Tetrahedron10 => &TETRAHEDRON_TO_VTK,
+        Element::Wedge6 => &WEDGE_TO_VTK,
+    };
+    let mut boundary_faces = Vec::new();
     let mut cells = Vec::new();
     let mut volumes: Vec<_> = volume_names
         .iter()
@@ -68,9 +88,9 @@ pub(super) fn read(
             .first()
             .and_then(|tag| usize::try_from(*tag).ok()?.checked_sub(1))
             .ok_or_else(|| malformed("element region"))?;
-        if *code == u64::from(triangle) && members.len() == triangle_nodes {
-            triangles.push((region, [members[0], members[1], members[2]]));
-        } else if *code == u64::from(tetrahedron) && members.len() == element.nodes() {
+        if let Some(corners) = face_corners(element, *code, members.len()) {
+            boundary_faces.push((region, members[..corners].to_vec()));
+        } else if *code == u64::from(volume_code(element)) && members.len() == element.nodes() {
             let cell = u32::try_from(cells.len() / element.nodes())
                 .map_err(|_| malformed("element count"))?;
             volumes
@@ -78,7 +98,7 @@ pub(super) fn read(
                 .ok_or_else(|| malformed("volume region"))?
                 .cells
                 .push(cell);
-            for local in GMSH_TO_VTK.iter().take(element.nodes()) {
+            for local in order.iter().take(element.nodes()) {
                 let tag = members[*local];
                 let index = match indices.get(&tag) {
                     Some(&index) => index,
@@ -101,7 +121,7 @@ pub(super) fn read(
         return Err(malformed("element section"));
     }
 
-    let (_, open) = topology(&cells, element.nodes())?;
+    let (_, open) = topology(&cells, element)?;
     let mut boundaries: Vec<_> = boundary_names
         .iter()
         .map(|name| BoundaryRegion {
@@ -109,16 +129,15 @@ pub(super) fn read(
             faces: Vec::new(),
         })
         .collect();
-    for (region, corners) in triangles {
-        let mut key = [0; 3];
-        for (slot, tag) in key.iter_mut().zip(corners) {
-            *slot = *indices
-                .get(&tag)
-                .ok_or_else(|| malformed("boundary node"))?;
-        }
+    for (region, corners) in boundary_faces {
+        let corners = corners
+            .iter()
+            .map(|tag| indices.get(tag).copied())
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| malformed("boundary node"))?;
         let face = *open
-            .get(&face_key(key))
-            .ok_or_else(|| malformed("boundary triangle"))?;
+            .get(&face_key(corners.into_iter()))
+            .ok_or_else(|| malformed("boundary face"))?;
         boundaries
             .get_mut(region)
             .ok_or_else(|| malformed("boundary region"))?

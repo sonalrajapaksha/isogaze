@@ -37,6 +37,7 @@ const MAX_STEP_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_GEO_BYTES: u64 = 1024 * 1024;
 const EXPORT_BYTES: u64 = DISK_BYTES / 2;
 const MAX_REGIONS: usize = 64;
+const MAX_SWEEP_LAYERS: u32 = 10_000;
 const DEFAULT_SELECTION_TOLERANCE_M: f64 = 1e-6;
 const INVALID_REQUEST_EXIT: i32 = 65;
 const MESHER: &str = include_str!("gmsh/mesh.py");
@@ -58,6 +59,16 @@ pub struct MeshRequest {
     pub boundaries: Vec<BoundarySelection>,
     #[serde(default)]
     pub volumes: Vec<VolumeSelection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sweep: Option<Sweep>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Sweep {
+    pub from: String,
+    pub to: String,
+    pub layers: u32,
 }
 
 const fn default_selection_tolerance() -> f64 {
@@ -113,6 +124,7 @@ pub enum Axis {
 impl MeshRequest {
     pub fn element(&self) -> Element {
         match self.solver {
+            Solver::OpenFoam if self.sweep.is_some() => Element::Wedge6,
             Solver::OpenFoam => Element::Tetrahedron4,
             Solver::Calculix => Element::Tetrahedron10,
         }
@@ -137,6 +149,18 @@ impl MeshRequest {
             return Err(SolveError::InvalidMesh(format!(
                 "a mesh request may select at most {MAX_REGIONS} regions"
             )));
+        }
+        if let Some(sweep) = &self.sweep {
+            if self.solver != Solver::OpenFoam {
+                return Err(SolveError::Unsupported(
+                    "a swept mesh has linear prisms, which only open_foam accepts".into(),
+                ));
+            }
+            if !(1..=MAX_SWEEP_LAYERS).contains(&sweep.layers) || sweep.from == sweep.to {
+                return Err(SolveError::InvalidMesh(format!(
+                    "a sweep needs two different boundary regions and 1 to {MAX_SWEEP_LAYERS} layers"
+                )));
+            }
         }
         let boxes = self
             .boundaries
@@ -278,6 +302,15 @@ impl MeshJob {
                 .chain(&volume_names)
                 .map(String::as_str),
         )?;
+        if let Some(sweep) = &request.sweep
+            && let Some(name) = [&sweep.from, &sweep.to]
+                .into_iter()
+                .find(|name| !boundary_names.contains(name))
+        {
+            return Err(SolveError::InvalidMesh(format!(
+                "the sweep refers to {name}, which is not a boundary region"
+            )));
+        }
         if volume_names.is_empty() {
             return Err(SolveError::InvalidMesh(
                 "at least one volume region is needed".into(),
@@ -327,6 +360,7 @@ impl MeshJob {
             volume_names: &'a [String],
             boundaries: &'a [BoundarySelection],
             volumes: &'a [VolumeSelection],
+            sweep: Option<&'a Sweep>,
         }
         let job = StagedJob {
             gmsh_version: REPORTED_GMSH_VERSION,
@@ -340,6 +374,7 @@ impl MeshJob {
             volume_names: &self.volume_names,
             boundaries: &self.request.boundaries,
             volumes: &self.request.volumes,
+            sweep: self.request.sweep.as_ref(),
         };
         fs::write(input.join(self.format.staged_name()), &self.staged)?;
         fs::write(input.join("mesh.py"), MESHER)?;

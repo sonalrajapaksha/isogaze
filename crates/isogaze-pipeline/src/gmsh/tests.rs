@@ -2,8 +2,6 @@ use super::{MeshJob, MeshProgress, MeshRequest, MeshResult, ProgressParser, msh}
 use crate::{
     CellFace, Docker, Element, MeshQuality, SolveError, SolveLimits, Solver, VolumeMesh, calculix,
     docker::{ContainerJob, ContainerRun, Staging},
-    geometry::norm,
-    mesh::area_vector,
     solid::Elements,
     write_calculix_mesh, write_poly_mesh,
 };
@@ -298,7 +296,7 @@ fn step_cantilever_bends_correctly_in_calculix() {
     );
     let area = measure(mesh, "tip");
     for &face in &tip.faces {
-        let share = 100. * norm(area_vector(mesh.face_points(face))) / area / 3.;
+        let share = 100. * mesh.face_area(face) / area / 3.;
         for node in &mesh.face_nodes(face)[3..] {
             deck.push_str(&format!("{},3,{:.10e}\n", node + 1, -share));
         }

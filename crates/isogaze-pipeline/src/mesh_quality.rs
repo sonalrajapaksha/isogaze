@@ -1,7 +1,7 @@
 use crate::{
     SolveError, Solver, calculix,
     geometry::*,
-    mesh::{CellFace, FACES, VolumeMesh, area_vector, tetrahedron_volume},
+    mesh::{CellFace, Element, PolyhedronMeasure, VolumeMesh},
     solid::Elements,
 };
 use isogaze_verify::{CfdMeshQuality, FeaMeshQuality};
@@ -30,10 +30,8 @@ impl MeshQuality {
 }
 
 fn finite_volume_quality(mesh: &VolumeMesh) -> CfdMeshQuality {
-    let centres: Vec<_> = mesh
-        .cells()
-        .map(|cell| mean(mesh.corner_points(cell)))
-        .collect();
+    let element = mesh.element();
+    let mut centres = Vec::with_capacity(mesh.cells().len());
     let mut quality = CfdMeshQuality {
         minimum_volume_m3: f64::INFINITY,
         maximum_non_orthogonality_deg: 0.,
@@ -42,15 +40,16 @@ fn finite_volume_quality(mesh: &VolumeMesh) -> CfdMeshQuality {
     };
     for cell in mesh.cells() {
         let points = mesh.corner_points(cell);
-        let volume = tetrahedron_volume(points);
+        let PolyhedronMeasure { volume, centre } = PolyhedronMeasure::of(element, &points);
+        centres.push(centre);
         quality.minimum_volume_m3 = quality.minimum_volume_m3.min(volume);
         quality.maximum_aspect_ratio = quality
             .maximum_aspect_ratio
-            .max(cell_aspect_ratio(points, volume));
+            .max(cell_aspect_ratio(element, &points, volume));
     }
     for internal in mesh.internal_faces() {
-        let points = mesh.face_points(CellFace(internal.owner, internal.face));
-        let area = area_vector(points);
+        let face = Face::of(mesh, CellFace(internal.owner, internal.face));
+        let area = face.area;
         let owner = centres[internal.owner as usize];
         let between = subtract(centres[internal.neighbour as usize], owner);
         let cosine = dot(between, area) / (norm(between) * norm(area) + SMALL);
@@ -59,27 +58,27 @@ fn finite_volume_quality(mesh: &VolumeMesh) -> CfdMeshQuality {
             .max(cosine.clamp(-1., 1.).acos().to_degrees());
         quality.maximum_skewness = quality
             .maximum_skewness
-            .max(face_skewness(points, owner, between, 0.2));
+            .max(face.skewness(owner, between, 0.2));
     }
     let named = mesh.boundaries().iter().flat_map(|region| &region.faces);
-    for &face in named.chain(mesh.unassigned_faces()) {
-        let points = mesh.face_points(face);
-        let area = area_vector(points);
-        let normal = area.map(|value| value / (norm(area) + SMALL));
-        let owner = centres[face.0 as usize];
-        let distance = dot(normal, subtract(mean(points), owner));
+    for &cell_face in named.chain(mesh.unassigned_faces()) {
+        let face = Face::of(mesh, cell_face);
+        let normal = face.area.map(|value| value / (norm(face.area) + SMALL));
+        let owner = centres[cell_face.0 as usize];
+        let distance = dot(normal, subtract(face.centre, owner));
         let between = normal.map(|value| value * distance);
         quality.maximum_skewness = quality
             .maximum_skewness
-            .max(face_skewness(points, owner, between, 0.4));
+            .max(face.skewness(owner, between, 0.4));
     }
     quality
 }
 
-fn cell_aspect_ratio(points: [[f64; 3]; 4], volume: f64) -> f64 {
+fn cell_aspect_ratio(element: Element, points: &[Vector], volume: f64) -> f64 {
     let mut projected = [0.; 3];
-    for face in FACES {
-        let area = area_vector(face.map(|local| points[local]));
+    for face in element.faces() {
+        let corners: Vec<_> = face.iter().map(|&local| points[local]).collect();
+        let (area, _) = polygon_area_and_centre(&corners);
         for (total, component) in projected.iter_mut().zip(area) {
             *total += component.abs();
         }
@@ -90,24 +89,36 @@ fn cell_aspect_ratio(points: [[f64; 3]; 4], volume: f64) -> f64 {
     (largest / (smallest + SMALL)).max(compactness)
 }
 
-fn face_skewness(
-    points: [[f64; 3]; 3],
-    owner: [f64; 3],
-    between: [f64; 3],
-    distance_weight: f64,
-) -> f64 {
-    let centre = mean(points);
-    let area = area_vector(points);
-    let to_face = subtract(centre, owner);
-    let along = dot(area, to_face) / (dot(area, between) + SMALL);
-    let offset = subtract(to_face, between.map(|value| value * along));
-    let length = norm(offset);
-    let direction = offset.map(|value| value / (length + SMALL));
-    let extent = points
-        .iter()
-        .map(|&point| dot(direction, subtract(point, centre)).abs())
-        .fold(distance_weight * norm(between) + SMALL, f64::max);
-    length / extent
+struct Face {
+    points: Vec<Vector>,
+    area: Vector,
+    centre: Vector,
+}
+
+impl Face {
+    fn of(mesh: &VolumeMesh, face: CellFace) -> Self {
+        let points = mesh.face_points(face);
+        let (area, centre) = polygon_area_and_centre(&points);
+        Self {
+            points,
+            area,
+            centre,
+        }
+    }
+
+    fn skewness(&self, owner: Vector, between: Vector, distance_weight: f64) -> f64 {
+        let to_face = subtract(self.centre, owner);
+        let along = dot(self.area, to_face) / (dot(self.area, between) + SMALL);
+        let offset = subtract(to_face, between.map(|value| value * along));
+        let length = norm(offset);
+        let direction = offset.map(|value| value / (length + SMALL));
+        let extent = self
+            .points
+            .iter()
+            .map(|&point| dot(direction, subtract(point, self.centre)).abs())
+            .fold(distance_weight * norm(between) + SMALL, f64::max);
+        length / extent
+    }
 }
 
 fn finite_element_quality(mesh: &VolumeMesh) -> Option<FeaMeshQuality> {
@@ -121,10 +132,6 @@ fn quadratic_elements(mesh: &VolumeMesh) -> Elements {
             .map(|cell: [u32; 10]| cell.map(|node| node as usize))
             .collect(),
     )
-}
-
-fn mean<const N: usize>(points: [Vector; N]) -> Vector {
-    centroid(points.into_iter()).unwrap_or_default()
 }
 
 #[cfg(test)]
