@@ -45,7 +45,7 @@ impl StageName {
         Self::Verify,
     ];
 
-    const fn directory(self) -> &'static str {
+    pub(crate) fn directory(self) -> &'static str {
         match self {
             Self::Geometry => "geometry",
             Self::Mesh => "mesh",
@@ -55,7 +55,11 @@ impl StageName {
         }
     }
 
-    const fn revision(self) -> u32 {
+    pub fn directory_name(self) -> &'static str {
+        self.directory()
+    }
+
+    pub const fn revision(self) -> u32 {
         match self {
             Self::Geometry => 1,
             Self::Mesh => 3,
@@ -128,6 +132,10 @@ impl StageName {
 pub(crate) struct StageSignature(String);
 
 impl StageSignature {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
     pub(crate) fn new(stage: StageName, completed: &[StageRecord], inputs: &[&[u8]]) -> Self {
         Self::at_revision(stage, stage.revision(), completed, inputs)
     }

@@ -7,13 +7,17 @@
 
 pub mod app;
 pub mod catalog;
+pub mod comparison_panel;
 pub mod hooks;
 pub mod jobs;
 pub mod multiblock_browser;
 pub mod native_open;
 pub mod outline;
+pub mod pipeline_status_panel;
+pub mod proposal_review_panel;
 pub mod render;
 pub mod time;
+pub mod verification_panel;
 pub mod workflow_bridge;
 pub mod workspace;
 

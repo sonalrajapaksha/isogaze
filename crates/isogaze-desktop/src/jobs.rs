@@ -24,7 +24,7 @@ use isogaze_core::{
     catalog::{FieldCatalogEntry, VtuCatalog, catalog_vtu_ascii},
     export::{ExportArtifact, ExportError},
     graph::{CancellationToken, GraphRevision, SubmitError, bounded_job_queue},
-    project::PreviewProject,
+    project::{LoadedProject, PreviewProject},
     publication::{
         GraphOutputs, PublicationError, PublicationSink, PublicationTicket, PublishedSnapshot,
         execute_ticket_and_publish,
@@ -38,8 +38,16 @@ use isogaze_core::{
     },
 };
 
+use isogaze_pipeline::{
+    AgentJournal, CaseDocument, JournalTail, MeshJob, ParameterValue, PipelineDocument, Proposal,
+    ProposalStore, ResultCurrency, StageStoreSnapshot, inspect_project_currency,
+};
+use isogaze_verify::{ReportError, VerificationReport};
+
+use crate::comparison_panel::{ComparisonSlot, InputParam, InputValue, IterationSnapshot};
 use crate::hooks::ExportRequest;
 use crate::native_open::{SourceKind, classify_source_path};
+use crate::proposal_review_panel::ProposalView;
 use crate::render::RenderQuality;
 use crate::workflow_bridge::{from_core_quality, run_export_bundle};
 
@@ -119,6 +127,13 @@ pub struct JobRecord {
 }
 
 /// Completion/progress events emitted from the background worker back to the UI thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReviewJobKind {
+    InspectPipeline(PathBuf),
+    LoadProposals(PathBuf),
+    DecideProposal(PathBuf),
+}
+
 #[derive(Debug)]
 pub enum JobEvent {
     Stage {
@@ -157,6 +172,40 @@ pub enum JobEvent {
     ExportCompleted {
         job_id: u64,
         artifacts: Vec<ExportArtifact>,
+    },
+    PipelineProjectInspected {
+        job_id: u64,
+        project_path: PathBuf,
+        has_pipeline: bool,
+        snapshot: StageStoreSnapshot,
+        report: Box<Result<VerificationReport, String>>,
+        unfinished_run: bool,
+        currency: ResultCurrency,
+        iteration: Box<IterationSnapshot>,
+        loaded_preview: Option<Box<LoadedProject>>,
+    },
+    ComparisonIterationLoaded {
+        job_id: u64,
+        slot: ComparisonSlot,
+        iteration: Box<IterationSnapshot>,
+    },
+    ProposalsAndJournalLoaded {
+        job_id: u64,
+        project_path: PathBuf,
+        proposals: Vec<ProposalView>,
+        unreadable_proposals: Vec<String>,
+        journal: JournalTail,
+    },
+    ProposalDecided {
+        job_id: u64,
+        project_path: PathBuf,
+        message: String,
+        is_error: bool,
+    },
+    ReviewJobFailed {
+        job_id: u64,
+        kind: ReviewJobKind,
+        error: String,
     },
     Cancelled {
         job_id: u64,
@@ -204,6 +253,30 @@ enum WorkerCommand {
         request: Box<ExportRequest>,
         cancellation: CancellationToken,
         artificial_delay: Duration,
+    },
+    InspectPipelineProject {
+        job_id: u64,
+        project_path: PathBuf,
+        cancellation: CancellationToken,
+    },
+    LoadComparisonIteration {
+        job_id: u64,
+        slot: ComparisonSlot,
+        project_path: PathBuf,
+        cancellation: CancellationToken,
+    },
+    LoadProposalsAndJournal {
+        job_id: u64,
+        project_path: PathBuf,
+        cancellation: CancellationToken,
+    },
+    DecideProposal {
+        job_id: u64,
+        project_path: PathBuf,
+        proposal: Box<Proposal>,
+        approve: bool,
+        engineer: String,
+        reason: Option<String>,
     },
 }
 
@@ -494,6 +567,154 @@ impl JobManager {
         Ok(job_id)
     }
 
+    pub fn submit_inspect_pipeline_project(
+        &mut self,
+        project_path: PathBuf,
+    ) -> Result<u64, String> {
+        let job_id = self.next_job_id;
+        self.next_job_id += 1;
+        let cancellation = CancellationToken::default();
+        let label = format!(
+            "Inspect {}",
+            project_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("project")
+        );
+        let cmd = WorkerCommand::InspectPipelineProject {
+            job_id,
+            project_path,
+            cancellation,
+        };
+        self.submitter.try_submit(cmd).map_err(|e| e.to_string())?;
+        self.push_record(JobRecord {
+            id: job_id,
+            label,
+            revision: self.authoritative_revision(),
+            quality: RenderQuality::Exact,
+            state: JobState::Queued,
+            queued_at: Instant::now(),
+            started_at: None,
+            finished_at: None,
+            queue_delay_ms: None,
+            elapsed_ms: None,
+            bytes_decoded: None,
+        });
+        Ok(job_id)
+    }
+
+    pub fn submit_load_comparison_iteration(
+        &mut self,
+        slot: ComparisonSlot,
+        project_path: PathBuf,
+    ) -> Result<u64, String> {
+        let job_id = self.next_job_id;
+        self.next_job_id += 1;
+        let cancellation = CancellationToken::default();
+        let label = format!(
+            "Load {} ({})",
+            slot.label(),
+            project_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("project")
+        );
+        let cmd = WorkerCommand::LoadComparisonIteration {
+            job_id,
+            slot,
+            project_path,
+            cancellation,
+        };
+        self.submitter.try_submit(cmd).map_err(|e| e.to_string())?;
+        self.push_record(JobRecord {
+            id: job_id,
+            label,
+            revision: self.authoritative_revision(),
+            quality: RenderQuality::Exact,
+            state: JobState::Queued,
+            queued_at: Instant::now(),
+            started_at: None,
+            finished_at: None,
+            queue_delay_ms: None,
+            elapsed_ms: None,
+            bytes_decoded: None,
+        });
+        Ok(job_id)
+    }
+
+    pub fn submit_load_proposals_and_journal(
+        &mut self,
+        project_path: PathBuf,
+    ) -> Result<u64, String> {
+        let job_id = self.next_job_id;
+        self.next_job_id += 1;
+        let cancellation = CancellationToken::default();
+        let label = format!(
+            "Proposals {}",
+            project_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("project")
+        );
+        let cmd = WorkerCommand::LoadProposalsAndJournal {
+            job_id,
+            project_path,
+            cancellation,
+        };
+        self.submitter.try_submit(cmd).map_err(|e| e.to_string())?;
+        self.push_record(JobRecord {
+            id: job_id,
+            label,
+            revision: self.authoritative_revision(),
+            quality: RenderQuality::Exact,
+            state: JobState::Queued,
+            queued_at: Instant::now(),
+            started_at: None,
+            finished_at: None,
+            queue_delay_ms: None,
+            elapsed_ms: None,
+            bytes_decoded: None,
+        });
+        Ok(job_id)
+    }
+
+    pub fn submit_decide_proposal(
+        &mut self,
+        project_path: PathBuf,
+        proposal: Proposal,
+        approve: bool,
+        engineer: String,
+        reason: Option<String>,
+    ) -> Result<u64, String> {
+        let job_id = self.next_job_id;
+        self.next_job_id += 1;
+        let action_label = if approve { "Approve" } else { "Reject" };
+        let label = format!("{action_label} {}", proposal.id);
+        let cmd = WorkerCommand::DecideProposal {
+            job_id,
+            project_path,
+            proposal: Box::new(proposal),
+            approve,
+            engineer,
+            reason,
+        };
+        self.submitter.try_submit(cmd).map_err(|e| e.to_string())?;
+        self.push_record(JobRecord {
+            id: job_id,
+            label,
+            revision: self.authoritative_revision(),
+            quality: RenderQuality::Exact,
+            state: JobState::Queued,
+            queued_at: Instant::now(),
+            started_at: None,
+            finished_at: None,
+            queue_delay_ms: None,
+            elapsed_ms: None,
+            bytes_decoded: None,
+        });
+        Ok(job_id)
+    }
+
     /// Requests cancellation of the currently active job, acknowledging immediately.
     pub fn request_cancel(&mut self) -> bool {
         let _ = self.sink.cancel_active();
@@ -551,10 +772,19 @@ impl JobManager {
                     let bytes: u64 = artifacts.iter().map(|a| a.bytes as u64).sum();
                     self.finish_record(*job_id, JobState::Completed, Some(bytes));
                 }
+                JobEvent::PipelineProjectInspected { job_id, .. }
+                | JobEvent::ComparisonIterationLoaded { job_id, .. }
+                | JobEvent::ProposalsAndJournalLoaded { job_id, .. }
+                | JobEvent::ProposalDecided { job_id, .. } => {
+                    self.finish_record(*job_id, JobState::Completed, None);
+                }
                 JobEvent::Cancelled { job_id, .. } => {
                     self.finish_record(*job_id, JobState::Cancelled, None);
                 }
                 JobEvent::Failed { job_id, error, .. } => {
+                    self.finish_record(*job_id, JobState::Failed(error.clone()), None);
+                }
+                JobEvent::ReviewJobFailed { job_id, error, .. } => {
                     self.finish_record(*job_id, JobState::Failed(error.clone()), None);
                 }
                 JobEvent::CatalogDiscovered { .. } => {}
@@ -1176,6 +1406,528 @@ fn handle_command(
                 }
             }
         }
+        WorkerCommand::InspectPipelineProject {
+            job_id,
+            project_path,
+            cancellation,
+        } => {
+            if cancellation.is_cancelled() {
+                let _ = event_tx.send(JobEvent::Cancelled {
+                    job_id,
+                    revision: 0,
+                });
+                return;
+            }
+            let _ = event_tx.send(JobEvent::Stage {
+                job_id,
+                stage: JobStage::Reading,
+            });
+            match inspect_pipeline_project_off_ui(&project_path) {
+                Ok(inspected) => {
+                    let _ = event_tx.send(JobEvent::PipelineProjectInspected {
+                        job_id,
+                        project_path: inspected.canonical,
+                        has_pipeline: inspected.has_pipeline,
+                        snapshot: inspected.snapshot,
+                        report: Box::new(inspected.report),
+                        unfinished_run: inspected.unfinished_run,
+                        currency: inspected.currency,
+                        iteration: Box::new(inspected.iteration),
+                        loaded_preview: inspected.loaded_preview.map(Box::new),
+                    });
+                }
+                Err(error) => {
+                    let canonical = project_path
+                        .canonicalize()
+                        .unwrap_or_else(|_| project_path.clone());
+                    let _ = event_tx.send(JobEvent::ReviewJobFailed {
+                        job_id,
+                        kind: ReviewJobKind::InspectPipeline(canonical),
+                        error,
+                    });
+                }
+            }
+        }
+        WorkerCommand::LoadComparisonIteration {
+            job_id,
+            slot,
+            project_path,
+            cancellation,
+        } => {
+            if cancellation.is_cancelled() {
+                let _ = event_tx.send(JobEvent::Cancelled {
+                    job_id,
+                    revision: 0,
+                });
+                return;
+            }
+            let _ = event_tx.send(JobEvent::Stage {
+                job_id,
+                stage: JobStage::Reading,
+            });
+            match inspect_pipeline_project_off_ui(&project_path) {
+                Ok(inspected) => {
+                    let _ = event_tx.send(JobEvent::ComparisonIterationLoaded {
+                        job_id,
+                        slot,
+                        iteration: Box::new(inspected.iteration),
+                    });
+                }
+                Err(error) => {
+                    let iteration = IterationSnapshot {
+                        label: project_path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("project")
+                            .to_string(),
+                        project_path: Some(project_path),
+                        inputs: Vec::new(),
+                        input_errors: vec![error.clone()],
+                        uncomparable_inputs: Vec::new(),
+                        results: Vec::new(),
+                        overall_verdict: None,
+                        currency: ResultCurrency::Unknown(error.clone()),
+                        stale: true,
+                        stale_reason: Some(error.clone()),
+                        report_error: Some(error),
+                    };
+                    let _ = event_tx.send(JobEvent::ComparisonIterationLoaded {
+                        job_id,
+                        slot,
+                        iteration: Box::new(iteration),
+                    });
+                }
+            }
+        }
+        WorkerCommand::LoadProposalsAndJournal {
+            job_id,
+            project_path,
+            cancellation,
+        } => {
+            if cancellation.is_cancelled() {
+                let _ = event_tx.send(JobEvent::ReviewJobFailed {
+                    job_id,
+                    kind: ReviewJobKind::LoadProposals(project_path),
+                    error: "Cancelled".to_string(),
+                });
+                return;
+            }
+            let _ = event_tx.send(JobEvent::Stage {
+                job_id,
+                stage: JobStage::Reading,
+            });
+            match load_proposals_and_journal_off_ui(&project_path) {
+                Ok((canonical, proposals, unreadable_proposals, journal)) => {
+                    let _ = event_tx.send(JobEvent::ProposalsAndJournalLoaded {
+                        job_id,
+                        project_path: canonical,
+                        proposals,
+                        unreadable_proposals,
+                        journal,
+                    });
+                }
+                Err(error) => {
+                    let canonical = project_path
+                        .canonicalize()
+                        .unwrap_or_else(|_| project_path.clone());
+                    let _ = event_tx.send(JobEvent::ReviewJobFailed {
+                        job_id,
+                        kind: ReviewJobKind::LoadProposals(canonical),
+                        error,
+                    });
+                }
+            }
+        }
+        WorkerCommand::DecideProposal {
+            job_id,
+            project_path,
+            proposal,
+            approve,
+            engineer,
+            reason,
+        } => {
+            let _ = event_tx.send(JobEvent::Stage {
+                job_id,
+                stage: JobStage::Computing,
+            });
+            let canonical = project_path
+                .canonicalize()
+                .unwrap_or_else(|_| project_path.clone());
+            let (message, is_error) = match decide_proposal_off_ui(
+                &canonical,
+                &proposal,
+                approve,
+                &engineer,
+                reason.as_deref(),
+            ) {
+                Ok(msg) => (msg, false),
+                Err(err) => (err, true),
+            };
+            let _ = event_tx.send(JobEvent::ProposalDecided {
+                job_id,
+                project_path: canonical,
+                message,
+                is_error,
+            });
+        }
+    }
+}
+
+fn load_proposals_and_journal_off_ui(
+    project_path: &std::path::Path,
+) -> Result<(PathBuf, Vec<ProposalView>, Vec<String>, JournalTail), String> {
+    let canonical = project_path
+        .canonicalize()
+        .map_err(|e| format!("Failed to locate {}: {e}", project_path.display()))?;
+    let store = ProposalStore::new(&canonical).map_err(|e| e.to_string())?;
+    let list = store.list().map_err(|e| e.to_string())?;
+    let proposals = list
+        .proposals
+        .into_iter()
+        .map(|proposal| {
+            let staleness = store.staleness(&proposal);
+            ProposalView {
+                proposal,
+                staleness,
+            }
+        })
+        .collect();
+    let unreadable = list.unreadable.into_iter().map(|e| e.to_string()).collect();
+    let journal = AgentJournal::read_tail(&canonical, 100).map_err(|e| e.to_string())?;
+    Ok((canonical, proposals, unreadable, journal))
+}
+
+fn decide_proposal_off_ui(
+    project_path: &std::path::Path,
+    proposal: &Proposal,
+    approve: bool,
+    engineer: &str,
+    reason: Option<&str>,
+) -> Result<String, String> {
+    let canonical = project_path
+        .canonicalize()
+        .map_err(|e| format!("Failed to locate {}: {e}", project_path.display()))?;
+    let store = ProposalStore::new(&canonical).map_err(|e| e.to_string())?;
+    let decided = if approve {
+        store.approve(proposal, engineer, reason)
+    } else {
+        let reject_reason = reason
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+            .ok_or_else(|| "Rejecting a proposal requires a reason".to_string())?;
+        store.reject(&proposal.id, engineer, reject_reason)
+    }
+    .map_err(|e| e.to_string())?;
+    let state_label = match decided.proposal.status {
+        isogaze_pipeline::ProposalState::Approved { .. } => {
+            "approved (not yet applied; writing design inputs was interrupted)"
+        }
+        isogaze_pipeline::ProposalState::Applied { .. } => "approved and applied",
+        isogaze_pipeline::ProposalState::Rejected { .. } => "rejected",
+        _ => decided.proposal.status.name(),
+    };
+    let mut msg = format!("Proposal {} {state_label}", decided.proposal.id);
+    if !decided.warnings.is_empty() {
+        msg.push_str(&format!(" ({})", decided.warnings.join("; ")));
+    }
+    Ok(msg)
+}
+
+struct InspectedPipelineProject {
+    canonical: PathBuf,
+    has_pipeline: bool,
+    snapshot: StageStoreSnapshot,
+    report: Result<VerificationReport, String>,
+    unfinished_run: bool,
+    currency: ResultCurrency,
+    iteration: IterationSnapshot,
+    loaded_preview: Option<LoadedProject>,
+}
+
+fn inspect_pipeline_project_off_ui(
+    project_path: &std::path::Path,
+) -> Result<InspectedPipelineProject, String> {
+    let canonical = project_path
+        .canonicalize()
+        .map_err(|e| format!("Failed to locate {}: {e}", project_path.display()))?;
+    let loaded = PreviewProject::load_safe(&canonical)
+        .map_err(|e| format!("Failed to load project {}: {e}", canonical.display()))?;
+    let has_pipeline = loaded.project.extensions.get("pipeline").is_some();
+
+    let (report, unfinished_run) = match VerificationReport::read_solver_project(&loaded.project) {
+        Ok(rep) => (Ok(rep), false),
+        Err(ReportError::UnfinishedRun) => (Err(ReportError::UnfinishedRun.to_string()), true),
+        Err(ReportError::MissingReport) => match VerificationReport::read_project(&loaded) {
+            Ok(rep) => (Ok(rep), false),
+            Err(err) => (Err(err.to_string()), false),
+        },
+        Err(err) => (Err(err.to_string()), false),
+    };
+
+    let snapshot = inspect_project_currency(
+        &canonical,
+        &loaded.project,
+        report.as_ref().ok(),
+        unfinished_run,
+    );
+    let currency = snapshot.currency.clone();
+
+    let (inputs, input_errors, uncomparable_inputs) =
+        extract_pipeline_inputs(&loaded.project, &canonical);
+    let label = canonical
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("project")
+        .to_string();
+    let iteration = IterationSnapshot::from_report(
+        label,
+        Some(canonical.clone()),
+        inputs,
+        input_errors,
+        uncomparable_inputs,
+        report.clone(),
+        unfinished_run,
+        currency.clone(),
+    );
+
+    Ok(InspectedPipelineProject {
+        canonical,
+        has_pipeline,
+        snapshot,
+        report,
+        unfinished_run,
+        currency,
+        iteration,
+        loaded_preview: if !has_pipeline { Some(loaded) } else { None },
+    })
+}
+
+pub(crate) fn extract_pipeline_inputs(
+    project: &PreviewProject,
+    project_path: &std::path::Path,
+) -> (Vec<InputParam>, Vec<String>, Vec<String>) {
+    let mut params = Vec::new();
+    let mut input_errors = Vec::new();
+    let mut uncomparable = Vec::new();
+    let mut covered_keys = std::collections::BTreeSet::new();
+
+    let mut has_case_params = false;
+    match ProposalStore::new(project_path) {
+        Ok(store) => match store.parameters() {
+            Ok(design_params) => {
+                for dp in design_params {
+                    if dp.document == isogaze_pipeline::DesignDocument::Case {
+                        has_case_params = true;
+                    }
+                    covered_keys.insert(format!("{}.{}", dp.document, dp.parameter));
+                    let key = format!("{}.{}", dp.document, dp.label);
+                    let value = match dp.value {
+                        ParameterValue::Number(n) => match n.as_f64() {
+                            Some(f) => InputValue::Number(f),
+                            None => InputValue::Text(n.to_string()),
+                        },
+                        ParameterValue::Text(t) => InputValue::Text(t),
+                        ParameterValue::Numbers(nums) => {
+                            let s: Vec<String> = nums.iter().map(|n| n.to_string()).collect();
+                            InputValue::Text(format!("[{}]", s.join(", ")))
+                        }
+                        ParameterValue::Texts(texts) => {
+                            InputValue::Text(format!("[{}]", texts.join(", ")))
+                        }
+                        ParameterValue::Absent => InputValue::Text("absent".to_string()),
+                    };
+                    params.push(InputParam {
+                        key,
+                        label: dp.label,
+                        value,
+                        unit: dp.unit.unwrap_or_default(),
+                    });
+                }
+            }
+            Err(err) => input_errors.push(format!("Design parameters: {err}")),
+        },
+        Err(err) => input_errors.push(format!("Proposal store: {err}")),
+    }
+
+    let Some(pipeline_json) = project.extensions.get("pipeline") else {
+        return (params, input_errors, uncomparable);
+    };
+    let doc = match serde_json::from_str::<PipelineDocument>(&pipeline_json) {
+        Ok(doc) => doc,
+        Err(err) => {
+            input_errors.push(format!("Pipeline entry: {err}"));
+            return (params, input_errors, uncomparable);
+        }
+    };
+    params.push(InputParam {
+        key: "pipeline.wall_time_s".to_string(),
+        label: "Wall time limit".to_string(),
+        value: InputValue::Number(doc.wall_time_s.duration().as_secs_f64()),
+        unit: "s".to_string(),
+    });
+    let dir = project_path.parent().unwrap_or(std::path::Path::new("."));
+    match MeshJob::read(&dir.join(&doc.mesh)) {
+        Ok(mesh) => {
+            let req = mesh.request();
+            let geo_path = dir
+                .join(&doc.mesh)
+                .parent()
+                .unwrap_or(dir)
+                .join(&req.geometry);
+            match isogaze_core::project::sha256_file(&geo_path) {
+                Ok(digest) => {
+                    params.push(InputParam {
+                        key: "geometry.sha256".to_string(),
+                        label: format!("Geometry file ({}) SHA-256", req.geometry.display()),
+                        value: InputValue::Text(digest),
+                        unit: String::new(),
+                    });
+                }
+                Err(err) => {
+                    input_errors.push(format!("Geometry {}: {err}", req.geometry.display()))
+                }
+            }
+            if !covered_keys.contains("mesh./maximum_size_m") {
+                params.push(InputParam {
+                    key: "mesh.maximum_size_m".to_string(),
+                    label: "Mesh max size".to_string(),
+                    value: InputValue::Number(req.maximum_size_m),
+                    unit: "m".to_string(),
+                });
+            }
+            if !covered_keys.contains("mesh./selection_tolerance_m") {
+                params.push(InputParam {
+                    key: "mesh.selection_tolerance_m".to_string(),
+                    label: "Selection tolerance".to_string(),
+                    value: InputValue::Number(req.selection_tolerance_m),
+                    unit: "m".to_string(),
+                });
+            }
+            if let Some(edges) = req.edges_per_turn
+                && !covered_keys.contains("mesh./edges_per_turn")
+            {
+                params.push(InputParam {
+                    key: "mesh.edges_per_turn".to_string(),
+                    label: "Sweep edges/turn".to_string(),
+                    value: InputValue::Number(edges as f64),
+                    unit: "1".to_string(),
+                });
+            }
+        }
+        Err(err) => input_errors.push(format!("Mesh request {}: {err}", doc.mesh.display())),
+    }
+    match CaseDocument::read(&dir.join(&doc.case)) {
+        Ok(CaseDocument::External(ext)) => {
+            if !has_case_params && let Ok(val) = serde_json::to_value(&ext) {
+                collect_case_inputs("", &val, &mut params);
+            }
+        }
+        Ok(CaseDocument::Structured(_)) => {
+            uncomparable.push("Structured version 1 case inputs".to_string());
+        }
+        Err(err) => input_errors.push(format!("Case document {}: {err}", doc.case.display())),
+    }
+    (params, input_errors, uncomparable)
+}
+
+fn collect_case_inputs(prefix: &str, value: &serde_json::Value, out: &mut Vec<InputParam>) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (k, v) in map {
+                let key = if prefix.is_empty() {
+                    format!("case.{k}")
+                } else {
+                    format!("{prefix}.{k}")
+                };
+                collect_case_inputs(&key, v, out);
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            if arr
+                .iter()
+                .all(|v| v.is_number() || v.is_string() || v.is_boolean())
+            {
+                let items: Vec<String> = arr.iter().map(|v| v.to_string()).collect();
+                let unit = infer_unit_from_key(prefix);
+                out.push(InputParam {
+                    key: prefix.to_string(),
+                    label: prefix.strip_prefix("case.").unwrap_or(prefix).to_string(),
+                    value: InputValue::Text(format!("[{}]", items.join(", "))),
+                    unit: unit.to_string(),
+                });
+            } else {
+                for (idx, item) in arr.iter().enumerate() {
+                    let identity = item
+                        .as_object()
+                        .and_then(|obj| {
+                            obj.get("region")
+                                .or_else(|| obj.get("name"))
+                                .or_else(|| obj.get("id"))
+                        })
+                        .and_then(|r| r.as_str())
+                        .map(|r| format!("[name={r}]"))
+                        .unwrap_or_else(|| format!("[{idx}]"));
+                    let key = format!("{prefix}{identity}");
+                    collect_case_inputs(&key, item, out);
+                }
+            }
+        }
+        serde_json::Value::Number(n) => {
+            if let Some(f) = n.as_f64() {
+                let unit = infer_unit_from_key(prefix);
+                out.push(InputParam {
+                    key: prefix.to_string(),
+                    label: prefix.strip_prefix("case.").unwrap_or(prefix).to_string(),
+                    value: InputValue::Number(f),
+                    unit: unit.to_string(),
+                });
+            }
+        }
+        serde_json::Value::String(s) if !prefix.ends_with(".version") => {
+            out.push(InputParam {
+                key: prefix.to_string(),
+                label: prefix.strip_prefix("case.").unwrap_or(prefix).to_string(),
+                value: InputValue::Text(s.clone()),
+                unit: String::new(),
+            });
+        }
+        serde_json::Value::Bool(b) => {
+            out.push(InputParam {
+                key: prefix.to_string(),
+                label: prefix.strip_prefix("case.").unwrap_or(prefix).to_string(),
+                value: InputValue::Text(b.to_string()),
+                unit: String::new(),
+            });
+        }
+        serde_json::Value::Null => {
+            out.push(InputParam {
+                key: prefix.to_string(),
+                label: prefix.strip_prefix("case.").unwrap_or(prefix).to_string(),
+                value: InputValue::Text("null".to_string()),
+                unit: String::new(),
+            });
+        }
+        _ => {}
+    }
+}
+
+fn infer_unit_from_key(key: &str) -> &'static str {
+    if key.ends_with("_kg_m3") {
+        "kg/m^3"
+    } else if key.ends_with("_m2_s") {
+        "m^2/s"
+    } else if key.ends_with("_m_s") {
+        "m/s"
+    } else if key.ends_with("_pa") {
+        "Pa"
+    } else if key.ends_with("_m") {
+        "m"
+    } else if key.ends_with("_n") {
+        "N"
+    } else if key.ends_with("_s") {
+        "s"
+    } else {
+        "1"
     }
 }
 

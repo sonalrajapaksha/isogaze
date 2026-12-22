@@ -1519,7 +1519,10 @@ dependencies = [
  "eframe",
  "egui_dock",
  "isogaze-core",
+ "isogaze-pipeline",
  "isogaze-test-support",
+ "isogaze-verify",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 

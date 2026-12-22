@@ -178,14 +178,11 @@ impl Pipeline {
         let source = self.mesh_job()?;
         let job = self.geometry(&mut stages, source)?;
 
+        let mesh_inputs = mesh_signature_inputs(&job)?;
+        let mesh_refs: Vec<&[u8]> = mesh_inputs.iter().map(Vec::as_slice).collect();
         let mesher_wall_ms = stages.run(
             StageName::Mesh,
-            &[
-                GMSH_IMAGE.as_bytes(),
-                native_platform().as_bytes(),
-                &json(job.request())?,
-                &job.stage()?.content_signature().to_le_bytes(),
-            ],
+            &mesh_refs,
             |_| Ok(0),
             |staged| {
                 let result = in_run_directory(store, |directory| {
@@ -206,12 +203,12 @@ impl Pipeline {
 
         let prepared = self.prepare(store, token)?;
         let settings = prepared.document().solver_settings()?;
+        let case_inputs =
+            case_signature_inputs(&settings, prepared.mesh_sha256().unwrap_or_default())?;
+        let case_refs: Vec<&[u8]> = case_inputs.iter().map(Vec::as_slice).collect();
         let script = stages.run(
             StageName::Case,
-            &[
-                &json(&settings)?,
-                prepared.mesh_sha256().unwrap_or_default().as_bytes(),
-            ],
+            &case_refs,
             |directory| Ok(fs::read_to_string(directory.join(SCRIPT))?),
             |staged| {
                 let input = staged.join(INPUT);
@@ -226,14 +223,11 @@ impl Pipeline {
         let admitted = prepared.admit_with(accepted)?;
         let (solution, solver_wall_ms) =
             self.solve(&mut stages, &docker, &admitted, script, &mut report)?;
-        let thresholds = verification::thresholds(admitted.case());
+        let verify_inputs = verify_signature_inputs(&self.case, &admitted)?;
+        let verify_refs: Vec<&[u8]> = verify_inputs.iter().map(Vec::as_slice).collect();
         let verification_report = stages.run(
             StageName::Verify,
-            &[
-                &json(&self.case)?,
-                &json(&thresholds)?,
-                &json(&admitted.mesh_quality_override())?,
-            ],
+            &verify_refs,
             |directory| {
                 let report: VerificationReport = read_json(&directory.join(REPORT))?;
                 report
@@ -291,21 +285,13 @@ impl Pipeline {
     }
 
     fn geometry(&self, stages: &mut StageRunner, source: MeshJob) -> Result<MeshJob, SolveError> {
-        let mut request = source.request().clone();
-        let original = self
-            .mesh_request
-            .parent()
-            .unwrap_or(Path::new("."))
-            .join(&request.geometry);
-        let name = PathBuf::from(request.geometry.file_name().unwrap_or_default());
-        let content = fs::read(original)?;
+        let (mut request, name, content) = self.geometry_source(source)?;
         request.geometry = name.clone();
+        let inputs = geometry_signature_inputs(&name, &content);
+        let refs: Vec<&[u8]> = inputs.iter().map(Vec::as_slice).collect();
         stages.run(
             StageName::Geometry,
-            &[
-                name.to_string_lossy().as_bytes(),
-                isogaze_core::project::sha256_bytes(&content).as_bytes(),
-            ],
+            &refs,
             |directory| MeshJob::new(request.clone(), directory),
             |staged| {
                 fs::write(staged.join(&name), &content)?;
@@ -314,12 +300,35 @@ impl Pipeline {
         )
     }
 
-    fn prepare(
+    pub(crate) fn geometry_source(
+        &self,
+        source: MeshJob,
+    ) -> Result<(crate::MeshRequest, PathBuf, Vec<u8>), SolveError> {
+        let request = source.request().clone();
+        let original = self
+            .mesh_request
+            .parent()
+            .unwrap_or(Path::new("."))
+            .join(&request.geometry);
+        let name = PathBuf::from(request.geometry.file_name().unwrap_or_default());
+        let content = fs::read(original)?;
+        Ok((request, name, content))
+    }
+
+    pub(crate) fn prepare(
         &self,
         store: &StageStore,
         token: &CancellationToken,
     ) -> Result<PreparedCase, SolveError> {
-        let export = store.directory(StageName::Mesh).join(EXPORT);
+        self.prepare_in(&store.directory(StageName::Mesh), token)
+    }
+
+    pub(crate) fn prepare_in(
+        &self,
+        mesh_stage_dir: &Path,
+        token: &CancellationToken,
+    ) -> Result<PreparedCase, SolveError> {
+        let export = mesh_stage_dir.join(EXPORT);
         let mesh = match self.case.solver() {
             Solver::OpenFoam => export.join("constant/polyMesh"),
             Solver::Calculix => export.join("mesh.inp"),
@@ -337,16 +346,13 @@ impl Pipeline {
     ) -> Result<(Solution, u64), SolveError> {
         let solver = self.case.solver();
         let (store, token) = (stages.store, stages.token);
-        let inputs = [
-            solver.image().as_bytes().to_vec(),
-            platform(solver).as_bytes().to_vec(),
-            stages.artifact(StageName::Case).as_bytes().to_vec(),
-        ];
-        let inputs: Vec<&[u8]> = inputs.iter().map(Vec::as_slice).collect();
-        let signature = StageSignature::new(StageName::Solve, &stages.completed, &inputs).content();
+        let inputs = solve_signature_inputs(solver, stages.artifact(StageName::Case));
+        let input_refs: Vec<&[u8]> = inputs.iter().map(Vec::as_slice).collect();
+        let signature =
+            StageSignature::new(StageName::Solve, &stages.completed, &input_refs).content();
         stages.run(
             StageName::Solve,
-            &inputs,
+            &input_refs,
             |directory| {
                 let mut solution: Solution = read_json(&directory.join(SOLUTION))?;
                 if let Setup::Flow(setup) = &admitted.case().setup {
@@ -481,6 +487,51 @@ impl<'a> StageRunner<'a> {
         }
         Ok(())
     }
+}
+
+pub(crate) fn geometry_signature_inputs(name: &Path, content: &[u8]) -> Vec<Vec<u8>> {
+    vec![
+        name.to_string_lossy().as_bytes().to_vec(),
+        isogaze_core::project::sha256_bytes(content)
+            .as_bytes()
+            .to_vec(),
+    ]
+}
+
+pub(crate) fn mesh_signature_inputs(job: &MeshJob) -> Result<Vec<Vec<u8>>, SolveError> {
+    Ok(vec![
+        GMSH_IMAGE.as_bytes().to_vec(),
+        native_platform().as_bytes().to_vec(),
+        json(job.request())?,
+        job.stage()?.content_signature().to_le_bytes().to_vec(),
+    ])
+}
+
+pub(crate) fn case_signature_inputs(
+    settings: &impl Serialize,
+    mesh_sha256: &str,
+) -> Result<Vec<Vec<u8>>, SolveError> {
+    Ok(vec![json(settings)?, mesh_sha256.as_bytes().to_vec()])
+}
+
+pub(crate) fn solve_signature_inputs(solver: Solver, case_artifact: &str) -> Vec<Vec<u8>> {
+    vec![
+        solver.image().as_bytes().to_vec(),
+        platform(solver).as_bytes().to_vec(),
+        case_artifact.as_bytes().to_vec(),
+    ]
+}
+
+pub(crate) fn verify_signature_inputs(
+    case: &CaseDocument,
+    admitted: &AdmittedCase,
+) -> Result<Vec<Vec<u8>>, SolveError> {
+    let thresholds = verification::thresholds(admitted.case());
+    Ok(vec![
+        json(case)?,
+        json(&thresholds)?,
+        json(&admitted.mesh_quality_override())?,
+    ])
 }
 
 fn json(value: &impl Serialize) -> Result<Vec<u8>, SolveError> {
