@@ -224,12 +224,12 @@ fn swept_pipe_error_falls_with_refinement() {
 #[test]
 fn tetrahedral_pipe_error_falls_with_the_cell_size() {
     let (Some(coarse), Some(fine)) = (
-        tetrahedral_pipe_error(0.0016),
-        tetrahedral_pipe_error(0.0011),
+        tetrahedral_pipe_error(0.0012),
+        tetrahedral_pipe_error(0.0008),
     ) else {
         return;
     };
-    println!("1.6 mm {coarse:e}, 1.1 mm {fine:e}");
+    println!("1.2 mm {coarse:e}, 0.8 mm {fine:e}");
     assert!(coarse < 0. && fine < 0.);
     assert!(fine.abs() < 0.65 * coarse.abs());
 }
