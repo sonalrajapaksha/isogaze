@@ -30,5 +30,6 @@ pub fn fea() -> FeaInputs {
         fields: Vec::new(),
         reference: None,
         reference_beam: None,
+        accuracy: None,
     }
 }

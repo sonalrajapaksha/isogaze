@@ -1,14 +1,17 @@
+use std::ops::RangeInclusive;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CheckDefinition, CheckOutcome, ResultKind, Verdict, VerificationInputs, measurement,
-    unsupported_result,
+    CheckDefinition, CheckOutcome, ReferenceBeam, ResultKind, Verdict, VerificationInputs,
+    measurement, unsupported_result,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum FlowPattern {
     DevelopedStraightPipe,
+    DevelopedOtherSection,
     UniformInlet,
     VaryingSection,
 }
@@ -16,7 +19,8 @@ pub enum FlowPattern {
 impl FlowPattern {
     const fn describe(self) -> &'static str {
         match self {
-            Self::DevelopedStraightPipe => "developed flow in a straight pipe",
+            Self::DevelopedStraightPipe => "developed flow in a straight round pipe",
+            Self::DevelopedOtherSection => "developed flow in a straight duct that is not round",
             Self::UniformInlet => "the pressure drop behind a uniform inlet",
             Self::VaryingSection => "a duct that is not a straight pipe",
         }
@@ -68,7 +72,7 @@ pub const SHOWN_FLOW_ACCURACY: &[ShownFlowAccuracy] = &[
         minimum_reynolds_number: 0.98,
         maximum_reynolds_number: 1500.,
         minimum_cells_across_section: 27.5,
-        largest_shown_error: 0.004,
+        largest_shown_error: 0.0038,
     },
     ShownFlowAccuracy {
         pattern: FlowPattern::DevelopedStraightPipe,
@@ -190,4 +194,120 @@ fn shown_accuracy(case: &FlowAccuracyInputs) -> Result<&'static ShownFlowAccurac
                 case.cells_across_section
             )
         })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct BeamAccuracyInputs {
+    pub beam: ReferenceBeam,
+    pub elements_through_thinnest_side: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ShownBeamAccuracy {
+    pub length_to_height: RangeInclusive<f64>,
+    pub width_to_height: RangeInclusive<f64>,
+    pub minimum_length_to_widest_side: f64,
+    pub poisson_ratio: RangeInclusive<f64>,
+    pub minimum_elements_through_thinnest_side: f64,
+    pub largest_shown_error: f64,
+}
+
+pub const SHOWN_BEAM_ACCURACY: ShownBeamAccuracy = ShownBeamAccuracy {
+    length_to_height: 4.99..=40.01,
+    width_to_height: 0.499..=4.01,
+    minimum_length_to_widest_side: 4.99,
+    poisson_ratio: 0.1..=0.45,
+    minimum_elements_through_thinnest_side: 3.83,
+    largest_shown_error: 0.004,
+};
+
+pub fn fea_accuracy_definition() -> CheckDefinition<ShownBeamAccuracy> {
+    CheckDefinition {
+        id: "fea.accuracy-range",
+        version: 1,
+        applies_to: ResultKind::CalculixLinearCantilever,
+        method: "Without an analytic reference, look for clamped rectangular beams, measured against a three-dimensional solution, whose shape, Poisson ratio and element density cover this one.",
+        thresholds: SHOWN_BEAM_ACCURACY,
+    }
+}
+
+pub fn fea_accuracy_range(inputs: &VerificationInputs) -> CheckOutcome {
+    let VerificationInputs::CalculixLinearCantilever(inputs) = inputs else {
+        return unsupported_result();
+    };
+    if inputs.reference.is_some() {
+        return CheckOutcome {
+            verdict: Verdict::NotApplicable,
+            reason: "The analytic reference comparison judges the accuracy of this result.".into(),
+            evidence: Vec::new(),
+        };
+    }
+    let Some(case) = inputs.accuracy else {
+        return CheckOutcome {
+            verdict: Verdict::Warn,
+            reason: "The error of this result is unknown. It has no analytic reference, and it is not shown to be a solid rectangular beam of one material, clamped at one end and loaded across the other.".into(),
+            evidence: Vec::new(),
+        };
+    };
+    let ReferenceBeam {
+        length_m,
+        width_m,
+        height_m,
+        poisson_ratio,
+    } = case.beam;
+    let shown = SHOWN_BEAM_ACCURACY;
+    let length_to_height = length_m / height_m;
+    let width_to_height = width_m / height_m;
+    let length_to_widest_side = length_m / width_m.max(height_m);
+    let elements = case.elements_through_thinnest_side;
+    let mut evidence = vec![
+        measurement("length_to_height", "1", length_to_height),
+        measurement("width_to_height", "1", width_to_height),
+        measurement("poisson_ratio", "1", poisson_ratio),
+        measurement("elements_through_thinnest_side", "1", elements),
+    ];
+    let gap = if !shown.length_to_height.contains(&length_to_height)
+        || length_to_widest_side.is_nan()
+        || length_to_widest_side < shown.minimum_length_to_widest_side
+    {
+        Some(format!(
+            "accuracy has been shown only for a length of 5 to 40 times the height and at least 5 times the widest side, while this beam has {length_to_height:.3} and {length_to_widest_side:.3}"
+        ))
+    } else if !shown.width_to_height.contains(&width_to_height) {
+        Some(format!(
+            "accuracy has been shown only for a width of 0.5 to 4 times the height, while this beam has {width_to_height:.3}"
+        ))
+    } else if !shown.poisson_ratio.contains(&poisson_ratio) {
+        Some(format!(
+            "accuracy has been shown only for a Poisson ratio from {} to {}, while this material has {poisson_ratio}",
+            shown.poisson_ratio.start(),
+            shown.poisson_ratio.end()
+        ))
+    } else if elements.is_nan() || elements < shown.minimum_elements_through_thinnest_side {
+        Some(format!(
+            "accuracy has been shown only with at least {} elements through the thinnest side, while this mesh has {elements:.2}",
+            shown.minimum_elements_through_thinnest_side
+        ))
+    } else {
+        None
+    };
+    if let Some(gap) = gap {
+        return CheckOutcome {
+            verdict: Verdict::Warn,
+            reason: format!(
+                "The error of this result is unknown. It has no analytic reference, and {gap}."
+            ),
+            evidence,
+        };
+    }
+    evidence.push(measurement(
+        "largest_shown_error",
+        "1",
+        shown.largest_shown_error,
+    ));
+    CheckOutcome {
+        verdict: Verdict::Pass,
+        reason: "Measured beams with this kind of shape, Poisson ratio and element density agree with the three-dimensional solution.".into(),
+        evidence,
+    }
 }

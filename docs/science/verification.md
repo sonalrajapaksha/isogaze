@@ -29,7 +29,7 @@ Checks are pure functions of their inputs, deterministic and independently testa
 | Bounds | Physical ranges (positive pressure where absolute, temperature, turbulence quantities). | Displacement within small-strain assumption for linear analysis. Stress magnitudes finite. |
 | Boundary consistency | Every patch has a condition. Patch names match the case document. | Every load and constraint lands on a non-empty region. The model is not under-constrained. |
 | Reference comparison | Analytic or benchmark case when the case declares one. | Analytic beam, plate or bar case when declared and valid for the shape. |
-| Accuracy range | Without a reference, a warning unless accuracy has been measured for the same kind of flow and mesh. | None yet. |
+| Accuracy range | Without a reference, a warning unless accuracy has been measured for the same kind of flow and mesh. | Without a reference, a warning unless accuracy has been measured for the same kind of beam and mesh. |
 
 ## Report
 
@@ -347,28 +347,38 @@ no reference is there to catch it.
 The connector describes the case with four values, all taken from the mesh and
 the case before the solve:
 
-- **Flow pattern.** A developed inlet into a straight pipe, a uniform inlet, or
-  a duct that is not straight. A straight duct has parallel and equal ends in
+- **Flow pattern.** A developed inlet into a straight round pipe, a developed
+  inlet into a straight duct of another section, a uniform inlet, or a duct that
+  is not straight. A straight duct has parallel and equal ends in
   line with each other, and walls along the axis. Accuracy is about the reported
   total pressure drop, and that has not been shown behind a uniform inlet.
 - **Element kind.** Prisms swept along the flow, tetrahedra, the median dual of
   tetrahedra, or anything else. A tetrahedral mesh is solved on its dual.
   Prisms count as swept only if their triangles face the flow direction.
-- **Reynolds number.** From the mean inlet speed and the diameter of a circle
-  with the inlet area.
-- **Cells across the section.** For swept prisms, √(4n/π) for the n faces of the
-  coarser end. For other cells, that diameter divided by the cube root of the
-  mean cell volume. The two scales differ, so compare them only within one
-  element kind.
+- **Reynolds number.** From the mean inlet speed and the hydraulic diameter, four
+  times the inlet area divided by its perimeter.
+- **Cells across the section.** The hydraulic diameter divided by the cell size.
+  For swept prisms the size is the square root of the mean face area at the
+  coarser end. For other cells it is the cube root of the mean cell volume.
+  The two scales differ, so compare them only within one element kind.
 
 The measured ranges are the table `SHOWN_FLOW_ACCURACY` in
-`crates/isogaze-verify/src/accuracy.rs`. To extend the range, add a row with the
+`crates/isogaze-verify/src/accuracy.rs`.
+
+A section is round if the nodes on its rim are at the same distance from the
+centre within 2%, and `4πA/P²` is at least 0.98 for area A and perimeter P. The
+first rule excludes an annulus, whose rim includes the hole. The second excludes
+a square whose rim has only its corners. The hydraulic diameter shows a thin slot
+as coarse. A circle of equal area hid this: a 20 by 1 mm slot with about 4 cells
+across its gap counted as 28 cells, and its report passed with an error of −6.3%.
+
+To extend the range, add a row with the
 evidence in [Held-out accuracy](held-out-accuracy.md). The report prints the
 whole table as the thresholds of the check. A request cannot change it.
 
 | Flow pattern | Elements | Reynolds number | Cells across | Largest error | Evidence |
 | --- | --- | --- | ---: | ---: | --- |
-| Developed, straight pipe | Swept prisms | 0.98 to 1,500 | 27.5 | 0.4% | Re 1, 20, 200, 300, 1,000 and 1,500, L/D 5 to 30. Held out at Re 300 and 1,000 |
+| Developed, straight pipe | Swept prisms | 0.98 to 1,500 | 27.5 | 0.38% | Re 1, 20, 200, 300, 1,000 and 1,500, L/D 5 to 30. Held out at Re 300 and 1,000 |
 | Developed, straight pipe | Median dual of tetrahedra | 59.9 to 1,200 | 15.4 | 1.92% | Held out at Re 60, 500 and 1,200, L/D 8 to 12 |
 | Developed, straight pipe | Median dual of tetrahedra | 19.9 to 1,500 | 16.0 | 2.51% | Reference pipe at Re 20, 200 and 1,500, L/D 10. Not held out |
 
@@ -392,6 +402,39 @@ such input exists yet.
 
 A stored flow report from before this check stays readable if a reference
 judged it. Without one it is refused, and the case must be solved again.
+
+### Accuracy range of a beam
+
+`fea.accuracy-range@1` applies the same rule to a cantilever. Without a
+reference, the result passes only if its beam is like the four held-out beams.
+Those were compared with an independent three-dimensional solution, not with beam
+theory. [Results](held-out-accuracy.md#first-round-results)
+
+| Quantity | Shown range |
+| --- | --- |
+| Length to height | 5 to 40 |
+| Length to the widest side | 5 or more |
+| Width to height | 0.5 to 4 |
+| Poisson ratio | 0.1 to 0.45 |
+| Elements through the thinnest side | 3.83 or more |
+| Largest error | 0.40%, on the beam with L/h 5 |
+
+Height is the side along the force. The element count divides the thinnest side
+by the cube root of the mean element volume. The held-out meshes have 3.84 to
+4.24. The code widens the limits on shape by 0.01 to allow for rounding. Four
+beams set these ranges, so combinations between them were not measured.
+
+The connector takes the shape from the mesh. It describes a beam only if all of
+these are true:
+
+- One material fills the part, and one face is clamped in all directions.
+- The one force is across the axis from the clamped face to the loaded face.
+- The volume and the outer area of the mesh equal those of its bounding box along
+  the axis and the force. This excludes holes, steps, tapers and unbonded layers.
+- Both faces cover the full end of that box.
+
+Any other solid warns. A stored beam report from before this check stays readable
+if a reference judged it. Without one the case must be solved again.
 
 ### Behind a uniform inlet
 

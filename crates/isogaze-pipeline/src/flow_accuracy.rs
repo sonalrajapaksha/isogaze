@@ -9,12 +9,15 @@ use std::f64::consts::PI;
 const ALIGNED: f64 = 0.999;
 const WALL_FACETING: f64 = 0.1;
 const SECTION_FACETING: f64 = 0.02;
+const ROUNDNESS: f64 = 0.98;
 
 struct Section {
     area: f64,
     outward: Vector,
     centre: Vector,
     faces: usize,
+    hydraulic_diameter: f64,
+    is_round: bool,
 }
 
 pub(crate) struct StraightDuct {
@@ -51,10 +54,6 @@ pub(crate) fn straight_duct(setup: &FlowSetup) -> Option<StraightDuct> {
         }
         FlowMesh::External(mesh) => mesh,
     };
-    let patch = mesh
-        .patches
-        .iter()
-        .find(|patch| patch.name.as_str() == setup.inlet().name)?;
     let inlet = Section::of(mesh, &setup.inlet().name)?;
     let outlet = Section::of(mesh, &setup.outlet().name)?;
     let axis = scale(inlet.outward, -1.);
@@ -62,7 +61,7 @@ pub(crate) fn straight_duct(setup: &FlowSetup) -> Option<StraightDuct> {
         start: inlet.centre,
         axis,
         length: norm(subtract(outlet.centre, inlet.centre)),
-        hydraulic_diameter: 4. * inlet.area / mesh.rim_edges(patch).iter().sum::<f64>(),
+        hydraulic_diameter: inlet.hydraulic_diameter,
     })
 }
 
@@ -84,12 +83,18 @@ pub(crate) fn inputs(setup: &FlowSetup, volume_flow_m3_s: f64) -> Option<FlowAcc
         PatchRole::Inlet {
             velocity: InletVelocity::PerFace(_),
             ..
-        } => FlowPattern::DevelopedStraightPipe,
+        } if inlet.is_round => FlowPattern::DevelopedStraightPipe,
+        PatchRole::Inlet {
+            velocity: InletVelocity::PerFace(_),
+            ..
+        } => FlowPattern::DevelopedOtherSection,
         _ => FlowPattern::UniformInlet,
     };
-    let diameter = 2. * (inlet.area / PI).sqrt();
+    let diameter = inlet.hydraulic_diameter;
     let cells_across_section = match element {
-        FlowElement::SweptPrisms => (4. * inlet.faces.min(outlet.faces) as f64 / PI).sqrt(),
+        FlowElement::SweptPrisms => {
+            diameter * (inlet.faces.min(outlet.faces) as f64 / inlet.area).sqrt()
+        }
         FlowElement::Tetrahedra | FlowElement::MedianDual | FlowElement::Other => {
             diameter / mean_cell_size(mesh)
         }
@@ -118,11 +123,25 @@ impl Section {
             weighted = add(weighted, scale(centre, norm(area)));
             surface += norm(area);
         }
+        let area = norm(total);
+        let centre = scale(weighted, 1. / surface);
+        let rim = mesh.rim(patch);
+        let perimeter: f64 = rim.iter().map(|&[a, b]| norm(subtract(a, b))).sum();
+        let (nearest, farthest) = rim
+            .iter()
+            .flatten()
+            .map(|&point| norm(subtract(point, centre)))
+            .fold((f64::INFINITY, 0_f64), |(near, far), distance| {
+                (near.min(distance), far.max(distance))
+            });
         Some(Self {
-            area: norm(total),
+            area,
             outward: unit(total)?,
-            centre: scale(weighted, 1. / surface),
+            centre,
             faces,
+            hydraulic_diameter: 4. * area / perimeter,
+            is_round: nearest >= ROUNDNESS * farthest
+                && 4. * PI * area >= ROUNDNESS * perimeter.powi(2),
         })
     }
 }
@@ -224,8 +243,11 @@ pub(crate) mod tests {
     const LENGTH: f64 = 0.03;
 
     pub(crate) fn swept_pipe(rings: usize, layers: usize) -> VolumeMesh {
-        let source = test_meshes::pipe(0.005, LENGTH, rings, layers);
-        let cells = test_meshes::prisms(&source);
+        swept(&test_meshes::pipe(0.005, LENGTH, rings, layers))
+    }
+
+    fn swept(source: &test_meshes::Tets) -> VolumeMesh {
+        let cells = test_meshes::prisms(source);
         let parts = MeshParts {
             element: Element::Wedge6,
             points: source.points.clone(),
@@ -300,7 +322,10 @@ pub(crate) mod tests {
         assert_eq!(found.element, FlowElement::SweptPrisms);
         assert_eq!(found.pattern, FlowPattern::DevelopedStraightPipe);
         assert!((found.reynolds_number / 20. - 1.).abs() < 0.01);
-        assert!((found.cells_across_section - (2400. / PI).sqrt()).abs() < 1e-9);
+        let half_side = PI / 60.;
+        let area = 60. * half_side.sin() * half_side.cos();
+        let expected = 2. * half_side.cos() * (600. / area).sqrt();
+        assert!((found.cells_across_section / expected - 1.).abs() < 1e-9);
 
         let uniform = measured(&mesh, |document| {
             document["boundaries"][0]["profile"] = "uniform".into();
@@ -317,6 +342,20 @@ pub(crate) mod tests {
         let nodes: f64 = 127. * 37.;
         let expected = (nodes * 4. * 0.01 / (PI * LENGTH)).cbrt();
         assert!((found.cells_across_section / expected - 1.).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_developed_flow_counts_as_a_pipe_only_in_a_round_section() {
+        let slot = test_meshes::beam(LENGTH, 0.02, 0.001, 28, 2);
+        let annulus = test_meshes::annulus(0.004, 0.005, LENGTH, 90, 6, 2);
+        for (source, hydraulic_diameter) in [(slot, 0.04 / 21.), (annulus, 0.002)] {
+            let root = tempfile::tempdir().unwrap();
+            let found = measured(&export(&swept(&source), root.path()), |_| {});
+            assert_eq!(found.pattern, FlowPattern::DevelopedOtherSection);
+            let expected = 0.002 * hydraulic_diameter / 1e-6;
+            assert!((found.reynolds_number / expected - 1.).abs() < 0.01);
+            assert!(found.cells_across_section < 27.5);
+        }
     }
 
     #[test]

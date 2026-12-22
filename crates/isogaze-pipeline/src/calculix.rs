@@ -428,6 +428,7 @@ pub(crate) fn verification_inputs(
                 expected,
             }),
         reference_beam: setup.reference_beam,
+        accuracy: setup.accuracy,
     })
 }
 

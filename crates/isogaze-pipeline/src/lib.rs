@@ -1,3 +1,4 @@
+mod beam_accuracy;
 mod calculix;
 mod case;
 mod docker;

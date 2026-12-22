@@ -14,8 +14,8 @@ use crate::{
     ReferenceTolerance, ResultKind, Verdict, VerificationInputs, cfd_accuracy_definition,
     cfd_accuracy_range, cfd_boundary_consistency, cfd_boundary_definition, cfd_bounds,
     cfd_conservation, cfd_convergence, cfd_mesh_quality, cfd_reference_comparison,
-    fea_boundary_consistency, fea_boundary_definition, fea_bounds, fea_conservation,
-    fea_convergence, fea_mesh_quality, fea_reference_comparison,
+    fea_accuracy_definition, fea_accuracy_range, fea_boundary_consistency, fea_boundary_definition,
+    fea_bounds, fea_conservation, fea_convergence, fea_mesh_quality, fea_reference_comparison,
 };
 
 const REPORT_VERSION: u32 = 1;
@@ -203,6 +203,7 @@ impl VerificationRequest {
                     l.reference.fea_definition(),
                     fea_reference_comparison(inputs, &l.reference),
                 )?,
+                record(fea_accuracy_definition(), fea_accuracy_range(inputs))?,
             ],
             _ => return Err(ReportError::KindMismatch),
         };
@@ -360,17 +361,12 @@ impl VerificationReport {
         const SHARED_CHECKS: usize = 6;
         let judged_by_reference = || {
             self.checks.iter().any(|check| {
-                check.id == "cfd.reference-comparison"
+                check.id.ends_with(".reference-comparison")
                     && check.outcome.verdict != Verdict::NotApplicable
             })
         };
-        match self.kind {
-            ResultKind::CalculixLinearCantilever => self.checks.len() == SHARED_CHECKS,
-            ResultKind::SimpleFoamLaminarDuct => {
-                self.checks.len() == SHARED_CHECKS + 1
-                    || (self.checks.len() == SHARED_CHECKS && judged_by_reference())
-            }
-        }
+        self.checks.len() == SHARED_CHECKS + 1
+            || (self.checks.len() == SHARED_CHECKS && judged_by_reference())
     }
 
     pub fn validate_solver_report(&self) -> Result<(), ReportError> {

@@ -132,6 +132,32 @@ pub fn beam(length: f64, width: f64, height: f64, across: usize, layers: usize) 
     extrude(&section, &triangles, length, layers)
 }
 
+pub fn annulus(
+    inner: f64,
+    outer: f64,
+    length: f64,
+    around: usize,
+    through: usize,
+    layers: usize,
+) -> Tets {
+    let mut section = Vec::new();
+    let mut triangles = Vec::new();
+    for step in 0..around {
+        let angle = TAU * step as f64 / around as f64;
+        for ring in 0..=through {
+            let radius = inner + (outer - inner) * ring as f64 / through as f64;
+            section.push([radius * angle.cos(), radius * angle.sin()]);
+        }
+        for ring in 0..through {
+            let near = step * (through + 1) + ring;
+            let far = (step + 1) % around * (through + 1) + ring;
+            triangles.push([near, near + 1, far + 1]);
+            triangles.push([near, far + 1, far]);
+        }
+    }
+    extrude(&section, &triangles, length, layers)
+}
+
 pub fn end_or_side(length: f64) -> impl Fn([Point; 3]) -> usize {
     move |corners| {
         let at = |x: f64| {

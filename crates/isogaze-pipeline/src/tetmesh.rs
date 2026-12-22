@@ -139,6 +139,34 @@ impl TetMesh {
         self.surfaces.iter().find(|surface| surface.name == *name)
     }
 
+    pub(crate) fn volume(&self) -> f64 {
+        self.elements
+            .iter()
+            .map(|element| {
+                let [a, b, c, d] = [0, 1, 2, 3].map(|corner| self.points[element[corner]]);
+                dot(cross(subtract(b, a), subtract(c, a)), subtract(d, a)).abs() / 6.
+            })
+            .sum()
+    }
+
+    pub(crate) fn exterior_area(&self) -> f64 {
+        let mut uses = BTreeMap::<[usize; 3], usize>::new();
+        for element in &self.elements {
+            for corners in [[0, 1, 2], [0, 1, 3], [1, 2, 3], [0, 2, 3]] {
+                let mut face = corners.map(|corner| element[corner]);
+                face.sort_unstable();
+                *uses.entry(face).or_default() += 1;
+            }
+        }
+        uses.into_iter()
+            .filter(|(_, count)| *count == 1)
+            .map(|(face, _)| {
+                let [a, b, c] = face.map(|node| self.points[node]);
+                norm(cross(subtract(b, a), subtract(c, a))) / 2.
+            })
+            .sum()
+    }
+
     pub(crate) fn integrate(&self, surface: &Surface, mut visit: impl FnMut(Vector, f64)) {
         for face in &surface.faces {
             self.integrate_face(face, |_, position, area| visit(position, area));

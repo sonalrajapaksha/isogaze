@@ -250,6 +250,13 @@ impl PolyMesh {
     }
 
     pub(crate) fn rim_edges(&self, patch: &MeshPatch) -> Vec<f64> {
+        self.rim(patch)
+            .into_iter()
+            .map(|[a, b]| norm(subtract(a, b)))
+            .collect()
+    }
+
+    pub(crate) fn rim(&self, patch: &MeshPatch) -> Vec<[Vector; 2]> {
         let mut uses = BTreeMap::<[usize; 2], usize>::new();
         for face in patch.faces.clone() {
             let corners = &self.faces[face];
@@ -262,7 +269,7 @@ impl PolyMesh {
         }
         uses.into_iter()
             .filter(|(_, count)| *count == 1)
-            .map(|([a, b], _)| norm(subtract(self.points[a], self.points[b])))
+            .map(|(edge, _)| edge.map(|point| self.points[point]))
             .collect()
     }
 

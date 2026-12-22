@@ -1,11 +1,11 @@
 use crate::{
-    Case, CaseError, EquationSolver, Physics, SolidCase, SolidCondition, geometry::*,
-    tetmesh::TetMesh,
+    Case, CaseError, EquationSolver, Physics, SolidCase, SolidCondition, beam_accuracy,
+    geometry::*, tetmesh::TetMesh,
 };
-use isogaze_verify::ReferenceBeam;
+use isogaze_verify::{BeamAccuracyInputs, ReferenceBeam};
 use std::collections::BTreeMap;
 
-const TRANSVERSE_TOLERANCE: f64 = 1e-3;
+pub(crate) const TRANSVERSE_TOLERANCE: f64 = 1e-3;
 const INDEPENDENCE: f64 = 1e-6;
 
 #[derive(Debug, Clone)]
@@ -59,6 +59,7 @@ pub(crate) struct SolidSetup {
     pub(crate) equation_solver: Option<EquationSolver>,
     pub(crate) expected_displacement_m: Option<f64>,
     pub(crate) reference_beam: Option<ReferenceBeam>,
+    pub(crate) accuracy: Option<BeamAccuracyInputs>,
 }
 
 const STRUCTURED_FACE_NODES: usize = 9;
@@ -139,6 +140,7 @@ impl SolidSetup {
                 height_m,
                 poisson_ratio,
             }),
+            accuracy: None,
             points,
             elements: Elements::Hexahedra(cells),
         })
@@ -257,6 +259,7 @@ impl SolidSetup {
             .map(|(&node, &share)| (node, scale(force_n, share)))
             .collect();
         Ok(Self {
+            accuracy: beam_accuracy::inputs(case, &mesh),
             points: mesh.points,
             elements,
             sections,

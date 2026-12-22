@@ -280,5 +280,5 @@ fn a_declared_beam_reference_that_cannot_judge_keeps_the_report_from_passing() {
     assert_eq!(clean_beam_verdict(Some(deep), 0.03), Verdict::Warn);
     assert_eq!(clean_beam_verdict(Some(flat), 0.03), Verdict::Warn);
     assert_eq!(clean_beam_verdict(Some(reference), 0.0001), Verdict::Warn);
-    assert_eq!(clean_beam_verdict(None, 0.03), Verdict::Pass);
+    assert_eq!(clean_beam_verdict(None, 0.03), Verdict::Warn);
 }

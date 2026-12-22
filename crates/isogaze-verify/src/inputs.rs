@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{FlowAccuracyInputs, ResultKind};
+use crate::{BeamAccuracyInputs, FlowAccuracyInputs, ResultKind};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -63,6 +63,8 @@ pub struct FeaInputs {
     pub reference: Option<ReferenceComparison>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reference_beam: Option<ReferenceBeam>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accuracy: Option<BeamAccuracyInputs>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

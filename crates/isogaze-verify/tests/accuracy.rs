@@ -1,8 +1,8 @@
 mod support;
 
 use isogaze_verify::{
-    CheckOutcome, FlowAccuracyInputs, FlowElement, FlowPattern, ReferenceComparison, Verdict,
-    VerificationInputs, cfd_accuracy_range,
+    BeamAccuracyInputs, CheckOutcome, FlowAccuracyInputs, FlowElement, FlowPattern, ReferenceBeam,
+    ReferenceComparison, Verdict, VerificationInputs, cfd_accuracy_range, fea_accuracy_range,
 };
 
 const SWEPT_PIPE: FlowAccuracyInputs = FlowAccuracyInputs {
@@ -41,7 +41,7 @@ fn a_case_inside_the_shown_range_passes_with_the_largest_shown_error() {
         ..UNSWEPT_PIPE
     };
     for (inputs, error) in [
-        (SWEPT_PIPE, 0.004),
+        (SWEPT_PIPE, 0.0038),
         (UNSWEPT_PIPE, 0.0192),
         (fine_at_high_speed, 0.0251),
     ] {
@@ -119,6 +119,13 @@ fn every_departure_from_the_shown_range_warns_and_names_itself() {
         ),
         (
             FlowAccuracyInputs {
+                pattern: FlowPattern::DevelopedOtherSection,
+                ..SWEPT_PIPE
+            },
+            "not round",
+        ),
+        (
+            FlowAccuracyInputs {
                 pattern: FlowPattern::UniformInlet,
                 ..SWEPT_PIPE
             },
@@ -158,4 +165,62 @@ fn a_case_with_a_reference_is_left_to_the_reference_comparison() {
 fn a_beam_result_is_outside_this_check() {
     let inputs = VerificationInputs::CalculixLinearCantilever(support::fea());
     assert_eq!(cfd_accuracy_range(&inputs).verdict, Verdict::NotApplicable);
+}
+
+fn beam_check(shape: [f64; 4], elements: f64) -> CheckOutcome {
+    let [length_m, width_m, height_m, poisson_ratio] = shape;
+    let mut inputs = support::fea();
+    inputs.accuracy = Some(BeamAccuracyInputs {
+        beam: ReferenceBeam {
+            length_m,
+            width_m,
+            height_m,
+            poisson_ratio,
+        },
+        elements_through_thinnest_side: elements,
+    });
+    fea_accuracy_range(&VerificationInputs::CalculixLinearCantilever(inputs))
+}
+
+#[test]
+fn every_held_out_beam_is_inside_the_shown_range() {
+    for (shape, elements) in [
+        ([0.25, 0.05, 0.05, 0.3], 4.24),
+        ([0.6, 0.03, 0.06, 0.25], 4.),
+        ([0.4, 0.08, 0.02, 0.45], 3.84),
+        ([0.8, 0.02, 0.02, 0.1], 3.9),
+    ] {
+        let outcome = beam_check(shape, elements);
+        assert_eq!(outcome.verdict, Verdict::Pass, "{}", outcome.reason);
+        assert_eq!(largest_shown_error(&outcome), Some(0.004));
+    }
+}
+
+#[test]
+fn every_departure_from_the_held_out_beams_warns_and_names_itself() {
+    for (shape, elements, reason) in [
+        ([0.2, 0.05, 0.05, 0.3], 4., "length"),
+        ([0.2, 0.08, 0.02, 0.3], 4., "widest side"),
+        ([1., 0.02, 0.1, 0.3], 4., "width"),
+        ([1., 0.05, 0.05, 0.], 4., "Poisson"),
+        ([1., 0.05, 0.05, 0.3], 3.4, "elements"),
+        ([f64::NAN, 0.05, 0.05, 0.3], 4., "length"),
+        ([1., 0.05, 0.05, 0.3], f64::NAN, "elements"),
+    ] {
+        let outcome = beam_check(shape, elements);
+        assert_eq!(outcome.verdict, Verdict::Warn, "{shape:?}");
+        assert!(outcome.reason.contains(reason), "{}", outcome.reason);
+    }
+}
+
+#[test]
+fn a_beam_that_is_not_described_warns_and_one_with_a_reference_is_left_to_it() {
+    let mut inputs = support::fea();
+    let check = |inputs| fea_accuracy_range(&VerificationInputs::CalculixLinearCantilever(inputs));
+    assert_eq!(check(inputs.clone()).verdict, Verdict::Warn);
+    inputs.reference = Some(ReferenceComparison {
+        measured: 1.,
+        expected: 1.,
+    });
+    assert_eq!(check(inputs).verdict, Verdict::NotApplicable);
 }
