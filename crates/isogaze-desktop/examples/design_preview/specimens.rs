@@ -122,9 +122,11 @@ pub fn gallery(ui: &mut Ui, p: Palette, theme: Theme, compact: bool) {
                             })
                             .inner;
                         let mut step = 23;
-                        let slider = ui.add_enabled(
-                            enabled,
+                        let slider = isogaze_desktop::design::time_slider(
+                            ui,
+                            p,
                             egui::Slider::new(&mut step, 0..=50).show_value(false),
+                            enabled,
                         );
                         let combo = ui
                             .add_enabled_ui(enabled, |ui| {

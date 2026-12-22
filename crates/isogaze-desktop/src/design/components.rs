@@ -150,6 +150,22 @@ pub fn measurement(ui: &mut Ui, label: &str, value: &str, unit: &str) {
     });
 }
 
+pub fn time_slider(
+    ui: &mut Ui,
+    colors: Palette,
+    slider: egui::Slider<'_>,
+    enabled: bool,
+) -> Response {
+    ui.scope(|ui| {
+        ui.spacing_mut().slider_rail_height = Metrics::UNIT;
+        ui.visuals_mut().widgets.inactive.bg_fill = colors.edge;
+        let response = ui.add_enabled(enabled, slider);
+        focus_ring(ui, &response, colors);
+        response
+    })
+    .inner
+}
+
 pub fn time_index(
     ui: &mut Ui,
     colors: Palette,

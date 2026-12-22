@@ -162,7 +162,12 @@ pub fn draw(ui: &mut Ui, screen: Screen, theme: Theme) {
                 let mut frame = 23;
                 ui.scope(|ui| {
                     ui.spacing_mut().slider_width = if compact { 64.0 } else { 100.0 };
-                    ui.add(egui::Slider::new(&mut frame, 0..=50).show_value(false));
+                    isogaze_desktop::design::time_slider(
+                        ui,
+                        palette,
+                        egui::Slider::new(&mut frame, 0..=50).show_value(false),
+                        true,
+                    );
                 });
                 ui.menu_button("Physical…", |ui| {
                     buttons(ui, palette, &["Physical", "Index"])
