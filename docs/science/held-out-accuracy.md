@@ -208,7 +208,16 @@ The flat beam (−3.4%) must fail against Euler-Bernoulli, because the theory do
 
 ## Version 1 wedge
 
-The version 1 result stays at 0.323424 Pa, 1.07% above theory. It uses first-order boundary treatment at the inlet, where a uniform inlet pressure gradient of zero is wrong for developed flow. The external-mesh path removes the same kind of error with `fixedFluxExtrapolatedPressure` and a profile solved on the section. A future version of the wedge case could adopt both. Changing version 1 would break its reference.
+The version 1 result stays at 0.323424 Pa, 1.07% above theory. Four runs on its own mesh, changing only the inlet, show where that comes from:
+
+| Inlet velocity | Inlet pressure | Total against theory |
+| --- | --- | ---: |
+| Uniform (version 1) | `zeroGradient` (version 1) | +1.07% |
+| Uniform | `fixedFluxExtrapolatedPressure` | +8.63% |
+| Developed | `zeroGradient` | +0.08% |
+| Developed | `fixedFluxExtrapolatedPressure` | +0.09% |
+
+The gradient between the middle and 90% of the length is +0.10% in all four. The rest of the 1.07% is the loss of a uniform inlet flow that has to develop, which the Hagen-Poiseuille formula leaves out. A developed inlet removes it. The pressure condition alone makes the total worse, because it exposes the pressure peak where the uniform inlet meets the wall. A new version of the wedge case should use a developed inlet. Version 1 does not change.
 
 ## Related work
 
