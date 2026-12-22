@@ -134,6 +134,9 @@ fn openfoam_input_takes_patch_types_and_profile_from_the_case() {
     assert!((1.6..2.2).contains(&(peak / mean)), "{peak} {mean}");
     assert!(read("0/p").contains("outlet { type fixedValue; value uniform 0e0; }"));
     assert!(read("system/fvSolution").contains("nNonOrthogonalCorrectors 1;"));
+    let schemes = read("system/fvSchemes");
+    assert!(schemes.contains("gradSchemes { default pointCellsLeastSquares; }"));
+    assert!(schemes.contains("interpolationSchemes { default skewCorrected linear; }"));
 
     let error = case.write_input(&output).unwrap_err();
     assert!(matches!(error, SolveError::Io(_)), "{error}");

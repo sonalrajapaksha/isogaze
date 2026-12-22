@@ -74,6 +74,7 @@ pub(crate) struct FlowNumerics {
     pub(crate) pressure_relaxation: f64,
     pub(crate) velocity_relaxation: f64,
     pub(crate) gradient: &'static str,
+    pub(crate) interpolation: &'static str,
 }
 
 #[derive(Debug, Clone)]
@@ -224,6 +225,7 @@ impl FlowSetup {
                 pressure_relaxation: 0.3,
                 velocity_relaxation: 0.7,
                 gradient: "Gauss linear",
+                interpolation: "linear",
             },
             expected_pressure_drop_pa: Some(hagen_poiseuille(
                 density_kg_m3,
@@ -316,6 +318,7 @@ impl FlowSetup {
                 pressure_relaxation: case.solver.pressure_relaxation,
                 velocity_relaxation: case.solver.velocity_relaxation,
                 gradient: "pointCellsLeastSquares",
+                interpolation: "skewCorrected linear",
             },
             expected_pressure_drop_pa: case.reference.map(|reference| {
                 hagen_poiseuille(

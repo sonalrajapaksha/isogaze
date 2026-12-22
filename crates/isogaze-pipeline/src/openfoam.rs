@@ -226,10 +226,10 @@ ddtSchemes {{ default steadyState; }}
 gradSchemes {{ default {}; }}
 divSchemes {{ default none; div(phi,U) Gauss linearUpwind grad(U); div((nuEff*dev2(T(grad(U))))) Gauss linear; }}
 laplacianSchemes {{ default Gauss linear corrected; }}
-interpolationSchemes {{ default linear; }}
+interpolationSchemes {{ default {}; }}
 snGradSchemes {{ default corrected; }}
 "#,
-            setup.numerics.gradient
+            setup.numerics.gradient, setup.numerics.interpolation
         ),
     )?;
     dictionary(
