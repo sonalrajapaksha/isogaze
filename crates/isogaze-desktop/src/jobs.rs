@@ -170,7 +170,7 @@ pub enum JobEvent {
         job_id: u64,
         project_path: PathBuf,
         snapshot: StageStoreSnapshot,
-        report: Result<VerificationReport, String>,
+        report: Box<Result<VerificationReport, String>>,
         unfinished_run: bool,
         iteration: Box<IterationSnapshot>,
     },
@@ -1417,7 +1417,7 @@ fn handle_command(
                         job_id,
                         project_path,
                         snapshot,
-                        report,
+                        report: Box::new(report),
                         unfinished_run,
                         iteration: Box::new(iteration),
                     });
@@ -1601,7 +1601,7 @@ fn decide_proposal_off_ui(
     .map_err(|e| e.to_string())?;
     let state_label = match decided.proposal.status {
         isogaze_pipeline::ProposalState::Approved { .. } => {
-            "approved (not yet applied; run `isogaze run` to apply)"
+            "approved (not yet applied; writing design inputs was interrupted)"
         }
         isogaze_pipeline::ProposalState::Rejected { .. } => "rejected",
         _ => decided.proposal.status.name(),
@@ -1614,7 +1614,7 @@ fn decide_proposal_off_ui(
 }
 
 fn inspect_pipeline_project_off_ui(
-    project_path: &PathBuf,
+    project_path: &std::path::Path,
 ) -> Result<
     (
         StageStoreSnapshot,

@@ -150,7 +150,7 @@ impl ProposalReviewState {
         &mut self,
         ui: &mut egui::Ui,
         ctx: &egui::Context,
-        project_path: &PathBuf,
+        project_path: &std::path::Path,
         action: &mut ProposalReviewAction,
     ) {
         ui.strong(format!("Proposals ({})", self.proposals.len()));
@@ -332,7 +332,7 @@ impl ProposalReviewState {
                 });
                 if approve_btn.clicked() {
                     *action = ProposalReviewAction::Approve {
-                        project_path: project_path.clone(),
+                        project_path: project_path.to_path_buf(),
                         proposal: p.clone(),
                         engineer: self.engineer_input.trim().to_string(),
                         reason: reason.clone(),
@@ -347,7 +347,7 @@ impl ProposalReviewState {
                 });
                 if reject_btn.clicked() {
                     *action = ProposalReviewAction::Reject {
-                        project_path: project_path.clone(),
+                        project_path: project_path.to_path_buf(),
                         proposal: p.clone(),
                         engineer: self.engineer_input.trim().to_string(),
                         reason,
@@ -431,11 +431,25 @@ pub fn proposal_state_badge(status: &ProposalState) -> (&'static str, egui::Colo
     }
 }
 
+fn is_bidi_control(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
 fn sanitize_text(s: &str) -> String {
-    s.chars()
-        .map(|c| if c.is_control() && c != ' ' { ' ' } else { c })
-        .take(MAX_DISPLAY_TEXT)
-        .collect()
+    let mut out = String::new();
+    for c in s.chars().take(MAX_DISPLAY_TEXT) {
+        if is_bidi_control(c) {
+            out.push_str(&format!("\\u{{{:04X}}}", c as u32));
+        } else if c.is_control() && c != ' ' {
+            out.push(' ');
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -466,5 +480,15 @@ mod tests {
         assert_eq!(clean.chars().count(), MAX_DISPLAY_TEXT);
         assert!(!clean.contains('\n'));
         assert!(!clean.contains('\x1b'));
+    }
+
+    #[test]
+    fn bidi_control_characters_are_escaped_in_rationale_and_client_name() {
+        let bidi = "safe\u{202E}evil\u{2066}text\u{200F}";
+        let clean = sanitize_text(bidi);
+        assert!(clean.contains("\\u{202E}"));
+        assert!(clean.contains("\\u{2066}"));
+        assert!(clean.contains("\\u{200F}"));
+        assert!(!clean.chars().any(is_bidi_control));
     }
 }

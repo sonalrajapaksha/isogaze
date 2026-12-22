@@ -784,7 +784,7 @@ impl DesktopApp {
                     );
                     self.verification_panel.apply_report(
                         project_path.clone(),
-                        report,
+                        *report,
                         unfinished_run,
                     );
                     self.current_iteration = Some(*iteration);
@@ -4793,18 +4793,15 @@ mod tests {
         std::fs::copy(&cube, dir.join("cube.vtu")).unwrap();
         std::fs::copy(phase07.join("cantilever.step"), dir.join("cantilever.step")).unwrap();
         std::fs::copy(phase07.join("cantilever.json"), dir.join("mesh.json")).unwrap();
-        let case_doc = isogaze_pipeline::CaseDocument::template(
-            isogaze_pipeline::Template::LinearStaticCantilever,
-        );
         std::fs::write(
             dir.join("case.json"),
-            serde_json::to_vec_pretty(&case_doc).unwrap(),
+            isogaze_pipeline::Template::LinearCantilever.document(),
         )
         .unwrap();
 
         let proj_path = dir.join("project.json");
         let mut project = isogaze_core::workflow::default_project_for_source(
-            &isogaze_core::workflow::open_source(&dir.join("cube.vtu")).unwrap(),
+            &isogaze_core::workflow::open_source(dir.join("cube.vtu")).unwrap(),
             &proj_path,
         )
         .unwrap();
@@ -4827,9 +4824,13 @@ mod tests {
         let draft = isogaze_pipeline::ProposalDraft {
             changes: vec![isogaze_pipeline::ChangeRequest {
                 document: isogaze_pipeline::DesignDocument::Mesh,
-                parameter: "maximum_size_m".into(),
-                old: isogaze_pipeline::ParameterValue::Number(serde_json::Number::from_f64(0.02).unwrap()),
-                new: isogaze_pipeline::ParameterValue::Number(serde_json::Number::from_f64(0.015).unwrap()),
+                parameter: "/maximum_size_m".into(),
+                old: isogaze_pipeline::ParameterValue::Number(
+                    serde_json::Number::from_f64(0.02).unwrap(),
+                ),
+                new: isogaze_pipeline::ParameterValue::Number(
+                    serde_json::Number::from_f64(0.015).unwrap(),
+                ),
             }],
             rationale: "Refine cantilever mesh\nfor accuracy".into(),
         };
@@ -4864,9 +4865,9 @@ mod tests {
         assert!(
             matches!(
                 app.proposal_review.proposals[0].proposal.status,
-                isogaze_pipeline::ProposalState::Approved { .. }
+                isogaze_pipeline::ProposalState::Applied { .. }
             ),
-            "expected Approved (not Applied) state"
+            "expected Applied state after approval"
         );
         assert!(!app.proposal_review.journal.entries.is_empty());
 
