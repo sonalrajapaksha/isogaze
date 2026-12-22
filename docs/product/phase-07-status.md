@@ -237,6 +237,22 @@ Overhead is the wall time of the `isogaze run` process minus the mesher and solv
 
 Run the measurement again with `cargo build --release -p isogaze --locked` and `python3 tools/measure_b15.py target/release/isogaze`. It exits with 1 when a run misses the target. Repeat it on an idle machine and when the default meshes are final.
 
+### Review fixes
+
+An independent review of Phase 07 found ten defects. Nine are fixed here. The tenth, the reference radius tolerance of a flow case, belongs to the accuracy work.
+
+| Defect | Change |
+| --- | --- |
+| A small mesh file could expand into terabytes | One [entry budget](../pipeline/connectors.md#exported-mesh-input) per mesh, checked before allocation |
+| A zero result passed for a very small load | [Limits follow the load](../science/verification.md#limits-that-follow-the-load) |
+| An unfinished run left the old pass as the current report | The run [marks the project first](../projects/persistence.md#stage-store) |
+| Docker and VTK tests could skip unnoticed | [`ISOGAZE_REQUIRE_TEST_TOOLS`](../quality/validation.md#tests-that-need-docker-or-vtk) |
+| Repeated elements were accepted | [Refused](../pipeline/connectors.md#exported-mesh-input) |
+| A failed verdict exited with 0 | `isogaze run` and `isogaze solve` [exit with 7](../pipeline/connectors.md#run-a-project) |
+| A removed residual field was ignored | Refused by name |
+| An interrupted first run blocked the store | The next run [recovers it](../projects/persistence.md#stage-store) |
+| Changed stage code reused old output | Each stage has a [revision](../runtime/graph.md#pipeline-stage-reuse) |
+
 ### Carried forward
 
 - The workbench report panel goes to 08B.

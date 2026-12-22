@@ -10,3 +10,6 @@ isogaze-core = { path = "../isogaze-core" }
 thiserror.workspace = true
 eframe = { version = "=0.38.1", default-features = false, features = ["wgpu", "accesskit", "default_fonts", "wayland", "x11"] }
 egui_dock = "=0.23.0"
+
+[dev-dependencies]
+isogaze-test-support = { path = "../isogaze-test-support" }

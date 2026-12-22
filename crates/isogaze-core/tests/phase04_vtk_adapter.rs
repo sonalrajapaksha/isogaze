@@ -24,8 +24,8 @@ fn json_string(value: &str) -> String {
 #[test]
 fn optional_vtk_worker_outputs_are_read_by_core() {
     let Some(python) = std::env::var_os("ISOGAZE_VTK_PYTHON") else {
-        eprintln!(
-            "VTK adapter test skipped: set ISOGAZE_VTK_PYTHON to the VTK-enabled interpreter"
+        isogaze_test_support::skip(
+            "the VTK adapter test: set ISOGAZE_VTK_PYTHON to the VTK-enabled interpreter",
         );
         return;
     };

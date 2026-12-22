@@ -24,7 +24,7 @@ fn gmsh_available() -> bool {
     match Docker::local().and_then(|docker| docker.discover_gmsh(&token)) {
         Ok(_) => true,
         Err(error @ (SolveError::Unavailable(_) | SolveError::Unsupported(_))) => {
-            eprintln!("skipping gmsh CLI: {error}");
+            isogaze_test_support::skip(format!("gmsh CLI: {error}"));
             false
         }
         Err(error) => panic!("{error}"),

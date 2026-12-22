@@ -279,7 +279,7 @@ pub fn solver_available(solver: isogaze_pipeline::Solver) -> bool {
     match Docker::local().and_then(|docker| docker.discover(solver, &Default::default())) {
         Ok(_) => true,
         Err(error @ (SolveError::Unavailable(_) | SolveError::Unsupported(_))) => {
-            eprintln!("skipping Docker {solver:?} test: {error}");
+            isogaze_test_support::skip(format!("Docker {solver:?} test: {error}"));
             false
         }
         Err(error) => panic!("{error}"),

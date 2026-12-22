@@ -36,7 +36,7 @@ fn solve(case: &PreparedCase) -> Option<SolveResult> {
     }) {
         Ok(docker) => docker,
         Err(error @ (SolveError::Unavailable(_) | SolveError::Unsupported(_))) => {
-            eprintln!("skipping equilibrium residual: {error}");
+            isogaze_test_support::skip(format!("equilibrium residual: {error}"));
             return None;
         }
         Err(error) => panic!("{error}"),

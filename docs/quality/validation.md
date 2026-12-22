@@ -20,3 +20,30 @@ Each fixture record supplies ID, generator or origin and rights, version/seed, c
 Before numerical execution, record output variables, units, associations, atol/rtol or a suitable norm, scale, mask/NaN rules and expected topology/IDs. Compare analytic first where possible. Record exact library versions and use independently implemented formulas or solver/VTK references as appropriate. Keep a review entry for differences in algorithms and measured error. A failed exact comparison cannot be waived merely because two renderings look alike.
 
 Use parser fuzzing, properties for translation/permutation/partition invariance where valid, tolerant GPU image comparisons, and deterministic headless end-to-end tests. Track crashes, data loss, stale commits and false precision as release blockers. Preserve reports and log fixture/software identity, benchmark hardware, failed trials and device limitations.
+
+## Tests that need Docker or VTK
+
+These tests skip when their tool is missing, so a passing run does not prove that they ran. Set `ISOGAZE_REQUIRE_TEST_TOOLS=1` to make each skip a failure:
+
+```sh
+ISOGAZE_REQUIRE_TEST_TOOLS=1 ISOGAZE_VTK_PYTHON=/path/to/python cargo test --workspace --locked
+```
+
+An empty value or `0` leaves the skips in place. The Docker tests need the pinned images on the machine. The VTK tests need `ISOGAZE_VTK_PYTHON` to name a Python with VTK. The three in `phase05_agent` and the catalog test in `phase04_adapter_supervisor` also need filesystem confinement. CI does not set the variable yet.
+
+| Test target | Needs | Tests |
+| --- | --- | --- |
+| `isogaze-pipeline` unit tests | Docker | `a_direct_solve_passes_and_an_under_converged_solve_fails`, `real_solves_pass_at_micronewton_and_kilonewton_loads`, `real_cantilever_result_normalizes_to_verification_inputs`, `ambiguous_or_incomplete_selections_are_refused`, `cancellation_and_wall_time_stop_the_mesher_and_clean_up`, `geo_groups_and_selections_name_the_regions_together`, `step_cantilever_bends_correctly_in_calculix`, `step_pipe_exports_a_poly_mesh_that_check_mesh_accepts` |
+| `connectors` | Docker | `calculix_cantilever_matches_euler_bernoulli`, `openfoam_pipe_matches_hagen_poiseuille` |
+| `external_mesh` | Docker | All six |
+| `phase07_pipeline` | Docker | `a_change_reruns_only_the_stages_it_can_affect`, `a_flow_change_reuses_the_mesh`, `a_poor_mesh_stops_before_solve_until_an_engineer_accepts_it`, `a_solve_past_its_wall_time_says_so`, `a_solve_that_fails_verification_prints_its_summary_and_exits_7` |
+| `phase07_agent` | Docker | `mesh_case_and_version_two_solves_match_cli_and_mcp`, `a_cancelled_mesh_leaves_no_container_and_no_output`, `a_poor_generated_mesh_comes_with_a_warning_and_is_not_solved` |
+| `phase07_mesh` | Docker | `mesh_publishes_an_artifact_and_a_solver_export` |
+| `phase05_agent` | Docker | `solver_results_match_cli_and_mcp`, `mcp_cancel_meets_b09_solver_targets` |
+| `phase05_agent` | VTK | `scoped_adapters_match_cli`, `scoped_openfoam_reads_report_reader_warnings`, `mcp_cancel_meets_b09_isolated_targets` |
+| `phase04_adapter_supervisor` | VTK | `optional_real_vtk_worker_runs_under_supervisor`, `confined_openfoam_catalog_rejects_denied_boundary_read` |
+| `phase04_vtk_adapter` | VTK | `optional_vtk_worker_outputs_are_read_by_core` |
+| `phase04_formats_cli` | VTK | `cli_adapter_refusals_cover_staging_and_worker_memory`, `cli_normal_access_to_openfoam_vtkhdf_and_exodus_via_adapter` |
+| `isogaze-desktop` unit tests | VTK | `desktop_normal_open_supports_openfoam_vtkhdf_and_exodus_via_adapter` |
+
+New tests that need a tool call `isogaze_test_support::skip` with the reason.

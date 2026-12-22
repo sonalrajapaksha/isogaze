@@ -22,7 +22,7 @@ fn reference(solver: Solver, fixture: &str) -> Option<isogaze_pipeline::SolveRes
     }) {
         Ok(docker) => docker,
         Err(error @ (SolveError::Unavailable(_) | SolveError::Unsupported(_))) => {
-            eprintln!("skipping {solver:?} reference: {error}");
+            isogaze_test_support::skip(format!("{solver:?} reference: {error}"));
             return None;
         }
         Err(error) => panic!("{error}"),

@@ -23,7 +23,7 @@ fn mesh_step(request: &str, directory: &Path) -> Option<(PathBuf, MeshQuality)> 
     }) {
         Ok(docker) => docker,
         Err(error @ (SolveError::Unavailable(_) | SolveError::Unsupported(_))) => {
-            eprintln!("skipping STEP workflow: {error}");
+            isogaze_test_support::skip(format!("STEP workflow: {error}"));
             return None;
         }
         Err(error) => panic!("{error}"),
@@ -69,7 +69,7 @@ fn solve(document: &str, mesh: &Path) -> Option<SolveResult> {
     }) {
         Ok(docker) => docker,
         Err(error @ (SolveError::Unavailable(_) | SolveError::Unsupported(_))) => {
-            eprintln!("skipping {:?} external mesh: {error}", case.solver());
+            isogaze_test_support::skip(format!("{:?} external mesh: {error}", case.solver()));
             return None;
         }
         Err(error) => panic!("{error}"),

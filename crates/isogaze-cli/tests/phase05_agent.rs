@@ -623,11 +623,13 @@ fn scoped_openfoam_reads_report_reader_warnings() {
 
 fn scoped_vtk_available() -> bool {
     if !isogaze_core::confinement::FilesystemConfinement::available() {
-        eprintln!("skipping scoped VTK evidence: filesystem confinement is unavailable");
+        isogaze_test_support::skip("scoped VTK evidence: filesystem confinement is unavailable");
         return false;
     }
     let Some(python) = std::env::var_os("ISOGAZE_VTK_PYTHON") else {
-        eprintln!("skipping scoped VTK evidence: set ISOGAZE_VTK_PYTHON to Python with VTK");
+        isogaze_test_support::skip(
+            "scoped VTK evidence: set ISOGAZE_VTK_PYTHON to Python with VTK",
+        );
         return false;
     };
     let output = Command::new(python)
@@ -635,10 +637,10 @@ fn scoped_vtk_available() -> bool {
         .output()
         .unwrap();
     if !output.status.success() {
-        eprintln!(
-            "skipping scoped VTK evidence: VTK unavailable in isolated Python: {}",
+        isogaze_test_support::skip(format!(
+            "scoped VTK evidence: VTK unavailable in isolated Python: {}",
             String::from_utf8_lossy(&output.stderr).trim()
-        );
+        ));
     }
     output.status.success()
 }
@@ -875,7 +877,7 @@ fn mcp_verification_persists_failed_reports_and_cli_prints_the_same_report() {
             "kind":"simple-foam-laminar-duct",
             "convergence":{"initial_residual_max":{"p":1e-5,"Ux":1e-5},"monitor_relative_span_max":{"volume_flow":0.001},"monitor_window":3},
             "mesh":{"minimum_volume_m3":0,"maximum_non_orthogonality_deg":65,"maximum_skewness":4,"maximum_aspect_ratio":10},
-            "conservation":{"absolute":1e-9,"relative":1e-6},
+            "conservation":{"declared_inflow_kg_s":std::f64::consts::FRAC_PI_8,"relative":1e-6},
             "bounds":{"absolute_pressure_max_pa":200000,"temperature_max_k":null},
             "reference":{"absolute":1e-12,"relative":0.01}
         }

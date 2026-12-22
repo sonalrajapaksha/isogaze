@@ -20,3 +20,6 @@ windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-metal = "0.3"
+
+[dev-dependencies]
+isogaze-test-support = { path = "../isogaze-test-support" }

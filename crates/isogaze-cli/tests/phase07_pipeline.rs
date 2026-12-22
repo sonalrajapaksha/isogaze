@@ -36,7 +36,7 @@ fn tools_available(solver: Solver) -> bool {
     }) {
         Ok(_) => true,
         Err(error @ (SolveError::Unavailable(_) | SolveError::Unsupported(_))) => {
-            eprintln!("skipping the {solver:?} pipeline: {error}");
+            isogaze_test_support::skip(format!("the {solver:?} pipeline: {error}"));
             false
         }
         Err(error) => panic!("{error}"),
@@ -95,10 +95,12 @@ impl Project {
     }
 
     fn install_docker_wrapper(&self) {
-        let real = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        let Some(real) = std::env::split_paths(&std::env::var_os("PATH").unwrap())
             .map(|path| path.join("docker"))
             .find(|path| path.is_file())
-            .unwrap();
+        else {
+            return;
+        };
         let wrapper = self.path("bin/docker");
         fs::create_dir(self.path("bin")).unwrap();
         fs::write(

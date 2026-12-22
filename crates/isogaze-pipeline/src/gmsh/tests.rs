@@ -29,7 +29,7 @@ fn installed(
     }) {
         Ok(docker) => Some(docker),
         Err(error @ (SolveError::Unavailable(_) | SolveError::Unsupported(_))) => {
-            eprintln!("skipping {label}: {error}");
+            isogaze_test_support::skip(format!("{label}: {error}"));
             None
         }
         Err(error) => panic!("{error}"),

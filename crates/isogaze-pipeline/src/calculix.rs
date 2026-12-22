@@ -594,7 +594,7 @@ mod tests {
         }) {
             Ok(docker) => docker,
             Err(error @ (SolveError::Unavailable(_) | SolveError::Unsupported(_))) => {
-                eprintln!("skipping CalculiX normalization: {error}");
+                isogaze_test_support::skip(format!("CalculiX normalization: {error}"));
                 return;
             }
             Err(error) => panic!("{error}"),

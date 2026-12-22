@@ -1,4 +1,6 @@
 mod mcp;
+#[path = "../../isogaze-pipeline/tests/support/mod.rs"]
+mod meshes;
 
 use mcp::*;
 use serde_json::{Value, json};
@@ -17,7 +19,7 @@ fn pipeline_tools_available(solver: isogaze_pipeline::Solver) -> bool {
     match Docker::local().and_then(|docker| docker.discover_gmsh(&Default::default())) {
         Ok(_) => solver_available(solver),
         Err(error @ (SolveError::Unavailable(_) | SolveError::Unsupported(_))) => {
-            eprintln!("skipping Docker gmsh test: {error}");
+            isogaze_test_support::skip(format!("Docker gmsh test: {error}"));
             false
         }
         Err(error) => panic!("{error}"),
@@ -86,6 +88,7 @@ fn mesh_case_and_version_two_solves_match_cli_and_mcp() {
     let project = Project::new();
     authorize_long_jobs(&project);
     let mut client = solver_client(&project);
+    let mut finished = 0;
     let pipe = Template::LaminarPipe
         .document()
         .replace("\"length_m\": 0.03", "\"length_m\": 0.1")
@@ -190,6 +193,7 @@ fn mesh_case_and_version_two_solves_match_cli_and_mcp() {
             solved["verification_verdict"],
             files(&mcp_mesh).len()
         );
+        finished += 1;
     }
     let rows = journal(&project);
     for tool in ["mesh_generate", "case_write", "solve_run"] {
@@ -198,7 +202,7 @@ fn mesh_case_and_version_two_solves_match_cli_and_mcp() {
             .filter(|row| row["tool"] == tool && row["decision"] == "received")
             .count();
         println!("{tool}: {received} received entries");
-        assert!(received >= 1, "{tool}");
+        assert!(received >= finished, "{tool}");
     }
 }
 
@@ -428,12 +432,8 @@ fn b17_mesh_and_case_requests_stay_inside_the_scope() {
 
 #[test]
 fn an_agent_cannot_create_or_use_a_mesh_quality_override() {
-    use isogaze_pipeline::{CaseDocument, OverrideStore, PreparedCase, RefusedMesh, Solver};
+    use isogaze_pipeline::{CaseDocument, OverrideStore, PreparedCase, RefusedMesh};
 
-    let _docker = DOCKER.lock().unwrap_or_else(|error| error.into_inner());
-    if !pipeline_tools_available(Solver::Calculix) {
-        return;
-    }
     let project = Project::new();
     authorize_solves(&project);
     let state = tempfile::tempdir().unwrap();
@@ -443,7 +443,8 @@ fn an_agent_cannot_create_or_use_a_mesh_quality_override() {
                 "ISOGAZE_MEMORY_BUDGET_BYTES",
                 SOLVER_TEST_MEMORY_BUDGET_BYTES,
             )
-            .env("ISOGAZE_STATE_DIR", state.path());
+            .env("ISOGAZE_STATE_DIR", state.path())
+            .env("PATH", project.root.join("no-tools"));
     });
     assert!(
         isogaze_agent::definitions()
@@ -451,13 +452,14 @@ fn an_agent_cannot_create_or_use_a_mesh_quality_override() {
             .all(|tool| !tool.name.contains("accept") && !tool.name.contains("override"))
     );
     let request = mesh_source(&project, "cantilever", 1.0);
-    let job = client.tool(
-        "mesh_generate",
-        json!({"path":request,"destination":"mesh.json","export":"poor"}),
+    let mesh = project.root.join("poor.inp");
+    meshes::write_deck_mesh(
+        &meshes::beam(1., 0.04, 0.04, 1, 2),
+        &mesh,
+        ["root", "tip", "sides"],
+        "beam",
+        meshes::end_or_side(1.),
     );
-    let outcome = client.complete_with_timeout(job, Duration::from_secs(60));
-    assert_eq!(outcome["state"], "completed", "{outcome}");
-    assert!(outcome.to_string().contains("fails its quality limits"));
 
     let case = project.root.join("case.json");
     fs::write(
@@ -465,7 +467,6 @@ fn an_agent_cannot_create_or_use_a_mesh_quality_override() {
         isogaze_pipeline::Template::LinearCantilever.document(),
     )
     .unwrap();
-    let mesh = project.root.join("poor/mesh.inp");
     let mut refuse = |arguments: Value| {
         let job = client.tool("solve_run", arguments);
         let outcome = client.complete(job);
@@ -513,6 +514,39 @@ fn an_agent_cannot_create_or_use_a_mesh_quality_override() {
         assert_eq!(outcome["error"]["code"], "PermissionDenied", "{outcome}");
         assert!(!destination.exists());
     }
+    assert!(!project.root.join("result.json").exists());
+}
+
+#[test]
+fn a_poor_generated_mesh_comes_with_a_warning_and_is_not_solved() {
+    let _docker = DOCKER.lock().unwrap_or_else(|error| error.into_inner());
+    if !pipeline_tools_available(isogaze_pipeline::Solver::Calculix) {
+        return;
+    }
+    let project = Project::new();
+    authorize_solves(&project);
+    let mut client = solver_client(&project);
+    let request = mesh_source(&project, "cantilever", 1.0);
+    let job = client.tool(
+        "mesh_generate",
+        json!({"path":request,"destination":"mesh.json","export":"poor"}),
+    );
+    let outcome = client.complete_with_timeout(job, Duration::from_secs(60));
+    assert_eq!(outcome["state"], "completed", "{outcome}");
+    assert!(outcome.to_string().contains("fails its quality limits"));
+    let case = project.root.join("case.json");
+    fs::write(
+        &case,
+        isogaze_pipeline::Template::LinearCantilever.document(),
+    )
+    .unwrap();
+    let job = client.tool(
+        "solve_run",
+        json!({"path":case,"mesh":"poor/mesh.inp","destination":"result.json"}),
+    );
+    let outcome = client.complete(job);
+    assert_eq!(outcome["error"]["code"], "InvalidInput", "{outcome}");
+    assert!(outcome.to_string().contains("fails its quality limits"));
     assert!(!project.root.join("result.json").exists());
 }
 

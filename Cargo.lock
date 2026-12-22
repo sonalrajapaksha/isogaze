@@ -1475,6 +1475,7 @@ dependencies = [
  "isogaze-agent",
  "isogaze-core",
  "isogaze-pipeline",
+ "isogaze-test-support",
  "isogaze-verify",
  "libc",
  "serde_json",
@@ -1501,6 +1502,7 @@ dependencies = [
 name = "isogaze-core"
 version = "0.1.0"
 dependencies = [
+ "isogaze-test-support",
  "libc",
  "memchr",
  "objc2 0.6.5",
@@ -1518,6 +1520,7 @@ dependencies = [
  "eframe",
  "egui_dock",
  "isogaze-core",
+ "isogaze-test-support",
  "thiserror 2.0.21",
 ]
 
@@ -1526,6 +1529,7 @@ name = "isogaze-pipeline"
 version = "0.1.0"
 dependencies = [
  "isogaze-core",
+ "isogaze-test-support",
  "isogaze-verify",
  "libc",
  "schemars",
@@ -1534,6 +1538,10 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "isogaze-test-support"
+version = "0.1.0"
 
 [[package]]
 name = "isogaze-verify"
