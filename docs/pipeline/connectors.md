@@ -77,7 +77,7 @@ Exterior solid faces outside every surface are traction-free. The source mesh is
 
 A `surface_force` is a uniform traction with the declared resultant. Each node receives the integral of its quadratic shape function over the loaded faces, divided by their area. On a flat face with straight edges the corner nodes receive zero and each mid-side node one third of the face load. The connector writes the result as `*CLOAD`.
 
-A `fully_developed` inlet sets a parabolic velocity on each face and scales it so that the inlet flow is the mean velocity times the meshed inlet area. External meshes use the `leastSquares` gradient scheme. The wedge keeps `Gauss linear`.
+A `fully_developed` inlet sets a parabolic velocity on each face and scales it so that the inlet flow is the mean velocity times the meshed inlet area. External meshes use the `pointCellsLeastSquares` gradient scheme, because `leastSquares` overestimates the wall shear on tetrahedra by about 15%. [Measurements](../product/phase-07-status.md#gradient-scheme). The wedge keeps `Gauss linear`.
 
 The iterative CalculiX solver is outside the support matrix. On the template beam it left a 0.124 N force imbalance, above the 0.0101 N limit of `fea.force-balance`, and a 0.315 N equilibrium residual, above the 0.001 N limit of `fea.convergence`. A unit test runs it to prove that both checks fail.
 
@@ -148,3 +148,11 @@ GEO-01 imports STEP through OpenCascade, heals and defeatures it, extracts fluid
 ## Support matrix
 
 Publish a matrix per connector: tool versions, problem classes, element and cell types, boundary conditions, platforms and known limits. A combination outside the matrix fails with `Unsupported` before any process starts.
+
+| Tool | Container platform | Evidence |
+| --- | --- | --- |
+| OpenFOAM 2412 | arm64 | Reference runs on arm64 hosts |
+| OpenFOAM 2412 | amd64 | Selected on amd64 hosts. No recorded run |
+| CalculiX 2.23 | amd64 | Reference runs under emulation on arm64 hosts |
+| gmsh 4.15.2 | arm64 | Reference meshes on arm64 hosts |
+| gmsh 4.15.2 | amd64 | Conformance tests under emulation. The reference cantilever fails the scaled Jacobian limit there. [Details](../product/phase-07-status.md#gmsh-on-amd64) |

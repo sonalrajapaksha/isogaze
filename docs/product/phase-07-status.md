@@ -29,27 +29,9 @@ Distortion is equiangle skew against 60°, as in the [verification spec](../scie
 | Scaled Jacobian | 0.236 | 0.375 | 0.526 | 0.796 | 0.821 | 0.970 |
 | Aspect ratio | 1.077 | 1.380 | 1.715 | 2.234 | 2.239 | 2.242 |
 
-148 of 1,002 elements exceed the 0.5 distortion limit of the beam case, so this mesh fails `fea.mesh-quality`. The scaled Jacobian and aspect ratio are inside their limits of 0.2 and 20.
+148 of 1,002 elements are above 0.5 and none is above 0.75, so the mesh passes `fea.mesh-quality` with the [tetrahedral limit](../science/verification.md#mesh-quality). The scaled Jacobian and aspect ratio are inside their limits of 0.2 and 20.
 
-The limit was not met by other gmsh settings. A sweep of 48 combinations used four sizes from 0.02 m to 0.01 m, two surface algorithms, two volume algorithms, and no extra optimizer, Netgen or relocation. The maximum distortion ranged from 0.558 to 0.777.
-
-### Use with 07B cases
-
-The 07B command `isogaze case write` at `3928a77` accepts both exports with its shipped templates. The pipe length in the template was set to 0.1 m to match the fixture. The generated inputs were then run directly in the solver images.
-
-The cantilever moves 0.74222 mm at the tip, 0.25% from beam theory.
-
-The pipe converges, but its pressure drop is 17% to 20% high with the generated `leastSquares` gradient scheme, outside the 8% tolerance. Refinement does not remove the error. The analytic value is 0.0640 Pa.
-
-| Cells | Gradient scheme | Pressure drop | Relative error |
-| ---: | --- | ---: | ---: |
-| 9,959 | `leastSquares` | 0.0750 Pa | 17.3% |
-| 22,329 | `leastSquares` | 0.0768 Pa | 20.0% |
-| 72,115 | `leastSquares` | 0.0760 Pa | 18.7% |
-| 9,959 | `pointCellsLeastSquares` | 0.0643 Pa | 0.4% |
-| 22,329 | `pointCellsLeastSquares`, 150 iterations | 0.0633 Pa | −1.0% |
-
-The excess is uniform along the pipe, and the mean axial velocity is within 3% of the exact profile at every station. `pointCellsLeastSquares` took about eight times as long per iteration. The 72,115-cell mesh was not solved with it.
+A sweep of 48 gmsh combinations used four sizes from 0.02 m to 0.01 m, two surface algorithms, two volume algorithms, and no extra optimizer, Netgen or relocation. The maximum distortion ranged from 0.558 to 0.777, so some of those settings would fail 0.75.
 
 ### Capacity
 
@@ -70,9 +52,6 @@ Tests cover commands hidden in `.geo` files, geometry outside the request direct
 
 ### Limits and open points
 
-- The cantilever mesh exceeds the 0.5 distortion limit. The limit and the metric are unchanged. 07A, 07B and 07C need to agree a limit for unstructured tetrahedra.
-- The pipe case needs a gradient scheme decision in 07B before a gmsh mesh can pass its reference check.
-- The amd64 gmsh image has not been run.
 - Hybrid meshes, boundary layers and local size control are not supported.
 - `mesh_generate` and the graph stages belong to 07C.
 
@@ -82,7 +61,7 @@ Tests cover commands hidden in `.geo` files, geometry outside the request direct
 
 ### Reference runs
 
-The runs used the pinned OpenFOAM 2412 and CalculiX 2.23 images on macOS arm64 with Docker Desktop, with the shipped templates. The tests generate the tetrahedral meshes, because the gmsh connector was not available.
+The runs used the pinned OpenFOAM 2412 and CalculiX 2.23 images on macOS arm64 with Docker Desktop, with the shipped templates and the `leastSquares` gradient scheme. The tests generate the tetrahedral meshes, because the gmsh connector was not available. [Integration](#integration) has the current pipe results.
 
 | Case | Mesh | Measured | Analytic | Relative error | Tolerance |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -122,7 +101,73 @@ Both direct residuals are below their rounding bound, so they show only that the
 
 ### Limits and open points
 
-- Real gmsh meshes have not been solved. The 07A export must match the [mesh input rules](../pipeline/connectors.md#exported-mesh-input).
 - The iterative CalculiX solver fails `fea.force-balance` and `fea.convergence`, so the document accepts only `direct`.
-- The tetrahedral distortion limit is the 0.5 of the version 1 beam, which allows face angles from 30° to 120°. Unstructured gmsh meshes may exceed it. 07A and 07C need to agree a limit with the mesh quality refusal.
 - `isogaze solve` and MCP `solve_run` still take version 1 only. 07C connects version 2 to the graph stages and adds `case_write`.
+
+## Integration
+
+07A and 07B are merged on `phase07/integration`. The live tests in `external_mesh` run STEP, gmsh mesh, version 2 case, solve and verification report in one pass. The pipe uses the template with a length of 0.1 m and 200 iterations. The cantilever uses the template as shipped.
+
+### Reference results
+
+| Case | Mesh | Measured | Analytic | Relative error | Tolerance | Report |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| STEP pipe, pressure drop | gmsh, 22,329 tetrahedra | 0.063341 Pa | 0.064000 Pa | −1.0% | 8% | Pass |
+| STEP cantilever, tip displacement | gmsh, 1,002 C3D10 | 0.742217 mm | 0.744048 mm | −0.25% | 3% | Pass |
+| Generated pipe | 23,328 tetrahedra | 0.017880 Pa | 0.019200 Pa | −6.9% | 8% | Pass |
+| Generated pipe along z, renamed regions | 6,912 tetrahedra | 0.018021 Pa | 0.019200 Pa | −6.1% | 8% | Pass |
+| Generated cantilever, both orientations | 960 C3D10 | 0.741262 mm | 0.744048 mm | −0.37% | 3% | Pass |
+
+The gmsh cantilever has an equilibrium residual of 1.31 × 10⁻⁶ N, with an output rounding bound of 2.5 × 10⁻⁶ N, a largest nodal component of 4.2 × 10⁻⁷ N and 6,768 free degrees of freedom. The limit is 0.001 N. The residual is below its rounding bound, so it shows only that the true residual is at or below that level.
+
+The version 1 reference pressure drop is unchanged at 0.323424 Pa and the tip displacement at −0.740593 mm.
+
+### Gradient scheme
+
+External meshes use `pointCellsLeastSquares`. The version 1 wedge keeps `Gauss linear`. The wall shear column compares the viscous force from the near-wall cell velocities with the exact force. In developed flow the pressure force must balance it, so the last column should be 1.
+
+| Mesh | Cells | Scheme | Pressure drop error | Wall shear error | Pressure force / wall shear |
+| --- | ---: | --- | ---: | ---: | ---: |
+| gmsh | 9,959 | `leastSquares` | +17.3% | +15.1% | 1.00 |
+| gmsh | 22,329 | `leastSquares` | +20.0% | +15.4% | 1.03 |
+| gmsh | 72,115 | `leastSquares` | +18.7% | Not computed | Not computed |
+| gmsh | 9,959 | `pointCellsLeastSquares` | +0.4% | +3.4% | 0.96 |
+| gmsh | 22,329 | `pointCellsLeastSquares` | −1.0% | +2.2% | 0.96 |
+| gmsh | 72,115 | `pointCellsLeastSquares` | −1.8% | +1.4% | 0.97 |
+| Generated | 6,912 | `leastSquares` | +1.2% | +16.6% | 0.86 |
+| Generated | 23,328 | `leastSquares` | −0.8% | +15.6% | 0.85 |
+| Generated | 55,296 | `leastSquares` | −1.7% | +15.0% | 0.85 |
+| Generated | 6,912 | `pointCellsLeastSquares` | −6.1% | +1.4% | 0.92 |
+| Generated | 23,328 | `pointCellsLeastSquares` | −6.9% | +1.3% | 0.92 |
+| Generated | 55,296 | `pointCellsLeastSquares` | −6.9% | +1.4% | 0.92 |
+
+The runs used 150 to 400 iterations. The two 55,296-cell runs stopped at 200 with `Uz` residuals of 4.5 × 10⁻⁴ and 1.5 × 10⁻⁴, above the 10⁻⁵ limit, so their values are approximate.
+
+The table shows why `leastSquares` looked accurate on the generated mesh. It overestimates the wall shear by about 15% on both kinds of mesh. On gmsh meshes the pressure drop balances that shear, so it is too high as well. On the generated meshes the pressure drop falls about 15% short of the shear, and the two errors cancel. The 0.78% agreement was a coincidence.
+
+The pressure gradient term is responsible. On the 9,959-cell mesh, changing only `grad(p)` to `pointCellsLeastSquares` moved the error from +17.3% to −3.6%. Keeping only `grad(p)` on `leastSquares` gave +22.6%. Moving the interior points of the 6,912-cell generated mesh by up to 0.25 mm changed the `leastSquares` error only from +1.2% to +1.5%, so irregular points alone do not cause the difference between the meshes. Why the pressure force and the shear differ on the generated meshes is not established.
+
+Two limits follow. The new scheme does not converge to the analytic pressure drop. Its error drifts from +0.4% to −1.8% on gmsh meshes and is near −6.9% on the two finer generated ones, close to the 8% tolerance. A pass shows agreement within that tolerance, not convergence with refinement.
+
+The 07A report said the new scheme costs about eight times as much per iteration. That run shared the processor with other work. With only one heavy job running, 200 iterations on 9,959 cells took 12.2 s, against 4.9 s with `leastSquares`, about 2.5 times as long. Each figure is one run.
+
+### gmsh on amd64
+
+The amd64 variant of the pinned image ran under emulation on arm64. All 12 gmsh tests passed, including `checkMesh`, the CalculiX solve and cancellation. The run used a temporary local change that selects the platform, because the connector always uses the host architecture.
+
+The two architectures give different meshes for the same request.
+
+| Measure | arm64 | amd64 |
+| --- | ---: | ---: |
+| Pipe tetrahedra | 22,329 | 22,266 |
+| Pipe maximum non-orthogonality | 67.84° | 67.15° |
+| Cantilever C3D10 | 1,002 | 973 |
+| Cantilever maximum distortion | 0.558 | 0.558 |
+| Cantilever minimum scaled Jacobian | 0.236 | 0.013 |
+
+The amd64 cantilever contains a sliver and fails the scaled Jacobian limit of 0.2. The STEP cantilever test would therefore fail on an amd64 host. The solve still gives 0.74221 mm.
+
+### Open points
+
+- The amd64 cantilever needs a mesh without slivers, for example through a gmsh optimization step. The limit is unchanged.
+- The pressure drop does not converge to the analytic value on tetrahedra. A finer check needs another scheme or a tolerance tied to the mesh.

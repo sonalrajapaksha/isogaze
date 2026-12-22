@@ -1,6 +1,6 @@
 # ADR 0006. gmsh version and distribution
 
-Accepted for work package 07A on 22 December 2026 from Docker runs on arm64. Covers MESH-01.
+Accepted for work package 07A on 22 December 2026 from Docker runs on arm64, with an emulated amd64 run. Covers MESH-01.
 
 ## Decision
 
@@ -14,7 +14,7 @@ gmsh runs through its Python API with one thread. The [ADR 0005](0005-solver-ver
 
 ## Candidates
 
-Sizes are compressed registry sizes. Only the selected image was pulled and run. The others were judged from registry metadata.
+Sizes are compressed registry sizes. Only the selected image was pulled and run, in both architectures. The others were judged from registry metadata.
 
 | Image | gmsh | Architectures | Size | Finding |
 | --- | --- | --- | ---: | --- |
@@ -39,6 +39,6 @@ gmsh is licensed under GPL version 2 or later with a linking exception, and Open
 
 ## Consequences
 
-- The amd64 variant has not been run. A second pull would have taken the prototype machine close to its disk floor. Run the connector tests on amd64 before claiming support there.
+- The amd64 variant passes the gmsh conformance tests under emulation on arm64. It has not run on an amd64 host. The same request gives a different mesh on each architecture, and the amd64 reference cantilever fails the scaled Jacobian limit. [Evidence](../../product/phase-07-status.md#gmsh-on-amd64)
 - The 256 MiB container limit bounds the mesh size. [Measured capacity](../../product/phase-07-status.md#capacity)
 - gmsh 4.15.2 does not expose STEP face names, so STEP regions come from typed selections. [Region assignment](../../pipeline/connectors.md#regions)
