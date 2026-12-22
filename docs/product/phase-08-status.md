@@ -37,7 +37,7 @@ Unit tests stop an approval after 0, 1, 2 and 3 of its three files. Recovery fin
 | | Mesh size | mesh, case, solve, verify |
 | | Pipe length with its reference length | all five |
 
-A pending or rejected proposal reruns nothing. The cantilever passes verification after each change. The pipe fails it each time, because the test limits the solver to 20 iterations on a coarse mesh to stay short. The pipe rows show which stages run, not a valid flow result.
+A pending or rejected proposal reruns nothing. The cantilever passes verification after each change. The pipe fails it each time. A separate run of its first design failed the residual check and the reference comparison and passed the other checks. The test limits the solver to 20 iterations on a coarse mesh to stay short, and no longer solve was tried. The pipe rows show which stages run, not a valid flow result.
 
 ### Limits
 
