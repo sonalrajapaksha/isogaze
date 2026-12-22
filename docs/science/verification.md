@@ -154,11 +154,42 @@ convergence fails.
 
 ### Mesh quality
 
-`cfd.mesh-quality@1` tests minimum signed cell volume and maximum
+`cfd.mesh-quality@2` tests minimum signed cell volume and maximum
 non-orthogonality, skewness and aspect ratio. `fea.mesh-quality@1` tests
 minimum scaled Jacobian and maximum aspect ratio and distortion. Zero or
 negative cell volumes and scaled Jacobians fail regardless of declared limits.
 Missing or nonfinite extrema fail. Case limits apply inclusively.
+
+#### Cell centres behind a wall
+
+A flow mesh of tetrahedra is solved on cells around its nodes. Where the fluid
+bends around a solid corner, such a cell wraps around the corner, and its centre
+can lie behind one of its own wall faces. The distance to that wall then has the
+wrong sign. Meshes from gmsh have a few such faces on most of these edges, at
+every cell size that was tried, so smaller cells do not remove them.
+
+`cfd.mesh-quality@2` counts these faces on every external flow mesh and warns if
+there is one, so the report cannot be a plain pass. A failed limit still fails.
+The evidence is:
+
+- `boundary_faces_with_centre_behind`: the number of boundary faces.
+- `deepest_centre_behind_in_cell_sizes`: the largest distance of a centre behind
+  its face, divided by the cube root of the cell volume.
+
+There is no limit on either number, because their effect on the pressure drop is
+not known. Two solves of a duct that steps from 5 to 10 mm high are the only
+evidence so far. The inlet is developed, the mean speed is 0.01 m/s and the
+viscosity is 1e-6 m²/s.
+
+| Mesh | Boundary faces behind | Deepest offset | Pressure drop | Difference from the prisms |
+| --- | ---: | ---: | ---: | ---: |
+| Tetrahedra, 1.4 mm | 5 of 5,670 | 0.071 | 0.06367 Pa | −1.3% |
+| Tetrahedra, 1 mm | 5 of 9,558 | 0.148 | 0.06304 Pa | −2.3% |
+| Swept prisms, 0.5 mm, 46,960 cells | 0 | 0 | 0.06450 Pa | |
+
+The prism result is a single mesh and not a converged reference. The differences
+also contain the ordinary error of both meshes, so they do not isolate the effect
+of these faces.
 
 The CalculiX connector measures distortion as equiangle skew against the
 ideal face angle, 90° for hexahedra and 60° for tetrahedra. The scaled

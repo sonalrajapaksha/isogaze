@@ -2,8 +2,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CfdMeshQuality, CheckDefinition, CheckOutcome, Evidence, FeaMeshQuality, ResultKind,
-    VerificationInputs, check_outcome, unsupported_result,
+    CentresBehindBoundary, CfdMeshQuality, CheckDefinition, CheckOutcome, Evidence, FeaMeshQuality,
+    ResultKind, Verdict, VerificationInputs, check_outcome, measurement, unsupported_result,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -63,9 +63,9 @@ impl CfdMeshLimits {
     pub fn definition(&self) -> CheckDefinition<&Self> {
         CheckDefinition {
             id: "cfd.mesh-quality",
-            version: 1,
+            version: 2,
             applies_to: ResultKind::SimpleFoamLaminarDuct,
-            method: "Check the minimum cell volume and maximum non-orthogonality, skewness and aspect ratio.",
+            method: "Check the minimum cell volume and maximum non-orthogonality, skewness and aspect ratio. Warn when a cell centre lies behind a boundary face of its own cell.",
             thresholds: self,
         }
     }
@@ -175,9 +175,36 @@ pub fn cfd_mesh_quality(inputs: &VerificationInputs, limits: &CfdMeshLimits) -> 
     let VerificationInputs::SimpleFoamLaminarDuct(inputs) = inputs else {
         return unsupported_result();
     };
-    inputs
-        .mesh
-        .map_or_else(missing_metrics, |mesh| mesh_outcome(limits.metrics(&mesh)))
+    inputs.mesh.map_or_else(missing_metrics, |mesh| {
+        let outcome = mesh_outcome(limits.metrics(&mesh));
+        match mesh.centres_behind_boundary {
+            Some(centres) => with_centres_behind_boundary(outcome, centres),
+            None => outcome,
+        }
+    })
+}
+
+fn with_centres_behind_boundary(
+    mut outcome: CheckOutcome,
+    centres: CentresBehindBoundary,
+) -> CheckOutcome {
+    outcome.evidence.extend([
+        measurement(
+            "boundary_faces_with_centre_behind",
+            "1",
+            centres.faces as f64,
+        ),
+        measurement(
+            "deepest_centre_behind_in_cell_sizes",
+            "1",
+            centres.deepest_in_cell_sizes,
+        ),
+    ]);
+    if centres.faces > 0 && outcome.verdict == Verdict::Pass {
+        outcome.verdict = Verdict::Warn;
+        outcome.reason = "Mesh metrics meet the declared limits, but some cell centres lie behind a boundary face of their own cell, so the distance to the wall has the wrong sign there. The effect on this result is not known.".into();
+    }
+    outcome
 }
 
 pub fn fea_mesh_quality(inputs: &VerificationInputs, limits: &FeaMeshLimits) -> CheckOutcome {

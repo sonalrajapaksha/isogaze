@@ -322,10 +322,36 @@ fn rotated_cantilever_with_custom_region_names_passes_every_check() {
     assert_eq!(result.verification_report.verdict, Verdict::Pass);
 }
 
-fn accuracy_verdict(result: &SolveResult) -> Verdict {
+fn check_verdict(result: &SolveResult, id: &str) -> Verdict {
     let checks = &result.verification_report.checks;
-    let check = checks.iter().find(|check| check.id == "cfd.accuracy-range");
+    let check = checks.iter().find(|check| check.id == id);
     check.unwrap().outcome.verdict
+}
+
+fn accuracy_verdict(result: &SolveResult) -> Verdict {
+    check_verdict(result, "cfd.accuracy-range")
+}
+
+#[test]
+fn cell_centres_behind_a_wall_turn_a_solved_mesh_check_into_a_warning() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase07/dual");
+    let document = std::fs::read_to_string(fixtures.join("case.json")).unwrap();
+    for (mesh, faces) in [("gmsh-step", 7.), ("thin-plate", 25.)] {
+        let Some(result) = solve(&document, &fixtures.join(mesh)) else {
+            return;
+        };
+        assert_eq!(check_verdict(&result, "cfd.residuals"), Verdict::Pass);
+        assert_eq!(check_verdict(&result, "cfd.mesh-quality"), Verdict::Warn);
+        assert_eq!(result.verification_report.verdict, Verdict::Warn);
+        assert_eq!(
+            reported_metric(
+                &result,
+                "cfd.mesh-quality",
+                "boundary_faces_with_centre_behind"
+            ),
+            faces
+        );
+    }
 }
 
 fn without_reference(speed_m_s: f64) -> String {

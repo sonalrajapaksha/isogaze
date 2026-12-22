@@ -37,6 +37,7 @@ fn finite_volume_quality(mesh: &VolumeMesh) -> CfdMeshQuality {
         maximum_non_orthogonality_deg: 0.,
         maximum_skewness: 0.,
         maximum_aspect_ratio: 1.,
+        centres_behind_boundary: None,
     };
     for cell in mesh.cells() {
         let points = mesh.corner_points(cell);

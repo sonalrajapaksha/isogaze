@@ -169,15 +169,6 @@ impl PolyMesh {
             sha256: self.sha256.clone(),
         };
         mesh.validate(budget)?;
-        if let Some(face) = mesh.boundary_face_behind_its_cell() {
-            return Err(invalid(
-                "points",
-                format!(
-                    "the solver cell around {} has its centre behind its own boundary face, because the fluid bends around a part that is too thin for the cells there. Use smaller cells or a thicker part",
-                    position(mesh.points[mesh.faces[face][0]])
-                ),
-            ));
-        }
         Ok(mesh)
     }
 

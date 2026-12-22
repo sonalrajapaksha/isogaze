@@ -1,4 +1,5 @@
-use isogaze_pipeline::{CaseDocument, PreparedCase, SolveError};
+use isogaze_pipeline::{CaseDocument, MeshQuality, PreparedCase, SolveError};
+use isogaze_verify::CentresBehindBoundary;
 use std::path::Path;
 
 fn prepare(mesh: &str, regions: &str) -> Result<PreparedCase, SolveError> {
@@ -19,6 +20,14 @@ fn accepted(mesh: &str) -> bool {
         .mesh_failures()
         .unwrap()
         .is_empty()
+}
+
+fn centres_behind_boundary(mesh: &str) -> CentresBehindBoundary {
+    let case = prepare(mesh, "[\"fluid\"]").unwrap();
+    let Some(MeshQuality::OpenFoam(quality)) = case.mesh_quality() else {
+        panic!("{mesh}")
+    };
+    quality.centres_behind_boundary.unwrap()
 }
 
 fn refusal(mesh: &str, regions: &str) -> String {
@@ -42,11 +51,19 @@ fn inverted_or_misoriented_tetrahedra_fail_the_quality_limits_before_the_dual_is
 }
 
 #[test]
-fn a_cell_centre_behind_its_own_wall_is_refused_with_that_reason() {
-    let message = refusal("thin-plate", "[\"fluid\"]");
-    assert!(
-        message.contains("behind its own boundary face"),
-        "{message}"
+fn a_cell_centre_behind_its_own_wall_is_counted_and_accepted() {
+    for (mesh, faces, deepest) in [("gmsh-step", 7, 0.0720), ("thin-plate", 25, 0.1848)] {
+        assert!(accepted(mesh), "{mesh}");
+        let found = centres_behind_boundary(mesh);
+        assert_eq!(found.faces, faces, "{mesh}");
+        assert!(
+            (found.deepest_in_cell_sizes - deepest).abs() < 1e-3,
+            "{mesh} {found:?}"
+        );
+    }
+    assert_eq!(
+        centres_behind_boundary("concave"),
+        CentresBehindBoundary::default()
     );
 }
 

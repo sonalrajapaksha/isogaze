@@ -1,5 +1,5 @@
 use crate::{geometry::*, polymesh::PolyMesh};
-use isogaze_verify::CfdMeshQuality;
+use isogaze_verify::{CentresBehindBoundary, CfdMeshQuality};
 
 const SMALL: f64 = 1e-150;
 const INTERNAL_FACE_REACH: f64 = 0.2;
@@ -35,13 +35,9 @@ impl PolyMesh {
             .collect()
     }
 
-    pub(crate) fn boundary_face_behind_its_cell(&self) -> Option<usize> {
+    pub(crate) fn centres_behind_boundary(&self) -> CentresBehindBoundary {
         let faces = self.measured_faces();
-        let cells = measure_cells(&faces);
-        faces.iter().position(|face| {
-            let distance = dot(face.area, subtract(face.centre, cells[face.owner].centre));
-            face.neighbour.is_none() && distance <= 0.
-        })
+        centres_behind_boundary(&faces, &measure_cells(&faces))
     }
 
     pub(crate) fn quality(&self) -> CfdMeshQuality {
@@ -52,6 +48,7 @@ impl PolyMesh {
             maximum_non_orthogonality_deg: 0.,
             maximum_skewness: 0.,
             maximum_aspect_ratio: 1.,
+            centres_behind_boundary: Some(centres_behind_boundary(&faces, &cells)),
         };
         for cell in &cells {
             quality.minimum_volume_m3 = quality.minimum_volume_m3.min(cell.volume);
@@ -85,6 +82,22 @@ impl PolyMesh {
         }
         quality
     }
+}
+
+fn centres_behind_boundary(faces: &[Face], cells: &[Cell]) -> CentresBehindBoundary {
+    let mut found = CentresBehindBoundary::default();
+    for face in faces.iter().filter(|face| face.neighbour.is_none()) {
+        let cell = &cells[face.owner];
+        let normal = scale(face.area, 1. / (norm(face.area) + SMALL));
+        let distance = dot(normal, subtract(face.centre, cell.centre));
+        if distance <= 0. {
+            found.faces += 1;
+            found.deepest_in_cell_sizes = found
+                .deepest_in_cell_sizes
+                .max(-distance / cell.volume.max(SMALL).cbrt());
+        }
+    }
+    found
 }
 
 fn measure_cells(faces: &[Face]) -> Vec<Cell> {
