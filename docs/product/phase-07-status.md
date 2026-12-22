@@ -53,7 +53,7 @@ Tests cover commands hidden in `.geo` files, geometry outside the request direct
 ### Limits and open points
 
 - Hybrid meshes, boundary layers and local size control are not supported.
-- `mesh_generate` and the graph stages belong to 07C.
+- [07C](#07c) adds `mesh_generate` and the graph stages.
 
 ## 07B
 
@@ -102,7 +102,7 @@ Both direct residuals are below their rounding bound, so they show only that the
 ### Limits and open points
 
 - The iterative CalculiX solver fails `fea.force-balance` and `fea.convergence`, so the document accepts only `direct`.
-- `isogaze solve` and MCP `solve_run` still take version 1 only. 07C connects version 2 to the graph stages and adds `case_write`.
+- [07C](#07c) connects version 2 cases to `isogaze solve`, MCP `solve_run` and the graph stages, and adds `case_write`.
 
 ## Integration
 
@@ -171,3 +171,80 @@ The amd64 cantilever contains a sliver and fails the scaled Jacobian limit of 0.
 
 - The amd64 cantilever needs a mesh without slivers, for example through a gmsh optimization step. The limit is unchanged.
 - The pressure drop does not converge to the analytic value on tetrahedra. A finer check needs another scheme or a tolerance tied to the mesh.
+
+## 07C
+
+07C adds `isogaze run`, stage reuse, `isogaze accept-mesh`, version 2 cases in `isogaze solve` and MCP `solve_run`, the MCP tools `mesh_generate` and `case_write`, and a wall time setting. [Connectors](../pipeline/connectors.md#run-a-project) · [Graph](../runtime/graph.md#pipeline-stage-reuse) · [Agent tools](../agent/interface.md#mesh-and-case-jobs)
+
+### Exit statement
+
+| Exit statement of Phase 07 | Result | Evidence |
+| --- | --- | --- |
+| STEP → mesh → case → solve → verify run locally | Met | `isogaze run` completes all five stages from a STEP file, with a passing report for both templates |
+| From one project | Met | One manifest with a `pipeline` entry per problem. The report is stored in that manifest |
+| For both P0 problem classes | Met | Laminar pipe with OpenFOAM and cantilever with CalculiX, on macOS arm64 |
+| With B15 recorded | Recorded. **The overhead target is missed** | [B15](#b15) |
+| Stage reuse shown on a parameter change | Met | [Stage reuse](#stage-reuse) |
+
+### Stage reuse
+
+`phase07_pipeline` puts a wrapper before `docker` and records each container that is created. The table is from the cantilever test. The pipe test covers a first run, an unchanged run, and an inlet velocity change, which runs Case, Solve and Verify with one OpenFOAM container.
+
+| Step | Stages that ran | Containers created |
+| --- | --- | --- |
+| First run | All | gmsh, CalculiX |
+| Unchanged | None | None |
+| Young's modulus | Case, Solve, Verify | CalculiX |
+| Load | Case, Solve, Verify | CalculiX |
+| Verification tolerance | Verify | None |
+| Mesh size | Mesh, Case, Solve, Verify | gmsh, CalculiX |
+| Wall time limit | None | None |
+| Stored solution edited | Solve, Verify | CalculiX |
+| Stored report deleted | Verify | None |
+| Solver fails, twice | Case, then Solve fails. The second attempt runs Solve again | CalculiX each time |
+| Geometry file | All | gmsh, CalculiX |
+| Stage store deleted | All | gmsh, CalculiX |
+
+### Mesh quality refusal
+
+A cantilever mesh with a maximum size of 1 m has a scaled Jacobian of 0.101 against the limit of 0.2. `isogaze run` stops before Solve with exit code 7 and creates no solver container. After an override at a terminal, the solve runs, `fea.mesh-quality` and the report still read `fail`, and the report shows the engineer, reason, time, failed value and mesh digest.
+
+Tests also cover a run of `accept-mesh` without a terminal, a wrong confirmation, a second poor mesh, override fields in the project, mesh request and case, a state directory inside a writable root, and MCP. `solve_run` refuses the mesh even when a valid override exists.
+
+### Agent tools
+
+The MCP results of `mesh_generate`, `case_write` and `solve_run` match the CLI for both templates. The exported meshes and the generated input are identical byte for byte. B17 has 32 more refusals for the two new tools. All are journaled, and every project file is unchanged afterwards. In one run, cancelling a mesh job took 0.12 s and left no container or output.
+
+### B15
+
+**The target is missed.** The overhead may be at most 2 s, or 10% of the solver time if that is larger. Only 13 of the 24 runs that started a container met it.
+
+| Template and run | Mesher, median | Solver, median | Overhead, median | Overhead, range | Within target |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Pipe, full | 1.14 s | 10.46 s | 2.25 s | 1.82 to 3.66 s | 2 of 6 |
+| Pipe, parameter change | 0.00 s | 13.31 s | 2.41 s | 1.15 to 4.70 s | 2 of 6 |
+| Pipe, unchanged | 0.00 s | 0.00 s | 0.27 s | 0.14 to 0.66 s | 6 of 6 |
+| Cantilever, full | 0.42 s | 0.46 s | 1.72 s | 1.19 to 3.34 s | 4 of 6 |
+| Cantilever, parameter change | 0.00 s | 0.44 s | 0.81 s | 0.72 to 2.03 s | 5 of 6 |
+| Cantilever, unchanged | 0.00 s | 0.00 s | 0.07 s | 0.06 to 0.12 s | 6 of 6 |
+
+The table combines two sets of three trials, with no run left out. A full run starts from STEP with an empty store. The parameter change is the inlet velocity or Young's modulus, and runs only Case, Solve and Verify. The pipe uses a length of 0.1 m and 200 iterations. Every report passed.
+
+Overhead is the wall time of the `isogaze run` process minus the mesher and solver times measured by the connectors. It includes starting and removing containers.
+
+- **Machine.** Apple M2, 8 GB, macOS 26.2, Docker 29.8.0 with 4 processors and 3 GB, release build. The shared lock was held, but other programs kept the load average between 8 and 17. The pipe solver itself varied from 9.2 to 24.2 s. The effect of this load on the overhead was not isolated.
+- **Container cost.** Creating, starting and removing a container that only runs `true` took a median of about 0.55 s for gmsh, 0.55 s for CalculiX and 0.33 s for OpenFOAM. That is about 0.9 to 1.1 s of each full run.
+
+Run the measurement again with `cargo build --release -p isogaze --locked` and `python3 tools/measure_b15.py target/release/isogaze`. It exits with 1 when a run misses the target. Repeat it on an idle machine and when the default meshes are final.
+
+### Carried forward
+
+- The workbench report panel goes to 08B.
+- Windows filesystem confinement and process-tree supervision need their own work package before Phase 09. [Work packages](../../plans/work-packages.md)
+
+### Limits and open points
+
+- B15 misses its overhead target, and needs a rerun when the default meshes are final.
+- An agent with a shell under the engineer's account can record an override. [Trust limits](../security/threat-model.md#mesh-quality-overrides)
+- The stage store keeps one result per stage and holds no history.
+- `isogaze run` has no MCP tool and shows no live progress.

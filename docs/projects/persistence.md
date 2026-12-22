@@ -10,4 +10,23 @@ On safe-open, validate source/graph descriptors without launching scripts, plugi
 
 Case documents carry their own version, separate from the manifest schema. Readers accept versions 1 and 2 and refuse others by name. A solve artifact stores the exact case document of either version under `provenance.case`. For a version 2 case it also stores `provenance.mesh_sha256`, the digest of the source mesh, because the document names regions without identifying the mesh. A version 1 artifact has no such field. [Case document](../pipeline/connectors.md#case-document)
 
+## Stage store
+
+`isogaze run project.json` keeps the output of each stage in `project.json.stages` beside the manifest.
+
+| Path | Content |
+| --- | --- |
+| `record.json` | Signature and content digest of each completed stage |
+| `geometry/` | Copy of the geometry that the mesher read |
+| `mesh/` | Mesh artifact and solver export |
+| `case/` | Generated solver input and run script |
+| `solve/` | Solution with fields, evidence, log and provenance |
+| `verify/` | Verification report |
+
+The store holds one result per stage. Going back to an earlier parameter value runs the stage again. Each stage is written to a temporary directory and moved into place, and the record is replaced atomically. One run at a time holds the lock. A directory with that name that is not a stage store is left unchanged.
+
+The digests detect damage. They do not prove who wrote a file, because anyone who can edit the store can also edit the record. The MCP tools refuse to write there. The store can be deleted at any time, and the next run rebuilds it. The manifest keeps the latest report under `latest_solve_verification`.
+
+Mesh quality overrides are not part of the project. They live in the engineer's own state directory, so a copied project does not carry them. [Overrides](../pipeline/connectors.md#accept-a-mesh-that-fails-its-limits)
+
 ParaView state import (MIG-01) is retired by [ADR 0002](../architecture/decisions/0002-local-agentic-simulation-platform.md). P1 adds named immutable revisions, portable packages and supported state diff and merge. P2 extends to multi-user collaboration.

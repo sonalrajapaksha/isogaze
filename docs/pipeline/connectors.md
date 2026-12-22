@@ -85,7 +85,17 @@ The iterative CalculiX solver is outside the support matrix. On the template bea
 
 Run `isogaze case write case.json --mesh polyMesh --out input` for a flow case, or pass the CalculiX mesh file to `--mesh` for a solid case. The command validates the case and creates the `input` directory, which must not exist. It starts no solver. A version 1 case takes no `--mesh`.
 
-`isogaze solve` and MCP `solve_run` accept version 1 cases. For version 2 use `PreparedCase` and `Docker::execute_prepared` from `isogaze-pipeline` until the graph stages land.
+MCP `case_write` does the same for an agent.
+
+### Solve one case
+
+`isogaze solve case.json --mesh polyMesh --out result.json` solves a version 2 case on an exported mesh. MCP `solve_run` takes the same mesh as `mesh`. A version 1 case takes no mesh. The command verifies the solution after the solver has stopped.
+
+A version 2 mesh must meet the limits of the [mesh quality check](../science/verification.md#mesh-quality) before a solver starts. The command exits with 7 when it does not, and names each failed value and its limit. A version 1 case builds its own mesh and has no such gate, but its report still contains the check.
+
+### Wall time
+
+A mesher or solver run may take 120 s by default. `--wall-time <seconds>` on `isogaze mesh` and `isogaze solve`, `wall_time_s` in a [pipeline entry](#run-a-project) and `wall_time_s` in the MCP tools accept whole seconds from 1 to 3,600. A run that reaches its limit is stopped, and the error names the limit.
 
 ## Mesh request
 
@@ -139,7 +149,40 @@ A request is limited to 16 KiB, a STEP file to 16 MiB, a `.geo` file to 1 MiB an
 
 ## Pipeline stages
 
-The typed graph gains stage operations: `Geometry`, `Mesh`, `Case`, `Solve`, `Verify`. Each declares inputs, outputs and cost. The solver stage emits a `Solution` and has `External` cost. Its signature includes the typed case settings, the pinned digest and, for a version 2 case, the SHA-256 of the source mesh. The executor checks the declaration against the case before discovery. CLI and MCP call this executor.
+`Docker::solve` runs a solver and returns a `Solution`. `Solution::verify` checks it and returns the report. `isogaze solve` and MCP `solve_run` call both in turn and store nothing for reuse.
+
+### Run a project
+
+`isogaze run project.json --out result.json` runs `Geometry`, `Mesh`, `Case`, `Solve` and `Verify` as separate [graph stages](../runtime/graph.md#pipeline-stage-reuse) and reuses the ones that did not change. Add a `pipeline` entry to the saved project:
+
+```json
+{
+  "pipeline": {
+    "version": 1,
+    "mesh": "mesh.json",
+    "case": "case.json",
+    "wall_time_s": 300
+  }
+}
+```
+
+`mesh` is a [mesh request](#mesh-request) and `case` a version 2 case. Both paths are relative and stay below the project directory. The solver of the mesh request must match the case. `wall_time_s` is optional and applies to the mesher and the solver separately.
+
+The command stores the report in the project, and `isogaze verify project.json` prints it. The JSON summary lists each stage with `reused` and its time, the mesher and solver time, and the overhead that remains.
+
+### Accept a mesh that fails its limits
+
+`isogaze run` stops before `Solve` with exit code 7 when the mesh fails a quality limit. An engineer who has reviewed the mesh can record an override:
+
+```sh
+isogaze accept-mesh project.json --engineer "Name" --reason "Why this mesh is acceptable"
+```
+
+The command shows the mesh digest and the failed values, and asks for the first 12 characters of the digest. It refuses to run without an interactive terminal, and refuses a mesh that meets its limits. The record holds the name, reason, UTC time, failed values and full mesh digest. It is written to `mesh-overrides/<digest>.json` under `~/.isogaze`, or under `ISOGAZE_STATE_DIR` when that is set.
+
+An override covers one mesh. A mesh with another digest or other failed values needs its own. The report shows the record under `mesh_quality_override` and in its limitations. The mesh quality check still reads `fail`, and so does the report. Delete the file to withdraw an override.
+
+Only `isogaze run` reads overrides. `isogaze solve` and the MCP tools never do. [Trust limits](../security/threat-model.md#mesh-quality-overrides)
 
 ## Geometry (P1)
 
