@@ -8,6 +8,7 @@ use isogaze_core::{
         StageOperation,
     },
     project::{sha256_bytes, sha256_file},
+    sidecar::{open_regular, read_regular, replace_regular, require_regular_or_missing},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -21,6 +22,7 @@ const RECORD_FILE: &str = "record.json";
 const RECORD_BYTES: u64 = 64 * 1024;
 const LOCK_FILE: &str = "lock";
 const STAGED_PREFIX: &str = "staged-";
+const TEMPORARY_PREFIXES: [&str; 2] = [".record.json.", ".active-staging.json."];
 const ACTIVE_STAGING_FILE: &str = "active-staging.json";
 pub(crate) const RUN_DIR_PREFIX: &str = "isogaze-run-";
 pub(crate) const RUN_OWNER_FILE: &str = ".isogaze-run-owner";
@@ -205,11 +207,13 @@ impl StageStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => fs::create_dir(root)?,
             Err(error) => return Err(error.into()),
         }
-        let lock = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(root.join(LOCK_FILE))?;
+        for name in [RECORD_FILE, ACTIVE_STAGING_FILE] {
+            require_regular_or_missing(&root.join(name))?;
+        }
+        let lock = open_regular(
+            OpenOptions::new().create(true).truncate(false).write(true),
+            &root.join(LOCK_FILE),
+        )?;
         lock.try_lock().map_err(|error| match error {
             TryLockError::WouldBlock => SolveError::Failed(format!(
                 "another run is using the stage store {}",
@@ -239,16 +243,10 @@ impl StageStore {
             )));
         }
         let payload = serde_json::json!({ "run_dir": run_dir_name });
-        let staged = tempfile::Builder::new()
-            .prefix(STAGED_PREFIX)
-            .tempfile_in(&self.root)?;
-        serde_json::to_writer(staged.as_file(), &payload)
-            .map_err(|error| SolveError::Failed(error.to_string()))?;
-        staged.as_file().sync_all()?;
-        staged
-            .persist(self.root.join(ACTIVE_STAGING_FILE))
-            .map_err(|error| error.error)?;
-        Ok(())
+        Ok(replace_regular(
+            &self.root.join(ACTIVE_STAGING_FILE),
+            payload.to_string().as_bytes(),
+        )?)
     }
 
     pub(crate) fn release_run_dir(&self, run_path: &Path) -> Result<(), SolveError> {
@@ -359,13 +357,7 @@ impl StageStore {
     }
 
     pub fn inspect_intact(root: &Path) -> Vec<StageName> {
-        let mut bytes = Vec::new();
-        let stored: StoreRecord = File::open(root.join(RECORD_FILE))
-            .and_then(|file| file.take(RECORD_BYTES).read_to_end(&mut bytes))
-            .ok()
-            .and_then(|_| serde_json::from_slice(&bytes).ok())
-            .filter(|record: &StoreRecord| record.version == RECORD_VERSION)
-            .unwrap_or_default();
+        let stored = read_record(root);
         stored
             .stages
             .into_iter()
@@ -405,13 +397,7 @@ impl StageStore {
     }
 
     pub(crate) fn intact(&self) -> Vec<StageRecord> {
-        let mut bytes = Vec::new();
-        let stored: StoreRecord = File::open(self.root.join(RECORD_FILE))
-            .and_then(|file| file.take(RECORD_BYTES).read_to_end(&mut bytes))
-            .ok()
-            .and_then(|_| serde_json::from_slice(&bytes).ok())
-            .filter(|record: &StoreRecord| record.version == RECORD_VERSION)
-            .unwrap_or_default();
+        let stored = read_record(&self.root);
         stored
             .stages
             .into_iter()
@@ -430,16 +416,9 @@ impl StageStore {
             version: RECORD_VERSION,
             stages: stages.to_vec(),
         };
-        let staged = tempfile::Builder::new()
-            .prefix(STAGED_PREFIX)
-            .tempfile_in(&self.root)?;
-        serde_json::to_writer(staged.as_file(), &record)
-            .map_err(|error| SolveError::Failed(error.to_string()))?;
-        staged.as_file().sync_all()?;
-        staged
-            .persist(self.root.join(RECORD_FILE))
-            .map_err(|error| error.error)?;
-        Ok(())
+        let bytes =
+            serde_json::to_vec(&record).map_err(|error| SolveError::Failed(error.to_string()))?;
+        Ok(replace_regular(&self.root.join(RECORD_FILE), &bytes)?)
     }
 
     pub(crate) fn staging(&self) -> Result<tempfile::TempDir, SolveError> {
@@ -475,7 +454,7 @@ impl StageStore {
             let entry = entry?;
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if !name.starts_with(STAGED_PREFIX) {
+            if !is_abandoned_name(&name) {
                 continue;
             }
             if entry.file_type()?.is_dir() {
@@ -488,6 +467,15 @@ impl StageStore {
     }
 }
 
+fn read_record(root: &Path) -> StoreRecord {
+    read_regular(&root.join(RECORD_FILE), RECORD_BYTES)
+        .ok()
+        .flatten()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .filter(|record: &StoreRecord| record.version == RECORD_VERSION)
+        .unwrap_or_default()
+}
+
 fn is_valid_run_dir_name(name: &str) -> bool {
     let Some(suffix) = name.strip_prefix(RUN_DIR_PREFIX) else {
         return false;
@@ -497,11 +485,7 @@ fn is_valid_run_dir_name(name: &str) -> bool {
 
 fn owns_run_dir(run_path: &Path) -> io::Result<bool> {
     let marker = run_path.join(RUN_OWNER_FILE);
-    if is_file(&marker)? {
-        let mut content = Vec::new();
-        File::open(&marker)?
-            .take(RUN_OWNER_MARKER.len() as u64 + 1)
-            .read_to_end(&mut content)?;
+    if let Some(content) = read_regular(&marker, RECORD_BYTES)? {
         return Ok(content == RUN_OWNER_MARKER.as_bytes());
     }
     Ok(fs::read_dir(run_path)?.next().is_none())
@@ -534,17 +518,24 @@ fn remove_run_dir(run_path: &Path) -> io::Result<()> {
 }
 
 fn read_active_run_dir(path: &Path) -> Option<String> {
-    let raw = fs::read(path).ok()?;
+    let raw = read_regular(path, RECORD_BYTES).ok()??;
     let value: serde_json::Value = serde_json::from_slice(&raw).ok()?;
     let name = value.get("run_dir")?.as_str()?;
     is_valid_run_dir_name(name).then(|| name.to_owned())
+}
+
+fn is_abandoned_name(name: &str) -> bool {
+    name.starts_with(STAGED_PREFIX)
+        || TEMPORARY_PREFIXES
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
 }
 
 fn holds_only_an_interrupted_open(root: &Path) -> io::Result<bool> {
     for entry in fs::read_dir(root)? {
         let name = entry?.file_name();
         let name = name.to_string_lossy();
-        if name != LOCK_FILE && name != ACTIVE_STAGING_FILE && !name.starts_with(STAGED_PREFIX) {
+        if name != LOCK_FILE && name != ACTIVE_STAGING_FILE && !is_abandoned_name(&name) {
             return Ok(false);
         }
     }

@@ -1,18 +1,16 @@
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Value, json};
 use thiserror::Error;
 
 use crate::project::{PreviewProject, ProjectError, sha256_bytes};
 use crate::project_lock::{ProjectLock, beside, unix_timestamp_ms};
+use crate::sidecar::{open_regular, read_regular, replace_regular};
 
 pub const MAX_JOURNAL_BYTES: u64 = 16 * 1024 * 1024;
 pub const MAX_RETAINED_HISTORY: usize = 32;
-
-static JOURNAL_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JournalEntryKind {
@@ -272,39 +270,29 @@ fn append_checkpoint(
 
 pub fn restore_prior_snapshot(project_path: &Path) -> Result<PreviewProject, JournalError> {
     let prev_path = prior_snapshot_path_for(project_path);
-    if !prev_path.exists() {
-        return Err(JournalError::MissingPriorSnapshot { path: prev_path });
+    match read_regular(&prev_path, MAX_JOURNAL_BYTES) {
+        Ok(Some(raw)) => Ok(PreviewProject::from_json(&String::from_utf8_lossy(&raw))?),
+        Ok(None) => Err(JournalError::MissingPriorSnapshot { path: prev_path }),
+        Err(source) => Err(JournalError::Io {
+            path: prev_path,
+            source,
+        }),
     }
-    let raw = fs::read_to_string(&prev_path).map_err(|source| JournalError::Io {
-        path: prev_path,
-        source,
-    })?;
-    Ok(PreviewProject::from_json(&raw)?)
 }
 
 pub fn replay_journal(project_path: &Path) -> Result<ReplayOutcome, JournalError> {
     let path = journal_path_for(project_path);
-    if !path.exists() {
-        return Ok(ReplayOutcome::default());
+    match read_regular(&path, MAX_JOURNAL_BYTES) {
+        Ok(Some(bytes)) => parse_journal_bytes(&bytes),
+        Ok(None) => Ok(ReplayOutcome::default()),
+        Err(error) if error.kind() == io::ErrorKind::FileTooLarge => {
+            Err(JournalError::SizeLimitExceeded {
+                path,
+                limit_bytes: MAX_JOURNAL_BYTES,
+            })
+        }
+        Err(source) => Err(JournalError::Io { path, source }),
     }
-    let file = File::open(&path).map_err(|source| JournalError::Io {
-        path: path.clone(),
-        source,
-    })?;
-    let mut bytes = Vec::new();
-    file.take(MAX_JOURNAL_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|source| JournalError::Io {
-            path: path.clone(),
-            source,
-        })?;
-    if bytes.len() as u64 > MAX_JOURNAL_BYTES {
-        return Err(JournalError::SizeLimitExceeded {
-            path,
-            limit_bytes: MAX_JOURNAL_BYTES,
-        });
-    }
-    parse_journal_bytes(&bytes)
 }
 
 pub fn recover_journal(project_path: &Path) -> Result<RecoveryResult, JournalError> {
@@ -313,12 +301,12 @@ pub fn recover_journal(project_path: &Path) -> Result<RecoveryResult, JournalErr
     let manifest = read_manifest(project_path)?;
     let mut journal_truncated = false;
     if let Some(tail) = &replay.discarded_tail {
-        let file = OpenOptions::new()
-            .write(true)
-            .open(&journal_path)
-            .map_err(|source| JournalError::Io {
-                path: journal_path.clone(),
-                source,
+        let file =
+            open_regular(OpenOptions::new().write(true), &journal_path).map_err(|source| {
+                JournalError::Io {
+                    path: journal_path.clone(),
+                    source,
+                }
             })?;
         file.set_len(tail.byte_offset)
             .map_err(|source| JournalError::Io {
@@ -363,7 +351,7 @@ pub fn recover_journal(project_path: &Path) -> Result<RecoveryResult, JournalErr
         }
         (StoredManifest::Damaged { bytes, .. }, Some(latest), _) => {
             let kept = damaged_manifest_path_for(project_path);
-            write_atomic_bytes(&kept, &bytes).map_err(|source| JournalError::Io {
+            replace_regular(&kept, &bytes).map_err(|source| JournalError::Io {
                 path: kept.clone(),
                 source,
             })?;
@@ -486,11 +474,8 @@ fn store_entry(
         source,
     };
     let line = serialize_entry(entry);
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .map_err(failed)?;
+    let mut file =
+        open_regular(OpenOptions::new().create(true).append(true), &path).map_err(failed)?;
     let length = file.metadata().map_err(failed)?.len();
     let added = line.len() as u64 + 1;
     if added > MAX_JOURNAL_BYTES {
@@ -519,7 +504,7 @@ fn store_entry(
         kept.push(line);
     }
     kept.reverse();
-    write_atomic_bytes(&path, (kept.join("\n") + "\n").as_bytes()).map_err(failed)
+    replace_regular(&path, (kept.join("\n") + "\n").as_bytes()).map_err(failed)
 }
 
 pub(crate) fn write_entry_line(writer: &mut impl Write, line: &str) -> io::Result<()> {
@@ -540,42 +525,11 @@ fn save_prior_snapshot_if_present(project_path: &Path) -> Result<bool, JournalEr
         return Ok(false);
     }
     let prev_path = prior_snapshot_path_for(project_path);
-    write_atomic_bytes(&prev_path, raw.as_bytes()).map_err(|source| JournalError::Io {
+    replace_regular(&prev_path, raw.as_bytes()).map_err(|source| JournalError::Io {
         path: prev_path,
         source,
     })?;
     Ok(true)
-}
-
-pub(crate) fn write_atomic_bytes(dest: &Path, bytes: &[u8]) -> io::Result<()> {
-    let parent = dest
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    if !parent.exists() {
-        fs::create_dir_all(parent)?;
-    }
-    let seq = JOURNAL_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let name = dest
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("artifact");
-    let temp = parent.join(format!(".{name}.isogaze.tmp.{}.{seq}", std::process::id()));
-    let write_res = (|| -> io::Result<()> {
-        let mut file = File::create(&temp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        Ok(())
-    })();
-    if let Err(err) = write_res {
-        let _ = fs::remove_file(&temp);
-        return Err(err);
-    }
-    if let Err(err) = fs::rename(&temp, dest) {
-        let _ = fs::remove_file(&temp);
-        return Err(err);
-    }
-    Ok(())
 }
 
 fn compute_entry_sha256(

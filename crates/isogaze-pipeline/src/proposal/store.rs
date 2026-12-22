@@ -11,7 +11,11 @@ use crate::{
     parent_directory,
     pipeline::resolve,
 };
-use isogaze_core::{journal::require_settled, project_lock::ProjectLock};
+use isogaze_core::{
+    journal::require_settled,
+    project_lock::ProjectLock,
+    sidecar::{open_regular, read_regular, require_regular_or_missing, sync_directory},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -601,15 +605,10 @@ impl ProposalStore {
         if !self.exists()? {
             return Err(ProposalError::Unknown(id.clone()));
         }
-        match fs::symlink_metadata(&path) {
-            Ok(metadata) if metadata.is_file() => {}
-            Ok(_) => return Err(self.damaged(&name, "it is not a regular file")),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Err(ProposalError::Unknown(id.clone()));
-            }
-            Err(error) => return Err(error.into()),
-        }
-        let record: Record = serde_json::from_slice(&read_bounded(&path, RECORD_BYTES)?)
+        let bytes = read_regular(&path, RECORD_BYTES)
+            .map_err(|error| self.damaged(&name, &error.to_string()))?
+            .ok_or_else(|| ProposalError::Unknown(id.clone()))?;
+        let record: Record = serde_json::from_slice(&bytes)
             .map_err(|error| self.damaged(&name, &error.to_string()))?;
         if record.version != RECORD_VERSION {
             return Err(self.damaged(&name, "its version is not supported"));
@@ -621,8 +620,10 @@ impl ProposalStore {
     }
 
     fn save(&self, record: &Record) -> Result<(), ProposalError> {
+        let file = self.file(&record.proposal.id);
+        require_regular_or_missing(&file)?;
         self.stage(record)?
-            .persist(self.file(&record.proposal.id))
+            .persist(file)
             .map_err(|error| error.error)?;
         sync_directory(&self.root)?;
         Ok(())
@@ -648,11 +649,10 @@ impl ProposalStore {
     }
 
     fn writing(&self) -> Result<File, ProposalError> {
-        let lock = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(self.root.join(LOCK_FILE))?;
+        let lock = open_regular(
+            OpenOptions::new().create(true).truncate(false).write(true),
+            &self.root.join(LOCK_FILE),
+        )?;
         lock.lock()?;
         Ok(lock)
     }
@@ -755,16 +755,6 @@ fn holds(path: &Path, text: &str) -> Result<bool, ProposalError> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error.into()),
     }
-}
-
-#[cfg(unix)]
-fn sync_directory(directory: &Path) -> io::Result<()> {
-    File::open(directory)?.sync_all()
-}
-
-#[cfg(not(unix))]
-fn sync_directory(_: &Path) -> io::Result<()> {
-    Ok(())
 }
 
 #[cfg(test)]

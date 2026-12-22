@@ -6,6 +6,7 @@ use crate::{
 use isogaze_core::{
     graph::{CancellationToken, StageOperation},
     resources::{ContainmentPolicy, MeasuredOutcome, SupervisedOutcome, supervise_process_with_io},
+    sidecar::open_regular,
 };
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
@@ -493,7 +494,7 @@ exit "$status""#,
             if !is_file(&lock_path)? {
                 continue;
             }
-            let lock = OpenOptions::new().read(true).write(true).open(&lock_path)?;
+            let lock = open_regular(OpenOptions::new().read(true).write(true), &lock_path)?;
             match lock.try_lock() {
                 Ok(()) => {}
                 Err(TryLockError::WouldBlock) => {

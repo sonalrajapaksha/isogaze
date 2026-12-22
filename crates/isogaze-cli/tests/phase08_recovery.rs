@@ -11,7 +11,7 @@ use isogaze_core::{
     project::PreviewProject,
     project_lock::{LockState, ProjectLock},
 };
-use isogaze_pipeline::{Solver, Template};
+use isogaze_pipeline::{Solver, StageStore, Template};
 use mcp::{Client, Project, cli, fixtures, solver_available};
 use serde_json::{Value, json};
 use std::{
@@ -477,4 +477,100 @@ fn relink_candidates_leave_out_the_records_of_the_project() {
     let candidates = opened["mesh_request"]["candidates"].to_string();
     assert!(candidates.contains("renamed.json"), "{candidates}");
     assert!(!candidates.contains("project.json."), "{candidates}");
+}
+
+struct Planted {
+    project: Project,
+    tools: PathBuf,
+}
+
+impl Planted {
+    fn new() -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let project = Project::new();
+        beam(&project);
+        report(&isogaze(&["project", "checkpoint"], &project.manifest));
+        drop(StageStore::open(&StageStore::path_for(&project.manifest)).unwrap());
+        fs::create_dir(project.root.join("project.json.proposals")).unwrap();
+        let tools = project.root.join("tools");
+        fs::create_dir(&tools).unwrap();
+        let docker = tools.join("docker");
+        fs::write(&docker, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&docker, fs::Permissions::from_mode(0o700)).unwrap();
+        Self { project, tools }
+    }
+
+    fn command(&self, arguments: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_isogaze"))
+            .args(arguments)
+            .arg(&self.project.manifest)
+            .env("PATH", &self.tools)
+            .output()
+            .unwrap()
+    }
+}
+
+#[test]
+fn a_link_in_the_place_of_a_project_record_is_refused_and_its_target_stays() {
+    const WORK: &str = "years of engineer work\n";
+    type Plant = fn(&Path, &Path);
+    let plants: [(&str, Plant); 2] = [
+        ("symbolic link", |target, link| {
+            std::os::unix::fs::symlink(target, link).unwrap();
+        }),
+        ("hard link", |target, link| {
+            fs::hard_link(target, link).unwrap();
+        }),
+    ];
+    let checkpoint = ["project", "checkpoint"];
+    let recover = ["project", "recover"];
+    let records: [(&str, &[&str]); 9] = [
+        (".lock", &checkpoint),
+        (".lock.holder", &checkpoint),
+        (".journal.jsonl", &checkpoint),
+        (".journal.jsonl", &recover),
+        (".prev.json", &checkpoint),
+        (".damaged.json", &recover),
+        (".stages/lock", &recover),
+        (".stages/record.json", &recover),
+        (".stages/active-staging.json", &recover),
+    ];
+    for (kind, plant) in plants {
+        for (suffix, command) in records {
+            let planted = Planted::new();
+            let target = planted.project.root.join("precious.txt");
+            fs::write(&target, WORK).unwrap();
+            let name = format!("project.json{suffix}");
+            let link = planted.project.root.join(&name);
+            let _ = fs::remove_file(&link);
+            plant(&target, &link);
+            if suffix == ".damaged.json" {
+                fs::write(&planted.project.manifest, "{").unwrap();
+            }
+            let output = planted.command(command);
+            let label = format!("{kind} {suffix} {command:?}");
+            assert_eq!(fs::read_to_string(&target).unwrap(), WORK, "{label}");
+            assert!(!output.status.success(), "{label}: {output:?}");
+            assert!(stderr(&output).contains(&name), "{label}: {output:?}");
+            assert_eq!(fs::read_to_string(&link).unwrap(), WORK, "{label}");
+        }
+    }
+}
+
+#[test]
+fn a_linked_autosave_is_neither_read_nor_replaced() {
+    let project = Project::new();
+    let draft = load(&project.manifest);
+    write_autosave(&project.manifest, &draft, "").unwrap();
+    let autosave = project.root.join("project.json.autosave.json");
+    let target = project.root.join("elsewhere.json");
+    fs::rename(&autosave, &target).unwrap();
+    let before = fs::read(&target).unwrap();
+    std::os::unix::fs::symlink(&target, &autosave).unwrap();
+    assert!(load_autosave(&project.manifest).is_err());
+    assert!(write_autosave(&project.manifest, &draft, "").is_err());
+    let opened = report(&isogaze(&["project", "safe-open"], &project.manifest));
+    assert!(opened["warnings"].to_string().contains("autosave.json"));
+    assert_eq!(fs::read(&target).unwrap(), before);
+    assert!(autosave.is_symlink());
 }

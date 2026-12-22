@@ -23,3 +23,4 @@ objc2-metal = "0.3"
 
 [dev-dependencies]
 isogaze-test-support = { path = "../isogaze-test-support" }
+tempfile = "3"

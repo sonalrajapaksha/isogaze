@@ -1,9 +1,11 @@
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
+
+use crate::sidecar::{open_regular, read_regular};
 
 const HOLDER_BYTES: u64 = 4096;
 
@@ -92,7 +94,7 @@ impl ProjectLock {
 
     pub fn inspect(project_path: &Path) -> Result<LockState, ProjectLockError> {
         let path = Self::holder_path_for(&resolved(project_path));
-        let holder = match File::open(&path) {
+        let holder = match open_regular(OpenOptions::new().read(true), &path) {
             Ok(holder) => holder,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 return Ok(LockState::Available);
@@ -150,16 +152,18 @@ fn resolved(project_path: &Path) -> PathBuf {
 }
 
 fn open_to_write(path: &Path) -> Result<File, ProjectLockError> {
-    OpenOptions::new()
-        .create(true)
-        .read(true)
-        .write(true)
-        .truncate(false)
-        .open(path)
-        .map_err(|source| ProjectLockError::Io {
-            path: path.to_path_buf(),
-            source,
-        })
+    open_regular(
+        OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false),
+        path,
+    )
+    .map_err(|source| ProjectLockError::Io {
+        path: path.to_path_buf(),
+        source,
+    })
 }
 
 fn describe_holder(holder: &mut File) {
@@ -175,11 +179,10 @@ fn describe_holder(holder: &mut File) {
 }
 
 fn read_holder(path: &Path) -> (Option<u32>, Option<u64>) {
-    let mut bytes = Vec::new();
-    let details: serde_json::Value = File::open(path)
-        .and_then(|file| file.take(HOLDER_BYTES).read_to_end(&mut bytes))
+    let details: serde_json::Value = read_regular(path, HOLDER_BYTES)
         .ok()
-        .and_then(|_| serde_json::from_slice(&bytes).ok())
+        .flatten()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
     (
         details["pid"]
