@@ -185,6 +185,9 @@ These cases are no longer held out, because the misses led to the new settings.
 | Short air pipe | +0.587% | −0.216% |
 | Fast water pipe | +1.001% | −0.285% |
 | Short air pipe, tetrahedra | +6.878% | −1.812% |
+| Fast water pipe, tetrahedra | +29.70% | Not converged, report Fail |
+
+The last case has L/D 15 and Re 1500. After 600 iterations it reads −1.11%, but `cfd.residuals` fails, so the number is not a result. The disturbance from the start has to leave the pipe before the residuals fall, so a longer pipe needs more iterations. The rule of 600 iterations above Re 400 was enough up to L/D 12 at Re 1200 and L/D 10 at Re 1500. Raise the count when the residual check fails. The number needed at L/D 15 was not measured. This case used 232 MiB of the 256 MiB limit and took 422 s beside other work.
 
 ## Diagnosis of the uniform inlet
 
