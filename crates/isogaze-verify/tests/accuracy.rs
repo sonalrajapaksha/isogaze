@@ -12,6 +12,21 @@ const SWEPT_PIPE: FlowAccuracyInputs = FlowAccuracyInputs {
     cells_across_section: 27.7,
 };
 
+const UNSWEPT_PIPE: FlowAccuracyInputs = FlowAccuracyInputs {
+    pattern: FlowPattern::DevelopedStraightPipe,
+    element: FlowElement::MedianDual,
+    reynolds_number: 500.,
+    cells_across_section: 15.45,
+};
+
+fn largest_shown_error(outcome: &CheckOutcome) -> Option<f64> {
+    outcome
+        .evidence
+        .iter()
+        .find(|evidence| evidence.quantity == "largest_shown_error")
+        .and_then(|evidence| evidence.value)
+}
+
 fn check(accuracy: Option<FlowAccuracyInputs>) -> CheckOutcome {
     let mut inputs = support::cfd();
     inputs.accuracy = accuracy;
@@ -20,14 +35,20 @@ fn check(accuracy: Option<FlowAccuracyInputs>) -> CheckOutcome {
 
 #[test]
 fn a_case_inside_the_shown_range_passes_with_the_largest_shown_error() {
-    let outcome = check(Some(SWEPT_PIPE));
-    assert_eq!(outcome.verdict, Verdict::Pass, "{}", outcome.reason);
-    assert!(
-        outcome
-            .evidence
-            .iter()
-            .any(|evidence| evidence.quantity == "largest_shown_error" && evidence.value.is_some())
-    );
+    let fine_at_high_speed = FlowAccuracyInputs {
+        reynolds_number: 1498.,
+        cells_across_section: 16.03,
+        ..UNSWEPT_PIPE
+    };
+    for (inputs, error) in [
+        (SWEPT_PIPE, 0.004),
+        (UNSWEPT_PIPE, 0.0192),
+        (fine_at_high_speed, 0.0251),
+    ] {
+        let outcome = check(Some(inputs));
+        assert_eq!(outcome.verdict, Verdict::Pass, "{}", outcome.reason);
+        assert_eq!(largest_shown_error(&outcome), Some(error));
+    }
 }
 
 #[test]
@@ -42,10 +63,31 @@ fn every_departure_from_the_shown_range_warns_and_names_itself() {
         ),
         (
             FlowAccuracyInputs {
-                element: FlowElement::MedianDual,
-                ..SWEPT_PIPE
+                cells_across_section: 15.3,
+                ..UNSWEPT_PIPE
+            },
+            "at least 15.4 cells across",
+        ),
+        (
+            FlowAccuracyInputs {
+                reynolds_number: 10.,
+                ..UNSWEPT_PIPE
             },
             "median dual",
+        ),
+        (
+            FlowAccuracyInputs {
+                reynolds_number: 1498.,
+                ..UNSWEPT_PIPE
+            },
+            "at least 16 cells across",
+        ),
+        (
+            FlowAccuracyInputs {
+                pattern: FlowPattern::VaryingSection,
+                ..UNSWEPT_PIPE
+            },
+            "not a straight pipe",
         ),
         (
             FlowAccuracyInputs {

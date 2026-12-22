@@ -337,7 +337,7 @@ fn without_reference(speed_m_s: f64) -> String {
 }
 
 #[test]
-fn a_tetrahedral_flow_without_a_reference_warns_at_an_unproven_reynolds_number() {
+fn a_tetrahedral_flow_without_a_reference_warns_on_a_mesh_coarser_than_shown() {
     let root = tempfile::tempdir().unwrap();
     let mesh = support::template_pipe_mesh(root.path());
     let Some(result) = solve(&without_reference(0.02), &mesh) else {

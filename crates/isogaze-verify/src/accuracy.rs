@@ -61,14 +61,32 @@ pub struct ShownFlowAccuracy {
     pub largest_shown_error: f64,
 }
 
-pub const SHOWN_FLOW_ACCURACY: &[ShownFlowAccuracy] = &[ShownFlowAccuracy {
-    pattern: FlowPattern::DevelopedStraightPipe,
-    element: FlowElement::SweptPrisms,
-    minimum_reynolds_number: 0.98,
-    maximum_reynolds_number: 1500.,
-    minimum_cells_across_section: 27.5,
-    largest_shown_error: 0.0101,
-}];
+pub const SHOWN_FLOW_ACCURACY: &[ShownFlowAccuracy] = &[
+    ShownFlowAccuracy {
+        pattern: FlowPattern::DevelopedStraightPipe,
+        element: FlowElement::SweptPrisms,
+        minimum_reynolds_number: 0.98,
+        maximum_reynolds_number: 1500.,
+        minimum_cells_across_section: 27.5,
+        largest_shown_error: 0.004,
+    },
+    ShownFlowAccuracy {
+        pattern: FlowPattern::DevelopedStraightPipe,
+        element: FlowElement::MedianDual,
+        minimum_reynolds_number: 59.9,
+        maximum_reynolds_number: 1200.,
+        minimum_cells_across_section: 15.4,
+        largest_shown_error: 0.0192,
+    },
+    ShownFlowAccuracy {
+        pattern: FlowPattern::DevelopedStraightPipe,
+        element: FlowElement::MedianDual,
+        minimum_reynolds_number: 19.9,
+        maximum_reynolds_number: 1500.,
+        minimum_cells_across_section: 16.,
+        largest_shown_error: 0.0251,
+    },
+];
 
 impl ShownFlowAccuracy {
     fn covers_reynolds_number(&self, value: f64) -> bool {

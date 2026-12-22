@@ -368,14 +368,23 @@ whole table as the thresholds of the check. A request cannot change it.
 
 | Flow pattern | Elements | Reynolds number | Cells across | Largest error | Evidence |
 | --- | --- | --- | ---: | ---: | --- |
-| Developed, straight pipe | Swept prisms | 0.98 to 1,500 | 27.5 | 1.01% | Re 1, 20, 200 and 1,500 |
+| Developed, straight pipe | Swept prisms | 0.98 to 1,500 | 27.5 | 0.4% | Re 1, 20, 200, 300, 1,000 and 1,500, L/D 5 to 30. Held out at Re 300 and 1,000 |
+| Developed, straight pipe | Median dual of tetrahedra | 59.9 to 1,200 | 15.4 | 1.92% | Held out at Re 60, 500 and 1,200, L/D 8 to 12 |
+| Developed, straight pipe | Median dual of tetrahedra | 19.9 to 1,500 | 16.0 | 2.51% | Reference pipe at Re 20, 200 and 1,500, L/D 10. Not held out |
 
-A tetrahedral mesh warns at every Reynolds number. An earlier row for
-tetrahedra, 1.16% at Re 1 and 20, was measured before those meshes were solved
-on their dual, so it says nothing about the present method.
+Each range spans the Reynolds numbers that were measured. The values between them
+were not. The three held-out tetrahedral meshes have 15.45 to 15.52 cells across
+the section at the frozen size `D/16`, and the 0.6 mm reference mesh has 16.03.
 
-The lower Reynolds number is 0.98 because a faceted inlet is slightly smaller
-than its circle, so a nominal Reynolds number of 1 measures just below 1.
+The table does not record L/D, and the check does not test it. Swept pipes were
+shown for L/D 5 to 30. Tetrahedra were shown for L/D 8 to 12. A tetrahedral pipe
+at Re 1,500 and L/D 15 did not converge in 600 iterations. There
+`cfd.accuracy-range` passes and `cfd.residuals` fails, so the report fails.
+
+A bend, a uniform inlet and any other shape still warn on every mesh.
+
+The lower Reynolds numbers are just below 1, 20 and 60 because a faceted inlet is
+slightly smaller than its circle.
 
 A later mesh study can also satisfy the check. A measured two-mesh uncertainty
 would be a new optional input beside `accuracy`, tested before the table. No

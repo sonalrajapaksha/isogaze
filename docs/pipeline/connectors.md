@@ -80,15 +80,37 @@ A mesh has two limits, which the reader applies to all of its files together:
 - 32 MiB of text, half of the staging budget.
 - 8,388,608 entries. Every list length, card value and set member counts, and the reader checks a length or a `GENERATE` range before it allocates memory for it.
 
-A short file can ask for a long list with `N{value}`. The reader accepts that form for label lists such as `owner` and `cellLabels`, and refuses it for `points`, `faces`, `boundary` and `cellZones`. A cancelled run stops reading the mesh.
+A short file can ask for a long list with `N{value}`. The reader accepts that form for label lists such as `owner` and `cellLabels`, and refuses it for `points`, `faces`, `boundary` and `cellZones`. A cancelled run stops reading the mesh. A tetrahedral flow mesh is also charged for its [median dual](#limits-of-the-median-dual), which a cancelled run stops building.
 
 ### Generated conditions
 
 A `surface_force` is a uniform traction with the declared resultant, which must be at least 10⁻⁹ N. Each node receives the integral of its quadratic shape function over the loaded faces, divided by their area. On a flat face with straight edges the corner nodes receive zero and each mid-side node one third of the face load. The connector writes the result as `*CLOAD`.
 
-A `fully_developed` inlet solves for the developed velocity on the meshed inlet, whatever its shape, and scales it so that the inlet flow is the mean velocity times the meshed inlet area. A mesh made only of tetrahedra is solved on its median dual, with one polyhedral cell for each node. The result splits those cells into pyramids and tetrahedra that carry the value of their cell. External meshes use `LUST` convection and the `pointCellsLeastSquares` gradient scheme, because `leastSquares` overestimates the wall shear on tetrahedra by about 15%. [Measurements](../product/phase-07-status.md#gradient-scheme). The wedge keeps `Gauss linear`.
+A `fully_developed` inlet solves for the developed velocity on the meshed inlet, whatever its shape, and scales it so that the inlet flow is the mean velocity times the meshed inlet area. A mesh made only of tetrahedra is solved on its median dual, with one polyhedral cell for each node. [Limits of the median dual](#limits-of-the-median-dual). The result splits those cells into pyramids and tetrahedra that carry the value of their cell. External meshes use `LUST` convection and the `pointCellsLeastSquares` gradient scheme, because `leastSquares` overestimates the wall shear on tetrahedra by about 15%. [Measurements](../product/phase-07-status.md#gradient-scheme). The wedge keeps `Gauss linear`.
 
 The iterative CalculiX solver is outside the support matrix. On the template beam it left a 0.124 N force imbalance, above the 0.0101 N limit of `fea.force-balance`, and a 0.315 N equilibrium residual, above the 0.001 N limit of `fea.convergence`. A unit test runs it to prove that both checks fail.
+
+### Limits of the median dual
+
+Flow on tetrahedra is solved on a mesh with one cell around each node. That mesh can hide faults of the tetrahedra, and it cannot represent every shape. The connector therefore checks both.
+
+| Mesh | Result |
+| --- | --- |
+| The tetrahedra fail a [flow mesh limit](../science/verification.md#mesh-quality) for volume, non-orthogonality, skewness or aspect ratio | Refused with exit code 7, before the dual is built |
+| A face does not point out of its cell | Refused, with the face and the cell |
+| Two parts of the fluid touch only at a node | Accepted. Each part gets its own cell there, so no flow passes between them |
+| Two parts of the fluid touch only along an edge | Refused, with the ends of the edge |
+| A cell centre lies behind its own wall face, as at the end of a thin plate | Refused, with the position. Use smaller cells there or a thicker plate |
+| A point that no face uses | Left out |
+| Every node of a zone also belongs to an earlier zone | Refused, with the name of the zone |
+
+An engineer cannot accept tetrahedra that fail a limit in a flow case. The report describes the dual, so it could not show the failure that was accepted.
+
+Zones do not keep their exact volume. A node between two zones goes to the zone that the file lists first, so two zones of 1.333 and 1.667 cm³ can become 1.5 and 1.5 cm³. The total does not change. A flow case has one fluid today, so no result depends on this. It must be solved before a zone gets a property of its own.
+
+Faces of the dual are not flat. The result splits each cell into standard pieces that fill the solid, but the split differs slightly from the one in the solver. The volume of a single cell can differ by a few percent, 1.8% in the worst cell of the L-shaped test duct, while the total stays the same. The split of a face at a wall starts at the midpoint of its edge, so that no piece is inverted at a concave edge.
+
+The inlet profile is refused if its solve has not converged.
 
 ### Write solver input
 
@@ -201,6 +223,8 @@ isogaze accept-mesh project.json --engineer "Name" --reason "Why this mesh is ac
 The command shows the mesh digest and the failed values, and asks for the first 12 characters of the digest. It refuses to run without an interactive terminal, and refuses a mesh that meets its limits. The record holds the name, reason, UTC time, failed values and full mesh digest. It is written to `mesh-overrides/<digest>.json` under `~/.isogaze`, or under `ISOGAZE_STATE_DIR` when that is set.
 
 An override covers one mesh. A mesh with another digest or other failed values needs its own. The report shows the record under `mesh_quality_override` and in its limitations. The mesh quality check still reads `fail`, and so does the report, so the run still exits with 7. Delete the file to withdraw an override.
+
+Tetrahedra in a flow case cannot be accepted. [Reason](#limits-of-the-median-dual)
 
 Only `isogaze run` reads overrides. `isogaze solve` and the MCP tools never do. [Trust limits](../security/threat-model.md#mesh-quality-overrides)
 
