@@ -11,7 +11,10 @@ use crate::{
     },
     verification,
 };
-use isogaze_core::graph::{CancellationToken, GraphRevision, Stage};
+use isogaze_core::{
+    graph::{CancellationToken, GraphRevision, Stage},
+    project::PreviewProject,
+};
 use isogaze_verify::{MeshFailure, MeshQualityOverride, VerificationReport};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -20,6 +23,7 @@ use std::{
     time::Instant,
 };
 
+const PIPELINE_EXTENSION: &str = "pipeline";
 const DOCUMENT_VERSION: u32 = 1;
 const OVERHEAD_FLOOR_MS: u64 = 2000;
 const EXPORT: &str = "export";
@@ -74,6 +78,19 @@ pub struct RefusedMesh {
     pub failures: Vec<MeshFailure>,
 }
 
+impl PipelineDocument {
+    pub fn of_project(project: &PreviewProject) -> Result<Option<Self>, SolveError> {
+        project
+            .extensions
+            .get(PIPELINE_EXTENSION)
+            .map(|json| {
+                serde_json::from_str(&json)
+                    .map_err(|error| SolveError::InvalidCase(format!("pipeline: {error}")))
+            })
+            .transpose()
+    }
+}
+
 impl PipelineRun {
     pub fn overhead_ms(&self) -> u64 {
         self.total_wall_ms
@@ -107,6 +124,22 @@ impl Pipeline {
         })
     }
 
+    pub(crate) fn case(&self) -> &CaseDocument {
+        &self.case
+    }
+
+    pub(crate) fn mesh_job(&self) -> Result<MeshJob, SolveError> {
+        let job = MeshJob::read(&self.mesh_request)?;
+        if job.request().solver != self.case.solver() {
+            return Err(SolveError::InvalidMesh(format!(
+                "the mesh request is for {:?} and the case needs {:?}",
+                job.request().solver,
+                self.case.solver()
+            )));
+        }
+        Ok(job)
+    }
+
     pub fn run(
         &self,
         docker: impl Fn() -> Result<Docker, SolveError>,
@@ -118,14 +151,7 @@ impl Pipeline {
         let started = Instant::now();
         let mut stages = StageRunner::new(store, token)?;
 
-        let source = MeshJob::read(&self.mesh_request)?;
-        if source.request().solver != self.case.solver() {
-            return Err(SolveError::InvalidMesh(format!(
-                "the mesh request is for {:?} and the case needs {:?}",
-                source.request().solver,
-                self.case.solver()
-            )));
-        }
+        let source = self.mesh_job()?;
         let job = self.geometry(&mut stages, source)?;
 
         let mesher_wall_ms = stages.run(
@@ -433,7 +459,7 @@ fn json(value: &impl Serialize) -> Result<Vec<u8>, SolveError> {
     serde_json::to_vec(value).map_err(|error| SolveError::Failed(error.to_string()))
 }
 
-fn resolve(path: &Path, directory: &Path) -> Result<PathBuf, SolveError> {
+pub(crate) fn resolve(path: &Path, directory: &Path) -> Result<PathBuf, SolveError> {
     let directory = directory.canonicalize()?;
     let resolved = directory.join(path).canonicalize()?;
     let relative = path

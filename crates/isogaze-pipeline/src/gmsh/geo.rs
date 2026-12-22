@@ -1,5 +1,5 @@
 use crate::{SolveError, mesh::require_region_names};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, ops::Range};
 
 const COMMANDS: &[&str] = &[
     "BSpline",
@@ -148,6 +148,56 @@ pub(super) fn accept(source: &str) -> Result<GeoGeometry, SolveError> {
     Ok(accepted)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NamedNumber {
+    pub name: String,
+    pub value: Range<usize>,
+}
+
+pub(crate) fn named_numbers(source: &str) -> Result<Vec<NamedNumber>, SolveError> {
+    let tokens = tokenize(source)?;
+    let token = |index: usize| tokens.get(index).map(|&(_, token)| token);
+    let offset = |text: &str| text.as_ptr() as usize - source.as_ptr() as usize;
+    let mut found = Vec::new();
+    let mut assigned: Vec<&str> = Vec::new();
+    let mut depth = 0_usize;
+    let mut starts_statement = true;
+    for index in 0..tokens.len() {
+        match tokens[index].1 {
+            Token::Symbol("{" | "(" | "[") => depth += 1,
+            Token::Symbol("}" | ")" | "]") => depth = depth.saturating_sub(1),
+            Token::Name(name)
+                if matches!(
+                    token(index + 1),
+                    Some(Token::Symbol("=" | "+=" | "[" | "("))
+                ) =>
+            {
+                assigned.push(name);
+                let sign = match token(index + 2) {
+                    Some(Token::Symbol(sign @ "-")) => Some(sign),
+                    _ => None,
+                };
+                let number = index + 2 + usize::from(sign.is_some());
+                if starts_statement
+                    && depth == 0
+                    && token(index + 1) == Some(Token::Symbol("="))
+                    && let Some(Token::Number(text)) = token(number)
+                    && token(number + 1) == Some(Token::Symbol(";"))
+                {
+                    found.push(NamedNumber {
+                        name: name.into(),
+                        value: offset(sign.unwrap_or(text))..offset(text) + text.len(),
+                    });
+                }
+            }
+            _ => {}
+        }
+        starts_statement = depth == 0 && matches!(tokens[index].1, Token::Symbol(";" | "}"));
+    }
+    found.retain(|number| assigned.iter().filter(|name| **name == number.name).count() == 1);
+    Ok(found)
+}
+
 fn refuse(line: usize, reason: String) -> SolveError {
     SolveError::InvalidMesh(format!("gmsh geometry line {line}: {reason}"))
 }
@@ -224,7 +274,7 @@ fn number(text: &str) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::accept;
+    use super::{accept, named_numbers};
     use crate::SolveError;
 
     #[test]
@@ -305,5 +355,22 @@ mod tests {
             ["inlet"]
         );
         assert_eq!(accepted.volumes.into_iter().collect::<Vec<_>>(), ["fluid"]);
+    }
+
+    #[test]
+    fn only_numbers_assigned_once_by_name_are_parameters() {
+        let source = "radius = 5e-3; // length = 9;\nlength=0.03;\ndepth = -1.5;\n\
+             twice = 1; twice = 2; grown = 1; grown += 2; derived = 2*radius; list[] = {1};\n\
+             list = 4; Point(1) = {inner = 3, 0, 0};\nCylinder(1) = {0,0,0, length,0,0, radius};";
+        let found: Vec<_> = named_numbers(source)
+            .unwrap()
+            .into_iter()
+            .map(|number| (number.name, source[number.value].to_owned()))
+            .collect();
+        assert_eq!(
+            found,
+            [("radius", "5e-3"), ("length", "0.03"), ("depth", "-1.5")]
+                .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        );
     }
 }

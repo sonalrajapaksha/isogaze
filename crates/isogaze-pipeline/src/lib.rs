@@ -1,3 +1,4 @@
+mod agent_journal;
 mod beam_accuracy;
 mod calculix;
 mod case;
@@ -19,6 +20,7 @@ mod pipeline;
 mod polymesh;
 mod polymesh_quality;
 mod prepared;
+mod proposal;
 mod quality;
 mod section;
 mod solid;
@@ -32,6 +34,7 @@ mod tetmesh;
 mod verification;
 mod wall_time;
 
+pub use agent_journal::{AgentJournal, JournalEntry, JournalTail};
 pub use case::*;
 pub use docker::Docker;
 pub use engineer_override::OverrideStore;
@@ -51,6 +54,11 @@ pub use pipeline::{
     Pipeline, PipelineDocument, PipelineProgress, PipelineRun, RefusedMesh, StageRun,
 };
 pub use prepared::{CaseSummary, PreparedCase};
+pub use proposal::{
+    ChangeRequest, DecidedProposal, Decision, DesignDocument, DesignParameter, DocumentRevision,
+    ParameterValue, ProjectRevision, Proposal, ProposalAction, ProposalDraft, ProposalError,
+    ProposalId, ProposalList, ProposalState, ProposalStore, ProposedChange, Staleness, Submitter,
+};
 pub use quality::AdmittedCase;
 use serde::{Deserialize, Serialize};
 pub use solution::{Provenance, Solution, SolveResult, SolveSummary};
