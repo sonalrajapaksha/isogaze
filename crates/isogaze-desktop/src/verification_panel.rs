@@ -57,7 +57,7 @@ impl VerificationPanelState {
     pub fn ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> VerificationPanelAction {
         let mut action = VerificationPanelAction::None;
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.heading("Verification Report");
             if let Some(path) = &self.project_path {
                 let btn = ui.button("Reload Report");
@@ -150,30 +150,67 @@ impl VerificationPanelState {
 
         ui.separator();
 
-        egui::ScrollArea::vertical()
+        egui::ScrollArea::both()
             .id_salt("verification_checks_scroll")
+            .auto_shrink([false, false])
             .show(ui, |ui| {
-                egui::Grid::new("verification_checks_grid")
-                    .num_columns(6)
-                    .striped(true)
-                    .spacing([10.0, 6.0])
-                    .show(ui, |ui| {
-                        ui.strong("Check");
-                        ui.strong("Verdict");
-                        ui.strong("Value");
-                        ui.strong("Limit");
-                        ui.strong("Units");
-                        ui.strong("Reason");
-                        ui.end_row();
+                if ui.available_width() >= 540.0 {
+                    egui::Grid::new("verification_checks_grid")
+                        .num_columns(6)
+                        .striped(true)
+                        .spacing([10.0, 6.0])
+                        .show(ui, |ui| {
+                            ui.strong("Check");
+                            ui.strong("Verdict");
+                            ui.strong("Value");
+                            ui.strong("Limit");
+                            ui.strong("Units");
+                            ui.strong("Reason");
+                            ui.end_row();
 
-                        for (idx, check) in report.checks.iter().enumerate() {
-                            let selected = self.selected_check == idx;
-                            let (badge, color) = verdict_badge(check.outcome.verdict);
-                            let (values_text, units_text) =
-                                format_evidence_values_and_units(&check.outcome.evidence);
-                            let limit_text = format_thresholds_summary(&check.thresholds);
-                            let reason_text = sanitize_text(&check.outcome.reason);
+                            for (idx, check) in report.checks.iter().enumerate() {
+                                let selected = self.selected_check == idx;
+                                let (badge, color) = verdict_badge(check.outcome.verdict);
+                                let (values_text, units_text) =
+                                    format_evidence_values_and_units(&check.outcome.evidence);
+                                let limit_text = format_thresholds_summary(&check.thresholds);
+                                let reason_text = sanitize_text(&check.outcome.reason);
 
+                                let row = ui.selectable_label(
+                                    selected,
+                                    format!("{} (v{})", sanitize_text(&check.id), check.version),
+                                );
+                                ctx.accesskit_node_builder(row.id, |node| {
+                                    node.set_label(check_accessible_label(
+                                        check,
+                                        &values_text,
+                                        &limit_text,
+                                        &units_text,
+                                    ));
+                                });
+                                if row.clicked() {
+                                    self.selected_check = idx;
+                                }
+
+                                ui.colored_label(color, badge);
+                                ui.add(egui::Label::new(values_text).wrap());
+                                ui.add(egui::Label::new(limit_text).wrap());
+                                ui.label(units_text);
+                                ui.add(egui::Label::new(reason_text).wrap());
+                                ui.end_row();
+                            }
+                        });
+                } else {
+                    for (idx, check) in report.checks.iter().enumerate() {
+                        let selected = self.selected_check == idx;
+                        let (badge, color) = verdict_badge(check.outcome.verdict);
+                        let (values_text, units_text) =
+                            format_evidence_values_and_units(&check.outcome.evidence);
+                        let limit_text = format_thresholds_summary(&check.thresholds);
+                        let reason_text = sanitize_text(&check.outcome.reason);
+
+                        ui.horizontal_wrapped(|ui| {
+                            ui.strong("Check:");
                             let row = ui.selectable_label(
                                 selected,
                                 format!("{} (v{})", sanitize_text(&check.id), check.version),
@@ -189,15 +226,16 @@ impl VerificationPanelState {
                             if row.clicked() {
                                 self.selected_check = idx;
                             }
-
+                            ui.strong("Verdict:");
                             ui.colored_label(color, badge);
-                            ui.label(values_text);
-                            ui.label(limit_text);
-                            ui.label(units_text);
-                            ui.label(reason_text);
-                            ui.end_row();
-                        }
-                    });
+                        });
+                        ui.add(egui::Label::new(format!("Value: {values_text}")).wrap());
+                        ui.add(egui::Label::new(format!("Limit: {limit_text}")).wrap());
+                        ui.add(egui::Label::new(format!("Units: {units_text}")).wrap());
+                        ui.add(egui::Label::new(format!("Reason: {reason_text}")).wrap());
+                        ui.separator();
+                    }
+                }
 
                 if !report.coverage.limitations.is_empty() {
                     ui.separator();

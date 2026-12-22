@@ -459,6 +459,7 @@ impl DesktopApp {
     fn open_pipeline_project(&mut self, path: PathBuf) {
         let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
         self.active_review_project = Some(canonical.clone());
+        self.catalog = VirtualCatalog::new(0, 0);
         self.open_path_input = path.display().to_string();
         self.pipeline_status.set_loading(canonical.clone());
         self.verification_panel.set_loading(canonical.clone());
@@ -5262,5 +5263,387 @@ mod tests {
         assert!(!app.pipeline_status.loading);
         assert!(!app.verification_panel.loading);
         assert!(!app.proposal_review.loading);
+    }
+
+    fn collect_text_rects_from_shape(
+        shape: &egui::epaint::Shape,
+        out: &mut Vec<(String, egui::Rect)>,
+    ) {
+        match shape {
+            egui::epaint::Shape::Text(ts) => {
+                let text = ts.galley.text().to_string();
+                if !text.trim().is_empty() {
+                    let rect = ts.visual_bounding_rect();
+                    if rect.width() > 0.5 && rect.height() > 0.5 {
+                        out.push((text, rect));
+                    }
+                }
+            }
+            egui::epaint::Shape::Vec(children) => {
+                for ch in children {
+                    collect_text_rects_from_shape(ch, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn collect_text_rects(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Rect)> {
+        let mut out = Vec::new();
+        for cs in shapes {
+            collect_text_rects_from_shape(&cs.shape, &mut out);
+        }
+        out
+    }
+
+    fn assert_no_text_overlaps(rects: &[(String, egui::Rect)], label: &str) {
+        for i in 0..rects.len() {
+            for j in (i + 1)..rects.len() {
+                let inter = rects[i].1.intersect(rects[j].1);
+                assert!(
+                    inter.width() <= 1.5 || inter.height() <= 1.5,
+                    "{label}: overlapping text {:?} ({:?}) and {:?} ({:?})",
+                    rects[i].0,
+                    rects[i].1,
+                    rects[j].0,
+                    rects[j].1
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn phase08_layout_panels_have_no_text_overlap_at_default_and_min_sizes() {
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".to_string(),
+            false,
+        );
+        let proj = PathBuf::from("/tmp/layout-test/project.json");
+        app.pipeline_status.apply_snapshot(
+            proj.clone(),
+            isogaze_pipeline::inspect_stage_store(Path::new("/nonexistent-layout-store")),
+            false,
+        );
+        let check = isogaze_verify::ReportCheck {
+            id: "fea.convergence".into(),
+            version: 3,
+            method: "Equilibrium residual over unconstrained degrees of freedom".into(),
+            thresholds: serde_json::json!({"residual_to_load_max": 0.00001}),
+            outcome: isogaze_verify::CheckOutcome {
+                verdict: isogaze_verify::Verdict::Pass,
+                reason: "The solver completed and the equilibrium residual computed by Isogaze is within the declared tolerance limit.".into(),
+                evidence: vec![isogaze_verify::Evidence {
+                    quantity: "equilibrium_residual_norm".into(),
+                    unit: "N".into(),
+                    value: Some(1.76e-6),
+                }],
+            },
+        };
+        let report = isogaze_verify::VerificationReport {
+            schema_version: 1,
+            kind: isogaze_verify::ResultKind::CalculixLinearCantilever,
+            result: isogaze_verify::ResultIdentity {
+                id: "res-1".into(),
+                source_sha256: "0".repeat(64),
+                source_generation: 1,
+                supporting_sha256: Default::default(),
+            },
+            provenance: isogaze_verify::SolverProvenance {
+                case_id: "case-1".into(),
+                solver_version: "2.23".into(),
+            },
+            verdict: isogaze_verify::Verdict::Pass,
+            checks: vec![check],
+            coverage: isogaze_verify::Coverage {
+                not_applicable_checks: vec![],
+                limitations: vec!["Physical validation is outside coverage.".into()],
+            },
+            plots: vec![],
+            mesh_quality_override: None,
+        };
+        app.verification_panel
+            .apply_report(proj.clone(), Ok(report.clone()), false, None);
+
+        let snap_a = crate::comparison_panel::IterationSnapshot::from_report(
+            "iter-a",
+            Some(proj.clone()),
+            vec![crate::comparison_panel::InputParam {
+                key: "materials.beam.young_modulus_pa".into(),
+                label: "materials.beam.young_modulus_pa".into(),
+                value: crate::comparison_panel::InputValue::Number(210e9),
+                unit: "Pa".into(),
+            }],
+            vec![],
+            vec![],
+            Ok(report.clone()),
+            false,
+            None,
+        );
+        let snap_b = crate::comparison_panel::IterationSnapshot::from_report(
+            "iter-b",
+            Some(proj.clone()),
+            vec![crate::comparison_panel::InputParam {
+                key: "materials.beam.young_modulus_pa".into(),
+                label: "materials.beam.young_modulus_pa".into(),
+                value: crate::comparison_panel::InputValue::Number(180e9),
+                unit: "Pa".into(),
+            }],
+            vec![],
+            vec![],
+            Ok(report),
+            false,
+            None,
+        );
+        app.comparison_panel
+            .apply_iteration(ComparisonSlot::Baseline, snap_a);
+        app.comparison_panel
+            .apply_iteration(ComparisonSlot::Candidate, snap_b);
+
+        let proposal = isogaze_pipeline::Proposal {
+            id: "p-0001".parse().unwrap(),
+            project: isogaze_pipeline::ProjectRevision {
+                name: "cantilever".into(),
+                manifest: "project.json".into(),
+                pipeline_sha256: "0".repeat(64),
+            },
+            inputs: vec![],
+            changes: vec![isogaze_pipeline::ProposedChange {
+                document: isogaze_pipeline::DesignDocument::Mesh,
+                parameter: "/maximum_size_m".into(),
+                label: "maximum_size_m".into(),
+                unit: Some("m".into()),
+                old: isogaze_pipeline::ParameterValue::Number(
+                    serde_json::Number::from_f64(0.02).unwrap(),
+                ),
+                new: isogaze_pipeline::ParameterValue::Number(
+                    serde_json::Number::from_f64(0.015).unwrap(),
+                ),
+            }],
+            rationale: "Refine cantilever mesh size to 0.015 m for tighter discretization check across the full span of the beam.".into(),
+            submitted_by: isogaze_pipeline::Submitter::new("demo-agent", 1),
+            submitted_at: "2026-12-23T00:00:00Z".into(),
+            status: isogaze_pipeline::ProposalState::Pending,
+        };
+        app.proposal_review.apply_loaded(
+            proj,
+            vec![crate::proposal_review_panel::ProposalView {
+                proposal,
+                staleness: isogaze_pipeline::Staleness {
+                    project: false,
+                    documents: vec![isogaze_pipeline::DesignDocument::Case],
+                },
+            }],
+            vec![],
+            isogaze_pipeline::JournalTail {
+                entries: vec![isogaze_pipeline::JournalEntry {
+                    request_id: 42,
+                    decision: "accepted".into(),
+                    recorded_at: Some("2026-12-23T00:00:01Z".into()),
+                    actor: Some("agent".into()),
+                    tool: Some("proposal_submit".into()),
+                    proposal_id: Some("p-0001".into()),
+                    arguments: None,
+                    duration_ms: Some(12),
+                    summary: None,
+                }],
+                unreadable_lines: 0,
+                older_entries_omitted: false,
+            },
+        );
+
+        for (size_name, screen_rect) in [
+            (
+                "default-center-720x640",
+                egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(720.0, 640.0)),
+            ),
+            (
+                "smallest-420x440",
+                egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(420.0, 440.0)),
+            ),
+        ] {
+            for pane in [
+                DockPane::PipelineStatus,
+                DockPane::VerificationReport,
+                DockPane::IterationComparison,
+                DockPane::AgentReview,
+            ] {
+                let ctx = egui::Context::default();
+                let raw = egui::RawInput {
+                    screen_rect: Some(screen_rect),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(raw, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let c = ui.ctx().clone();
+                        match pane {
+                            DockPane::PipelineStatus => {
+                                let _ = app.pipeline_status.ui(ui, &c);
+                            }
+                            DockPane::VerificationReport => {
+                                let _ = app.verification_panel.ui(ui, &c);
+                            }
+                            DockPane::IterationComparison => {
+                                let _ = app.comparison_panel.ui(ui, &c);
+                            }
+                            DockPane::AgentReview => {
+                                let _ = app.proposal_review.ui(ui, &c);
+                            }
+                            _ => {}
+                        }
+                    });
+                });
+                out.textures_delta.clear();
+                let rects = collect_text_rects(&out.shapes);
+                assert_no_text_overlaps(&rects, &format!("{size_name}/{pane:?}"));
+                let texts: Vec<&str> = rects.iter().map(|(t, _)| t.as_str()).collect();
+                match pane {
+                    DockPane::PipelineStatus => {
+                        for req in ["Refresh", "Stage", "State", "Revision", "Reuse", "Time"] {
+                            assert!(
+                                texts.iter().any(|t| t.contains(req)),
+                                "{size_name}/{pane:?} missing {req} in {texts:?}"
+                            );
+                        }
+                    }
+                    DockPane::VerificationReport => {
+                        for req in [
+                            "Reload Report",
+                            "Check",
+                            "Verdict",
+                            "Value",
+                            "Limit",
+                            "Units",
+                            "Reason",
+                        ] {
+                            assert!(
+                                texts.iter().any(|t| t.contains(req)),
+                                "{size_name}/{pane:?} missing {req} in {texts:?}"
+                            );
+                        }
+                    }
+                    DockPane::IterationComparison => {
+                        for req in [
+                            "Swap A <-> B",
+                            "Load A",
+                            "Load B",
+                            "Parameter",
+                            "Old (A)",
+                            "New (B)",
+                            "Delta",
+                            "Status",
+                        ] {
+                            assert!(
+                                texts.iter().any(|t| t.contains(req)),
+                                "{size_name}/{pane:?} missing {req} in {texts:?}"
+                            );
+                        }
+                    }
+                    DockPane::AgentReview => {
+                        for req in [
+                            "Refresh",
+                            "Doc",
+                            "Parameter",
+                            "Old",
+                            "New",
+                            "Unit",
+                            "Approve Proposal",
+                            "Reject Proposal",
+                        ] {
+                            assert!(
+                                texts.iter().any(|t| t.contains(req)),
+                                "{size_name}/{pane:?} missing {req} in {texts:?}"
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn phase08_review_item7_and_item8_no_duplicate_young_modulus_and_no_sample_catalog() {
+        let dir = std::env::temp_dir().join(format!(
+            "isogaze-desktop-phase08-item78-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let phase07 = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase07/mesh")
+            .canonicalize()
+            .unwrap();
+        let cube = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase-02/f-cube.vtu")
+            .canonicalize()
+            .unwrap();
+        std::fs::copy(&cube, dir.join("cube.vtu")).unwrap();
+        std::fs::copy(phase07.join("cantilever.step"), dir.join("cantilever.step")).unwrap();
+        std::fs::copy(phase07.join("cantilever.json"), dir.join("mesh.json")).unwrap();
+        std::fs::write(
+            dir.join("case.json"),
+            isogaze_pipeline::Template::LinearCantilever.document(),
+        )
+        .unwrap();
+
+        let proj_path = dir.join("project.json");
+        let mut project = isogaze_core::workflow::default_project_for_source(
+            &isogaze_core::workflow::open_source(dir.join("cube.vtu")).unwrap(),
+            &proj_path,
+        )
+        .unwrap();
+        project
+            .extensions
+            .insert(
+                "pipeline",
+                &serde_json::to_string(&serde_json::json!({
+                    "version": 1,
+                    "mesh": "mesh.json",
+                    "case": "case.json",
+                    "wall_time_s": 120
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        project.save_atomic(&proj_path).unwrap();
+
+        let (params, _, _) = crate::jobs::extract_pipeline_inputs(&project, &proj_path);
+        let ym_count = params
+            .iter()
+            .filter(|p| p.key.contains("young_modulus_pa") || p.label.contains("young_modulus_pa"))
+            .count();
+        assert_eq!(
+            ym_count, 1,
+            "expected young_modulus_pa once, got {params:?}"
+        );
+
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".to_string(),
+            false,
+        );
+        assert_eq!(
+            app.catalog
+                .fetch_page("", SortOrder::IdAsc, 0, 1)
+                .total_entries,
+            50_000
+        );
+        app.open_path(proj_path, Duration::ZERO);
+        wait_desktop_idle(&mut app, 15);
+        assert_eq!(
+            app.catalog
+                .fetch_page("", SortOrder::IdAsc, 0, 1)
+                .total_entries,
+            0,
+            "sample catalog should be hidden when a real pipeline project is open"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -419,7 +419,7 @@ impl ComparisonPanelState {
     pub fn ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> ComparisonPanelAction {
         let mut action = ComparisonPanelAction::None;
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.heading("Iteration Comparison");
             let swap_btn = ui.button("Swap A <-> B");
             ctx.accesskit_node_builder(swap_btn.id, |node| {
@@ -446,7 +446,7 @@ impl ComparisonPanelState {
             }
         });
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let lbl_a = ui.label("A:");
             let edit_a = ui
                 .add(
@@ -468,7 +468,8 @@ impl ComparisonPanelState {
                     PathBuf::from(self.path_a_input.trim()),
                 );
             }
-
+        });
+        ui.horizontal_wrapped(|ui| {
             let lbl_b = ui.label("B:");
             let edit_b = ui
                 .add(
@@ -493,20 +494,43 @@ impl ComparisonPanelState {
         });
 
         ui.separator();
-        ui.columns(2, |cols| {
+        if ui.available_width() >= 480.0 {
+            egui::Grid::new("comparison_slots_grid")
+                .num_columns(2)
+                .spacing([16.0, 4.0])
+                .show(ui, |ui| {
+                    ui.vertical(|ui| {
+                        render_slot_summary(
+                            ui,
+                            "Iteration A (Baseline)",
+                            self.baseline.as_ref(),
+                            self.loading_a,
+                        );
+                    });
+                    ui.vertical(|ui| {
+                        render_slot_summary(
+                            ui,
+                            "Iteration B (Candidate)",
+                            self.candidate.as_ref(),
+                            self.loading_b,
+                        );
+                    });
+                    ui.end_row();
+                });
+        } else {
             render_slot_summary(
-                &mut cols[0],
+                ui,
                 "Iteration A (Baseline)",
                 self.baseline.as_ref(),
                 self.loading_a,
             );
             render_slot_summary(
-                &mut cols[1],
+                ui,
                 "Iteration B (Candidate)",
                 self.candidate.as_ref(),
                 self.loading_b,
             );
-        });
+        }
 
         let (Some(a), Some(b)) = (&self.baseline, &self.candidate) else {
             ui.separator();
@@ -550,13 +574,14 @@ impl ComparisonPanelState {
         let input_rows = compare_inputs(&a.inputs, &b.inputs, self.only_changed_inputs);
         let result_rows = compare_results(a, b);
 
-        egui::ScrollArea::vertical()
+        egui::ScrollArea::both()
             .id_salt("comparison_panel_scroll")
+            .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.strong("Changed Inputs");
                 if input_rows.is_empty() {
                     ui.weak("No changed inputs detected.");
-                } else {
+                } else if ui.available_width() >= 520.0 {
                     egui::Grid::new("comparison_inputs_grid")
                         .num_columns(5)
                         .striped(true)
@@ -613,6 +638,38 @@ impl ComparisonPanelState {
                                 ui.end_row();
                             }
                         });
+                } else {
+                    for row in &input_rows {
+                        let (badge, color) = input_status_badge(row.status);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.strong(format!("Parameter: {}", sanitize_text(&row.label)));
+                            ui.colored_label(color, format!("Status: {badge}"));
+                        });
+                        ui.add(
+                            egui::Label::new(format!(
+                                "Old (A): {} | New (B): {}",
+                                format_opt_input(row.old_value.as_ref(), row.old_unit.as_deref()),
+                                format_opt_input(row.new_value.as_ref(), row.new_unit.as_deref()),
+                            ))
+                            .wrap(),
+                        );
+                        let delta_str = match row.status {
+                            InputDiffStatus::UnitMismatch => "Units differ".to_string(),
+                            _ => row
+                                .delta
+                                .map(|d| {
+                                    let u = row.new_unit.as_deref().unwrap_or("");
+                                    if u.is_empty() {
+                                        format_signed_number(d)
+                                    } else {
+                                        format!("{} {u}", format_signed_number(d))
+                                    }
+                                })
+                                .unwrap_or_else(|| "—".to_string()),
+                        };
+                        ui.label(format!("Delta: {delta_str}"));
+                        ui.separator();
+                    }
                 }
 
                 ui.separator();

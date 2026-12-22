@@ -52,7 +52,7 @@ impl PipelineStatusState {
     pub fn ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> PipelineStatusAction {
         let mut action = PipelineStatusAction::None;
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.heading("Pipeline Status");
             if let Some(path) = &self.project_path {
                 let btn = ui.button("Refresh");
@@ -131,25 +131,109 @@ impl PipelineStatusState {
         }
 
         ui.separator();
-        egui::ScrollArea::vertical()
+        egui::ScrollArea::both()
             .id_salt("pipeline_status_scroll")
+            .auto_shrink([false, false])
             .show(ui, |ui| {
-                egui::Grid::new("pipeline_status_grid")
-                    .num_columns(6)
-                    .striped(true)
-                    .spacing([12.0, 6.0])
-                    .show(ui, |ui| {
-                        ui.strong("Stage");
-                        ui.strong("State");
-                        ui.strong("Revision");
-                        ui.strong("Reuse");
-                        ui.strong("Time");
-                        ui.strong("Failure Reason");
-                        ui.end_row();
+                if ui.available_width() >= 520.0 {
+                    egui::Grid::new("pipeline_status_grid")
+                        .num_columns(6)
+                        .striped(true)
+                        .spacing([12.0, 6.0])
+                        .show(ui, |ui| {
+                            ui.strong("Stage");
+                            ui.strong("State");
+                            ui.strong("Revision");
+                            ui.strong("Reuse");
+                            ui.strong("Time");
+                            ui.strong("Failure Reason");
+                            ui.end_row();
 
-                        for (idx, entry) in snapshot.stages.iter().enumerate() {
-                            let live = self.live_runs.iter().find(|r| r.stage == entry.stage);
-                            let selected = self.selected_stage == idx;
+                            for (idx, entry) in snapshot.stages.iter().enumerate() {
+                                let live = self.live_runs.iter().find(|r| r.stage == entry.stage);
+                                let selected = self.selected_stage == idx;
+                                let row_btn =
+                                    ui.selectable_label(selected, stage_label(entry.stage));
+                                ctx.accesskit_node_builder(row_btn.id, |node| {
+                                    node.set_label(stage_row_accessible_label(entry, live));
+                                });
+                                if row_btn.clicked() {
+                                    self.selected_stage = idx;
+                                }
+
+                                let (badge, color) = state_badge(&entry.state);
+                                ui.colored_label(color, badge);
+
+                                let sig_short = entry
+                                    .signature
+                                    .as_deref()
+                                    .map(|s| {
+                                        let prefix: String = s.chars().take(8).collect();
+                                        format!("v{} ({prefix})", entry.code_revision)
+                                    })
+                                    .unwrap_or_else(|| format!("v{}", entry.code_revision));
+                                ui.label(sig_short);
+
+                                let reuse_text = match live {
+                                    Some(run) if run.reused => "Reused",
+                                    Some(_) => "Computed",
+                                    None => match entry.state {
+                                        StageInspectionState::Completed => "Stored",
+                                        _ => "—",
+                                    },
+                                };
+                                ui.label(reuse_text);
+
+                                let wall_ms = live.map(|r| r.wall_ms).or(entry.wall_ms);
+                                let time_text = wall_ms
+                                    .map(|ms| format!("{ms} ms"))
+                                    .unwrap_or_else(|| "—".to_string());
+                                ui.label(time_text);
+
+                                let reason = entry
+                                    .failure_reason
+                                    .as_deref()
+                                    .or(match &entry.state {
+                                        StageInspectionState::OutOfDate(r)
+                                        | StageInspectionState::CurrencyUnknown(r)
+                                        | StageInspectionState::Damaged(r) => Some(r.as_str()),
+                                        _ => None,
+                                    })
+                                    .map(sanitize_text)
+                                    .unwrap_or_else(|| "—".to_string());
+                                if entry.failure_reason.is_some()
+                                    || matches!(
+                                        entry.state,
+                                        StageInspectionState::OutOfDate(_)
+                                            | StageInspectionState::CurrencyUnknown(_)
+                                            | StageInspectionState::Damaged(_)
+                                            | StageInspectionState::MissingArtifact
+                                    )
+                                {
+                                    let c = match entry.state {
+                                        StageInspectionState::OutOfDate(_)
+                                        | StageInspectionState::CurrencyUnknown(_) => {
+                                            egui::Color32::from_rgb(245, 190, 70)
+                                        }
+                                        _ => egui::Color32::from_rgb(240, 100, 100),
+                                    };
+                                    ui.add(
+                                        egui::Label::new(egui::RichText::new(reason).color(c))
+                                            .wrap(),
+                                    );
+                                } else {
+                                    ui.weak(reason);
+                                }
+                                ui.end_row();
+                            }
+                        });
+                } else {
+                    for (idx, entry) in snapshot.stages.iter().enumerate() {
+                        let live = self.live_runs.iter().find(|r| r.stage == entry.stage);
+                        let selected = self.selected_stage == idx;
+                        let (badge, color) = state_badge(&entry.state);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.strong("Stage:");
                             let row_btn = ui.selectable_label(selected, stage_label(entry.stage));
                             ctx.accesskit_node_builder(row_btn.id, |node| {
                                 node.set_label(stage_row_accessible_label(entry, live));
@@ -157,70 +241,28 @@ impl PipelineStatusState {
                             if row_btn.clicked() {
                                 self.selected_stage = idx;
                             }
-
-                            let (badge, color) = state_badge(&entry.state);
+                            ui.strong("State:");
                             ui.colored_label(color, badge);
-
-                            let sig_short = entry
-                                .signature
-                                .as_deref()
-                                .map(|s| {
-                                    let prefix: String = s.chars().take(8).collect();
-                                    format!("v{} ({prefix})", entry.code_revision)
-                                })
-                                .unwrap_or_else(|| format!("v{}", entry.code_revision));
-                            ui.label(sig_short);
-
-                            let reuse_text = match live {
-                                Some(run) if run.reused => "Reused",
-                                Some(_) => "Computed",
-                                None => match entry.state {
-                                    StageInspectionState::Completed => "Stored",
-                                    _ => "—",
-                                },
-                            };
-                            ui.label(reuse_text);
-
-                            let wall_ms = live.map(|r| r.wall_ms).or(entry.wall_ms);
-                            let time_text = wall_ms
-                                .map(|ms| format!("{ms} ms"))
-                                .unwrap_or_else(|| "—".to_string());
-                            ui.label(time_text);
-
-                            let reason = entry
-                                .failure_reason
-                                .as_deref()
-                                .or(match &entry.state {
-                                    StageInspectionState::OutOfDate(r)
-                                    | StageInspectionState::CurrencyUnknown(r)
-                                    | StageInspectionState::Damaged(r) => Some(r.as_str()),
-                                    _ => None,
-                                })
-                                .map(sanitize_text)
-                                .unwrap_or_else(|| "—".to_string());
-                            if entry.failure_reason.is_some()
-                                || matches!(
-                                    entry.state,
-                                    StageInspectionState::OutOfDate(_)
-                                        | StageInspectionState::CurrencyUnknown(_)
-                                        | StageInspectionState::Damaged(_)
-                                        | StageInspectionState::MissingArtifact
-                                )
-                            {
-                                let c = match entry.state {
-                                    StageInspectionState::OutOfDate(_)
-                                    | StageInspectionState::CurrencyUnknown(_) => {
-                                        egui::Color32::from_rgb(245, 190, 70)
-                                    }
-                                    _ => egui::Color32::from_rgb(240, 100, 100),
-                                };
-                                ui.colored_label(c, reason);
-                            } else {
-                                ui.weak(reason);
-                            }
-                            ui.end_row();
-                        }
-                    });
+                        });
+                        let reuse_text = match live {
+                            Some(run) if run.reused => "Reused",
+                            Some(_) => "Computed",
+                            None => match entry.state {
+                                StageInspectionState::Completed => "Stored",
+                                _ => "—",
+                            },
+                        };
+                        let wall_ms = live.map(|r| r.wall_ms).or(entry.wall_ms);
+                        let time_text = wall_ms
+                            .map(|ms| format!("{ms} ms"))
+                            .unwrap_or_else(|| "—".to_string());
+                        ui.label(format!(
+                            "Revision: v{} | Reuse: {reuse_text} | Time: {time_text}",
+                            entry.code_revision
+                        ));
+                        ui.separator();
+                    }
+                }
             });
 
         action

@@ -1713,10 +1713,14 @@ pub(crate) fn extract_pipeline_inputs(
     let mut uncomparable = Vec::new();
     let mut covered_keys = std::collections::BTreeSet::new();
 
+    let mut has_case_params = false;
     if let Ok(store) = ProposalStore::new(project_path) {
         match store.parameters() {
             Ok(design_params) => {
                 for dp in design_params {
+                    if dp.document == isogaze_pipeline::DesignDocument::Case {
+                        has_case_params = true;
+                    }
                     let key = format!("{}.{}", dp.document, dp.parameter);
                     covered_keys.insert(key.clone());
                     let value = match dp.value {
@@ -1815,7 +1819,7 @@ pub(crate) fn extract_pipeline_inputs(
     }
     match CaseDocument::read(&dir.join(&doc.case)) {
         Ok(CaseDocument::External(ext)) => {
-            if let Ok(val) = serde_json::to_value(&ext) {
+            if !has_case_params && let Ok(val) = serde_json::to_value(&ext) {
                 collect_case_inputs("", &val, &mut params);
             }
         }

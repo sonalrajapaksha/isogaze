@@ -85,53 +85,41 @@ impl LayoutPreset {
 pub fn build_dock_state(preset: LayoutPreset) -> DockState<DockPane> {
     match preset {
         LayoutPreset::DefaultSplit => {
-            let mut ds = DockState::new(vec![DockPane::Viewport, DockPane::Plot]);
+            let mut ds = DockState::new(vec![
+                DockPane::Viewport,
+                DockPane::Plot,
+                DockPane::PipelineStatus,
+                DockPane::VerificationReport,
+                DockPane::IterationComparison,
+                DockPane::AgentReview,
+            ]);
             let tree = ds.main_surface_mut();
             let [center, _left] = tree.split_left(
                 NodeIndex::root(),
-                0.24,
-                vec![
-                    DockPane::Catalog,
-                    DockPane::Pipeline,
-                    DockPane::PipelineStatus,
-                ],
+                0.20,
+                vec![DockPane::Catalog, DockPane::Pipeline],
             );
-            let [_center, _right] = tree.split_right(
-                center,
-                0.72,
-                vec![
-                    DockPane::VerificationReport,
-                    DockPane::IterationComparison,
-                    DockPane::AgentReview,
-                    DockPane::Inspector,
-                    DockPane::Analysis,
-                ],
-            );
+            let [_center, _right] =
+                tree.split_right(center, 0.76, vec![DockPane::Inspector, DockPane::Analysis]);
             ds
         }
         LayoutPreset::BottomInspector => {
-            let mut ds = DockState::new(vec![DockPane::Viewport, DockPane::Plot]);
+            let mut ds = DockState::new(vec![
+                DockPane::Viewport,
+                DockPane::Plot,
+                DockPane::PipelineStatus,
+                DockPane::VerificationReport,
+                DockPane::IterationComparison,
+                DockPane::AgentReview,
+            ]);
             let tree = ds.main_surface_mut();
             let [center, _left] = tree.split_left(
                 NodeIndex::root(),
-                0.24,
-                vec![
-                    DockPane::Catalog,
-                    DockPane::Pipeline,
-                    DockPane::PipelineStatus,
-                ],
+                0.20,
+                vec![DockPane::Catalog, DockPane::Pipeline],
             );
-            let [_top, _bottom] = tree.split_below(
-                center,
-                0.66,
-                vec![
-                    DockPane::VerificationReport,
-                    DockPane::IterationComparison,
-                    DockPane::AgentReview,
-                    DockPane::Inspector,
-                    DockPane::Analysis,
-                ],
-            );
+            let [_top, _bottom] =
+                tree.split_below(center, 0.66, vec![DockPane::Inspector, DockPane::Analysis]);
             ds
         }
         LayoutPreset::CompactConstrained => DockState::new(vec![

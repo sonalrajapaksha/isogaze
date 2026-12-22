@@ -153,7 +153,7 @@ impl ProposalReviewState {
     pub fn ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> ProposalReviewAction {
         let mut action = ProposalReviewAction::None;
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.heading("Agent Activity & Proposal Review");
             if let Some(path) = &self.project_path {
                 let btn = ui.button("Refresh");
@@ -192,10 +192,14 @@ impl ProposalReviewState {
         }
 
         ui.separator();
-        ui.columns(2, |cols| {
-            self.render_proposals_column(&mut cols[0], ctx, &project_path, &mut action);
-            self.render_journal_column(&mut cols[1], ctx);
-        });
+        egui::ScrollArea::vertical()
+            .id_salt("agent_review_main_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                self.render_proposals_column(ui, ctx, &project_path, &mut action);
+                ui.separator();
+                self.render_journal_column(ui, ctx);
+            });
 
         action
     }
@@ -220,46 +224,41 @@ impl ProposalReviewState {
             return;
         }
 
-        egui::ScrollArea::vertical()
-            .id_salt("proposal_list_scroll")
-            .max_height(150.0)
-            .show(ui, |ui| {
-                for item in &self.proposals {
-                    let p = &item.proposal;
-                    let selected = self.selected_proposal_id.as_ref() == Some(&p.id);
-                    let (badge, color) = proposal_state_badge(&p.status);
-                    ui.horizontal(|ui| {
-                        ui.colored_label(color, badge);
-                        if item.staleness.is_stale() && matches!(p.status, ProposalState::Pending) {
-                            ui.colored_label(egui::Color32::from_rgb(245, 190, 70), "[STALE]");
-                        }
-                        let row = ui.selectable_label(
-                            selected,
-                            format!(
-                                "{} · {} (req #{})",
-                                p.id,
-                                sanitize_text(&p.submitted_by.client),
-                                p.submitted_by.request_id
-                            ),
-                        );
-                        ctx.accesskit_node_builder(row.id, |node| {
-                            node.set_label(format!(
-                                "Proposal {}, {}, submitted by {}",
-                                p.id,
-                                badge,
-                                sanitize_text(&p.submitted_by.client)
-                            ));
-                        });
-                        if row.clicked() && self.selected_proposal_id.as_ref() != Some(&p.id) {
-                            self.selected_proposal_id = Some(p.id.clone());
-                            self.confirmed_target = None;
-                            self.confirm_approve = false;
-                            self.decision_reason_input.clear();
-                            self.show_full_rationale = false;
-                        }
-                    });
+        for item in &self.proposals {
+            let p = &item.proposal;
+            let selected = self.selected_proposal_id.as_ref() == Some(&p.id);
+            let (badge, color) = proposal_state_badge(&p.status);
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(color, badge);
+                if item.staleness.is_stale() && matches!(p.status, ProposalState::Pending) {
+                    ui.colored_label(egui::Color32::from_rgb(245, 190, 70), "[STALE]");
+                }
+                let row = ui.selectable_label(
+                    selected,
+                    format!(
+                        "{} · {} (req #{})",
+                        p.id,
+                        sanitize_text(&p.submitted_by.client),
+                        p.submitted_by.request_id
+                    ),
+                );
+                ctx.accesskit_node_builder(row.id, |node| {
+                    node.set_label(format!(
+                        "Proposal {}, {}, submitted by {}",
+                        p.id,
+                        badge,
+                        sanitize_text(&p.submitted_by.client)
+                    ));
+                });
+                if row.clicked() && self.selected_proposal_id.as_ref() != Some(&p.id) {
+                    self.selected_proposal_id = Some(p.id.clone());
+                    self.confirmed_target = None;
+                    self.confirm_approve = false;
+                    self.decision_reason_input.clear();
+                    self.show_full_rationale = false;
                 }
             });
+        }
 
         let Some(selected_item) = self
             .selected_proposal_id
@@ -273,7 +272,7 @@ impl ProposalReviewState {
         ui.separator();
         let p = &selected_item.proposal;
         let (badge, color) = proposal_state_badge(&p.status);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.strong(format!("Proposal {}", p.id));
             ui.colored_label(color, badge);
         });
@@ -299,9 +298,9 @@ impl ProposalReviewState {
         ui.strong("Rationale (untrusted text):");
         let rationale_chars = p.rationale.chars().count();
         if self.show_full_rationale || rationale_chars <= MAX_DISPLAY_TEXT {
-            ui.label(sanitize_unbounded(&p.rationale));
+            ui.add(egui::Label::new(sanitize_unbounded(&p.rationale)).wrap());
         } else {
-            ui.label(sanitize_text(&p.rationale));
+            ui.add(egui::Label::new(sanitize_text(&p.rationale)).wrap());
         }
         if rationale_chars > MAX_DISPLAY_TEXT {
             let toggle_label = if self.show_full_rationale {
@@ -315,47 +314,54 @@ impl ProposalReviewState {
         }
 
         ui.strong("Exact Changes:");
-        egui::Grid::new("proposal_changes_grid")
-            .num_columns(5)
-            .striped(true)
-            .spacing([8.0, 4.0])
+        egui::ScrollArea::horizontal()
+            .id_salt("proposal_changes_hscroll")
             .show(ui, |ui| {
-                ui.strong("Doc");
-                ui.strong("Parameter");
-                ui.strong("Old");
-                ui.strong("New");
-                ui.strong("Unit");
-                ui.end_row();
+                egui::Grid::new("proposal_changes_grid")
+                    .num_columns(5)
+                    .striped(true)
+                    .spacing([12.0, 4.0])
+                    .show(ui, |ui| {
+                        ui.strong("Doc");
+                        ui.strong("Parameter");
+                        ui.strong("Old");
+                        ui.strong("New");
+                        ui.strong("Unit");
+                        ui.end_row();
 
-                for ch in &p.changes {
-                    ui.label(ch.document.to_string());
-                    ui.label(sanitize_unbounded(&ch.label));
-                    ui.label(sanitize_unbounded(&ch.old.to_string()));
-                    ui.label(sanitize_unbounded(&ch.new.to_string()));
-                    ui.label(
-                        ch.unit
-                            .as_deref()
-                            .map(sanitize_unbounded)
-                            .unwrap_or_else(|| "—".into()),
-                    );
-                    ui.end_row();
-                }
+                        for ch in &p.changes {
+                            ui.label(ch.document.to_string());
+                            ui.label(sanitize_unbounded(&ch.label));
+                            ui.label(sanitize_unbounded(&ch.old.to_string()));
+                            ui.label(sanitize_unbounded(&ch.new.to_string()));
+                            ui.label(
+                                ch.unit
+                                    .as_deref()
+                                    .map(sanitize_unbounded)
+                                    .unwrap_or_else(|| "—".into()),
+                            );
+                            ui.end_row();
+                        }
+                    });
             });
 
         if matches!(p.status, ProposalState::Pending) {
             ui.separator();
             let is_stale = selected_item.staleness.is_stale();
             if is_stale {
-                ui.colored_label(
-                    egui::Color32::from_rgb(245, 190, 70),
-                    format!(
-                        "[STALE PROPOSAL] Changed since submission: {}. Cannot approve; reject instead.",
-                        sanitize_text(&selected_item.staleness.to_string())
-                    ),
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(format!(
+                            "[STALE PROPOSAL] Changed since submission: {}. Cannot approve; reject instead.",
+                            sanitize_text(&selected_item.staleness.to_string())
+                        ))
+                        .color(egui::Color32::from_rgb(245, 190, 70)),
+                    )
+                    .wrap(),
                 );
             }
 
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let lbl = ui.label("Engineer:");
                 let eng_edit = ui
                     .add(
@@ -368,7 +374,7 @@ impl ProposalReviewState {
                     node.set_label("Engineer name for proposal decision");
                 });
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let lbl = ui.label("Reason:");
                 let rsn_edit = ui
                     .add(
@@ -411,7 +417,7 @@ impl ProposalReviewState {
             let confirmed_exact =
                 self.confirm_approve && self.confirmed_target.as_ref() == Some(&expected_target);
 
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let approve_enabled = has_engineer
                     && confirmed_exact
                     && !is_stale
@@ -451,55 +457,54 @@ impl ProposalReviewState {
     }
 
     fn render_journal_column(&self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.strong(format!(
+        egui::CollapsingHeader::new(format!(
             "Agent Activity Journal ({} entries)",
             self.journal.entries.len()
-        ));
-        if self.journal.older_entries_omitted {
-            ui.weak("Older journal entries omitted (showing tail).");
-        }
-        if self.journal.unreadable_lines > 0 {
-            ui.colored_label(
-                egui::Color32::from_rgb(245, 190, 70),
-                format!(
-                    "[WARN] {} unreadable journal line(s)",
-                    self.journal.unreadable_lines
-                ),
-            );
-        }
+        ))
+        .default_open(true)
+        .show(ui, |ui| {
+            if self.journal.older_entries_omitted {
+                ui.weak("Older journal entries omitted (showing tail).");
+            }
+            if self.journal.unreadable_lines > 0 {
+                ui.colored_label(
+                    egui::Color32::from_rgb(245, 190, 70),
+                    format!(
+                        "[WARN] {} unreadable journal line(s)",
+                        self.journal.unreadable_lines
+                    ),
+                );
+            }
 
-        if self.journal.entries.is_empty() {
-            ui.weak("No agent journal entries recorded.");
-            return;
-        }
+            if self.journal.entries.is_empty() {
+                ui.weak("No agent journal entries recorded.");
+                return;
+            }
 
-        egui::ScrollArea::vertical()
-            .id_salt("agent_journal_scroll")
-            .show(ui, |ui| {
-                for entry in self.journal.entries.iter().rev().take(MAX_JOURNAL_ROWS) {
-                    let tool = entry.tool.as_deref().unwrap_or("unknown");
-                    let actor = entry.actor.as_deref().unwrap_or("agent");
-                    let time = entry.recorded_at.as_deref().unwrap_or("—");
-                    let prop = entry
-                        .proposal_id
-                        .as_deref()
-                        .map(|id| format!(" [{id}]"))
-                        .unwrap_or_default();
-                    let line = format!(
-                        "#{} {} · {} · {} -> {}{}",
-                        entry.request_id,
-                        sanitize_text(time),
-                        sanitize_text(actor),
-                        sanitize_text(tool),
-                        sanitize_text(&entry.decision),
-                        sanitize_text(&prop),
-                    );
-                    let lbl = ui.label(&line);
-                    ctx.accesskit_node_builder(lbl.id, |node| {
-                        node.set_label(line);
-                    });
-                }
-            });
+            for entry in self.journal.entries.iter().rev().take(MAX_JOURNAL_ROWS) {
+                let tool = entry.tool.as_deref().unwrap_or("unknown");
+                let actor = entry.actor.as_deref().unwrap_or("agent");
+                let time = entry.recorded_at.as_deref().unwrap_or("—");
+                let prop = entry
+                    .proposal_id
+                    .as_deref()
+                    .map(|id| format!(" [{id}]"))
+                    .unwrap_or_default();
+                let line = format!(
+                    "#{} {} · {} · {} -> {}{}",
+                    entry.request_id,
+                    sanitize_text(time),
+                    sanitize_text(actor),
+                    sanitize_text(tool),
+                    sanitize_text(&entry.decision),
+                    sanitize_text(&prop),
+                );
+                let lbl = ui.add(egui::Label::new(&line).wrap());
+                ctx.accesskit_node_builder(lbl.id, |node| {
+                    node.set_label(line);
+                });
+            }
+        });
     }
 }
 
