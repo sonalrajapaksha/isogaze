@@ -189,6 +189,17 @@ These cases are no longer held out, because the misses led to the new settings.
 
 The last case has L/D 15 and Re 1500. After 600 iterations it reads −1.11%, but `cfd.residuals` fails, so the number is not a result. The disturbance from the start has to leave the pipe before the residuals fall, so a longer pipe needs more iterations. The rule of 600 iterations above Re 400 was enough up to L/D 12 at Re 1200 and L/D 10 at Re 1500. Raise the count when the residual check fails. The number needed at L/D 15 was not measured. This case used 232 MiB of the 256 MiB limit and took 422 s beside other work.
 
+### After the fixes to the median dual
+
+A review of the dual led to [new checks and one cell for each part of the fluid at a shared node](../pipeline/connectors.md#limits-of-the-median-dual). Meshes without those faults solve as before. The two cases ran once with each build.
+
+| Case | Before | After |
+| --- | ---: | ---: |
+| Reference pipe, 0.8 mm, Re 20 | 6.3015088100 Pa, −1.539% | 6.3015088100 Pa, −1.539% |
+| Thin oil pipe, held out | 4.2162244722 Pa, −1.102% | 4.2162244689 Pa, −1.102% |
+
+The two ducts of [`shared-node`](../../fixtures/phase07/dual/README.md) carry 2.0 × 10⁻⁷ and 5.0 × 10⁻⁸ m³/s. Before the fix, 2.154 × 10⁻⁷ and 3.461 × 10⁻⁸ m³/s left them. Now each outlet matches its inlet.
+
 ## Diagnosis of the uniform inlet
 
 The first results above stay as they are. The uniform inlet pipe and the square duct are no longer held out, because the work below used them.

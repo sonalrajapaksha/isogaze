@@ -1,6 +1,6 @@
 # Meshes that stress the median dual
 
-Isogaze solves flow on tetrahedra on their median dual, with one polyhedral cell around each mesh node. These small OpenFOAM meshes hold the shapes that break a simple version of that method. A generated script wrote them from structured grids of a 30 × 10 × 10 mm duct. They contain no third-party geometry.
+Isogaze solves flow on tetrahedra on their median dual, with one polyhedral cell around each mesh node. These small OpenFOAM meshes hold the shapes that break a simple version of that method. A script wrote them from structured grids of a 30 × 10 × 10 mm duct. They contain no third-party geometry.
 
 Each folder is an OpenFOAM `polyMesh`. `case.json` works with every folder. For `enclosed-zone`, add the region `probe` to `fluid.regions`.
 
