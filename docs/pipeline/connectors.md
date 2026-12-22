@@ -23,7 +23,7 @@ Connectors live in the `isogaze-pipeline` crate, one module per tool family. Eac
 | --- | --- | --- | --- |
 | CFD solver | OpenFOAM 2412 | Steady laminar incompressible circular pipe, 5° wedge, between 4 and 2,000 axial cells and 4 and 128 radial cells, Reynolds number below 2,000 | ASCII VTU with cell velocity and kinematic pressure, wall and wedge patch metadata, outward volumetric fluxes, patch-averaged pressure and residual history |
 | FEA solver | CalculiX 2.23 | Small-displacement, isotropic linear static rectangular cantilever with 2×2 C3D8I elements per cross section and 2 to 4,096 axial elements | Nodal FRD displacement, stress and force fields, step progress, vertical center-tip displacement, root axial stress and summed root reaction |
-| Mesher | gmsh, Phase 07 | Tetrahedral and hybrid volume meshes from STEP or gmsh geometry | Mesh and quality metrics |
+| Mesher | gmsh 4.15.2 with OpenCASCADE 7.9.3 | Tetrahedral volume meshes from STEP or a subset of gmsh geometry. Four-node elements for OpenFOAM, C3D10 for CalculiX | Mesh with named regions, quality metrics, OpenFOAM and CalculiX exports |
 
 The [solver ADR](../architecture/decisions/0005-solver-versions-and-distribution.md) gives image digests, supported engine architectures and the Docker isolation policy. The reference runs used macOS arm64 with Docker Desktop. Windows builds expose the same interface and return `Unsupported` for execution while process-tree supervision is unavailable. Native solvers are outside the current support matrix.
 
@@ -35,6 +35,56 @@ The version 1 JSON document contains a `physics` object tagged by `problem`. Uni
 - [Cantilever reference](../../fixtures/phase06/cantilever.json) fixes all translations on the root and distributes the downward tip load by tributary area on the tip face. FRD point arrays are in metres, pascals and newtons. The root reaction sums the nodal force vectors at the nine fixed nodes. The reported root stress is the maximum absolute nodal axial stress across the fixed face.
 
 Run `isogaze solve fixtures/phase06/pipe.json --out pipe-result.json` to save a versioned result artifact. The CLI prints a bounded JSON summary, with `--out` optionally saving the canonical mesh and fields, evidence, typed progress, complete solver log and provenance. The artifact is written to a new path. Temporaries are removed when the connector returns. The pipe reader discards the redundant OpenFOAM VTU time metadata before using the native ASCII VTU reader. The case and solver log retain the iteration history. CalculiX FRD scalar columns use fixed widths and are joined to the generated mesh by node ID.
+
+## Mesh request
+
+`isogaze mesh request.json --out mesh.json --export case` runs the pinned gmsh image from the [gmsh ADR](../architecture/decisions/0006-gmsh-version-and-distribution.md). `--out` saves the versioned mesh artifact and `--export` creates a directory of solver files. Neither destination may exist. The command prints a JSON summary with regions, measured areas and volumes, and quality metrics.
+
+The version 1 request is a JSON document. Unknown fields are refused. The [pipe](../../fixtures/phase07/mesh/pipe.json) and [cantilever](../../fixtures/phase07/mesh/cantilever.json) requests are complete examples.
+
+| Field | Meaning |
+| --- | --- |
+| `version` | `1` |
+| `geometry` | Relative path to a `.step`, `.stp` or `.geo` file below the directory of the request. Links that leave it are refused |
+| `solver` | `open_foam` gives four-node tetrahedra. `calculix` gives ten-node tetrahedra |
+| `maximum_size_m` | Largest element size |
+| `selection_tolerance_m` | Tolerance for region selection, 1 × 10⁻⁶ m by default |
+| `boundaries`, `volumes` | Region names, each with a `select` rule |
+
+STEP lengths are converted to metres. `.geo` coordinates must be in metres.
+
+### Regions
+
+gmsh does not expose STEP face names, so a request selects geometry by position. Each region takes every matching surface or volume.
+
+| `by` | Selects |
+| --- | --- |
+| `plane` | Boundary surfaces that lie in the plane `axis` = `at_m` |
+| `box` | Surfaces or volumes whose bounding box lies between `minimum_m` and `maximum_m` |
+| `remaining` | Everything that no other region selected. One boundary region and one volume region may use it |
+
+A request is refused when a region selects nothing, when two regions select the same surface or volume, or when a volume has no region. OpenFOAM meshes also need a region for every boundary surface. A CalculiX mesh may leave surfaces unnamed, and the summary counts their faces. Surfaces between two volumes are interior and cannot be boundary regions.
+
+Region names start with an ASCII letter, continue with letters, digits, `_` or `-`, have at most 64 characters, and are unique ignoring case.
+
+### gmsh geometry subset
+
+A `.geo` file is a script that can run system commands and read other files, so Isogaze never passes the source to gmsh. It splits the source into tokens, checks each one against an allowlist, and writes a new file from the accepted tokens. The subset covers:
+
+- points, curves, surfaces, volumes and the OpenCASCADE primitives and Boolean operations
+- extrusion and transformation commands
+- arithmetic, basic mathematical functions and variables that start with a lowercase letter
+- `Physical Surface` and `Physical Volume` with a quoted name, which become regions
+
+Anything else is refused with its line number. This includes `SystemCall`, `Include`, `Merge`, `Printf`, options, macros, loops, conditions and mesh commands. Quoted text is accepted only as a region name or in `SetFactory`.
+
+### Exports
+
+OpenFOAM exports go to `constant/polyMesh` with one patch per boundary region and one cell zone per volume region. `--wall <region>` gives a patch the `wall` type. CalculiX exports go to `mesh.inp` with nodes, C3D10 elements in CalculiX node order, an element set per volume region, and a surface and node set per boundary region. An export is limited to 32 MiB.
+
+### Limits
+
+A request is limited to 16 KiB, a STEP file to 16 MiB, a `.geo` file to 1 MiB and a request to 64 regions. The run has the same memory, staging and network policy as a solver. Hybrid meshes, boundary layers and local size control are not supported.
 
 ## Pipeline stages
 
