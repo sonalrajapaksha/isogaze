@@ -3,6 +3,7 @@ use isogaze_agent::AgentScope;
 use isogaze_core::{
     graph::CancellationToken,
     project::{LoadedProject, PreviewProject},
+    project_lock::ProjectLock,
     resources::Resources,
 };
 use isogaze_pipeline::{
@@ -92,6 +93,11 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
         _ => return Err(CliError::invalid(USAGE)),
     };
     let entry = Entry::read(path)?;
+    let _project_lock =
+        ProjectLock::try_acquire(&entry.loaded.project_path).map_err(|error| CliError {
+            code: crate::EXIT_REFUSED,
+            message: error.to_string(),
+        })?;
     let store = entry.store()?;
     entry.mark_unfinished()?;
     if let Some(output) = &output
