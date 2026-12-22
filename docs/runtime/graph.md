@@ -20,7 +20,7 @@ A `PipelineStage` declares its ordered output types and a cost class. Its author
 
 `isogaze run` declares the five pipeline stages and asks `GraphRevision::plan` which ones to rerun. It declares them one at a time, because the signature of a stage can need the output of the previous one. `Mesh` reads `Geometry`, `Case` reads `Mesh`, `Solve` reads `Case`, and `Verify` reads `Case` and `Solve`.
 
-A signature is a SHA-256 over the stage kind, the Isogaze version, the upstream signatures and these inputs. The graph holds its first 64 bits, and the store compares all 256.
+A signature is a SHA-256 over the stage kind, the Isogaze version, the revision of the stage, the upstream signatures and these inputs. The graph holds its first 64 bits, and the store compares all 256.
 
 | Stage | Inputs in the signature |
 | --- | --- |
@@ -38,7 +38,7 @@ A signature is a SHA-256 over the stage kind, the Isogaze version, the upstream 
 | Mesh size | `Mesh`, `Case`, `Solve`, `Verify` | Mesher and solver |
 | Geometry file | All | Mesher and solver |
 
-`phase07_pipeline` checks this table against the containers that `docker create` starts. The wall time limit is outside the signature, because it can stop a run but cannot change a completed result. The same holds for the memory and CPU limits of the container, which are constants. A change of the Isogaze version reruns everything. During development, delete the store after changing stage code without changing the version.
+`phase07_pipeline` checks this table against the containers that `docker create` starts. The wall time limit is outside the signature, because it can stop a run but cannot change a completed result. The same holds for the memory and CPU limits of the container, which are constants. A change of the Isogaze version reruns everything. Each stage also has a revision in `StageName::revision`. Raise it when the code of a stage changes what the stage produces from the same inputs. That stage and every later one then run again.
 
 A stage is stored only after it succeeds. Before a stage runs, its record and those of later stages are removed. A failed or cancelled stage therefore leaves nothing to reuse. Before reuse, the store computes the digest of the stored files again. A changed, missing, added or linked file makes that stage and every later one run again. [Stored files](../projects/persistence.md#stage-store)
 

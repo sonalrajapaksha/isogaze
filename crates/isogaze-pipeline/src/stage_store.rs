@@ -48,6 +48,16 @@ impl StageName {
         }
     }
 
+    const fn revision(self) -> u32 {
+        match self {
+            Self::Geometry => 1,
+            Self::Mesh => 1,
+            Self::Case => 1,
+            Self::Solve => 1,
+            Self::Verify => 1,
+        }
+    }
+
     const fn id(self) -> NodeId {
         NodeId(self as u64 + 1)
     }
@@ -112,6 +122,15 @@ pub(crate) struct StageSignature(String);
 
 impl StageSignature {
     pub(crate) fn new(stage: StageName, completed: &[StageRecord], inputs: &[&[u8]]) -> Self {
+        Self::at_revision(stage, stage.revision(), completed, inputs)
+    }
+
+    fn at_revision(
+        stage: StageName,
+        revision: u32,
+        completed: &[StageRecord],
+        inputs: &[&[u8]],
+    ) -> Self {
         let mut content = Vec::new();
         let mut add = |bytes: &[u8]| {
             content.extend((bytes.len() as u64).to_le_bytes());
@@ -119,6 +138,7 @@ impl StageSignature {
         };
         add(stage.directory().as_bytes());
         add(env!("CARGO_PKG_VERSION").as_bytes());
+        add(&revision.to_le_bytes());
         for upstream in completed
             .iter()
             .filter(|record| stage.upstream().contains(&record.stage))
@@ -171,7 +191,7 @@ impl StageStore {
         match fs::symlink_metadata(root) {
             Ok(metadata) if !metadata.is_dir() => return Err(not_a_store(root)),
             Ok(_) => {
-                if fs::read_dir(root)?.next().is_some() && !root.join(RECORD_FILE).is_file() {
+                if !root.join(RECORD_FILE).is_file() && !holds_only_an_interrupted_open(root)? {
                     return Err(not_a_store(root));
                 }
             }
@@ -287,6 +307,17 @@ impl StageStore {
         }
         Ok(())
     }
+}
+
+fn holds_only_an_interrupted_open(root: &Path) -> io::Result<bool> {
+    for entry in fs::read_dir(root)? {
+        let name = entry?.file_name();
+        let name = name.to_string_lossy();
+        if name != LOCK_FILE && !name.starts_with(STAGED_PREFIX) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn not_a_store(root: &Path) -> SolveError {
@@ -490,5 +521,54 @@ mod tests {
             )
         );
         assert_ne!(mesh, sign(StageName::Case, &[first], &[b"ab", b"c"]));
+    }
+
+    #[test]
+    fn a_store_left_by_an_interrupted_first_run_is_recovered() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("stages");
+        fs::create_dir_all(path.join("staged-stage")).unwrap();
+        fs::write(path.join("staged-record"), "{").unwrap();
+        let held = File::create(path.join(LOCK_FILE)).unwrap();
+        held.try_lock().unwrap();
+        let busy = StageStore::open(&path).unwrap_err().to_string();
+        assert!(busy.contains("another run"), "{busy}");
+        assert!(path.join("staged-stage").is_dir());
+        drop(held);
+        let store = StageStore::open(&path).unwrap();
+        assert_eq!(store.intact(), []);
+        assert!(path.join(RECORD_FILE).is_file());
+        assert!(!path.join("staged-stage").exists());
+        assert!(!path.join("staged-record").exists());
+
+        for foreign in ["notes", "mesh", "record.json.bak"] {
+            let path = root.path().join(foreign);
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join(LOCK_FILE), "").unwrap();
+            fs::create_dir(path.join("staged-kept")).unwrap();
+            fs::write(path.join(foreign), "kept").unwrap();
+            assert!(StageStore::open(&path).is_err(), "{foreign}");
+            assert!(path.join(foreign).is_file() && path.join("staged-kept").is_dir());
+        }
+    }
+
+    #[test]
+    fn raising_a_stage_revision_changes_it_and_every_later_stage() {
+        let at = |revision| StageRecord {
+            stage: StageName::Geometry,
+            signature: StageSignature::at_revision(StageName::Geometry, revision, &[], &[b"a"]),
+            artifact_sha256: String::new(),
+        };
+        let revision = StageName::Geometry.revision();
+        let (current, raised) = (at(revision), at(revision + 1));
+        assert_eq!(
+            current.signature,
+            StageSignature::new(StageName::Geometry, &[], &[b"a"])
+        );
+        assert_ne!(current.signature, raised.signature);
+        assert_ne!(
+            StageSignature::new(StageName::Mesh, &[current], &[]),
+            StageSignature::new(StageName::Mesh, &[raised], &[])
+        );
     }
 }
