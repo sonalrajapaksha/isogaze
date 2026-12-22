@@ -64,7 +64,11 @@ fn openfoam_pipe_matches_hagen_poiseuille() {
     );
     assert!(
         (pressure_drop_pa / expected - 1.).abs()
-            < result.provenance.case.reference_relative_tolerance
+            < result
+                .provenance
+                .case
+                .reference_relative_tolerance()
+                .unwrap()
     );
     assert!(patches[0].outward_flow_m3_s.unwrap() < 0.);
     assert!(patches[1].outward_flow_m3_s.unwrap() > 0.);
@@ -98,7 +102,11 @@ fn calculix_cantilever_matches_euler_bernoulli() {
     );
     assert!(
         (tip_displacement_m / expected - 1.).abs()
-            < result.provenance.case.reference_relative_tolerance
+            < result
+                .provenance
+                .case
+                .reference_relative_tolerance()
+                .unwrap()
     );
     assert!((root_reaction_n[2] - 100.).abs() < 0.01);
     assert!(root_stress_pa > 0.);

@@ -1,6 +1,6 @@
 use crate::{
-    Case, DISK_BYTES, MEMORY_BYTES, Progress, ProgressParser, Provenance, SolveError, SolveLimits,
-    SolveResult, Solver, calculix, openfoam, verification,
+    Case, DISK_BYTES, MEMORY_BYTES, PreparedCase, Progress, ProgressParser, Provenance, SolveError,
+    SolveLimits, SolveResult, Solver, calculix, openfoam, prepared::Setup, verification,
 };
 use isogaze_core::{
     graph::{CancellationToken, StageOperation},
@@ -128,6 +128,19 @@ impl Docker {
         staging_root: &Path,
         limits: SolveLimits,
         cancellation: &CancellationToken,
+        report: impl FnMut(Progress) + Send,
+    ) -> Result<SolveResult, SolveError> {
+        let prepared = PreparedCase::structured(case.clone())?;
+        self.execute_prepared(stage, &prepared, staging_root, limits, cancellation, report)
+    }
+
+    pub fn execute_prepared(
+        &self,
+        stage: &StageOperation,
+        case: &PreparedCase,
+        staging_root: &Path,
+        limits: SolveLimits,
+        cancellation: &CancellationToken,
         mut report: impl FnMut(Progress) + Send,
     ) -> Result<SolveResult, SolveError> {
         let started = Instant::now();
@@ -150,10 +163,7 @@ impl Docker {
         for path in [&input, &work, &config] {
             fs::create_dir(path)?;
         }
-        let script = match solver {
-            Solver::OpenFoam => openfoam::write(&case.physics, &input)?,
-            Solver::Calculix => calculix::write(&case.physics, &input)?,
-        };
+        let script = case.write(&input)?;
         let thresholds = verification::thresholds(case);
         let logfile = staging.path().join("solver.log");
         let platform = platform(solver);
@@ -335,21 +345,21 @@ exit "$status""#,
             ));
         }
         let generation = stage.content_signature().max(1);
-        let (dataset, evidence, source_digest) = match solver {
-            Solver::OpenFoam => openfoam::read(&case.physics, &work, &log, generation)?,
-            Solver::Calculix => {
-                let (dataset, evidence) = calculix::read(&case.physics, &work, &log, generation)?;
+        let (dataset, evidence, source_digest) = match &case.setup {
+            Setup::Flow(setup) => openfoam::read(setup, &work, &log, generation)?,
+            Setup::Solid(setup) => {
+                let (dataset, evidence) = calculix::read(setup, &work, &log, generation)?;
                 (dataset, evidence, sha256_file(work.join("beam.frd"))?)
             }
         };
         let mut parser = ProgressParser::default();
         let progress: Vec<_> = log.lines().filter_map(|line| parser.line(line)).collect();
-        let inputs = match solver {
-            Solver::OpenFoam => isogaze_verify::VerificationInputs::SimpleFoamLaminarDuct(
-                openfoam::verification_inputs(&case.physics, &dataset, &log, &progress, &evidence),
+        let inputs = match &case.setup {
+            Setup::Flow(setup) => isogaze_verify::VerificationInputs::SimpleFoamLaminarDuct(
+                openfoam::verification_inputs(setup, &dataset, &log, &progress, &evidence),
             ),
-            Solver::Calculix => isogaze_verify::VerificationInputs::CalculixLinearCantilever(
-                calculix::verification_inputs(&case.physics, &dataset, &log, &evidence)?,
+            Setup::Solid(setup) => isogaze_verify::VerificationInputs::CalculixLinearCantilever(
+                calculix::verification_inputs(setup, &dataset, &log, &evidence)?,
             ),
         };
         let verification_report =
@@ -390,7 +400,8 @@ exit "$status""#,
                 container_memory_limit_bytes: MEMORY_BYTES,
                 staging_limit_bytes: DISK_BYTES,
                 wall_time_limit_ms: limits.wall_time.as_millis(),
-                case: case.clone(),
+                case: case.document.clone(),
+                mesh_sha256: case.mesh_sha256.clone(),
                 exit_code: status.code().unwrap_or_default(),
                 solver_wall_ms,
                 connector_wall_ms: started.elapsed().as_millis().saturating_sub(solver_wall_ms),

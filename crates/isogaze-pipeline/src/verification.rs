@@ -6,18 +6,18 @@ use isogaze_verify::{
     VerificationThresholds,
 };
 
-use crate::{Case, Physics, SolveError};
+use crate::{PreparedCase, SolveError, prepared::Setup};
 
-pub(crate) fn thresholds(case: &Case) -> VerificationThresholds {
+pub(crate) fn thresholds(case: &PreparedCase) -> VerificationThresholds {
     let reference = ReferenceTolerance {
         absolute: 1e-12,
-        relative: case.reference_relative_tolerance,
+        relative: case
+            .document()
+            .reference_relative_tolerance()
+            .unwrap_or_default(),
     };
-    match case.physics {
-        Physics::Pipe {
-            inlet_mean_velocity_m_s,
-            ..
-        } => VerificationThresholds::SimpleFoamLaminarDuct(CfdThresholds {
+    match &case.setup {
+        Setup::Flow(flow) => VerificationThresholds::SimpleFoamLaminarDuct(CfdThresholds {
             convergence: CfdConvergence {
                 initial_residual_max: ["p", "Ux", "Uy", "Uz"]
                     .into_iter()
@@ -39,42 +39,40 @@ pub(crate) fn thresholds(case: &Case) -> VerificationThresholds {
             bounds: CfdBounds {
                 absolute_pressure_max_pa: None,
                 temperature_max_k: None,
-                velocity_max_m_s: Some(2.2 * inlet_mean_velocity_m_s),
+                velocity_max_m_s: flow.maximum_speed_m_s,
             },
             reference,
         }),
-        Physics::Cantilever { .. } => {
-            VerificationThresholds::CalculixLinearCantilever(FeaThresholds {
-                convergence: FeaConvergence {
-                    residual_force_max_n: 0.001,
-                },
-                mesh: FeaMeshLimits {
-                    minimum_scaled_jacobian: 0.2,
-                    maximum_aspect_ratio: 20.0,
-                    maximum_distortion: 0.5,
-                },
-                conservation: BalanceTolerance {
-                    absolute: 1e-4,
-                    relative: 1e-4,
-                },
-                bounds: FeaBounds {
-                    maximum_displacement_ratio: 0.01,
-                },
-                reference,
-            })
-        }
+        Setup::Solid(_) => VerificationThresholds::CalculixLinearCantilever(FeaThresholds {
+            convergence: FeaConvergence {
+                residual_force_max_n: 0.001,
+            },
+            mesh: FeaMeshLimits {
+                minimum_scaled_jacobian: 0.2,
+                maximum_aspect_ratio: 20.0,
+                maximum_distortion: 0.5,
+            },
+            conservation: BalanceTolerance {
+                absolute: 1e-4,
+                relative: 1e-4,
+            },
+            bounds: FeaBounds {
+                maximum_displacement_ratio: 0.01,
+            },
+            reference,
+        }),
     }
 }
 
 pub(crate) fn report(
-    case: &Case,
+    case: &PreparedCase,
     thresholds: VerificationThresholds,
     inputs: VerificationInputs,
     source_sha256: String,
     generation: u64,
 ) -> Result<VerificationReport, SolveError> {
-    let case_bytes =
-        serde_json::to_vec(case).map_err(|error| SolveError::Failed(error.to_string()))?;
+    let case_bytes = serde_json::to_vec(case.document())
+        .map_err(|error| SolveError::Failed(error.to_string()))?;
     VerificationRequest {
         result: ResultIdentity {
             id: source_sha256.clone(),

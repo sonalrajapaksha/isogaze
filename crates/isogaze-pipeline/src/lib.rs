@@ -1,9 +1,12 @@
 mod calculix;
 mod case;
 mod docker;
+mod flow;
 mod geometry;
 mod openfoam;
 mod polymesh;
+mod prepared;
+mod solid;
 mod tetmesh;
 mod verification;
 
@@ -11,8 +14,9 @@ pub use case::*;
 pub use docker::Docker;
 use isogaze_core::{
     Dataset,
-    graph::{CancellationToken, CostClass, PipelineStage, PortType, StageOperation},
+    graph::{CancellationToken, StageOperation},
 };
+pub use prepared::PreparedCase;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
@@ -194,18 +198,7 @@ impl Case {
     }
 
     pub fn stage(&self) -> Result<StageOperation, SolveError> {
-        use std::hash::{DefaultHasher, Hash, Hasher};
-        self.validate()?;
-        let mut signature = DefaultHasher::new();
-        self.solver().image().hash(&mut signature);
-        serde_json::to_vec(self)
-            .map_err(|e| SolveError::InvalidCase(e.to_string()))?
-            .hash(&mut signature);
-        Ok(StageOperation::Solve(PipelineStage {
-            outputs: vec![PortType::Solution],
-            cost: CostClass::External,
-            content_signature: signature.finish(),
-        }))
+        PreparedCase::structured(self.clone())?.stage()
     }
 }
 
@@ -306,7 +299,9 @@ pub struct Provenance {
     pub container_memory_limit_bytes: u64,
     pub staging_limit_bytes: u64,
     pub wall_time_limit_ms: u128,
-    pub case: Case,
+    pub case: CaseDocument,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mesh_sha256: Option<String>,
     pub exit_code: i32,
     pub solver_wall_ms: u128,
     pub connector_wall_ms: u128,
