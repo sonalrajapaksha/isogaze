@@ -18,7 +18,7 @@ fn external() -> PreparedCase {
     let root = tempfile::tempdir().unwrap();
     let mesh = test_meshes::template_beam_mesh(root.path());
     let document = CaseDocument::parse(Template::LinearCantilever.document().as_bytes()).unwrap();
-    PreparedCase::new(document, Some(&mesh)).unwrap()
+    PreparedCase::new(document, Some(&mesh), &Default::default()).unwrap()
 }
 
 fn solid(case: &PreparedCase) -> &SolidSetup {

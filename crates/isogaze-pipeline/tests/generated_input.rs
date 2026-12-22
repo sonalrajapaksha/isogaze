@@ -6,13 +6,18 @@ use std::{collections::BTreeMap, fs, path::Path};
 const NAMES: [&str; 3] = ["inlet", "outlet", "wall"];
 
 fn prepare(document: &str, mesh: &Path) -> Result<PreparedCase, SolveError> {
-    PreparedCase::new(CaseDocument::parse(document.as_bytes())?, Some(mesh))
+    PreparedCase::new(
+        CaseDocument::parse(document.as_bytes())?,
+        Some(mesh),
+        &Default::default(),
+    )
 }
 
 fn refusal(document: &str, mesh: &Path) -> CaseError {
-    match prepare(document, mesh).unwrap_err() {
-        SolveError::Case(error) => error,
-        error => panic!("{error}"),
+    match prepare(document, mesh) {
+        Err(SolveError::Case(error)) => error,
+        Err(error) => panic!("{error}"),
+        Ok(_) => panic!("the mesh was accepted"),
     }
 }
 
@@ -335,6 +340,10 @@ fn mesh_sets_are_expanded_and_checked_against_surfaces() {
         ),
         (
             "*ELSET, ELSET=core, GENERATE\n1060, 18446744073709551615\n",
+            "more than 8388608 entries",
+        ),
+        (
+            "*ELSET, ELSET=core, GENERATE\n1060, 1061\n",
             "set member 1061 is not defined",
         ),
         (
@@ -346,4 +355,141 @@ fn mesh_sets_are_expanded_and_checked_against_surfaces() {
         let error = refusal(document, &mesh);
         assert!(error.to_string().contains(detail), "{detail}: {error}");
     }
+}
+
+fn write_box(root: &Path, faces: &str, owner: &str, zones: &str) {
+    for (file, class, body) in [
+        (
+            "points",
+            "vectorField",
+            "8((0 0 0)(4 0 0)(4 1 0)(0 1 0)(0 0 1)(4 0 1)(4 1 1)(0 1 1))",
+        ),
+        ("faces", "faceList", faces),
+        ("owner", "labelList", owner),
+        ("neighbour", "labelList", "0()"),
+        (
+            "boundary",
+            "polyBoundaryMesh",
+            "3(inlet { nFaces 1; startFace 0; } outlet { nFaces 1; startFace 1; } wall { nFaces 4; startFace 2; })",
+        ),
+        ("cellZones", "regIOobject", zones),
+    ] {
+        fs::write(
+            root.join(file),
+            format!("FoamFile {{ format ascii; class {class}; }}\n{body}\n"),
+        )
+        .unwrap();
+    }
+}
+
+const BOX_FACES: &str = "6(4(3 0 4 7)4(1 2 6 5)4(0 3 2 1)4(4 5 6 7)4(0 1 5 4)4(2 3 7 6))";
+const BOX_ZONE: &str = "1(fluid { cellLabels List<label> 1{0}; })";
+
+#[test]
+fn compact_lists_cannot_multiply_a_small_mesh_file() {
+    let root = tempfile::tempdir().unwrap();
+    let detail = |faces: &str, owner: &str, zones: &str| {
+        write_box(root.path(), faces, owner, zones);
+        refusal(Template::LaminarPipe.document(), root.path()).to_string()
+    };
+    let reference = detail(BOX_FACES, "6{0}", BOX_ZONE);
+    assert!(reference.contains("Reynolds number"), "{reference}");
+
+    for faces in ["4{4{0}}", "6(4{0}4{1}4{2}4{3}4{4}4{5})"] {
+        let error = detail(faces, "6{0}", BOX_ZONE);
+        assert!(error.contains("faces: repeated entries"), "{error}");
+    }
+    let zones: String = ["a", "b", "c"]
+        .map(|name| format!("{name} {{ cellLabels List<label> 4000000{{0}}; }}"))
+        .concat();
+    let error = detail(BOX_FACES, "6{0}", &format!("3({zones})"));
+    assert!(error.contains("more than 8388608 entries"), "{error}");
+}
+
+#[test]
+fn generated_sets_share_one_entry_budget() {
+    let root = tempfile::tempdir().unwrap();
+    let mesh = root.path().join("mesh.inp");
+    small_beam(&mesh, &support::beam(1., 0.04, 0.04, 1, 10));
+    let clean = fs::read_to_string(&mesh).unwrap();
+    let document = Template::LinearCantilever.document();
+    let cards = "*NSET, NSET=all, GENERATE\n1, 100\n";
+    fs::write(&mesh, clean.clone() + cards + &"1, 100\n".repeat(9)).unwrap();
+    prepare(document, &mesh).unwrap();
+    for lines in [
+        "1, 100\n".repeat(90_000),
+        "1, 18446744073709551615\n".into(),
+        "1, 18446744073709551615, 9\n".into(),
+    ] {
+        fs::write(&mesh, clean.clone() + cards + &lines).unwrap();
+        let error = refusal(document, &mesh);
+        assert!(
+            error.to_string().contains("more than 8388608 entries"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn a_face_with_many_points_is_checked_in_linear_time() {
+    let root = tempfile::tempdir().unwrap();
+    let count = 200_000;
+    let points = "(0 0 0)".repeat(count);
+    let labels: String = (0..count).map(|point| format!("{point} ")).collect();
+    let face = format!("1({count}({labels}))");
+    write_box(root.path(), &face, "1{0}", BOX_ZONE);
+    fs::write(
+        root.path().join("points"),
+        format!("FoamFile {{ format ascii; class vectorField; }}\n{count}({points})\n"),
+    )
+    .unwrap();
+    let started = std::time::Instant::now();
+    let error = refusal(Template::LaminarPipe.document(), root.path());
+    assert!(error.to_string().contains("boundary"), "{error}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn repeated_elements_and_faces_used_three_times_are_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let mesh = root.path().join("mesh.inp");
+    let document = Template::LinearCantilever.document();
+    let clean = || support::beam(1., 0.04, 0.04, 1, 10);
+    small_beam(&mesh, &clean());
+    prepare(document, &mesh).unwrap();
+
+    let mut repeated = clean();
+    repeated.cells.push(repeated.cells[0]);
+    small_beam(&mesh, &repeated);
+    let error = refusal(document, &mesh).to_string();
+    assert!(
+        error.contains("element 1061 repeats element 1001"),
+        "{error}"
+    );
+
+    let mut crowded = clean();
+    let [a, b, c, d] = crowded.cells[0];
+    let shared = [[a, b, c], [a, b, d], [a, c, d], [b, c, d]]
+        .into_iter()
+        .find(|face| {
+            let holds = |cell: &&[usize; 4]| face.iter().all(|node| cell.contains(node));
+            crowded.cells.iter().filter(holds).count() == 2
+        })
+        .unwrap();
+    let far = crowded.points.len() - 1;
+    let mut cell = [shared[0], shared[1], shared[2], far];
+    if support::signed_volume(cell.map(|node| crowded.points[node])) < 0. {
+        cell.swap(0, 1);
+    }
+    crowded.cells.push(cell);
+    small_beam(&mesh, &crowded);
+    let error = refusal(document, &mesh).to_string();
+    assert!(
+        error.contains("is used by more than two elements"),
+        "{error}"
+    );
 }

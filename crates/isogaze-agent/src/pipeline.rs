@@ -69,7 +69,7 @@ pub(crate) fn write_case(
     token: &CancellationToken,
 ) -> Result<Value, ToolError> {
     let _lease = reserve(budget, "case mesh and generated input")?;
-    let case = prepare(&args.path, args.mesh.as_deref())?;
+    let case = prepare(&args.path, args.mesh.as_deref(), token)?;
     require_active(token)?;
     case.write_input(&args.destination)
         .map_err(ToolError::solve)?;
@@ -84,7 +84,7 @@ pub(crate) fn solve(
     report: impl FnMut(Progress) + Send,
 ) -> Result<SolveResult, ToolError> {
     let _lease = reserve(budget, "solver and Docker client")?;
-    let case = prepare(&args.path, args.mesh.as_deref())?;
+    let case = prepare(&args.path, args.mesh.as_deref(), token)?;
     let result = case
         .stage()
         .and_then(|stage| {
@@ -107,9 +107,13 @@ pub(crate) fn solve(
     Ok(result)
 }
 
-fn prepare(case: &Path, mesh: Option<&Path>) -> Result<PreparedCase, ToolError> {
+fn prepare(
+    case: &Path,
+    mesh: Option<&Path>,
+    token: &CancellationToken,
+) -> Result<PreparedCase, ToolError> {
     CaseDocument::read(case)
-        .and_then(|document| PreparedCase::new(document, mesh))
+        .and_then(|document| PreparedCase::new(document, mesh, token))
         .map_err(ToolError::solve)
 }
 

@@ -8,6 +8,7 @@ mod flow;
 mod geometry;
 mod gmsh;
 mod mesh;
+mod mesh_budget;
 mod mesh_export;
 mod mesh_quality;
 mod openfoam;
@@ -68,7 +69,7 @@ pub enum SolveError {
     #[error("invalid case: {0}")]
     InvalidCase(String),
     #[error("invalid case: {0}")]
-    Case(#[from] CaseError),
+    Case(#[source] CaseError),
     #[error("invalid mesh request: {0}")]
     InvalidMesh(String),
     #[error(
@@ -87,6 +88,15 @@ pub enum SolveError {
     Failed(String),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+}
+
+impl From<CaseError> for SolveError {
+    fn from(error: CaseError) -> Self {
+        match error {
+            CaseError::Cancelled => Self::Cancelled,
+            error => Self::Case(error),
+        }
+    }
 }
 
 fn list(failures: &[isogaze_verify::MeshFailure]) -> String {

@@ -3,7 +3,7 @@ use crate::{
     docker::platform, flow::FlowSetup, openfoam, polymesh::PolyMesh, publish_directory,
     solid::SolidSetup, tetmesh::TetMesh,
 };
-use isogaze_core::graph::{CostClass, PipelineStage, PortType, StageOperation};
+use isogaze_core::graph::{CancellationToken, CostClass, PipelineStage, PortType, StageOperation};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -30,10 +30,14 @@ pub struct CaseSummary {
 }
 
 impl PreparedCase {
-    pub fn new(document: CaseDocument, mesh: Option<&Path>) -> Result<Self, SolveError> {
+    pub fn new(
+        document: CaseDocument,
+        mesh: Option<&Path>,
+        token: &CancellationToken,
+    ) -> Result<Self, SolveError> {
         match (document, mesh) {
             (CaseDocument::Structured(case), None) => Self::structured(case),
-            (CaseDocument::External(case), Some(mesh)) => Self::external(case, mesh),
+            (CaseDocument::External(case), Some(mesh)) => Self::external(case, mesh, token),
             (CaseDocument::Structured(_), Some(_)) => Err(CaseError::MeshArgument(
                 "a version 1 case builds its own mesh and accepts no mesh path",
             )
@@ -58,16 +62,20 @@ impl PreparedCase {
         })
     }
 
-    pub fn external(case: ExternalCase, mesh: &Path) -> Result<Self, SolveError> {
+    pub fn external(
+        case: ExternalCase,
+        mesh: &Path,
+        token: &CancellationToken,
+    ) -> Result<Self, SolveError> {
         let (setup, sha256) = match case.problem() {
             Problem::LaminarPipeFlow(flow) => {
-                let mesh = PolyMesh::read(mesh)?;
+                let mesh = PolyMesh::read(mesh, token)?;
                 case.check_regions(&mesh.regions())?;
                 let sha256 = mesh.sha256.clone();
                 (Setup::Flow(FlowSetup::external(flow, mesh)?), sha256)
             }
             Problem::LinearStaticCantilever(solid) => {
-                let mesh = TetMesh::read(mesh)?;
+                let mesh = TetMesh::read(mesh, token)?;
                 case.check_regions(&mesh.regions())?;
                 let sha256 = mesh.sha256.clone();
                 (Setup::Solid(SolidSetup::external(solid, mesh)?), sha256)

@@ -481,7 +481,12 @@ fn an_agent_cannot_create_or_use_a_mesh_quality_override() {
     let solve = json!({"path":case,"mesh":mesh,"destination":"result.json"});
     refuse(solve.clone());
 
-    let prepared = PreparedCase::new(CaseDocument::read(&case).unwrap(), Some(&mesh)).unwrap();
+    let prepared = PreparedCase::new(
+        CaseDocument::read(&case).unwrap(),
+        Some(&mesh),
+        &Default::default(),
+    )
+    .unwrap();
     let refused = RefusedMesh {
         mesh_sha256: prepared.mesh_sha256().unwrap().into(),
         failures: prepared.mesh_failures().unwrap(),

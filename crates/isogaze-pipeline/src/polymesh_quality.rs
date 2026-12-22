@@ -161,7 +161,9 @@ mod tests {
             "fluid",
             test_meshes::end_or_side(0.03),
         );
-        let measured = PolyMesh::read(&exported).unwrap().quality();
+        let measured = PolyMesh::read(&exported, &Default::default())
+            .unwrap()
+            .quality();
         let MeshQuality::OpenFoam(expected) = MeshQuality::of(Solver::OpenFoam, &mesh).unwrap()
         else {
             panic!()
@@ -214,7 +216,9 @@ mod tests {
             "regIOobject",
             "1(fluid { type cellZone; cellLabels List<label> 1(0); })",
         );
-        let quality = PolyMesh::read(root.path()).unwrap().quality();
+        let quality = PolyMesh::read(root.path(), &Default::default())
+            .unwrap()
+            .quality();
         assert!((quality.minimum_volume_m3 - 4.).abs() < 1e-12);
         assert!((quality.maximum_aspect_ratio - 4.).abs() < 1e-12);
         assert!(quality.maximum_skewness < 1e-12);

@@ -71,7 +71,16 @@ The connector parses the exported mesh into typed data and writes its own mesh f
 - OpenFOAM takes an ASCII `polyMesh` directory with `points`, `faces`, `owner`, `neighbour`, `boundary` and `cellZones`. Patches are boundary regions. Cell zones are volume regions, and each cell belongs to exactly one. The case sets the patch types, so the source types are ignored. Files that contain `#` or `$` outside quotes are refused.
 - CalculiX takes one file with `*NODE`, `*ELEMENT` of type C3D10, `*ELSET`, `*NSET` and `*SURFACE` cards. Element sets are volume regions, and each element belongs to exactly one. Surfaces of element faces are boundary regions. A node set with the name of a surface must hold the same nodes. Other node sets are ignored. Any other card is refused. An element whose mid-side nodes are not near their edges is refused, which catches the gmsh node order.
 
-Exterior solid faces outside every surface are traction-free. The source mesh is limited to 32 MiB, half of the staging budget.
+Exterior solid faces outside every surface are traction-free.
+
+The reader refuses an element that repeats the four corners of another element, and a face that more than two elements use. Either one would add stiffness that the part does not have.
+
+A mesh has two limits, which the reader applies to all of its files together:
+
+- 32 MiB of text, half of the staging budget.
+- 8,388,608 entries. Every list length, card value and set member counts, and the reader checks a length or a `GENERATE` range before it allocates memory for it.
+
+A short file can ask for a long list with `N{value}`. The reader accepts that form for label lists such as `owner` and `cellLabels`, and refuses it for `points`, `faces`, `boundary` and `cellZones`. A cancelled run stops reading the mesh.
 
 ### Generated conditions
 

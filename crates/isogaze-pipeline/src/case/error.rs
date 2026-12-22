@@ -68,4 +68,6 @@ pub enum CaseError {
     InvalidMesh { file: String, detail: String },
     #[error("{0}")]
     MeshArgument(&'static str),
+    #[error("reading the mesh was cancelled")]
+    Cancelled,
 }

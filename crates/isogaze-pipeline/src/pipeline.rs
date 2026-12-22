@@ -150,7 +150,7 @@ impl Pipeline {
             },
         )?;
 
-        let prepared = self.prepare(store)?;
+        let prepared = self.prepare(store, token)?;
         let settings = prepared.document().solver_settings()?;
         let script = stages.run(
             StageName::Case,
@@ -205,7 +205,11 @@ impl Pipeline {
         })
     }
 
-    pub fn refused_mesh(&self, store: &StageStore) -> Result<Option<RefusedMesh>, SolveError> {
+    pub fn refused_mesh(
+        &self,
+        store: &StageStore,
+        token: &CancellationToken,
+    ) -> Result<Option<RefusedMesh>, SolveError> {
         if !store
             .intact()
             .iter()
@@ -215,7 +219,7 @@ impl Pipeline {
                 "the project has no stored mesh to review, so run it first".into(),
             ));
         }
-        let prepared = self.prepare(store)?;
+        let prepared = self.prepare(store, token)?;
         let failures = prepared.mesh_failures()?;
         Ok(prepared
             .mesh_sha256()
@@ -250,13 +254,17 @@ impl Pipeline {
         )
     }
 
-    fn prepare(&self, store: &StageStore) -> Result<PreparedCase, SolveError> {
+    fn prepare(
+        &self,
+        store: &StageStore,
+        token: &CancellationToken,
+    ) -> Result<PreparedCase, SolveError> {
         let export = store.directory(StageName::Mesh).join(EXPORT);
         let mesh = match self.case.solver() {
             Solver::OpenFoam => export.join("constant/polyMesh"),
             Solver::Calculix => export.join("mesh.inp"),
         };
-        PreparedCase::new(self.case.clone(), Some(&mesh))
+        PreparedCase::new(self.case.clone(), Some(&mesh), token)
     }
 
     fn solve(

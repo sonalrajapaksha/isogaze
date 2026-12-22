@@ -485,8 +485,9 @@ fn case(args: &[String]) -> Result<(), CliError> {
                 }
             }
             let output = output.ok_or_else(|| CliError::invalid(USAGE))?;
+            let token = isogaze_core::graph::CancellationToken::default();
             let prepared = CaseDocument::read(Path::new(document))
-                .and_then(|document| PreparedCase::new(document, mesh))
+                .and_then(|document| PreparedCase::new(document, mesh, &token))
                 .map_err(CliError::from_case)?;
             prepared.write_input(output).map_err(CliError::from_case)?;
             println!("{}", serde_json::json!(prepared.summary(output.into())));
@@ -524,8 +525,9 @@ fn solve(args: &[String]) -> Result<(), CliError> {
             .map_err(CliError::from_project)
     };
     load_project()?;
+    let token = isogaze_core::graph::CancellationToken::default();
     let prepared = CaseDocument::read(Path::new(case))
-        .and_then(|document| PreparedCase::new(document, mesh))
+        .and_then(|document| PreparedCase::new(document, mesh, &token))
         .map_err(CliError::from_case)?;
     let stage = prepared.stage().map_err(CliError::from_case)?;
     let admitted = prepared.admit().map_err(CliError::from_case)?;
@@ -540,7 +542,6 @@ fn solve(args: &[String]) -> Result<(), CliError> {
             "solver and Docker client",
         )
         .map_err(CliError::from_admission)?;
-    let token = isogaze_core::graph::CancellationToken::default();
     let result = Docker::local()
         .and_then(|docker| {
             docker.solve(

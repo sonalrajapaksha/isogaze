@@ -1,6 +1,10 @@
-use crate::{CaseError, DISK_BYTES, MeshRegion, RegionKind, RegionName, geometry::*};
-use isogaze_core::project::sha256_bytes;
-use std::{fmt::Write, fs, io::Read, ops::Range, path::Path, str::FromStr};
+use crate::{
+    CaseError, MeshRegion, RegionKind, RegionName,
+    geometry::*,
+    mesh_budget::{MeshBudget, invalid},
+};
+use isogaze_core::{graph::CancellationToken, project::sha256_bytes};
+use std::{fmt::Write, fs, ops::Range, path::Path, str::FromStr};
 
 const FILES: [&str; 6] = [
     "points",
@@ -34,59 +38,38 @@ pub(crate) struct PolyMesh {
     pub(crate) sha256: String,
 }
 
-pub(crate) fn invalid(file: &str, detail: impl Into<String>) -> CaseError {
-    CaseError::InvalidMesh {
-        file: file.into(),
-        detail: detail.into(),
-    }
-}
-
-pub(crate) fn read_text(
-    path: &Path,
-    label: &str,
-    remaining: &mut u64,
-) -> Result<String, CaseError> {
-    let mut bytes = Vec::new();
-    fs::File::open(path)
-        .and_then(|file| file.take(*remaining + 1).read_to_end(&mut bytes))
-        .map_err(|error| invalid(label, error.to_string()))?;
-    *remaining = remaining
-        .checked_sub(bytes.len() as u64)
-        .ok_or_else(|| invalid(label, format!("mesh exceeds {} bytes", DISK_BYTES / 2)))?;
-    String::from_utf8(bytes).map_err(|_| invalid(label, "expected ASCII text"))
-}
-
 impl PolyMesh {
-    pub(crate) fn read(directory: &Path) -> Result<Self, CaseError> {
-        let mut remaining = DISK_BYTES / 2;
+    pub(crate) fn read(directory: &Path, token: &CancellationToken) -> Result<Self, CaseError> {
+        let mut budget = MeshBudget::new(token);
         let mut texts = Vec::new();
         for file in FILES {
-            texts.push(read_text(&directory.join(file), file, &mut remaining)?);
+            texts.push(budget.read_text(&directory.join(file), file)?);
         }
         let digests: String = texts
             .iter()
             .map(|text| sha256_bytes(text.as_bytes()))
             .collect();
-        let points = Parser::open("points", &texts[0], &["vectorField"])?.whole(|parser| {
-            parser.list(|parser| {
-                parser.expect("(")?;
-                let point = [parser.number()?, parser.number()?, parser.number()?];
-                parser.expect(")")?;
-                if point.iter().all(|value: &f64| value.is_finite()) {
-                    Ok(point)
-                } else {
-                    Err(parser.error("point coordinates must be finite"))
-                }
-            })
-        })?;
-        let faces = Parser::open("faces", &texts[1], &["faceList"])?
+        let points =
+            Parser::open("points", &texts[0], &["vectorField"], &mut budget)?.whole(|parser| {
+                parser.list(|parser| {
+                    parser.expect("(")?;
+                    let point = [parser.number()?, parser.number()?, parser.number()?];
+                    parser.expect(")")?;
+                    if point.iter().all(|value: &f64| value.is_finite()) {
+                        Ok(point)
+                    } else {
+                        Err(parser.error("point coordinates must be finite"))
+                    }
+                })
+            })?;
+        let faces = Parser::open("faces", &texts[1], &["faceList"], &mut budget)?
             .whole(|parser| parser.list(|parser| parser.list(Parser::number::<usize>)))?;
-        let owner = Parser::open("owner", &texts[2], &["labelList"])?
-            .whole(|parser| parser.list(Parser::number::<usize>))?;
-        let neighbour = Parser::open("neighbour", &texts[3], &["labelList"])?
-            .whole(|parser| parser.list(Parser::number::<usize>))?;
-        let patches =
-            Parser::open("boundary", &texts[4], &["polyBoundaryMesh"])?.whole(|parser| {
+        let owner =
+            Parser::open("owner", &texts[2], &["labelList"], &mut budget)?.whole(Parser::labels)?;
+        let neighbour = Parser::open("neighbour", &texts[3], &["labelList"], &mut budget)?
+            .whole(Parser::labels)?;
+        let patches = Parser::open("boundary", &texts[4], &["polyBoundaryMesh"], &mut budget)?
+            .whole(|parser| {
                 parser.list(|parser| {
                     let name = RegionName::new("boundary", parser.next()?)?;
                     let (mut count, mut start) = (None, None);
@@ -105,25 +88,29 @@ impl PolyMesh {
                     Ok(MeshPatch { name, faces })
                 })
             })?;
-        let zones = Parser::open("cellZones", &texts[5], &["regIOobject", "cellZoneMesh"])?.whole(
-            |parser| {
-                parser.list(|parser| {
-                    let name = RegionName::new("cellZones", parser.next()?)?;
-                    let mut cells = None;
-                    parser.dictionary(|parser, key| {
-                        if key == "cellLabels" {
-                            if parser.peek() == Some("List<label>") {
-                                parser.next()?;
-                            }
-                            cells = Some(parser.list(Parser::number::<usize>)?);
+        let zones = Parser::open(
+            "cellZones",
+            &texts[5],
+            &["regIOobject", "cellZoneMesh"],
+            &mut budget,
+        )?
+        .whole(|parser| {
+            parser.list(|parser| {
+                let name = RegionName::new("cellZones", parser.next()?)?;
+                let mut cells = None;
+                parser.dictionary(|parser, key| {
+                    if key == "cellLabels" {
+                        if parser.peek() == Some("List<label>") {
+                            parser.next()?;
                         }
-                        Ok(())
-                    })?;
-                    let cells = cells.ok_or_else(|| parser.error("a zone needs cellLabels"))?;
-                    Ok(CellZone { name, cells })
-                })
-            },
-        )?;
+                        cells = Some(parser.labels()?);
+                    }
+                    Ok(())
+                })?;
+                let cells = cells.ok_or_else(|| parser.error("a zone needs cellLabels"))?;
+                Ok(CellZone { name, cells })
+            })
+        })?;
         let mesh = Self {
             points,
             faces,
@@ -133,17 +120,20 @@ impl PolyMesh {
             zones,
             sha256: sha256_bytes(digests.as_bytes()),
         };
-        mesh.validate()?;
+        mesh.validate(&budget)?;
         Ok(mesh)
     }
 
-    fn validate(&self) -> Result<(), CaseError> {
+    fn validate(&self, budget: &MeshBudget) -> Result<(), CaseError> {
+        let mut last_face = vec![None; self.points.len()];
         for (index, face) in self.faces.iter().enumerate() {
-            let distinct = face
-                .iter()
-                .enumerate()
-                .all(|(position, point)| !face[..position].contains(point));
-            if face.len() < 3 || !distinct || face.iter().any(|&point| point >= self.points.len()) {
+            budget.require_active()?;
+            let distinct = face.iter().all(|&point| {
+                last_face
+                    .get_mut(point)
+                    .is_some_and(|last| last.replace(index) != Some(index))
+            });
+            if face.len() < 3 || !distinct {
                 return Err(invalid(
                     "faces",
                     format!("face {index} needs three or more distinct existing points"),
@@ -197,6 +187,7 @@ impl PolyMesh {
         }
         let mut zoned = vec![false; cells];
         for zone in &self.zones {
+            budget.require_active()?;
             if zone.cells.is_empty() {
                 return Err(invalid(
                     "cellZones",
@@ -329,14 +320,24 @@ impl PolyMesh {
     }
 }
 
-struct Parser<'a> {
+struct Parser<'a, 'b> {
     file: &'static str,
     rest: &'a str,
+    budget: &'a mut MeshBudget<'b>,
 }
 
-impl<'a> Parser<'a> {
-    fn open(file: &'static str, text: &'a str, classes: &[&str]) -> Result<Self, CaseError> {
-        let mut parser = Self { file, rest: text };
+impl<'a, 'b> Parser<'a, 'b> {
+    fn open(
+        file: &'static str,
+        text: &'a str,
+        classes: &[&str],
+        budget: &'a mut MeshBudget<'b>,
+    ) -> Result<Self, CaseError> {
+        let mut parser = Self {
+            file,
+            rest: text,
+            budget,
+        };
         parser.skip_blank()?;
         parser.expect("FoamFile")?;
         let (mut ascii, mut class) = (false, false);
@@ -444,23 +445,48 @@ impl<'a> Parser<'a> {
             .map_err(|_| self.error(&format!("expected a number, found {token:?}")))
     }
 
-    fn list<T: Clone>(
+    fn count(&mut self) -> Result<usize, CaseError> {
+        let count: usize = self.number()?;
+        self.budget
+            .charge(count as u64)
+            .map_err(|detail| self.error(&detail))?;
+        Ok(count)
+    }
+
+    fn labels(&mut self) -> Result<Vec<usize>, CaseError> {
+        let count = self.count()?;
+        if self.peek() != Some("{") {
+            return self.items(count, Self::number);
+        }
+        self.next()?;
+        let label = self.number()?;
+        self.expect("}")?;
+        Ok(vec![label; count])
+    }
+
+    fn list<T>(
         &mut self,
+        item: impl FnMut(&mut Self) -> Result<T, CaseError>,
+    ) -> Result<Vec<T>, CaseError> {
+        let count = self.count()?;
+        if self.peek() == Some("{") {
+            return Err(self.error("repeated entries in braces are accepted only in label lists"));
+        }
+        self.items(count, item)
+    }
+
+    fn items<T>(
+        &mut self,
+        count: usize,
         mut item: impl FnMut(&mut Self) -> Result<T, CaseError>,
     ) -> Result<Vec<T>, CaseError> {
-        let count: usize = self.number()?;
-        if count as u64 > DISK_BYTES / 16 {
-            return Err(self.error("list is too long"));
-        }
-        if self.peek() == Some("{") {
-            self.next()?;
-            let value = item(self)?;
-            self.expect("}")?;
-            return Ok(vec![value; count]);
-        }
         self.expect("(")?;
         let mut items = Vec::new();
         while self.peek().is_some_and(|token| token != ")") {
+            self.budget.require_active()?;
+            if items.len() == count {
+                return Err(self.error(&format!("list holds more than its {count} entries")));
+            }
             items.push(item(self)?);
         }
         self.expect(")")?;
@@ -493,5 +519,37 @@ impl<'a> Parser<'a> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_meshes;
+
+    #[test]
+    fn cancellation_stops_every_step_of_reading() {
+        let root = tempfile::tempdir().unwrap();
+        let exported = test_meshes::write_poly_mesh(
+            &test_meshes::pipe(0.005, 0.03, 1, 2),
+            root.path(),
+            ["inlet", "outlet", "wall"],
+            "fluid",
+            test_meshes::end_or_side(0.03),
+        );
+        let mesh = PolyMesh::read(&exported, &CancellationToken::default()).unwrap();
+        let token = CancellationToken::default();
+        token.cancel();
+        let mut budget = MeshBudget::new(&token);
+        assert_eq!(mesh.validate(&budget), Err(CaseError::Cancelled));
+        let labels = "FoamFile { format ascii; class labelList; }\n3(0 1 2)\n";
+        let read = Parser::open("owner", labels, &["labelList"], &mut budget)
+            .unwrap()
+            .whole(Parser::labels);
+        assert_eq!(read, Err(CaseError::Cancelled));
+        assert!(matches!(
+            PolyMesh::read(&exported, &token),
+            Err(CaseError::Cancelled)
+        ));
     }
 }

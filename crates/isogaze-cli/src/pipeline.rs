@@ -145,7 +145,7 @@ pub(crate) fn accept_mesh(args: &[String]) -> Result<(), CliError> {
     let project = Project::open(path)?;
     let refused = project
         .pipeline
-        .refused_mesh(&project.store()?)
+        .refused_mesh(&project.store()?, &CancellationToken::default())
         .map_err(CliError::from_case)?
         .ok_or_else(|| {
             CliError::invalid("the stored mesh meets its quality limits and needs no override")

@@ -59,6 +59,7 @@ fn solve(document: &str, mesh: &Path) -> Option<SolveResult> {
     let case = PreparedCase::new(
         CaseDocument::parse(document.as_bytes()).unwrap(),
         Some(mesh),
+        &CancellationToken::default(),
     )
     .unwrap();
     let token = CancellationToken::default();

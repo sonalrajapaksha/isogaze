@@ -1,9 +1,9 @@
 use crate::{
-    CaseError, DISK_BYTES, MeshRegion, RegionKind, RegionName,
+    CaseError, MeshRegion, RegionKind, RegionName,
     geometry::*,
-    polymesh::{invalid, read_text},
+    mesh_budget::{MeshBudget, invalid},
 };
-use isogaze_core::project::sha256_bytes;
+use isogaze_core::{graph::CancellationToken, project::sha256_bytes};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::Path,
@@ -109,13 +109,14 @@ enum Block {
 }
 
 impl TetMesh {
-    pub(crate) fn read(path: &Path) -> Result<Self, CaseError> {
+    pub(crate) fn read(path: &Path, token: &CancellationToken) -> Result<Self, CaseError> {
         let label = path
             .file_name()
             .map_or_else(|| "mesh".into(), |name| name.to_string_lossy().into_owned());
-        let text = read_text(path, &label, &mut (DISK_BYTES / 2))?;
+        let mut budget = MeshBudget::new(token);
+        let text = budget.read_text(path, &label)?;
         let sha256 = sha256_bytes(text.as_bytes());
-        RawMesh::parse(&text, &label)?.resolve(&label, sha256)
+        RawMesh::parse(&text, &label, &mut budget)?.resolve(&label, sha256, &budget)
     }
 
     pub(crate) fn regions(&self) -> Vec<MeshRegion> {
@@ -201,10 +202,11 @@ impl Surface {
 }
 
 impl RawMesh {
-    fn parse(text: &str, label: &str) -> Result<Self, CaseError> {
+    fn parse(text: &str, label: &str, budget: &mut MeshBudget) -> Result<Self, CaseError> {
         let mut mesh = Self::default();
         let mut block = Block::Start;
         for (index, line) in text.lines().enumerate() {
+            budget.require_active()?;
             let line = line.trim();
             if line.is_empty() || line.starts_with("**") {
                 continue;
@@ -215,7 +217,7 @@ impl RawMesh {
                 block = mesh.open(keyword, label, &at)?;
                 continue;
             }
-            mesh.data(&mut block, line).map_err(at)?;
+            mesh.data(&mut block, line, budget).map_err(at)?;
         }
         finish_elements(&block).map_err(|detail| invalid(label, detail))?;
         Ok(mesh)
@@ -300,13 +302,19 @@ impl RawMesh {
         Ok(block)
     }
 
-    fn data(&mut self, block: &mut Block, line: &str) -> Result<(), String> {
+    fn data(
+        &mut self,
+        block: &mut Block,
+        line: &str,
+        budget: &mut MeshBudget,
+    ) -> Result<(), String> {
         let values = line
             .strip_suffix(',')
             .unwrap_or(line)
             .split(',')
             .map(str::trim)
             .collect::<Vec<_>>();
+        budget.charge(values.len() as u64)?;
         let integer = |text: &str| {
             text.parse::<u64>()
                 .ok()
@@ -351,13 +359,13 @@ impl RawMesh {
                 }
             }
             Block::NodeSet(set, generate) => {
-                let ids = set_members(&values, *generate, integer, |id| {
+                let ids = set_members(&values, *generate, budget, integer, |id| {
                     self.nodes.contains_key(&id)
                 })?;
                 members(&mut self.node_sets, set).extend(ids);
             }
             Block::ElementSet(set, generate) => {
-                let ids = set_members(&values, *generate, integer, |id| {
+                let ids = set_members(&values, *generate, budget, integer, |id| {
                     self.elements.contains_key(&id)
                 })?;
                 members(&mut self.element_sets, set).extend(ids);
@@ -377,7 +385,12 @@ impl RawMesh {
         Ok(())
     }
 
-    fn resolve(self, label: &str, sha256: String) -> Result<TetMesh, CaseError> {
+    fn resolve(
+        self,
+        label: &str,
+        sha256: String,
+        budget: &MeshBudget,
+    ) -> Result<TetMesh, CaseError> {
         if self.elements.is_empty() {
             return Err(invalid(label, "the mesh has no C3D10 elements"));
         }
@@ -395,12 +408,30 @@ impl RawMesh {
         let mut element_index = HashMap::with_capacity(self.elements.len());
         let mut elements = Vec::with_capacity(self.elements.len());
         let mut face_uses = HashMap::<[usize; 3], u8>::with_capacity(self.elements.len() * 2);
+        let mut corners = HashMap::with_capacity(self.elements.len());
         for (id, nodes) in &self.elements {
+            budget.require_active()?;
             let nodes = nodes.map(|node| node_index[&node]);
             check_element(&points, &nodes)
                 .map_err(|detail| invalid(label, format!("element {id} {detail}")))?;
-            for face in FACES {
-                *face_uses.entry(face_key(&nodes, face)).or_default() += 1;
+            if let Some(other) = corners.insert(corner_key(&nodes), id) {
+                return Err(invalid(
+                    label,
+                    format!("element {id} repeats element {other}"),
+                ));
+            }
+            for (number, face) in FACES.into_iter().enumerate() {
+                let uses = face_uses.entry(face_key(&nodes, face)).or_default();
+                *uses += 1;
+                if *uses > 2 {
+                    return Err(invalid(
+                        label,
+                        format!(
+                            "face S{} of element {id} is used by more than two elements",
+                            number + 1
+                        ),
+                    ));
+                }
             }
             element_index.insert(*id, elements.len());
             elements.push(nodes);
@@ -411,6 +442,7 @@ impl RawMesh {
         for (name, ids) in &self.element_sets {
             let mut members = Vec::with_capacity(ids.len());
             for id in ids {
+                budget.require_active()?;
                 let index = element_index[id];
                 if let Some(other) = assigned[index].replace(name) {
                     return Err(invalid(
@@ -442,6 +474,7 @@ impl RawMesh {
         for (name, members) in &self.surfaces {
             let mut faces = Vec::with_capacity(members.len());
             for (id, face) in members {
+                budget.require_active()?;
                 let index = *element_index.get(id).ok_or_else(|| {
                     invalid(label, format!("surface {name} uses unknown element {id}"))
                 })?;
@@ -523,6 +556,7 @@ fn finish_elements(block: &Block) -> Result<(), String> {
 fn set_members(
     values: &[&str],
     generate: bool,
+    budget: &mut MeshBudget,
     integer: impl Fn(&str) -> Result<u64, String>,
     exists: impl Fn(u64) -> bool,
 ) -> Result<Vec<u64>, String> {
@@ -548,7 +582,21 @@ fn set_members(
         }
     };
     let step = usize::try_from(step).map_err(|_| "GENERATE step is too large")?;
-    (first..=last).step_by(step).map(checked).collect()
+    if first > last {
+        return Ok(Vec::new());
+    }
+    budget.charge((last - first) / step as u64 + 1)?;
+    (first..=last)
+        .step_by(step)
+        .take_while(|_| !budget.is_cancelled())
+        .map(checked)
+        .collect()
+}
+
+fn corner_key(nodes: &[usize; 10]) -> [usize; 4] {
+    let mut key = [nodes[0], nodes[1], nodes[2], nodes[3]];
+    key.sort_unstable();
+    key
 }
 
 fn face_key(nodes: &[usize; 10], face: [usize; 6]) -> [usize; 3] {
@@ -573,4 +621,29 @@ fn check_element(points: &[Vector], nodes: &[usize; 10]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_meshes;
+
+    #[test]
+    fn cancellation_stops_every_step_of_reading() {
+        let root = tempfile::tempdir().unwrap();
+        let path = test_meshes::template_beam_mesh(root.path());
+        let text = std::fs::read_to_string(&path).unwrap();
+        let active = CancellationToken::default();
+        let token = CancellationToken::default();
+        token.cancel();
+        let raw = RawMesh::parse(&text, "mesh", &mut MeshBudget::new(&active)).unwrap();
+        let resolved = raw.resolve("mesh", String::new(), &MeshBudget::new(&token));
+        assert!(matches!(resolved, Err(CaseError::Cancelled)));
+        let parsed = RawMesh::parse(&text, "mesh", &mut MeshBudget::new(&token));
+        assert!(matches!(parsed, Err(CaseError::Cancelled)));
+        assert!(matches!(
+            TetMesh::read(&path, &token),
+            Err(CaseError::Cancelled)
+        ));
+    }
 }
