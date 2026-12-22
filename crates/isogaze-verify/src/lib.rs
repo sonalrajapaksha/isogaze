@@ -1,3 +1,4 @@
+mod accuracy;
 mod boundary;
 
 mod bounds;
@@ -10,23 +11,30 @@ mod mesh;
 mod reference;
 mod report;
 
+pub use accuracy::{
+    BeamAccuracyInputs, FlowAccuracyInputs, FlowElement, FlowPattern, SHOWN_BEAM_ACCURACY,
+    SHOWN_FLOW_ACCURACY, ShownBeamAccuracy, ShownFlowAccuracy, cfd_accuracy_definition,
+    cfd_accuracy_range, fea_accuracy_definition, fea_accuracy_range,
+};
 pub use boundary::{
     cfd_boundary_consistency, cfd_boundary_definition, fea_boundary_consistency,
     fea_boundary_definition,
 };
 
 pub use bounds::{CfdBounds, FeaBounds, cfd_bounds, fea_bounds};
-pub use conservation::{BalanceTolerance, cfd_conservation, fea_conservation};
+pub use conservation::{
+    ForceBalanceTolerance, MassBalanceTolerance, cfd_conservation, fea_conservation,
+};
 
 pub use convergence::{CfdConvergence, FeaConvergence, cfd_convergence, fea_convergence};
 
 pub use inputs::*;
-pub use mesh::{CfdMeshLimits, FeaMeshLimits, cfd_mesh_quality, fea_mesh_quality};
+pub use mesh::{CfdMeshLimits, FeaMeshLimits, MeshFailure, cfd_mesh_quality, fea_mesh_quality};
 pub use reference::{ReferenceTolerance, cfd_reference_comparison, fea_reference_comparison};
 
 pub use report::{
-    CfdThresholds, Coverage, EvidenceSeries, FeaThresholds, ReportCheck, ReportError,
-    ResultIdentity, SolverProvenance, VerificationReport, VerificationRequest,
+    CfdThresholds, Coverage, EvidenceSeries, FeaThresholds, MeshQualityOverride, ReportCheck,
+    ReportError, ResultIdentity, SolverProvenance, VerificationReport, VerificationRequest,
     VerificationThresholds,
 };
 
@@ -107,6 +115,14 @@ fn measurement(quantity: &str, unit: &str, value: f64) -> Evidence {
         unit: unit.into(),
         value: value.is_finite().then_some(value),
     }
+}
+
+fn within_limit(value: Option<f64>, limit: f64) -> bool {
+    limit.is_finite() && limit >= 0.0 && value.is_some_and(|value| value <= limit)
+}
+
+fn resultant([x, y, z]: [f64; 3]) -> f64 {
+    x.hypot(y).hypot(z)
 }
 
 fn within_tolerance(error: f64, scale: f64, absolute: f64, relative: f64) -> bool {

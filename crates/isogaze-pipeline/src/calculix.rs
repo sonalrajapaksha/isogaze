@@ -1,8 +1,13 @@
-use crate::{Evidence, Physics, SolveError};
+use crate::{
+    EquationSolver, Evidence, SolveError,
+    geometry::*,
+    solid::{Elements, SolidSetup},
+    tetmesh::EDGES,
+};
 use isogaze_core::{Association, CellBlock, Dataset, Field, NumericBuffer};
 use isogaze_verify::{
-    FeaInputs, FeaMeshQuality, FieldAssociation, FieldQuantity, NodalForce, ReferenceComparison,
-    RegionCoverage, ResultField, SolverLogSummary,
+    EquilibriumResidual, FeaInputs, FeaMeshQuality, FieldAssociation, FieldQuantity, NodalForce,
+    ReferenceComparison, RegionCoverage, ResultField, SolverLogSummary,
 };
 use std::{collections::BTreeMap, fmt::Write, fs, path::Path};
 
@@ -14,9 +19,6 @@ TIMEFORMAT="isogaze_compute_seconds %R"
 time ccx -i beam
 "#;
 
-const ROOT_SET: &str = "ROOT";
-const TIP_SET: &str = "TIP";
-const FACE_NODES: usize = 9;
 const HEX_CORNERS: [(usize, [usize; 3]); 8] = [
     (0, [1, 3, 4]),
     (1, [2, 0, 5]),
@@ -28,104 +30,272 @@ const HEX_CORNERS: [(usize, [usize; 3]); 8] = [
     (7, [6, 4, 3]),
 ];
 
-struct BeamMesh {
-    points: Vec<[f64; 3]>,
-    cells: Vec<[u64; 8]>,
-}
+const TET_CORNERS: [(usize, [usize; 3]); 4] = [
+    (0, [1, 2, 3]),
+    (1, [0, 3, 2]),
+    (2, [0, 1, 3]),
+    (3, [0, 2, 1]),
+];
+const SPLIT_TETRAHEDRON: [[usize; 4]; 8] = [
+    [0, 4, 6, 7],
+    [4, 1, 5, 8],
+    [6, 5, 2, 9],
+    [7, 8, 9, 3],
+    [8, 6, 5, 4],
+    [8, 6, 9, 5],
+    [8, 6, 7, 9],
+    [8, 6, 4, 7],
+];
+const SET_LINE: usize = 12;
+const PRINTED_NODES: &str = "_NODES";
+const PRINTED_DECIMALS: i32 = 6;
 
-fn mesh(physics: &Physics) -> BeamMesh {
-    let &Physics::Cantilever {
-        length_m,
-        width_m,
-        height_m,
-        axial_elements,
-        ..
-    } = physics
-    else {
-        unreachable!();
-    };
-    let mut points = Vec::new();
-    let mut cells = Vec::new();
-    for i in 0..=axial_elements {
-        for j in 0..=2 {
-            for k in 0..=2 {
-                points.push([
-                    length_m * f64::from(i) / f64::from(axial_elements),
-                    width_m * (f64::from(j) - 1.0) / 2.0,
-                    height_m * (f64::from(k) - 1.0) / 2.0,
-                ]);
-            }
-        }
+fn write_set(deck: &mut String, header: &str, members: &[usize]) {
+    writeln!(deck, "{header}").unwrap();
+    for line in members.chunks(SET_LINE) {
+        let line: Vec<_> = line.iter().map(|member| (member + 1).to_string()).collect();
+        writeln!(deck, "{},", line.join(",")).unwrap();
     }
-    for i in 0..u64::from(axial_elements) {
-        for j in 0..2 {
-            for k in 0..2 {
-                let a = i * 9 + j * 3 + k;
-                cells.push([a, a + 9, a + 12, a + 3, a + 1, a + 10, a + 13, a + 4]);
-            }
-        }
-    }
-    BeamMesh { points, cells }
 }
 
-fn tip_loads(points: usize, tip_force_n: f64) -> impl Iterator<Item = (usize, f64)> {
-    [1., 2., 1., 2., 4., 2., 1., 2., 1.]
-        .into_iter()
-        .enumerate()
-        .map(move |(offset, weight)| (points - FACE_NODES + offset, -tip_force_n * weight / 16.))
-}
-
-pub(crate) fn write(physics: &Physics, root: &Path) -> Result<&'static str, SolveError> {
-    let &Physics::Cantilever {
-        young_modulus_pa,
-        poisson_ratio,
-        tip_force_n,
-        ..
-    } = physics
-    else {
-        unreachable!();
-    };
-    let mesh = mesh(physics);
+pub(crate) fn write(setup: &SolidSetup, root: &Path) -> Result<&'static str, SolveError> {
     let mut deck = String::from("*NODE\n");
-    for (index, [x, y, z]) in mesh.points.iter().enumerate() {
+    for (index, [x, y, z]) in setup.points.iter().enumerate() {
         writeln!(deck, "{},{x:.10e},{y:.10e},{z:.10e}", index + 1).unwrap();
     }
-    deck.push_str("*ELEMENT, TYPE=C3D8I, ELSET=BEAM\n");
-    for (index, cell) in mesh.cells.iter().enumerate() {
+    let element_type = match setup.elements {
+        Elements::Hexahedra(_) => "C3D8I",
+        Elements::QuadraticTetrahedra(_) => "C3D10",
+    };
+    writeln!(deck, "*ELEMENT,TYPE={element_type}").unwrap();
+    for (index, cell) in setup.elements.iter().enumerate() {
         write!(deck, "{}", index + 1).unwrap();
         for node in cell {
             write!(deck, ",{}", node + 1).unwrap();
         }
         deck.push('\n');
     }
-    writeln!(deck, "*NSET,NSET={ROOT_SET},GENERATE\n1,{FACE_NODES},1").unwrap();
-    writeln!(
-        deck,
-        "*NSET,NSET={TIP_SET},GENERATE\n{},{},1",
-        mesh.points.len() - FACE_NODES + 1,
-        mesh.points.len()
-    )
-    .unwrap();
-    writeln!(
-        deck,
-        "*MATERIAL,NAME=SOLID\n*ELASTIC\n{young_modulus_pa:.10e},{poisson_ratio:.10e}"
-    )
-    .unwrap();
-    writeln!(
-        deck,
-        "*SOLID SECTION,ELSET=BEAM,MATERIAL=SOLID\n*BOUNDARY\n{ROOT_SET},1,3\n*STEP\n*STATIC\n*CLOAD"
-    )
-    .unwrap();
-    for (node, force) in tip_loads(mesh.points.len(), tip_force_n) {
-        writeln!(deck, "{},3,{force:.10e}", node + 1).unwrap();
+    for (index, section) in setup.sections.iter().enumerate() {
+        write_set(
+            &mut deck,
+            &format!("*ELSET,ELSET=SECTION{index}"),
+            &section.elements,
+        );
+        writeln!(
+            deck,
+            "*MATERIAL,NAME=MATERIAL{index}\n*ELASTIC\n{:.10e},{:.10e}\n*SOLID SECTION,ELSET=SECTION{index},MATERIAL=MATERIAL{index}",
+            section.young_modulus_pa, section.poisson_ratio
+        )
+        .unwrap();
     }
+    for support in &setup.supports {
+        write_set(
+            &mut deck,
+            &format!("*NSET,NSET={}", support.name),
+            &support.nodes,
+        );
+    }
+    writeln!(
+        deck,
+        "*NSET,NSET={PRINTED_NODES},GENERATE\n1,{},1",
+        setup.points.len()
+    )
+    .unwrap();
+    deck.push_str("*BOUNDARY\n");
+    for support in &setup.supports {
+        for axis in (0..3).filter(|&axis| support.axes[axis]) {
+            writeln!(deck, "{},{},{}", support.name, axis + 1, axis + 1).unwrap();
+        }
+    }
+    let solver = match setup.equation_solver {
+        None => "",
+        Some(EquationSolver::Direct) => ",SOLVER=SPOOLES",
+        #[cfg(test)]
+        Some(EquationSolver::Iterative) => ",SOLVER=ITERATIVE CHOLESKY",
+    };
+    writeln!(deck, "*STEP\n*STATIC{solver}\n*CLOAD").unwrap();
+    for (node, force) in &setup.loads {
+        for (axis, component) in force.iter().enumerate() {
+            if *component != 0. {
+                writeln!(deck, "{},{},{component:.10e}", node + 1, axis + 1).unwrap();
+            }
+        }
+    }
+    writeln!(deck, "*NODE PRINT,NSET={PRINTED_NODES}\nRF").unwrap();
     deck.push_str("*NODE FILE\nU,RF\n*EL FILE\nS\n*END STEP\n");
     fs::write(root.join("beam.inp"), deck)?;
     Ok(SCRIPT)
 }
 
+fn tuple<const N: usize>(field: &Field, node: usize) -> [f64; N] {
+    std::array::from_fn(|component| {
+        field
+            .values
+            .value_f64(node * N + component)
+            .unwrap_or(f64::NAN)
+    })
+}
+
+fn axial_stress([xx, yy, zz, xy, yz, zx]: [f64; 6], [x, y, z]: Vector) -> f64 {
+    xx * x * x + yy * y * y + zz * z * z + 2. * (xy * x * y + yz * y * z + zx * z * x)
+}
+
+fn reactions(setup: &SolidSetup, forces: &Field) -> Vec<NodalForce> {
+    setup
+        .constrained_nodes()
+        .into_iter()
+        .map(|(node, held)| {
+            let internal: Vector = tuple(forces, node);
+            let applied = setup.loads.get(&node).copied().unwrap_or_default();
+            NodalForce {
+                node_id: node as u64 + 1,
+                position_m: setup.points[node],
+                force_n: std::array::from_fn(|axis| {
+                    if held[axis] {
+                        internal[axis] - applied[axis]
+                    } else {
+                        0.
+                    }
+                }),
+            }
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PrintedForce {
+    value: f64,
+    rounding: f64,
+}
+
+pub(crate) fn read_equilibrium_residual(
+    setup: &SolidSetup,
+    work: &Path,
+) -> Result<EquilibriumResidual, SolveError> {
+    let forces = read_printed_forces(
+        &fs::read_to_string(work.join("beam.dat"))?,
+        setup.points.len(),
+    )?;
+    Ok(equilibrium_residual(setup, &forces))
+}
+
+fn equilibrium_residual(setup: &SolidSetup, forces: &[[PrintedForce; 3]]) -> EquilibriumResidual {
+    let constrained = setup.constrained_nodes();
+    let mut squares = 0.;
+    let mut rounding_squares = 0.;
+    let mut maximum_n = 0_f64;
+    let mut free_degrees_of_freedom = 0;
+    for (node, internal) in forces.iter().enumerate() {
+        let held = constrained.get(&node).copied().unwrap_or_default();
+        let applied = setup.loads.get(&node).copied().unwrap_or_default();
+        for axis in (0..3).filter(|&axis| !held[axis]) {
+            let residual = internal[axis].value - applied[axis];
+            squares += residual * residual;
+            rounding_squares += internal[axis].rounding.powi(2);
+            maximum_n = maximum_n.max(residual.abs());
+            free_degrees_of_freedom += 1;
+        }
+    }
+    EquilibriumResidual {
+        norm_n: squares.sqrt(),
+        maximum_n,
+        output_rounding_norm_n: rounding_squares.sqrt(),
+        free_degrees_of_freedom,
+    }
+}
+
+fn read_printed_forces(text: &str, points: usize) -> Result<Vec<[PrintedForce; 3]>, SolveError> {
+    let invalid = || SolveError::Failed("malformed printed nodal forces".into());
+    let mut blocks = text
+        .split_once("forces (fx,fy,fz)")
+        .ok_or_else(invalid)?
+        .1
+        .split("forces (fx,fy,fz)");
+    let block = blocks.next().ok_or_else(invalid)?;
+    if blocks.next().is_some() {
+        return Err(invalid());
+    }
+    let mut forces = Vec::with_capacity(points);
+    for line in block
+        .lines()
+        .skip(1)
+        .skip_while(|line| line.trim().is_empty())
+        .take_while(|line| !line.trim().is_empty())
+    {
+        let node = line.get(..10).and_then(|text| text.trim().parse().ok());
+        if node != Some(forces.len() + 1) || line.trim_end().len() != 52 {
+            return Err(invalid());
+        }
+        let mut row = [PrintedForce {
+            value: 0.,
+            rounding: 0.,
+        }; 3];
+        for (axis, component) in row.iter_mut().enumerate() {
+            *component = line
+                .get(10 + 14 * axis..24 + 14 * axis)
+                .and_then(printed_force)
+                .ok_or_else(invalid)?;
+        }
+        forces.push(row);
+    }
+    if forces.len() == points {
+        Ok(forces)
+    } else {
+        Err(invalid())
+    }
+}
+
+fn printed_force(text: &str) -> Option<PrintedForce> {
+    let text = text.trim();
+    let split = text.rfind(['+', '-']).filter(|&index| index > 0)?;
+    let (mantissa, exponent) = text.split_at(split);
+    let mantissa: f64 = mantissa.trim_end_matches('E').parse().ok()?;
+    let exponent: i32 = exponent.parse().ok()?;
+    let value = format!("{mantissa}e{exponent}")
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite())?;
+    Some(PrintedForce {
+        value,
+        rounding: if mantissa == 0. {
+            0.
+        } else {
+            0.5 * 10_f64.powi(exponent - PRINTED_DECIMALS)
+        },
+    })
+}
+
+fn result_cells(elements: &Elements) -> CellBlock {
+    let (kind, arity, connectivity): (u8, u64, Vec<u64>) = match elements {
+        Elements::Hexahedra(cells) => (
+            12,
+            8,
+            cells.iter().flatten().map(|&node| node as u64).collect(),
+        ),
+        Elements::QuadraticTetrahedra(cells) => (
+            10,
+            4,
+            cells
+                .iter()
+                .flat_map(|cell| {
+                    SPLIT_TETRAHEDRON
+                        .iter()
+                        .flatten()
+                        .map(|&local| cell[local] as u64)
+                })
+                .collect(),
+        ),
+    };
+    let count = connectivity.len() as u64 / arity;
+    CellBlock {
+        types: vec![kind; count as usize].into(),
+        offsets: (1..=count).map(|cell| cell * arity).collect(),
+        connectivity: connectivity.into(),
+    }
+}
+
 pub(crate) fn read(
-    physics: &Physics,
+    setup: &SolidSetup,
     work: &Path,
     log: &str,
     generation: u64,
@@ -136,7 +306,6 @@ pub(crate) fn read(
         ));
     }
     let frd = fs::read_to_string(work.join("beam.frd"))?;
-    let mesh = mesh(physics);
     let mut fields = Vec::new();
     for (label, name, components) in [
         ("DISP", "displacement_m", 3),
@@ -148,31 +317,30 @@ pub(crate) fn read(
             association: Association::Point,
             components,
             values: NumericBuffer::F64(
-                read_field(&frd, label, components, mesh.points.len())?.into(),
+                read_field(&frd, label, components, setup.points.len())?.into(),
             ),
         });
     }
-    let mut root_reaction_n = [0.; 3];
-    for row in (0..FACE_NODES).map(|node| node * 3) {
-        for (component, value) in root_reaction_n.iter_mut().enumerate() {
-            *value += fields[2].values.value_f64(row + component).unwrap();
-        }
-    }
-    let root_stress_pa = (0..FACE_NODES)
-        .map(|node| fields[1].values.value_f64(node * 6).unwrap().abs())
+    let root_reaction_n = reactions(setup, &fields[2])
+        .iter()
+        .fold([0.; 3], |sum, reaction| add(sum, reaction.force_n));
+    let root_stress_pa = setup
+        .constrained_nodes()
+        .into_keys()
+        .map(|node| axial_stress(tuple(&fields[1], node), setup.axis).abs())
         .fold(0., f64::max);
-    let tip_displacement_m = fields[0]
-        .values
-        .value_f64((mesh.points.len() - 5) * 3 + 2)
-        .unwrap();
-    let count = mesh.cells.len();
-    let cells = CellBlock {
-        types: vec![12; count].into(),
-        offsets: (1..=count as u64).map(|n| 8 * n).collect(),
-        connectivity: mesh.cells.into_iter().flatten().collect(),
-    };
-    let dataset = Dataset::new(generation, mesh.points, cells, fields)
-        .map_err(|error| SolveError::Failed(error.to_string()))?;
+    let tip_displacement_m = setup
+        .probe
+        .iter()
+        .map(|(&node, share)| share * dot(tuple(&fields[0], node), setup.probe_direction))
+        .sum();
+    let dataset = Dataset::new(
+        generation,
+        setup.points.clone(),
+        result_cells(&setup.elements),
+        fields,
+    )
+    .map_err(|error| SolveError::Failed(error.to_string()))?;
     Ok((
         dataset,
         Evidence::Cantilever {
@@ -184,55 +352,37 @@ pub(crate) fn read(
 }
 
 pub(crate) fn verification_inputs(
-    physics: &Physics,
+    setup: &SolidSetup,
     dataset: &Dataset,
     log: &str,
     evidence: &Evidence,
+    equilibrium_residual: Option<EquilibriumResidual>,
 ) -> Result<FeaInputs, SolveError> {
-    let (
-        &Physics::Cantilever {
-            length_m,
-            width_m,
-            height_m,
-            young_modulus_pa,
-            tip_force_n,
-            ..
-        },
-        &Evidence::Cantilever {
-            tip_displacement_m, ..
-        },
-    ) = (physics, evidence)
+    let &Evidence::Cantilever {
+        tip_displacement_m,
+        root_stress_pa,
+        ..
+    } = evidence
     else {
         return Err(SolveError::Failed(
-            "FEA verification requires a cantilever case and result".into(),
+            "FEA verification requires a cantilever result".into(),
         ));
     };
     let points = dataset.points.len();
-    if points != mesh(physics).points.len() {
+    if points != setup.points.len() {
         return Err(SolveError::Failed(
-            "result mesh does not match the cantilever case".into(),
+            "result mesh does not match the case".into(),
         ));
     }
     let forces = point_field(dataset, "nodal_force_n", 3)?;
-    let nodal_force = |node: usize, force_n| NodalForce {
-        node_id: node as u64 + 1,
-        position_m: dataset.points[node],
-        force_n,
-    };
-    let reactions = (0..FACE_NODES)
-        .map(|node| {
-            let mut force_n = [0.; 3];
-            for (component, value) in force_n.iter_mut().enumerate() {
-                *value = forces
-                    .values
-                    .value_f64(node * 3 + component)
-                    .ok_or_else(|| SolveError::Failed("missing root reaction".into()))?;
-            }
-            Ok(nodal_force(node, force_n))
+    let applied_loads: Vec<_> = setup
+        .loads
+        .iter()
+        .map(|(&node, &force_n)| NodalForce {
+            node_id: node as u64 + 1,
+            position_m: setup.points[node],
+            force_n,
         })
-        .collect::<Result<Vec<_>, SolveError>>()?;
-    let applied_loads: Vec<_> = tip_loads(points, tip_force_n)
-        .map(|(node, force)| nodal_force(node, [0., 0., force]))
         .collect();
     let region = |name: &str, node_count| RegionCoverage {
         name: name.into(),
@@ -256,24 +406,32 @@ pub(crate) fn verification_inputs(
     Ok(FeaInputs {
         solver: SolverLogSummary {
             converged: Some(completed),
-            residual_force_norm_n: None,
         },
-        mesh: mesh_quality(dataset),
-        load_regions: vec![region(TIP_SET, applied_loads.len())],
-        constraint_regions: vec![region(ROOT_SET, reactions.len())],
-        rigid_body_modes_constrained: Some(spans_a_plane(&dataset.points[..FACE_NODES])),
-        reactions,
+        equilibrium_residual,
+        mesh: mesh_quality(&setup.points, &setup.elements),
+        load_regions: vec![region(&setup.load_name, applied_loads.len())],
+        constraint_regions: setup
+            .supports
+            .iter()
+            .map(|support| region(&support.name, support.nodes.len()))
+            .collect(),
+        rigid_body_modes_constrained: Some(setup.rigid_body_modes_constrained()),
+        reactions: reactions(setup, forces),
         applied_loads,
-        beam_length_m: length_m,
+        beam_length_m: setup.length_m,
         fields: vec![
             result_field("displacement_m", 3, FieldQuantity::Displacement, "m")?,
             result_field("stress_pa", 6, FieldQuantity::Stress, "Pa")?,
         ],
-        reference: Some(ReferenceComparison {
-            measured: tip_displacement_m,
-            expected: -tip_force_n * length_m.powi(3)
-                / (3. * young_modulus_pa * (width_m * height_m.powi(3) / 12.)),
-        }),
+        reference: setup
+            .expected_displacement_m
+            .map(|expected| ReferenceComparison {
+                measured: tip_displacement_m,
+                expected,
+            }),
+        reference_beam: setup.reference_beam,
+        accuracy: setup.accuracy,
+        root_stress_pa: Some(root_stress_pa),
     })
 }
 
@@ -293,23 +451,8 @@ fn point_field<'a>(
         .ok_or_else(|| SolveError::Failed(format!("result lacks the {name} point field")))
 }
 
-fn spans_a_plane(points: &[[f64; 3]]) -> bool {
-    let Some((&origin, rest)) = points.split_first() else {
-        return false;
-    };
-    rest.iter().enumerate().any(|(index, &first)| {
-        rest[index + 1..]
-            .iter()
-            .any(|&second| norm(cross(subtract(first, origin), subtract(second, origin))) > 0.)
-    })
-}
-
-fn mesh_quality(dataset: &Dataset) -> Option<FeaMeshQuality> {
-    let cells = &dataset.cells;
-    if cells.types.is_empty()
-        || cells.types.iter().any(|&kind| kind != 12)
-        || cells.connectivity.len() != cells.types.len() * 8
-    {
+pub(crate) fn mesh_quality(points: &[Vector], elements: &Elements) -> Option<FeaMeshQuality> {
+    if elements.len() == 0 {
         return None;
     }
     let mut quality = FeaMeshQuality {
@@ -317,15 +460,21 @@ fn mesh_quality(dataset: &Dataset) -> Option<FeaMeshQuality> {
         maximum_aspect_ratio: 1.,
         maximum_distortion: 0.,
     };
-    for cell in cells.connectivity.chunks_exact(8) {
+    for cell in elements.iter() {
+        let (corners, ideal_angle, ideal_jacobian): (&[_], f64, f64) = match elements {
+            Elements::Hexahedra(_) => (&HEX_CORNERS, 90., 1.),
+            Elements::QuadraticTetrahedra(_) => {
+                (&TET_CORNERS, 60., std::f64::consts::FRAC_1_SQRT_2)
+            }
+        };
         let mut shortest = f64::INFINITY;
         let mut longest = 0_f64;
-        for (corner, neighbours) in HEX_CORNERS {
-            let point = |local: usize| dataset.points.get(cell[local] as usize).copied();
-            let origin = point(corner)?;
+        let mut cell_jacobian = f64::INFINITY;
+        for &(corner, neighbours) in corners {
+            let origin = points[cell[corner]];
             let mut edges = [[0.; 3]; 3];
             for (edge, neighbour) in edges.iter_mut().zip(neighbours) {
-                *edge = subtract(point(neighbour)?, origin);
+                *edge = subtract(points[cell[neighbour]], origin);
                 let length = norm(*edge);
                 if !length.is_finite() || length <= 0. {
                     return None;
@@ -334,33 +483,61 @@ fn mesh_quality(dataset: &Dataset) -> Option<FeaMeshQuality> {
                 longest = longest.max(length);
             }
             let [a, b, c] = edges.map(|edge| edge.map(|value| value / norm(edge)));
-            let jacobian = dot(cross(a, b), c).clamp(-1., 1.);
-            quality.minimum_scaled_jacobian = quality.minimum_scaled_jacobian.min(jacobian);
+            let jacobian = (dot(cross(a, b), c) / ideal_jacobian).clamp(-1., 1.);
+            cell_jacobian = cell_jacobian.min(jacobian);
             for (first, second) in [(a, b), (b, c), (c, a)] {
                 let angle = dot(first, second).clamp(-1., 1.).acos().to_degrees();
-                quality.maximum_distortion =
-                    quality.maximum_distortion.max((angle - 90.).abs() / 90.);
+                let skew = if angle > ideal_angle {
+                    (angle - ideal_angle) / (180. - ideal_angle)
+                } else {
+                    (ideal_angle - angle) / ideal_angle
+                };
+                quality.maximum_distortion = quality.maximum_distortion.max(skew);
             }
         }
+        if let Ok(cell) = <&[usize; 10]>::try_from(cell) {
+            cell_jacobian *= curvature_ratio(cell.map(|node| points[node]));
+        }
+        quality.minimum_scaled_jacobian = quality.minimum_scaled_jacobian.min(cell_jacobian);
         quality.maximum_aspect_ratio = quality.maximum_aspect_ratio.max(longest / shortest);
     }
     Some(quality)
 }
 
-fn subtract(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    std::array::from_fn(|axis| a[axis] - b[axis])
-}
-
-fn cross([ax, ay, az]: [f64; 3], [bx, by, bz]: [f64; 3]) -> [f64; 3] {
-    [ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx]
-}
-
-fn dot([ax, ay, az]: [f64; 3], [bx, by, bz]: [f64; 3]) -> f64 {
-    ax * bx + ay * by + az * bz
-}
-
-fn norm([x, y, z]: [f64; 3]) -> f64 {
-    x.hypot(y).hypot(z)
+fn curvature_ratio(points: [Vector; 10]) -> f64 {
+    let edge = |corner: usize| subtract(points[corner], points[0]);
+    let straight = dot(cross(edge(1), edge(2)), edge(3));
+    let mut samples = vec![
+        [1., 0., 0., 0.],
+        [0., 1., 0., 0.],
+        [0., 0., 1., 0.],
+        [0., 0., 0., 1.],
+    ];
+    for [a, b] in EDGES {
+        let mut middle = [0.; 4];
+        (middle[a], middle[b]) = (0.5, 0.5);
+        samples.push(middle);
+    }
+    samples
+        .into_iter()
+        .map(|at| {
+            let along: [Vector; 4] = std::array::from_fn(|corner| {
+                let own = scale(points[corner], 4. * at[corner] - 1.);
+                EDGES.iter().enumerate().fold(own, |sum, (index, &[a, b])| {
+                    let factor = if a == corner {
+                        4. * at[b]
+                    } else if b == corner {
+                        4. * at[a]
+                    } else {
+                        0.
+                    };
+                    add(sum, scale(points[index + 4], factor))
+                })
+            });
+            let column = |corner: usize| subtract(along[corner], along[0]);
+            dot(cross(column(1), column(2)), column(3)) / straight
+        })
+        .fold(1., f64::min)
 }
 
 fn read_field(
@@ -410,7 +587,7 @@ fn read_field(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Case, Docker, SolveLimits, Solver};
+    use crate::{Case, Docker, PreparedCase, SolveLimits, Solver};
     use isogaze_core::graph::CancellationToken;
 
     #[test]
@@ -422,7 +599,7 @@ mod tests {
         }) {
             Ok(docker) => docker,
             Err(error @ (SolveError::Unavailable(_) | SolveError::Unsupported(_))) => {
-                eprintln!("skipping CalculiX normalization: {error}");
+                isogaze_test_support::skip(format!("CalculiX normalization: {error}"));
                 return;
             }
             Err(error) => panic!("{error}"),
@@ -430,20 +607,25 @@ mod tests {
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase06");
         let case = Case::read(&fixtures.join("cantilever.json")).unwrap();
         let result = docker
-            .execute(
+            .solve(
                 &case.stage().unwrap(),
-                &case,
+                &PreparedCase::structured(case.clone())
+                    .unwrap()
+                    .admit()
+                    .unwrap(),
                 &fixtures,
                 SolveLimits::default(),
                 &token,
+                |_| {},
             )
             .unwrap();
 
         let inputs = verification_inputs(
-            &case.physics,
+            &SolidSetup::structured(&case).unwrap(),
             &result.dataset,
             &result.log,
             &result.evidence,
+            None,
         )
         .unwrap();
 
@@ -454,7 +636,6 @@ mod tests {
         assert_eq!(inputs.constraint_regions[0].node_count, 9);
         assert_eq!(inputs.rigid_body_modes_constrained, Some(true));
         assert_eq!(inputs.solver.converged, Some(true));
-        assert_eq!(inputs.solver.residual_force_norm_n, None);
         let mesh = inputs.mesh.unwrap();
         assert!((mesh.minimum_scaled_jacobian - 1.).abs() < 1e-12);
         assert!((mesh.maximum_aspect_ratio - 1.25).abs() < 1e-12);
@@ -467,12 +648,8 @@ mod tests {
     #[test]
     fn mesh_quality_measures_element_geometry() {
         let hex = |points: Vec<[f64; 3]>| {
-            let cells = CellBlock {
-                types: vec![12].into(),
-                offsets: vec![8].into(),
-                connectivity: (0..8).collect(),
-            };
-            mesh_quality(&Dataset::new(1, points, cells, Vec::new()).unwrap()).unwrap()
+            let cell = std::array::from_fn(|node| node);
+            mesh_quality(&points, &Elements::Hexahedra(vec![cell])).unwrap()
         };
         let sheared = |top: f64| {
             vec![
@@ -495,5 +672,58 @@ mod tests {
         assert!((upright.maximum_aspect_ratio - 2.).abs() < 1e-12);
         assert!((upright.maximum_distortion - 0.5).abs() < 1e-12);
         assert!((inverted.minimum_scaled_jacobian + diagonal).abs() < 1e-12);
+    }
+
+    fn unit_tetrahedron() -> [Vector; 10] {
+        let corners = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+        std::array::from_fn(|node| {
+            if node < 4 {
+                corners[node]
+            } else {
+                let [a, b] = EDGES[node - 4];
+                midpoint(corners[a], corners[b])
+            }
+        })
+    }
+
+    #[test]
+    fn quadratic_tetrahedra_split_into_equal_cells_that_use_every_node() {
+        let points = unit_tetrahedron();
+        let elements = Elements::QuadraticTetrahedra(vec![std::array::from_fn(|node| node)]);
+        let cells = result_cells(&elements);
+        assert_eq!(cells.types.as_ref(), [10; 8]);
+        for cell in cells.connectivity.chunks_exact(4) {
+            let edge =
+                |corner: usize| subtract(points[cell[corner] as usize], points[cell[0] as usize]);
+            let volume = dot(cross(edge(1), edge(2)), edge(3)) / 6.;
+            assert!((volume - 1. / 48.).abs() < 1e-15, "{volume}");
+        }
+        let used: std::collections::BTreeSet<_> = cells.connectivity.iter().collect();
+        assert_eq!(used.len(), 10);
+    }
+
+    #[test]
+    fn tetrahedral_quality_sees_corner_shape_and_curved_edges() {
+        let quality = |points: [Vector; 10]| {
+            let cell = std::array::from_fn(|node| node);
+            mesh_quality(&points, &Elements::QuadraticTetrahedra(vec![cell])).unwrap()
+        };
+        let straight = unit_tetrahedron();
+        let mut curved = straight;
+        curved[4][0] = 0.8;
+
+        let right_angled = quality(straight);
+        assert!((right_angled.minimum_scaled_jacobian - 0.5_f64.sqrt()).abs() < 1e-12);
+        assert!((right_angled.maximum_aspect_ratio - 2_f64.sqrt()).abs() < 1e-12);
+        assert!((right_angled.maximum_distortion - 0.25).abs() < 1e-12);
+        assert!(quality(curved).minimum_scaled_jacobian < 0.);
+    }
+
+    #[test]
+    fn axial_stress_projects_the_tensor_on_the_beam_axis() {
+        assert_eq!(axial_stress([7., 1., 2., 3., 4., 5.], [1., 0., 0.]), 7.);
+        let diagonal = std::f64::consts::FRAC_1_SQRT_2;
+        let shear = axial_stress([0., 0., 0., 3., 0., 0.], [diagonal, diagonal, 0.]);
+        assert!((shear - 3.).abs() < 1e-12);
     }
 }

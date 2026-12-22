@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ResultKind;
+use crate::{BeamAccuracyInputs, FlowAccuracyInputs, ResultKind};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -33,11 +33,25 @@ pub struct CfdInputs {
     pub reference: Option<ReferenceComparison>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reference_quantity: Option<CfdReferenceQuantity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference_section: Option<ReferenceSection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accuracy: Option<FlowAccuracyInputs>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ReferenceSection {
+    pub declared_area_m2: f64,
+    pub inlet_area_m2: f64,
+    pub outlet_area_m2: f64,
+    pub allowed_inlet_difference_m2: f64,
+    pub allowed_outlet_difference_m2: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FeaInputs {
     pub solver: SolverLogSummary,
+    pub equilibrium_residual: Option<EquilibriumResidual>,
     pub mesh: Option<FeaMeshQuality>,
     pub reactions: Vec<NodalForce>,
     pub applied_loads: Vec<NodalForce>,
@@ -47,12 +61,34 @@ pub struct FeaInputs {
     pub beam_length_m: f64,
     pub fields: Vec<ResultField>,
     pub reference: Option<ReferenceComparison>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference_beam: Option<ReferenceBeam>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accuracy: Option<BeamAccuracyInputs>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_stress_pa: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ReferenceBeam {
+    pub length_m: f64,
+    pub width_m: f64,
+    pub height_m: f64,
+    pub poisson_ratio: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SolverLogSummary {
     pub converged: Option<bool>,
-    pub residual_force_norm_n: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct EquilibriumResidual {
+    pub norm_n: f64,
+    pub maximum_n: f64,
+    pub output_rounding_norm_n: f64,
+    pub free_degrees_of_freedom: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -61,6 +97,14 @@ pub struct CfdMeshQuality {
     pub maximum_non_orthogonality_deg: f64,
     pub maximum_skewness: f64,
     pub maximum_aspect_ratio: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub centres_behind_boundary: Option<CentresBehindBoundary>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct CentresBehindBoundary {
+    pub faces: usize,
+    pub deepest_in_cell_sizes: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

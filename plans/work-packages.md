@@ -33,9 +33,10 @@ Each row is a starting pull request or explicitly named PR series. Split a serie
 | **07B** Add case document and templates | 06D | Validation refusals and generated input for both P0 classes. |
 | **07C** Wire pipeline stages with reuse | 07A, 07B, 05E | Full local loop from one project; B15; stage reuse on parameter change. |
 | **08A** Add proposals and approval | 07C, 05D | Journaled approve and reject; no unapproved design writes under B17. |
-| **08B** Add workbench review panels | 08A | Keyboard route through pipeline, report and proposal review; iteration comparison. |
+| **08B** Add workbench review panels, including the report panel carried from Phase 06 | 08A | Keyboard route through pipeline, report and proposal review; iteration comparison. |
 | **08C** Complete pipeline project durability | 07C | B11 including solver crash and agent disconnect. |
 | **08D** Run agent design studies | 08A, 08B, 08C | Approved study on each template reproduced on a second machine under B14. |
+| **08E** Add Windows filesystem confinement and process-tree supervision | 07C | Adapter and connector runs confined, supervised and cancelled on native Windows; B09 and B17 there. |
 | **09A** Run pilot and revisit ADR 0002 | 08D | Recorded pilot outcomes and decision update. |
 | **09B** Build, sign and verify installers | — | OS packaging, rollback, offline install, SBOM and license checks. |
 | **09C** Release P0 | 09A, 09B | All P0 benchmarks and requirement evidence, support matrices, approved GA artifacts. |

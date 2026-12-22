@@ -15,4 +15,18 @@ Protect simulation inputs, project integrity, credentials, analytical correctnes
 | Extensions | Trust manifests, sandbox isolation, explicit permissions and quotas. Validate graph changes and authority independently of plugin output. | Unapproved actions fail safely. Show approved scopes and prove core workflows work with all optional services disabled. |
 | Build and distribution | Pin dependencies, inventory licenses, scan and generate SBOM, isolate signing, review unsafe/FFI, protect installer/update integrity. | Reproducible provenance, signed candidate verification and rollback exercise for each supported OS. |
 
+## Mesh quality overrides
+
+An override lets an engineer solve a mesh that fails its limits. An agent must not be able to create or use one.
+
+| Route | Defense |
+| --- | --- |
+| MCP tool or argument | No tool records an override, and `solve_run` never reads one. Unknown arguments are refused |
+| Field in a project, mesh request or case file | Unknown fields are refused |
+| Override file written through MCP | The records are outside the project. If their directory is inside a writable root of the agent scope, `isogaze run` refuses to use them |
+| File from another account | The file and its directory must belong to the user and not be writable by group or others. A linked file is refused |
+| `isogaze accept-mesh` in a script | The command needs an interactive terminal and the typed start of the mesh digest |
+
+These defenses cover an agent that acts through MCP. An agent with a shell under the engineer's account can open a terminal or write the record itself, and Isogaze cannot tell the two apart. Run such an agent under another account.
+
 Define data retention, enterprise audit access and privacy obligations before exposing hosted capabilities. Review distributor rights on optional adapters and fixture permissions before publication. Document incident reporting and readiness gates in [release engineering](../delivery/release.md).

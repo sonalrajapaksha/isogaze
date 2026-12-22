@@ -21,7 +21,7 @@ Both samples met 100 ms p95 acknowledgement and the 5 s isolated-worker stop tar
 
 ## Open evidence
 
-Windows needs a filesystem backend and process-tree supervision. Linux x86-64 and additional macOS versions need runtime coverage. The workbench report panel, general graph scheduling and the gmsh connector carry to Phase 07.
+Windows needs a filesystem backend and process-tree supervision. Linux x86-64 and additional macOS versions need runtime coverage. The gmsh connector and the scheduling of pipeline stages landed in [Phase 07](phase-07-status.md). The workbench report panel goes to 08B.
 
 ## Connectors
 
@@ -128,6 +128,6 @@ and a command that exceeds it names itself in the error. A failed creation
 also attempts to remove the container. Docker-free tests delay each command
 beyond two seconds.
 
-The workbench report panel and separate scheduling of the Verify graph
-stage carry to Phase 07. The shared connector executes both checks and the
-solver in its current CLI and MCP path.
+[Phase 07](phase-07-status.md#07c) separates verification from the solver
+connector and schedules Verify as its own stage. The workbench report panel
+goes to 08B.

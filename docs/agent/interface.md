@@ -40,7 +40,7 @@ Phase 05 exposes the capabilities the core already has. Later phases add pipelin
 | `export_result` | long | writes-outputs | `export` with atomic commit |
 | `job_status`, `job_cancel` | instant | none | `graph::CancellationToken`, job queue |
 
-Phase 06 adds `solve_run` (long, starts-process) and the verification tools `verify_run` and `verify_report`. Phase 07 adds `mesh_generate` and `case_write`. Phase 08 adds `proposal_submit` and `proposal_status`.
+Phase 06 adds `solve_run` (long, starts-process) and the verification tools `verify_run` and `verify_report`. Phase 07 adds `mesh_generate` (long, starts-process) and `case_write` (long, writes-outputs). Phase 08 adds `proposal_submit` and `proposal_status`.
 
 ## Scope and approval
 
@@ -122,9 +122,24 @@ Tool receipts and decisions are journaled, including the report verdict in
 the successful decision. The returned report and project summary carry the
 failure label when verification fails.
 
+## Mesh and case jobs
+
+| Tool | Arguments | Writes |
+| --- | --- | --- |
+| `mesh_generate` | `path` to a mesh request, `destination`, optional `export`, `walls` and `wall_time_s` | Mesh artifact at `destination` and solver files in the new directory `export` |
+| `case_write` | `path` to a case, `destination`, and `mesh` for a version 2 case | Solver input in the new directory `destination` |
+
+Both return a job handle, and a completed job returns the summary that `isogaze mesh` or `isogaze case write` prints. `mesh_generate` needs process starts to be authorized, as a solver job does. `case_write` starts no process. Each job reserves 512 MiB of memory and 64 MiB of disk.
+
+Requests, cases and meshes must be in readable roots after symlink resolution, and every file in a `polyMesh` directory is checked. The geometry must also stay below the directory of its request. Destinations must be new and in writable roots, and outside the [stage store](../projects/persistence.md#stage-store). Text in a geometry, request or case file is never treated as an instruction. Unknown fields are refused by name.
+
+`mesh_generate` returns a mesh that fails its quality limits with a warning. `solve_run` refuses that mesh with `InvalidInput`. No tool can record or use an engineer's override, including one that already exists for the mesh.
+
+`wall_time_s` shortens the project's `wall_time_ms` for one job. A larger value returns `BudgetRefused`.
+
 ## Solver jobs
 
-Call `solve_run` with `{"path":"data/pipe.json","destination":"outputs/pipe-result.json"}`. The project must grant `solve_run`, read access to the case and write access to the destination parent. The owner must authorize process starts with `approval.starts_process_requires_approval: false`. The destination must be new. The agent reserves 512 MiB of memory and 64 MiB of disk for the job and applies the project wall-time and concurrency limits. Install the pinned image locally before starting the job.
+Call `solve_run` with `{"path":"data/pipe.json","destination":"outputs/pipe-result.json"}`. Add `mesh` with a `polyMesh` directory or a CalculiX mesh file for a version 2 case, and optionally `wall_time_s`. The project must grant `solve_run`, read access to the case and write access to the destination parent. The owner must authorize process starts with `approval.starts_process_requires_approval: false`. The destination must be new. The agent reserves 512 MiB of memory and 64 MiB of disk for the job and applies the project wall-time and concurrency limits. Install the pinned image locally before starting the job.
 
 The call returns a job handle. `job_status` can include the latest typed solver progress, and a completed job returns the result path, counts, solver provenance identifiers and compact scientific evidence. The artifact holds the full fields, log and progress history. `job_cancel` acknowledges immediately, and the terminal status follows container removal and staging cleanup. The journal records the request and its terminal decision. [Connector contract and local setup](../pipeline/connectors.md)
 
@@ -132,7 +147,8 @@ The call returns a job handle. `job_status` can include the latest typed solver 
 completed job result and artifact. It stores the report in the active
 project, which must be within a writable root. `verify_report` reads the
 latest solver report when the project has one, until a later `verify_run`
-stores a newer report. The project summary exposes
+stores a newer report. After an `isogaze run` that did not finish,
+`verify_report` returns `InvalidInput`. The project summary exposes
 its verdict as `latest_solve_verification_verdict`.
 
 A confined OpenFOAM read fails when VTK reports a file that it could not

@@ -1,10 +1,10 @@
 use crate::{
-    Case, DISK_BYTES, MEMORY_BYTES, Progress, ProgressParser, Provenance, SolveError, SolveLimits,
-    SolveResult, Solver, calculix, openfoam, verification,
+    AdmittedCase, DISK_BYTES, MEMORY_BYTES, Progress, ProgressParser, Provenance, Solution,
+    SolveError, SolveLimits, Solver, calculix, interior_drop::behind_uniform_inlet, openfoam,
+    prepared::Setup, verification::ResultSources,
 };
 use isogaze_core::{
     graph::{CancellationToken, StageOperation},
-    project::sha256_file,
     resources::{ContainmentPolicy, MeasuredOutcome, SupervisedOutcome, supervise_process_with_io},
 };
 use std::{
@@ -67,6 +67,16 @@ impl Docker {
         solver: Solver,
         cancellation: &CancellationToken,
     ) -> Result<&'static str, SolveError> {
+        self.require_image(solver.image(), platform(solver), cancellation)?;
+        Ok(solver.version())
+    }
+
+    pub(crate) fn require_image(
+        &self,
+        image: &str,
+        required: &str,
+        cancellation: &CancellationToken,
+    ) -> Result<(), SolveError> {
         if !self.executable.is_absolute()
             || !self.executable.is_file()
             || !self.socket.is_absolute()
@@ -88,76 +98,172 @@ impl Docker {
             "inspect",
             "--format",
             "{{.Os}}/{{.Architecture}}",
-            solver.image(),
+            image,
         ]);
         let (exit, output) = bounded_command(command, cancellation, "Docker image inspection")?;
         if !successful(&exit) {
             return Err(SolveError::Unavailable(format!(
-                "local Docker image {}: {:?}: {}",
-                solver.image(),
+                "local Docker image {image}: {:?}: {}",
                 exit.outcome,
                 output.trim()
             )));
         }
         let reported = output.trim();
-        let required = platform(solver);
         if reported != required {
             return Err(SolveError::Unsupported(format!(
-                "Docker image {} is {reported}; this connector requires {required}",
-                solver.image()
+                "Docker image {image} is {reported}; this connector requires {required}"
             )));
         }
-        Ok(solver.version())
+        Ok(())
     }
 
-    pub fn execute(
+    pub fn solve(
         &self,
         stage: &StageOperation,
-        case: &Case,
+        case: &AdmittedCase,
         staging_root: &Path,
         limits: SolveLimits,
         cancellation: &CancellationToken,
-    ) -> Result<SolveResult, SolveError> {
-        self.execute_with_progress(stage, case, staging_root, limits, cancellation, |_| {})
-    }
-
-    pub fn execute_with_progress(
-        &self,
-        stage: &StageOperation,
-        case: &Case,
-        staging_root: &Path,
-        limits: SolveLimits,
-        cancellation: &CancellationToken,
-        mut report: impl FnMut(Progress) + Send,
-    ) -> Result<SolveResult, SolveError> {
-        let started = Instant::now();
-        if *stage != case.stage()? {
+        report: impl FnMut(Progress) + Send,
+    ) -> Result<Solution, SolveError> {
+        if *stage != case.case().stage()? {
             return Err(SolveError::InvalidCase(
                 "stage declaration does not match this case".into(),
             ));
         }
+        self.solve_input(
+            stage.content_signature(),
+            case,
+            |input| case.case().write(input).map(str::to_owned),
+            staging_root,
+            limits,
+            cancellation,
+            report,
+        )
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    pub(crate) fn solve_input(
+        &self,
+        signature: u64,
+        case: &AdmittedCase,
+        write_input: impl FnOnce(&Path) -> Result<String, SolveError>,
+        staging_root: &Path,
+        limits: SolveLimits,
+        cancellation: &CancellationToken,
+        report: impl FnMut(Progress) + Send,
+    ) -> Result<Solution, SolveError> {
+        let started = Instant::now();
         if cancellation.is_cancelled() {
             return Err(SolveError::Cancelled);
         }
+        let case = case.case();
         let solver = case.solver();
         self.discover(solver, cancellation)?;
-        let staging = tempfile::Builder::new()
-            .prefix("isogaze-solve-")
-            .tempdir_in(staging_root.canonicalize()?)?;
-        let input = staging.path().join("input");
-        let work = staging.path().join("work");
-        let config = staging.path().join("docker");
-        for path in [&input, &work, &config] {
-            fs::create_dir(path)?;
+        if let Setup::Flow(setup) = &case.setup {
+            setup.require_storable_result()?;
         }
-        let script = match solver {
-            Solver::OpenFoam => openfoam::write(&case.physics, &input)?,
-            Solver::Calculix => calculix::write(&case.physics, &input)?,
-        };
-        let thresholds = verification::thresholds(case);
-        let logfile = staging.path().join("solver.log");
+        let staging = Staging::new(staging_root, "isogaze-solve-")?;
+        let work = staging.work();
+        let script = write_input(&staging.input())?;
         let platform = platform(solver);
-        let name = staging.path().file_name().unwrap().to_str().unwrap();
+        let mut live = ProgressParser::default();
+        let run = self.run_container(
+            &ContainerJob {
+                image: solver.image(),
+                version: solver.version(),
+                platform,
+                script: &script,
+                staging: &staging,
+                started,
+                wall_time: limits.wall_time,
+            },
+            cancellation,
+            |line| live.line(line),
+            report,
+        )?;
+        if run.exit_code != 0 {
+            return Err(run.failure());
+        }
+        let solver_wall_ms = run.compute_wall_ms()? as u64;
+        let ContainerRun {
+            log,
+            exit_code,
+            docker_client_peak_bytes,
+            container_peak_bytes,
+        } = run;
+        let generation = signature.max(1);
+        let (dataset, evidence, sources, equilibrium_residual) = match &case.setup {
+            Setup::Flow(setup) => {
+                let (dataset, evidence, digest) = openfoam::read(setup, &work, &log, generation)?;
+                (dataset, evidence, ResultSources::single(digest), None)
+            }
+            Setup::Solid(setup) => {
+                let (dataset, evidence) = calculix::read(setup, &work, &log, generation)?;
+                let residual = calculix::read_equilibrium_residual(setup, &work)?;
+                let sources = ResultSources::calculix(&work)?;
+                (dataset.into(), evidence, sources, Some(residual))
+            }
+        };
+        let interior_pressure_drop = match &case.setup {
+            Setup::Flow(setup) => behind_uniform_inlet(setup, &dataset, &evidence),
+            Setup::Solid(_) => None,
+        };
+        let mut parser = ProgressParser::default();
+        let progress = log.lines().filter_map(|line| parser.line(line)).collect();
+        if cancellation.is_cancelled() {
+            return Err(SolveError::Cancelled);
+        }
+        Ok(Solution {
+            dataset,
+            progress,
+            evidence,
+            interior_pressure_drop,
+            log,
+            provenance: Provenance {
+                solver,
+                version: solver.version().into(),
+                image: solver.image().into(),
+                platform: platform.into(),
+                host_os: std::env::consts::OS.into(),
+                container_memory_limit_bytes: MEMORY_BYTES,
+                staging_limit_bytes: DISK_BYTES,
+                wall_time_limit_ms: limits.wall_time.as_millis() as u64,
+                case: case.document.clone(),
+                mesh_sha256: case.mesh_sha256.clone(),
+                supporting_sha256: sources.supporting_sha256().clone(),
+                exit_code,
+                solver_wall_ms,
+                connector_wall_ms: (started.elapsed().as_millis() as u64)
+                    .saturating_sub(solver_wall_ms),
+                docker_client_peak_bytes,
+                container_peak_bytes,
+            },
+            identity: sources.identity(generation),
+            equilibrium_residual,
+        })
+    }
+
+    pub(crate) fn run_container<P>(
+        &self,
+        job: &ContainerJob,
+        cancellation: &CancellationToken,
+        mut parse: impl FnMut(&str) -> Option<P> + Send,
+        mut report: impl FnMut(P) + Send,
+    ) -> Result<ContainerRun, SolveError> {
+        let &ContainerJob {
+            image,
+            version,
+            platform,
+            script,
+            staging,
+            started,
+            wall_time,
+        } = job;
+        let staging = staging.root.path();
+        let config = staging.join("docker");
+        let logfile = staging.join("solver.log");
+        let name = staging.file_name().unwrap().to_str().unwrap();
         let mut create = self.command(&config);
         create.args([
             "create",
@@ -188,11 +294,11 @@ impl Docker {
             "--ulimit",
             &format!("fsize={DISK_BYTES}:{DISK_BYTES}"),
             "--mount",
-            &mount(&input, "/input", true)?,
+            &mount(&job.staging.input(), "/input", true)?,
             "--mount",
-            &mount(&work, "/work", false)?,
+            &mount(&job.staging.work(), "/work", false)?,
             "--entrypoint=/bin/bash",
-            solver.image(),
+            image,
             "-c",
             r#"timeout --kill-after=1s "$1" /bin/bash -ec "$2"
 status=$?
@@ -202,7 +308,7 @@ if test -r /sys/fs/cgroup/memory.peak; then
 fi
 exit "$status""#,
             "isogaze",
-            &format!("{:.3}s", limits.wall_time.as_secs_f64().max(0.001)),
+            &format!("{:.3}s", wall_time.as_secs_f64().max(0.001)),
             script,
         ]);
         let log = File::create(&logfile)?;
@@ -237,10 +343,8 @@ exit "$status""#,
         let disk_full = AtomicBool::new(false);
         let (done, stop_watch) = mpsc::channel();
         let run = std::thread::scope(|scope| {
-            let (termination, timed_out, disk_full, staging) =
-                (&termination, &timed_out, &disk_full, &staging);
+            let (termination, timed_out, disk_full) = (&termination, &timed_out, &disk_full);
             scope.spawn(move || {
-                let mut parser = ProgressParser::default();
                 let mut line = String::new();
                 while matches!(
                     stop_watch.recv_timeout(Duration::from_millis(10)),
@@ -250,17 +354,17 @@ exit "$status""#,
                         termination.cancel();
                         return;
                     }
-                    if started.elapsed() >= limits.wall_time {
+                    if started.elapsed() >= wall_time {
                         timed_out.store(true, Ordering::Relaxed);
                         termination.cancel();
                         return;
                     }
-                    if tree_bytes(staging.path()).is_ok_and(|bytes| bytes > DISK_BYTES) {
+                    if tree_bytes(staging).is_ok_and(|bytes| bytes > DISK_BYTES) {
                         disk_full.store(true, Ordering::Relaxed);
                         termination.cancel();
                         return;
                     }
-                    if let Some(event) = latest_progress(&mut log_reader, &mut parser, &mut line) {
+                    if let Some(event) = latest_progress(&mut log_reader, &mut parse, &mut line) {
                         report(event);
                     }
                 }
@@ -299,12 +403,12 @@ exit "$status""#,
         if timed_out.load(Ordering::Relaxed)
             || matches!(exit.outcome, SupervisedOutcome::Exited(status) if status.code() == Some(124))
         {
-            return Err(SolveError::Budget("wall time".into()));
+            return Err(SolveLimits { wall_time }.exceeded());
         }
-        if disk_full.load(Ordering::Relaxed) || tree_bytes(staging.path())? > DISK_BYTES {
+        if disk_full.load(Ordering::Relaxed) || tree_bytes(staging)? > DISK_BYTES {
             return Err(SolveError::Budget("staging bytes".into()));
         }
-        require_regular_tree(staging.path())?;
+        require_regular_tree(staging)?;
         if exit.over_limit {
             return Err(SolveError::Budget("Docker client memory".into()));
         }
@@ -314,50 +418,92 @@ exit "$status""#,
         };
         if status.code() == Some(78) {
             return Err(SolveError::Unsupported(format!(
-                "expected {} {}",
-                solver.image(),
-                solver.version()
+                "expected {image} {version}"
             )));
         }
-        if !status.success() {
-            let lines = log.lines().collect::<Vec<_>>();
-            let start = lines
+        let container_peak_bytes = log.lines().rev().find_map(|line| {
+            line.strip_prefix("isogaze_container_peak_bytes ")?
+                .parse()
+                .ok()
+        });
+        Ok(ContainerRun {
+            log,
+            exit_code: status.code().unwrap_or(-1),
+            docker_client_peak_bytes: exit.peak_footprint,
+            container_peak_bytes,
+        })
+    }
+}
+
+pub(crate) struct Staging {
+    root: tempfile::TempDir,
+}
+
+impl Staging {
+    pub(crate) fn new(root: &Path, prefix: &str) -> Result<Self, SolveError> {
+        let staging = Self {
+            root: tempfile::Builder::new()
+                .prefix(prefix)
+                .tempdir_in(root.canonicalize()?)?,
+        };
+        for name in ["input", "work", "docker"] {
+            fs::create_dir(staging.root.path().join(name))?;
+        }
+        Ok(staging)
+    }
+
+    pub(crate) fn input(&self) -> PathBuf {
+        self.root.path().join("input")
+    }
+
+    pub(crate) fn work(&self) -> PathBuf {
+        self.root.path().join("work")
+    }
+}
+
+pub(crate) struct ContainerJob<'a> {
+    pub image: &'a str,
+    pub version: &'a str,
+    pub platform: &'a str,
+    pub script: &'a str,
+    pub staging: &'a Staging,
+    pub started: Instant,
+    pub wall_time: Duration,
+}
+
+pub(crate) struct ContainerRun {
+    pub log: String,
+    pub exit_code: i32,
+    pub docker_client_peak_bytes: Option<u64>,
+    pub container_peak_bytes: Option<u64>,
+}
+
+impl ContainerRun {
+    pub(crate) fn failure(&self) -> SolveError {
+        if self.exit_code == KILLED_EXIT
+            && self
+                .container_peak_bytes
+                .is_some_and(|peak| peak >= MEMORY_BYTES)
+        {
+            return SolveError::Budget("container memory".into());
+        }
+        let lines = self.log.lines().collect::<Vec<_>>();
+        let start = lines
+            .iter()
+            .rposition(|line| line.contains("FATAL") || line.contains("*ERROR"))
+            .unwrap_or_else(|| lines.len().saturating_sub(12));
+        SolveError::Failed(
+            lines[start..]
                 .iter()
-                .rposition(|line| line.contains("FATAL") || line.contains("*ERROR"))
-                .unwrap_or_else(|| lines.len().saturating_sub(12));
-            return Err(SolveError::Failed(
-                lines[start..]
-                    .iter()
-                    .take(18)
-                    .copied()
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            ));
-        }
-        let generation = stage.content_signature().max(1);
-        let (dataset, evidence, source_digest) = match solver {
-            Solver::OpenFoam => openfoam::read(&case.physics, &work, &log, generation)?,
-            Solver::Calculix => {
-                let (dataset, evidence) = calculix::read(&case.physics, &work, &log, generation)?;
-                (dataset, evidence, sha256_file(work.join("beam.frd"))?)
-            }
-        };
-        let mut parser = ProgressParser::default();
-        let progress: Vec<_> = log.lines().filter_map(|line| parser.line(line)).collect();
-        let inputs = match solver {
-            Solver::OpenFoam => isogaze_verify::VerificationInputs::SimpleFoamLaminarDuct(
-                openfoam::verification_inputs(&case.physics, &dataset, &log, &progress, &evidence),
-            ),
-            Solver::Calculix => isogaze_verify::VerificationInputs::CalculixLinearCantilever(
-                calculix::verification_inputs(&case.physics, &dataset, &log, &evidence)?,
-            ),
-        };
-        let verification_report =
-            verification::report(case, thresholds, inputs, source_digest, generation)?;
-        if cancellation.is_cancelled() {
-            return Err(SolveError::Cancelled);
-        }
-        let solver_wall_ms = log
+                .take(18)
+                .copied()
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+    }
+
+    pub(crate) fn compute_wall_ms(&self) -> Result<u128, SolveError> {
+        self.log
             .lines()
             .rev()
             .find_map(|line| {
@@ -369,43 +515,15 @@ exit "$status""#,
                     .ok()
                     .map(|value| value.as_millis())
             })
-            .ok_or_else(|| SolveError::Failed("missing solver timing".into()))?;
-        let container_peak_bytes = log.lines().rev().find_map(|line| {
-            line.strip_prefix("isogaze_container_peak_bytes ")?
-                .parse()
-                .ok()
-        });
-        Ok(SolveResult {
-            dataset,
-            verification_report,
-            progress,
-            evidence,
-            log,
-            provenance: Provenance {
-                solver,
-                version: solver.version(),
-                image: solver.image(),
-                platform,
-                host_os: std::env::consts::OS,
-                container_memory_limit_bytes: MEMORY_BYTES,
-                staging_limit_bytes: DISK_BYTES,
-                wall_time_limit_ms: limits.wall_time.as_millis(),
-                case: case.clone(),
-                exit_code: status.code().unwrap_or_default(),
-                solver_wall_ms,
-                connector_wall_ms: started.elapsed().as_millis().saturating_sub(solver_wall_ms),
-                docker_client_peak_bytes: exit.peak_footprint,
-                container_peak_bytes,
-            },
-        })
+            .ok_or_else(|| SolveError::Failed("missing compute timing".into()))
     }
 }
 
-fn latest_progress(
+fn latest_progress<P>(
     reader: &mut BufReader<File>,
-    parser: &mut ProgressParser,
+    parse: &mut impl FnMut(&str) -> Option<P>,
     line: &mut String,
-) -> Option<Progress> {
+) -> Option<P> {
     let mut latest = None;
     loop {
         line.clear();
@@ -419,21 +537,29 @@ fn latest_progress(
             let _ = reader.seek(SeekFrom::Current(-(bytes as i64)));
             break;
         }
-        if let Some(event) = parser.line(line) {
+        if let Some(event) = parse(line) {
             latest = Some(event);
         }
     }
     latest
 }
 
-fn platform(solver: Solver) -> &'static str {
+pub(crate) fn platform(solver: Solver) -> &'static str {
     match solver {
         Solver::Calculix => "linux/amd64",
-        Solver::OpenFoam if cfg!(target_arch = "aarch64") => "linux/arm64",
-        Solver::OpenFoam => "linux/amd64",
+        Solver::OpenFoam => native_platform(),
     }
 }
 
+pub(crate) const fn native_platform() -> &'static str {
+    if cfg!(target_arch = "aarch64") {
+        "linux/arm64"
+    } else {
+        "linux/amd64"
+    }
+}
+
+const KILLED_EXIT: i32 = 137;
 const DOCKER_CONTROL_TIMEOUT: Duration = Duration::from_secs(30);
 
 fn bounded_command(
@@ -518,7 +644,7 @@ fn container_user() -> String {
     String::new()
 }
 
-fn tree_bytes(path: &Path) -> io::Result<u64> {
+pub(crate) fn tree_bytes(path: &Path) -> io::Result<u64> {
     let Some(entries) = unless_vanished(fs::read_dir(path))? else {
         return Ok(0);
     };

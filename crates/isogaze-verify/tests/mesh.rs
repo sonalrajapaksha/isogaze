@@ -1,8 +1,8 @@
 mod support;
 
 use isogaze_verify::{
-    CfdMeshLimits, CfdMeshQuality, FeaMeshLimits, FeaMeshQuality, Verdict, VerificationInputs,
-    cfd_mesh_quality, fea_mesh_quality,
+    CentresBehindBoundary, CfdMeshLimits, CfdMeshQuality, FeaMeshLimits, FeaMeshQuality, Verdict,
+    VerificationInputs, cfd_mesh_quality, fea_mesh_quality,
 };
 
 #[test]
@@ -19,6 +19,7 @@ fn cfd_flags_inverted_cells() {
         maximum_non_orthogonality_deg: 20.0,
         maximum_skewness: 1.0,
         maximum_aspect_ratio: 3.0,
+        centres_behind_boundary: None,
     };
     data.mesh = Some(mesh);
     let pass = cfd_mesh_quality(
@@ -26,6 +27,33 @@ fn cfd_flags_inverted_cells() {
         &limits,
     );
     assert_eq!(pass.verdict, Verdict::Pass);
+
+    let mut judge = |mesh| {
+        data.mesh = Some(mesh);
+        cfd_mesh_quality(
+            &VerificationInputs::SimpleFoamLaminarDuct(data.clone()),
+            &limits,
+        )
+    };
+    mesh.centres_behind_boundary = Some(CentresBehindBoundary::default());
+    assert_eq!(judge(mesh).verdict, Verdict::Pass);
+
+    mesh.centres_behind_boundary = Some(CentresBehindBoundary {
+        faces: 3,
+        deepest_in_cell_sizes: 0.07,
+    });
+    let warn = judge(mesh);
+    assert_eq!(warn.verdict, Verdict::Warn);
+    assert!(warn.reason.contains("behind"), "{}", warn.reason);
+    let recorded = |quantity: &str| {
+        warn.evidence
+            .iter()
+            .find(|evidence| evidence.quantity == quantity)
+            .unwrap()
+            .value
+    };
+    assert_eq!(recorded("boundary_faces_with_centre_behind"), Some(3.));
+    assert_eq!(recorded("deepest_centre_behind_in_cell_sizes"), Some(0.07));
 
     mesh.minimum_volume_m3 = -0.001;
     data.mesh = Some(mesh);

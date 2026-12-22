@@ -91,7 +91,7 @@ fn cli_reports_unavailable_adapter_with_exit_code_3() {
 #[test]
 fn cli_normal_access_to_openfoam_vtkhdf_and_exodus_via_adapter() {
     let Some(python) = std::env::var_os("ISOGAZE_VTK_PYTHON") else {
-        eprintln!("CLI VTK adapter test skipped: set ISOGAZE_VTK_PYTHON");
+        isogaze_test_support::skip("the CLI VTK adapter test: set ISOGAZE_VTK_PYTHON");
         return;
     };
     let fixtures = root().join("fixtures/phase-04");
@@ -262,7 +262,7 @@ fn cli_rejects_malformed_budget_override_instead_of_ignoring_it() {
 #[test]
 fn cli_adapter_refusals_cover_staging_and_worker_memory() {
     let Some(python) = std::env::var_os("ISOGAZE_VTK_PYTHON") else {
-        eprintln!("CLI VTK adapter test skipped: set ISOGAZE_VTK_PYTHON");
+        isogaze_test_support::skip("the CLI VTK adapter test: set ISOGAZE_VTK_PYTHON");
         return;
     };
     let source = root().join("fixtures/phase-04/cube.vtkhdf");

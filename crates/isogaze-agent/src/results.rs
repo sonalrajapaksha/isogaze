@@ -173,12 +173,19 @@ pub enum JobState {
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+#[serde(untagged)]
+pub enum JobProgress {
+    Solve(isogaze_pipeline::Progress),
+    Mesh(isogaze_pipeline::MeshProgress),
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct JobResult<T = Value> {
     pub job_id: u64,
     pub state: JobState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub progress: Option<isogaze_pipeline::Progress>,
+    pub progress: Option<JobProgress>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub result: Option<ToolResult<T>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -274,6 +281,31 @@ record!(ExportResult {
     verification_verdict: Option<isogaze_verify::Verdict>,
 });
 
+record!(MeshResult {
+    status: String,
+    destination: Option<PathBuf>,
+    export: Option<PathBuf>,
+    solver: isogaze_pipeline::Solver,
+    version: String,
+    image: String,
+    element: isogaze_pipeline::Element,
+    points: usize,
+    cells: usize,
+    regions: Vec<isogaze_pipeline::RegionSummary>,
+    unassigned_faces: usize,
+    quality: serde_json::Map<String, Value>,
+    mesher_wall_ms: u64,
+    connector_wall_ms: u64,
+});
+
+record!(CaseResult {
+    status: String,
+    destination: PathBuf,
+    solver: isogaze_pipeline::Solver,
+    solver_version: String,
+    mesh_sha256: Option<String>,
+});
+
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(untagged)]
 pub enum CompletedData {
@@ -281,4 +313,6 @@ pub enum CompletedData {
     History(HistoryResult),
     Export(ExportResult),
     Solve(Box<isogaze_pipeline::SolveSummary>),
+    Mesh(Box<MeshResult>),
+    Case(CaseResult),
 }

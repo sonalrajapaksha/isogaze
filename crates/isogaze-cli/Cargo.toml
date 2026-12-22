@@ -12,3 +12,10 @@ isogaze-agent = { path = "../isogaze-agent" }
 
 isogaze-verify = { path = "../isogaze-verify" }
 serde_json = "1"
+
+[dev-dependencies]
+isogaze-test-support = { path = "../isogaze-test-support" }
+tempfile = "3"
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

@@ -78,6 +78,20 @@ record!(ExportArgs {
 });
 record!(SolveArgs {
     path: PathBuf,
+    mesh: Option<PathBuf>,
+    wall_time_s: Option<u64>,
+    destination: PathBuf
+});
+record!(MeshArgs {
+    path: PathBuf,
+    destination: PathBuf,
+    export: Option<PathBuf>,
+    #[serde(default)] walls: Vec<String>,
+    wall_time_s: Option<u64>,
+});
+record!(CaseArgs {
+    path: PathBuf,
+    mesh: Option<PathBuf>,
     destination: PathBuf
 });
 record!(JobArgs { job_id: u64 });
@@ -230,6 +244,8 @@ tools! {
     Verify: VerifyArgs, "verify_run", Bounded, WritesOutputs, isogaze_verify::VerificationReport;
     VerifyReport: ProjectArgs, "verify_report", Bounded, None, isogaze_verify::VerificationReport;
     Export: ExportArgs, "export_result", Long, WritesOutputs, JobHandle;
+    Mesh: MeshArgs, "mesh_generate", Long, StartsProcess, JobHandle;
+    Case: CaseArgs, "case_write", Long, WritesOutputs, JobHandle;
     Solve: SolveArgs, "solve_run", Long, StartsProcess, JobHandle;
     Status: JobArgs, "job_status", Instant, None, JobResult<CompletedData>;
     Cancel: JobArgs, "job_cancel", Instant, None, JobResult<CompletedData>;
@@ -237,6 +253,7 @@ tools! {
 
 mod errors;
 mod operations;
+mod pipeline;
 mod service;
 mod verification;
 

@@ -12,7 +12,7 @@ fn missing_runtime_is_typed_unavailable() {
 }
 
 fn reference(solver: Solver, fixture: &str) -> Option<isogaze_pipeline::SolveResult> {
-    use isogaze_pipeline::{Case, SolveLimits};
+    use isogaze_pipeline::{Case, PreparedCase, SolveLimits};
     use std::path::Path;
 
     let token = CancellationToken::default();
@@ -22,7 +22,7 @@ fn reference(solver: Solver, fixture: &str) -> Option<isogaze_pipeline::SolveRes
     }) {
         Ok(docker) => docker,
         Err(error @ (SolveError::Unavailable(_) | SolveError::Unsupported(_))) => {
-            eprintln!("skipping {solver:?} reference: {error}");
+            isogaze_test_support::skip(format!("{solver:?} reference: {error}"));
             return None;
         }
         Err(error) => panic!("{error}"),
@@ -31,15 +31,20 @@ fn reference(solver: Solver, fixture: &str) -> Option<isogaze_pipeline::SolveRes
         .join("../../fixtures/phase06")
         .join(fixture);
     let case = Case::read(&path).unwrap();
+    let stage = case.stage().unwrap();
+    let case = PreparedCase::structured(case).unwrap().admit().unwrap();
     Some(
         docker
-            .execute(
-                &case.stage().unwrap(),
+            .solve(
+                &stage,
                 &case,
                 path.parent().unwrap(),
                 SolveLimits::default(),
                 &token,
+                |_| {},
             )
+            .unwrap()
+            .verify(&case)
             .unwrap(),
     )
 }
@@ -53,28 +58,41 @@ fn openfoam_pipe_matches_hagen_poiseuille() {
     let Evidence::Pipe {
         pressure_drop_pa,
         patches,
-    } = result.evidence
+    } = result.solution.evidence
     else {
         panic!()
     };
     let expected = 8. * 1000. * 1e-6 * 0.5 * 0.002 / (0.005_f64).powi(2);
     println!(
         "pipe: {pressure_drop_pa} Pa versus {expected} Pa; {:?}",
-        result.provenance
+        result.solution.provenance
     );
     assert!(
         (pressure_drop_pa / expected - 1.).abs()
-            < result.provenance.case.reference_relative_tolerance
+            < result
+                .solution
+                .provenance
+                .case
+                .reference_relative_tolerance()
+                .unwrap()
     );
     assert!(patches[0].outward_flow_m3_s.unwrap() < 0.);
     assert!(patches[1].outward_flow_m3_s.unwrap() > 0.);
     assert!(
         result
+            .solution
             .progress
             .iter()
             .any(|event| matches!(event, Progress::Residual { .. }))
     );
-    assert!(result.dataset.fields.iter().any(|field| field.name == "p"));
+    assert!(
+        result
+            .solution
+            .dataset
+            .fields
+            .iter()
+            .any(|field| field.name == "p")
+    );
 }
 
 #[test]
@@ -87,24 +105,34 @@ fn calculix_cantilever_matches_euler_bernoulli() {
         tip_displacement_m,
         root_reaction_n,
         root_stress_pa,
-    } = result.evidence
+    } = result.solution.evidence
     else {
         panic!()
     };
     let expected = -100. / (3. * 210e9 * (0.04_f64.powi(4) / 12.));
     println!(
         "beam: {tip_displacement_m} m versus {expected} m, root {root_stress_pa} Pa, reaction {root_reaction_n:?}; {:?}",
-        result.provenance
+        result.solution.provenance
     );
     assert!(
         (tip_displacement_m / expected - 1.).abs()
-            < result.provenance.case.reference_relative_tolerance
+            < result
+                .solution
+                .provenance
+                .case
+                .reference_relative_tolerance()
+                .unwrap()
     );
     assert!((root_reaction_n[2] - 100.).abs() < 0.01);
     assert!(root_stress_pa > 0.);
-    assert_eq!(result.dataset.fields.len(), 3);
+    assert_eq!(result.solution.dataset.fields.len(), 3);
+    assert_eq!(
+        result.verification_report.verdict,
+        isogaze_verify::Verdict::Pass
+    );
     assert!(
         result
+            .solution
             .progress
             .iter()
             .any(|event| matches!(event, Progress::Step { step: 1 }))
@@ -159,7 +187,7 @@ fn discovery_accepts_a_slow_pinned_image_and_rejects_the_wrong_platform() {
 #[cfg(unix)]
 #[test]
 fn slow_container_creation_and_removal_still_report_the_solver_failure() {
-    use isogaze_pipeline::{Case, SolveLimits};
+    use isogaze_pipeline::{Case, PreparedCase, SolveLimits};
     use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
     let root = tempfile::tempdir().unwrap();
@@ -176,12 +204,16 @@ fn slow_container_creation_and_removal_still_report_the_solver_failure() {
     let case = Case::read(&fixtures.join("cantilever.json")).unwrap();
 
     let error = Docker::new(executable, socket)
-        .execute(
+        .solve(
             &case.stage().unwrap(),
-            &case,
+            &PreparedCase::structured(case.clone())
+                .unwrap()
+                .admit()
+                .unwrap(),
             root.path(),
             SolveLimits::default(),
             &CancellationToken::default(),
+            |_| {},
         )
         .unwrap_err();
 

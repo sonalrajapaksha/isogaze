@@ -1,255 +1,14 @@
+mod mcp;
+
+use mcp::*;
+use serde_json::{Value, json};
 use std::{
     fs,
-    io::{BufRead, BufReader, Write},
-    path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        mpsc::{self, Receiver},
-    },
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    io::Write,
+    process::Command,
+    sync::mpsc,
+    time::{Duration, Instant},
 };
-
-use serde_json::{Value, json};
-
-const TEST_ADAPTER_MEMORY_BYTES: &str = "268435456";
-const SOLVER_TEST_MEMORY_BUDGET_BYTES: &str = "1073741824";
-
-struct Project {
-    root: PathBuf,
-    manifest: PathBuf,
-    source: PathBuf,
-}
-
-impl Project {
-    fn new() -> Self {
-        let serial = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        static NEXT_PROJECT: AtomicU64 = AtomicU64::new(0);
-        let sequence = NEXT_PROJECT.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!(
-            "isogaze-mcp-{}-{serial}-{sequence}",
-            std::process::id()
-        ));
-        fs::create_dir(&root).unwrap();
-        let root = root.canonicalize().unwrap();
-        let source = root.join("cube.vtu");
-        fs::copy(fixtures().join("phase-02/f-cube.vtu"), &source).unwrap();
-        let manifest = root.join("project.json");
-        cli(&[
-            "save-project",
-            source.to_str().unwrap(),
-            "--out",
-            manifest.to_str().unwrap(),
-        ]);
-        let mut document: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
-        document["agent_scope"] = json!({
-            "readable_roots":[root,fixtures()],
-            "writable_roots":[root],
-            "allowed_tools":isogaze_agent::definitions().iter().map(|tool|tool.name).collect::<Vec<_>>(),
-            "budget":{"memory_bytes":536870912_u64,"disk_bytes":16777216,"wall_time_ms":30000,"concurrent_processes":2},
-            "approval":{"starts_process_requires_approval":true},
-        });
-        fs::write(&manifest, document.to_string()).unwrap();
-        Self {
-            root,
-            manifest,
-            source,
-        }
-    }
-}
-
-impl Drop for Project {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
-    }
-}
-
-fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures")
-        .canonicalize()
-        .unwrap()
-}
-
-fn cli(args: &[&str]) -> Value {
-    cli_with(args, |_| {})
-}
-
-fn solver_cli(args: &[&str]) -> Value {
-    cli_with(args, |command| {
-        command.env(
-            "ISOGAZE_MEMORY_BUDGET_BYTES",
-            SOLVER_TEST_MEMORY_BUDGET_BYTES,
-        );
-    })
-}
-
-fn solver_client(project: &Project) -> Client {
-    Client::open_with(project, |command| {
-        command.env(
-            "ISOGAZE_MEMORY_BUDGET_BYTES",
-            SOLVER_TEST_MEMORY_BUDGET_BYTES,
-        );
-    })
-}
-
-fn cli_with(args: &[&str], configure: impl FnOnce(&mut Command)) -> Value {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_isogaze"));
-    command
-        .args(args)
-        .env("ISOGAZE_WORKER_MEMORY_BYTES", TEST_ADAPTER_MEMORY_BYTES);
-    configure(&mut command);
-    let output = command.output().unwrap();
-    assert!(
-        output.status.success(),
-        "{args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    serde_json::from_slice(&output.stdout).unwrap()
-}
-
-struct Client {
-    process: Child,
-    stdin: Option<ChildStdin>,
-    responses: Receiver<Value>,
-    id: u64,
-    notifications: Vec<Value>,
-}
-
-impl Client {
-    fn open(project: &Project) -> Self {
-        Self::open_with(project, |_| {})
-    }
-
-    fn open_with(project: &Project, configure: impl FnOnce(&mut Command)) -> Self {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_isogaze"));
-        command.env("ISOGAZE_WORKER_MEMORY_BYTES", TEST_ADAPTER_MEMORY_BYTES);
-        configure(&mut command);
-        let mut process = command
-            .args(["agent", "serve", "--project"])
-            .arg(&project.manifest)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let stdin = process.stdin.take();
-        let stdout = process.stdout.take().unwrap();
-        let (sender, responses) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines() {
-                let line = line.unwrap();
-                if sender.send(serde_json::from_str(&line).unwrap()).is_err() {
-                    break;
-                }
-            }
-        });
-        let mut client = Self {
-            process,
-            stdin,
-            responses,
-            id: 0,
-            notifications: vec![],
-        };
-        let init = client.request("initialize",json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"phase05-test","version":"1"}}));
-        assert_eq!(init["protocolVersion"], "2025-06-18");
-        client.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
-        client
-    }
-
-    fn send(&mut self, message: Value) {
-        writeln!(self.stdin.as_mut().unwrap(), "{message}").unwrap();
-    }
-
-    fn request(&mut self, method: &str, params: Value) -> Value {
-        self.id += 1;
-        let id = self.id;
-        self.send(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}));
-        loop {
-            let reply = self
-                .responses
-                .recv_timeout(Duration::from_secs(10))
-                .unwrap();
-            if reply.get("id").is_none() {
-                self.notifications.push(reply);
-                continue;
-            }
-            assert_eq!(reply["id"], id);
-            assert!(reply.get("error").is_none(), "{reply}");
-            return reply["result"].clone();
-        }
-    }
-
-    fn tool(&mut self, name: &str, arguments: Value) -> Value {
-        let result = self.request(
-            "tools/call",
-            json!({"name":name,"arguments":arguments,"_meta":{"progressToken":self.id+1}}),
-        );
-        assert_ne!(result["isError"], true, "{result}");
-        if name == "job_status" || name == "job_cancel" {
-            serde_json::from_value::<
-                isogaze_agent::ToolResult<isogaze_agent::JobResult<isogaze_agent::CompletedData>>,
-            >(result["structuredContent"].clone())
-            .unwrap_or_else(|error| panic!("{error}: {result}"));
-        }
-        result["structuredContent"]["data"].clone()
-    }
-
-    fn complete(&mut self, job: Value) -> Value {
-        self.complete_with_timeout(job, Duration::from_secs(10))
-    }
-
-    fn complete_with_timeout(&mut self, job: Value, timeout: Duration) -> Value {
-        let deadline = Instant::now() + timeout;
-        loop {
-            let result = self.tool("job_status", job.clone());
-            match result["state"].as_str().unwrap() {
-                "running" | "cancel_requested" => {
-                    assert!(Instant::now() < deadline, "{result}");
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                _ => return result,
-            }
-        }
-    }
-}
-
-impl Drop for Client {
-    fn drop(&mut self) {
-        self.stdin.take();
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while self.process.try_wait().ok().flatten().is_none() {
-            if Instant::now() >= deadline {
-                let _ = self.process.kill();
-                let _ = self.process.wait();
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
-}
-
-fn comparable(value: &Value, expected: &Value) {
-    if let (Some(a), Some(b)) = (value.as_f64(), expected.as_f64()) {
-        assert!(
-            (a - b).abs() <= 1e-12 * a.abs().max(b.abs()).max(1.0),
-            "{a} != {b}"
-        );
-    } else if let (Some(a), Some(b)) = (value.as_object(), expected.as_object()) {
-        for (key, value) in a {
-            comparable(value, &b[key]);
-        }
-    } else if let (Some(a), Some(b)) = (value.as_array(), expected.as_array()) {
-        assert_eq!(a.len(), b.len());
-        for (x, y) in a.iter().zip(b) {
-            comparable(x, y);
-        }
-    } else {
-        assert_eq!(value, expected);
-    }
-}
 
 #[test]
 fn mcp_stdio_session_matches_cli() {
@@ -864,11 +623,13 @@ fn scoped_openfoam_reads_report_reader_warnings() {
 
 fn scoped_vtk_available() -> bool {
     if !isogaze_core::confinement::FilesystemConfinement::available() {
-        eprintln!("skipping scoped VTK evidence: filesystem confinement is unavailable");
+        isogaze_test_support::skip("scoped VTK evidence: filesystem confinement is unavailable");
         return false;
     }
     let Some(python) = std::env::var_os("ISOGAZE_VTK_PYTHON") else {
-        eprintln!("skipping scoped VTK evidence: set ISOGAZE_VTK_PYTHON to Python with VTK");
+        isogaze_test_support::skip(
+            "scoped VTK evidence: set ISOGAZE_VTK_PYTHON to Python with VTK",
+        );
         return false;
     };
     let output = Command::new(python)
@@ -876,10 +637,10 @@ fn scoped_vtk_available() -> bool {
         .output()
         .unwrap();
     if !output.status.success() {
-        eprintln!(
-            "skipping scoped VTK evidence: VTK unavailable in isolated Python: {}",
+        isogaze_test_support::skip(format!(
+            "scoped VTK evidence: VTK unavailable in isolated Python: {}",
             String::from_utf8_lossy(&output.stderr).trim()
-        );
+        ));
     }
     output.status.success()
 }
@@ -975,14 +736,6 @@ fn b17_refuses_openfoam_indirect_reads() {
     }
 }
 
-fn journal(project: &Project) -> Vec<Value> {
-    fs::read_to_string(project.root.join("project.json.agent.jsonl"))
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
-}
-
 #[cfg(unix)]
 #[test]
 fn mcp_cancel_meets_b09_isolated_targets() {
@@ -1040,8 +793,8 @@ time.sleep(60)
         stop.push(start.elapsed());
         let status = Command::new("/bin/kill")
             .args(["-0", &pid])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .status()
             .unwrap();
         assert!(!status.success(), "worker {pid} survived cancellation");
@@ -1124,7 +877,7 @@ fn mcp_verification_persists_failed_reports_and_cli_prints_the_same_report() {
             "kind":"simple-foam-laminar-duct",
             "convergence":{"initial_residual_max":{"p":1e-5,"Ux":1e-5},"monitor_relative_span_max":{"volume_flow":0.001},"monitor_window":3},
             "mesh":{"minimum_volume_m3":0,"maximum_non_orthogonality_deg":65,"maximum_skewness":4,"maximum_aspect_ratio":10},
-            "conservation":{"absolute":1e-9,"relative":1e-6},
+            "conservation":{"declared_inflow_kg_s":std::f64::consts::FRAC_PI_8,"relative":1e-6},
             "bounds":{"absolute_pressure_max_pa":200000,"temperature_max_k":null},
             "reference":{"absolute":1e-12,"relative":0.01}
         }
@@ -1219,28 +972,6 @@ fn mcp_verification_persists_failed_reports_and_cli_prints_the_same_report() {
 
 static DOCKER_SOLVES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn authorize_solves(project: &Project) {
-    let mut manifest: Value =
-        serde_json::from_slice(&fs::read(&project.manifest).unwrap()).unwrap();
-    manifest["agent_scope"]["approval"]["starts_process_requires_approval"] = json!(false);
-    manifest["agent_scope"]["budget"]["disk_bytes"] = json!(134217728);
-    manifest["agent_scope"]["budget"]["wall_time_ms"] = json!(120000);
-    fs::write(&project.manifest, manifest.to_string()).unwrap();
-}
-
-fn solver_available(solver: isogaze_pipeline::Solver) -> bool {
-    use isogaze_pipeline::{Docker, SolveError};
-
-    match Docker::local().and_then(|docker| docker.discover(solver, &Default::default())) {
-        Ok(_) => true,
-        Err(error @ (SolveError::Unavailable(_) | SolveError::Unsupported(_))) => {
-            eprintln!("skipping Docker {solver:?} test: {error}");
-            false
-        }
-        Err(error) => panic!("{error}"),
-    }
-}
-
 #[test]
 fn solve_scope_refusals_are_journaled_without_docker() {
     let project = Project::new();
@@ -1289,9 +1020,9 @@ fn solver_results_match_cli_and_mcp() {
     let project = Project::new();
     authorize_solves(&project);
     let mut client = solver_client(&project);
-    for (solver, fixture) in [
-        (Solver::OpenFoam, "pipe.json"),
-        (Solver::Calculix, "cantilever.json"),
+    for (solver, fixture, checks) in [
+        (Solver::OpenFoam, "pipe.json", 7),
+        (Solver::Calculix, "cantilever.json", 7),
     ] {
         if !solver_available(solver) {
             continue;
@@ -1318,16 +1049,9 @@ fn solver_results_match_cli_and_mcp() {
             result["verification_verdict"],
             expected["verification_verdict"]
         );
-        assert_eq!(
-            result["verification_verdict"],
-            if solver == Solver::Calculix {
-                "warn"
-            } else {
-                "pass"
-            }
-        );
+        assert_eq!(result["verification_verdict"], "pass");
         let report = &result["verification_report"];
-        assert_eq!(report["checks"].as_array().unwrap().len(), 6);
+        assert_eq!(report["checks"].as_array().unwrap().len(), checks);
         comparable(
             &report["checks"],
             &expected["verification_report"]["checks"],
@@ -1346,7 +1070,51 @@ fn solver_results_match_cli_and_mcp() {
         );
         assert!(artifact["dataset"]["fields"].as_array().unwrap().len() >= 2);
         assert!(!artifact["log"].as_str().unwrap().is_empty());
+        if solver == Solver::Calculix {
+            let digest = &report["result"]["supporting_sha256"]["beam.dat"];
+            assert!(digest.is_string());
+            assert_eq!(
+                &artifact["provenance"]["supporting_sha256"]["beam.dat"],
+                digest
+            );
+            refuse_report_without_force_digest(&project, &mut client, artifact);
+        }
     }
+}
+
+fn refuse_report_without_force_digest(project: &Project, client: &mut Client, mut artifact: Value) {
+    let strip = |report: &mut Value| {
+        report["result"]
+            .as_object_mut()
+            .unwrap()
+            .remove("supporting_sha256")
+            .unwrap();
+    };
+    strip(&mut artifact["verification_report"]);
+    let old_artifact = project.root.join("old-artifact.json");
+    fs::write(&old_artifact, artifact.to_string()).unwrap();
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(&project.manifest).unwrap()).unwrap();
+    strip(&mut manifest["latest_solve_verification"]);
+    fs::write(&project.manifest, manifest.to_string()).unwrap();
+
+    for file in [&old_artifact, &project.manifest] {
+        let output = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+            .arg("verify")
+            .arg(file)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("SHA-256 of beam.dat"));
+    }
+    let refused = client.request(
+        "tools/call",
+        json!({"name":"verify_report", "arguments":{}}),
+    );
+    assert_eq!(refused["isError"], true);
+    assert_eq!(refused["structuredContent"]["code"], "InvalidInput");
+    let summary = client.tool("project_read", json!({}));
+    assert!(summary.get("latest_solve_verification_verdict").is_none());
 }
 
 #[test]

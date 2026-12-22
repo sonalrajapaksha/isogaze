@@ -1,0 +1,225 @@
+use crate::{CliError, EXIT_RUNTIME_IO, USAGE, product_budgets, require_verified};
+use isogaze_agent::AgentScope;
+use isogaze_core::{
+    graph::CancellationToken,
+    project::{LoadedProject, PreviewProject},
+    resources::Resources,
+};
+use isogaze_pipeline::{
+    DISK_BYTES, Docker, MEMORY_BYTES, OverrideStore, Pipeline, PipelineDocument, StageStore,
+};
+use isogaze_verify::VerificationReport;
+use std::{
+    env,
+    io::{BufRead, IsTerminal, Write},
+    path::{Path, PathBuf},
+};
+
+const PIPELINE_EXTENSION: &str = "pipeline";
+const SCOPE_EXTENSION: &str = "agent_scope";
+const STATE_VARIABLE: &str = "ISOGAZE_STATE_DIR";
+const CONFIRMATION_CHARACTERS: usize = 12;
+const STORED_STAGES: u64 = 4;
+
+struct Entry {
+    loaded: LoadedProject,
+    document: PipelineDocument,
+}
+
+struct Project {
+    pipeline: Pipeline,
+    overrides: OverrideStore,
+}
+
+impl Entry {
+    fn read(path: &str) -> Result<Self, CliError> {
+        let path = Path::new(path).canonicalize().map_err(runtime)?;
+        let loaded = PreviewProject::load_safe(&path).map_err(CliError::from_project)?;
+        let document = loaded
+            .project
+            .extensions
+            .get(PIPELINE_EXTENSION)
+            .ok_or_else(|| CliError::invalid("the project has no pipeline entry"))
+            .and_then(|json| {
+                serde_json::from_str(&json)
+                    .map_err(|error| CliError::invalid(format!("pipeline: {error}")))
+            })?;
+        Ok(Self { loaded, document })
+    }
+
+    fn store(&self) -> Result<StageStore, CliError> {
+        StageStore::open(&StageStore::path_for(&self.loaded.project_path))
+            .map_err(CliError::from_case)
+    }
+
+    fn mark_unfinished(&self) -> Result<(), CliError> {
+        VerificationReport::mark_unfinished_run(
+            self.loaded.project.clone(),
+            &self.loaded.project_path,
+        )
+        .map_err(|error| CliError::invalid(error.to_string()))
+    }
+
+    fn open(&self) -> Result<Project, CliError> {
+        let directory = self.loaded.project_path.parent().unwrap_or(Path::new("/"));
+        let agent_writable = self
+            .loaded
+            .project
+            .extensions
+            .get(SCOPE_EXTENSION)
+            .map(|json| serde_json::from_str::<AgentScope>(&json))
+            .transpose()
+            .map_err(|error| CliError::invalid(format!("agent_scope: {error}")))?
+            .map(|scope| scope.writable_roots)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|root| directory.join(root))
+            .collect();
+        Ok(Project {
+            pipeline: Pipeline::new(&self.document, directory).map_err(CliError::from_case)?,
+            overrides: OverrideStore::new(
+                state_directory()?.join("mesh-overrides"),
+                agent_writable,
+            ),
+        })
+    }
+}
+
+pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
+    let (path, output) = match args {
+        [path] => (path, None),
+        [path, flag, output] if flag == "--out" => (path, Some(PathBuf::from(output))),
+        _ => return Err(CliError::invalid(USAGE)),
+    };
+    let entry = Entry::read(path)?;
+    let store = entry.store()?;
+    entry.mark_unfinished()?;
+    if let Some(output) = &output
+        && output.symlink_metadata().is_ok()
+    {
+        return Err(CliError::invalid(format!(
+            "{} already exists",
+            output.display()
+        )));
+    }
+    let project = entry.open()?;
+    let budgets = product_budgets()?;
+    let _lease = budgets
+        .reserve(
+            Resources {
+                memory: MEMORY_BYTES * 2,
+                disk: DISK_BYTES * (1 + STORED_STAGES),
+                shared: 0,
+            },
+            "pipeline tools and stored stages",
+        )
+        .map_err(CliError::from_admission)?;
+    let token = CancellationToken::default();
+    let run = project
+        .pipeline
+        .run(
+            Docker::local,
+            &store,
+            |mesh, failures| project.overrides.find(mesh, failures),
+            &token,
+            |_| {},
+        )
+        .map_err(CliError::from_case)?;
+    if let Some(output) = &output {
+        run.result
+            .publish(output, &token)
+            .map_err(CliError::from_case)?;
+    }
+    let latest =
+        PreviewProject::load_safe(&entry.loaded.project_path).map_err(CliError::from_project)?;
+    let verification_report = run.result.verification_report.clone();
+    verification_report
+        .store_solver_project(latest.project, &latest.project_path)
+        .map_err(|error| CliError::invalid(error.to_string()))?;
+    println!(
+        "{}",
+        serde_json::json!({
+            "status": "completed",
+            "stages": run.stages,
+            "mesher_wall_ms": run.mesher_wall_ms,
+            "solver_wall_ms": run.solver_wall_ms,
+            "overhead_ms": run.overhead_ms(),
+            "overhead_limit_ms": run.overhead_limit_ms(),
+            "total_wall_ms": run.total_wall_ms,
+            "result": run.result.summary(output),
+        })
+    );
+    require_verified(&verification_report)
+}
+
+pub(crate) fn accept_mesh(args: &[String]) -> Result<(), CliError> {
+    let [path, engineer_flag, engineer, reason_flag, reason] = args else {
+        return Err(CliError::invalid(USAGE));
+    };
+    if engineer_flag != "--engineer" || reason_flag != "--reason" {
+        return Err(CliError::invalid(USAGE));
+    }
+    let mut terminal = std::io::stderr();
+    if !std::io::stdin().is_terminal() || !terminal.is_terminal() {
+        return Err(CliError::invalid(
+            "a mesh quality override needs an engineer at an interactive terminal",
+        ));
+    }
+    let entry = Entry::read(path)?;
+    let project = entry.open()?;
+    let refused = project
+        .pipeline
+        .refused_mesh(&entry.store()?, &CancellationToken::default())
+        .map_err(CliError::from_case)?
+        .ok_or_else(|| {
+            CliError::invalid("the stored mesh meets its quality limits and needs no override")
+        })?;
+    let confirmation = &refused.mesh_sha256[..CONFIRMATION_CHARACTERS];
+    let failures: String = refused
+        .failures
+        .iter()
+        .map(|failure| format!("  {failure}\n"))
+        .collect();
+    write!(
+        terminal,
+        "Mesh {}\n{failures}Engineer: {engineer:?}\nReason: {reason:?}\n\
+         The override covers only this mesh. Its quality check still reads as failed.\n\
+         Type {confirmation} to record it: ",
+        refused.mesh_sha256
+    )
+    .and_then(|()| terminal.flush())
+    .map_err(runtime)?;
+    let mut answer = String::new();
+    std::io::stdin()
+        .lock()
+        .read_line(&mut answer)
+        .map_err(runtime)?;
+    if answer.trim() != confirmation {
+        return Err(CliError::cancelled("no override was recorded"));
+    }
+    let accepted = project
+        .overrides
+        .record(&refused, engineer, reason)
+        .map_err(CliError::from_case)?;
+    println!("{}", serde_json::json!(accepted));
+    Ok(())
+}
+
+fn runtime(error: std::io::Error) -> CliError {
+    CliError {
+        code: EXIT_RUNTIME_IO,
+        message: error.to_string(),
+    }
+}
+
+fn state_directory() -> Result<PathBuf, CliError> {
+    env::var_os(STATE_VARIABLE)
+        .map(PathBuf::from)
+        .or_else(|| env::home_dir().map(|home| home.join(".isogaze")))
+        .filter(|path| path.is_absolute())
+        .ok_or_else(|| {
+            CliError::invalid(format!(
+                "set {STATE_VARIABLE} or HOME to an absolute directory"
+            ))
+        })
+}

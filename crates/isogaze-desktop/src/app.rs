@@ -4305,7 +4305,7 @@ mod tests {
     #[test]
     fn desktop_normal_open_supports_openfoam_vtkhdf_and_exodus_via_adapter() {
         if std::env::var_os("ISOGAZE_VTK_PYTHON").is_none() {
-            eprintln!("desktop VTK adapter test skipped: set ISOGAZE_VTK_PYTHON");
+            isogaze_test_support::skip("the desktop VTK adapter test: set ISOGAZE_VTK_PYTHON");
             return;
         }
         let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-04");

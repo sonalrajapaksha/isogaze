@@ -1,41 +1,117 @@
+mod beam_accuracy;
 mod calculix;
+mod case;
 mod docker;
+mod engineer_override;
+#[cfg(test)]
+mod equilibrium_tests;
+mod flow;
+mod flow_accuracy;
+mod geometry;
+mod gmsh;
+mod interior_drop;
+mod mesh;
+mod mesh_budget;
+mod mesh_export;
+mod mesh_quality;
 mod openfoam;
+mod pipeline;
+mod polymesh;
+mod polymesh_quality;
+mod prepared;
+mod quality;
+mod section;
+mod solid;
+mod solution;
+mod solved_dataset;
+mod stage_store;
+#[cfg(test)]
+#[path = "../tests/support/mod.rs"]
+mod test_meshes;
+mod tetmesh;
 mod verification;
+mod wall_time;
 
+pub use case::*;
 pub use docker::Docker;
-use isogaze_core::{
-    Dataset,
-    graph::{CancellationToken, CostClass, PipelineStage, PortType, StageOperation},
+pub use engineer_override::OverrideStore;
+pub use gmsh::{
+    Axis, BoundarySelection, BoundarySelector, GMSH_IMAGE, GMSH_KERNEL, GMSH_VERSION,
+    GeometryFormat, MeshJob, MeshProgress, MeshProvenance, MeshRequest, MeshResult, MeshSummary,
+    Sweep, VolumeSelection, VolumeSelector,
 };
+pub use interior_drop::InteriorPressureDrop;
+use isogaze_core::graph::{CancellationToken, StageOperation};
+pub use mesh::{
+    BoundaryRegion, CellFace, Element, MeshParts, RegionSummary, VolumeMesh, VolumeRegion,
+};
+pub use mesh_export::{write_calculix_mesh, write_poly_mesh};
+pub use mesh_quality::MeshQuality;
+pub use pipeline::{
+    Pipeline, PipelineDocument, PipelineProgress, PipelineRun, RefusedMesh, StageRun,
+};
+pub use prepared::{CaseSummary, PreparedCase};
+pub use quality::AdmittedCase;
 use serde::{Deserialize, Serialize};
+pub use solution::{Provenance, Solution, SolveResult, SolveSummary};
+pub use solved_dataset::SolvedDataset;
+pub use stage_store::{StageName, StageStore};
 use std::{
     fs::File,
-    io::{self, Read, Write},
+    io::{self, Write},
     path::Path,
-    time::Duration,
 };
 use thiserror::Error;
+pub use wall_time::{SolveLimits, WallTime};
 
 pub const MEMORY_BYTES: u64 = 256 * 1024 * 1024;
 pub const DISK_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Error)]
 pub enum SolveError {
-    #[error("solver unavailable: {0}")]
+    #[error("external tool unavailable: {0}")]
     Unavailable(String),
-    #[error("unsupported solve: {0}")]
+    #[error("unsupported request: {0}")]
     Unsupported(String),
     #[error("invalid case: {0}")]
     InvalidCase(String),
-    #[error("solve cancelled")]
+    #[error("invalid case: {0}")]
+    Case(#[source] CaseError),
+    #[error("invalid mesh request: {0}")]
+    InvalidMesh(String),
+    #[error(
+        "mesh {mesh_sha256} fails its quality limits, so it was not solved: {}. Change the mesh, or have an engineer review it",
+        list(failures)
+    )]
+    MeshQuality {
+        mesh_sha256: String,
+        failures: Vec<isogaze_verify::MeshFailure>,
+    },
+    #[error("run cancelled")]
     Cancelled,
-    #[error("solver resource limit exceeded: {0}")]
+    #[error("external tool resource limit exceeded: {0}")]
     Budget(String),
-    #[error("solver failed: {0}")]
+    #[error("external tool failed: {0}")]
     Failed(String),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+}
+
+impl From<CaseError> for SolveError {
+    fn from(error: CaseError) -> Self {
+        match error {
+            CaseError::Cancelled => Self::Cancelled,
+            error => Self::Case(error),
+        }
+    }
+}
+
+pub(crate) fn list(failures: &[isogaze_verify::MeshFailure]) -> String {
+    failures
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
@@ -99,12 +175,19 @@ pub enum Physics {
 
 impl Case {
     pub fn read(path: &Path) -> Result<Self, SolveError> {
-        let mut bytes = Vec::new();
-        File::open(path)?.take(16_385).read_to_end(&mut bytes)?;
-        if bytes.len() > 16_384 {
-            return Err(SolveError::InvalidCase("case exceeds 16 KiB".into()));
+        Self::parse(&case::read_document(path)?)
+    }
+
+    fn parse(bytes: &[u8]) -> Result<Self, SolveError> {
+        match case::document_version(bytes)? {
+            1 => {}
+            version => {
+                return Err(SolveError::Unsupported(format!(
+                    "case version {version} needs an exported mesh"
+                )));
+            }
         }
-        let case: Self = serde_json::from_slice(&bytes)
+        let case: Self = serde_json::from_slice(bytes)
             .map_err(|error| SolveError::InvalidCase(error.to_string()))?;
         case.validate()?;
         Ok(case)
@@ -165,6 +248,7 @@ impl Case {
                 axial_elements,
             } => {
                 positive(&[length_m, width_m, height_m, young_modulus_pa, tip_force_n])
+                    && tip_force_n >= case::MINIMUM_FORCE_N
                     && (-1.0..0.5).contains(&poisson_ratio)
                     && poisson_ratio > -1.0
                     && (2..=4096).contains(&axial_elements)
@@ -180,22 +264,11 @@ impl Case {
     }
 
     pub fn stage(&self) -> Result<StageOperation, SolveError> {
-        use std::hash::{DefaultHasher, Hash, Hasher};
-        self.validate()?;
-        let mut signature = DefaultHasher::new();
-        self.solver().image().hash(&mut signature);
-        serde_json::to_vec(self)
-            .map_err(|e| SolveError::InvalidCase(e.to_string()))?
-            .hash(&mut signature);
-        Ok(StageOperation::Solve(PipelineStage {
-            outputs: vec![PortType::Solution],
-            cost: CostClass::External,
-            content_signature: signature.finish(),
-        }))
+        PreparedCase::structured(self.clone())?.stage()
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Progress {
     Iteration {
@@ -282,138 +355,77 @@ pub enum Evidence {
     },
 }
 
-#[derive(Debug, Serialize)]
-pub struct Provenance {
-    pub solver: Solver,
-    pub version: &'static str,
-    pub image: &'static str,
-    pub platform: &'static str,
-    pub host_os: &'static str,
-    pub container_memory_limit_bytes: u64,
-    pub staging_limit_bytes: u64,
-    pub wall_time_limit_ms: u128,
-    pub case: Case,
-    pub exit_code: i32,
-    pub solver_wall_ms: u128,
-    pub connector_wall_ms: u128,
-    pub docker_client_peak_bytes: Option<u64>,
-    pub container_peak_bytes: Option<u64>,
-}
-
-#[derive(Debug)]
-pub struct SolveResult {
-    pub dataset: Dataset,
-    pub progress: Vec<Progress>,
-    pub log: String,
-    pub evidence: Evidence,
-    pub provenance: Provenance,
-    pub verification_report: isogaze_verify::VerificationReport,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct SolveLimits {
-    pub wall_time: Duration,
-}
-
-impl Default for SolveLimits {
-    fn default() -> Self {
-        Self {
-            wall_time: Duration::from_secs(120),
-        }
+fn publish_directory(
+    destination: &Path,
+    write: impl FnOnce(&Path) -> Result<(), SolveError>,
+) -> Result<(), SolveError> {
+    if destination.symlink_metadata().is_ok() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("{} already exists", destination.display()),
+        )
+        .into());
     }
+    let staging = tempfile::Builder::new()
+        .prefix(".isogaze-staged-")
+        .tempdir_in(parent_directory(destination))?;
+    let files = staging.path().join("files");
+    std::fs::create_dir(&files)?;
+    write(&files)?;
+    std::fs::rename(&files, destination)?;
+    Ok(())
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct SolveSummary {
-    pub status: String,
-    pub destination: Option<std::path::PathBuf>,
-    pub solver: Solver,
-    pub version: String,
-    pub image: String,
-    pub points: usize,
-    pub cells: usize,
-    pub progress_events: usize,
-    pub evidence: Evidence,
-    pub solver_wall_ms: u64,
-    pub connector_wall_ms: u64,
-    pub verification_verdict: isogaze_verify::Verdict,
-    pub verification_report: isogaze_verify::VerificationReport,
+fn parent_directory(path: &Path) -> &Path {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
 }
 
-impl SolveResult {
-    pub fn summary(&self, destination: Option<std::path::PathBuf>) -> SolveSummary {
-        SolveSummary {
-            status: "solved".into(),
-            destination,
-            solver: self.provenance.solver,
-            version: self.provenance.version.into(),
-            image: self.provenance.image.into(),
-            points: self.dataset.points.len(),
-            cells: self.dataset.cells.types.len(),
-            progress_events: self.progress.len(),
-            evidence: self.evidence.clone(),
-            solver_wall_ms: self.provenance.solver_wall_ms as u64,
-            connector_wall_ms: self.provenance.connector_wall_ms as u64,
-            verification_verdict: self.verification_report.verdict,
-            verification_report: self.verification_report.clone(),
-        }
-    }
+fn full_file() -> SolveError {
+    SolveError::Budget(format!(
+        "the result does not fit in the {} MiB allowed for one file. Use larger cells",
+        DISK_BYTES >> 20
+    ))
+}
 
-    pub fn publish(&self, destination: &Path, token: &CancellationToken) -> Result<(), SolveError> {
-        use serde::ser::SerializeStruct;
-
-        let parent = destination
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-        {
-            let mut writer = io::BufWriter::new(ArtifactWriter {
-                file: staged.as_file_mut(),
-                remaining: DISK_BYTES,
-                token,
-            });
-            let result = (|| {
-                let mut serializer = serde_json::Serializer::new(&mut writer);
-                let mut artifact =
-                    serde::Serializer::serialize_struct(&mut serializer, "SolveArtifact", 8)?;
-                artifact.serialize_field("schema_version", &1)?;
-                artifact.serialize_field("provenance", &self.provenance)?;
-                artifact.serialize_field("progress", &self.progress)?;
-                artifact.serialize_field("log", &self.log)?;
-                artifact.serialize_field("evidence", &self.evidence)?;
-                artifact.serialize_field("dataset", &DatasetArtifact(&self.dataset))?;
-                artifact
-                    .serialize_field("verification_verdict", &self.verification_report.verdict)?;
-                artifact.serialize_field("verification_report", &self.verification_report)?;
-                artifact.end()?;
-                Ok::<_, serde_json::Error>(())
-            })();
-            if token.is_cancelled() {
-                return Err(SolveError::Cancelled);
-            }
-            result.map_err(|error| {
-                if error.io_error_kind() == Some(io::ErrorKind::FileTooLarge) {
-                    SolveError::Budget("result artifact bytes".into())
-                } else {
-                    SolveError::Failed(error.to_string())
-                }
-            })?;
-            writer.flush().map_err(|error| match error.kind() {
-                io::ErrorKind::FileTooLarge => SolveError::Budget("result artifact bytes".into()),
-                io::ErrorKind::BrokenPipe if token.is_cancelled() => SolveError::Cancelled,
-                _ => SolveError::Io(error),
-            })?;
-        }
-        staged.as_file().sync_all()?;
+fn publish_artifact(
+    artifact: &impl Serialize,
+    destination: &Path,
+    token: &CancellationToken,
+) -> Result<(), SolveError> {
+    let mut staged = tempfile::NamedTempFile::new_in(parent_directory(destination))?;
+    {
+        let mut writer = io::BufWriter::new(ArtifactWriter {
+            file: staged.as_file_mut(),
+            remaining: DISK_BYTES,
+            token,
+        });
+        let result = serde_json::to_writer(&mut writer, artifact);
         if token.is_cancelled() {
             return Err(SolveError::Cancelled);
         }
-        staged
-            .persist_noclobber(destination)
-            .map_err(|error| error.error)?;
-        Ok(())
+        result.map_err(|error| {
+            if error.io_error_kind() == Some(io::ErrorKind::FileTooLarge) {
+                full_file()
+            } else {
+                SolveError::Failed(error.to_string())
+            }
+        })?;
+        writer.flush().map_err(|error| match error.kind() {
+            io::ErrorKind::FileTooLarge => full_file(),
+            io::ErrorKind::BrokenPipe if token.is_cancelled() => SolveError::Cancelled,
+            _ => SolveError::Io(error),
+        })?;
     }
+    staged.as_file().sync_all()?;
+    if token.is_cancelled() {
+        return Err(SolveError::Cancelled);
+    }
+    staged
+        .persist_noclobber(destination)
+        .map_err(|error| error.error)?;
+    Ok(())
 }
 
 struct ArtifactWriter<'a> {
@@ -437,62 +449,5 @@ impl Write for ArtifactWriter<'_> {
 
     fn flush(&mut self) -> io::Result<()> {
         self.file.flush()
-    }
-}
-
-struct DatasetArtifact<'a>(&'a Dataset);
-
-impl Serialize for DatasetArtifact<'_> {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        use serde::ser::SerializeStruct;
-
-        #[derive(Serialize)]
-        struct Cells<'a> {
-            types: &'a [u8],
-            offsets: &'a [u64],
-            connectivity: &'a [u64],
-        }
-
-        #[derive(Serialize)]
-        struct Field<'a> {
-            name: &'a str,
-            association: &'static str,
-            components: usize,
-            values: Vec<f64>,
-        }
-
-        let data = self.0;
-        let mut dataset = serializer.serialize_struct("Dataset", 5)?;
-        dataset.serialize_field("schema_version", &data.schema_version)?;
-        dataset.serialize_field("source_generation", &data.source_generation)?;
-        dataset.serialize_field("points", data.points.as_ref())?;
-        dataset.serialize_field(
-            "cells",
-            &Cells {
-                types: &data.cells.types,
-                offsets: &data.cells.offsets,
-                connectivity: &data.cells.connectivity,
-            },
-        )?;
-        let fields = data
-            .fields
-            .iter()
-            .map(|field| Field {
-                name: &field.name,
-                association: match field.association {
-                    isogaze_core::Association::Point => "point",
-                    isogaze_core::Association::Cell => "cell",
-                },
-                components: field.components,
-                values: (0..field.values.len())
-                    .map(|index| field.values.value_f64(index).unwrap())
-                    .collect(),
-            })
-            .collect::<Vec<_>>();
-        dataset.serialize_field("fields", &fields)?;
-        dataset.end()
     }
 }

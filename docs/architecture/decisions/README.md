@@ -7,11 +7,11 @@
 | [ADR 0003 — Agent interface libraries](0003-agent-interface-libraries.md) | Accepted 21 December 2026 from prototype evidence | Phase 05 |
 | [ADR 0004. Supervised process filesystem isolation](0004-supervised-process-filesystem-isolation.md) | Accepted 22 December 2026 from prototype evidence | Phase 06 |
 | [ADR 0005. Solver versions and distribution](0005-solver-versions-and-distribution.md) | Accepted 22 December 2026 from Docker reference runs | Phase 06 |
+| [ADR 0006. gmsh version and distribution](0006-gmsh-version-and-distribution.md) | Accepted 22 December 2026 from Docker runs on arm64 and emulated amd64 | Phase 07 |
 
 | Open decision | Evidence needed | Required by |
 | --- | --- | --- |
 | Agent scope storage and approval UX | Threat model review, journal format, workbench and CLI flows | 05 |
-| Pinned gmsh version and distribution | License, install paths and conformance results | 07 |
 | Native UI framework and render integration | Docking, multi-window, screen-reader semantics, GPU compatibility and packaging on all P0 OS families. [Local egui desktop report](../../product/phase-01-desktop.md) recorded. Framework selection remains open. | 08 |
 | Exact reference machines and drivers | Named hardware, operating systems, storage and solver versions | 09 |
 | Distribution license, external tool redistribution and support model | Dependency inventory, legal review and pilot evidence | 09 |

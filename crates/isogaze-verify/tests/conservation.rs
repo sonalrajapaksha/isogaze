@@ -1,14 +1,15 @@
 mod support;
 
 use isogaze_verify::{
-    BalanceTolerance, NodalForce, PatchCondition, PatchFlux, Verdict, VerificationInputs,
-    cfd_conservation, fea_conservation,
+    ForceBalanceTolerance, MassBalanceTolerance, NodalForce, PatchCondition, PatchFlux, Verdict,
+    VerificationInputs, cfd_conservation, fea_conservation,
 };
 
-const TOLERANCE: BalanceTolerance = BalanceTolerance {
-    absolute: 1e-10,
+const MASS: MassBalanceTolerance = MassBalanceTolerance {
+    declared_inflow_kg_s: 3.0,
     relative: 1e-6,
 };
+const FORCE: ForceBalanceTolerance = ForceBalanceTolerance { relative: 1e-6 };
 
 #[test]
 fn cfd_flags_unbalanced_mass_flow() {
@@ -26,13 +27,35 @@ fn cfd_flags_unbalanced_mass_flow() {
     assert_eq!(
         cfd_conservation(
             &VerificationInputs::SimpleFoamLaminarDuct(data.clone()),
-            &TOLERANCE
+            &MASS
         )
         .verdict,
         Verdict::Pass
     );
+    let mut still = data.clone();
+    for patch in &mut still.patch_fluxes {
+        patch.outward_mass_flow_kg_s = Some(0.0);
+    }
+    assert_eq!(
+        cfd_conservation(&VerificationInputs::SimpleFoamLaminarDuct(still), &MASS).verdict,
+        Verdict::Fail
+    );
+    for declared_inflow_kg_s in [0.0, -3.0, f64::NAN, f64::INFINITY] {
+        let invalid = MassBalanceTolerance {
+            declared_inflow_kg_s,
+            ..MASS
+        };
+        assert_eq!(
+            cfd_conservation(
+                &VerificationInputs::SimpleFoamLaminarDuct(data.clone()),
+                &invalid
+            )
+            .verdict,
+            Verdict::Fail
+        );
+    }
     data.patch_fluxes[1].outward_mass_flow_kg_s = Some(2.5);
-    let result = cfd_conservation(&VerificationInputs::SimpleFoamLaminarDuct(data), &TOLERANCE);
+    let result = cfd_conservation(&VerificationInputs::SimpleFoamLaminarDuct(data), &MASS);
     assert_eq!(result.verdict, Verdict::Fail);
     assert_eq!(result.evidence[2].value, Some(-0.5));
 }
@@ -53,18 +76,14 @@ fn fea_flags_unbalanced_force_vector() {
     assert_eq!(
         fea_conservation(
             &VerificationInputs::CalculixLinearCantilever(data.clone()),
-            &TOLERANCE
+            &FORCE
         )
         .verdict,
         Verdict::Pass
     );
     data.reactions[0].force_n = [3.0, 0.0, 0.0];
     assert_eq!(
-        fea_conservation(
-            &VerificationInputs::CalculixLinearCantilever(data),
-            &TOLERANCE
-        )
-        .verdict,
+        fea_conservation(&VerificationInputs::CalculixLinearCantilever(data), &FORCE).verdict,
         Verdict::Fail
     );
 }

@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 use isogaze_core::project::{
     LoadedProject, PreviewProject, ProjectError, SOLVE_VERIFICATION_EXTENSION as SOLVER_EXTENSION,
@@ -9,21 +9,27 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    BalanceTolerance, CfdBounds, CfdConvergence, CfdMeshLimits, CheckDefinition, CheckOutcome,
-    FeaBounds, FeaConvergence, FeaMeshLimits, ReferenceTolerance, ResultKind, Verdict,
-    VerificationInputs, cfd_boundary_consistency, cfd_boundary_definition, cfd_bounds,
+    CfdBounds, CfdConvergence, CfdMeshLimits, CheckDefinition, CheckOutcome, FeaBounds,
+    FeaConvergence, FeaMeshLimits, ForceBalanceTolerance, MassBalanceTolerance, MeshFailure,
+    ReferenceTolerance, ResultKind, Verdict, VerificationInputs, cfd_accuracy_definition,
+    cfd_accuracy_range, cfd_boundary_consistency, cfd_boundary_definition, cfd_bounds,
     cfd_conservation, cfd_convergence, cfd_mesh_quality, cfd_reference_comparison,
-    fea_boundary_consistency, fea_boundary_definition, fea_bounds, fea_conservation,
-    fea_convergence, fea_mesh_quality, fea_reference_comparison,
+    fea_accuracy_definition, fea_accuracy_range, fea_boundary_consistency, fea_boundary_definition,
+    fea_bounds, fea_conservation, fea_convergence, fea_mesh_quality, fea_reference_comparison,
 };
 
 const REPORT_VERSION: u32 = 1;
+const CALCULIX_FORCE_TABLE: &str = "beam.dat";
+const UNFINISHED_RUN: &str = "unfinished-run";
+const MESH_QUALITY_CHECKS: [&str; 2] = ["cfd.mesh-quality", "fea.mesh-quality"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ResultIdentity {
     pub id: String,
     pub source_sha256: String,
     pub source_generation: u64,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub supporting_sha256: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -52,7 +58,7 @@ pub enum VerificationThresholds {
 pub struct CfdThresholds {
     pub convergence: CfdConvergence,
     pub mesh: CfdMeshLimits,
-    pub conservation: BalanceTolerance,
+    pub conservation: MassBalanceTolerance,
     pub bounds: CfdBounds,
     pub reference: ReferenceTolerance,
 }
@@ -61,7 +67,7 @@ pub struct CfdThresholds {
 pub struct FeaThresholds {
     pub convergence: FeaConvergence,
     pub mesh: FeaMeshLimits,
-    pub conservation: BalanceTolerance,
+    pub conservation: ForceBalanceTolerance,
     pub bounds: FeaBounds,
     pub reference: ReferenceTolerance,
 }
@@ -90,6 +96,16 @@ pub struct EvidenceSeries {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MeshQualityOverride {
+    pub engineer: String,
+    pub reason: String,
+    pub recorded_at: String,
+    pub mesh_sha256: String,
+    pub failures: Vec<MeshFailure>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct VerificationReport {
     pub schema_version: u32,
     pub kind: ResultKind,
@@ -99,6 +115,8 @@ pub struct VerificationReport {
     pub checks: Vec<ReportCheck>,
     pub coverage: Coverage,
     pub plots: Vec<EvidenceSeries>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh_quality_override: Option<MeshQualityOverride>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -107,10 +125,20 @@ pub enum ReportError {
     KindMismatch,
     #[error("Verification requires a result ID, source digest, case ID and solver version")]
     InvalidIdentity,
+    #[error(
+        "The last pipeline run did not finish, so the project has no current report. Run the pipeline again"
+    )]
+    UnfinishedRun,
     #[error("The report does not match the project's current result source")]
     SourceMismatch,
+    #[error(
+        "The stored solver report does not record the SHA-256 of {0}, so its evidence cannot be identified. Solve the case again"
+    )]
+    MissingSourceDigest(&'static str),
     #[error("The project has no verification report")]
     MissingReport,
+    #[error("A mesh quality override applies only to a report whose mesh quality check failed")]
+    UnneededOverride,
     #[error("The verification report has an unsupported version or an inconsistent verdict")]
     InvalidReport,
     #[error(transparent)]
@@ -123,11 +151,11 @@ impl VerificationRequest {
     pub fn run(&self) -> Result<VerificationReport, ReportError> {
         let identity = &self.result;
         if identity.id.trim().is_empty()
+            || !is_sha256(&identity.source_sha256)
             || !identity
-                .source_sha256
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit())
-            || identity.source_sha256.len() != 64
+                .supporting_sha256
+                .values()
+                .all(|digest| is_sha256(digest))
             || self.provenance.case_id.trim().is_empty()
             || self.provenance.solver_version.trim().is_empty()
         {
@@ -145,7 +173,7 @@ impl VerificationRequest {
                 )?,
                 record(l.mesh.definition(), cfd_mesh_quality(inputs, &l.mesh))?,
                 record(
-                    l.conservation.cfd_definition(),
+                    l.conservation.definition(),
                     cfd_conservation(inputs, &l.conservation),
                 )?,
                 record(l.bounds.definition(), cfd_bounds(inputs, &l.bounds))?,
@@ -154,6 +182,7 @@ impl VerificationRequest {
                     l.reference.cfd_definition(),
                     cfd_reference_comparison(inputs, &l.reference),
                 )?,
+                record(cfd_accuracy_definition(), cfd_accuracy_range(inputs))?,
             ],
             (
                 VerificationThresholds::CalculixLinearCantilever(l),
@@ -165,7 +194,7 @@ impl VerificationRequest {
                 )?,
                 record(l.mesh.definition(), fea_mesh_quality(inputs, &l.mesh))?,
                 record(
-                    l.conservation.fea_definition(),
+                    l.conservation.definition(),
                     fea_conservation(inputs, &l.conservation),
                 )?,
                 record(l.bounds.definition(), fea_bounds(inputs, &l.bounds))?,
@@ -174,6 +203,7 @@ impl VerificationRequest {
                     l.reference.fea_definition(),
                     fea_reference_comparison(inputs, &l.reference),
                 )?,
+                record(fea_accuracy_definition(), fea_accuracy_range(inputs))?,
             ],
             _ => return Err(ReportError::KindMismatch),
         };
@@ -222,11 +252,34 @@ impl VerificationRequest {
             checks,
             coverage,
             plots,
+            mesh_quality_override: None,
         })
     }
 }
 
 impl VerificationReport {
+    pub fn with_mesh_quality_override(
+        mut self,
+        accepted: MeshQualityOverride,
+    ) -> Result<Self, ReportError> {
+        if !self.mesh_quality_failed() {
+            return Err(ReportError::UnneededOverride);
+        }
+        self.coverage.limitations.push(format!(
+            "The mesh fails its quality limits. {} accepted it at {} for this reason: {}",
+            accepted.engineer, accepted.recorded_at, accepted.reason
+        ));
+        self.mesh_quality_override = Some(accepted);
+        Ok(self)
+    }
+
+    fn mesh_quality_failed(&self) -> bool {
+        self.checks.iter().any(|check| {
+            MESH_QUALITY_CHECKS.contains(&check.id.as_str())
+                && check.outcome.verdict == Verdict::Fail
+        })
+    }
+
     pub fn read_project(loaded: &LoadedProject) -> Result<Self, ReportError> {
         let json = loaded
             .project
@@ -259,10 +312,25 @@ impl VerificationReport {
             .extensions
             .get(SOLVER_EXTENSION)
             .ok_or(ReportError::MissingReport)?;
+        let stored: Value = serde_json::from_str(&json)?;
+        if stored == UNFINISHED_RUN {
+            return Err(ReportError::UnfinishedRun);
+        }
         let report =
-            serde_json::from_str::<Option<Self>>(&json)?.ok_or(ReportError::MissingReport)?;
-        report.validate()?;
+            serde_json::from_value::<Option<Self>>(stored)?.ok_or(ReportError::MissingReport)?;
+        report.validate_solver_report()?;
         Ok(report)
+    }
+
+    pub fn mark_unfinished_run(
+        mut project: PreviewProject,
+        path: &Path,
+    ) -> Result<(), ReportError> {
+        project
+            .extensions
+            .insert(SOLVER_EXTENSION, &serde_json::to_string(UNFINISHED_RUN)?)?;
+        project.save_atomic(path)?;
+        Ok(())
     }
 
     pub fn store_solver_project(
@@ -270,7 +338,7 @@ impl VerificationReport {
         mut project: PreviewProject,
         path: &Path,
     ) -> Result<(), ReportError> {
-        self.validate()?;
+        self.validate_solver_report()?;
         project
             .extensions
             .insert(SOLVER_EXTENSION, &serde_json::to_string(self)?)?;
@@ -280,10 +348,37 @@ impl VerificationReport {
 
     pub fn validate(&self) -> Result<(), ReportError> {
         if self.schema_version != REPORT_VERSION
-            || self.checks.len() != 6
+            || !self.has_every_check()
             || self.verdict != worst(&self.checks)
+            || (self.mesh_quality_override.is_some() && !self.mesh_quality_failed())
         {
             return Err(ReportError::InvalidReport);
+        }
+        Ok(())
+    }
+
+    fn has_every_check(&self) -> bool {
+        const SHARED_CHECKS: usize = 6;
+        let judged_by_reference = || {
+            self.checks.iter().any(|check| {
+                check.id.ends_with(".reference-comparison")
+                    && check.outcome.verdict != Verdict::NotApplicable
+            })
+        };
+        self.checks.len() == SHARED_CHECKS + 1
+            || (self.checks.len() == SHARED_CHECKS && judged_by_reference())
+    }
+
+    pub fn validate_solver_report(&self) -> Result<(), ReportError> {
+        self.validate()?;
+        if self.kind == ResultKind::CalculixLinearCantilever
+            && !self
+                .result
+                .supporting_sha256
+                .get(CALCULIX_FORCE_TABLE)
+                .is_some_and(|digest| is_sha256(digest))
+        {
+            return Err(ReportError::MissingSourceDigest(CALCULIX_FORCE_TABLE));
         }
         Ok(())
     }
@@ -297,6 +392,10 @@ impl VerificationReport {
         }
         Ok(())
     }
+}
+
+fn is_sha256(digest: &str) -> bool {
+    digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 fn record<T: Serialize>(

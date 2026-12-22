@@ -197,7 +197,7 @@ fn rejects_stale_generation_and_reports_missing_interpreter() {
 #[test]
 fn optional_real_vtk_worker_runs_under_supervisor() {
     let Some(python) = std::env::var_os("ISOGAZE_VTK_PYTHON") else {
-        eprintln!("VTK supervisor test skipped: set ISOGAZE_VTK_PYTHON");
+        isogaze_test_support::skip("the VTK supervisor test: set ISOGAZE_VTK_PYTHON");
         return;
     };
     let dir = TestDir::new();
@@ -408,11 +408,13 @@ fn confined_openfoam_catalog_rejects_denied_boundary_read() {
     use std::os::unix::fs::symlink;
 
     let Some(python) = std::env::var_os("ISOGAZE_VTK_PYTHON") else {
-        eprintln!("skipping confined OpenFOAM catalog test: set ISOGAZE_VTK_PYTHON");
+        isogaze_test_support::skip("confined OpenFOAM catalog test: set ISOGAZE_VTK_PYTHON");
         return;
     };
     if !FilesystemConfinement::available() {
-        eprintln!("skipping confined OpenFOAM catalog test: filesystem confinement unavailable");
+        isogaze_test_support::skip(
+            "confined OpenFOAM catalog test: filesystem confinement unavailable",
+        );
         return;
     }
     let dir = TestDir::new();

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "geometry": "cantilever.step",
+  "solver": "calculix",
+  "maximum_size_m": 0.02,
+  "boundaries": [
+    { "name": "root", "select": { "by": "plane", "axis": "x", "at_m": 0.0 } },
+    { "name": "tip", "select": { "by": "plane", "axis": "x", "at_m": 1.0 } },
+    { "name": "sides", "select": { "by": "remaining" } }
+  ],
+  "volumes": [{ "name": "beam", "select": { "by": "remaining" } }]
+}

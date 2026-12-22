@@ -1,0 +1,852 @@
+use super::{MeshJob, MeshProgress, MeshRequest, MeshResult, ProgressParser, msh};
+use crate::{
+    CellFace, Docker, Element, MeshQuality, SolveError, SolveLimits, Solver, VolumeMesh, calculix,
+    docker::{ContainerJob, ContainerRun, Staging},
+    solid::Elements,
+    write_calculix_mesh, write_poly_mesh,
+};
+use isogaze_core::graph::{CancellationToken, StageOperation};
+use isogaze_verify::FeaMeshQuality;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase07/mesh")
+}
+
+fn installed(
+    label: &str,
+    discover: impl FnOnce(&Docker) -> Result<(), SolveError>,
+) -> Option<Docker> {
+    match Docker::local().and_then(|docker| {
+        discover(&docker)?;
+        Ok(docker)
+    }) {
+        Ok(docker) => Some(docker),
+        Err(error @ (SolveError::Unavailable(_) | SolveError::Unsupported(_))) => {
+            isogaze_test_support::skip(format!("{label}: {error}"));
+            None
+        }
+        Err(error) => panic!("{error}"),
+    }
+}
+
+fn gmsh() -> Option<Docker> {
+    installed("gmsh", |docker| {
+        docker
+            .discover_gmsh(&CancellationToken::default())
+            .map(drop)
+    })
+}
+
+fn gmsh_and(solver: Solver) -> Option<Docker> {
+    installed("gmsh with a solver", |docker| {
+        let token = CancellationToken::default();
+        docker.discover_gmsh(&token)?;
+        docker.discover(solver, &token).map(drop)
+    })
+}
+
+fn run(docker: &Docker, job: &MeshJob) -> Result<MeshResult, SolveError> {
+    docker.mesh(
+        &job.stage()?,
+        job,
+        &fixtures(),
+        SolveLimits::default(),
+        &CancellationToken::default(),
+    )
+}
+
+fn fixture(docker: &Docker, name: &str) -> MeshResult {
+    let result = run(docker, &MeshJob::read(&fixtures().join(name)).unwrap()).unwrap();
+    println!(
+        "{name}: {} points, {} elements, {:?}, {:?}, mesher {} ms, connector {} ms, container peak {:?}",
+        result.mesh.points().len(),
+        result.mesh.cells().len(),
+        result.quality,
+        result.mesh.regions(),
+        result.provenance.mesher_wall_ms,
+        result.provenance.connector_wall_ms,
+        result.provenance.container_peak_bytes,
+    );
+    result
+}
+
+fn in_solver(
+    docker: &Docker,
+    solver: Solver,
+    script: &str,
+    prepare: impl FnOnce(&Path),
+) -> (ContainerRun, Staging) {
+    let token = CancellationToken::default();
+    let staging = Staging::new(&fixtures(), "isogaze-mesh-test-").unwrap();
+    prepare(&staging.input());
+    let run = docker
+        .run_container(
+            &ContainerJob {
+                image: solver.image(),
+                version: solver.version(),
+                platform: crate::docker::platform(solver),
+                script,
+                staging: &staging,
+                started: Instant::now(),
+                wall_time: Duration::from_secs(120),
+            },
+            &token,
+            |_| None::<()>,
+            |()| {},
+        )
+        .unwrap();
+    (run, staging)
+}
+
+fn measure(mesh: &VolumeMesh, name: &str) -> f64 {
+    mesh.regions()
+        .into_iter()
+        .find(|region| region.name == name)
+        .unwrap()
+        .measure
+}
+
+#[test]
+fn step_pipe_exports_a_poly_mesh_that_check_mesh_accepts() {
+    require_accepted_pipe("pipe.json", Element::Tetrahedron4, "tetrahedra:");
+}
+
+#[test]
+fn swept_step_pipe_exports_prisms_that_check_mesh_accepts() {
+    require_accepted_pipe("pipe-swept.json", Element::Wedge6, "prisms:");
+}
+
+fn require_accepted_pipe(request: &str, element: Element, cell_count: &str) {
+    let Some(docker) = gmsh_and(Solver::OpenFoam) else {
+        return;
+    };
+    let result = fixture(&docker, request);
+    let mesh = &result.mesh;
+    let disc = std::f64::consts::PI * 0.005_f64.powi(2);
+    assert_eq!(mesh.element(), element);
+    assert!(mesh.unassigned_faces().is_empty());
+    for (name, exact) in [
+        ("inlet", disc),
+        ("outlet", disc),
+        ("wall", 2. * std::f64::consts::PI * 0.005 * 0.1),
+        ("fluid", disc * 0.1),
+    ] {
+        assert!((measure(mesh, name) / exact - 1.).abs() < 0.02, "{name}");
+    }
+
+    let script = r#"
+set +e
+source /usr/lib/openfoam/openfoam2412/etc/bashrc
+set -e
+cp -R /input/. /work/
+checkMesh -constant
+"#;
+    let (run, _staging) = in_solver(&docker, Solver::OpenFoam, script, |input| {
+        write_poly_mesh(mesh, &["wall".into()], input).unwrap();
+        fs::create_dir(input.join("system")).unwrap();
+        for (object, body) in [
+            (
+                "controlDict",
+                "startFrom startTime; startTime 0; stopAt endTime; endTime 1; deltaT 1; writeInterval 1;",
+            ),
+            (
+                "fvSchemes",
+                "gradSchemes { default Gauss linear; } divSchemes {} laplacianSchemes {}",
+            ),
+            ("fvSolution", "solvers {}"),
+        ] {
+            fs::write(
+                input.join("system").join(object),
+                format!("FoamFile {{ version 2.0; format ascii; class dictionary; object {object}; }}\n{body}\n"),
+            )
+            .unwrap();
+        }
+    });
+    println!("{}", run.log);
+    assert_eq!(run.exit_code, 0);
+    assert!(run.log.contains("Mesh OK."));
+    let count = |label: &str| -> usize {
+        run.log
+            .lines()
+            .find_map(|line| line.trim().strip_prefix(label)?.trim().parse().ok())
+            .unwrap()
+    };
+    assert_eq!(count("points:"), mesh.points().len());
+    assert_eq!(count("cells:"), mesh.cells().len());
+    assert_eq!(count(cell_count), mesh.cells().len());
+    for region in mesh.boundaries() {
+        assert!(run.log.lines().any(|line| {
+            let columns: Vec<_> = line.split_whitespace().collect();
+            columns.first() == Some(&region.name.as_str())
+                && columns.get(1) == Some(&region.faces.len().to_string().as_str())
+        }));
+    }
+    let checked = crate::openfoam::mesh_quality(&run.log).unwrap();
+    let MeshQuality::OpenFoam(ours) = result.quality else {
+        panic!()
+    };
+    println!("checkMesh {checked:?}\nisogaze   {ours:?}");
+    for (ours, theirs) in [
+        (ours.minimum_volume_m3, checked.minimum_volume_m3),
+        (
+            ours.maximum_non_orthogonality_deg,
+            checked.maximum_non_orthogonality_deg,
+        ),
+        (ours.maximum_skewness, checked.maximum_skewness),
+        (ours.maximum_aspect_ratio, checked.maximum_aspect_ratio),
+    ] {
+        assert!((ours / theirs - 1.).abs() < 1e-4, "{ours} versus {theirs}");
+    }
+}
+
+fn print_distribution(mesh: &VolumeMesh) {
+    let qualities: Vec<_> = mesh
+        .cells()
+        .map(|cell| {
+            let cell = std::array::from_fn(|node| cell[node] as usize);
+            let element = Elements::QuadraticTetrahedra(vec![cell]);
+            calculix::mesh_quality(mesh.points(), &element).unwrap()
+        })
+        .collect();
+    let percentiles = |label: &str, value: fn(&FeaMeshQuality) -> f64| {
+        let mut values: Vec<_> = qualities.iter().map(value).collect();
+        values.sort_by(f64::total_cmp);
+        let at = |percent: usize| values[(values.len() - 1) * percent / 100];
+        println!(
+            "{label}: min {:.4} p5 {:.4} p50 {:.4} p95 {:.4} p99 {:.4} max {:.4}",
+            at(0),
+            at(5),
+            at(50),
+            at(95),
+            at(99),
+            at(100)
+        );
+    };
+    percentiles("distortion", |element| element.maximum_distortion);
+    percentiles("scaled jacobian", |element| element.minimum_scaled_jacobian);
+    percentiles("aspect ratio", |element| element.maximum_aspect_ratio);
+    println!(
+        "distortion above 0.5: {} of {}",
+        qualities
+            .iter()
+            .filter(|element| element.maximum_distortion > 0.5)
+            .count(),
+        qualities.len()
+    );
+}
+
+#[test]
+fn step_meshes_meet_the_verification_limits_at_three_sizes() {
+    let Some(docker) = gmsh() else {
+        return;
+    };
+    for (name, sizes) in [
+        ("cantilever.json", [0.02, 0.015, 0.01]),
+        ("pipe.json", [0.0016, 0.0012, 0.001]),
+    ] {
+        for size in sizes {
+            let source = MeshJob::read(&fixtures().join(name)).unwrap();
+            let mut request = source.request().clone();
+            request.maximum_size_m = size;
+            let result = run(&docker, &MeshJob::new(request, &fixtures()).unwrap()).unwrap();
+            println!(
+                "{name} at {size} m on {}: {} elements, {:?}",
+                result.provenance.platform,
+                result.mesh.cells().len(),
+                result.quality
+            );
+            match result.quality {
+                MeshQuality::Calculix(quality) => {
+                    assert!(quality.minimum_scaled_jacobian >= 0.2);
+                    assert!(quality.maximum_distortion <= 0.75);
+                    assert!(quality.maximum_aspect_ratio <= 20.);
+                }
+                MeshQuality::OpenFoam(quality) => {
+                    assert!(quality.minimum_volume_m3 > 0.);
+                    assert!(quality.maximum_non_orthogonality_deg <= 70.);
+                    assert!(quality.maximum_skewness <= 4.);
+                    assert!(quality.maximum_aspect_ratio <= 250.);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn step_cantilever_bends_correctly_in_calculix() {
+    let Some(docker) = gmsh_and(Solver::Calculix) else {
+        return;
+    };
+    let result = fixture(&docker, "cantilever.json");
+    let mesh = &result.mesh;
+    assert_eq!(mesh.element(), Element::Tetrahedron10);
+    for (name, exact) in [("root", 0.0016), ("tip", 0.0016), ("beam", 0.0016)] {
+        assert!((measure(mesh, name) / exact - 1.).abs() < 1e-9, "{name}");
+    }
+    assert!(mesh.unassigned_faces().is_empty());
+    print_distribution(mesh);
+    let MeshQuality::Calculix(quality) = result.quality else {
+        panic!()
+    };
+    assert!(quality.minimum_scaled_jacobian > 0.);
+
+    let tip = mesh
+        .boundaries()
+        .iter()
+        .find(|region| region.name == "tip")
+        .unwrap();
+    let mut deck = String::from(
+        "*INCLUDE, INPUT=mesh.inp\n*MATERIAL, NAME=STEEL\n*ELASTIC\n210e9,0.3\n*SOLID SECTION, ELSET=BEAM, MATERIAL=STEEL\n*BOUNDARY\nROOT,1,3\n*STEP\n*STATIC\n*CLOAD\n",
+    );
+    let area = measure(mesh, "tip");
+    for &face in &tip.faces {
+        let share = 100. * mesh.face_area(face) / area / 3.;
+        for node in &mesh.face_nodes(face)[3..] {
+            deck.push_str(&format!("{},3,{:.10e}\n", node + 1, -share));
+        }
+    }
+    let printed = "*NODE PRINT, NSET=TIP\nU\n*NODE PRINT, NSET=ROOT, TOTALS=ONLY\nRF\n*END STEP\n";
+    deck.push_str(printed);
+    deck.push_str("*STEP\n*STATIC\n*CLOAD, OP=NEW\n*DSLOAD\nTIP,P,-1e6\n");
+    deck.push_str(printed);
+    let (run, staging) = in_solver(
+        &docker,
+        Solver::Calculix,
+        "cp /input/* .\nccx -i beam",
+        |input| {
+            write_calculix_mesh(mesh, &input.join("mesh.inp")).unwrap();
+            fs::write(input.join("beam.inp"), &deck).unwrap();
+        },
+    );
+    println!("{}", run.log);
+    assert_eq!(run.exit_code, 0);
+    assert!(run.log.contains("Job finished"));
+    assert!(!run.log.contains("*ERROR"));
+    assert!(!run.log.contains("*WARNING"));
+
+    let output = fs::read_to_string(staging.work().join("beam.dat")).unwrap();
+    let tables: Vec<Vec<Vec<f64>>> = output
+        .split(" for set ")
+        .skip(1)
+        .map(|table| {
+            table
+                .lines()
+                .skip(1)
+                .map(|line| {
+                    line.split_whitespace()
+                        .filter_map(|value| value.parse().ok())
+                        .collect::<Vec<_>>()
+                })
+                .filter(|row| row.len() >= 3)
+                .collect()
+        })
+        .collect();
+    let [bending, shear_reaction, _, axial_reaction] = tables.as_slice() else {
+        panic!("{output}")
+    };
+    assert_eq!(bending.len(), mesh.boundary_nodes(tip).len());
+    let deflection = bending.iter().map(|row| row[3]).sum::<f64>() / bending.len() as f64;
+    let expected = -100. / (3. * 210e9 * (0.04_f64.powi(4) / 12.));
+    println!(
+        "tip {deflection:e} m versus {expected:e} m, reactions {shear_reaction:?} {axial_reaction:?}"
+    );
+    assert!((deflection / expected - 1.).abs() < 0.03);
+    assert!((shear_reaction[0][2] - 100.).abs() < 0.01);
+    assert!((axial_reaction[0][0] + 1e6 * 0.0016).abs() < 0.1);
+}
+
+fn request(geometry: &str, boundaries: &str) -> MeshRequest {
+    serde_json::from_str(&format!(
+        r#"{{"version":1,"geometry":"{geometry}","solver":"open_foam","maximum_size_m":0.5,
+            "boundaries":[{boundaries}],"volumes":[]}}"#
+    ))
+    .unwrap()
+}
+
+const GEO: &str = "SetFactory(\"OpenCASCADE\");\nBox(1) = {0, 0, 0, 1, 1, 1};\nBox(2) = {1, 0, 0, 1, 1, 1};\nCoherence;\nPhysical Volume(\"left\") = {1};\nPhysical Volume(\"right\") = {2};\n";
+
+#[test]
+fn geo_groups_and_selections_name_the_regions_together() {
+    let Some(docker) = gmsh() else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("boxes.geo"), GEO).unwrap();
+    let request = request(
+        "boxes.geo",
+        r#"{"name":"inlet","select":{"by":"box","minimum_m":[0,0,0],"maximum_m":[0,1,1]}},
+           {"name":"rest","select":{"by":"remaining"}}"#,
+    );
+    let result = run(&docker, &MeshJob::new(request, root.path()).unwrap()).unwrap();
+    for (name, exact) in [("inlet", 1.), ("rest", 9.), ("left", 1.), ("right", 1.)] {
+        assert!((measure(&result.mesh, name) - exact).abs() < 1e-9, "{name}");
+    }
+    assert!(
+        result
+            .progress
+            .contains(&MeshProgress::Dimension { dimension: 3 })
+    );
+    let dataset = result.mesh.dataset(1).unwrap();
+    assert_eq!(dataset.points.len(), result.mesh.points().len());
+    assert_eq!(dataset.cells.types.len(), result.mesh.cells().len());
+
+    let path = root.path().join("mesh.json");
+    let token = CancellationToken::default();
+    result.publish(&path, &token).unwrap();
+    assert_eq!(
+        MeshResult::read(&path).unwrap().mesh.regions(),
+        result.mesh.regions()
+    );
+    assert!(result.publish(&path, &token).is_err());
+}
+
+#[test]
+fn ambiguous_or_incomplete_selections_are_refused() {
+    let Some(docker) = gmsh() else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("boxes.geo"), GEO).unwrap();
+    fs::write(
+        root.path().join("apart.geo"),
+        "SetFactory(\"OpenCASCADE\"); Box(1) = {0,0,0,1,1,1}; Box(2) = {1,0,0,1,1,1}; Physical Volume(\"both\") = {1,2};",
+    )
+    .unwrap();
+    let low = r#"{"name":"low","select":{"by":"plane","axis":"x","at_m":0}}"#;
+    let everything = r#"{"name":"all","select":{"by":"remaining"}}"#;
+    for (geometry, boundaries, reason) in [
+        ("boxes.geo", low.to_string(), "surfaces without a region"),
+        (
+            "boxes.geo",
+            format!("{low},{}", low.replace("low", "again")),
+            "belongs to both",
+        ),
+        (
+            "boxes.geo",
+            format!(
+                r#"{{"name":"off","select":{{"by":"plane","axis":"y","at_m":5}}}},{everything}"#
+            ),
+            "region off selects no surface",
+        ),
+        (
+            "boxes.geo",
+            format!(
+                r#"{{"name":"shared","select":{{"by":"plane","axis":"x","at_m":1}}}},{everything}"#
+            ),
+            "region shared selects no surface",
+        ),
+        ("apart.geo", everything.to_string(), "2 disconnected bodies"),
+    ] {
+        let job = MeshJob::new(request(geometry, &boundaries), root.path()).unwrap();
+        let error = run(&docker, &job).unwrap_err();
+        assert!(
+            matches!(&error, SolveError::InvalidMesh(message) if message.contains(reason)),
+            "{reason}: {error}"
+        );
+    }
+}
+
+#[test]
+fn a_volume_that_is_not_a_straight_sweep_is_refused() {
+    let Some(docker) = gmsh() else {
+        return;
+    };
+    let mut request = MeshJob::read(&fixtures().join("pipe-swept.json"))
+        .unwrap()
+        .request()
+        .clone();
+    request.sweep.as_mut().unwrap().to = "wall".into();
+    let error = run(&docker, &MeshJob::new(request, &fixtures()).unwrap()).unwrap_err();
+    assert!(
+        matches!(&error, SolveError::InvalidMesh(message) if message.contains("does not reproduce it")),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_sweep_without_layers_needs_a_density_to_set_them() {
+    let mut request = MeshJob::read(&fixtures().join("pipe-swept.json"))
+        .unwrap()
+        .request()
+        .clone();
+    request.sweep.as_mut().unwrap().layers = None;
+    assert!(MeshJob::new(request.clone(), &fixtures()).is_ok());
+    request.edges_per_turn = None;
+    let error = MeshJob::new(request, &fixtures()).unwrap_err();
+    assert!(error.to_string().contains("edges_per_turn"), "{error}");
+}
+
+fn swept_faces_and_layers(docker: &Docker, solid: &str, ends: [&str; 3]) -> [usize; 2] {
+    let root = tempfile::tempdir().unwrap();
+    let [inlet, outlet, wall] = ends;
+    fs::write(
+        root.path().join("part.geo"),
+        format!(
+            "SetFactory(\"OpenCASCADE\");\n{solid}\nPhysical Surface(\"inlet\") = {{{inlet}}};\nPhysical Surface(\"outlet\") = {{{outlet}}};\nPhysical Surface(\"wall\") = {{{wall}}};\nPhysical Volume(\"fluid\") = {{1}};\n"
+        ),
+    )
+    .unwrap();
+    let request: MeshRequest = serde_json::from_value(serde_json::json!({
+        "version": 1, "geometry": "part.geo", "solver": "open_foam",
+        "maximum_size_m": 0.5, "edges_per_turn": 20,
+        "sweep": {"from": "inlet", "to": "outlet"}
+    }))
+    .unwrap();
+    let result = run(docker, &MeshJob::new(request, root.path()).unwrap()).unwrap();
+    let faces = result
+        .mesh
+        .regions()
+        .into_iter()
+        .find(|region| region.name == "inlet")
+        .unwrap()
+        .elements;
+    [faces, result.mesh.cells().len() / faces]
+}
+
+#[test]
+fn swept_sections_get_the_density_of_a_circle_with_their_hydraulic_diameter() {
+    let Some(docker) = gmsh() else {
+        return;
+    };
+    let box_ends = ["5", "6", "1, 2, 3, 4"];
+    let faces_and_layers = |solid: &str, ends| swept_faces_and_layers(&docker, solid, ends);
+    let circle = faces_and_layers("Cylinder(1) = {0, 0, 0, 0, 0, 5, 0.5};", ["3", "2", "1"]);
+    let square = faces_and_layers("Box(1) = {0, 0, 0, 1, 1, 5};", box_ends);
+    let flat = faces_and_layers("Box(1) = {0, 0, 0, 3, 0.6, 5};", box_ends);
+    assert_eq!([circle[1], square[1], flat[1]], [4, 4, 4]);
+    let edge = std::f64::consts::PI / 20.;
+    let expected = |area: f64| area / (3_f64.sqrt() / 4. * edge.powi(2));
+    for (faces, area) in [
+        (circle[0], std::f64::consts::PI / 4.),
+        (square[0], 1.),
+        (flat[0], 1.8),
+    ] {
+        let ratio = faces as f64 / expected(area);
+        assert!((0.9..1.5).contains(&ratio), "{faces} faces, ratio {ratio}");
+    }
+}
+
+#[test]
+fn cancellation_and_wall_time_stop_the_mesher_and_clean_up() {
+    let Some(docker) = gmsh() else {
+        return;
+    };
+    let mut request = MeshJob::read(&fixtures().join("pipe.json"))
+        .unwrap()
+        .request()
+        .clone();
+    request.maximum_size_m = 0.0003;
+    let job = MeshJob::new(request, &fixtures()).unwrap();
+    let staging = tempfile::tempdir().unwrap();
+    let token = CancellationToken::default();
+    let mut cancelled_at = None;
+    let error = docker
+        .mesh_with_progress(
+            &job.stage().unwrap(),
+            &job,
+            staging.path(),
+            SolveLimits::default(),
+            &token,
+            |_| {
+                cancelled_at.get_or_insert_with(Instant::now);
+                token.cancel();
+            },
+        )
+        .unwrap_err();
+    let stopped = cancelled_at
+        .unwrap_or_else(|| panic!("no live progress before {error}"))
+        .elapsed();
+    println!("stopped {stopped:?} after cancellation");
+    assert!(matches!(error, SolveError::Cancelled), "{error}");
+    assert!(stopped < Duration::from_secs(5));
+    assert_eq!(fs::read_dir(staging.path()).unwrap().count(), 0);
+
+    let error = docker
+        .mesh(
+            &job.stage().unwrap(),
+            &job,
+            staging.path(),
+            SolveLimits {
+                wall_time: Duration::from_millis(1500),
+            },
+            &CancellationToken::default(),
+        )
+        .unwrap_err();
+    assert!(matches!(error, SolveError::Budget(_)), "{error}");
+    assert_eq!(fs::read_dir(staging.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn requests_outside_the_contract_are_refused_before_launch() {
+    let root = tempfile::tempdir().unwrap();
+    let inside = root.path().join("inside");
+    fs::create_dir(&inside).unwrap();
+    fs::copy(fixtures().join("pipe.step"), root.path().join("pipe.step")).unwrap();
+    fs::copy(fixtures().join("pipe.step"), inside.join("pipe.step")).unwrap();
+    fs::write(inside.join("fake.step"), "Point(1) = {0,0,0};").unwrap();
+    fs::write(inside.join("pipe.brep"), "x").unwrap();
+    fs::write(inside.join("shell.geo"), "SystemCall \"id\";").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(root.path().join("pipe.step"), inside.join("link.step")).unwrap();
+    let valid = serde_json::json!({
+        "version": 1, "geometry": "pipe.step", "solver": "open_foam", "maximum_size_m": 0.001,
+        "boundaries": [{"name": "wall", "select": {"by": "remaining"}}],
+        "volumes": [{"name": "fluid", "select": {"by": "remaining"}}]
+    });
+    let read = |field: &str, value: serde_json::Value| {
+        let mut changed = valid.clone();
+        changed[field] = value;
+        let path = inside.join("request.json");
+        fs::write(&path, changed.to_string()).unwrap();
+        MeshJob::read(&path)
+    };
+    assert!(read("version", 1.into()).is_ok());
+    for (field, value) in [
+        ("version", 2.into()),
+        ("geometry", "../pipe.step".into()),
+        (
+            "geometry",
+            root.path().join("pipe.step").to_str().unwrap().into(),
+        ),
+        #[cfg(unix)]
+        ("geometry", "link.step".into()),
+        ("geometry", "fake.step".into()),
+        ("geometry", "pipe.brep".into()),
+        ("geometry", "shell.geo".into()),
+        ("solver", "gmsh".into()),
+        ("maximum_size_m", 0.into()),
+        ("selection_tolerance_m", (-1).into()),
+        ("command", "id".into()),
+        ("edges_per_turn", 5.into()),
+        (
+            "sweep",
+            serde_json::json!({"from": "wall", "to": "wall", "layers": 4}),
+        ),
+        (
+            "sweep",
+            serde_json::json!({"from": "wall", "to": "outlet", "layers": 4}),
+        ),
+        ("volumes", serde_json::json!([])),
+        (
+            "volumes",
+            serde_json::json!([{"name": "WALL", "select": {"by": "remaining"}}]),
+        ),
+        (
+            "volumes",
+            serde_json::json!([{"name": "a b", "select": {"by": "remaining"}}]),
+        ),
+        (
+            "volumes",
+            serde_json::json!([{"name": "a", "select": {"by": "plane", "axis": "x", "at_m": 0}}]),
+        ),
+        (
+            "boundaries",
+            serde_json::json!([{"name": "a", "select": {"by": "remaining"}}, {"name": "b", "select": {"by": "remaining"}}]),
+        ),
+        (
+            "boundaries",
+            serde_json::json!([{"name": "a", "select": {"by": "box", "minimum_m": [1, 0, 0], "maximum_m": [0, 1, 1]}}]),
+        ),
+    ] {
+        let error = read(field, value.clone()).map(drop).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                SolveError::InvalidMesh(_) | SolveError::Unsupported(_)
+            ),
+            "{field} {value}: {error}"
+        );
+    }
+}
+
+#[test]
+fn stage_signature_follows_the_geometry_and_request() {
+    let root = tempfile::tempdir().unwrap();
+    let step = fs::read(fixtures().join("pipe.step")).unwrap();
+    let request = MeshJob::read(&fixtures().join("pipe.json"))
+        .unwrap()
+        .request()
+        .clone();
+    let signature = |request: &MeshRequest, geometry: &[u8]| {
+        fs::write(root.path().join("pipe.step"), geometry).unwrap();
+        let stage = MeshJob::new(request.clone(), root.path())
+            .unwrap()
+            .stage()
+            .unwrap();
+        assert!(matches!(stage, StageOperation::Mesh(_)));
+        stage.content_signature()
+    };
+    let original = signature(&request, &step);
+    assert_eq!(original, signature(&request, &step));
+    assert_ne!(original, signature(&request, &[&step[..], b"\n"].concat()));
+    let mut finer = request.clone();
+    finer.maximum_size_m /= 2.;
+    assert_ne!(original, signature(&finer, &step));
+}
+
+const TWO_TETRAHEDRA: &str = "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n5\n3 0 0 0\n4 1 0 0\n5 0 1 0\n6 0 0 1\n9 1 1 1\n$EndNodes\n$Elements\n4\n1 2 2 1 1 3 5 4\n2 2 2 2 2 4 5 9\n3 4 2 1 1 3 4 5 6\n4 4 2 2 2 4 9 5 6\n$EndElements\n";
+
+fn two_tetrahedra(text: &str) -> Result<VolumeMesh, SolveError> {
+    let names = |names: [&str; 2]| names.map(String::from);
+    msh::read(
+        text,
+        Element::Tetrahedron4,
+        &names(["floor", "side"]),
+        &names(["near", "far"]),
+    )
+}
+
+#[test]
+fn msh_read_back_keeps_region_names_on_element_faces() {
+    let mesh = two_tetrahedra(TWO_TETRAHEDRA).unwrap();
+    assert_eq!(mesh.points().len(), 5);
+    assert_eq!(mesh.boundaries()[0].name, "floor");
+    assert_eq!(mesh.boundaries()[0].faces, [CellFace(0, 0)]);
+    assert_eq!(mesh.boundaries()[1].faces, [CellFace(1, 0)]);
+    assert_eq!(mesh.volumes()[1].cells, [1]);
+    assert_eq!(mesh.unassigned_faces().len(), 4);
+
+    for (from, to) in [
+        ("$Nodes\n5", "$Nodes\n99999999999"),
+        ("3 0 0 0", "3 0 nan 0"),
+        ("4 1 0 0", "3 1 0 0"),
+        ("1 2 2 1 1 3 5 4", "1 2 2 7 1 3 5 4"),
+        ("1 2 2 1 1 3 5 4", "1 2 2 0 1 3 5 4"),
+        ("1 2 2 1 1 3 5 4", "1 2 9999999999 1 1 3 5 4"),
+        ("1 2 2 1 1 3 5 4", "1 2 2 1 1 4 5 6"),
+        ("1 2 2 1 1 3 5 4", "1 3 2 1 1 3 5 4 6"),
+        ("4 4 2 2 2 4 9 5 6", "4 4 2 2 2 9 4 5 6"),
+        ("4 4 2 2 2 4 9 5 6", "4 4 2 2 2 4 88 5 6"),
+        ("$EndElements\n", ""),
+    ] {
+        assert!(
+            two_tetrahedra(&TWO_TETRAHEDRA.replacen(from, to, 1)).is_err(),
+            "{to}"
+        );
+    }
+}
+
+#[test]
+fn exports_refuse_a_mesh_made_for_the_other_solver() {
+    let root = tempfile::tempdir().unwrap();
+    let mesh = two_tetrahedra(TWO_TETRAHEDRA).unwrap();
+    assert!(matches!(
+        write_calculix_mesh(&mesh, &root.path().join("mesh.inp")),
+        Err(SolveError::Unsupported(_))
+    ));
+    assert!(matches!(
+        write_poly_mesh(&mesh, &[], root.path()),
+        Err(SolveError::InvalidMesh(message)) if message.contains("4 boundary faces")
+    ));
+}
+
+#[test]
+fn log_text_becomes_typed_progress_only() {
+    let mut parser = ProgressParser::default();
+    let events: Vec<_> = [
+        "Info    : [ 10%] Meshing curve 1 (Line)",
+        "Info    : Meshing 2D...\n",
+        "Info    : [ 40%] Meshing surface 2 (Plane)\n",
+        "Info    : Meshing 9D...",
+        "Info    : 8104 nodes 45661 elements",
+        "Warning : Meshing 3D...",
+        "rm -rf /",
+    ]
+    .into_iter()
+    .filter_map(|line| parser.line(line))
+    .collect();
+    assert_eq!(
+        events,
+        [
+            MeshProgress::Dimension { dimension: 2 },
+            MeshProgress::Percent {
+                dimension: 2,
+                percent: 40
+            },
+            MeshProgress::Generated {
+                nodes: 8104,
+                elements: 45661
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_missing_runtime_reports_gmsh_unavailable() {
+    let root = tempfile::tempdir().unwrap();
+    let docker = Docker::new(root.path().join("absent"), root.path().join("socket"));
+    let token = CancellationToken::default();
+    let job = MeshJob::read(&fixtures().join("pipe.json")).unwrap();
+    assert!(matches!(
+        docker.discover_gmsh(&token),
+        Err(SolveError::Unavailable(_))
+    ));
+    assert!(matches!(
+        docker.mesh(
+            &job.stage().unwrap(),
+            &job,
+            root.path(),
+            SolveLimits::default(),
+            &token
+        ),
+        Err(SolveError::Unavailable(_))
+    ));
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn container_exit_reasons_are_typed() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let executable = root.path().join("docker");
+    let socket = root.path().join("socket");
+    fs::write(&socket, []).unwrap();
+    let job = MeshJob::read(&fixtures().join("pipe.json")).unwrap();
+    let outcome = |start: &str| {
+        fs::write(
+            &executable,
+            format!(
+                "#!/bin/sh\nshift 4\ncase \"$1\" in\nimage) echo {} ;;\nstart) {start} ;;\nesac\n",
+                crate::docker::native_platform()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        Docker::new(executable.clone(), socket.clone())
+            .mesh(
+                &job.stage().unwrap(),
+                &job,
+                root.path(),
+                SolveLimits::default(),
+                &CancellationToken::default(),
+            )
+            .unwrap_err()
+    };
+    let wrong_version = outcome("exit 78");
+    assert!(
+        matches!(&wrong_version, SolveError::Unsupported(message) if message.contains("4.15.2")),
+        "{wrong_version}"
+    );
+    let refused = outcome("echo '*ERROR region tip selects no surface'; exit 65");
+    assert!(
+        matches!(&refused, SolveError::InvalidMesh(message) if message == "region tip selects no surface"),
+        "{refused}"
+    );
+    let out_of_memory = outcome("echo 'isogaze_container_peak_bytes 268435456'; exit 137");
+    assert!(
+        matches!(&out_of_memory, SolveError::Budget(message) if message == "container memory"),
+        "{out_of_memory}"
+    );
+    let failed = outcome("echo '*ERROR gmsh: broken shell'; exit 1");
+    assert!(
+        matches!(&failed, SolveError::Failed(message) if message.contains("broken shell")),
+        "{failed}"
+    );
+}

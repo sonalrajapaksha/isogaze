@@ -7,6 +7,8 @@ use isogaze_core::{
 
 use crate::{ErrorCode, ToolError};
 
+const MAX_TOOL_MESSAGE_CHARACTERS: usize = 4096;
+
 impl std::fmt::Display for ToolError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(formatter, "{:?}: {}", self.code, self.message)
@@ -40,16 +42,25 @@ impl ToolError {
     }
 
     pub(crate) fn solve(error: isogaze_pipeline::SolveError) -> Self {
-        use isogaze_pipeline::SolveError;
+        use isogaze_pipeline::{CaseError, SolveError};
         Self::new(
             match error {
-                SolveError::Unavailable(_) | SolveError::Unsupported(_) => ErrorCode::Unsupported,
-                SolveError::InvalidCase(_) => ErrorCode::InvalidInput,
+                SolveError::Unavailable(_)
+                | SolveError::Unsupported(_)
+                | SolveError::Case(CaseError::UnsupportedVersion { .. }) => ErrorCode::Unsupported,
+                SolveError::InvalidCase(_)
+                | SolveError::InvalidMesh(_)
+                | SolveError::MeshQuality { .. }
+                | SolveError::Case(_) => ErrorCode::InvalidInput,
                 SolveError::Cancelled => ErrorCode::Cancelled,
                 SolveError::Budget(_) => ErrorCode::BudgetRefused,
                 SolveError::Failed(_) | SolveError::Io(_) => ErrorCode::ToolFailed,
             },
-            error.to_string(),
+            error
+                .to_string()
+                .chars()
+                .take(MAX_TOOL_MESSAGE_CHARACTERS)
+                .collect::<String>(),
         )
     }
 

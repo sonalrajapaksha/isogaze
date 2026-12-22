@@ -1,3 +1,5 @@
+mod pipeline;
+
 use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
@@ -44,7 +46,7 @@ const EXIT_RUNTIME_IO: u8 = 5;
 const EXIT_REFUSED: u8 = 6;
 const EXIT_VERIFICATION_FAILED: u8 = 7;
 
-const USAGE: &str = "usage: isogaze verify <result-or-project> [--project <manifest>] | solve <case.json> [--out <result.json>] [--project <manifest>] | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
+const USAGE: &str = "usage: isogaze verify <result-or-project> [--project <manifest>] | run <project.json> [--out <result.json>] | accept-mesh <project.json> --engineer <name> --reason <text> | solve <case.json> [--mesh <polyMesh|mesh.inp>] [--wall-time <seconds>] [--out <result.json>] [--project <manifest>] | mesh <request.json> [--wall-time <seconds>] [--out <mesh.json>] [--export <new-directory>] [--wall <region>]... | case write <case.json> [--mesh <polyMesh|mesh.inp>] --out <directory> | case template <laminar-pipe|linear-cantilever> | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
 
 #[derive(Debug)]
 struct CliError {
@@ -64,6 +66,25 @@ impl CliError {
         Self {
             code: EXIT_CANCELLED,
             message: message.into(),
+        }
+    }
+
+    fn from_case(error: isogaze_pipeline::SolveError) -> Self {
+        use isogaze_pipeline::{CaseError, SolveError};
+        let code = match error {
+            SolveError::Unsupported(_) | SolveError::Case(CaseError::UnsupportedVersion { .. }) => {
+                EXIT_UNSUPPORTED
+            }
+            SolveError::InvalidCase(_) | SolveError::InvalidMesh(_) | SolveError::Case(_) => {
+                EXIT_INVALID_INPUT
+            }
+            SolveError::MeshQuality { .. } => EXIT_VERIFICATION_FAILED,
+            SolveError::Cancelled => EXIT_CANCELLED,
+            _ => EXIT_RUNTIME_IO,
+        };
+        Self {
+            code,
+            message: error.to_string(),
         }
     }
 
@@ -353,7 +374,11 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
         },
         "verify" => verify(rest),
 
+        "run" => pipeline::run(rest),
+        "accept-mesh" => pipeline::accept_mesh(rest),
         "solve" => solve(rest),
+        "mesh" => mesh(rest),
+        "case" => case(rest),
         "demo" if rest.is_empty() => demo(),
         "inspect" if !rest.is_empty() => inspect(rest),
         "validate" if !rest.is_empty() => validate(rest),
@@ -370,7 +395,7 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
 
 fn verify(args: &[String]) -> Result<(), CliError> {
     use isogaze_core::project::LoadedProject;
-    use isogaze_verify::{Verdict, VerificationReport, VerificationRequest};
+    use isogaze_verify::{VerificationReport, VerificationRequest};
 
     let (input, destination) = match args {
         [input] => (input, None),
@@ -401,7 +426,7 @@ fn verify(args: &[String]) -> Result<(), CliError> {
             serde_json::from_value(value["verification_report"].clone())
                 .map_err(|error| CliError::invalid(error.to_string()))?;
         report
-            .validate()
+            .validate_solver_report()
             .map_err(|error| CliError::invalid(error.to_string()))?;
         report
     } else if destination.is_none() {
@@ -424,7 +449,11 @@ fn verify(args: &[String]) -> Result<(), CliError> {
         serde_json::to_string_pretty(&report)
             .map_err(|error| CliError::invalid(error.to_string()))?
     );
-    if report.verdict == Verdict::Fail {
+    require_verified(&report)
+}
+
+fn require_verified(report: &isogaze_verify::VerificationReport) -> Result<(), CliError> {
+    if report.verdict == isogaze_verify::Verdict::Fail {
         return Err(CliError {
             code: EXIT_VERIFICATION_FAILED,
             message: "Verification failed".into(),
@@ -433,22 +462,63 @@ fn verify(args: &[String]) -> Result<(), CliError> {
     Ok(())
 }
 
-fn solve(args: &[String]) -> Result<(), CliError> {
-    use isogaze_pipeline::{Case, DISK_BYTES, Docker, MEMORY_BYTES, SolveLimits};
+fn case(args: &[String]) -> Result<(), CliError> {
+    use isogaze_pipeline::{CaseDocument, PreparedCase, Template};
 
-    let map_error = |error: isogaze_pipeline::SolveError| CliError {
-        code: EXIT_RUNTIME_IO,
-        message: error.to_string(),
-    };
+    match args {
+        [action, name] if action == "template" => {
+            let template = Template::ALL
+                .into_iter()
+                .find(|template| template.name() == name)
+                .ok_or_else(|| CliError::invalid(USAGE))?;
+            print!("{}", template.document());
+            Ok(())
+        }
+        [action, document, options @ ..] if action == "write" => {
+            let mut mesh = None;
+            let mut output = None;
+            for option in options.chunks(2) {
+                match option {
+                    [flag, path] if flag == "--mesh" && mesh.is_none() => {
+                        mesh = Some(Path::new(path));
+                    }
+                    [flag, path] if flag == "--out" && output.is_none() => {
+                        output = Some(Path::new(path));
+                    }
+                    _ => return Err(CliError::invalid(USAGE)),
+                }
+            }
+            let output = output.ok_or_else(|| CliError::invalid(USAGE))?;
+            let token = isogaze_core::graph::CancellationToken::default();
+            let prepared = CaseDocument::read(Path::new(document))
+                .and_then(|document| PreparedCase::new(document, mesh, &token))
+                .map_err(CliError::from_case)?;
+            prepared.write_input(output).map_err(CliError::from_case)?;
+            println!("{}", serde_json::json!(prepared.summary(output.into())));
+            Ok(())
+        }
+        _ => Err(CliError::invalid(USAGE)),
+    }
+}
+
+fn solve(args: &[String]) -> Result<(), CliError> {
+    use isogaze_pipeline::{CaseDocument, DISK_BYTES, Docker, MEMORY_BYTES, PreparedCase};
+
     let [case, options @ ..] = args else {
         return Err(CliError::invalid(USAGE));
     };
     let mut output = None;
     let mut project = None;
+    let mut mesh = None;
+    let mut wall_time = None;
     for option in options.chunks(2) {
         match option {
             [flag, path] if flag == "--out" && output.is_none() => output = Some(path),
             [flag, path] if flag == "--project" && project.is_none() => project = Some(path),
+            [flag, path] if flag == "--mesh" && mesh.is_none() => mesh = Some(Path::new(path)),
+            [flag, seconds] if flag == "--wall-time" && wall_time.is_none() => {
+                wall_time = Some(parse_wall_time(seconds)?);
+            }
             _ => return Err(CliError::invalid(USAGE)),
         }
     }
@@ -459,7 +529,12 @@ fn solve(args: &[String]) -> Result<(), CliError> {
             .map_err(CliError::from_project)
     };
     load_project()?;
-    let case = Case::read(Path::new(case)).map_err(map_error)?;
+    let token = isogaze_core::graph::CancellationToken::default();
+    let prepared = CaseDocument::read(Path::new(case))
+        .and_then(|document| PreparedCase::new(document, mesh, &token))
+        .map_err(CliError::from_case)?;
+    let stage = prepared.stage().map_err(CliError::from_case)?;
+    let admitted = prepared.admit().map_err(CliError::from_case)?;
     let budgets = product_budgets()?;
     let _lease = budgets
         .reserve(
@@ -471,21 +546,22 @@ fn solve(args: &[String]) -> Result<(), CliError> {
             "solver and Docker client",
         )
         .map_err(CliError::from_admission)?;
-    let token = isogaze_core::graph::CancellationToken::default();
     let result = Docker::local()
         .and_then(|docker| {
-            docker.execute(
-                &case.stage()?,
-                &case,
+            docker.solve(
+                &stage,
+                &admitted,
                 &env::temp_dir(),
-                SolveLimits::default(),
+                wall_time.unwrap_or_default().into(),
                 &token,
+                |_| {},
             )
         })
-        .map_err(map_error)?;
+        .and_then(|solution| solution.verify(&admitted))
+        .map_err(CliError::from_case)?;
     let destination = output.map(PathBuf::from);
     if let Some(path) = &destination {
-        result.publish(path, &token).map_err(map_error)?;
+        result.publish(path, &token).map_err(CliError::from_case)?;
     }
     if let Some(loaded) = load_project()? {
         result
@@ -494,7 +570,124 @@ fn solve(args: &[String]) -> Result<(), CliError> {
             .map_err(|error| CliError::invalid(error.to_string()))?;
     }
     println!("{}", serde_json::json!(result.summary(destination)));
+    require_verified(&result.verification_report)
+}
+
+fn parse_wall_time(seconds: &str) -> Result<isogaze_pipeline::WallTime, CliError> {
+    seconds
+        .parse()
+        .map_err(|_| CliError::invalid("--wall-time needs a whole number of seconds"))
+        .and_then(|seconds| {
+            isogaze_pipeline::WallTime::from_seconds(seconds).map_err(CliError::from_case)
+        })
+}
+
+fn mesh(args: &[String]) -> Result<(), CliError> {
+    use isogaze_pipeline::{DISK_BYTES, Docker, MEMORY_BYTES, MeshJob, SolveError, Solver};
+
+    let map_error = |error: SolveError| match error {
+        SolveError::InvalidMesh(_) => CliError::invalid(error.to_string()),
+        _ => CliError {
+            code: EXIT_RUNTIME_IO,
+            message: error.to_string(),
+        },
+    };
+    let [request, options @ ..] = args else {
+        return Err(CliError::invalid(USAGE));
+    };
+    let mut output = None;
+    let mut export = None;
+    let mut walls = Vec::new();
+    let mut wall_time = None;
+    for option in options.chunks(2) {
+        match option {
+            [flag, path] if flag == "--out" && output.is_none() => {
+                output = Some(PathBuf::from(path));
+            }
+            [flag, path] if flag == "--export" && export.is_none() => {
+                export = Some(PathBuf::from(path));
+            }
+            [flag, region] if flag == "--wall" => walls.push(region.clone()),
+            [flag, seconds] if flag == "--wall-time" && wall_time.is_none() => {
+                wall_time = Some(parse_wall_time(seconds)?);
+            }
+            _ => return Err(CliError::invalid(USAGE)),
+        }
+    }
+    let job = MeshJob::read(Path::new(request)).map_err(map_error)?;
+    let solver = job.request().solver;
+    if !walls.is_empty() && (export.is_none() || solver != Solver::OpenFoam) {
+        return Err(CliError::invalid(
+            "--wall names wall patches of an open_foam mesh and needs --export",
+        ));
+    }
+    for path in output.iter().chain(&export) {
+        if path.symlink_metadata().is_ok() {
+            return Err(CliError::invalid(format!(
+                "{} already exists",
+                path.display()
+            )));
+        }
+    }
+    if let (Some(output), Some(export)) = (&output, &export) {
+        let [artifact, directory] = [resolved(output)?, resolved(export)?];
+        if artifact.starts_with(&directory) || directory.starts_with(&artifact) {
+            return Err(CliError::invalid(
+                "--out and --export need separate paths, and neither can be inside the other",
+            ));
+        }
+    }
+    let budgets = product_budgets()?;
+    let _lease = budgets
+        .reserve(
+            isogaze_core::resources::Resources {
+                memory: MEMORY_BYTES * 2,
+                disk: DISK_BYTES,
+                shared: 0,
+            },
+            "mesher and Docker client",
+        )
+        .map_err(CliError::from_admission)?;
+    let token = isogaze_core::graph::CancellationToken::default();
+    let result = Docker::local()
+        .and_then(|docker| {
+            docker.mesh(
+                &job.stage()?,
+                &job,
+                &env::temp_dir(),
+                wall_time.unwrap_or_default().into(),
+                &token,
+            )
+        })
+        .map_err(map_error)?;
+    if let Some(destination) = &export {
+        result.export(destination, &walls).map_err(map_error)?;
+    }
+    if let Some(path) = &output
+        && let Err(error) = result.publish(path, &token)
+    {
+        let mut error = map_error(error);
+        if let Some(created) = &export
+            && let Err(left) = std::fs::remove_dir_all(created)
+        {
+            error.message += &format!(". {} could not be removed: {left}", created.display());
+        }
+        return Err(error);
+    }
+    println!("{}", serde_json::json!(result.summary(output, export)));
     Ok(())
+}
+
+fn resolved(path: &Path) -> Result<PathBuf, CliError> {
+    let absolute =
+        std::path::absolute(path).map_err(|error| CliError::invalid(error.to_string()))?;
+    Ok(absolute
+        .ancestors()
+        .find_map(|ancestor| {
+            let rest = absolute.strip_prefix(ancestor).ok()?;
+            Some(ancestor.canonicalize().ok()?.join(rest))
+        })
+        .unwrap_or(absolute))
 }
 
 fn product_budgets() -> Result<ProductBudgets, CliError> {

@@ -159,6 +159,25 @@ impl ScopedProject {
         Duration::from_millis(self.scope.budget.wall_time_ms)
     }
 
+    pub(crate) fn tool_wall_time(&self, seconds: Option<u64>) -> Result<Duration, ToolError> {
+        let Some(seconds) = seconds else {
+            return Ok(self.wall_time());
+        };
+        let requested = isogaze_pipeline::WallTime::from_seconds(seconds)
+            .map_err(ToolError::solve)?
+            .duration();
+        if requested > self.wall_time() {
+            return Err(ToolError::new(
+                ErrorCode::BudgetRefused,
+                format!(
+                    "wall_time_s of {seconds} exceeds agent_scope.budget.wall_time_ms of {}",
+                    self.scope.budget.wall_time_ms
+                ),
+            ));
+        }
+        Ok(requested)
+    }
+
     pub(crate) fn concurrent_processes(&self) -> usize {
         self.scope.budget.concurrent_processes
     }
@@ -190,15 +209,32 @@ impl ScopedProject {
             ToolArgs::Surface(args) => (&mut args.path, None),
             ToolArgs::History(args) => (&mut args.path, None),
             ToolArgs::Solve(args) => {
-                if self.scope.approval.starts_process_requires_approval {
-                    return Err(ToolError::new(
-                        ErrorCode::PermissionDenied,
-                        "Missing agent_scope.approval for a solver process",
-                    ));
-                }
+                self.allow_process("solver")?;
                 args.path = self.source_path(&args.path)?;
+                self.mesh_path(&mut args.mesh, token)?;
                 args.destination = self.destination(&args.destination)?;
                 self.check_root(&self.path, true)?;
+                return Ok(None);
+            }
+            ToolArgs::Mesh(args) => {
+                self.allow_process("mesher")?;
+                args.path = self.source_path(&args.path)?;
+                args.destination = self.destination(&args.destination)?;
+                if let Some(export) = &mut args.export {
+                    *export = self.destination(export)?;
+                    if *export == args.destination {
+                        return Err(ToolError::new(
+                            ErrorCode::InvalidInput,
+                            "destination and export must be different paths",
+                        ));
+                    }
+                }
+                return Ok(None);
+            }
+            ToolArgs::Case(args) => {
+                args.path = self.source_path(&args.path)?;
+                self.mesh_path(&mut args.mesh, token)?;
+                args.destination = self.destination(&args.destination)?;
                 return Ok(None);
             }
             ToolArgs::Export(args) => {
@@ -249,6 +285,45 @@ impl ScopedProject {
             ErrorCode::PermissionDenied,
             "Adapter filesystem isolation is unavailable and agent_scope.approval.allow_unconfined_adapters is false",
         ))
+    }
+
+    fn allow_process(&self, process: &str) -> Result<(), ToolError> {
+        if self.scope.approval.starts_process_requires_approval {
+            return Err(ToolError::new(
+                ErrorCode::PermissionDenied,
+                format!("Missing agent_scope.approval for a {process} process"),
+            ));
+        }
+        Ok(())
+    }
+
+    fn mesh_path(
+        &self,
+        mesh: &mut Option<PathBuf>,
+        token: &CancellationToken,
+    ) -> Result<(), ToolError> {
+        let Some(path) = mesh else {
+            return Ok(());
+        };
+        let requested = self.directory.join(&*path);
+        if !requested.is_dir() {
+            *path = self.source_path(path)?;
+            return Ok(());
+        }
+        let directory = fs::canonicalize(requested).map_err(ToolError::io)?;
+        self.check_case(&directory, token)?;
+        for entry in fs::read_dir(&directory).map_err(ToolError::io)? {
+            let entry = entry.map_err(ToolError::io)?.path();
+            let kind = fs::metadata(&entry).map_err(ToolError::io)?;
+            if !kind.is_file() && !kind.is_dir() {
+                return Err(ToolError::new(
+                    ErrorCode::InvalidInput,
+                    format!("Mesh entry {} must be a regular file", entry.display()),
+                ));
+            }
+        }
+        *path = directory;
+        Ok(())
     }
 
     fn check_case(&self, case: &Path, token: &CancellationToken) -> Result<(), ToolError> {
@@ -371,6 +446,12 @@ impl ScopedProject {
             .map_err(ToolError::io)?;
         self.check_root(&parent, true)?;
         let dest = parent.join(name);
+        if dest.starts_with(isogaze_pipeline::StageStore::path_for(&self.path)) {
+            return Err(ToolError::new(
+                ErrorCode::PermissionDenied,
+                "The project's stage store accepts results only from `isogaze run`",
+            ));
+        }
         match fs::symlink_metadata(&dest) {
             Ok(meta) => {
                 if meta.file_type().is_symlink() {

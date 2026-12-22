@@ -1,0 +1,574 @@
+use crate::{DISK_BYTES, SolveError};
+use isogaze_core::{
+    graph::{
+        CostClass, GraphRevision, NodeId, OutputPort, PipelineStage, PortType, Stage, StageInput,
+        StageOperation,
+    },
+    project::{sha256_bytes, sha256_file},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File, OpenOptions, TryLockError},
+    io::{self, Read},
+    path::{Path, PathBuf},
+};
+
+const RECORD_VERSION: u32 = 1;
+const RECORD_FILE: &str = "record.json";
+const RECORD_BYTES: u64 = 64 * 1024;
+const LOCK_FILE: &str = "lock";
+const STAGED_PREFIX: &str = "staged-";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StageName {
+    Geometry,
+    Mesh,
+    Case,
+    Solve,
+    Verify,
+}
+
+impl StageName {
+    pub const ALL: [Self; 5] = [
+        Self::Geometry,
+        Self::Mesh,
+        Self::Case,
+        Self::Solve,
+        Self::Verify,
+    ];
+
+    const fn directory(self) -> &'static str {
+        match self {
+            Self::Geometry => "geometry",
+            Self::Mesh => "mesh",
+            Self::Case => "case",
+            Self::Solve => "solve",
+            Self::Verify => "verify",
+        }
+    }
+
+    const fn revision(self) -> u32 {
+        match self {
+            Self::Geometry => 1,
+            Self::Mesh => 3,
+            Self::Case => 5,
+            Self::Solve => 4,
+            Self::Verify => 9,
+        }
+    }
+
+    const fn id(self) -> NodeId {
+        NodeId(self as u64 + 1)
+    }
+
+    const fn output(self) -> PortType {
+        match self {
+            Self::Geometry => PortType::Geometry,
+            Self::Mesh => PortType::Mesh,
+            Self::Case => PortType::Case,
+            Self::Solve => PortType::Solution,
+            Self::Verify => PortType::Report,
+        }
+    }
+
+    const fn upstream(self) -> &'static [Self] {
+        match self {
+            Self::Geometry => &[],
+            Self::Mesh => &[Self::Geometry],
+            Self::Case => &[Self::Mesh],
+            Self::Solve => &[Self::Case],
+            Self::Verify => &[Self::Case, Self::Solve],
+        }
+    }
+
+    pub(crate) fn declare(self, signature: &StageSignature) -> Stage {
+        let stage = PipelineStage {
+            outputs: vec![self.output()],
+            cost: match self {
+                Self::Geometry => CostClass::Input,
+                Self::Mesh | Self::Solve => CostClass::External,
+                Self::Case | Self::Verify => CostClass::Compute,
+            },
+            content_signature: signature.content(),
+        };
+        Stage {
+            id: self.id(),
+            operation: match self {
+                Self::Geometry => StageOperation::Geometry(stage),
+                Self::Mesh => StageOperation::Mesh(stage),
+                Self::Case => StageOperation::Case(stage),
+                Self::Solve => StageOperation::Solve(stage),
+                Self::Verify => StageOperation::Verify(stage),
+            },
+            inputs: self
+                .upstream()
+                .iter()
+                .map(|upstream| StageInput {
+                    source: OutputPort {
+                        stage: upstream.id(),
+                        port: 0,
+                    },
+                    port_type: upstream.output(),
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct StageSignature(String);
+
+impl StageSignature {
+    pub(crate) fn new(stage: StageName, completed: &[StageRecord], inputs: &[&[u8]]) -> Self {
+        Self::at_revision(stage, stage.revision(), completed, inputs)
+    }
+
+    fn at_revision(
+        stage: StageName,
+        revision: u32,
+        completed: &[StageRecord],
+        inputs: &[&[u8]],
+    ) -> Self {
+        let mut content = Vec::new();
+        let mut add = |bytes: &[u8]| {
+            content.extend((bytes.len() as u64).to_le_bytes());
+            content.extend(bytes);
+        };
+        add(stage.directory().as_bytes());
+        add(env!("CARGO_PKG_VERSION").as_bytes());
+        add(&revision.to_le_bytes());
+        for upstream in completed
+            .iter()
+            .filter(|record| stage.upstream().contains(&record.stage))
+        {
+            add(upstream.signature.0.as_bytes());
+        }
+        for input in inputs {
+            add(input);
+        }
+        Self(sha256_bytes(&content))
+    }
+
+    pub(crate) fn content(&self) -> u64 {
+        self.0
+            .get(..16)
+            .and_then(|digits| u64::from_str_radix(digits, 16).ok())
+            .unwrap_or_default()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StageRecord {
+    pub stage: StageName,
+    pub signature: StageSignature,
+    pub artifact_sha256: String,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoreRecord {
+    version: u32,
+    stages: Vec<StageRecord>,
+}
+
+#[derive(Debug)]
+pub struct StageStore {
+    root: PathBuf,
+    _lock: File,
+}
+
+impl StageStore {
+    pub fn path_for(project: &Path) -> PathBuf {
+        let mut path = project.as_os_str().to_owned();
+        path.push(".stages");
+        path.into()
+    }
+
+    pub fn open(root: &Path) -> Result<Self, SolveError> {
+        match fs::symlink_metadata(root) {
+            Ok(metadata) if !metadata.is_dir() => return Err(not_a_store(root)),
+            Ok(_) => {
+                if !root.join(RECORD_FILE).is_file() && !holds_only_an_interrupted_open(root)? {
+                    return Err(not_a_store(root));
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => fs::create_dir(root)?,
+            Err(error) => return Err(error.into()),
+        }
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(root.join(LOCK_FILE))?;
+        lock.try_lock().map_err(|error| match error {
+            TryLockError::WouldBlock => SolveError::Failed(format!(
+                "another run is using the stage store {}",
+                root.display()
+            )),
+            TryLockError::Error(error) => error.into(),
+        })?;
+        let store = Self {
+            root: root.canonicalize()?,
+            _lock: lock,
+        };
+        if !store.root.join(RECORD_FILE).is_file() {
+            store.save(&[])?;
+        }
+        store.remove_abandoned_staging()?;
+        Ok(store)
+    }
+
+    pub(crate) fn directory(&self, stage: StageName) -> PathBuf {
+        self.root.join(stage.directory())
+    }
+
+    pub(crate) fn intact(&self) -> Vec<StageRecord> {
+        let mut bytes = Vec::new();
+        let stored: StoreRecord = File::open(self.root.join(RECORD_FILE))
+            .and_then(|file| file.take(RECORD_BYTES).read_to_end(&mut bytes))
+            .ok()
+            .and_then(|_| serde_json::from_slice(&bytes).ok())
+            .filter(|record: &StoreRecord| record.version == RECORD_VERSION)
+            .unwrap_or_default();
+        stored
+            .stages
+            .into_iter()
+            .zip(StageName::ALL)
+            .take_while(|(record, stage)| {
+                record.stage == *stage
+                    && tree_sha256(&self.directory(*stage))
+                        .is_ok_and(|digest| digest == record.artifact_sha256)
+            })
+            .map(|(record, _)| record)
+            .collect()
+    }
+
+    pub(crate) fn save(&self, stages: &[StageRecord]) -> Result<(), SolveError> {
+        let record = StoreRecord {
+            version: RECORD_VERSION,
+            stages: stages.to_vec(),
+        };
+        let staged = tempfile::Builder::new()
+            .prefix(STAGED_PREFIX)
+            .tempfile_in(&self.root)?;
+        serde_json::to_writer(staged.as_file(), &record)
+            .map_err(|error| SolveError::Failed(error.to_string()))?;
+        staged.as_file().sync_all()?;
+        staged
+            .persist(self.root.join(RECORD_FILE))
+            .map_err(|error| error.error)?;
+        Ok(())
+    }
+
+    pub(crate) fn staging(&self) -> Result<tempfile::TempDir, SolveError> {
+        Ok(tempfile::Builder::new()
+            .prefix(STAGED_PREFIX)
+            .tempdir_in(&self.root)?)
+    }
+
+    pub(crate) fn publish(
+        &self,
+        stage: StageName,
+        signature: StageSignature,
+        staged: tempfile::TempDir,
+    ) -> Result<StageRecord, SolveError> {
+        let artifact_sha256 = tree_sha256(staged.path())?;
+        let directory = self.directory(stage);
+        match fs::symlink_metadata(&directory) {
+            Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(&directory)?,
+            Ok(_) => fs::remove_file(&directory)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        fs::rename(staged.path(), &directory)?;
+        Ok(StageRecord {
+            stage,
+            signature,
+            artifact_sha256,
+        })
+    }
+
+    fn remove_abandoned_staging(&self) -> Result<(), SolveError> {
+        for entry in fs::read_dir(&self.root)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if !name.starts_with(STAGED_PREFIX) {
+                continue;
+            }
+            if entry.file_type()?.is_dir() {
+                fs::remove_dir_all(entry.path())?;
+            } else {
+                fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn holds_only_an_interrupted_open(root: &Path) -> io::Result<bool> {
+    for entry in fs::read_dir(root)? {
+        let name = entry?.file_name();
+        let name = name.to_string_lossy();
+        if name != LOCK_FILE && !name.starts_with(STAGED_PREFIX) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn not_a_store(root: &Path) -> SolveError {
+    SolveError::Failed(format!(
+        "{} exists and is not a stage store, so it was left unchanged",
+        root.display()
+    ))
+}
+
+pub(crate) fn declared(records: &[StageRecord]) -> Result<Option<GraphRevision>, SolveError> {
+    if records.is_empty() {
+        return Ok(None);
+    }
+    let stages = records
+        .iter()
+        .map(|record| record.stage.declare(&record.signature))
+        .collect();
+    revision(1, stages).map(Some)
+}
+
+pub(crate) fn revision(number: u64, stages: Vec<Stage>) -> Result<GraphRevision, SolveError> {
+    GraphRevision::build_stages(number, stages)
+        .map_err(|error| SolveError::Failed(error.to_string()))
+}
+
+pub(crate) fn tree_sha256(directory: &Path) -> io::Result<String> {
+    let mut files = Vec::new();
+    collect_files(directory, "", &mut files)?;
+    files.sort_unstable();
+    let mut listing = String::new();
+    for name in files {
+        let digest = sha256_file(directory.join(&name))?;
+        listing.push_str(&format!("{}:{name}:{digest}\n", name.len()));
+    }
+    Ok(sha256_bytes(listing.as_bytes()))
+}
+
+fn collect_files(directory: &Path, prefix: &str, files: &mut Vec<String>) -> io::Result<()> {
+    if !fs::symlink_metadata(directory)?.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "a stage artifact must be a directory",
+        ));
+    }
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let name = entry.file_name().into_string().map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidData, "a stage file name is not UTF-8")
+        })?;
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            collect_files(&entry.path(), &format!("{prefix}{name}/"), files)?;
+        } else if kind.is_file() {
+            files.push(format!("{prefix}{name}"));
+        } else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "a stage artifact holds a non-regular file",
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn copy_tree(source: &Path, destination: &Path) -> io::Result<()> {
+    let mut files = Vec::new();
+    collect_files(source, "", &mut files)?;
+    for name in files {
+        let target = destination.join(&name);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::copy(source.join(&name), target)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, SolveError> {
+    let mut bytes = Vec::new();
+    File::open(path)?.take(DISK_BYTES).read_to_end(&mut bytes)?;
+    serde_json::from_slice(&bytes).map_err(|error| SolveError::Failed(error.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn publish(store: &StageStore, completed: &mut Vec<StageRecord>, stage: StageName) {
+        let staged = store.staging().unwrap();
+        fs::create_dir(staged.path().join("nested")).unwrap();
+        fs::write(staged.path().join("nested/output"), stage.directory()).unwrap();
+        let signature = StageSignature::new(stage, completed, &[b"input"]);
+        completed.push(store.publish(stage, signature, staged).unwrap());
+        store.save(completed).unwrap();
+    }
+
+    fn filled(root: &Path) -> (StageStore, Vec<StageRecord>) {
+        let store = StageStore::open(root).unwrap();
+        let mut completed = Vec::new();
+        for stage in StageName::ALL {
+            publish(&store, &mut completed, stage);
+        }
+        (store, completed)
+    }
+
+    #[test]
+    fn a_damaged_artifact_drops_its_stage_and_every_later_one() {
+        type Damage = fn(&Path);
+        let damages: [Damage; 4] = [
+            |mesh| fs::write(mesh.join("nested/output"), "changed").unwrap(),
+            |mesh| fs::remove_file(mesh.join("nested/output")).unwrap(),
+            |mesh| fs::write(mesh.join("extra"), "").unwrap(),
+            |mesh| fs::remove_dir_all(mesh).unwrap(),
+        ];
+        for damage in damages {
+            let root = tempfile::tempdir().unwrap();
+            let (store, completed) = filled(&root.path().join("stages"));
+            assert_eq!(store.intact(), completed);
+            damage(&store.directory(StageName::Mesh));
+            assert_eq!(store.intact(), completed[..1]);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_artifact_file_is_not_intact() {
+        let root = tempfile::tempdir().unwrap();
+        let (store, completed) = filled(&root.path().join("stages"));
+        let output = store.directory(StageName::Case).join("nested/output");
+        let moved = root.path().join("moved");
+        fs::rename(&output, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, &output).unwrap();
+        assert_eq!(store.intact(), completed[..2]);
+    }
+
+    #[test]
+    fn an_unreadable_record_means_no_reuse() {
+        let root = tempfile::tempdir().unwrap();
+        let (store, _) = filled(&root.path().join("stages"));
+        for text in ["", "{", r#"{"version":9,"stages":[]}"#] {
+            fs::write(store.root.join(RECORD_FILE), text).unwrap();
+            assert_eq!(store.intact(), []);
+        }
+    }
+
+    #[test]
+    fn one_run_holds_the_store_and_foreign_directories_are_left_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("stages");
+        let first = StageStore::open(&path).unwrap();
+        fs::create_dir(path.join("staged-left-by-a-crash")).unwrap();
+        assert!(
+            StageStore::open(&path)
+                .unwrap_err()
+                .to_string()
+                .contains("another run")
+        );
+        drop(first);
+        StageStore::open(&path).unwrap();
+        assert!(!path.join("staged-left-by-a-crash").exists());
+
+        let foreign = root.path().join("foreign");
+        fs::create_dir_all(foreign.join("mesh")).unwrap();
+        assert!(StageStore::open(&foreign).is_err());
+        assert!(foreign.join("mesh").is_dir());
+        assert!(!foreign.join(LOCK_FILE).exists());
+    }
+
+    #[test]
+    fn signatures_separate_stages_inputs_and_upstream_changes() {
+        let sign = |stage, completed: &[StageRecord], inputs: &[&[u8]]| {
+            StageSignature::new(stage, completed, inputs)
+        };
+        let upstream = |signature| StageRecord {
+            stage: StageName::Geometry,
+            signature,
+            artifact_sha256: String::new(),
+        };
+        let first = upstream(sign(StageName::Geometry, &[], &[b"a"]));
+        let second = upstream(sign(StageName::Geometry, &[], &[b"b"]));
+        let mesh = sign(
+            StageName::Mesh,
+            std::slice::from_ref(&first),
+            &[b"ab", b"c"],
+        );
+        assert_eq!(
+            mesh,
+            sign(
+                StageName::Mesh,
+                std::slice::from_ref(&first),
+                &[b"ab", b"c"]
+            )
+        );
+        assert_ne!(mesh, sign(StageName::Mesh, &[second], &[b"ab", b"c"]));
+        assert_ne!(
+            mesh,
+            sign(
+                StageName::Mesh,
+                std::slice::from_ref(&first),
+                &[b"a", b"bc"]
+            )
+        );
+        assert_ne!(mesh, sign(StageName::Case, &[first], &[b"ab", b"c"]));
+    }
+
+    #[test]
+    fn a_store_left_by_an_interrupted_first_run_is_recovered() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("stages");
+        fs::create_dir_all(path.join("staged-stage")).unwrap();
+        fs::write(path.join("staged-record"), "{").unwrap();
+        let held = File::create(path.join(LOCK_FILE)).unwrap();
+        held.try_lock().unwrap();
+        let busy = StageStore::open(&path).unwrap_err().to_string();
+        assert!(busy.contains("another run"), "{busy}");
+        assert!(path.join("staged-stage").is_dir());
+        drop(held);
+        let store = StageStore::open(&path).unwrap();
+        assert_eq!(store.intact(), []);
+        assert!(path.join(RECORD_FILE).is_file());
+        assert!(!path.join("staged-stage").exists());
+        assert!(!path.join("staged-record").exists());
+
+        for foreign in ["notes", "mesh", "record.json.bak"] {
+            let path = root.path().join(foreign);
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join(LOCK_FILE), "").unwrap();
+            fs::create_dir(path.join("staged-kept")).unwrap();
+            fs::write(path.join(foreign), "kept").unwrap();
+            assert!(StageStore::open(&path).is_err(), "{foreign}");
+            assert!(path.join(foreign).is_file() && path.join("staged-kept").is_dir());
+        }
+    }
+
+    #[test]
+    fn raising_a_stage_revision_changes_it_and_every_later_stage() {
+        let at = |revision| StageRecord {
+            stage: StageName::Geometry,
+            signature: StageSignature::at_revision(StageName::Geometry, revision, &[], &[b"a"]),
+            artifact_sha256: String::new(),
+        };
+        let revision = StageName::Geometry.revision();
+        let (current, raised) = (at(revision), at(revision + 1));
+        assert_eq!(
+            current.signature,
+            StageSignature::new(StageName::Geometry, &[], &[b"a"])
+        );
+        assert_ne!(current.signature, raised.signature);
+        assert_ne!(
+            StageSignature::new(StageName::Mesh, &[current], &[]),
+            StageSignature::new(StageName::Mesh, &[raised], &[])
+        );
+    }
+}
