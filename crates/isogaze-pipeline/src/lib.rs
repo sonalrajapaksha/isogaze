@@ -1,6 +1,7 @@
 mod calculix;
 mod case;
 mod docker;
+mod engineer_override;
 #[cfg(test)]
 mod equilibrium_tests;
 mod flow;
@@ -10,12 +11,14 @@ mod mesh;
 mod mesh_export;
 mod mesh_quality;
 mod openfoam;
+mod pipeline;
 mod polymesh;
 mod polymesh_quality;
 mod prepared;
 mod quality;
 mod solid;
 mod solution;
+mod stage_store;
 #[cfg(test)]
 #[path = "../tests/support/mod.rs"]
 mod test_meshes;
@@ -25,6 +28,7 @@ mod wall_time;
 
 pub use case::*;
 pub use docker::Docker;
+pub use engineer_override::OverrideStore;
 pub use gmsh::{
     Axis, BoundarySelection, BoundarySelector, GMSH_IMAGE, GMSH_KERNEL, GMSH_VERSION,
     GeometryFormat, MeshJob, MeshProgress, MeshProvenance, MeshRequest, MeshResult, MeshSummary,
@@ -36,10 +40,14 @@ pub use mesh::{
 };
 pub use mesh_export::{write_calculix_mesh, write_poly_mesh};
 pub use mesh_quality::MeshQuality;
+pub use pipeline::{
+    Pipeline, PipelineDocument, PipelineProgress, PipelineRun, RefusedMesh, StageRun,
+};
 pub use prepared::{CaseSummary, PreparedCase};
 pub use quality::AdmittedCase;
 use serde::{Deserialize, Serialize};
 pub use solution::{Provenance, Solution, SolveResult, SolveSummary};
+pub use stage_store::{StageName, StageStore};
 use std::{
     fs::File,
     io::{self, Write},

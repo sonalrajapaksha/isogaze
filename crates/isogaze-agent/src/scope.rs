@@ -446,6 +446,12 @@ impl ScopedProject {
             .map_err(ToolError::io)?;
         self.check_root(&parent, true)?;
         let dest = parent.join(name);
+        if dest.starts_with(isogaze_pipeline::StageStore::path_for(&self.path)) {
+            return Err(ToolError::new(
+                ErrorCode::PermissionDenied,
+                "The project's stage store accepts results only from `isogaze run`",
+            ));
+        }
         match fs::symlink_metadata(&dest) {
             Ok(meta) => {
                 if meta.file_type().is_symlink() {
