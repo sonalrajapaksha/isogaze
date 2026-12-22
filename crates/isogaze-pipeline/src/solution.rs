@@ -1,4 +1,6 @@
-use crate::{CaseDocument, Evidence, Progress, SolveError, Solver, publish_artifact};
+use crate::{
+    CaseDocument, Evidence, InteriorPressureDrop, Progress, SolveError, Solver, publish_artifact,
+};
 use isogaze_core::{Dataset, graph::CancellationToken};
 use isogaze_verify::{EquilibriumResidual, ResultIdentity, Verdict, VerificationReport};
 use serde::{Deserialize, Serialize};
@@ -35,6 +37,8 @@ pub struct Solution {
     pub progress: Vec<Progress>,
     pub log: String,
     pub evidence: Evidence,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interior_pressure_drop: Option<InteriorPressureDrop>,
     #[serde(with = "dataset")]
     pub dataset: Dataset,
     pub(crate) identity: ResultIdentity,
@@ -58,6 +62,8 @@ pub struct SolveSummary {
     pub cells: usize,
     pub progress_events: usize,
     pub evidence: Evidence,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interior_pressure_drop: Option<InteriorPressureDrop>,
     pub solver_wall_ms: u64,
     pub connector_wall_ms: u64,
     pub verification_verdict: Verdict,
@@ -70,6 +76,7 @@ impl SolveResult {
             provenance,
             progress,
             evidence,
+            interior_pressure_drop,
             dataset,
             ..
         } = &self.solution;
@@ -83,6 +90,7 @@ impl SolveResult {
             cells: dataset.cells.types.len(),
             progress_events: progress.len(),
             evidence: evidence.clone(),
+            interior_pressure_drop: interior_pressure_drop.clone(),
             solver_wall_ms: provenance.solver_wall_ms,
             connector_wall_ms: provenance.connector_wall_ms,
             verification_verdict: self.verification_report.verdict,
@@ -98,6 +106,8 @@ impl SolveResult {
             progress: &'a [Progress],
             log: &'a str,
             evidence: &'a Evidence,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            interior_pressure_drop: Option<&'a InteriorPressureDrop>,
             #[serde(with = "dataset")]
             dataset: &'a Dataset,
             verification_verdict: Verdict,
@@ -111,6 +121,7 @@ impl SolveResult {
                 progress: &self.solution.progress,
                 log: &self.solution.log,
                 evidence: &self.solution.evidence,
+                interior_pressure_drop: self.solution.interior_pressure_drop.as_ref(),
                 dataset: &self.solution.dataset,
                 verification_verdict: self.verification_report.verdict,
                 verification_report: &self.verification_report,

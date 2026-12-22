@@ -144,7 +144,7 @@ The first proposal had two parts. The [second round](#results-of-the-second-roun
 - **Withdrawn:** copying the inlet pressure from the first cell (`zeroGradient`). It brings the inlet-plane number closer to the correlation, but it makes the pressure inside the pipe worse. The present condition should stay.
 - The [accuracy range](verification.md#accuracy-range) warning for the inlet-plane drop should stay too. No mesh can remove its cause.
 
-Nothing in the connector or the solver settings has changed.
+The connector now [reports the interior drop](verification.md#behind-a-uniform-inlet) next to the inlet-plane drop. The solver settings for a uniform inlet have not changed.
 
 ## Diagnosis of the square duct
 
@@ -227,3 +227,16 @@ Both sections are new. The half circle has a flat and a curved side. The ellipse
 | --- | --- | ---: | ---: | --- | ---: | --- |
 | Half-circle duct | Radius 4 mm | 12 | 60 | 950, 5e-6 | −0.55% | −1.2 to 0% |
 | Elliptic duct | Half axes 5 mm and 2.5 mm | 12 | 40 | 1050, 8e-6 | −0.55% | −1.2 to 0% |
+
+### Results of the third round
+
+Each case ran once, through `isogaze mesh` and `isogaze solve`. The request gave no useful size, 1 m, so the rule set both the size and the layers.
+
+| Case | Size set by the rule | Layers | Cells | Error of the developed gradient | Inside the range |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Half-circle duct | 0.274 mm | 27 | 21,978 | −0.320% | Yes |
+| Elliptic duct | 0.363 mm | 27 | 23,868 | −0.251% | Yes |
+
+Both errors are smaller than predicted. The flow runs through a faceted section that is 0.08% and 0.11% smaller than the exact one, which is part of the error.
+
+The connector also reports the drop from [two hydraulic diameters inside](verification.md#behind-a-uniform-inlet). On the first uniform inlet pipe it gives 8.540 dynamic heads, and the axisymmetric reference gives 8.538. That pipe has the same 20,536 cells as before, so the rule leaves a circle alone. Its inlet-plane drop is 12.40 instead of 12.47, because the convection scheme has changed since the first round.

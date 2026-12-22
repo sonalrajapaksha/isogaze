@@ -17,6 +17,13 @@ struct Section {
     faces: usize,
 }
 
+pub(crate) struct StraightDuct {
+    pub(crate) start: Vector,
+    pub(crate) axis: Vector,
+    pub(crate) length: f64,
+    pub(crate) hydraulic_diameter: f64,
+}
+
 struct Side {
     direction: Vector,
     corners: usize,
@@ -28,6 +35,35 @@ struct CellShape {
     quadrilaterals: usize,
     others: usize,
     swept: bool,
+}
+
+pub(crate) fn straight_duct(setup: &FlowSetup) -> Option<StraightDuct> {
+    let mesh = match &setup.mesh {
+        &FlowMesh::Wedge {
+            radius_m, length_m, ..
+        } => {
+            return Some(StraightDuct {
+                start: [0.; 3],
+                axis: [1., 0., 0.],
+                length: length_m,
+                hydraulic_diameter: 2. * radius_m,
+            });
+        }
+        FlowMesh::External(mesh) => mesh,
+    };
+    let patch = mesh
+        .patches
+        .iter()
+        .find(|patch| patch.name.as_str() == setup.inlet().name)?;
+    let inlet = Section::of(mesh, &setup.inlet().name)?;
+    let outlet = Section::of(mesh, &setup.outlet().name)?;
+    let axis = scale(inlet.outward, -1.);
+    is_straight(setup, mesh, axis, &inlet, &outlet).then(|| StraightDuct {
+        start: inlet.centre,
+        axis,
+        length: norm(subtract(outlet.centre, inlet.centre)),
+        hydraulic_diameter: 4. * inlet.area / mesh.rim_edges(patch).iter().sum::<f64>(),
+    })
 }
 
 pub(crate) fn inputs(setup: &FlowSetup, volume_flow_m3_s: f64) -> Option<FlowAccuracyInputs> {

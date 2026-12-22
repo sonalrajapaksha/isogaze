@@ -51,9 +51,9 @@ impl StageName {
     const fn revision(self) -> u32 {
         match self {
             Self::Geometry => 1,
-            Self::Mesh => 2,
+            Self::Mesh => 3,
             Self::Case => 4,
-            Self::Solve => 2,
+            Self::Solve => 3,
             Self::Verify => 5,
         }
     }

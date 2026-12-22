@@ -1,7 +1,7 @@
 use crate::{
     AdmittedCase, DISK_BYTES, MEMORY_BYTES, Progress, ProgressParser, Provenance, Solution,
-    SolveError, SolveLimits, Solver, calculix, openfoam, prepared::Setup,
-    verification::ResultSources,
+    SolveError, SolveLimits, Solver, calculix, interior_drop::behind_uniform_inlet, openfoam,
+    prepared::Setup, verification::ResultSources,
 };
 use isogaze_core::{
     graph::{CancellationToken, StageOperation},
@@ -202,6 +202,10 @@ impl Docker {
                 (dataset, evidence, sources, Some(residual))
             }
         };
+        let interior_pressure_drop = match &case.setup {
+            Setup::Flow(setup) => behind_uniform_inlet(setup, &dataset, &evidence),
+            Setup::Solid(_) => None,
+        };
         let mut parser = ProgressParser::default();
         let progress = log.lines().filter_map(|line| parser.line(line)).collect();
         if cancellation.is_cancelled() {
@@ -211,6 +215,7 @@ impl Docker {
             dataset,
             progress,
             evidence,
+            interior_pressure_drop,
             log,
             provenance: Provenance {
                 solver,

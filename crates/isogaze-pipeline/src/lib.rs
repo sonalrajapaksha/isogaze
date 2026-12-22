@@ -8,6 +8,7 @@ mod flow;
 mod flow_accuracy;
 mod geometry;
 mod gmsh;
+mod interior_drop;
 mod mesh;
 mod mesh_budget;
 mod mesh_export;
@@ -37,6 +38,7 @@ pub use gmsh::{
     GeometryFormat, MeshJob, MeshProgress, MeshProvenance, MeshRequest, MeshResult, MeshSummary,
     Sweep, VolumeSelection, VolumeSelector,
 };
+pub use interior_drop::InteriorPressureDrop;
 use isogaze_core::graph::{CancellationToken, StageOperation};
 pub use mesh::{
     BoundaryRegion, CellFace, Element, MeshParts, RegionSummary, VolumeMesh, VolumeRegion,

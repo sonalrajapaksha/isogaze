@@ -384,6 +384,26 @@ such input exists yet.
 A stored flow report from before this check stays readable if a reference
 judged it. Without one it is refused, and the case must be solved again.
 
+### Behind a uniform inlet
+
+The mean pressure on the inlet plane does not converge behind a uniform inlet.
+Along the inlet edge the uniform velocity meets a wall at rest, and the pressure
+there grows without limit as the cells shrink. [Measurements](held-out-accuracy.md#the-inlet-corner)
+
+A flow result with a uniform inlet therefore carries a second quantity,
+`interior_pressure_drop`, beside `evidence`. It is the drop from a section two
+hydraulic diameters inside the duct to the outlet. The hydraulic diameter is
+four times the meshed inlet area divided by its perimeter. The pressure at the
+section is a volume-weighted straight-line fit over nearby cells.
+
+| `status` | Meaning |
+| --- | --- |
+| `measured` | `pressure_drop_pa`, `distance_from_inlet_m`, `hydraulic_diameter_m` and the `reason` to prefer it |
+| `not_measured` | The `reason`: the duct is not straight, is not longer than two hydraulic diameters, or its cells do not resolve the section |
+
+The inlet-plane value stays in `evidence.pressure_drop_pa` and the accuracy
+range check still warns about it. A developed inlet has no such field.
+
 ### Report and command interfaces
 
 A verification result input is JSON containing `result`, `provenance`,
