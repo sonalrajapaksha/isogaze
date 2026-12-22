@@ -95,6 +95,13 @@ record!(CaseArgs {
     destination: PathBuf
 });
 record!(JobArgs { job_id: u64 });
+record!(ProposalSubmitArgs {
+    changes: Vec<isogaze_pipeline::ChangeRequest>,
+    rationale: String,
+});
+record!(ProposalStatusArgs {
+    proposal_id: Option<isogaze_pipeline::ProposalId>
+});
 
 impl SliceArgs {
     pub fn plane(&self) -> isogaze_core::operators::Plane {
@@ -145,6 +152,7 @@ pub enum SideEffects {
     StartsProcess,
     None,
     WritesOutputs,
+    ChangesDesign,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, Serialize)]
@@ -247,6 +255,8 @@ tools! {
     Mesh: MeshArgs, "mesh_generate", Long, StartsProcess, JobHandle;
     Case: CaseArgs, "case_write", Long, WritesOutputs, JobHandle;
     Solve: SolveArgs, "solve_run", Long, StartsProcess, JobHandle;
+    ProposalSubmit: ProposalSubmitArgs, "proposal_submit", Bounded, ChangesDesign, isogaze_pipeline::Proposal;
+    ProposalStatus: ProposalStatusArgs, "proposal_status", Bounded, None, ProposalStatusResult;
     Status: JobArgs, "job_status", Instant, None, JobResult<CompletedData>;
     Cancel: JobArgs, "job_cancel", Instant, None, JobResult<CompletedData>;
 }
@@ -254,6 +264,7 @@ tools! {
 mod errors;
 mod operations;
 mod pipeline;
+mod proposals;
 mod service;
 mod verification;
 

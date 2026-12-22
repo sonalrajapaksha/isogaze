@@ -162,8 +162,8 @@ pub(crate) fn named_numbers(source: &str) -> Result<Vec<NamedNumber>, SolveError
     let mut assigned: Vec<&str> = Vec::new();
     let mut depth = 0_usize;
     let mut starts_statement = true;
-    for index in 0..tokens.len() {
-        match tokens[index].1 {
+    for (index, &(_, current)) in tokens.iter().enumerate() {
+        match current {
             Token::Symbol("{" | "(" | "[") => depth += 1,
             Token::Symbol("}" | ")" | "]") => depth = depth.saturating_sub(1),
             Token::Name(name)
@@ -192,7 +192,7 @@ pub(crate) fn named_numbers(source: &str) -> Result<Vec<NamedNumber>, SolveError
             }
             _ => {}
         }
-        starts_statement = depth == 0 && matches!(tokens[index].1, Token::Symbol(";" | "}"));
+        starts_statement = depth == 0 && matches!(current, Token::Symbol(";" | "}"));
     }
     found.retain(|number| assigned.iter().filter(|name| **name == number.name).count() == 1);
     Ok(found)

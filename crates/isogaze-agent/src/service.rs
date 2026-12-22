@@ -1,13 +1,12 @@
 use std::{
     collections::BTreeMap,
-    fs::{self, File, OpenOptions},
-    io::Write,
+    fs,
     path::Path,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 use isogaze_core::{
@@ -15,11 +14,12 @@ use isogaze_core::{
     graph::{CancellationToken, Operation},
     vtk_xml::with_parse_cancellation,
 };
+use isogaze_pipeline::AgentJournal;
 use serde_json::{Value, json};
 
 use crate::{
     Cost, ErrorCode, JobHandle, JobProgress, JobResult, JobState, Quality, ToolArgs, ToolError,
-    ToolResult, operations, pipeline,
+    ToolResult, operations, pipeline, proposals,
     scope::{MAX_ARGUMENT_BYTES, ScopedProject},
     verification,
 };
@@ -35,7 +35,8 @@ struct ProjectSession {
     project: ScopedProject,
     compute: Arc<Semaphore>,
     budget: ProductBudgets,
-    journal: Mutex<File>,
+    journal: Mutex<AgentJournal>,
+    client: OnceLock<String>,
     verification_update: Mutex<()>,
     next_request: AtomicU64,
     jobs: Mutex<BTreeMap<u64, Job>>,
@@ -50,32 +51,33 @@ struct Job {
 impl Agent {
     pub fn open(project: impl AsRef<Path>) -> Result<Self, ToolError> {
         let project = fs::canonicalize(project).map_err(ToolError::io)?;
-        let mut journal = project.as_os_str().to_owned();
-        journal.push(".agent.jsonl");
         let project = ScopedProject::open(project)?;
-        let file = open_journal(Path::new(&journal))?;
+        let journal = AgentJournal::open(project.path()).map_err(journal_error)?;
         let budget = project.budget()?;
         let compute = Arc::new(Semaphore::new(project.concurrent_processes()));
-        let start_id = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_micros() as u64;
         Ok(Self(Arc::new(ProjectSession {
             project,
             compute,
             budget,
-            journal: Mutex::new(file),
+            journal: Mutex::new(journal),
+            client: OnceLock::new(),
             verification_update: Mutex::new(()),
-            next_request: AtomicU64::new(start_id),
+            next_request: AtomicU64::new(AgentJournal::next_request_id()),
             jobs: Mutex::default(),
         })))
     }
 
     fn append(&self, value: Value) -> Result<(), ToolError> {
-        let mut journal = self.0.journal.lock().expect("journal lock poisoned");
-        journal
-            .write_all(format!("{value}\n").as_bytes())
+        self.0
+            .journal
+            .lock()
+            .expect("journal lock poisoned")
+            .append(value)
             .map_err(ToolError::io)
+    }
+
+    pub(crate) fn identify_client(&self, client: String) {
+        self.0.client.get_or_init(|| client);
     }
 
     pub async fn call(&self, name: &str, arguments: Value) -> Result<ToolResult, ToolError> {
@@ -181,16 +183,16 @@ impl Agent {
             handle.complete = false;
             return Ok(handle);
         }
-        let stores_report = matches!(&args, ToolArgs::Verify(_));
+        let stores_result = matches!(&args, ToolArgs::Verify(_) | ToolArgs::ProposalSubmit(_));
         let result = self.run(id, args, token).await;
-        self.finish(id, start, stores_report, result)
+        self.finish(id, start, stores_result, result)
     }
 
     fn finish(
         &self,
         id: u64,
         start: Instant,
-        stores_report: bool,
+        stores_result: bool,
         result: Result<ToolResult, ToolError>,
     ) -> Result<ToolResult, ToolError> {
         let (decision, summary) = match &result {
@@ -203,6 +205,9 @@ impl Agent {
                 {
                     summary["verification_verdict"] = verdict.clone();
                 }
+                if let Some(id) = result.data.get("id") {
+                    summary["proposal_id"] = id.clone();
+                }
                 summary
             }),
             Err(error) => ("refused", json!(error)),
@@ -212,7 +217,7 @@ impl Agent {
             (Ok(result), Err(error))
                 if is_committed(&result.data)
                     || is_committed(&result.data["result"]["data"])
-                    || stores_report =>
+                    || stores_result =>
             {
                 Ok(with_journal_warning(result, error))
             }
@@ -240,7 +245,7 @@ impl Agent {
                 "agent_scope.budget.concurrent_processes exceeded",
             )
         })?;
-        let stores_report = matches!(&args, ToolArgs::Verify(_));
+        let stores_result = matches!(&args, ToolArgs::Verify(_) | ToolArgs::ProposalSubmit(_));
         let agent = self.clone();
         let compute_token = token.clone();
         let mut work = tokio::task::spawn_blocking(move || {
@@ -252,7 +257,7 @@ impl Agent {
             Err(_) => {
                 token.cancel();
                 let result = work.await;
-                if !matches!(&result,Ok(Ok(result)) if is_committed(&result.data) || stores_report)
+                if !matches!(&result,Ok(Ok(result)) if is_committed(&result.data) || stores_result)
                 {
                     return Err(ToolError::new(
                         ErrorCode::BudgetRefused,
@@ -336,6 +341,8 @@ impl Agent {
                 | ToolArgs::Solve(_)
                 | ToolArgs::Mesh(_)
                 | ToolArgs::Case(_)
+                | ToolArgs::ProposalSubmit(_)
+                | ToolArgs::ProposalStatus(_)
         ) {
             refreshed = ScopedProject::open(self.0.project.path().to_path_buf())?;
             refreshed.allow_tool(args.name())?;
@@ -451,6 +458,15 @@ impl Agent {
                     ));
                 }
                 json!(result.summary(Some(destination)))
+            }
+            ToolArgs::ProposalSubmit(args) => {
+                provenance.push(project.path().display().to_string());
+                let client = self.0.client.get().map_or("library", String::as_str);
+                proposals::submit(&project.proposals()?, args, client, id, budget)?
+            }
+            ToolArgs::ProposalStatus(args) => {
+                provenance.push(project.path().display().to_string());
+                proposals::status(&project.proposals()?, args)?
             }
             ToolArgs::Export(args) => {
                 provenance.push(self.0.project.path().display().to_string());
@@ -586,35 +602,12 @@ fn with_journal_warning(mut result: ToolResult, error: ToolError) -> ToolResult 
     result
 }
 
-fn open_journal(path: &Path) -> Result<File, ToolError> {
-    let invalid = || {
-        ToolError::new(
-            ErrorCode::PermissionDenied,
-            "Project journal must be a regular file",
-        )
-    };
-    let mut options = OpenOptions::new();
-    options.create(true).append(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    #[cfg(not(unix))]
-    if fs::symlink_metadata(path).is_ok_and(|metadata| !metadata.is_file()) {
-        return Err(invalid());
-    }
-    let file = options.open(path).map_err(|error| {
-        #[cfg(unix)]
-        if matches!(error.raw_os_error(), Some(libc::ELOOP | libc::EISDIR)) {
-            return invalid();
-        }
+fn journal_error(error: std::io::Error) -> ToolError {
+    if error.kind() == std::io::ErrorKind::PermissionDenied {
+        ToolError::new(ErrorCode::PermissionDenied, error.to_string())
+    } else {
         ToolError::io(error)
-    })?;
-    if !file.metadata().map_err(ToolError::io)?.is_file() {
-        return Err(invalid());
     }
-    Ok(file)
 }
 
 fn was_sampled(data: &Value) -> bool {
@@ -632,37 +625,6 @@ fn was_sampled(data: &Value) -> bool {
 mod tests {
     use super::*;
     use isogaze_core::workflow::{default_project_for_source, open_source};
-
-    #[cfg(unix)]
-    #[test]
-    fn journal_open_rejects_symlinks_and_nonregular_files() {
-        let directory = tempfile::tempdir().unwrap();
-        let journal = directory.path().join("journal.jsonl");
-        let target = directory.path().join("target.jsonl");
-        fs::write(&target, "existing data").unwrap();
-        std::os::unix::fs::symlink(&target, &journal).unwrap();
-        assert_eq!(
-            open_journal(&journal).unwrap_err().code,
-            ErrorCode::PermissionDenied
-        );
-        assert_eq!(fs::read_to_string(&target).unwrap(), "existing data");
-
-        fs::remove_file(&journal).unwrap();
-        fs::create_dir(&journal).unwrap();
-        assert_eq!(
-            open_journal(&journal).unwrap_err().code,
-            ErrorCode::PermissionDenied
-        );
-
-        fs::remove_dir(&journal).unwrap();
-        assert!(
-            open_journal(&journal)
-                .unwrap()
-                .metadata()
-                .unwrap()
-                .is_file()
-        );
-    }
 
     #[test]
     fn committed_export_survives_journal_append_failure() {
@@ -697,7 +659,7 @@ mod tests {
             .execute(1, args, &CancellationToken::default())
             .unwrap();
         assert!(destination.is_file());
-        *agent.0.journal.lock().unwrap() = File::open(manifest).unwrap();
+        *agent.0.journal.lock().unwrap() = fs::File::open(manifest).unwrap().into();
 
         let result = agent.finish(1, Instant::now(), false, Ok(result)).unwrap();
         assert_eq!(result.data["status"], "exported");

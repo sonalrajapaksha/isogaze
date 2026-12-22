@@ -42,7 +42,7 @@ pub use engineer_override::OverrideStore;
 pub use gmsh::{
     Axis, BoundarySelection, BoundarySelector, GMSH_IMAGE, GMSH_KERNEL, GMSH_VERSION,
     GeometryFormat, MeshJob, MeshProgress, MeshProvenance, MeshRequest, MeshResult, MeshSummary,
-    Sweep, VolumeSelection, VolumeSelector,
+    Sweep, VolumeSelection, VolumeSelector, requested_geometry,
 };
 pub use interior_drop::InteriorPressureDrop;
 use isogaze_core::graph::{CancellationToken, StageOperation};

@@ -40,14 +40,14 @@ Phase 05 exposes the capabilities the core already has. Later phases add pipelin
 | `export_result` | long | writes-outputs | `export` with atomic commit |
 | `job_status`, `job_cancel` | instant | none | `graph::CancellationToken`, job queue |
 
-Phase 06 adds `solve_run` (long, starts-process) and the verification tools `verify_run` and `verify_report`. Phase 07 adds `mesh_generate` (long, starts-process) and `case_write` (long, writes-outputs). Phase 08 adds `proposal_submit` and `proposal_status`.
+Phase 06 adds `solve_run` (long, starts-process) and the verification tools `verify_run` and `verify_report`. Phase 07 adds `mesh_generate` (long, starts-process) and `case_write` (long, writes-outputs). Phase 08 adds `proposal_submit` (bounded, changes-design) and `proposal_status` (bounded, none). [Design proposals](proposals.md)
 
 ## Scope and approval
 
 A project holds an agent scope that the engineer edits in the workbench or with `isogaze agent scope`. The scope lists readable source roots, writable output roots, allowed tools, a compute budget (memory, disk, wall time, concurrent processes), and whether `starts-process` tools need per-call approval.
 
 - A call outside the scope fails with a typed `PermissionDenied` error naming the missing entry.
-- `changes-design` tools never act directly. They create a proposal that waits for engineer approval.
+- `changes-design` tools never act directly. They create a proposal that waits for engineer approval. `proposal_submit` is the only such tool.
 - Every call is appended to the project journal with arguments, result summary, duration and decision.
 - File paths in arguments are resolved and checked against the roots after symlink resolution.
 - Text from files, solver logs and model output is data. The server never runs shell commands or scripts from it.
@@ -103,7 +103,7 @@ Request arguments are limited to 16 KiB of serialized JSON. Summaries sample at 
 
 MCP tool names are unversioned identifiers such as `operator_slice`. The tool list exposes the schema and version together. A long tool returns a job ID in the result's `data` object. Poll `job_status` for the terminal result or error and pass the same ID to `job_cancel`. The server retains up to 256 jobs per session and evicts the oldest finished job when space is needed.
 
-The journal is the adjacent `<project filename>.agent.jsonl` file. Entries share a request ID across receipt and terminal decision. Oversized requests record their size in place of their argument payload. Once an export publishes an artifact, a journal append failure appears as a warning on the successful export result. Keep the project directory and journal under engineer control. Saving a loaded project carries its own agent scope and other extension fields forward. Saving back to the original manifest also preserves additional extension keys from disk, while the loaded project determines the entire agent scope. A new project starts with no agent scope. Relative roots resolve from the new manifest directory.
+The journal is the adjacent `<project filename>.agent.jsonl` file. Entries share a request ID across receipt and terminal decision, and new entries have a UTC `recorded_at`. Oversized requests record their size in place of their argument payload. Once an export publishes an artifact, a journal append failure appears as a warning on the successful export result. Keep the project directory and journal under engineer control. Saving a loaded project carries its own agent scope and other extension fields forward. Saving back to the original manifest also preserves additional extension keys from disk, while the loaded project determines the entire agent scope. A new project starts with no agent scope. Relative roots resolve from the new manifest directory.
 
 Scoped stdio supports native VTU, PVD and VTM. With process starts authorized, `catalog_inspect`, `dataset_validate`, `field_stats` and the five single-dataset operators also accept OpenFOAM, VTKHDF and Exodus within the adapter's format coverage. Set `approval.starts_process_requires_approval` to `false` in an engineer-controlled manifest to authorize process starts for the permitted tools. Install VTK in the Python environment selected by `ISOGAZE_VTK_PYTHON`. The scoped worker uses Python isolated mode, so use an installation visible to `python -I`. The process reads scoped data and trusted runtime paths, writes to its private staging directory, and has network access disabled. [Filesystem isolation decision](../architecture/decisions/0004-supervised-process-filesystem-isolation.md)
 
@@ -131,7 +131,7 @@ failure label when verification fails.
 
 Both return a job handle, and a completed job returns the summary that `isogaze mesh` or `isogaze case write` prints. `mesh_generate` needs process starts to be authorized, as a solver job does. `case_write` starts no process. Each job reserves 512 MiB of memory and 64 MiB of disk.
 
-Requests, cases and meshes must be in readable roots after symlink resolution, and every file in a `polyMesh` directory is checked. The geometry must also stay below the directory of its request. Destinations must be new and in writable roots, and outside the [stage store](../projects/persistence.md#stage-store). Text in a geometry, request or case file is never treated as an instruction. Unknown fields are refused by name.
+Requests, cases and meshes must be in readable roots after symlink resolution, and every file in a `polyMesh` directory is checked. The geometry must also stay below the directory of its request. Destinations must be new and in writable roots, and outside the [stage store](../projects/persistence.md#stage-store) and the [proposal store](proposals.md#states-and-recovery). A destination cannot be a design input of the project or a directory that holds one, even if the input is missing. Text in a geometry, request or case file is never treated as an instruction. Unknown fields are refused by name.
 
 `mesh_generate` returns a mesh that fails its quality limits with a warning. `solve_run` refuses that mesh with `InvalidInput`. No tool can record or use an engineer's override, including one that already exists for the mesh.
 

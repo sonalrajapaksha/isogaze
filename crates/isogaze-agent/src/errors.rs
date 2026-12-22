@@ -64,6 +64,37 @@ impl ToolError {
         )
     }
 
+    pub(crate) fn proposal(error: isogaze_pipeline::ProposalError) -> Self {
+        use isogaze_pipeline::ProposalError;
+        let code = match error {
+            ProposalError::Design(error) => return Self::solve(error),
+            ProposalError::Project(error) => return Self::project(error),
+            ProposalError::Io(error) => return Self::io(error),
+            ProposalError::NoPipeline
+            | ProposalError::Invalid(_)
+            | ProposalError::UnknownParameter { .. }
+            | ProposalError::Unknown(_)
+            | ProposalError::AlreadyDecided { .. } => ErrorCode::InvalidInput,
+            ProposalError::OldValueMismatch { .. }
+            | ProposalError::Stale { .. }
+            | ProposalError::ReviewedAnother(_) => ErrorCode::SourceChanged,
+            ProposalError::TooManyPending(_) => ErrorCode::BudgetRefused,
+            ProposalError::ApprovalInProgress(_)
+            | ProposalError::Interrupted { .. }
+            | ProposalError::Abandoned { .. }
+            | ProposalError::Damaged { .. }
+            | ProposalError::Journal(_) => ErrorCode::ToolFailed,
+        };
+        Self::new(
+            code,
+            error
+                .to_string()
+                .chars()
+                .take(MAX_TOOL_MESSAGE_CHARACTERS)
+                .collect::<String>(),
+        )
+    }
+
     pub(crate) fn resource(error: ResourceError) -> Self {
         Self::new(
             match error {

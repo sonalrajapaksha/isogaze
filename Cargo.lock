@@ -1489,7 +1489,6 @@ dependencies = [
  "isogaze-core",
  "isogaze-pipeline",
  "isogaze-verify",
- "libc",
  "rmcp",
  "schemars",
  "serde",
