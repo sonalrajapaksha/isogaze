@@ -122,7 +122,7 @@ pub fn scene(ui: &mut Ui, p: Palette) -> Rect {
             origin - vec2(0.0, 23.0),
             Align2::LEFT_BOTTOM,
             "PRESSURE / Pa",
-            mono,
+            mono.clone(),
             p.ink,
         );
         Calibration::new(2, 10, (101824.204 - 101200.0) / 1200.0).paint(
