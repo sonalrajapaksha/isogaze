@@ -6,8 +6,8 @@ use crate::{
     prepared::Setup,
     publish_artifact,
     stage_store::{
-        StageName, StageRecord, StageSignature, StageStore, copy_tree, declared, read_json,
-        revision,
+        RUN_DIR_PREFIX, RUN_OWNER_FILE, RUN_OWNER_MARKER, StageName, StageRecord, StageSignature,
+        StageStore, copy_tree, declared, read_json, revision,
     },
     verification,
 };
@@ -116,10 +116,9 @@ impl Pipeline {
         mut report: impl FnMut(PipelineProgress) + Send,
     ) -> Result<PipelineRun, SolveError> {
         let started = Instant::now();
-        if store.has_abandoned_containers()
-            && let Ok(client) = docker()
-        {
-            let _ = store.recover_containers(&client);
+        if store.has_abandoned_containers() {
+            let client = docker()?;
+            store.recover_containers(&client)?;
         }
         let mut stages = StageRunner::new(store, token)?;
 
@@ -144,9 +143,15 @@ impl Pipeline {
             |_| Ok(0),
             |staged| {
                 let run_staging = tempfile::Builder::new()
-                    .prefix("isogaze-run-")
+                    .prefix(RUN_DIR_PREFIX)
                     .tempdir_in(env::temp_dir())?;
-                store.set_active_staging(run_staging.path())?;
+                fs::write(run_staging.path().join(RUN_OWNER_FILE), RUN_OWNER_MARKER)?;
+                let run_dir_name = run_staging
+                    .path()
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .ok_or_else(|| SolveError::Failed("invalid run staging directory".into()))?;
+                store.set_active_run_dir(run_dir_name)?;
                 let result = docker()?.mesh_with_progress(
                     &job.stage()?,
                     &job,
@@ -317,9 +322,15 @@ impl Pipeline {
             },
             |staged| {
                 let run_staging = tempfile::Builder::new()
-                    .prefix("isogaze-run-")
+                    .prefix(RUN_DIR_PREFIX)
                     .tempdir_in(env::temp_dir())?;
-                store.set_active_staging(run_staging.path())?;
+                fs::write(run_staging.path().join(RUN_OWNER_FILE), RUN_OWNER_MARKER)?;
+                let run_dir_name = run_staging
+                    .path()
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .ok_or_else(|| SolveError::Failed("invalid run staging directory".into()))?;
+                store.set_active_run_dir(run_dir_name)?;
                 let solution = docker()?.solve_input(
                     signature,
                     admitted,

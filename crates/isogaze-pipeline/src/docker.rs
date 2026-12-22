@@ -20,6 +20,8 @@ use std::{
 };
 
 const STAGING_LOCK_FILE: &str = ".isogaze-staging.lock";
+const STAGING_OWNER_FILE: &str = ".isogaze-staging-owner";
+const STAGING_OWNER_MARKER: &str = "isogaze-staging-v1";
 const SOLVE_STAGING_PREFIX: &str = "isogaze-solve-";
 const MESH_STAGING_PREFIX: &str = "isogaze-mesh-";
 
@@ -174,7 +176,6 @@ impl Docker {
         if let Setup::Flow(setup) = &case.setup {
             setup.require_storable_result()?;
         }
-        let _ = self.recover_orphaned_staging(staging_root);
         let staging = Staging::new(staging_root, SOLVE_STAGING_PREFIX)?;
         let work = staging.work();
         let script = write_input(&staging.input())?;
@@ -450,14 +451,18 @@ exit "$status""#,
         &self,
         staging_root: &Path,
     ) -> Result<Vec<RecoveredStaging>, SolveError> {
-        if !staging_root.is_dir() {
+        let Ok(root_meta) = fs::symlink_metadata(staging_root) else {
+            return Ok(Vec::new());
+        };
+        if !root_meta.is_dir() || root_meta.file_type().is_symlink() {
             return Ok(Vec::new());
         }
         let mut recovered = Vec::new();
         for entry in fs::read_dir(staging_root)? {
             let entry = entry?;
             let path = entry.path();
-            if !entry.file_type()?.is_dir() {
+            let meta = fs::symlink_metadata(&path)?;
+            if !meta.is_dir() || meta.file_type().is_symlink() {
                 continue;
             }
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
@@ -467,33 +472,40 @@ exit "$status""#,
                 continue;
             }
             let lock_path = path.join(STAGING_LOCK_FILE);
-            let _lock_guard = if lock_path.exists() {
-                let file = match OpenOptions::new().read(true).write(true).open(&lock_path) {
-                    Ok(f) => f,
-                    Err(_) => continue,
-                };
-                match file.try_lock() {
-                    Ok(()) => Some(file),
-                    Err(TryLockError::WouldBlock) => continue,
-                    Err(TryLockError::Error(_)) => continue,
-                }
-            } else {
-                None
+            let Ok(lock_meta) = fs::symlink_metadata(&lock_path) else {
+                continue;
             };
-            let mut container_removed = false;
-            if let Ok(config) = tempfile::tempdir() {
-                let mut remove = self.command(config.path());
-                remove.args(["rm", "--force", name]);
-                if let Ok((exit, _)) = bounded_command(
-                    remove,
-                    &CancellationToken::default(),
-                    "Docker orphan container removal",
-                ) {
-                    container_removed = successful(&exit);
-                }
+            if !lock_meta.is_file() || lock_meta.file_type().is_symlink() {
+                continue;
             }
-            drop(_lock_guard);
-            let _ = fs::remove_dir_all(&path);
+            let file = match OpenOptions::new().read(true).write(true).open(&lock_path) {
+                Ok(f) => f,
+                Err(_) => continue,
+            };
+            match file.try_lock() {
+                Ok(()) => {}
+                Err(TryLockError::WouldBlock) => continue,
+                Err(TryLockError::Error(_)) => continue,
+            }
+            let config = tempfile::tempdir()?;
+            let mut remove = self.command(config.path());
+            remove.args(["rm", "--force", name]);
+            let (exit, detail) = bounded_command(
+                remove,
+                &CancellationToken::default(),
+                "Docker orphan container removal",
+            )?;
+            let absent = detail.contains("No such container");
+            if !successful(&exit) && !absent {
+                drop(file);
+                return Err(SolveError::Failed(format!(
+                    "failed to remove orphaned container {name}: {}",
+                    detail.trim()
+                )));
+            }
+            let container_removed = successful(&exit);
+            drop(file);
+            remove_known_staging_children(&path)?;
             recovered.push(RecoveredStaging {
                 container_name: name.to_owned(),
                 staging_path: path,
@@ -504,8 +516,34 @@ exit "$status""#,
     }
 }
 
+fn remove_known_staging_children(path: &Path) -> io::Result<()> {
+    for dir_name in ["input", "work", "docker"] {
+        let child = path.join(dir_name);
+        if let Ok(meta) = fs::symlink_metadata(&child)
+            && meta.is_dir()
+            && !meta.file_type().is_symlink()
+        {
+            fs::remove_dir_all(&child)?;
+        }
+    }
+    for file_name in ["solver.log", STAGING_LOCK_FILE, STAGING_OWNER_FILE] {
+        let child = path.join(file_name);
+        if let Ok(meta) = fs::symlink_metadata(&child)
+            && meta.is_file()
+            && !meta.file_type().is_symlink()
+        {
+            fs::remove_file(&child)?;
+        }
+    }
+    let _ = fs::remove_dir(path);
+    Ok(())
+}
+
 pub(crate) fn is_managed_staging_dir_name(name: &str) -> bool {
-    name.starts_with(SOLVE_STAGING_PREFIX) || name.starts_with(MESH_STAGING_PREFIX)
+    let suffix = name
+        .strip_prefix(SOLVE_STAGING_PREFIX)
+        .or_else(|| name.strip_prefix(MESH_STAGING_PREFIX));
+    suffix.is_some_and(|rest| rest.len() == 6 && rest.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
 pub(crate) struct Staging {
@@ -529,6 +567,10 @@ impl Staging {
             TryLockError::WouldBlock => SolveError::Failed("staging directory lock is busy".into()),
             TryLockError::Error(err) => SolveError::Io(err),
         })?;
+        fs::write(
+            tempdir.path().join(STAGING_OWNER_FILE),
+            STAGING_OWNER_MARKER,
+        )?;
         for name in ["input", "work", "docker"] {
             fs::create_dir(tempdir.path().join(name))?;
         }

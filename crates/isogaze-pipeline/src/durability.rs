@@ -634,7 +634,7 @@ pub fn recover_pipeline_project(
     let _lock = ProjectLock::try_acquire(project_path)?;
     let journal = recover_journal(project_path)?;
 
-    let mut warnings = Vec::new();
+    let warnings = Vec::new();
     let mut stage_store_recovered = false;
     let mut intact_stages = Vec::new();
     let mut recovered_containers = Vec::new();
@@ -644,32 +644,16 @@ pub fn recover_pipeline_project(
         let store = StageStore::open(&store_path)?;
         stage_store_recovered = true;
         if store.has_abandoned_containers() {
-            match Docker::local() {
-                Ok(docker) => {
-                    recovered_containers.extend(store.recover_containers(&docker)?);
-                }
-                Err(err) => {
-                    warnings.push(format!(
-                        "could not connect to Docker to remove abandoned containers: {err}"
-                    ));
-                }
-            }
+            let docker = Docker::local()?;
+            recovered_containers.extend(store.recover_containers(&docker)?);
         }
         intact_stages = StageStore::inspect_intact(&store_path);
     }
 
     if !extra_staging_roots.is_empty() {
-        match Docker::local() {
-            Ok(docker) => {
-                for root in extra_staging_roots {
-                    recovered_containers.extend(docker.recover_orphaned_staging(root)?);
-                }
-            }
-            Err(err) => {
-                warnings.push(format!(
-                    "could not connect to Docker to inspect extra staging roots: {err}"
-                ));
-            }
+        let docker = Docker::local()?;
+        for root in extra_staging_roots {
+            recovered_containers.extend(docker.recover_orphaned_staging(root)?);
         }
     }
 

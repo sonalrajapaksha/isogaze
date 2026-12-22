@@ -628,7 +628,6 @@ impl Docker {
             return Err(SolveError::Cancelled);
         }
         self.discover_gmsh(cancellation)?;
-        let _ = self.recover_orphaned_staging(staging_root);
         let staging = Staging::new(staging_root, "isogaze-mesh-")?;
         job.write(&staging.input())?;
         let platform = native_platform();

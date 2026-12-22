@@ -19,6 +19,9 @@ const RECORD_BYTES: u64 = 64 * 1024;
 const LOCK_FILE: &str = "lock";
 const STAGED_PREFIX: &str = "staged-";
 const ACTIVE_STAGING_FILE: &str = "active-staging.json";
+pub(crate) const RUN_DIR_PREFIX: &str = "isogaze-run-";
+pub(crate) const RUN_OWNER_FILE: &str = ".isogaze-run-owner";
+pub(crate) const RUN_OWNER_MARKER: &str = "isogaze-run-staging-v1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -226,8 +229,13 @@ impl StageStore {
         self.root.join(stage.directory())
     }
 
-    pub(crate) fn set_active_staging(&self, staging_root: &Path) -> Result<(), SolveError> {
-        let payload = serde_json::json!({ "staging_root": staging_root });
+    pub(crate) fn set_active_run_dir(&self, run_dir_name: &str) -> Result<(), SolveError> {
+        if !is_valid_run_dir_name(run_dir_name) {
+            return Err(SolveError::Failed(format!(
+                "invalid run staging directory name: {run_dir_name}"
+            )));
+        }
+        let payload = serde_json::json!({ "run_dir": run_dir_name });
         let staged = tempfile::Builder::new()
             .prefix(STAGED_PREFIX)
             .tempfile_in(&self.root)?;
@@ -252,13 +260,47 @@ impl StageStore {
         &self,
         docker: &crate::Docker,
     ) -> Result<Vec<crate::docker::RecoveredStaging>, SolveError> {
+        self.recover_containers_under(docker, &std::env::temp_dir())
+    }
+
+    pub(crate) fn recover_containers_under(
+        &self,
+        docker: &crate::Docker,
+        base_root: &Path,
+    ) -> Result<Vec<crate::docker::RecoveredStaging>, SolveError> {
         let active_file = self.root.join(ACTIVE_STAGING_FILE);
-        let Some(staging_root) = read_active_staging(&active_file) else {
+        if !active_file.is_file() {
+            return Ok(Vec::new());
+        }
+        let Some(run_dir_name) = read_active_run_dir(&active_file) else {
+            return Err(SolveError::Failed(
+                "active-staging.json contains an invalid or untrusted run directory name".into(),
+            ));
+        };
+        let run_path = base_root.join(&run_dir_name);
+        let Ok(meta) = fs::symlink_metadata(&run_path) else {
             let _ = fs::remove_file(&active_file);
             return Ok(Vec::new());
         };
-        let recovered = docker.recover_orphaned_staging(&staging_root)?;
-        let _ = fs::remove_dir_all(&staging_root);
+        if !meta.is_dir() || meta.file_type().is_symlink() {
+            return Err(SolveError::Failed(format!(
+                "refusing to recover non-directory or symlink staging path {}",
+                run_path.display()
+            )));
+        }
+        let owner_path = run_path.join(RUN_OWNER_FILE);
+        let owner_ok = fs::symlink_metadata(&owner_path)
+            .is_ok_and(|m| m.is_file() && !m.file_type().is_symlink())
+            && fs::read_to_string(&owner_path).is_ok_and(|s| s == RUN_OWNER_MARKER);
+        if !owner_ok {
+            return Err(SolveError::Failed(format!(
+                "refusing to recover staging directory without ownership marker: {}",
+                run_path.display()
+            )));
+        }
+        let recovered = docker.recover_orphaned_staging(&run_path)?;
+        let _ = fs::remove_file(&owner_path);
+        let _ = fs::remove_dir(&run_path);
         let _ = fs::remove_file(&active_file);
         Ok(recovered)
     }
@@ -320,9 +362,16 @@ impl StageStore {
     }
 
     pub fn inspect_abandoned_containers(root: &Path) -> Vec<String> {
-        let Some(staging_root) = read_active_staging(&root.join(ACTIVE_STAGING_FILE)) else {
+        let Some(run_dir_name) = read_active_run_dir(&root.join(ACTIVE_STAGING_FILE)) else {
             return Vec::new();
         };
+        let staging_root = std::env::temp_dir().join(run_dir_name);
+        let Ok(meta) = fs::symlink_metadata(&staging_root) else {
+            return Vec::new();
+        };
+        if !meta.is_dir() || meta.file_type().is_symlink() {
+            return Vec::new();
+        }
         let Ok(entries) = fs::read_dir(&staging_root) else {
             return Vec::new();
         };
@@ -421,13 +470,18 @@ impl StageStore {
     }
 }
 
-fn read_active_staging(path: &Path) -> Option<PathBuf> {
+fn is_valid_run_dir_name(name: &str) -> bool {
+    let Some(suffix) = name.strip_prefix(RUN_DIR_PREFIX) else {
+        return false;
+    };
+    suffix.len() == 6 && suffix.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+fn read_active_run_dir(path: &Path) -> Option<String> {
     let raw = fs::read(path).ok()?;
     let value: serde_json::Value = serde_json::from_slice(&raw).ok()?;
-    value
-        .get("staging_root")
-        .and_then(|v| v.as_str())
-        .map(PathBuf::from)
+    let name = value.get("run_dir")?.as_str()?;
+    is_valid_run_dir_name(name).then(|| name.to_owned())
 }
 
 fn holds_only_an_interrupted_open(root: &Path) -> io::Result<bool> {
@@ -691,5 +745,97 @@ mod tests {
             StageSignature::new(StageName::Mesh, &[current], &[]),
             StageSignature::new(StageName::Mesh, &[raised], &[])
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn active_staging_rejects_absolute_parent_symlink_and_unowned_dirs() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let fake_docker = temp.path().join("docker");
+        fs::write(&fake_docker, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&fake_docker, fs::Permissions::from_mode(0o700)).unwrap();
+        let fake_sock = temp.path().join("docker.sock");
+        fs::write(&fake_sock, "").unwrap();
+        let docker = crate::Docker::new(fake_docker, fake_sock);
+
+        let victim_abs = temp.path().join("user-home");
+        fs::create_dir(&victim_abs).unwrap();
+        fs::write(victim_abs.join("important.txt"), "keep").unwrap();
+
+        let base_root = temp.path().join("fake-tmp");
+        fs::create_dir(&base_root).unwrap();
+        let symlink_run = base_root.join("isogaze-run-sym123");
+        std::os::unix::fs::symlink(&victim_abs, &symlink_run).unwrap();
+        let unowned_run = base_root.join("isogaze-run-uno123");
+        fs::create_dir(&unowned_run).unwrap();
+        fs::write(unowned_run.join("user-note.txt"), "stay").unwrap();
+
+        let store_dir = temp.path().join("project.json.stages");
+        let store = StageStore::open(&store_dir).unwrap();
+        for payload in [
+            serde_json::json!({"staging_root": victim_abs}),
+            serde_json::json!({"run_dir": victim_abs}),
+            serde_json::json!({"run_dir": "../user-home"}),
+            serde_json::json!({"run_dir": "isogaze-run-sym123"}),
+            serde_json::json!({"run_dir": "isogaze-run-uno123"}),
+        ] {
+            fs::write(store_dir.join(ACTIVE_STAGING_FILE), payload.to_string()).unwrap();
+            assert!(store.recover_containers_under(&docker, &base_root).is_err());
+        }
+        assert_eq!(
+            fs::read_to_string(victim_abs.join("important.txt")).unwrap(),
+            "keep"
+        );
+        assert_eq!(
+            fs::read_to_string(unowned_run.join("user-note.txt")).unwrap(),
+            "stay"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn staging_without_lock_file_is_never_treated_as_abandoned() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let fake_docker = temp.path().join("docker");
+        fs::write(&fake_docker, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&fake_docker, fs::Permissions::from_mode(0o700)).unwrap();
+        let fake_sock = temp.path().join("docker.sock");
+        fs::write(&fake_sock, "").unwrap();
+        let docker = crate::Docker::new(fake_docker, fake_sock);
+
+        let live_no_lock = temp.path().join("isogaze-solve-live01");
+        fs::create_dir(&live_no_lock).unwrap();
+        fs::write(live_no_lock.join("work.txt"), "active").unwrap();
+
+        let recovered = docker.recover_orphaned_staging(temp.path()).unwrap();
+        assert!(recovered.is_empty());
+        assert!(live_no_lock.join("work.txt").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_docker_removal_preserves_staging_dir_and_returns_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let fake_docker = temp.path().join("docker");
+        fs::write(
+            &fake_docker,
+            "#!/bin/sh\necho 'Cannot connect to the Docker daemon' >&2\nexit 1\n",
+        )
+        .unwrap();
+        fs::set_permissions(&fake_docker, fs::Permissions::from_mode(0o700)).unwrap();
+        let fake_sock = temp.path().join("docker.sock");
+        fs::write(&fake_sock, "").unwrap();
+        let docker = crate::Docker::new(fake_docker, fake_sock);
+
+        let orphan = temp.path().join("isogaze-solve-dead01");
+        fs::create_dir(&orphan).unwrap();
+        fs::write(orphan.join(".isogaze-staging.lock"), "").unwrap();
+
+        let result = docker.recover_orphaned_staging(temp.path());
+        assert!(result.is_err());
+        assert!(orphan.is_dir());
     }
 }
