@@ -103,7 +103,9 @@ pub fn draw(ui: &mut Ui, screen: Screen, theme: Theme) {
                     &["Open…", "Native Picker", "Add Filter", "Undo", "Redo"],
                 );
                 if compact {
-                    button(ui, palette, "File ▾", ControlState::Ready);
+                    ui.menu_button("File ▾", |ui| {
+                        buttons(ui, palette, &["Save", "Reopen", "Export"]);
+                    });
                 } else {
                     buttons(ui, palette, &["Save", "Reopen", "Export"]);
                 }
@@ -159,7 +161,10 @@ pub fn draw(ui: &mut Ui, screen: Screen, theme: Theme) {
                 ui.checkbox(&mut looping, "Loop");
                 let mut frame = 23;
                 ui.add(egui::Slider::new(&mut frame, 0..=50).show_value(false));
-                buttons(ui, palette, &["Nearest ▾", "Seek", "Quality: Exact"]);
+                ui.menu_button("Physical ▾", |ui| {
+                    buttons(ui, palette, &["Physical", "Index"])
+                });
+                buttons(ui, palette, &["Seek", "Quality: Exact"]);
             });
         });
     egui::Panel::top("design_dock_tabs")
@@ -193,16 +198,11 @@ pub fn draw(ui: &mut Ui, screen: Screen, theme: Theme) {
                     } else {
                         "Evidence"
                     };
-                    let _ = button(
-                        ui,
-                        palette,
-                        &format!("{label} ▾"),
-                        if evidence.contains(&active) {
-                            ControlState::Selected
-                        } else {
-                            ControlState::Ready
-                        },
-                    );
+                    ui.menu_button(format!("{label} ▾"), |ui| {
+                        for tab in evidence {
+                            tab_button(ui, palette, tab, active);
+                        }
+                    });
                 } else {
                     ui.separator();
                     for tab in evidence {
