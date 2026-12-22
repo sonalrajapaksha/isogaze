@@ -2,10 +2,58 @@ mod support;
 
 use isogaze_core::graph::CancellationToken;
 use isogaze_pipeline::{
-    CaseDocument, Docker, Evidence, PreparedCase, SolveError, SolveLimits, SolveResult, Template,
+    CaseDocument, Docker, Evidence, MeshJob, MeshQuality, PreparedCase, SolveError, SolveLimits,
+    SolveResult, Template,
 };
 use isogaze_verify::Verdict;
-use std::path::Path;
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+const LIMITS: SolveLimits = SolveLimits {
+    wall_time: Duration::from_secs(600),
+};
+
+fn mesh_step(request: &str, directory: &Path) -> Option<(PathBuf, MeshQuality)> {
+    let token = CancellationToken::default();
+    let docker = match Docker::local().and_then(|docker| {
+        docker.discover_gmsh(&token)?;
+        Ok(docker)
+    }) {
+        Ok(docker) => docker,
+        Err(error @ (SolveError::Unavailable(_) | SolveError::Unsupported(_))) => {
+            eprintln!("skipping STEP workflow: {error}");
+            return None;
+        }
+        Err(error) => panic!("{error}"),
+    };
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase07/mesh");
+    let job = MeshJob::read(&fixtures.join(request)).unwrap();
+    let mesh = docker
+        .mesh(&job.stage().unwrap(), &job, directory, LIMITS, &token)
+        .unwrap();
+    let export = directory.join("export");
+    mesh.export(&export, &[]).unwrap();
+    Some((export, mesh.quality))
+}
+
+fn reported_metric(result: &SolveResult, check: &str, quantity: &str) -> f64 {
+    let check = result
+        .verification_report
+        .checks
+        .iter()
+        .find(|record| record.id == check)
+        .unwrap();
+    check
+        .outcome
+        .evidence
+        .iter()
+        .find(|evidence| evidence.quantity == quantity)
+        .unwrap()
+        .value
+        .unwrap()
+}
 
 fn solve(document: &str, mesh: &Path) -> Option<SolveResult> {
     let case = PreparedCase::new(
@@ -31,7 +79,7 @@ fn solve(document: &str, mesh: &Path) -> Option<SolveResult> {
             &case.stage().unwrap(),
             &case,
             staging.path(),
-            SolveLimits::default(),
+            LIMITS,
             &token,
             |_| {},
         )
@@ -105,6 +153,67 @@ fn quadratic_tetrahedral_cantilever_matches_euler_bernoulli() {
         panic!()
     };
     assert!((root_reaction_n[2] - 100.).abs() < 0.01);
+}
+
+#[test]
+fn step_pipe_meshed_by_gmsh_passes_every_check() {
+    let root = tempfile::tempdir().unwrap();
+    let Some((export, quality)) = mesh_step("pipe.json", root.path()) else {
+        return;
+    };
+    let document = Template::LaminarPipe
+        .document()
+        .replace("\"length_m\": 0.03", "\"length_m\": 0.1")
+        .replace("\"iterations\": 400", "\"iterations\": 200");
+    let Some(result) = solve(&document, &export.join("constant/polyMesh")) else {
+        return;
+    };
+    assert_eq!(result.verification_report.verdict, Verdict::Pass);
+    let Evidence::Pipe {
+        pressure_drop_pa, ..
+    } = result.evidence
+    else {
+        panic!()
+    };
+    assert!((pressure_drop_pa / 0.064 - 1.).abs() < 0.03);
+    let MeshQuality::OpenFoam(quality) = quality else {
+        panic!()
+    };
+    let reported = reported_metric(&result, "cfd.mesh-quality", "maximum_non_orthogonality");
+    assert!((quality.maximum_non_orthogonality_deg / reported - 1.).abs() < 1e-4);
+}
+
+#[test]
+fn step_cantilever_meshed_by_gmsh_meets_the_tetrahedral_limits() {
+    let root = tempfile::tempdir().unwrap();
+    let Some((export, quality)) = mesh_step("cantilever.json", root.path()) else {
+        return;
+    };
+    let Some(result) = solve(
+        Template::LinearCantilever.document(),
+        &export.join("mesh.inp"),
+    ) else {
+        return;
+    };
+    assert_eq!(result.verification_report.verdict, Verdict::Warn);
+    assert!(
+        verdicts(&result)
+            .into_iter()
+            .all(|(check, verdict)| verdict == Verdict::Pass || check == "fea.convergence")
+    );
+    let MeshQuality::Calculix(quality) = quality else {
+        panic!()
+    };
+    let distortion = reported_metric(&result, "fea.mesh-quality", "maximum_distortion");
+    assert!((quality.maximum_distortion - distortion).abs() < 1e-6);
+    assert!((0.5..0.75).contains(&distortion));
+    let mesh_check = result
+        .verification_report
+        .checks
+        .iter()
+        .find(|check| check.id == "fea.mesh-quality")
+        .unwrap();
+    assert_eq!(mesh_check.thresholds["maximum_distortion"], 0.75);
 }
 
 fn rotated(mesh: support::Tets) -> support::Tets {
