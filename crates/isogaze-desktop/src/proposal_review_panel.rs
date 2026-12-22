@@ -250,14 +250,12 @@ impl ProposalReviewState {
                                 sanitize_text(&p.submitted_by.client)
                             ));
                         });
-                        if row.clicked() {
-                            if self.selected_proposal_id.as_ref() != Some(&p.id) {
-                                self.selected_proposal_id = Some(p.id.clone());
-                                self.confirmed_target = None;
-                                self.confirm_approve = false;
-                                self.decision_reason_input.clear();
-                                self.show_full_rationale = false;
-                            }
+                        if row.clicked() && self.selected_proposal_id.as_ref() != Some(&p.id) {
+                            self.selected_proposal_id = Some(p.id.clone());
+                            self.confirmed_target = None;
+                            self.confirm_approve = false;
+                            self.decision_reason_input.clear();
+                            self.show_full_rationale = false;
                         }
                     });
                 }

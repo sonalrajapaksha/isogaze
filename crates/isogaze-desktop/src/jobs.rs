@@ -1422,24 +1422,16 @@ fn handle_command(
                 stage: JobStage::Reading,
             });
             match inspect_pipeline_project_off_ui(&project_path) {
-                Ok((
-                    canonical,
-                    has_pipeline,
-                    snapshot,
-                    report,
-                    unfinished_run,
-                    out_of_date_reason,
-                    iteration,
-                )) => {
+                Ok(inspected) => {
                     let _ = event_tx.send(JobEvent::PipelineProjectInspected {
                         job_id,
-                        project_path: canonical,
-                        has_pipeline,
-                        snapshot,
-                        report: Box::new(report),
-                        unfinished_run,
-                        out_of_date_reason,
-                        iteration: Box::new(iteration),
+                        project_path: inspected.canonical,
+                        has_pipeline: inspected.has_pipeline,
+                        snapshot: inspected.snapshot,
+                        report: Box::new(inspected.report),
+                        unfinished_run: inspected.unfinished_run,
+                        out_of_date_reason: inspected.out_of_date_reason,
+                        iteration: Box::new(inspected.iteration),
                     });
                 }
                 Err(error) => {
@@ -1472,11 +1464,11 @@ fn handle_command(
                 stage: JobStage::Reading,
             });
             match inspect_pipeline_project_off_ui(&project_path) {
-                Ok((_, _, _, _, _, _, iteration)) => {
+                Ok(inspected) => {
                     let _ = event_tx.send(JobEvent::ComparisonIterationLoaded {
                         job_id,
                         slot,
-                        iteration: Box::new(iteration),
+                        iteration: Box::new(inspected.iteration),
                     });
                 }
                 Err(error) => {
@@ -1638,20 +1630,19 @@ fn decide_proposal_off_ui(
     Ok(msg)
 }
 
+struct InspectedPipelineProject {
+    canonical: PathBuf,
+    has_pipeline: bool,
+    snapshot: StageStoreSnapshot,
+    report: Result<VerificationReport, String>,
+    unfinished_run: bool,
+    out_of_date_reason: Option<String>,
+    iteration: IterationSnapshot,
+}
+
 fn inspect_pipeline_project_off_ui(
     project_path: &std::path::Path,
-) -> Result<
-    (
-        PathBuf,
-        bool,
-        StageStoreSnapshot,
-        Result<VerificationReport, String>,
-        bool,
-        Option<String>,
-        IterationSnapshot,
-    ),
-    String,
-> {
+) -> Result<InspectedPipelineProject, String> {
     let canonical = project_path
         .canonicalize()
         .map_err(|e| format!("Failed to locate {}: {e}", project_path.display()))?;
@@ -1702,7 +1693,7 @@ fn inspect_pipeline_project_off_ui(
         out_of_date_reason.clone(),
     );
 
-    Ok((
+    Ok(InspectedPipelineProject {
         canonical,
         has_pipeline,
         snapshot,
@@ -1710,7 +1701,7 @@ fn inspect_pipeline_project_off_ui(
         unfinished_run,
         out_of_date_reason,
         iteration,
-    ))
+    })
 }
 
 pub(crate) fn extract_pipeline_inputs(
@@ -1825,7 +1816,7 @@ pub(crate) fn extract_pipeline_inputs(
     match CaseDocument::read(&dir.join(&doc.case)) {
         Ok(CaseDocument::External(ext)) => {
             if let Ok(val) = serde_json::to_value(&ext) {
-                collect_case_inputs("", &val, &mut params, &mut uncomparable);
+                collect_case_inputs("", &val, &mut params);
             }
         }
         Ok(CaseDocument::Structured(_)) => {
@@ -1836,12 +1827,7 @@ pub(crate) fn extract_pipeline_inputs(
     (params, input_errors, uncomparable)
 }
 
-fn collect_case_inputs(
-    prefix: &str,
-    value: &serde_json::Value,
-    out: &mut Vec<InputParam>,
-    uncomparable: &mut Vec<String>,
-) {
+fn collect_case_inputs(prefix: &str, value: &serde_json::Value, out: &mut Vec<InputParam>) {
     match value {
         serde_json::Value::Object(map) => {
             for (k, v) in map {
@@ -1850,7 +1836,7 @@ fn collect_case_inputs(
                 } else {
                     format!("{prefix}.{k}")
                 };
-                collect_case_inputs(&key, v, out, uncomparable);
+                collect_case_inputs(&key, v, out);
             }
         }
         serde_json::Value::Array(arr) => {
@@ -1875,7 +1861,7 @@ fn collect_case_inputs(
                         .map(|r| format!("[region={r}]"))
                         .unwrap_or_else(|| format!("[{idx}]"));
                     let key = format!("{prefix}{identity}");
-                    collect_case_inputs(&key, item, out, uncomparable);
+                    collect_case_inputs(&key, item, out);
                 }
             }
         }

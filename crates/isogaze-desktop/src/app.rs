@@ -4968,7 +4968,7 @@ mod tests {
 
         let proj_path = dir.join("project.json");
         let mut project = isogaze_core::workflow::default_project_for_source(
-            &isogaze_core::workflow::open_source(&dir.join("cube.vtu")).unwrap(),
+            &isogaze_core::workflow::open_source(dir.join("cube.vtu")).unwrap(),
             &proj_path,
         )
         .unwrap();
