@@ -313,6 +313,9 @@ fn a_change_reruns_only_the_stages_it_can_affect() {
     let text = fs::read_to_string(&step).unwrap();
     fs::write(&step, text + "\n").unwrap();
     project.run("geometry", &STAGES, &[GMSH, CALCULIX]);
+
+    fs::remove_dir_all(project.stage("")).unwrap();
+    project.run("deleted store", &STAGES, &[GMSH, CALCULIX]);
 }
 
 #[test]

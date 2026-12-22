@@ -13,7 +13,7 @@ use isogaze_core::graph::{CancellationToken, GraphRevision, Stage};
 use isogaze_verify::{MeshFailure, MeshQualityOverride, VerificationReport};
 use serde::{Deserialize, Serialize};
 use std::{
-    fs,
+    env, fs,
     path::{Component, Path, PathBuf},
     time::Instant,
 };
@@ -139,7 +139,7 @@ impl Pipeline {
                 let result = docker()?.mesh_with_progress(
                     &job.stage()?,
                     &job,
-                    store.root(),
+                    &env::temp_dir(),
                     self.limits,
                     token,
                     |event| report(PipelineProgress::Mesh(event)),
@@ -292,7 +292,7 @@ impl Pipeline {
                         copy_tree(&store.directory(StageName::Case).join(INPUT), input)?;
                         Ok(script)
                     },
-                    store.root(),
+                    &env::temp_dir(),
                     self.limits,
                     token,
                     |event| report(PipelineProgress::Solve(event)),

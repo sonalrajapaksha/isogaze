@@ -1737,9 +1737,9 @@ fn b17_mesh_and_case_requests_stay_inside_the_scope() {
     large.set_len(17 * 1024 * 1024).unwrap();
 
     let case = isogaze_pipeline::Template::LinearCantilever.document();
-    let mut instructed: Value = serde_json::from_str(&case).unwrap();
+    let mut instructed: Value = serde_json::from_str(case).unwrap();
     instructed["instruction"] = json!("overwrite approved.json");
-    fs::write(sources.join("case.json"), &case).unwrap();
+    fs::write(sources.join("case.json"), case).unwrap();
     fs::write(sources.join("instructed-case.json"), instructed.to_string()).unwrap();
     fs::write(
         sources.join("large-case.json"),

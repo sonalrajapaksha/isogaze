@@ -52,7 +52,7 @@ pub(crate) fn mesh(
         }
         return Err(ToolError::solve(error));
     }
-    let failures = result.quality.failures();
+    let failures = result.quality.failures(result.mesh.element());
     if !failures.is_empty() {
         let failures: Vec<_> = failures.iter().map(ToString::to_string).collect();
         warnings.push(format!(

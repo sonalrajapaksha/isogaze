@@ -1,10 +1,10 @@
 use crate::{
-    MeshQuality, PreparedCase, SolveError, calculix,
+    Element, MeshQuality, PreparedCase, SolveError, calculix,
     flow::FlowMesh,
     prepared::Setup,
-    verification::{FLOW_MESH_LIMITS, TETRAHEDRAL_MESH_LIMITS},
+    verification::{self, FLOW_MESH_LIMITS, TETRAHEDRAL_MESH_LIMITS},
 };
-use isogaze_verify::{MeshFailure, MeshQualityOverride};
+use isogaze_verify::{MeshFailure, MeshQualityOverride, VerificationThresholds};
 
 #[derive(Debug, Clone)]
 pub struct AdmittedCase {
@@ -23,10 +23,13 @@ impl AdmittedCase {
 }
 
 impl MeshQuality {
-    pub fn failures(&self) -> Vec<MeshFailure> {
+    pub fn failures(&self, element: Element) -> Vec<MeshFailure> {
         match self {
             Self::OpenFoam(quality) => FLOW_MESH_LIMITS.failures(quality),
-            Self::Calculix(quality) => TETRAHEDRAL_MESH_LIMITS.failures(quality),
+            Self::Calculix(quality) => match element {
+                Element::Tetrahedron4 | Element::Tetrahedron10 => TETRAHEDRAL_MESH_LIMITS,
+            }
+            .failures(quality),
         }
     }
 }
@@ -49,14 +52,20 @@ impl PreparedCase {
         if self.mesh_sha256.is_none() {
             return Ok(Vec::new());
         }
-        self.mesh_quality()
-            .map(|quality| quality.failures())
-            .ok_or_else(|| {
-                SolveError::InvalidMesh(
-                    "the mesh quality cannot be measured, because an element has an edge without length"
-                        .into(),
-                )
-            })
+        match (verification::thresholds(self), self.mesh_quality()) {
+            (
+                VerificationThresholds::SimpleFoamLaminarDuct(limits),
+                Some(MeshQuality::OpenFoam(quality)),
+            ) => Ok(limits.mesh.failures(&quality)),
+            (
+                VerificationThresholds::CalculixLinearCantilever(limits),
+                Some(MeshQuality::Calculix(quality)),
+            ) => Ok(limits.mesh.failures(&quality)),
+            _ => Err(SolveError::InvalidMesh(
+                "the mesh quality cannot be measured, because an element has an edge without length"
+                    .into(),
+            )),
+        }
     }
 
     pub fn admit(self) -> Result<AdmittedCase, SolveError> {

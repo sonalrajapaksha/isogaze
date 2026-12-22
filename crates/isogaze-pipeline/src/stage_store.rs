@@ -18,7 +18,6 @@ const RECORD_FILE: &str = "record.json";
 const RECORD_BYTES: u64 = 64 * 1024;
 const LOCK_FILE: &str = "lock";
 const STAGED_PREFIX: &str = "staged-";
-const CONTAINER_PREFIX: &str = "isogaze-";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -202,10 +201,6 @@ impl StageStore {
         Ok(store)
     }
 
-    pub(crate) fn root(&self) -> &Path {
-        &self.root
-    }
-
     pub(crate) fn directory(&self, stage: StageName) -> PathBuf {
         self.root.join(stage.directory())
     }
@@ -281,7 +276,7 @@ impl StageStore {
             let entry = entry?;
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if !name.starts_with(STAGED_PREFIX) && !name.starts_with(CONTAINER_PREFIX) {
+            if !name.starts_with(STAGED_PREFIX) {
                 continue;
             }
             if entry.file_type()?.is_dir() {
@@ -432,7 +427,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (store, _) = filled(&root.path().join("stages"));
         for text in ["", "{", r#"{"version":9,"stages":[]}"#] {
-            fs::write(store.root().join(RECORD_FILE), text).unwrap();
+            fs::write(store.root.join(RECORD_FILE), text).unwrap();
             assert_eq!(store.intact(), []);
         }
     }
