@@ -24,7 +24,19 @@ One test makes 83 refused tool calls and finds 83 refusals in the journal.
 
 ### Interrupted approval
 
-Unit tests stop an approval after 0, 1, 2 and 3 of its three files. Recovery finishes each one once. If an input was edited in between, recovery restores the other files and marks the proposal abandoned. A CLI test makes the second file unwritable, sees the approval stop, and sees the next `isogaze run` finish it. These tests simulate the interruption. No test kills the process during an approval.
+Unit tests stop an approval after 0, 1, 2 and 3 of its three files. Recovery finishes each one once. If an input was edited in between, recovery restores the other files and marks the proposal abandoned. A CLI test makes the second file unwritable, sees the approval stop, and sees the next `isogaze run` finish it. These tests simulate the interruption.
+
+Five more tests start the real `isogaze proposal approve` in a pseudo-terminal and kill it with SIGKILL. The test watches the project files to choose the moment, so the program has no test switch.
+
+| Killed | Next command | Result |
+| --- | --- | --- |
+| Intent stored, no file replaced | `isogaze run` | Applied |
+| | Decision on another proposal | Applied |
+| One or two of three files replaced | `isogaze run` | Applied |
+| | Decision on another proposal | Applied |
+| | `isogaze run` after an input was edited | Abandoned. The replaced files have their old content |
+
+Afterwards both proposals are readable, the journal holds one outcome, a replayed approval is refused, and a new decision can take the lock. SIGKILL stops the process, not the machine, so a power failure is not covered.
 
 ### Stages that rerun after approval
 
@@ -37,7 +49,7 @@ Unit tests stop an approval after 0, 1, 2 and 3 of its three files. Recovery fin
 | | Mesh size | mesh, case, solve, verify |
 | | Pipe length with its reference length | all five |
 
-A pending or rejected proposal reruns nothing. The cantilever passes verification after each change. The pipe fails it each time. A separate run of its first design failed the residual check and the reference comparison and passed the other checks. The test limits the solver to 20 iterations on a coarse mesh to stay short, and no longer solve was tried. The pipe rows show which stages run, not a valid flow result.
+A pending or rejected proposal reruns nothing. The cantilever passes verification after each change. The pipe fails it each time, because this test uses 20 iterations and a coarse mesh to stay short. The pipe rows show which stages run, not a valid flow result. The [design study](../agent/design-study.md) uses a converged pipe.
 
 ### Limits
 
@@ -45,3 +57,13 @@ A pending or rejected proposal reruns nothing. The cantilever passes verificatio
 - Approval rewrites JSON documents with sorted keys.
 - An agent with a shell under the engineer's account can bypass approval. [What approval protects against](../agent/proposals.md#what-approval-protects-against)
 - Windows was checked with clippy only. The proposal CLI tests need a Unix terminal.
+
+## 08D
+
+Prepared, not complete. [Design study](../agent/design-study.md)
+
+- Both studies have a starting design, three planned changes, an external MCP agent and a comparison tool with a tolerance that was committed first.
+- `phase08_study` drives both studies with the real agent and real solvers. Its decisions are test decisions through the library, and do not count as engineer approvals.
+- On the same machine, a copy of each approved design gives identical arrays.
+
+Open: an engineer must approve each step, and a second machine must reproduce the approved runs under B14.
