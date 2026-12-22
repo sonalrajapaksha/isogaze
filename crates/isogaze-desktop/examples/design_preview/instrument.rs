@@ -98,7 +98,7 @@ pub fn viewport(ui: &mut Ui, p: Palette, compact: bool) {
             ];
             let u = points[1] - points[0];
             let v = points[3] - points[0];
-            if u.x * v.y - u.y * v.x < 0.0 {
+            if u.x * v.y - u.y * v.x > 0.0 {
                 continue;
             }
             let index = (i * 6 / 20 + usize::from(j < 4)).min(6);
