@@ -1,16 +1,13 @@
 use crate::{
-    Solver,
-    mesh::{
-        CellFace, EDGES, FACES, VolumeMesh, area_vector, cross, dot, norm, subtract,
-        tetrahedron_volume,
-    },
+    SolveError, Solver, calculix,
+    geometry::*,
+    mesh::{CellFace, FACES, VolumeMesh, area_vector, tetrahedron_volume},
+    solid::Elements,
 };
 use isogaze_verify::{CfdMeshQuality, FeaMeshQuality};
 use serde::{Deserialize, Serialize};
 
 const SMALL: f64 = 1e-150;
-const EQUILATERAL_ANGLE_DEG: f64 = 60.;
-const CORNER_NEIGHBOURS: [[usize; 3]; 4] = [[1, 2, 3], [0, 3, 2], [0, 1, 3], [0, 2, 1]];
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "solver", rename_all = "snake_case")]
@@ -20,10 +17,14 @@ pub enum MeshQuality {
 }
 
 impl MeshQuality {
-    pub fn of(solver: Solver, mesh: &VolumeMesh) -> Self {
+    pub fn of(solver: Solver, mesh: &VolumeMesh) -> Result<Self, SolveError> {
         match solver {
-            Solver::OpenFoam => Self::OpenFoam(finite_volume_quality(mesh)),
-            Solver::Calculix => Self::Calculix(finite_element_quality(mesh)),
+            Solver::OpenFoam => Ok(Self::OpenFoam(finite_volume_quality(mesh))),
+            Solver::Calculix => finite_element_quality(mesh)
+                .map(Self::Calculix)
+                .ok_or_else(|| {
+                    SolveError::InvalidMesh("a CalculiX mesh needs ten-node elements".into())
+                }),
         }
     }
 }
@@ -109,119 +110,27 @@ fn face_skewness(
     length / extent
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct ElementQuality {
-    pub scaled_jacobian: f64,
-    pub aspect_ratio: f64,
-    pub distortion: f64,
+fn finite_element_quality(mesh: &VolumeMesh) -> Option<FeaMeshQuality> {
+    calculix::mesh_quality(mesh.points(), &quadratic_elements(mesh))
 }
 
-fn finite_element_quality(mesh: &VolumeMesh) -> FeaMeshQuality {
-    element_qualities(mesh).fold(
-        FeaMeshQuality {
-            minimum_scaled_jacobian: 1.,
-            maximum_aspect_ratio: 1.,
-            maximum_distortion: 0.,
-        },
-        |worst, element| FeaMeshQuality {
-            minimum_scaled_jacobian: worst.minimum_scaled_jacobian.min(element.scaled_jacobian),
-            maximum_aspect_ratio: worst.maximum_aspect_ratio.max(element.aspect_ratio),
-            maximum_distortion: worst.maximum_distortion.max(element.distortion),
-        },
+fn quadratic_elements(mesh: &VolumeMesh) -> Elements {
+    Elements::QuadraticTetrahedra(
+        mesh.cells()
+            .filter_map(|cell| cell.try_into().ok())
+            .map(|cell: [u32; 10]| cell.map(|node| node as usize))
+            .collect(),
     )
 }
 
-pub(crate) fn element_qualities(mesh: &VolumeMesh) -> impl Iterator<Item = ElementQuality> {
-    mesh.cells().map(|cell| {
-        let nodes: Vec<_> = cell
-            .iter()
-            .map(|&node| mesh.points()[node as usize])
-            .collect();
-        element_quality(&nodes)
-    })
-}
-
-fn element_quality(nodes: &[[f64; 3]]) -> ElementQuality {
-    let lengths = EDGES.map(|[a, b]| norm(subtract(nodes[b], nodes[a])));
-    let shortest = lengths.iter().copied().fold(f64::INFINITY, f64::min);
-    let longest = lengths.iter().copied().fold(0., f64::max);
-    let mut scaled_jacobian = 1_f64;
-    let mut distortion = 0_f64;
-    for (corner, neighbours) in CORNER_NEIGHBOURS.into_iter().enumerate() {
-        let [a, b, c] = neighbours.map(|neighbour| {
-            let edge = subtract(nodes[neighbour], nodes[corner]);
-            let length = norm(edge);
-            edge.map(|value| value / length)
-        });
-        scaled_jacobian = scaled_jacobian.min(std::f64::consts::SQRT_2 * dot(cross(a, b), c));
-        for (first, second) in [(a, b), (b, c), (c, a)] {
-            let angle = dot(first, second).clamp(-1., 1.).acos().to_degrees();
-            distortion = distortion.max(equiangle_skew(angle));
-        }
-    }
-    ElementQuality {
-        scaled_jacobian: scaled_jacobian * curvature_ratio(nodes),
-        aspect_ratio: longest / shortest,
-        distortion,
-    }
-}
-
-fn equiangle_skew(angle: f64) -> f64 {
-    if angle > EQUILATERAL_ANGLE_DEG {
-        (angle - EQUILATERAL_ANGLE_DEG) / (180. - EQUILATERAL_ANGLE_DEG)
-    } else {
-        (EQUILATERAL_ANGLE_DEG - angle) / EQUILATERAL_ANGLE_DEG
-    }
-}
-
-fn curvature_ratio(nodes: &[[f64; 3]]) -> f64 {
-    if nodes.len() == 4 {
-        return 1.;
-    }
-    let determinant = |along: [[f64; 3]; 4]| {
-        let [a, b, c] = [1, 2, 3].map(|corner| subtract(along[corner], along[0]));
-        dot(cross(a, b), c)
-    };
-    let straight = determinant([nodes[0], nodes[1], nodes[2], nodes[3]]);
-    let corners = [[0, 0], [1, 1], [2, 2], [3, 3]];
-    corners
-        .into_iter()
-        .chain(EDGES)
-        .map(|[a, b]| {
-            let mut location = [0.; 4];
-            location[a] += 0.5;
-            location[b] += 0.5;
-            determinant(shape_gradients(nodes, location)) / straight
-        })
-        .fold(1., f64::min)
-}
-
-fn shape_gradients(nodes: &[[f64; 3]], location: [f64; 4]) -> [[f64; 3]; 4] {
-    let mut gradients = [[0.; 3]; 4];
-    let mut add = |corner: usize, node: usize, weight: f64| {
-        for (total, value) in gradients[corner].iter_mut().zip(nodes[node]) {
-            *total += weight * value;
-        }
-    };
-    for (corner, coordinate) in location.into_iter().enumerate() {
-        let weight = 4. * coordinate - 1.;
-        add(corner, corner, weight);
-    }
-    for (index, [a, b]) in EDGES.into_iter().enumerate() {
-        add(a, 4 + index, 4. * location[b]);
-        add(b, 4 + index, 4. * location[a]);
-    }
-    gradients
-}
-
-fn mean<const N: usize>(points: [[f64; 3]; N]) -> [f64; 3] {
-    std::array::from_fn(|axis| points.iter().map(|point| point[axis]).sum::<f64>() / N as f64)
+fn mean<const N: usize>(points: [Vector; N]) -> Vector {
+    centroid(points.into_iter()).unwrap_or_default()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mesh::{Element, MeshParts, VolumeRegion};
+    use crate::mesh::{EDGES, Element, MeshParts, VolumeRegion};
 
     fn single(element: Element, points: Vec<[f64; 3]>) -> VolumeMesh {
         VolumeMesh::try_from(MeshParts {
@@ -248,30 +157,20 @@ mod tests {
     #[test]
     fn a_regular_tetrahedron_is_ideal() {
         let regular = [[1., 1., 1.], [-1., 1., -1.], [1., -1., -1.], [-1., -1., 1.]];
-        for mesh in [
-            single(Element::Tetrahedron4, regular.to_vec()),
-            single(Element::Tetrahedron10, quadratic(regular)),
-        ] {
-            let quality = finite_element_quality(&mesh);
-            assert!((quality.minimum_scaled_jacobian - 1.).abs() < 1e-12);
-            assert!((quality.maximum_aspect_ratio - 1.).abs() < 1e-12);
-            assert!(quality.maximum_distortion < 1e-12);
-        }
+        let mesh = single(Element::Tetrahedron10, quadratic(regular));
+        let quality = finite_element_quality(&mesh).unwrap();
+        assert!((quality.minimum_scaled_jacobian - 1.).abs() < 1e-12);
+        assert!((quality.maximum_aspect_ratio - 1.).abs() < 1e-12);
+        assert!(quality.maximum_distortion < 1e-12);
     }
 
     #[test]
     fn a_right_tetrahedron_matches_its_analytic_metrics() {
-        for mesh in [
-            single(Element::Tetrahedron4, RIGHT.to_vec()),
-            single(Element::Tetrahedron10, quadratic(RIGHT)),
-        ] {
-            let quality = finite_element_quality(&mesh);
-            assert!(
-                (quality.minimum_scaled_jacobian - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-12
-            );
-            assert!((quality.maximum_aspect_ratio - std::f64::consts::SQRT_2).abs() < 1e-12);
-            assert!((quality.maximum_distortion - 0.25).abs() < 1e-12);
-        }
+        let mesh = single(Element::Tetrahedron10, quadratic(RIGHT));
+        let quality = finite_element_quality(&mesh).unwrap();
+        assert!((quality.minimum_scaled_jacobian - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-12);
+        assert!((quality.maximum_aspect_ratio - std::f64::consts::SQRT_2).abs() < 1e-12);
+        assert!((quality.maximum_distortion - 0.25).abs() < 1e-12);
         let quality = finite_volume_quality(&single(Element::Tetrahedron4, RIGHT.to_vec()));
         assert!((quality.minimum_volume_m3 - 1. / 6.).abs() < 1e-15);
         assert_eq!(quality.maximum_non_orthogonality_deg, 0.);
@@ -281,7 +180,7 @@ mod tests {
     fn a_displaced_midside_node_folds_the_element() {
         let mut points = quadratic(RIGHT);
         points[4] = [0.9, 0.3, 0.3];
-        let quality = finite_element_quality(&single(Element::Tetrahedron10, points));
+        let quality = finite_element_quality(&single(Element::Tetrahedron10, points)).unwrap();
         assert!(quality.minimum_scaled_jacobian < 0.);
     }
 }

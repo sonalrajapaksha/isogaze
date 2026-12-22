@@ -9,7 +9,7 @@ use crate::{
     mesh::{Element, RegionSummary, VolumeMesh, require_region_names},
     mesh_export::{write_calculix_mesh, write_poly_mesh},
     mesh_quality::MeshQuality,
-    publish_artifact,
+    parent_directory, publish_artifact, publish_directory,
 };
 use isogaze_core::{
     graph::{CancellationToken, CostClass, PipelineStage, PortType, StageOperation},
@@ -18,7 +18,7 @@ use isogaze_core::{
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
-    io::{ErrorKind, Read},
+    io::Read,
     path::{Component, Path, PathBuf},
     time::Instant,
 };
@@ -241,11 +241,7 @@ impl MeshJob {
         let bytes = read_bounded(path, MAX_REQUEST_BYTES)?;
         let request: MeshRequest = serde_json::from_slice(&bytes)
             .map_err(|error| SolveError::InvalidMesh(error.to_string()))?;
-        let parent = path
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        Self::new(request, parent)
+        Self::new(request, parent_directory(path))
     }
 
     pub fn new(request: MeshRequest, geometry_root: &Path) -> Result<Self, SolveError> {
@@ -500,27 +496,16 @@ impl MeshResult {
     }
 
     pub fn export(&self, destination: &Path, walls: &[String]) -> Result<(), SolveError> {
-        if destination.symlink_metadata().is_ok() {
-            return Err(SolveError::Io(ErrorKind::AlreadyExists.into()));
-        }
-        let parent = destination
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        let staged = tempfile::Builder::new()
-            .prefix(".isogaze-export-")
-            .tempdir_in(parent)?;
-        let files = staged.path().join("files");
-        fs::create_dir(&files)?;
-        match self.provenance.request.solver {
-            Solver::OpenFoam => write_poly_mesh(&self.mesh, walls, &files)?,
-            Solver::Calculix => write_calculix_mesh(&self.mesh, &files.join("mesh.inp"))?,
-        }
-        if tree_bytes(&files)? > EXPORT_BYTES {
-            return Err(SolveError::Budget("exported mesh bytes".into()));
-        }
-        fs::rename(&files, destination)?;
-        Ok(())
+        publish_directory(destination, |files| {
+            match self.provenance.request.solver {
+                Solver::OpenFoam => write_poly_mesh(&self.mesh, walls, files)?,
+                Solver::Calculix => write_calculix_mesh(&self.mesh, &files.join("mesh.inp"))?,
+            }
+            if tree_bytes(files)? > EXPORT_BYTES {
+                return Err(SolveError::Budget("exported mesh bytes".into()));
+            }
+            Ok(())
+        })
     }
 
     pub fn summary(&self, destination: Option<PathBuf>, export: Option<PathBuf>) -> MeshSummary {
@@ -620,7 +605,7 @@ impl Docker {
             &job.boundary_names,
             &job.volume_names,
         )?;
-        let quality = MeshQuality::of(job.request.solver, &mesh);
+        let quality = MeshQuality::of(job.request.solver, &mesh)?;
         let mut parser = ProgressParser::default();
         let progress = run
             .log

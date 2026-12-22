@@ -1,12 +1,14 @@
 use super::{MeshJob, MeshProgress, MeshRequest, MeshResult, ProgressParser, msh};
 use crate::{
-    CellFace, Docker, Element, MeshQuality, SolveError, SolveLimits, Solver, VolumeMesh,
+    CellFace, Docker, Element, MeshQuality, SolveError, SolveLimits, Solver, VolumeMesh, calculix,
     docker::{ContainerJob, ContainerRun, Staging},
-    mesh::{area_vector, norm},
-    mesh_quality::{ElementQuality, element_qualities},
+    geometry::norm,
+    mesh::area_vector,
+    solid::Elements,
     write_calculix_mesh, write_poly_mesh,
 };
 use isogaze_core::graph::{CancellationToken, StageOperation};
+use isogaze_verify::FeaMeshQuality;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -196,8 +198,15 @@ checkMesh -constant
 }
 
 fn print_distribution(mesh: &VolumeMesh) {
-    let qualities: Vec<_> = element_qualities(mesh).collect();
-    let percentiles = |label: &str, value: fn(&ElementQuality) -> f64| {
+    let qualities: Vec<_> = mesh
+        .cells()
+        .map(|cell| {
+            let cell = std::array::from_fn(|node| cell[node] as usize);
+            let element = Elements::QuadraticTetrahedra(vec![cell]);
+            calculix::mesh_quality(mesh.points(), &element).unwrap()
+        })
+        .collect();
+    let percentiles = |label: &str, value: fn(&FeaMeshQuality) -> f64| {
         let mut values: Vec<_> = qualities.iter().map(value).collect();
         values.sort_by(f64::total_cmp);
         let at = |percent: usize| values[(values.len() - 1) * percent / 100];
@@ -211,14 +220,14 @@ fn print_distribution(mesh: &VolumeMesh) {
             at(100)
         );
     };
-    percentiles("distortion", |element| element.distortion);
-    percentiles("scaled jacobian", |element| element.scaled_jacobian);
-    percentiles("aspect ratio", |element| element.aspect_ratio);
+    percentiles("distortion", |element| element.maximum_distortion);
+    percentiles("scaled jacobian", |element| element.minimum_scaled_jacobian);
+    percentiles("aspect ratio", |element| element.maximum_aspect_ratio);
     println!(
         "distortion above 0.5: {} of {}",
         qualities
             .iter()
-            .filter(|element| element.distortion > 0.5)
+            .filter(|element| element.maximum_distortion > 0.5)
             .count(),
         qualities.len()
     );

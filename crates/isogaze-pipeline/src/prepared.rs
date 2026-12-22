@@ -1,6 +1,7 @@
 use crate::{
     Case, CaseDocument, CaseError, ExternalCase, Problem, SolveError, Solver, calculix,
-    flow::FlowSetup, openfoam, polymesh::PolyMesh, solid::SolidSetup, tetmesh::TetMesh,
+    flow::FlowSetup, openfoam, polymesh::PolyMesh, publish_directory, solid::SolidSetup,
+    tetmesh::TetMesh,
 };
 use isogaze_core::graph::{CostClass, PipelineStage, PortType, StageOperation};
 use std::path::Path;
@@ -106,24 +107,6 @@ impl PreparedCase {
     }
 
     pub fn write_input(&self, destination: &Path) -> Result<(), SolveError> {
-        if destination.symlink_metadata().is_ok() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::AlreadyExists,
-                format!("{} already exists", destination.display()),
-            )
-            .into());
-        }
-        let parent = destination
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        let staging = tempfile::Builder::new()
-            .prefix(".isogaze-case-")
-            .tempdir_in(parent)?;
-        let input = staging.path().join("input");
-        std::fs::create_dir(&input)?;
-        self.write(&input)?;
-        std::fs::rename(&input, destination)?;
-        Ok(())
+        publish_directory(destination, |files| self.write(files).map(drop))
     }
 }

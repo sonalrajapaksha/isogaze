@@ -1,4 +1,4 @@
-use crate::{RegionKind, SolveError};
+use crate::{RegionKind, RegionName, SolveError, geometry::*};
 use isogaze_core::{Association, CellBlock, Dataset, Field, NumericBuffer};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -6,7 +6,6 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 pub(crate) const FACES: [[usize; 3]; 4] = [[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]];
 pub(crate) const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
 const VTK_TETRA: u8 = 10;
-const MAX_REGION_NAME: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -246,16 +245,8 @@ pub(crate) fn require_region_names<'a>(
 ) -> Result<(), SolveError> {
     let mut seen = BTreeSet::new();
     for name in names {
-        let valid = name.len() <= MAX_REGION_NAME
-            && name.starts_with(|first: char| first.is_ascii_alphabetic())
-            && name
-                .chars()
-                .all(|letter| letter.is_ascii_alphanumeric() || matches!(letter, '_' | '-'));
-        if !valid {
-            return Err(SolveError::InvalidMesh(format!(
-                "region name {name:?} must start with a letter, use at most {MAX_REGION_NAME} letters, digits, underscores or hyphens"
-            )));
-        }
+        RegionName::new("region", name)
+            .map_err(|error| SolveError::InvalidMesh(error.to_string()))?;
         if !seen.insert(name.to_ascii_uppercase()) {
             return Err(SolveError::InvalidMesh(format!(
                 "region name {name} is used twice; names ignore case"
@@ -400,21 +391,5 @@ pub(crate) fn tetrahedron_volume([a, b, c, d]: [[f64; 3]; 4]) -> f64 {
 }
 
 pub(crate) fn area_vector([a, b, c]: [[f64; 3]; 3]) -> [f64; 3] {
-    cross(subtract(b, a), subtract(c, a)).map(|value| value / 2.)
-}
-
-pub(crate) fn subtract(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    std::array::from_fn(|axis| a[axis] - b[axis])
-}
-
-pub(crate) fn cross([ax, ay, az]: [f64; 3], [bx, by, bz]: [f64; 3]) -> [f64; 3] {
-    [ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx]
-}
-
-pub(crate) fn dot([ax, ay, az]: [f64; 3], [bx, by, bz]: [f64; 3]) -> f64 {
-    ax * bx + ay * by + az * bz
-}
-
-pub(crate) fn norm([x, y, z]: [f64; 3]) -> f64 {
-    x.hypot(y).hypot(z)
+    scale(cross(subtract(b, a), subtract(c, a)), 0.5)
 }

@@ -331,7 +331,7 @@ fn point_field<'a>(
         .ok_or_else(|| SolveError::Failed(format!("result lacks the {name} point field")))
 }
 
-fn mesh_quality(points: &[Vector], elements: &Elements) -> Option<FeaMeshQuality> {
+pub(crate) fn mesh_quality(points: &[Vector], elements: &Elements) -> Option<FeaMeshQuality> {
     if elements.len() == 0 {
         return None;
     }

@@ -414,16 +414,39 @@ impl SolveResult {
     }
 }
 
+fn publish_directory(
+    destination: &Path,
+    write: impl FnOnce(&Path) -> Result<(), SolveError>,
+) -> Result<(), SolveError> {
+    if destination.symlink_metadata().is_ok() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("{} already exists", destination.display()),
+        )
+        .into());
+    }
+    let staging = tempfile::Builder::new()
+        .prefix(".isogaze-staged-")
+        .tempdir_in(parent_directory(destination))?;
+    let files = staging.path().join("files");
+    std::fs::create_dir(&files)?;
+    write(&files)?;
+    std::fs::rename(&files, destination)?;
+    Ok(())
+}
+
+fn parent_directory(path: &Path) -> &Path {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
 fn publish_artifact(
     artifact: &impl Serialize,
     destination: &Path,
     token: &CancellationToken,
 ) -> Result<(), SolveError> {
-    let parent = destination
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+    let mut staged = tempfile::NamedTempFile::new_in(parent_directory(destination))?;
     {
         let mut writer = io::BufWriter::new(ArtifactWriter {
             file: staged.as_file_mut(),
