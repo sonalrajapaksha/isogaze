@@ -24,7 +24,7 @@ pub use docker::Docker;
 pub use gmsh::{
     Axis, BoundarySelection, BoundarySelector, GMSH_IMAGE, GMSH_KERNEL, GMSH_VERSION,
     GeometryFormat, MeshJob, MeshProgress, MeshProvenance, MeshRequest, MeshResult, MeshSummary,
-    VolumeSelection, VolumeSelector,
+    Sweep, VolumeSelection, VolumeSelector,
 };
 use isogaze_core::{
     Dataset,

@@ -38,6 +38,7 @@ const MAX_GEO_BYTES: u64 = 1024 * 1024;
 const EXPORT_BYTES: u64 = DISK_BYTES / 2;
 const MAX_REGIONS: usize = 64;
 const MAX_SWEEP_LAYERS: u32 = 10_000;
+const EDGES_PER_TURN: std::ops::RangeInclusive<u32> = 6..=10_000;
 const DEFAULT_SELECTION_TOLERANCE_M: f64 = 1e-6;
 const INVALID_REQUEST_EXIT: i32 = 65;
 const MESHER: &str = include_str!("gmsh/mesh.py");
@@ -61,6 +62,8 @@ pub struct MeshRequest {
     pub volumes: Vec<VolumeSelection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sweep: Option<Sweep>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edges_per_turn: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -148,6 +151,15 @@ impl MeshRequest {
         if self.boundaries.len() + self.volumes.len() > MAX_REGIONS {
             return Err(SolveError::InvalidMesh(format!(
                 "a mesh request may select at most {MAX_REGIONS} regions"
+            )));
+        }
+        if let Some(edges) = self.edges_per_turn
+            && !EDGES_PER_TURN.contains(&edges)
+        {
+            return Err(SolveError::InvalidMesh(format!(
+                "edges_per_turn is {edges} and must be from {} to {}",
+                EDGES_PER_TURN.start(),
+                EDGES_PER_TURN.end()
             )));
         }
         if let Some(sweep) = &self.sweep {
@@ -361,6 +373,7 @@ impl MeshJob {
             boundaries: &'a [BoundarySelection],
             volumes: &'a [VolumeSelection],
             sweep: Option<&'a Sweep>,
+            edges_per_turn: Option<u32>,
         }
         let job = StagedJob {
             gmsh_version: REPORTED_GMSH_VERSION,
@@ -375,6 +388,7 @@ impl MeshJob {
             boundaries: &self.request.boundaries,
             volumes: &self.request.volumes,
             sweep: self.request.sweep.as_ref(),
+            edges_per_turn: self.request.edges_per_turn,
         };
         fs::write(input.join(self.format.staged_name()), &self.staged)?;
         fs::write(input.join("mesh.py"), MESHER)?;

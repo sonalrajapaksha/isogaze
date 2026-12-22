@@ -113,13 +113,22 @@ fn measure(mesh: &VolumeMesh, name: &str) -> f64 {
 
 #[test]
 fn step_pipe_exports_a_poly_mesh_that_check_mesh_accepts() {
+    require_accepted_pipe("pipe.json", Element::Tetrahedron4, "tetrahedra:");
+}
+
+#[test]
+fn swept_step_pipe_exports_prisms_that_check_mesh_accepts() {
+    require_accepted_pipe("pipe-swept.json", Element::Wedge6, "prisms:");
+}
+
+fn require_accepted_pipe(request: &str, element: Element, cell_count: &str) {
     let Some(docker) = gmsh_and(Solver::OpenFoam) else {
         return;
     };
-    let result = fixture(&docker, "pipe.json");
+    let result = fixture(&docker, request);
     let mesh = &result.mesh;
     let disc = std::f64::consts::PI * 0.005_f64.powi(2);
-    assert_eq!(mesh.element(), Element::Tetrahedron4);
+    assert_eq!(mesh.element(), element);
     assert!(mesh.unassigned_faces().is_empty());
     for (name, exact) in [
         ("inlet", disc),
@@ -169,7 +178,7 @@ checkMesh -constant
     };
     assert_eq!(count("points:"), mesh.points().len());
     assert_eq!(count("cells:"), mesh.cells().len());
-    assert_eq!(count("tetrahedra:"), mesh.cells().len());
+    assert_eq!(count(cell_count), mesh.cells().len());
     for region in mesh.boundaries() {
         assert!(run.log.lines().any(|line| {
             let columns: Vec<_> = line.split_whitespace().collect();
@@ -443,6 +452,23 @@ fn ambiguous_or_incomplete_selections_are_refused() {
 }
 
 #[test]
+fn a_volume_that_is_not_a_straight_sweep_is_refused() {
+    let Some(docker) = gmsh() else {
+        return;
+    };
+    let mut request = MeshJob::read(&fixtures().join("pipe-swept.json"))
+        .unwrap()
+        .request()
+        .clone();
+    request.sweep.as_mut().unwrap().to = "wall".into();
+    let error = run(&docker, &MeshJob::new(request, &fixtures()).unwrap()).unwrap_err();
+    assert!(
+        matches!(&error, SolveError::InvalidMesh(message) if message.contains("does not reproduce it")),
+        "{error}"
+    );
+}
+
+#[test]
 fn cancellation_and_wall_time_stop_the_mesher_and_clean_up() {
     let Some(docker) = gmsh() else {
         return;
@@ -533,6 +559,15 @@ fn requests_outside_the_contract_are_refused_before_launch() {
         ("maximum_size_m", 0.into()),
         ("selection_tolerance_m", (-1).into()),
         ("command", "id".into()),
+        ("edges_per_turn", 5.into()),
+        (
+            "sweep",
+            serde_json::json!({"from": "wall", "to": "wall", "layers": 4}),
+        ),
+        (
+            "sweep",
+            serde_json::json!({"from": "wall", "to": "outlet", "layers": 4}),
+        ),
         ("volumes", serde_json::json!([])),
         (
             "volumes",

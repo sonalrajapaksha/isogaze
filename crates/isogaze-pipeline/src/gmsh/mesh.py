@@ -177,6 +177,8 @@ def main():
             gmsh.model.addPhysicalGroup(dimension, tags, index + MESH_TAG_OFFSET)
 
     gmsh.option.setNumber("Mesh.MeshSizeMax", job["maximum_size_m"])
+    if job["edges_per_turn"]:
+        gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", job["edges_per_turn"])
     if job["sweep"]:
         gmsh.model.mesh.generate(3)
     else:
