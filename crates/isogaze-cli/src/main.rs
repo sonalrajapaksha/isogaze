@@ -2,6 +2,11 @@ mod durability;
 mod pipeline;
 mod proposal;
 
+use durability::{from_journal, from_lock};
+use isogaze_core::{
+    journal::{ManifestUpdate, checkpoint_atomic},
+    project_lock::ProjectLock,
+};
 use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
@@ -424,6 +429,7 @@ fn verify(args: &[String]) -> Result<(), CliError> {
     })?;
     let value: serde_json::Value =
         serde_json::from_slice(&raw).map_err(|error| CliError::invalid(error.to_string()))?;
+    let mut journaled = Ok(());
     let report = if value.get("inputs").is_some() {
         let request: VerificationRequest =
             serde_json::from_value(value).map_err(|error| CliError::invalid(error.to_string()))?;
@@ -431,18 +437,14 @@ fn verify(args: &[String]) -> Result<(), CliError> {
             .run()
             .map_err(|error| CliError::invalid(error.to_string()))?;
         if let Some(path) = destination {
-            let _lock = isogaze_core::project_lock::ProjectLock::try_acquire(Path::new(path))
-                .map_err(|error| CliError {
-                    code: EXIT_REFUSED,
-                    message: error.to_string(),
-                })?;
-            let loaded = PreviewProject::load_safe(path).map_err(CliError::from_project)?;
+            let path = Path::new(path).canonicalize().map_err(pipeline::runtime)?;
+            let lock = ProjectLock::try_acquire(&path).map_err(from_lock)?;
+            let update = ManifestUpdate::begin(&lock).map_err(from_journal)?;
+            let loaded = PreviewProject::load_safe(&path).map_err(CliError::from_project)?;
             report
                 .store_project(loaded)
                 .map_err(|error| CliError::invalid(error.to_string()))?;
-            if let Ok(updated) = PreviewProject::load_safe(path) {
-                let _ = isogaze_core::journal::checkpoint_atomic(Path::new(path), &updated.project);
-            }
+            journaled = update.commit().map(|_| ());
         }
         report
     } else if destination.is_none() && value.get("dataset").is_some() {
@@ -473,6 +475,7 @@ fn verify(args: &[String]) -> Result<(), CliError> {
         serde_json::to_string_pretty(&report)
             .map_err(|error| CliError::invalid(error.to_string()))?
     );
+    journaled.map_err(from_journal)?;
     require_verified(&report)
 }
 
@@ -546,8 +549,23 @@ fn solve(args: &[String]) -> Result<(), CliError> {
             _ => return Err(CliError::invalid(USAGE)),
         }
     }
+    let project = project
+        .map(|path| Path::new(path).canonicalize())
+        .transpose()
+        .map_err(pipeline::runtime)?;
+    let lock = project
+        .as_deref()
+        .map(ProjectLock::try_acquire)
+        .transpose()
+        .map_err(from_lock)?;
+    let update = lock
+        .as_ref()
+        .map(ManifestUpdate::begin)
+        .transpose()
+        .map_err(from_journal)?;
     let load_project = || {
         project
+            .as_deref()
             .map(PreviewProject::load_safe)
             .transpose()
             .map_err(CliError::from_project)
@@ -588,21 +606,14 @@ fn solve(args: &[String]) -> Result<(), CliError> {
         result.publish(path, &token).map_err(CliError::from_case)?;
     }
     if let Some(loaded) = load_project()? {
-        let _lock = isogaze_core::project_lock::ProjectLock::try_acquire(&loaded.project_path)
-            .map_err(|error| CliError {
-                code: EXIT_REFUSED,
-                message: error.to_string(),
-            })?;
         result
             .verification_report
             .store_solver_project(loaded.project, &loaded.project_path)
             .map_err(|error| CliError::invalid(error.to_string()))?;
-        if let Ok(updated) = PreviewProject::load_safe(&loaded.project_path) {
-            let _ =
-                isogaze_core::journal::checkpoint_atomic(&loaded.project_path, &updated.project);
-        }
     }
+    let journaled = update.map(ManifestUpdate::commit).transpose();
     println!("{}", serde_json::json!(result.summary(destination)));
+    journaled.map_err(from_journal)?;
     require_verified(&result.verification_report)
 }
 
@@ -1540,20 +1551,8 @@ fn save_project(args: &[String]) -> Result<(), CliError> {
         project.history_field = f;
     }
 
-    let _lock =
-        isogaze_core::project_lock::ProjectLock::try_acquire(&out_path).map_err(|error| {
-            CliError {
-                code: EXIT_REFUSED,
-                message: error.to_string(),
-            }
-        })?;
-    isogaze_core::journal::checkpoint_atomic(&out_path, &project).map_err(|error| match error {
-        isogaze_core::journal::JournalError::Project(e) => CliError::from_project(e),
-        other => CliError {
-            code: EXIT_RUNTIME_IO,
-            message: other.to_string(),
-        },
-    })?;
+    let _lock = ProjectLock::try_acquire(&out_path).map_err(from_lock)?;
+    checkpoint_atomic(&out_path, &project).map_err(from_journal)?;
     println!(
         r#"{{"status":"saved","project_path":"{}","schema_version":{},"source_path":"{}","source_kind":"{}","source_sha256":"{}","selected_frame_index":{},"selected_time":{},"quality":"{}"}}"#,
         json_escape(&out_path.display().to_string()),

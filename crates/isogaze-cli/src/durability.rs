@@ -12,7 +12,10 @@ use isogaze_pipeline::{
 };
 use serde_json::{Value, json};
 
-use crate::{CliError, EXIT_INVALID_INPUT, EXIT_REFUSED, EXIT_RUNTIME_IO, EXIT_UNSUPPORTED};
+use crate::{
+    CliError, EXIT_INVALID_INPUT, EXIT_REFUSED, EXIT_RUNTIME_IO, EXIT_UNSUPPORTED,
+    pipeline::runtime, proposal::proposal_error,
+};
 
 const PROJECT_USAGE: &str = "usage: isogaze project safe-open <project.json> [--search-root <dir>]... | isogaze project recover <project.json> [--staging-root <dir>]... | isogaze project checkpoint <project.json> | isogaze project autosave <project.json> (--status | --discard | --restore <out.json>) | isogaze project relink <project.json> --input <source|mesh|case|geometry> --target <path> [--accept-changed]";
 
@@ -98,6 +101,7 @@ fn safe_open_cmd(args: &[String]) -> Result<(), CliError> {
             "geometry": report.geometry.as_ref().map(resolution_json),
             "intact_stages": report.intact_stages,
             "abandoned_containers": report.abandoned_containers,
+            "interrupted_approvals": report.interrupted_approvals,
             "usable_parts": report.usable_parts,
             "blocked_parts": report.blocked_parts,
             "warnings": report.warnings,
@@ -140,6 +144,17 @@ fn recover_cmd(args: &[String]) -> Result<(), CliError> {
             "journal_latest_sha256": c.journal_latest_sha256,
         })
     });
+    let finished: Vec<_> = report
+        .finished_approvals
+        .iter()
+        .map(|decided| {
+            json!({
+                "proposal_id": decided.proposal.id,
+                "state": decided.proposal.status.name(),
+                "warnings": decided.warnings,
+            })
+        })
+        .collect();
     println!(
         "{}",
         json!({
@@ -150,6 +165,8 @@ fn recover_cmd(args: &[String]) -> Result<(), CliError> {
             "journal_truncated": report.journal.journal_truncated,
             "manifest_restored": report.journal.manifest_restored,
             "manifest_conflict": conflict,
+            "damaged_manifest": report.journal.damaged_manifest,
+            "finished_approvals": finished,
             "stage_store_recovered": report.stage_store_recovered,
             "intact_stages": report.intact_stages,
             "recovered_containers": report.recovered_containers,
@@ -163,7 +180,8 @@ fn checkpoint_cmd(args: &[String]) -> Result<(), CliError> {
     let [path] = args else {
         return Err(CliError::invalid(PROJECT_USAGE));
     };
-    let project_path = Path::new(path);
+    let project_path = Path::new(path).canonicalize().map_err(runtime)?;
+    let project_path = project_path.as_path();
     let _lock = ProjectLock::try_acquire(project_path).map_err(from_lock)?;
     let raw = std::fs::read_to_string(project_path).map_err(|error| CliError {
         code: EXIT_RUNTIME_IO,
@@ -171,7 +189,15 @@ fn checkpoint_cmd(args: &[String]) -> Result<(), CliError> {
     })?;
     let project = PreviewProject::from_json(&raw).map_err(CliError::from_project)?;
     let result = checkpoint_atomic(project_path, &project).map_err(from_journal)?;
-    let _ = discard_autosave(project_path);
+    let autosave = inspect_autosave(project_path);
+    let autosave_kept = match &autosave {
+        Ok(Some(status)) => status.differs_from_saved,
+        Ok(None) => false,
+        Err(_) => true,
+    };
+    if !autosave_kept {
+        discard_autosave(project_path).map_err(from_autosave)?;
+    }
     println!(
         "{}",
         json!({
@@ -179,6 +205,7 @@ fn checkpoint_cmd(args: &[String]) -> Result<(), CliError> {
             "sequence": result.sequence,
             "manifest_sha256": result.manifest_sha256,
             "prior_snapshot_saved": result.prior_snapshot_saved,
+            "autosave_kept": autosave_kept,
         })
     );
     Ok(())
@@ -317,7 +344,7 @@ fn resolution_json(resolution: &InputResolution) -> Value {
     }
 }
 
-fn from_lock(error: ProjectLockError) -> CliError {
+pub(crate) fn from_lock(error: ProjectLockError) -> CliError {
     let code = match error {
         ProjectLockError::Locked { .. } => EXIT_REFUSED,
         ProjectLockError::Io { .. } => EXIT_RUNTIME_IO,
@@ -328,9 +355,10 @@ fn from_lock(error: ProjectLockError) -> CliError {
     }
 }
 
-fn from_journal(error: JournalError) -> CliError {
+pub(crate) fn from_journal(error: JournalError) -> CliError {
     let code = match error {
         JournalError::Io { .. } => EXIT_RUNTIME_IO,
+        JournalError::PendingEdit | JournalError::UnrecoveredTail { .. } => EXIT_REFUSED,
         JournalError::Project(ref p) => return CliError::from_project_ref(p),
         _ => EXIT_INVALID_INPUT,
     };
@@ -368,9 +396,13 @@ fn from_durability(error: PipelineDurabilityError) -> CliError {
         | PipelineDurabilityError::SafeOpen(isogaze_core::safe_open::SafeOpenError::Io {
             ..
         })
-        | PipelineDurabilityError::Lock(ProjectLockError::Io { .. })
-        | PipelineDurabilityError::Journal(JournalError::Io { .. }) => EXIT_RUNTIME_IO,
+        | PipelineDurabilityError::Lock(ProjectLockError::Io { .. }) => EXIT_RUNTIME_IO,
         PipelineDurabilityError::Solve(err) => return CliError::from_case(err),
+        PipelineDurabilityError::Proposal(err) => return proposal_error(err),
+        PipelineDurabilityError::Journal(err)
+        | PipelineDurabilityError::Relink(isogaze_core::relink::RelinkError::Journal(err)) => {
+            return from_journal(err);
+        }
         _ => EXIT_INVALID_INPUT,
     };
     CliError {

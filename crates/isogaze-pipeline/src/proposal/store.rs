@@ -11,6 +11,7 @@ use crate::{
     parent_directory,
     pipeline::resolve,
 };
+use isogaze_core::{journal::require_settled, project_lock::ProjectLock};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -268,6 +269,8 @@ impl ProposalStore {
             reason,
             |audit| {
                 let decision = decision(engineer, reason)?;
+                let project = ProjectLock::try_acquire(&self.manifest)?;
+                require_settled(project.project_path())?;
                 let _running = self.lock()?;
                 let _writing = self.writing()?;
                 self.recover_exclusively()?;
@@ -332,6 +335,7 @@ impl ProposalStore {
             Some(reason),
             |audit| {
                 let decision = decision(engineer, Some(reason))?;
+                let _project = ProjectLock::try_acquire(&self.manifest)?;
                 let _running = self.lock()?;
                 let _writing = self.writing()?;
                 self.recover_exclusively()?;
@@ -340,6 +344,12 @@ impl ProposalStore {
                 self.conclude(record, audit)
             },
         )
+    }
+
+    pub fn interrupted(&self) -> Result<Vec<Proposal>, ProposalError> {
+        let mut proposals = self.list()?.proposals;
+        proposals.retain(is_approved);
+        Ok(proposals)
     }
 
     pub fn recover(&self, _lock: &StageStore) -> Result<Vec<DecidedProposal>, ProposalError> {
@@ -368,6 +378,22 @@ impl ProposalStore {
             }
         }
         Ok(finished)
+    }
+
+    pub(crate) fn replaced_after(&self, document: DesignDocument, sha256: &str) -> bool {
+        self.list().is_ok_and(|list| {
+            list.proposals.iter().any(|proposal| {
+                matches!(proposal.status, ProposalState::Applied { .. })
+                    && proposal
+                        .changes
+                        .iter()
+                        .any(|change| change.document == document)
+                    && proposal
+                        .inputs
+                        .iter()
+                        .any(|input| input.document == document && input.sha256 == sha256)
+            })
+        })
     }
 
     pub fn record_refusal(

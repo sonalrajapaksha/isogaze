@@ -1,17 +1,11 @@
-use std::collections::BTreeSet;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Seek, SeekFrom, Write};
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
 
-static HELD_LOCKS: OnceLock<Mutex<BTreeSet<PathBuf>>> = OnceLock::new();
-
-fn held_locks() -> &'static Mutex<BTreeSet<PathBuf>> {
-    HELD_LOCKS.get_or_init(|| Mutex::new(BTreeSet::new()))
-}
+const HOLDER_BYTES: u64 = 4096;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LockState {
@@ -24,7 +18,11 @@ pub enum LockState {
 
 #[derive(Debug, Error)]
 pub enum ProjectLockError {
-    #[error("project {path} is locked by another writer (pid={pid:?})")]
+    #[error(
+        "project {} is locked by another writer{}. Wait for it to finish, then try again",
+        path.display(),
+        pid.map_or_else(String::new, |pid| format!(" (process {pid})"))
+    )]
     Locked {
         path: PathBuf,
         pid: Option<u32>,
@@ -40,267 +38,155 @@ pub enum ProjectLockError {
 
 #[derive(Debug)]
 pub struct ProjectLock {
+    project_path: PathBuf,
     path: PathBuf,
-    canonical_key: PathBuf,
-    file: File,
+    holder: File,
+    writer: File,
 }
 
 impl ProjectLock {
     pub fn path_for(project_path: &Path) -> PathBuf {
-        let mut path = project_path.as_os_str().to_owned();
-        path.push(".lock");
-        PathBuf::from(path)
+        beside(project_path, ".lock")
+    }
+
+    pub fn holder_path_for(project_path: &Path) -> PathBuf {
+        beside(project_path, ".lock.holder")
     }
 
     pub fn try_acquire(project_path: &Path) -> Result<Self, ProjectLockError> {
-        let lock_path = Self::path_for(project_path);
-        if let Some(parent) = lock_path.parent().filter(|p| !p.as_os_str().is_empty())
-            && !parent.exists()
-        {
+        if let Some(parent) = project_path.parent().filter(|p| !p.as_os_str().is_empty()) {
             fs::create_dir_all(parent).map_err(|source| ProjectLockError::Io {
                 path: parent.to_path_buf(),
                 source,
             })?;
         }
-        let mut file = OpenOptions::new()
-            .create(true)
-            .read(true)
-            .write(true)
-            .truncate(false)
-            .open(&lock_path)
-            .map_err(|source| ProjectLockError::Io {
-                path: lock_path.clone(),
-                source,
-            })?;
-        let canonical_key = fs::canonicalize(&lock_path).unwrap_or_else(|_| lock_path.clone());
-        {
-            let mut held = held_locks().lock().expect("lock table poisoned");
-            if held.contains(&canonical_key) {
-                let (pid, acquired_at_ms) = read_holder_metadata(&lock_path);
+        let project_path = resolved(project_path);
+        let path = Self::path_for(&project_path);
+        let writer = open_to_write(&path)?;
+        match writer.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => {
+                let (pid, acquired_at_ms) = read_holder(&Self::holder_path_for(&project_path));
                 return Err(ProjectLockError::Locked {
-                    path: project_path.to_path_buf(),
-                    pid: pid.or_else(|| Some(std::process::id())),
+                    path: project_path,
+                    pid,
                     acquired_at_ms,
                 });
             }
-            if let Err(err) = os_try_lock_exclusive(&file) {
-                if is_would_block(&err) {
-                    let (pid, acquired_at_ms) = read_holder_metadata(&lock_path);
-                    let pid = os_lock_holder_pid(&file).or(pid);
-                    return Err(ProjectLockError::Locked {
-                        path: project_path.to_path_buf(),
-                        pid,
-                        acquired_at_ms,
-                    });
-                }
-                return Err(ProjectLockError::Io {
-                    path: lock_path,
-                    source: err,
-                });
-            }
-            held.insert(canonical_key.clone());
+            Err(TryLockError::Error(source)) => return Err(ProjectLockError::Io { path, source }),
         }
-        let now_ms = unix_timestamp_ms();
-        let payload = serde_json::json!({
-            "pid": std::process::id(),
-            "acquired_at_ms": now_ms,
-        })
-        .to_string();
-        let _ = file.set_len(0);
-        let _ = file.seek(SeekFrom::Start(0));
-        let _ = file.write_all(payload.as_bytes());
-        let _ = file.sync_all();
+        let holder_path = Self::holder_path_for(&project_path);
+        let mut holder = open_to_write(&holder_path)?;
+        holder.lock().map_err(|source| ProjectLockError::Io {
+            path: holder_path,
+            source,
+        })?;
+        describe_holder(&mut holder);
         Ok(Self {
-            path: lock_path,
-            canonical_key,
-            file,
+            project_path,
+            path,
+            holder,
+            writer,
         })
     }
 
     pub fn inspect(project_path: &Path) -> Result<LockState, ProjectLockError> {
-        let lock_path = Self::path_for(project_path);
-        if !lock_path.exists() {
-            return Ok(LockState::Available);
-        }
-        let canonical_key = fs::canonicalize(&lock_path).unwrap_or_else(|_| lock_path.clone());
-        if held_locks()
-            .lock()
-            .expect("lock table poisoned")
-            .contains(&canonical_key)
-        {
-            let (pid, acquired_at_ms) = read_holder_metadata(&lock_path);
-            return Ok(LockState::HeldByOther {
-                pid: pid.or_else(|| Some(std::process::id())),
-                acquired_at_ms,
-            });
-        }
-        let file = OpenOptions::new()
-            .read(true)
-            .open(&lock_path)
-            .map_err(|source| ProjectLockError::Io {
-                path: lock_path.clone(),
-                source,
-            })?;
-        match os_inspect_lock(&file, &lock_path) {
-            Ok(state) => Ok(state),
-            Err(source) => Err(ProjectLockError::Io {
-                path: lock_path,
-                source,
-            }),
+        let path = Self::holder_path_for(&resolved(project_path));
+        let holder = match File::open(&path) {
+            Ok(holder) => holder,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(LockState::Available);
+            }
+            Err(source) => return Err(ProjectLockError::Io { path, source }),
+        };
+        match holder.try_lock_shared() {
+            Ok(()) => Ok(LockState::Available),
+            Err(TryLockError::WouldBlock) => {
+                let (pid, acquired_at_ms) = read_holder(&path);
+                Ok(LockState::HeldByOther {
+                    pid,
+                    acquired_at_ms,
+                })
+            }
+            Err(TryLockError::Error(source)) => Err(ProjectLockError::Io { path, source }),
         }
     }
 
     pub fn path(&self) -> &Path {
         &self.path
     }
+
+    pub fn project_path(&self) -> &Path {
+        &self.project_path
+    }
 }
 
 impl Drop for ProjectLock {
     fn drop(&mut self) {
-        let _ = self.file.set_len(0);
-        let _ = self.file.sync_all();
-        os_unlock(&self.file);
-        if let Ok(mut held) = held_locks().lock() {
-            held.remove(&self.canonical_key);
-        }
+        let _ = self.holder.set_len(0);
+        let _ = self.holder.unlock();
+        let _ = self.writer.unlock();
     }
 }
 
-#[cfg(unix)]
-fn os_try_lock_exclusive(file: &File) -> io::Result<()> {
-    use std::os::fd::AsRawFd;
-    let flock = libc::flock {
-        l_start: 0,
-        l_len: 0,
-        l_pid: 0,
-        l_type: libc::F_WRLCK as libc::c_short,
-        l_whence: libc::SEEK_SET as libc::c_short,
-    };
-    let rc = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETLK, &flock) };
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
+pub(crate) fn beside(project_path: &Path, suffix: &str) -> PathBuf {
+    let mut path = project_path.as_os_str().to_owned();
+    path.push(suffix);
+    PathBuf::from(path)
+}
+
+fn resolved(project_path: &Path) -> PathBuf {
+    if let Ok(path) = project_path.canonicalize() {
+        return path;
+    }
+    let parent = project_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    match (parent.canonicalize(), project_path.file_name()) {
+        (Ok(parent), Some(name)) => parent.join(name),
+        _ => project_path.to_path_buf(),
     }
 }
 
-#[cfg(unix)]
-fn os_unlock(file: &File) {
-    use std::os::fd::AsRawFd;
-    let flock = libc::flock {
-        l_start: 0,
-        l_len: 0,
-        l_pid: 0,
-        l_type: libc::F_UNLCK as libc::c_short,
-        l_whence: libc::SEEK_SET as libc::c_short,
-    };
-    unsafe {
-        let _ = libc::fcntl(file.as_raw_fd(), libc::F_SETLK, &flock);
-    }
-}
-
-#[cfg(unix)]
-fn os_lock_holder_pid(file: &File) -> Option<u32> {
-    use std::os::fd::AsRawFd;
-    let mut flock = libc::flock {
-        l_start: 0,
-        l_len: 0,
-        l_pid: 0,
-        l_type: libc::F_WRLCK as libc::c_short,
-        l_whence: libc::SEEK_SET as libc::c_short,
-    };
-    let rc = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETLK, &mut flock) };
-    if rc == 0 && flock.l_type != libc::F_UNLCK as libc::c_short && flock.l_pid > 0 {
-        u32::try_from(flock.l_pid).ok()
-    } else {
-        None
-    }
-}
-
-#[cfg(unix)]
-fn os_inspect_lock(file: &File, lock_path: &Path) -> io::Result<LockState> {
-    use std::os::fd::AsRawFd;
-    let mut flock = libc::flock {
-        l_start: 0,
-        l_len: 0,
-        l_pid: 0,
-        l_type: libc::F_WRLCK as libc::c_short,
-        l_whence: libc::SEEK_SET as libc::c_short,
-    };
-    let rc = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETLK, &mut flock) };
-    if rc != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    if flock.l_type == libc::F_UNLCK as libc::c_short {
-        Ok(LockState::Available)
-    } else {
-        let (meta_pid, acquired_at_ms) = read_holder_metadata(lock_path);
-        let pid = u32::try_from(flock.l_pid).ok().or(meta_pid);
-        Ok(LockState::HeldByOther {
-            pid,
-            acquired_at_ms,
+fn open_to_write(path: &Path) -> Result<File, ProjectLockError> {
+    OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|source| ProjectLockError::Io {
+            path: path.to_path_buf(),
+            source,
         })
-    }
 }
 
-#[cfg(unix)]
-fn is_would_block(err: &io::Error) -> bool {
-    matches!(
-        err.raw_os_error(),
-        Some(code) if code == libc::EAGAIN || code == libc::EACCES
+fn describe_holder(holder: &mut File) {
+    let details = serde_json::json!({
+        "pid": std::process::id(),
+        "acquired_at_ms": unix_timestamp_ms(),
+    })
+    .to_string();
+    let _ = holder
+        .set_len(0)
+        .and_then(|()| holder.seek(SeekFrom::Start(0)))
+        .and_then(|_| holder.write_all(details.as_bytes()));
+}
+
+fn read_holder(path: &Path) -> (Option<u32>, Option<u64>) {
+    let mut bytes = Vec::new();
+    let details: serde_json::Value = File::open(path)
+        .and_then(|file| file.take(HOLDER_BYTES).read_to_end(&mut bytes))
+        .ok()
+        .and_then(|_| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    (
+        details["pid"]
+            .as_u64()
+            .and_then(|pid| u32::try_from(pid).ok()),
+        details["acquired_at_ms"].as_u64(),
     )
-}
-
-#[cfg(not(unix))]
-fn os_try_lock_exclusive(file: &File) -> io::Result<()> {
-    match file.try_lock() {
-        Ok(()) => Ok(()),
-        Err(std::fs::TryLockError::WouldBlock) => Err(io::Error::from(io::ErrorKind::WouldBlock)),
-        Err(std::fs::TryLockError::Error(err)) => Err(err),
-    }
-}
-
-#[cfg(not(unix))]
-fn os_unlock(_file: &File) {}
-
-#[cfg(not(unix))]
-fn os_lock_holder_pid(_file: &File) -> Option<u32> {
-    None
-}
-
-#[cfg(not(unix))]
-fn os_inspect_lock(file: &File, lock_path: &Path) -> io::Result<LockState> {
-    match file.try_lock_shared() {
-        Ok(()) => Ok(LockState::Available),
-        Err(std::fs::TryLockError::WouldBlock) => {
-            let (pid, acquired_at_ms) = read_holder_metadata(lock_path);
-            Ok(LockState::HeldByOther {
-                pid,
-                acquired_at_ms,
-            })
-        }
-        Err(std::fs::TryLockError::Error(err)) => Err(err),
-    }
-}
-
-#[cfg(not(unix))]
-fn is_would_block(err: &io::Error) -> bool {
-    err.kind() == io::ErrorKind::WouldBlock
-}
-
-fn read_holder_metadata(lock_path: &Path) -> (Option<u32>, Option<u64>) {
-    let Ok(raw) = fs::read_to_string(lock_path) else {
-        return (None, None);
-    };
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return (None, None);
-    };
-    let pid = value
-        .get("pid")
-        .and_then(|v| v.as_u64())
-        .and_then(|v| u32::try_from(v).ok());
-    let acquired_at_ms = value.get("acquired_at_ms").and_then(|v| v.as_u64());
-    (pid, acquired_at_ms)
 }
 
 pub(crate) fn unix_timestamp_ms() -> u64 {

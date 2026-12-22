@@ -3,7 +3,8 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use isogaze_core::journal::{
-    JournalError, RecoveryResult, append_relink, checkpoint_atomic, recover_journal,
+    JournalError, RecoveryResult, append_relink, checkpoint_atomic, journal_path_for,
+    recover_journal, require_settled,
 };
 use isogaze_core::project::{
     PreviewProject, ProjectError, portable_relative_source_path, sha256_file,
@@ -19,6 +20,9 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::docker::RecoveredStaging;
+use crate::proposal::{
+    DecidedProposal, DesignDocument, ProposalError, ProposalId, ProposalState, ProposalStore,
+};
 use crate::{
     CaseDocument, Docker, MeshRequest, PipelineDocument, SolveError, StageName, StageStore,
 };
@@ -88,6 +92,7 @@ pub struct PipelineSafeOpenReport {
     pub geometry: Option<InputResolution>,
     pub intact_stages: Vec<StageName>,
     pub abandoned_containers: Vec<String>,
+    pub interrupted_approvals: Vec<ProposalId>,
     pub usable_parts: Vec<String>,
     pub blocked_parts: Vec<String>,
     pub warnings: Vec<String>,
@@ -104,9 +109,10 @@ pub struct PipelineRelinkOutcome {
     pub invalidated_stages: Vec<StageName>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 pub struct PipelineRecoveryReport {
     pub journal: RecoveryResult,
+    pub finished_approvals: Vec<DecidedProposal>,
     pub stage_store_recovered: bool,
     pub intact_stages: Vec<StageName>,
     pub recovered_containers: Vec<RecoveredStaging>,
@@ -133,6 +139,8 @@ pub enum PipelineDurabilityError {
     Relink(#[from] RelinkError),
     #[error("pipeline error: {0}")]
     Solve(#[from] SolveError),
+    #[error("proposal error: {0}")]
+    Proposal(#[from] ProposalError),
     #[error("project has no pipeline entry")]
     MissingPipeline,
     #[error("invalid pipeline descriptor: {0}")]
@@ -178,6 +186,22 @@ pub fn safe_open_pipeline_project(
             abandoned_containers.len()
         ));
     }
+    let mut interrupted_approvals = Vec::new();
+    match ProposalStore::new(project_path).and_then(|proposals| proposals.list()) {
+        Ok(listed) => {
+            warnings.extend(listed.unreadable.iter().map(ToString::to_string));
+            for proposal in listed.proposals {
+                if matches!(proposal.status, ProposalState::Approved { .. }) {
+                    warnings.push(format!(
+                        "the approval of proposal {} was interrupted, so its files can hold old and new content. `isogaze project recover` finishes it",
+                        proposal.id
+                    ));
+                    interrupted_approvals.push(proposal.id);
+                }
+            }
+        }
+        Err(error) => warnings.push(format!("the proposals are unreadable: {error}")),
+    }
     if !intact_stages.is_empty() {
         usable_parts.push("cached_stages".to_string());
     }
@@ -191,6 +215,7 @@ pub fn safe_open_pipeline_project(
             geometry: None,
             intact_stages,
             abandoned_containers,
+            interrupted_approvals,
             usable_parts,
             blocked_parts,
             warnings,
@@ -214,6 +239,7 @@ pub fn safe_open_pipeline_project(
                 geometry: None,
                 intact_stages,
                 abandoned_containers,
+                interrupted_approvals,
                 usable_parts,
                 blocked_parts,
                 warnings,
@@ -235,6 +261,7 @@ pub fn safe_open_pipeline_project(
             geometry: None,
             intact_stages,
             abandoned_containers,
+            interrupted_approvals,
             usable_parts,
             blocked_parts,
             warnings,
@@ -323,7 +350,7 @@ pub fn safe_open_pipeline_project(
             .unwrap_or(project_dir);
         let geom_rel = req.geometry.to_string_lossy().into_owned();
         let geom_expected = mesh_dir.join(&req.geometry);
-        let stored_geom_sha = stored_geometry_sha256(&store_path, &req.geometry);
+        let stored_geom_sha = accepted_geometry_sha256(project_path, &store_path, &req.geometry);
         if geom_expected.is_file() {
             match sha256_file(&geom_expected) {
                 Ok(observed) => {
@@ -395,6 +422,7 @@ pub fn safe_open_pipeline_project(
         geometry,
         intact_stages,
         abandoned_containers,
+        interrupted_approvals,
         usable_parts,
         blocked_parts,
         warnings,
@@ -409,7 +437,9 @@ pub fn relink_pipeline_input(
 ) -> Result<PipelineRelinkOutcome, PipelineDurabilityError> {
     let project_path = project_path.as_ref();
     let candidate_path = candidate_path.as_ref();
-    let _lock = ProjectLock::try_acquire(project_path)?;
+    require_project(project_path)?;
+    let lock = ProjectLock::try_acquire(project_path)?;
+    let project_path = lock.project_path();
 
     if input == PipelineInputKind::Source {
         let outcome = relink_preview_source(project_path, candidate_path, decision)?;
@@ -432,6 +462,8 @@ pub fn relink_pipeline_input(
         ));
     }
 
+    require_settled(project_path)?;
+    finish_interrupted_approvals(project_path)?;
     let raw = fs::read_to_string(project_path).map_err(|source| PipelineDurabilityError::Io {
         path: project_path.to_path_buf(),
         source,
@@ -580,13 +612,16 @@ pub fn relink_pipeline_input(
                 })?
                 .to_owned();
             let old_geom = mesh_dir.join(&previous_path);
-            let expected_sha256 = stored_geometry_sha256(&store_path, Path::new(&previous_path))
-                .or_else(|| {
-                    old_geom
-                        .is_file()
-                        .then(|| sha256_file(&old_geom).ok())
-                        .flatten()
-                });
+            let expected_sha256 = if old_geom.is_file() {
+                Some(
+                    sha256_file(&old_geom).map_err(|source| PipelineDurabilityError::Io {
+                        path: old_geom.clone(),
+                        source,
+                    })?,
+                )
+            } else {
+                accepted_geometry_sha256(project_path, &store_path, Path::new(&previous_path))
+            };
             let new_rel = relative_below(&mesh_path, &mesh_dir, candidate_path)?;
             let content_changed = expected_sha256.as_deref() != Some(observed_sha256.as_str());
             if content_changed && decision == RelinkDecision::RequireMatchingFingerprint {
@@ -631,10 +666,15 @@ pub fn recover_pipeline_project(
     extra_staging_roots: &[PathBuf],
 ) -> Result<PipelineRecoveryReport, PipelineDurabilityError> {
     let project_path = project_path.as_ref();
-    let _lock = ProjectLock::try_acquire(project_path)?;
+    if !journal_path_for(project_path).exists() {
+        require_project(project_path)?;
+    }
+    let lock = ProjectLock::try_acquire(project_path)?;
+    let project_path = lock.project_path();
     let journal = recover_journal(project_path)?;
+    let finished_approvals = finish_interrupted_approvals(project_path)?;
 
-    let warnings = Vec::new();
+    let mut warnings = Vec::new();
     let mut stage_store_recovered = false;
     let mut intact_stages = Vec::new();
     let mut recovered_containers = Vec::new();
@@ -653,16 +693,55 @@ pub fn recover_pipeline_project(
     if !extra_staging_roots.is_empty() {
         let docker = Docker::local()?;
         for root in extra_staging_roots {
-            recovered_containers.extend(docker.recover_orphaned_staging(root)?);
+            let recovery = docker.recover_staging(root)?;
+            recovered_containers.extend(recovery.recovered);
+            warnings.extend(recovery.in_use.iter().map(|path| {
+                format!(
+                    "another process still uses {}, so it was left alone",
+                    path.display()
+                )
+            }));
         }
     }
 
     Ok(PipelineRecoveryReport {
         journal,
+        finished_approvals,
         stage_store_recovered,
         intact_stages,
         recovered_containers,
         warnings,
+    })
+}
+
+fn require_project(project_path: &Path) -> Result<(), PipelineDurabilityError> {
+    fs::metadata(project_path)
+        .map(|_| ())
+        .map_err(|source| PipelineDurabilityError::Io {
+            path: project_path.to_path_buf(),
+            source,
+        })
+}
+
+fn finish_interrupted_approvals(
+    project_path: &Path,
+) -> Result<Vec<DecidedProposal>, PipelineDurabilityError> {
+    let proposals = ProposalStore::new(project_path)?;
+    if proposals.interrupted()?.is_empty() {
+        return Ok(Vec::new());
+    }
+    let store = StageStore::open(&StageStore::path_for(project_path))?;
+    Ok(proposals.recover(&store)?)
+}
+
+fn accepted_geometry_sha256(
+    project_path: &Path,
+    store_path: &Path,
+    geometry: &Path,
+) -> Option<String> {
+    stored_geometry_sha256(store_path, geometry).filter(|sha256| {
+        !ProposalStore::new(project_path)
+            .is_ok_and(|proposals| proposals.replaced_after(DesignDocument::Geometry, sha256))
     })
 }
 

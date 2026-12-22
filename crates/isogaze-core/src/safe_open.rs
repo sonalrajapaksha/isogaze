@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 use crate::autosave::{AutosaveError, AutosaveStatus, inspect_autosave};
-use crate::journal::{JournalError, ReplayOutcome, replay_journal};
+use crate::journal::{ReplayOutcome, replay_journal};
 use crate::project::{PreviewProject, ProjectError, source_fingerprint};
 use crate::project_lock::{LockState, ProjectLock, ProjectLockError};
 use crate::relink::{RelinkCandidate, RelinkError, find_relink_candidates};
@@ -60,8 +60,6 @@ pub enum SafeOpenError {
     Project(#[from] ProjectError),
     #[error("lock inspection failed: {0}")]
     Lock(#[from] ProjectLockError),
-    #[error("journal inspection failed: {0}")]
-    Journal(#[from] JournalError),
     #[error("autosave inspection failed: {0}")]
     Autosave(#[from] AutosaveError),
     #[error("relink search failed: {0}")]
@@ -79,9 +77,20 @@ pub fn safe_open(
     })?;
     let project = PreviewProject::from_json(&raw)?;
     let lock_state = ProjectLock::inspect(&project_path)?;
-    let journal = replay_journal(&project_path)?;
-
     let mut warnings = Vec::new();
+    let mut usable_parts = vec!["manifest".to_string()];
+    let mut blocked_parts = Vec::new();
+    let journal = match replay_journal(&project_path) {
+        Ok(journal) => {
+            usable_parts.push("journal".to_string());
+            journal
+        }
+        Err(error) => {
+            blocked_parts.push("journal".to_string());
+            warnings.push(format!("the project journal is unreadable: {error}"));
+            ReplayOutcome::default()
+        }
+    };
     let autosave = match inspect_autosave(&project_path) {
         Ok(status) => status,
         Err(err) => {
@@ -160,8 +169,6 @@ pub fn safe_open(
         },
     };
 
-    let mut usable_parts = vec!["manifest".to_string(), "journal".to_string()];
-    let mut blocked_parts = Vec::new();
     match &source {
         InputResolution::Resolved { .. } => usable_parts.push("preview_source".to_string()),
         InputResolution::Changed { .. } => {

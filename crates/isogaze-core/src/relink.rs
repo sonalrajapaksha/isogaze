@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
-use crate::journal::{JournalError, append_relink, checkpoint_atomic};
+use crate::journal::{JournalError, append_relink, checkpoint_atomic, require_settled};
 use crate::project::{
     PreviewProject, ProjectError, SourceKind, portable_relative_source_path, sha256_file,
     source_fingerprint,
@@ -123,6 +123,7 @@ pub fn relink_preview_source(
             path: candidate_path.to_path_buf(),
         });
     }
+    require_settled(project_path)?;
     let raw = fs::read_to_string(project_path).map_err(|source| RelinkError::Io {
         path: project_path.to_path_buf(),
         source,
@@ -218,6 +219,14 @@ fn collect_candidates(
             continue;
         }
         if !file_type.is_file() {
+            continue;
+        }
+        let own_record = project_path.file_name().is_some_and(|project| {
+            let name = entry.file_name();
+            name.to_string_lossy()
+                .starts_with(&format!("{}.", project.to_string_lossy()))
+        });
+        if own_record {
             continue;
         }
         let name_matches = path.file_name().and_then(|n| n.to_str()) == target_name;

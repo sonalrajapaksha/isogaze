@@ -71,7 +71,7 @@ Approval works in this order:
 3. Rename each new file over its target.
 4. Store the final state, then add the journal entry.
 
-After a crash, the next `isogaze run`, approval or rejection finishes the work before it does anything else. A file whose staged copy is gone was already replaced, so a later edit to it is an ordinary edit.
+After a crash, the next `isogaze run`, `isogaze project recover`, relink, approval or rejection finishes the work before it does anything else. `isogaze project safe-open` only shows it. A decision is refused while another process writes the project, for example during a run. A file whose staged copy is gone was already replaced, so a later edit to it is an ordinary edit.
 
 | Found after the crash | Result |
 | --- | --- |

@@ -102,6 +102,26 @@ impl PipelineRun {
     }
 }
 
+fn in_run_directory<T>(
+    store: &StageStore,
+    work: impl FnOnce(&Path) -> Result<T, SolveError>,
+) -> Result<T, SolveError> {
+    let staging = tempfile::Builder::new()
+        .prefix(RUN_DIR_PREFIX)
+        .tempdir_in(env::temp_dir())?;
+    fs::write(staging.path().join(RUN_OWNER_FILE), RUN_OWNER_MARKER)?;
+    let name = staging
+        .path()
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| SolveError::Failed("invalid run staging directory".into()))?;
+    store.set_active_run_dir(name)?;
+    let directory = staging.keep();
+    let result = work(&directory);
+    let _ = store.release_run_dir(&directory);
+    result
+}
+
 impl Pipeline {
     pub fn new(document: &PipelineDocument, directory: &Path) -> Result<Self, SolveError> {
         if document.version != DOCUMENT_VERSION {
@@ -168,27 +188,16 @@ impl Pipeline {
             ],
             |_| Ok(0),
             |staged| {
-                let run_staging = tempfile::Builder::new()
-                    .prefix(RUN_DIR_PREFIX)
-                    .tempdir_in(env::temp_dir())?;
-                fs::write(run_staging.path().join(RUN_OWNER_FILE), RUN_OWNER_MARKER)?;
-                let run_dir_name = run_staging
-                    .path()
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .ok_or_else(|| SolveError::Failed("invalid run staging directory".into()))?;
-                store.set_active_run_dir(run_dir_name)?;
-                let result = docker()?.mesh_with_progress(
-                    &job.stage()?,
-                    &job,
-                    run_staging.path(),
-                    self.limits,
-                    token,
-                    |event| report(PipelineProgress::Mesh(event)),
-                );
-                drop(run_staging);
-                store.clear_active_staging();
-                let result = result?;
+                let result = in_run_directory(store, |directory| {
+                    docker()?.mesh_with_progress(
+                        &job.stage()?,
+                        &job,
+                        directory,
+                        self.limits,
+                        token,
+                        |event| report(PipelineProgress::Mesh(event)),
+                    )
+                })?;
                 result.export(&staged.join(EXPORT), &[])?;
                 result.publish(&staged.join("mesh.json"), token)?;
                 Ok(result.provenance.mesher_wall_ms)
@@ -347,31 +356,20 @@ impl Pipeline {
                 Ok((solution, 0))
             },
             |staged| {
-                let run_staging = tempfile::Builder::new()
-                    .prefix(RUN_DIR_PREFIX)
-                    .tempdir_in(env::temp_dir())?;
-                fs::write(run_staging.path().join(RUN_OWNER_FILE), RUN_OWNER_MARKER)?;
-                let run_dir_name = run_staging
-                    .path()
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .ok_or_else(|| SolveError::Failed("invalid run staging directory".into()))?;
-                store.set_active_run_dir(run_dir_name)?;
-                let solution = docker()?.solve_input(
-                    signature,
-                    admitted,
-                    |input| {
-                        copy_tree(&store.directory(StageName::Case).join(INPUT), input)?;
-                        Ok(script)
-                    },
-                    run_staging.path(),
-                    self.limits,
-                    token,
-                    |event| report(PipelineProgress::Solve(event)),
-                );
-                drop(run_staging);
-                store.clear_active_staging();
-                let solution = solution?;
+                let solution = in_run_directory(store, |directory| {
+                    docker()?.solve_input(
+                        signature,
+                        admitted,
+                        |input| {
+                            copy_tree(&store.directory(StageName::Case).join(INPUT), input)?;
+                            Ok(script)
+                        },
+                        directory,
+                        self.limits,
+                        token,
+                        |event| report(PipelineProgress::Solve(event)),
+                    )
+                })?;
                 publish_artifact(&solution, &staged.join(SOLUTION), token)?;
                 let solver_wall_ms = solution.provenance.solver_wall_ms;
                 Ok((solution, solver_wall_ms))

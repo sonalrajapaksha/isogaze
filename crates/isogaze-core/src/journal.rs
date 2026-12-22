@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use thiserror::Error;
 
 use crate::project::{PreviewProject, ProjectError, sha256_bytes};
-use crate::project_lock::unix_timestamp_ms;
+use crate::project_lock::{ProjectLock, beside, unix_timestamp_ms};
 
 pub const MAX_JOURNAL_BYTES: u64 = 16 * 1024 * 1024;
 pub const MAX_RETAINED_HISTORY: usize = 32;
@@ -56,7 +56,7 @@ pub struct ManifestConflict {
     pub journal_latest_sha256: String,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ReplayOutcome {
     pub entries: Vec<JournalEntry>,
     pub latest_project: Option<PreviewProject>,
@@ -79,6 +79,7 @@ pub struct RecoveryResult {
     pub journal_truncated: bool,
     pub manifest_restored: bool,
     pub manifest_conflict: Option<ManifestConflict>,
+    pub damaged_manifest: Option<PathBuf>,
 }
 
 #[derive(Debug, Error)]
@@ -89,20 +90,32 @@ pub enum JournalError {
         #[source]
         source: io::Error,
     },
-    #[error("journal {path} exceeds the {limit_bytes}-byte read limit")]
+    #[error(
+        "journal {path} exceeds the {limit_bytes}-byte read limit. Move the .journal.jsonl file beside the project to another folder to start a new journal. The project file stays as it is"
+    )]
     SizeLimitExceeded { path: PathBuf, limit_bytes: u64 },
     #[error("project validation error: {0}")]
     Project(#[from] ProjectError),
-    #[error("corrupt journal entry at line {line_number}: {reason}")]
+    #[error(
+        "corrupt journal entry at line {line_number}: {reason}. Move the .journal.jsonl file beside the project to another folder to start a new journal. The project file stays as it is"
+    )]
     CorruptEntry { line_number: usize, reason: String },
-    #[error("journal sequence gap at line {line_number}: expected {expected}, found {actual}")]
+    #[error(
+        "journal sequence gap at line {line_number}: expected {expected}, found {actual}. Move the .journal.jsonl file beside the project to another folder to start a new journal. The project file stays as it is"
+    )]
     SequenceGap {
         line_number: usize,
         expected: u64,
         actual: u64,
     },
-    #[error("journal has an unrecovered partial tail at line {line_number}: {reason}")]
+    #[error(
+        "the project journal ends in a partial entry at line {line_number}: {reason}. Run `isogaze project recover` first"
+    )]
     UnrecoveredTail { line_number: usize, reason: String },
+    #[error(
+        "the project journal holds an edit that is not in the project file yet. Run `isogaze project recover` first. If that reports a conflict, `isogaze project checkpoint` keeps the project file as it is"
+    )]
+    PendingEdit,
     #[error("journal sequence {0} not found")]
     SequenceNotFound(u64),
     #[error("prior snapshot does not exist at {path}")]
@@ -110,15 +123,80 @@ pub enum JournalError {
 }
 
 pub fn journal_path_for(project_path: &Path) -> PathBuf {
-    let mut path = project_path.as_os_str().to_owned();
-    path.push(".journal.jsonl");
-    PathBuf::from(path)
+    beside(project_path, ".journal.jsonl")
 }
 
 pub fn prior_snapshot_path_for(project_path: &Path) -> PathBuf {
-    let mut path = project_path.as_os_str().to_owned();
-    path.push(".prev.json");
-    PathBuf::from(path)
+    beside(project_path, ".prev.json")
+}
+
+pub fn damaged_manifest_path_for(project_path: &Path) -> PathBuf {
+    beside(project_path, ".damaged.json")
+}
+
+#[derive(Debug)]
+pub struct ManifestUpdate<'a> {
+    project_path: &'a Path,
+    base_manifest_sha256: String,
+    prior_snapshot_saved: bool,
+}
+
+impl<'a> ManifestUpdate<'a> {
+    pub fn begin(lock: &'a ProjectLock) -> Result<Self, JournalError> {
+        require_settled(lock.project_path())?;
+        let prior_snapshot_saved = save_prior_snapshot_if_present(lock.project_path())?;
+        Ok(Self {
+            prior_snapshot_saved,
+            ..Self::resume(lock)?
+        })
+    }
+
+    pub fn resume(lock: &'a ProjectLock) -> Result<Self, JournalError> {
+        require_settled(lock.project_path())?;
+        Ok(Self {
+            project_path: lock.project_path(),
+            base_manifest_sha256: current_manifest_sha256(lock.project_path())?,
+            prior_snapshot_saved: false,
+        })
+    }
+
+    pub fn commit(self) -> Result<CheckpointResult, JournalError> {
+        let raw = fs::read_to_string(self.project_path).map_err(|source| JournalError::Io {
+            path: self.project_path.to_path_buf(),
+            source,
+        })?;
+        append_checkpoint(
+            self.project_path,
+            &PreviewProject::from_json(&raw)?,
+            self.base_manifest_sha256,
+            self.prior_snapshot_saved,
+        )
+    }
+}
+
+pub fn require_settled(project_path: &Path) -> Result<(), JournalError> {
+    let replay = replay_journal(project_path)?;
+    require_complete(&replay)?;
+    let latest = replay
+        .entries
+        .last()
+        .filter(|_| replay.uncheckpointed_count > 0);
+    match latest {
+        Some(latest) if current_manifest_sha256(project_path)? != latest.manifest_sha256 => {
+            Err(JournalError::PendingEdit)
+        }
+        _ => Ok(()),
+    }
+}
+
+fn require_complete(replay: &ReplayOutcome) -> Result<(), JournalError> {
+    match &replay.discarded_tail {
+        Some(tail) => Err(JournalError::UnrecoveredTail {
+            line_number: tail.line_number,
+            reason: tail.reason.clone(),
+        }),
+        None => Ok(()),
+    }
 }
 
 pub fn append_edit(
@@ -126,7 +204,7 @@ pub fn append_edit(
     project: &PreviewProject,
     summary: impl Into<String>,
 ) -> Result<JournalEntry, JournalError> {
-    let base_sha = current_manifest_sha256(project_path);
+    let base_sha = current_manifest_sha256(project_path)?;
     append_entry(
         project_path,
         project,
@@ -145,7 +223,7 @@ pub fn append_relink(
     new_path: impl Into<String>,
     content_changed: bool,
 ) -> Result<JournalEntry, JournalError> {
-    let base_sha = current_manifest_sha256(project_path);
+    let base_sha = current_manifest_sha256(project_path)?;
     append_entry(
         project_path,
         project,
@@ -163,20 +241,28 @@ pub fn checkpoint_atomic(
     project_path: &Path,
     project: &PreviewProject,
 ) -> Result<CheckpointResult, JournalError> {
-    let manifest_json = project.to_json()?;
-    let manifest_sha256 = sha256_bytes(manifest_json.as_bytes());
-    let base_sha = current_manifest_sha256(project_path);
+    require_complete(&replay_journal(project_path)?)?;
+    let base_sha = current_manifest_sha256(project_path)?;
     let prior_snapshot_saved = save_prior_snapshot_if_present(project_path)?;
     project.save_atomic(project_path)?;
+    append_checkpoint(project_path, project, base_sha, prior_snapshot_saved)
+}
+
+fn append_checkpoint(
+    project_path: &Path,
+    project: &PreviewProject,
+    base_manifest_sha256: String,
+    prior_snapshot_saved: bool,
+) -> Result<CheckpointResult, JournalError> {
+    let manifest_sha256 = sha256_bytes(project.to_json()?.as_bytes());
     let entry = append_entry(
         project_path,
         project,
-        base_sha,
+        base_manifest_sha256,
         JournalEntryKind::Checkpoint {
             manifest_sha256: manifest_sha256.clone(),
         },
     )?;
-    compact_if_needed(project_path)?;
     Ok(CheckpointResult {
         sequence: entry.sequence,
         manifest_sha256,
@@ -199,14 +285,7 @@ pub fn restore_prior_snapshot(project_path: &Path) -> Result<PreviewProject, Jou
 pub fn replay_journal(project_path: &Path) -> Result<ReplayOutcome, JournalError> {
     let path = journal_path_for(project_path);
     if !path.exists() {
-        return Ok(ReplayOutcome {
-            entries: Vec::new(),
-            latest_project: None,
-            latest_sequence: 0,
-            checkpoint_sequence: 0,
-            uncheckpointed_count: 0,
-            discarded_tail: None,
-        });
+        return Ok(ReplayOutcome::default());
     }
     let file = File::open(&path).map_err(|source| JournalError::Io {
         path: path.clone(),
@@ -231,6 +310,7 @@ pub fn replay_journal(project_path: &Path) -> Result<ReplayOutcome, JournalError
 pub fn recover_journal(project_path: &Path) -> Result<RecoveryResult, JournalError> {
     let journal_path = journal_path_for(project_path);
     let replay = replay_journal(project_path)?;
+    let manifest = read_manifest(project_path)?;
     let mut journal_truncated = false;
     if let Some(tail) = &replay.discarded_tail {
         let file = OpenOptions::new()
@@ -254,29 +334,21 @@ pub fn recover_journal(project_path: &Path) -> Result<RecoveryResult, JournalErr
 
     let mut manifest_restored = false;
     let mut manifest_conflict = None;
-    if let Some(latest) = &replay.latest_project
-        && replay.uncheckpointed_count > 0
-        && let Some(latest_entry) = replay.entries.last()
-    {
-        let first_uncheckpointed = replay
-            .entries
-            .iter()
-            .find(|e| e.sequence > replay.checkpoint_sequence);
-        let expected_base = first_uncheckpointed
-            .map(|e| e.base_manifest_sha256.as_str())
-            .unwrap_or("");
-        match read_valid_manifest_sha256(project_path) {
-            None => {
+    let mut damaged_manifest = None;
+    match (manifest, &replay.latest_project, replay.entries.last()) {
+        (StoredManifest::Valid(disk_sha), Some(latest), Some(latest_entry))
+            if replay.uncheckpointed_count > 0 && disk_sha != latest_entry.manifest_sha256 =>
+        {
+            let expected_base = replay
+                .entries
+                .iter()
+                .find(|entry| entry.sequence > replay.checkpoint_sequence)
+                .map_or("", |entry| entry.base_manifest_sha256.as_str());
+            if disk_sha == expected_base {
+                save_prior_snapshot_if_present(project_path)?;
                 latest.save_atomic(project_path)?;
                 manifest_restored = true;
-            }
-            Some(disk_sha) if disk_sha == latest_entry.manifest_sha256 => {}
-            Some(disk_sha) if !expected_base.is_empty() && disk_sha == expected_base => {
-                let _ = save_prior_snapshot_if_present(project_path)?;
-                latest.save_atomic(project_path)?;
-                manifest_restored = true;
-            }
-            Some(disk_sha) => {
+            } else {
                 manifest_conflict = Some(ManifestConflict {
                     disk_sha256: disk_sha,
                     expected_base_sha256: expected_base.to_owned(),
@@ -284,6 +356,28 @@ pub fn recover_journal(project_path: &Path) -> Result<RecoveryResult, JournalErr
                 });
             }
         }
+        (StoredManifest::Valid(_), _, _) => {}
+        (StoredManifest::Missing, Some(latest), _) => {
+            latest.save_atomic(project_path)?;
+            manifest_restored = true;
+        }
+        (StoredManifest::Damaged { bytes, .. }, Some(latest), _) => {
+            let kept = damaged_manifest_path_for(project_path);
+            write_atomic_bytes(&kept, &bytes).map_err(|source| JournalError::Io {
+                path: kept.clone(),
+                source,
+            })?;
+            latest.save_atomic(project_path)?;
+            manifest_restored = true;
+            damaged_manifest = Some(kept);
+        }
+        (StoredManifest::Missing, None, _) => {
+            return Err(JournalError::Io {
+                path: project_path.to_path_buf(),
+                source: io::ErrorKind::NotFound.into(),
+            });
+        }
+        (StoredManifest::Damaged { error, .. }, None, _) => return Err(error.into()),
     }
 
     Ok(RecoveryResult {
@@ -291,6 +385,7 @@ pub fn recover_journal(project_path: &Path) -> Result<RecoveryResult, JournalErr
         journal_truncated,
         manifest_restored,
         manifest_conflict,
+        damaged_manifest,
     })
 }
 
@@ -307,34 +402,39 @@ pub fn replay_to_sequence(
     Ok(PreviewProject::from_json(&entry.manifest_json)?)
 }
 
-fn compact_if_needed(project_path: &Path) -> Result<(), JournalError> {
-    let outcome = replay_journal(project_path)?;
-    if outcome.entries.len() <= MAX_RETAINED_HISTORY {
-        return Ok(());
-    }
-    let keep_from = outcome.entries.len() - MAX_RETAINED_HISTORY;
-    let mut compacted = String::new();
-    for entry in &outcome.entries[keep_from..] {
-        compacted.push_str(&serialize_entry(entry));
-        compacted.push('\n');
-    }
-    let journal_path = journal_path_for(project_path);
-    write_atomic_bytes(&journal_path, compacted.as_bytes()).map_err(|source| JournalError::Io {
-        path: journal_path,
-        source,
-    })?;
-    Ok(())
+enum StoredManifest {
+    Missing,
+    Damaged { bytes: Vec<u8>, error: ProjectError },
+    Valid(String),
 }
 
-fn current_manifest_sha256(project_path: &Path) -> String {
-    read_valid_manifest_sha256(project_path).unwrap_or_default()
+fn read_manifest(project_path: &Path) -> Result<StoredManifest, JournalError> {
+    let bytes = match fs::read(project_path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(StoredManifest::Missing);
+        }
+        Err(source) => {
+            return Err(JournalError::Io {
+                path: project_path.to_path_buf(),
+                source,
+            });
+        }
+    };
+    match PreviewProject::from_json(&String::from_utf8_lossy(&bytes)) {
+        Ok(project) => Ok(StoredManifest::Valid(sha256_bytes(
+            project.to_json()?.as_bytes(),
+        ))),
+        Err(error @ ProjectError::UnsupportedSchemaVersion { .. }) => Err(error.into()),
+        Err(error) => Ok(StoredManifest::Damaged { bytes, error }),
+    }
 }
 
-fn read_valid_manifest_sha256(project_path: &Path) -> Option<String> {
-    let raw = fs::read_to_string(project_path).ok()?;
-    let project = PreviewProject::from_json(&raw).ok()?;
-    let canonical = project.to_json().ok()?;
-    Some(sha256_bytes(canonical.as_bytes()))
+fn current_manifest_sha256(project_path: &Path) -> Result<String, JournalError> {
+    Ok(match read_manifest(project_path)? {
+        StoredManifest::Valid(sha256) => sha256,
+        StoredManifest::Missing | StoredManifest::Damaged { .. } => String::new(),
+    })
 }
 
 fn append_entry(
@@ -346,12 +446,7 @@ fn append_entry(
     let manifest_json = project.to_json()?;
     let manifest_sha256 = sha256_bytes(manifest_json.as_bytes());
     let outcome = replay_journal(project_path)?;
-    if let Some(tail) = outcome.discarded_tail {
-        return Err(JournalError::UnrecoveredTail {
-            line_number: tail.line_number,
-            reason: tail.reason,
-        });
-    }
+    require_complete(&outcome)?;
     let sequence = outcome.latest_sequence + 1;
     let prev_entry_sha256 = outcome
         .entries
@@ -376,33 +471,55 @@ fn append_entry(
         prev_entry_sha256,
         entry_sha256,
     };
-    let line = serialize_entry(&entry);
-    let journal_path = journal_path_for(project_path);
-    if let Some(parent) = journal_path.parent().filter(|p| !p.as_os_str().is_empty())
-        && !parent.exists()
-    {
-        fs::create_dir_all(parent).map_err(|source| JournalError::Io {
-            path: parent.to_path_buf(),
-            source,
-        })?;
-    }
+    store_entry(project_path, &outcome.entries, &entry)?;
+    Ok(entry)
+}
+
+fn store_entry(
+    project_path: &Path,
+    earlier: &[JournalEntry],
+    entry: &JournalEntry,
+) -> Result<(), JournalError> {
+    let path = journal_path_for(project_path);
+    let failed = |source| JournalError::Io {
+        path: path.clone(),
+        source,
+    };
+    let line = serialize_entry(entry);
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)
-        .open(&journal_path)
-        .map_err(|source| JournalError::Io {
-            path: journal_path.clone(),
-            source,
-        })?;
-    write_entry_line(&mut file, &line).map_err(|source| JournalError::Io {
-        path: journal_path.clone(),
-        source,
-    })?;
-    file.sync_all().map_err(|source| JournalError::Io {
-        path: journal_path,
-        source,
-    })?;
-    Ok(entry)
+        .open(&path)
+        .map_err(failed)?;
+    let length = file.metadata().map_err(failed)?.len();
+    let added = line.len() as u64 + 1;
+    if added > MAX_JOURNAL_BYTES {
+        return Err(JournalError::SizeLimitExceeded {
+            path,
+            limit_bytes: MAX_JOURNAL_BYTES,
+        });
+    }
+    if earlier.len() < MAX_RETAINED_HISTORY && length + added <= MAX_JOURNAL_BYTES {
+        return write_entry_line(&mut file, &line)
+            .and_then(|()| file.sync_all())
+            .map_err(|source| {
+                let _ = file.set_len(length);
+                failed(source)
+            });
+    }
+    drop(file);
+    let mut kept = vec![line];
+    let mut bytes = added;
+    for entry in earlier.iter().rev().take(MAX_RETAINED_HISTORY - 1) {
+        let line = serialize_entry(entry);
+        bytes += line.len() as u64 + 1;
+        if bytes > MAX_JOURNAL_BYTES {
+            break;
+        }
+        kept.push(line);
+    }
+    kept.reverse();
+    write_atomic_bytes(&path, (kept.join("\n") + "\n").as_bytes()).map_err(failed)
 }
 
 pub(crate) fn write_entry_line(writer: &mut impl Write, line: &str) -> io::Result<()> {

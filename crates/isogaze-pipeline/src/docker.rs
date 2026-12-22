@@ -32,6 +32,12 @@ pub struct RecoveredStaging {
     pub container_removed: bool,
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct StagingRecovery {
+    pub recovered: Vec<RecoveredStaging>,
+    pub in_use: Vec<PathBuf>,
+}
+
 #[derive(Debug)]
 pub struct Docker {
     executable: PathBuf,
@@ -397,18 +403,9 @@ exit "$status""#,
             let _ = done.send(());
             result
         });
-        let mut remove = self.command(&config);
-        remove.args(["rm", "--force", name]);
-        let (removed, detail) = bounded_command(
-            remove,
-            &CancellationToken::default(),
-            "Docker container removal",
-        )?;
-        if !successful(&removed) {
-            return Err(SolveError::Failed(format!(
-                "container cleanup failed: {detail}"
-            )));
-        }
+        self.remove_container(&config, name).inspect_err(|_| {
+            job.staging.keep.store(true, Ordering::Relaxed);
+        })?;
         let exit = run?;
         if cancellation.is_cancelled() {
             return Err(SolveError::Cancelled);
@@ -447,96 +444,117 @@ exit "$status""#,
         })
     }
 
+    fn remove_container(&self, config: &Path, name: &str) -> Result<bool, SolveError> {
+        let mut remove = self.command(config);
+        remove.args(["rm", "--force", name]);
+        let (exit, detail) = bounded_command(
+            remove,
+            &CancellationToken::default(),
+            "Docker container removal",
+        )?;
+        if successful(&exit) {
+            Ok(true)
+        } else if detail.contains("No such container") {
+            Ok(false)
+        } else {
+            Err(SolveError::Failed(format!(
+                "could not remove container {name}: {}. Start Docker, then run `isogaze project recover`",
+                detail.trim()
+            )))
+        }
+    }
+
     pub fn recover_orphaned_staging(
         &self,
         staging_root: &Path,
     ) -> Result<Vec<RecoveredStaging>, SolveError> {
-        let Ok(root_meta) = fs::symlink_metadata(staging_root) else {
-            return Ok(Vec::new());
-        };
-        if !root_meta.is_dir() || root_meta.file_type().is_symlink() {
-            return Ok(Vec::new());
+        self.recover_staging(staging_root)
+            .map(|recovery| recovery.recovered)
+    }
+
+    pub(crate) fn recover_staging(
+        &self,
+        staging_root: &Path,
+    ) -> Result<StagingRecovery, SolveError> {
+        let mut recovery = StagingRecovery::default();
+        if !is_directory(staging_root)? {
+            return Ok(recovery);
         }
-        let mut recovered = Vec::new();
         for entry in fs::read_dir(staging_root)? {
             let entry = entry?;
             let path = entry.path();
-            let meta = fs::symlink_metadata(&path)?;
-            if !meta.is_dir() || meta.file_type().is_symlink() {
-                continue;
-            }
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
-            if !is_managed_staging_dir_name(name) {
+            if !is_managed_staging_dir_name(&name) || !is_directory(&path)? {
                 continue;
             }
             let lock_path = path.join(STAGING_LOCK_FILE);
-            let Ok(lock_meta) = fs::symlink_metadata(&lock_path) else {
-                continue;
-            };
-            if !lock_meta.is_file() || lock_meta.file_type().is_symlink() {
+            if !is_file(&lock_path)? {
                 continue;
             }
-            let file = match OpenOptions::new().read(true).write(true).open(&lock_path) {
-                Ok(f) => f,
-                Err(_) => continue,
-            };
-            match file.try_lock() {
+            let lock = OpenOptions::new().read(true).write(true).open(&lock_path)?;
+            match lock.try_lock() {
                 Ok(()) => {}
-                Err(TryLockError::WouldBlock) => continue,
-                Err(TryLockError::Error(_)) => continue,
+                Err(TryLockError::WouldBlock) => {
+                    recovery.in_use.push(path);
+                    continue;
+                }
+                Err(TryLockError::Error(error)) => return Err(error.into()),
             }
             let config = tempfile::tempdir()?;
-            let mut remove = self.command(config.path());
-            remove.args(["rm", "--force", name]);
-            let (exit, detail) = bounded_command(
-                remove,
-                &CancellationToken::default(),
-                "Docker orphan container removal",
-            )?;
-            let absent = detail.contains("No such container");
-            if !successful(&exit) && !absent {
-                drop(file);
-                return Err(SolveError::Failed(format!(
-                    "failed to remove orphaned container {name}: {}",
-                    detail.trim()
-                )));
-            }
-            let container_removed = successful(&exit);
-            drop(file);
-            remove_known_staging_children(&path)?;
-            recovered.push(RecoveredStaging {
-                container_name: name.to_owned(),
+            let container_removed = self.remove_container(config.path(), &name)?;
+            remove_staging(&path, lock)?;
+            recovery.recovered.push(RecoveredStaging {
+                container_name: name,
                 staging_path: path,
                 container_removed,
             });
         }
-        Ok(recovered)
+        Ok(recovery)
     }
 }
 
-fn remove_known_staging_children(path: &Path) -> io::Result<()> {
-    for dir_name in ["input", "work", "docker"] {
-        let child = path.join(dir_name);
-        if let Ok(meta) = fs::symlink_metadata(&child)
-            && meta.is_dir()
-            && !meta.file_type().is_symlink()
-        {
+pub(crate) fn is_directory(path: &Path) -> io::Result<bool> {
+    has_type(path, fs::FileType::is_dir)
+}
+
+pub(crate) fn is_file(path: &Path) -> io::Result<bool> {
+    has_type(path, fs::FileType::is_file)
+}
+
+fn has_type(path: &Path, expected: impl FnOnce(&fs::FileType) -> bool) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(expected(&metadata.file_type())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+fn remove_staging(path: &Path, lock: File) -> io::Result<()> {
+    for name in ["input", "work", "docker"] {
+        let child = path.join(name);
+        if is_directory(&child)? {
             fs::remove_dir_all(&child)?;
         }
     }
-    for file_name in ["solver.log", STAGING_LOCK_FILE, STAGING_OWNER_FILE] {
-        let child = path.join(file_name);
-        if let Ok(meta) = fs::symlink_metadata(&child)
-            && meta.is_file()
-            && !meta.file_type().is_symlink()
-        {
+    for name in ["solver.log", STAGING_OWNER_FILE] {
+        let child = path.join(name);
+        if is_file(&child)? {
             fs::remove_file(&child)?;
         }
     }
-    let _ = fs::remove_dir(path);
-    Ok(())
+    drop(lock);
+    fs::remove_file(path.join(STAGING_LOCK_FILE))?;
+    fs::remove_dir(path).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!(
+                "{} holds files that Isogaze did not write. Check them, delete the directory, then try again: {error}",
+                path.display()
+            ),
+        )
+    })
 }
 
 pub(crate) fn is_managed_staging_dir_name(name: &str) -> bool {
@@ -548,7 +566,16 @@ pub(crate) fn is_managed_staging_dir_name(name: &str) -> bool {
 
 pub(crate) struct Staging {
     root: tempfile::TempDir,
+    keep: AtomicBool,
     _lock: File,
+}
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        if self.keep.load(Ordering::Relaxed) {
+            self.root.disable_cleanup(true);
+        }
+    }
 }
 
 impl Staging {
@@ -576,6 +603,7 @@ impl Staging {
         }
         Ok(Self {
             root: tempdir,
+            keep: AtomicBool::new(false),
             _lock: lock,
         })
     }
