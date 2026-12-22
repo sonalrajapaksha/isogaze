@@ -164,19 +164,18 @@ The 07A report said the new scheme costs about eight times as much per iteration
 
 ### gmsh on amd64
 
-The amd64 variant of the pinned image ran under emulation on arm64. All 12 gmsh tests passed, including `checkMesh`, the CalculiX solve and cancellation. The run used a temporary local change that selects the platform, because the connector always uses the host architecture.
+The amd64 variant of the pinned image ran under emulation on arm64. All 18 gmsh tests passed, including `checkMesh` on the swept and tetrahedral pipes, the CalculiX solve and cancellation. The run used a temporary local change that selects the platform, because the connector always uses the host architecture. OpenFOAM itself ran on arm64. No amd64 host and no amd64 OpenFOAM run is recorded here.
 
-The two architectures give different meshes for the same request.
+The two architectures give different meshes for the same request, and both meet the limits.
 
 | Measure | arm64 | amd64 |
 | --- | ---: | ---: |
-| Pipe tetrahedra | 22,329 | 22,266 |
-| Pipe maximum non-orthogonality | 67.84° | 67.15° |
-| Cantilever C3D10 | 1,002 | 973 |
-| Cantilever maximum distortion | 0.558 | 0.558 |
-| Cantilever minimum scaled Jacobian | 0.236 | 0.013 |
+| Swept pipe prisms | 13,892 | 13,846 |
+| Pipe tetrahedra at 0.8 mm | 67,430 | 67,526 |
+| Cantilever minimum scaled Jacobian, limit 0.2 | Pass | 0.274 |
+| Cantilever maximum distortion, limit 0.75 | Pass | 0.568 |
 
-The amd64 cantilever contains a sliver and fails the scaled Jacobian limit of 0.2. The STEP cantilever test would therefore fail on an amd64 host. The solve still gives 0.74221 mm.
+The first amd64 cantilever had a sliver with a scaled Jacobian of 0.013. The mesher now uses MeshAdapt surfaces and two Netgen passes, which removes it.
 
 ### Open points
 
