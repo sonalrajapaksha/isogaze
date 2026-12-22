@@ -16,10 +16,8 @@ pub fn cfd() -> CfdInputs {
 
 pub fn fea() -> FeaInputs {
     FeaInputs {
-        solver: SolverLogSummary {
-            converged: None,
-            residual_force_norm_n: None,
-        },
+        solver: SolverLogSummary { converged: None },
+        equilibrium_residual: None,
         mesh: None,
         reactions: Vec::new(),
         applied_loads: Vec::new(),

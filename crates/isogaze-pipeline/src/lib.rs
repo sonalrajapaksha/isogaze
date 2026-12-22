@@ -1,6 +1,8 @@
 mod calculix;
 mod case;
 mod docker;
+#[cfg(test)]
+mod equilibrium_tests;
 mod flow;
 mod geometry;
 mod gmsh;
@@ -11,6 +13,9 @@ mod openfoam;
 mod polymesh;
 mod prepared;
 mod solid;
+#[cfg(test)]
+#[path = "../tests/support/mod.rs"]
+mod test_meshes;
 mod tetmesh;
 mod verification;
 

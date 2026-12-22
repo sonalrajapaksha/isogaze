@@ -206,7 +206,13 @@ impl Docker {
                 openfoam::verification_inputs(setup, &dataset, &log, &progress, &evidence),
             ),
             Setup::Solid(setup) => isogaze_verify::VerificationInputs::CalculixLinearCantilever(
-                calculix::verification_inputs(setup, &dataset, &log, &evidence)?,
+                calculix::verification_inputs(
+                    setup,
+                    &dataset,
+                    &log,
+                    &evidence,
+                    Some(calculix::read_equilibrium_residual(setup, &work)?),
+                )?,
             ),
         };
         let verification_report =

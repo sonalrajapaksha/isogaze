@@ -38,6 +38,7 @@ pub struct CfdInputs {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FeaInputs {
     pub solver: SolverLogSummary,
+    pub equilibrium_residual: Option<EquilibriumResidual>,
     pub mesh: Option<FeaMeshQuality>,
     pub reactions: Vec<NodalForce>,
     pub applied_loads: Vec<NodalForce>,
@@ -52,7 +53,14 @@ pub struct FeaInputs {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SolverLogSummary {
     pub converged: Option<bool>,
-    pub residual_force_norm_n: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct EquilibriumResidual {
+    pub norm_n: f64,
+    pub maximum_n: f64,
+    pub output_rounding_norm_n: f64,
+    pub free_degrees_of_freedom: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

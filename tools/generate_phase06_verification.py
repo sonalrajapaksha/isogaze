@@ -57,7 +57,13 @@ def clean_fea():
     deflection = -1.0 / 3.0
     return {
         "kind": "calculix-linear-cantilever",
-        "solver": {"converged": True, "residual_force_norm_n": 0.0001},
+        "solver": {"converged": True},
+        "equilibrium_residual": {
+            "norm_n": 0.0001,
+            "maximum_n": 0.0001,
+            "output_rounding_norm_n": 0.00001,
+            "free_degrees_of_freedom": 12,
+        },
         "mesh": {
             "minimum_scaled_jacobian": 0.95,
             "maximum_aspect_ratio": 2,

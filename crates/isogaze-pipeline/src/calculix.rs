@@ -6,8 +6,8 @@ use crate::{
 };
 use isogaze_core::{Association, CellBlock, Dataset, Field, NumericBuffer};
 use isogaze_verify::{
-    FeaInputs, FeaMeshQuality, FieldAssociation, FieldQuantity, NodalForce, ReferenceComparison,
-    RegionCoverage, ResultField, SolverLogSummary,
+    EquilibriumResidual, FeaInputs, FeaMeshQuality, FieldAssociation, FieldQuantity, NodalForce,
+    ReferenceComparison, RegionCoverage, ResultField, SolverLogSummary,
 };
 use std::{collections::BTreeMap, fmt::Write, fs, path::Path};
 
@@ -47,6 +47,8 @@ const SPLIT_TETRAHEDRON: [[usize; 4]; 8] = [
     [8, 6, 4, 7],
 ];
 const SET_LINE: usize = 12;
+const PRINTED_NODES: &str = "_NODES";
+const PRINTED_DECIMALS: i32 = 6;
 
 fn write_set(deck: &mut String, header: &str, members: &[usize]) {
     writeln!(deck, "{header}").unwrap();
@@ -93,6 +95,12 @@ pub(crate) fn write(setup: &SolidSetup, root: &Path) -> Result<&'static str, Sol
             &support.nodes,
         );
     }
+    writeln!(
+        deck,
+        "*NSET,NSET={PRINTED_NODES},GENERATE\n1,{},1",
+        setup.points.len()
+    )
+    .unwrap();
     deck.push_str("*BOUNDARY\n");
     for support in &setup.supports {
         for axis in (0..3).filter(|&axis| support.axes[axis]) {
@@ -102,6 +110,8 @@ pub(crate) fn write(setup: &SolidSetup, root: &Path) -> Result<&'static str, Sol
     let solver = match setup.equation_solver {
         None => "",
         Some(EquationSolver::Direct) => ",SOLVER=SPOOLES",
+        #[cfg(test)]
+        Some(EquationSolver::Iterative) => ",SOLVER=ITERATIVE CHOLESKY",
     };
     writeln!(deck, "*STEP\n*STATIC{solver}\n*CLOAD").unwrap();
     for (node, force) in &setup.loads {
@@ -111,6 +121,7 @@ pub(crate) fn write(setup: &SolidSetup, root: &Path) -> Result<&'static str, Sol
             }
         }
     }
+    writeln!(deck, "*NODE PRINT,NSET={PRINTED_NODES}\nRF").unwrap();
     deck.push_str("*NODE FILE\nU,RF\n*EL FILE\nS\n*END STEP\n");
     fs::write(root.join("beam.inp"), deck)?;
     Ok(SCRIPT)
@@ -149,6 +160,105 @@ fn reactions(setup: &SolidSetup, forces: &Field) -> Vec<NodalForce> {
             }
         })
         .collect()
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PrintedForce {
+    value: f64,
+    rounding: f64,
+}
+
+pub(crate) fn read_equilibrium_residual(
+    setup: &SolidSetup,
+    work: &Path,
+) -> Result<EquilibriumResidual, SolveError> {
+    let forces = read_printed_forces(
+        &fs::read_to_string(work.join("beam.dat"))?,
+        setup.points.len(),
+    )?;
+    Ok(equilibrium_residual(setup, &forces))
+}
+
+fn equilibrium_residual(setup: &SolidSetup, forces: &[[PrintedForce; 3]]) -> EquilibriumResidual {
+    let constrained = setup.constrained_nodes();
+    let mut squares = 0.;
+    let mut rounding_squares = 0.;
+    let mut maximum_n = 0_f64;
+    let mut free_degrees_of_freedom = 0;
+    for (node, internal) in forces.iter().enumerate() {
+        let held = constrained.get(&node).copied().unwrap_or_default();
+        let applied = setup.loads.get(&node).copied().unwrap_or_default();
+        for axis in (0..3).filter(|&axis| !held[axis]) {
+            let residual = internal[axis].value - applied[axis];
+            squares += residual * residual;
+            rounding_squares += internal[axis].rounding.powi(2);
+            maximum_n = maximum_n.max(residual.abs());
+            free_degrees_of_freedom += 1;
+        }
+    }
+    EquilibriumResidual {
+        norm_n: squares.sqrt(),
+        maximum_n,
+        output_rounding_norm_n: rounding_squares.sqrt(),
+        free_degrees_of_freedom,
+    }
+}
+
+fn read_printed_forces(text: &str, points: usize) -> Result<Vec<[PrintedForce; 3]>, SolveError> {
+    let invalid = || SolveError::Failed("malformed printed nodal forces".into());
+    let mut blocks = text
+        .split_once("forces (fx,fy,fz)")
+        .ok_or_else(invalid)?
+        .1
+        .split("forces (fx,fy,fz)");
+    let block = blocks.next().ok_or_else(invalid)?;
+    if blocks.next().is_some() {
+        return Err(invalid());
+    }
+    let mut forces = Vec::with_capacity(points);
+    for line in block
+        .lines()
+        .skip(1)
+        .skip_while(|line| line.trim().is_empty())
+        .take_while(|line| !line.trim().is_empty())
+    {
+        let node = line.get(..10).and_then(|text| text.trim().parse().ok());
+        if node != Some(forces.len() + 1) || line.trim_end().len() != 52 {
+            return Err(invalid());
+        }
+        let mut row = [PrintedForce {
+            value: 0.,
+            rounding: 0.,
+        }; 3];
+        for (axis, component) in row.iter_mut().enumerate() {
+            *component = line
+                .get(10 + 14 * axis..24 + 14 * axis)
+                .and_then(printed_force)
+                .ok_or_else(invalid)?;
+        }
+        forces.push(row);
+    }
+    if forces.len() == points {
+        Ok(forces)
+    } else {
+        Err(invalid())
+    }
+}
+
+fn printed_force(text: &str) -> Option<PrintedForce> {
+    let text = text.trim();
+    let split = text.rfind(['+', '-']).filter(|&index| index > 0)?;
+    let (mantissa, exponent) = text.split_at(split);
+    let mantissa: f64 = mantissa.trim_end_matches('E').parse().ok()?;
+    let exponent: i32 = exponent.parse().ok()?;
+    let value = format!("{mantissa}e{exponent}")
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite())?;
+    Some(PrintedForce {
+        value,
+        rounding: 0.5 * 10_f64.powi(exponent - PRINTED_DECIMALS),
+    })
 }
 
 fn result_cells(elements: &Elements) -> CellBlock {
@@ -242,6 +352,7 @@ pub(crate) fn verification_inputs(
     dataset: &Dataset,
     log: &str,
     evidence: &Evidence,
+    equilibrium_residual: Option<EquilibriumResidual>,
 ) -> Result<FeaInputs, SolveError> {
     let &Evidence::Cantilever {
         tip_displacement_m, ..
@@ -289,8 +400,8 @@ pub(crate) fn verification_inputs(
     Ok(FeaInputs {
         solver: SolverLogSummary {
             converged: Some(completed),
-            residual_force_norm_n: None,
         },
+        equilibrium_residual,
         mesh: mesh_quality(&setup.points, &setup.elements),
         load_regions: vec![region(&setup.load_name, applied_loads.len())],
         constraint_regions: setup
@@ -501,6 +612,7 @@ mod tests {
             &result.dataset,
             &result.log,
             &result.evidence,
+            None,
         )
         .unwrap();
 
@@ -511,7 +623,6 @@ mod tests {
         assert_eq!(inputs.constraint_regions[0].node_count, 9);
         assert_eq!(inputs.rigid_body_modes_constrained, Some(true));
         assert_eq!(inputs.solver.converged, Some(true));
-        assert_eq!(inputs.solver.residual_force_norm_n, None);
         let mesh = inputs.mesh.unwrap();
         assert!((mesh.minimum_scaled_jacobian - 1.).abs() < 1e-12);
         assert!((mesh.maximum_aspect_ratio - 1.25).abs() < 1e-12);

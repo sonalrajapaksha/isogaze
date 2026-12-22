@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     CheckDefinition, CheckOutcome, Evidence, ResultKind, Verdict, VerificationInputs,
-    check_outcome, unsupported_result,
+    check_outcome, measurement, unsupported_result,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -35,9 +35,9 @@ impl FeaConvergence {
     pub fn definition(&self) -> CheckDefinition<&Self> {
         CheckDefinition {
             id: "fea.convergence",
-            version: 1,
+            version: 2,
             applies_to: ResultKind::CalculixLinearCantilever,
-            method: "Require a converged solver status and check the final residual force norm.",
+            method: "Require a completed solve and check the equilibrium residual that Isogaze computes: the Euclidean norm of solver internal nodal force minus applied load over unconstrained degrees of freedom, plus the output rounding bound.",
             thresholds: self,
         }
     }
@@ -112,35 +112,67 @@ pub fn fea_convergence(inputs: &VerificationInputs, limits: &FeaConvergence) -> 
     let VerificationInputs::CalculixLinearCantilever(inputs) = inputs else {
         return unsupported_result();
     };
-    let solver = inputs.solver;
-    let value = solver
-        .residual_force_norm_n
-        .filter(|value| value.is_finite() && *value >= 0.0);
+    let converged = inputs.solver.converged;
+    let limit = limits.residual_force_max_n;
+    let valid_limit = limit.is_finite() && limit >= 0.0;
+    let mut evidence = vec![Evidence {
+        quantity: "solver_converged".into(),
+        unit: "1".into(),
+        value: converged.map(|value| f64::from(u8::from(value))),
+    }];
+    let Some(residual) = inputs.equilibrium_residual else {
+        evidence.push(Evidence {
+            quantity: "equilibrium_residual_norm".into(),
+            unit: "N".into(),
+            value: None,
+        });
+        let incomplete = converged == Some(true) && valid_limit;
+        return CheckOutcome {
+            verdict: if incomplete {
+                Verdict::Warn
+            } else {
+                Verdict::Fail
+            },
+            reason: if incomplete {
+                "The solver completed, but no equilibrium residual was computed."
+            } else {
+                "Solver completion or the residual force limit could not be confirmed."
+            }
+            .into(),
+            evidence,
+        };
+    };
+    evidence.extend([
+        measurement("equilibrium_residual_norm", "N", residual.norm_n),
+        measurement("maximum_nodal_residual", "N", residual.maximum_n),
+        measurement("output_rounding_norm", "N", residual.output_rounding_norm_n),
+        measurement(
+            "free_degrees_of_freedom",
+            "1",
+            residual.free_degrees_of_freedom as f64,
+        ),
+    ]);
+    let valid_residual = residual.free_degrees_of_freedom > 0
+        && [
+            residual.norm_n,
+            residual.maximum_n,
+            residual.output_rounding_norm_n,
+        ]
+        .into_iter()
+        .all(|value| value.is_finite() && value >= 0.0);
+    let pass =
+        converged == Some(true) && valid_residual && within_limit(Some(residual.norm_n), limit);
     let mut outcome = check_outcome(
-        solver.converged == Some(true) && within_limit(value, limits.residual_force_max_n),
-        "The solver converged within the residual force limit.",
-        "Solver convergence or the residual force limit could not be confirmed.",
-        vec![
-            Evidence {
-                quantity: "solver_converged".into(),
-                unit: "1".into(),
-                value: solver.converged.map(|value| f64::from(u8::from(value))),
-            },
-            Evidence {
-                quantity: "residual_force_norm".into(),
-                unit: "N".into(),
-                value,
-            },
-        ],
+        pass,
+        "The solver completed and the equilibrium residual computed by Isogaze is within the limit.",
+        "Solver completion is unconfirmed, or the equilibrium residual computed by Isogaze is invalid or exceeds the limit.",
+        evidence,
     );
-    if solver.converged == Some(true)
-        && solver.residual_force_norm_n.is_none()
-        && limits.residual_force_max_n.is_finite()
-        && limits.residual_force_max_n >= 0.0
-    {
+    if pass && residual.norm_n + residual.output_rounding_norm_n > limit {
         outcome.verdict = Verdict::Warn;
         outcome.reason =
-            "The direct static solve completed without reporting a force residual norm.".into();
+            "Rounding in the solver output is too coarse to confirm the equilibrium residual limit."
+                .into();
     }
     outcome
 }

@@ -23,7 +23,7 @@ Checks are pure functions of their inputs, deterministic and independently testa
 
 | Check | CFD (OpenFOAM) | Linear FEA (CalculiX) |
 | --- | --- | --- |
-| Convergence | Final residuals per equation below threshold. Monitored quantities steady over the last window. | Solver reports convergence. Residual force norm below threshold. |
+| Convergence | Final residuals per equation below threshold. Monitored quantities steady over the last window. | Solver completes the step. Equilibrium residual computed by Isogaze below threshold. |
 | Mesh quality | Non-orthogonality, skewness and aspect ratio limits. Negative volumes fail. | Element Jacobian, aspect ratio and distortion limits. |
 | Conservation | Mass imbalance between inlets and outlets. Energy balance where solved. | Sum of reactions equals applied loads. |
 | Bounds | Physical ranges (positive pressure where absolute, temperature, turbulence quantities). | Displacement within small-strain assumption for linear analysis. Stress magnitudes finite. |
@@ -62,8 +62,10 @@ configuration selected before the solve.
   volume flow in m³/s for a pressure-driven case or pressure drop in Pa for
   the pinned velocity-driven case.
 - `FeaInputs` is the linear static cantilever result from CalculiX.
-  `SolverLogSummary` records the solver's convergence status and residual
-  force norm in newtons when available. `FeaMeshQuality` summarizes element
+  `SolverLogSummary` records whether the solver completed the step.
+  `EquilibriumResidual` holds the residual that Isogaze computes from nodal
+  forces, its largest component, the output rounding bound and the number of
+  unconstrained degrees of freedom. `FeaMeshQuality` summarizes element
   extrema over the full mesh. Supply all nodal load and reaction contributions
   in newtons and their undeformed positions in metres, in a common Cartesian
   frame. Supply node counts for all case load and constraint regions,
@@ -91,12 +93,54 @@ with the monitor's relative span limit. An all-zero window has zero span.
 The case must declare at least one equation and monitor, and a window of at
 least two samples.
 
-`fea.convergence@1` requires an affirmative solver convergence status and a
-finite, nonnegative residual force norm. Both checks accept values equal to the declared limit. A completed CalculiX
-linear direct solve with no reported residual force norm gives a warning.
-Unconfirmed solver completion and invalid supplied residuals or limits fail.
-No default limits are selected for these checks. Supply the limits from case
-settings established before the solve.
+`fea.convergence@2` requires a completed solve and an equilibrium residual
+within the declared limit. Isogaze computes the residual. CalculiX does not
+report one for a linear static step. Version 1 of the check expected a norm
+from the solver and always warned for CalculiX.
+
+The residual at an unconstrained degree of freedom is the internal nodal force
+minus the applied load. The check uses the Euclidean norm over all of them, in
+newtons. A constrained node is excluded only on its constrained axes. Loaded
+nodes are included.
+
+| Input | Verdict |
+| --- | --- |
+| Completed solve, norm plus rounding bound within the limit | Pass |
+| Completed solve, norm within the limit but norm plus rounding bound above it | Warn |
+| Completed solve, no residual computed | Warn |
+| Norm above the limit | Fail |
+| Nonfinite or negative residual, no unconstrained degrees of freedom, invalid limit, or unconfirmed completion | Fail |
+
+Both checks accept values equal to the declared limit and select no default
+limits. Supply the limits from case settings established before the solve.
+
+#### Source of the CalculiX nodal force
+
+The CalculiX 2.23 output `RF` is the internal force. `resultsmech.f` integrates
+it from the element stresses, which come from the computed displacements.
+`resultsforc.c` then adjusts it for multipoint constraints, which Isogaze decks
+do not contain. Applied loads are not an input to either step, so the
+difference is not zero by construction. In the reference runs `RF` equals the
+applied load at loaded nodes, is near zero at other free nodes, and is the
+reaction plus any applied load on constrained axes.
+
+The connector reads `RF` from the `*NODE PRINT` table in `beam.dat`, which has
+seven significant digits. The FRD file has six. Each printed component is
+within half a unit of its last digit, and the rounding bound is the Euclidean
+norm of those half units over the unconstrained degrees of freedom. A missing,
+incomplete or malformed table stops the solve with an error.
+
+The residual measures how well the displacements satisfy the discrete
+equations. It does not measure discretisation error, which the reference
+comparison covers.
+
+#### Difference from the force balance
+
+`fea.force-balance` adds all reactions and applied loads, so errors that cancel
+in the sum are invisible to it. `fea.convergence` squares each component before
+adding. The connector tests move 0.05 N from one free node to another. The net
+force is unchanged and the balance passes, while the residual is 0.0707 N and
+convergence fails.
 
 ### Mesh quality
 
@@ -230,7 +274,8 @@ exemption revisited. A full 3D pipe has no wedge patch, so all four equations
 are judged and its fluxes cover the whole cross section. CalculiX supplies nodal displacements, stresses and support
 reactions, and the exact applied loads, constraint sets and mesh geometry
 from the generated case. The report identity uses the SHA-256 of the raw
-VTU or FRD produced by the connector.
+VTU or FRD produced by the connector. It does not cover `beam.dat`, the source
+of the equilibrium residual.
 
 `isogaze solve` prints an attached verification report and verdict. Its
 optional `--out` artifact carries both, and `isogaze verify` reads the
