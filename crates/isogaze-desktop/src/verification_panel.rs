@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use eframe::egui;
+use isogaze_pipeline::ResultCurrency;
 use isogaze_verify::{Evidence, ReportCheck, ResultKind, Verdict, VerificationReport};
 use serde_json::Value;
 
@@ -12,15 +13,29 @@ pub enum VerificationPanelAction {
     Refresh(PathBuf),
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct VerificationPanelState {
     pub project_path: Option<PathBuf>,
     pub report: Option<VerificationReport>,
     pub error: Option<String>,
     pub unfinished_run: bool,
-    pub out_of_date_reason: Option<String>,
+    pub currency: ResultCurrency,
     pub loading: bool,
     pub selected_check: usize,
+}
+
+impl Default for VerificationPanelState {
+    fn default() -> Self {
+        Self {
+            project_path: None,
+            report: None,
+            error: None,
+            unfinished_run: false,
+            currency: ResultCurrency::NoPipeline,
+            loading: false,
+            selected_check: 0,
+        }
+    }
 }
 
 impl VerificationPanelState {
@@ -35,11 +50,11 @@ impl VerificationPanelState {
         project_path: PathBuf,
         report: Result<VerificationReport, String>,
         unfinished_run: bool,
-        out_of_date_reason: Option<String>,
+        currency: ResultCurrency,
     ) {
         self.project_path = Some(project_path);
         self.unfinished_run = unfinished_run;
-        self.out_of_date_reason = out_of_date_reason.map(|r| sanitize_text(&r));
+        self.currency = currency;
         self.loading = false;
         match report {
             Ok(r) => {
@@ -96,18 +111,38 @@ impl VerificationPanelState {
             return action;
         };
 
-        if let Some(reason) = &self.out_of_date_reason {
-            ui.colored_label(
-                egui::Color32::from_rgb(245, 190, 70),
-                format!("[OUT OF DATE] {reason} — the report below is from an earlier run."),
-            );
+        let is_current = !self.unfinished_run && self.currency.is_current();
+        match &self.currency {
+            ResultCurrency::OutOfDate(reason) => {
+                ui.colored_label(
+                    egui::Color32::from_rgb(245, 190, 70),
+                    format!(
+                        "[OUT OF DATE] {} — the report below is from an earlier run.",
+                        sanitize_text(reason)
+                    ),
+                );
+            }
+            ResultCurrency::Unknown(reason) => {
+                ui.colored_label(
+                    egui::Color32::from_rgb(245, 190, 70),
+                    format!(
+                        "[CURRENCY UNKNOWN] {} — the report below is from an earlier run.",
+                        sanitize_text(reason)
+                    ),
+                );
+            }
+            ResultCurrency::Current | ResultCurrency::NoPipeline => {}
         }
 
         let (overall_badge, verdict_color) = verdict_badge(report.verdict);
         ui.horizontal(|ui| {
-            let (display_verdict, display_color) = if self.out_of_date_reason.is_some() {
+            let (display_verdict, display_color) = if !is_current {
+                let tag = match &self.currency {
+                    ResultCurrency::Unknown(_) => "CURRENCY UNKNOWN - PRIOR",
+                    _ => "OUT OF DATE - PRIOR",
+                };
                 (
-                    format!("[OUT OF DATE - PRIOR: {overall_badge}]"),
+                    format!("[{tag}: {overall_badge}]"),
                     egui::Color32::from_rgb(245, 190, 70),
                 )
             } else {
@@ -156,23 +191,22 @@ impl VerificationPanelState {
             .show(ui, |ui| {
                 if ui.available_width() >= 540.0 {
                     egui::Grid::new("verification_checks_grid")
-                        .num_columns(6)
+                        .num_columns(5)
                         .striped(true)
-                        .spacing([10.0, 6.0])
+                        .spacing([8.0, 6.0])
                         .show(ui, |ui| {
                             ui.strong("Check");
                             ui.strong("Verdict");
-                            ui.strong("Value");
+                            ui.strong("Value & Units");
                             ui.strong("Limit");
-                            ui.strong("Units");
                             ui.strong("Reason");
                             ui.end_row();
 
                             for (idx, check) in report.checks.iter().enumerate() {
                                 let selected = self.selected_check == idx;
-                                let (badge, color) = verdict_badge(check.outcome.verdict);
-                                let (values_text, units_text) =
-                                    format_evidence_values_and_units(&check.outcome.evidence);
+                                let (display_badge, display_color) =
+                                    qualified_check_verdict(check.outcome.verdict, is_current);
+                                let values_text = format_evidence_lines(&check.outcome.evidence);
                                 let limit_text = format_thresholds_summary(&check.thresholds);
                                 let reason_text = sanitize_text(&check.outcome.reason);
 
@@ -185,25 +219,24 @@ impl VerificationPanelState {
                                         check,
                                         &values_text,
                                         &limit_text,
-                                        &units_text,
+                                        is_current,
                                     ));
                                 });
                                 if row.clicked() {
                                     self.selected_check = idx;
                                 }
 
-                                ui.colored_label(color, badge);
+                                ui.colored_label(display_color, display_badge);
                                 ui.vertical(|ui| {
-                                    ui.set_max_width(220.0);
+                                    ui.set_max_width(160.0);
                                     ui.add(egui::Label::new(values_text).wrap());
                                 });
                                 ui.vertical(|ui| {
-                                    ui.set_max_width(140.0);
+                                    ui.set_max_width(110.0);
                                     ui.add(egui::Label::new(limit_text).wrap());
                                 });
-                                ui.label(units_text);
                                 ui.vertical(|ui| {
-                                    ui.set_max_width(220.0);
+                                    ui.set_max_width(160.0);
                                     ui.add(egui::Label::new(reason_text).wrap());
                                 });
                                 ui.end_row();
@@ -212,9 +245,9 @@ impl VerificationPanelState {
                 } else {
                     for (idx, check) in report.checks.iter().enumerate() {
                         let selected = self.selected_check == idx;
-                        let (badge, color) = verdict_badge(check.outcome.verdict);
-                        let (values_text, units_text) =
-                            format_evidence_values_and_units(&check.outcome.evidence);
+                        let (display_badge, display_color) =
+                            qualified_check_verdict(check.outcome.verdict, is_current);
+                        let values_text = format_evidence_lines(&check.outcome.evidence);
                         let limit_text = format_thresholds_summary(&check.thresholds);
                         let reason_text = sanitize_text(&check.outcome.reason);
 
@@ -229,18 +262,17 @@ impl VerificationPanelState {
                                     check,
                                     &values_text,
                                     &limit_text,
-                                    &units_text,
+                                    is_current,
                                 ));
                             });
                             if row.clicked() {
                                 self.selected_check = idx;
                             }
                             ui.strong("Verdict:");
-                            ui.colored_label(color, badge);
+                            ui.colored_label(display_color, display_badge);
                         });
-                        ui.add(egui::Label::new(format!("Value: {values_text}")).wrap());
+                        ui.add(egui::Label::new(format!("Value & Units: {values_text}")).wrap());
                         ui.add(egui::Label::new(format!("Limit: {limit_text}")).wrap());
-                        ui.add(egui::Label::new(format!("Units: {units_text}")).wrap());
                         ui.add(egui::Label::new(format!("Reason: {reason_text}")).wrap());
                         ui.separator();
                     }
@@ -251,6 +283,10 @@ impl VerificationPanelState {
                     ui.strong("Coverage & Limitations");
                     for lim in report.coverage.limitations.iter().take(16) {
                         ui.weak(format!("• {}", sanitize_text(lim)));
+                    }
+                    if report.coverage.limitations.len() > 16 {
+                        let extra = report.coverage.limitations.len() - 16;
+                        ui.weak(format!("... and {extra} more limitations"));
                     }
                 }
             });
@@ -278,11 +314,25 @@ pub fn result_kind_label(kind: ResultKind) -> &'static str {
     }
 }
 
-pub fn format_evidence_values_and_units(evidence: &[Evidence]) -> (String, String) {
-    if evidence.is_empty() {
-        return ("—".to_string(), "—".to_string());
+pub fn qualified_check_verdict(verdict: Verdict, is_current: bool) -> (String, egui::Color32) {
+    let (badge, color) = verdict_badge(verdict);
+    if is_current {
+        (badge.to_string(), color)
+    } else if verdict == Verdict::Pass {
+        (
+            format!("[PRIOR: {badge}]"),
+            egui::Color32::from_rgb(245, 190, 70),
+        )
+    } else {
+        (format!("[PRIOR: {badge}]"), color)
     }
-    let vals: Vec<String> = evidence
+}
+
+pub fn format_evidence_lines(evidence: &[Evidence]) -> String {
+    if evidence.is_empty() {
+        return "—".to_string();
+    }
+    let lines: Vec<String> = evidence
         .iter()
         .map(|e| {
             let v = match e.value {
@@ -290,23 +340,15 @@ pub fn format_evidence_values_and_units(evidence: &[Evidence]) -> (String, Strin
                 Some(v) => format!("{v:.6}"),
                 None => "N/A".to_string(),
             };
-            format!("{}={v}", sanitize_text(&e.quantity))
-        })
-        .collect();
-    let units: Vec<String> = evidence
-        .iter()
-        .map(|e| {
-            if e.unit.is_empty() {
+            let unit = if e.unit.is_empty() {
                 "1".to_string()
             } else {
                 sanitize_text(&e.unit)
-            }
+            };
+            format!("{}={v} {unit}", sanitize_text(&e.quantity))
         })
         .collect();
-    (
-        sanitize_text(&vals.join("\n")),
-        sanitize_text(&units.join(", ")),
-    )
+    lines.join("\n")
 }
 
 pub fn format_thresholds_summary(thresholds: &Value) -> String {
@@ -340,7 +382,21 @@ fn format_json_scalar(v: &Value) -> String {
             }
         }
         Value::String(s) => sanitize_text(s),
-        Value::Array(arr) => format!("[{} items]", arr.len()),
+        Value::Array(arr) => {
+            if arr.len() <= 4
+                && arr.iter().all(|item| {
+                    matches!(
+                        item,
+                        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_)
+                    )
+                })
+            {
+                let items: Vec<String> = arr.iter().map(format_json_scalar).collect();
+                format!("[{}]", items.join(", "))
+            } else {
+                format!("[{} items]", arr.len())
+            }
+        }
         Value::Object(obj) => format!("{{{} fields}}", obj.len()),
     }
 }
@@ -349,33 +405,42 @@ pub fn check_accessible_label(
     check: &ReportCheck,
     values: &str,
     limit: &str,
-    units: &str,
+    is_current: bool,
 ) -> String {
-    let (badge, _) = verdict_badge(check.outcome.verdict);
+    let (badge, _) = qualified_check_verdict(check.outcome.verdict, is_current);
     format!(
-        "Check {}, {}, value {}, limit {}, units {}, reason {}",
+        "Check {}, {}, value {}, limit {}, reason {}",
         sanitize_text(&check.id),
         badge,
         values,
         limit,
-        units,
         sanitize_text(&check.outcome.reason)
     )
 }
 
+fn is_bidi_override(c: char) -> bool {
+    matches!(
+        c,
+        '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}' | '\u{061C}'
+    )
+}
+
 fn sanitize_text(s: &str) -> String {
-    let total = s.chars().count();
-    let mut out: String = s
+    let cleaned: String = s
         .chars()
-        .take(MAX_DISPLAY_TEXT)
+        .filter(|c| !is_bidi_override(*c))
         .map(|c| if c.is_control() && c != ' ' { ' ' } else { c })
         .collect();
+    let total = cleaned.chars().count();
     if total > MAX_DISPLAY_TEXT {
+        let mut out: String = cleaned.chars().take(MAX_DISPLAY_TEXT).collect();
         out.push_str(&format!(
             "... [truncated: showing {MAX_DISPLAY_TEXT} of {total} chars]"
         ));
+        out
+    } else {
+        cleaned
     }
-    out
 }
 
 #[cfg(test)]

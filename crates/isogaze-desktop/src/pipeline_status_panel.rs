@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use eframe::egui;
 use isogaze_pipeline::{
-    StageEntryStatus, StageInspectionState, StageName, StageRun, StageStoreSnapshot,
+    ResultCurrency, StageEntryStatus, StageInspectionState, StageName, StageRun, StageStoreSnapshot,
 };
 
 const MAX_DISPLAY_TEXT: usize = 240;
@@ -94,18 +94,6 @@ impl PipelineStatusState {
             return action;
         };
 
-        if let Some(reason) = &snapshot.out_of_date_reason {
-            ui.colored_label(
-                egui::Color32::from_rgb(245, 190, 70),
-                format!("[OUT OF DATE] {}", sanitize_text(reason)),
-            );
-        } else if let Some(reason) = &snapshot.currency_unknown_reason {
-            ui.colored_label(
-                egui::Color32::from_rgb(245, 190, 70),
-                format!("[CURRENCY UNKNOWN] {}", sanitize_text(reason)),
-            );
-        }
-
         ui.separator();
         if !snapshot.store_exists {
             ui.label("[--] Stage store has not been created yet (run `isogaze run` to populate).");
@@ -118,16 +106,20 @@ impl PipelineStatusState {
             ui.weak(format!("Stage store: {}", snapshot.store_path.display()));
         }
 
-        if let Some(reason) = &snapshot.out_of_date_reason {
-            ui.colored_label(
-                egui::Color32::from_rgb(245, 190, 70),
-                format!("[OUT OF DATE] {}", sanitize_text(reason)),
-            );
-        } else if let Some(reason) = &snapshot.currency_unknown_reason {
-            ui.colored_label(
-                egui::Color32::from_rgb(245, 190, 70),
-                format!("[CURRENCY UNKNOWN] {}", sanitize_text(reason)),
-            );
+        match &snapshot.currency {
+            ResultCurrency::OutOfDate(reason) => {
+                ui.colored_label(
+                    egui::Color32::from_rgb(245, 190, 70),
+                    format!("[OUT OF DATE] {}", sanitize_text(reason)),
+                );
+            }
+            ResultCurrency::Unknown(reason) => {
+                ui.colored_label(
+                    egui::Color32::from_rgb(245, 190, 70),
+                    format!("[CURRENCY UNKNOWN] {}", sanitize_text(reason)),
+                );
+            }
+            ResultCurrency::Current | ResultCurrency::NoPipeline => {}
         }
 
         ui.separator();
@@ -149,19 +141,22 @@ impl PipelineStatusState {
                             ui.strong("Failure Reason");
                             ui.end_row();
 
+                            let is_current = !self.unfinished_run && snapshot.currency.is_current();
                             for (idx, entry) in snapshot.stages.iter().enumerate() {
                                 let live = self.live_runs.iter().find(|r| r.stage == entry.stage);
                                 let selected = self.selected_stage == idx;
                                 let row_btn =
                                     ui.selectable_label(selected, stage_label(entry.stage));
                                 ctx.accesskit_node_builder(row_btn.id, |node| {
-                                    node.set_label(stage_row_accessible_label(entry, live));
+                                    node.set_label(stage_row_accessible_label(
+                                        entry, live, is_current,
+                                    ));
                                 });
                                 if row_btn.clicked() {
                                     self.selected_stage = idx;
                                 }
 
-                                let (badge, color) = state_badge(&entry.state);
+                                let (badge, color) = state_badge(&entry.state, is_current);
                                 ui.colored_label(color, badge);
 
                                 let sig_short = entry
@@ -228,15 +223,16 @@ impl PipelineStatusState {
                             }
                         });
                 } else {
+                    let is_current = !self.unfinished_run && snapshot.currency.is_current();
                     for (idx, entry) in snapshot.stages.iter().enumerate() {
                         let live = self.live_runs.iter().find(|r| r.stage == entry.stage);
                         let selected = self.selected_stage == idx;
-                        let (badge, color) = state_badge(&entry.state);
+                        let (badge, color) = state_badge(&entry.state, is_current);
                         ui.horizontal_wrapped(|ui| {
                             ui.strong("Stage:");
                             let row_btn = ui.selectable_label(selected, stage_label(entry.stage));
                             ctx.accesskit_node_builder(row_btn.id, |node| {
-                                node.set_label(stage_row_accessible_label(entry, live));
+                                node.set_label(stage_row_accessible_label(entry, live, is_current));
                             });
                             if row_btn.clicked() {
                                 self.selected_stage = idx;
@@ -279,10 +275,17 @@ pub fn stage_label(stage: StageName) -> &'static str {
     }
 }
 
-pub fn state_badge(state: &StageInspectionState) -> (&'static str, egui::Color32) {
+pub fn state_badge(
+    state: &StageInspectionState,
+    is_current: bool,
+) -> (&'static str, egui::Color32) {
     match state {
         StageInspectionState::Completed => {
-            ("[OK] Completed", egui::Color32::from_rgb(95, 200, 130))
+            if is_current {
+                ("[OK] Completed", egui::Color32::from_rgb(95, 200, 130))
+            } else {
+                ("[PRIOR] Prior Run", egui::Color32::from_rgb(245, 190, 70))
+            }
         }
         StageInspectionState::NotRun => ("[--] Not Run", egui::Color32::from_rgb(160, 165, 175)),
         StageInspectionState::OutOfDate(_) => {
@@ -301,8 +304,12 @@ pub fn state_badge(state: &StageInspectionState) -> (&'static str, egui::Color32
     }
 }
 
-pub fn stage_row_accessible_label(entry: &StageEntryStatus, live: Option<&StageRun>) -> String {
-    let (badge, _) = state_badge(&entry.state);
+pub fn stage_row_accessible_label(
+    entry: &StageEntryStatus,
+    live: Option<&StageRun>,
+    is_current: bool,
+) -> String {
+    let (badge, _) = state_badge(&entry.state, is_current);
     let reuse = match live {
         Some(run) if run.reused => "Reused",
         Some(_) => "Computed",
@@ -332,17 +339,27 @@ pub fn stage_row_accessible_label(entry: &StageEntryStatus, live: Option<&StageR
     )
 }
 
+fn is_bidi_override(c: char) -> bool {
+    matches!(
+        c,
+        '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}' | '\u{061C}'
+    )
+}
+
 fn sanitize_text(s: &str) -> String {
-    let total = s.chars().count();
-    let mut out: String = s
+    let cleaned: String = s
         .chars()
-        .take(MAX_DISPLAY_TEXT)
+        .filter(|c| !is_bidi_override(*c))
         .map(|c| if c.is_control() && c != ' ' { ' ' } else { c })
         .collect();
+    let total = cleaned.chars().count();
     if total > MAX_DISPLAY_TEXT {
+        let mut out: String = cleaned.chars().take(MAX_DISPLAY_TEXT).collect();
         out.push_str(&format!(
             "... [truncated: showing {MAX_DISPLAY_TEXT} of {total} chars]"
         ));
+        out
+    } else {
+        cleaned
     }
-    out
 }

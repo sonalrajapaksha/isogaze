@@ -24,7 +24,7 @@ use isogaze_core::{
     catalog::{FieldCatalogEntry, VtuCatalog, catalog_vtu_ascii},
     export::{ExportArtifact, ExportError},
     graph::{CancellationToken, GraphRevision, SubmitError, bounded_job_queue},
-    project::PreviewProject,
+    project::{LoadedProject, PreviewProject},
     publication::{
         GraphOutputs, PublicationError, PublicationSink, PublicationTicket, PublishedSnapshot,
         execute_ticket_and_publish,
@@ -40,7 +40,7 @@ use isogaze_core::{
 
 use isogaze_pipeline::{
     AgentJournal, CaseDocument, JournalTail, MeshJob, ParameterValue, PipelineDocument, Proposal,
-    ProposalStore, StageStoreSnapshot, inspect_stage_store_for_project,
+    ProposalStore, ResultCurrency, StageStoreSnapshot, inspect_project_currency,
 };
 use isogaze_verify::{ReportError, VerificationReport};
 
@@ -180,8 +180,9 @@ pub enum JobEvent {
         snapshot: StageStoreSnapshot,
         report: Box<Result<VerificationReport, String>>,
         unfinished_run: bool,
-        out_of_date_reason: Option<String>,
+        currency: ResultCurrency,
         iteration: Box<IterationSnapshot>,
+        loaded_preview: Option<Box<LoadedProject>>,
     },
     ComparisonIterationLoaded {
         job_id: u64,
@@ -1430,8 +1431,9 @@ fn handle_command(
                         snapshot: inspected.snapshot,
                         report: Box::new(inspected.report),
                         unfinished_run: inspected.unfinished_run,
-                        out_of_date_reason: inspected.out_of_date_reason,
+                        currency: inspected.currency,
                         iteration: Box::new(inspected.iteration),
+                        loaded_preview: inspected.loaded_preview.map(Box::new),
                     });
                 }
                 Err(error) => {
@@ -1484,6 +1486,7 @@ fn handle_command(
                         uncomparable_inputs: Vec::new(),
                         results: Vec::new(),
                         overall_verdict: None,
+                        currency: ResultCurrency::Unknown(error.clone()),
                         stale: true,
                         stale_reason: Some(error.clone()),
                         report_error: Some(error),
@@ -1636,8 +1639,9 @@ struct InspectedPipelineProject {
     snapshot: StageStoreSnapshot,
     report: Result<VerificationReport, String>,
     unfinished_run: bool,
-    out_of_date_reason: Option<String>,
+    currency: ResultCurrency,
     iteration: IterationSnapshot,
+    loaded_preview: Option<LoadedProject>,
 }
 
 fn inspect_pipeline_project_off_ui(
@@ -1648,12 +1652,7 @@ fn inspect_pipeline_project_off_ui(
         .map_err(|e| format!("Failed to locate {}: {e}", project_path.display()))?;
     let loaded = PreviewProject::load_safe(&canonical)
         .map_err(|e| format!("Failed to load project {}: {e}", canonical.display()))?;
-    let pipeline_json = loaded.project.extensions.get("pipeline");
-    let has_pipeline = pipeline_json.is_some();
-    let pipeline_doc = pipeline_json
-        .as_deref()
-        .and_then(|s| serde_json::from_str::<PipelineDocument>(s).ok());
-    let snapshot = inspect_stage_store_for_project(&canonical, pipeline_doc.as_ref());
+    let has_pipeline = loaded.project.extensions.get("pipeline").is_some();
 
     let (report, unfinished_run) = match VerificationReport::read_solver_project(&loaded.project) {
         Ok(rep) => (Ok(rep), false),
@@ -1665,15 +1664,13 @@ fn inspect_pipeline_project_off_ui(
         Err(err) => (Err(err.to_string()), false),
     };
 
-    let out_of_date_reason = snapshot
-        .out_of_date_reason
-        .clone()
-        .or_else(|| snapshot.currency_unknown_reason.clone())
-        .or_else(|| {
-            (!snapshot.store_valid)
-                .then(|| snapshot.store_error.clone())
-                .flatten()
-        });
+    let snapshot = inspect_project_currency(
+        &canonical,
+        &loaded.project,
+        report.as_ref().ok(),
+        unfinished_run,
+    );
+    let currency = snapshot.currency.clone();
 
     let (inputs, input_errors, uncomparable_inputs) =
         extract_pipeline_inputs(&loaded.project, &canonical);
@@ -1690,7 +1687,7 @@ fn inspect_pipeline_project_off_ui(
         uncomparable_inputs,
         report.clone(),
         unfinished_run,
-        out_of_date_reason.clone(),
+        currency.clone(),
     );
 
     Ok(InspectedPipelineProject {
@@ -1699,8 +1696,9 @@ fn inspect_pipeline_project_off_ui(
         snapshot,
         report,
         unfinished_run,
-        out_of_date_reason,
+        currency,
         iteration,
+        loaded_preview: if !has_pipeline { Some(loaded) } else { None },
     })
 }
 
@@ -1714,15 +1712,15 @@ pub(crate) fn extract_pipeline_inputs(
     let mut covered_keys = std::collections::BTreeSet::new();
 
     let mut has_case_params = false;
-    if let Ok(store) = ProposalStore::new(project_path) {
-        match store.parameters() {
+    match ProposalStore::new(project_path) {
+        Ok(store) => match store.parameters() {
             Ok(design_params) => {
                 for dp in design_params {
                     if dp.document == isogaze_pipeline::DesignDocument::Case {
                         has_case_params = true;
                     }
-                    let key = format!("{}.{}", dp.document, dp.parameter);
-                    covered_keys.insert(key.clone());
+                    covered_keys.insert(format!("{}.{}", dp.document, dp.parameter));
+                    let key = format!("{}.{}", dp.document, dp.label);
                     let value = match dp.value {
                         ParameterValue::Number(n) => match n.as_f64() {
                             Some(f) => InputValue::Number(f),
@@ -1747,7 +1745,8 @@ pub(crate) fn extract_pipeline_inputs(
                 }
             }
             Err(err) => input_errors.push(format!("Design parameters: {err}")),
-        }
+        },
+        Err(err) => input_errors.push(format!("Proposal store: {err}")),
     }
 
     let Some(pipeline_json) = project.extensions.get("pipeline") else {
@@ -1860,9 +1859,13 @@ fn collect_case_inputs(prefix: &str, value: &serde_json::Value, out: &mut Vec<In
                 for (idx, item) in arr.iter().enumerate() {
                     let identity = item
                         .as_object()
-                        .and_then(|obj| obj.get("region"))
+                        .and_then(|obj| {
+                            obj.get("region")
+                                .or_else(|| obj.get("name"))
+                                .or_else(|| obj.get("id"))
+                        })
                         .and_then(|r| r.as_str())
-                        .map(|r| format!("[region={r}]"))
+                        .map(|r| format!("[name={r}]"))
                         .unwrap_or_else(|| format!("[{idx}]"));
                     let key = format!("{prefix}{identity}");
                     collect_case_inputs(&key, item, out);

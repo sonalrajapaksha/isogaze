@@ -58,6 +58,7 @@ impl ProposalReviewState {
             self.decision_reason_input.clear();
             self.decision_banner = None;
             self.show_full_rationale = false;
+            self.decision_in_flight = false;
         }
         self.project_path = Some(path);
         self.confirmed_target = None;

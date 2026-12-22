@@ -1,7 +1,8 @@
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use eframe::egui;
+use isogaze_pipeline::ResultCurrency;
 use isogaze_verify::{Verdict, VerificationReport};
 
 use crate::verification_panel::verdict_badge;
@@ -65,7 +66,7 @@ pub struct ResultMetric {
     pub verdict: Verdict,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct IterationSnapshot {
     pub label: String,
     pub project_path: Option<PathBuf>,
@@ -74,9 +75,28 @@ pub struct IterationSnapshot {
     pub uncomparable_inputs: Vec<String>,
     pub results: Vec<ResultMetric>,
     pub overall_verdict: Option<Verdict>,
+    pub currency: ResultCurrency,
     pub stale: bool,
     pub stale_reason: Option<String>,
     pub report_error: Option<String>,
+}
+
+impl Default for IterationSnapshot {
+    fn default() -> Self {
+        Self {
+            label: String::new(),
+            project_path: None,
+            inputs: Vec::new(),
+            input_errors: Vec::new(),
+            uncomparable_inputs: Vec::new(),
+            results: Vec::new(),
+            overall_verdict: None,
+            currency: ResultCurrency::NoPipeline,
+            stale: false,
+            stale_reason: None,
+            report_error: None,
+        }
+    }
 }
 
 impl IterationSnapshot {
@@ -89,13 +109,13 @@ impl IterationSnapshot {
         uncomparable_inputs: Vec<String>,
         report: Result<VerificationReport, String>,
         unfinished_run: bool,
-        out_of_date_reason: Option<String>,
+        currency: ResultCurrency,
     ) -> Self {
-        let mut stale = unfinished_run || out_of_date_reason.is_some();
+        let mut stale = unfinished_run || !currency.is_current();
         let mut stale_reason = if unfinished_run {
             Some("Unfinished pipeline run".to_string())
         } else {
-            out_of_date_reason.map(|r| sanitize_text(&r))
+            currency.non_current_reason().map(sanitize_text)
         };
 
         let (results, overall_verdict, report_error) = match report {
@@ -151,6 +171,7 @@ impl IterationSnapshot {
                 .collect(),
             results,
             overall_verdict,
+            currency,
             stale,
             stale_reason,
             report_error,
@@ -165,6 +186,7 @@ pub enum InputDiffStatus {
     Added,
     Removed,
     UnitMismatch,
+    AmbiguousDuplicate,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -182,15 +204,20 @@ pub struct InputDiffRow {
 pub fn compare_inputs(a: &[InputParam], b: &[InputParam], only_changed: bool) -> Vec<InputDiffRow> {
     let mut map_a: BTreeMap<&str, &InputParam> = BTreeMap::new();
     let mut map_b: BTreeMap<&str, &InputParam> = BTreeMap::new();
+    let mut dup_keys: BTreeSet<String> = BTreeSet::new();
     let mut keys: Vec<String> = Vec::new();
 
     for p in a {
-        map_a.insert(&p.key, p);
-        keys.push(p.key.clone());
+        if map_a.insert(&p.key, p).is_some() {
+            dup_keys.insert(p.key.clone());
+        } else {
+            keys.push(p.key.clone());
+        }
     }
     for p in b {
-        map_b.insert(&p.key, p);
-        if !map_a.contains_key(p.key.as_str()) {
+        if map_b.insert(&p.key, p).is_some() {
+            dup_keys.insert(p.key.clone());
+        } else if !map_a.contains_key(p.key.as_str()) {
             keys.push(p.key.clone());
         }
     }
@@ -199,6 +226,24 @@ pub fn compare_inputs(a: &[InputParam], b: &[InputParam], only_changed: bool) ->
     for key in keys {
         let pa = map_a.get(key.as_str()).copied();
         let pb = map_b.get(key.as_str()).copied();
+        if dup_keys.contains(&key) {
+            let label = pb
+                .or(pa)
+                .map(|p| p.label.clone())
+                .unwrap_or_else(|| key.clone());
+            let row = InputDiffRow {
+                key,
+                label,
+                old_value: pa.map(|p| p.value.clone()),
+                old_unit: pa.map(|p| p.unit.clone()),
+                new_value: pb.map(|p| p.value.clone()),
+                new_unit: pb.map(|p| p.unit.clone()),
+                delta: None,
+                status: InputDiffStatus::AmbiguousDuplicate,
+            };
+            rows.push(row);
+            continue;
+        }
         let row = match (pa, pb) {
             (Some(old), Some(new)) => {
                 if old.unit != new.unit {
@@ -362,6 +407,8 @@ pub struct ComparisonPanelState {
     pub only_changed_inputs: bool,
     pub loading_a: bool,
     pub loading_b: bool,
+    pub job_id_a: Option<u64>,
+    pub job_id_b: Option<u64>,
 }
 
 impl Default for ComparisonPanelState {
@@ -374,39 +421,56 @@ impl Default for ComparisonPanelState {
             only_changed_inputs: true,
             loading_a: false,
             loading_b: false,
+            job_id_a: None,
+            job_id_b: None,
         }
     }
 }
 
 impl ComparisonPanelState {
-    pub fn set_loading(&mut self, slot: ComparisonSlot, path: PathBuf) {
+    pub fn set_loading(&mut self, slot: ComparisonSlot, path: PathBuf, job_id: u64) {
         match slot {
             ComparisonSlot::Baseline => {
                 self.path_a_input = path.display().to_string();
                 self.loading_a = true;
+                self.job_id_a = Some(job_id);
             }
             ComparisonSlot::Candidate => {
                 self.path_b_input = path.display().to_string();
                 self.loading_b = true;
+                self.job_id_b = Some(job_id);
             }
         }
     }
 
-    pub fn apply_iteration(&mut self, slot: ComparisonSlot, snapshot: IterationSnapshot) {
+    pub fn apply_iteration(
+        &mut self,
+        slot: ComparisonSlot,
+        job_id: u64,
+        snapshot: IterationSnapshot,
+    ) {
         match slot {
             ComparisonSlot::Baseline => {
+                if self.job_id_a.is_some() && self.job_id_a != Some(job_id) {
+                    return;
+                }
                 if let Some(p) = &snapshot.project_path {
                     self.path_a_input = p.display().to_string();
                 }
                 self.baseline = Some(snapshot);
                 self.loading_a = false;
+                self.job_id_a = None;
             }
             ComparisonSlot::Candidate => {
+                if self.job_id_b.is_some() && self.job_id_b != Some(job_id) {
+                    return;
+                }
                 if let Some(p) = &snapshot.project_path {
                     self.path_b_input = p.display().to_string();
                 }
                 self.candidate = Some(snapshot);
                 self.loading_b = false;
+                self.job_id_b = None;
             }
         }
     }
@@ -414,6 +478,8 @@ impl ComparisonPanelState {
     pub fn swap(&mut self) {
         std::mem::swap(&mut self.baseline, &mut self.candidate);
         std::mem::swap(&mut self.path_a_input, &mut self.path_b_input);
+        std::mem::swap(&mut self.loading_a, &mut self.loading_b);
+        std::mem::swap(&mut self.job_id_a, &mut self.job_id_b);
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> ComparisonPanelAction {
@@ -610,6 +676,12 @@ impl ComparisonPanelState {
                                             "Units differ",
                                         );
                                     }
+                                    InputDiffStatus::AmbiguousDuplicate => {
+                                        ui.colored_label(
+                                            egui::Color32::from_rgb(240, 100, 100),
+                                            "Duplicate key",
+                                        );
+                                    }
                                     _ => {
                                         let delta_str = row
                                             .delta
@@ -647,6 +719,7 @@ impl ComparisonPanelState {
                         );
                         let delta_str = match row.status {
                             InputDiffStatus::UnitMismatch => "Units differ".to_string(),
+                            InputDiffStatus::AmbiguousDuplicate => "Duplicate key".to_string(),
                             _ => row
                                 .delta
                                 .map(|d| {
@@ -668,11 +741,11 @@ impl ComparisonPanelState {
                 ui.strong("Results & Verdicts Side by Side");
                 if result_rows.is_empty() {
                     ui.weak("No verification results available to compare.");
-                } else {
+                } else if ui.available_width() >= 520.0 {
                     egui::Grid::new("comparison_results_grid")
                         .num_columns(6)
                         .striped(true)
-                        .spacing([10.0, 6.0])
+                        .spacing([8.0, 6.0])
                         .show(ui, |ui| {
                             ui.strong("Check / Quantity");
                             ui.strong("A Result");
@@ -688,7 +761,7 @@ impl ComparisonPanelState {
                                     sanitize_text(&row.definition_id),
                                     sanitize_text(&row.quantity)
                                 );
-                                let lbl = ui.label(&name);
+                                let lbl = ui.add(egui::Label::new(&name).wrap());
                                 ctx.accesskit_node_builder(lbl.id, |node| {
                                     node.set_label(format!(
                                         "Result {name}, status {:?}",
@@ -772,10 +845,54 @@ impl ComparisonPanelState {
                                 ui.end_row();
                             }
                         });
+                } else {
+                    for row in &result_rows {
+                        let name = format!(
+                            "{} · {}",
+                            sanitize_text(&row.definition_id),
+                            sanitize_text(&row.quantity)
+                        );
+                        ui.strong(&name);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(format!(
+                                "A: {}",
+                                format_opt_metric(row.old_metric.as_ref(), a.stale)
+                            ));
+                            render_opt_verdict(
+                                ui,
+                                row.old_metric.as_ref().map(|m| m.verdict),
+                                a.stale,
+                            );
+                            ui.label("| B:");
+                            ui.label(format_opt_metric(row.new_metric.as_ref(), b.stale));
+                            render_opt_verdict(
+                                ui,
+                                row.new_metric.as_ref().map(|m| m.verdict),
+                                b.stale,
+                            );
+                        });
+                        ui.separator();
+                    }
                 }
             });
 
         action
+    }
+}
+
+fn display_short_path(path: Option<&Path>, fallback: &str) -> String {
+    let Some(p) = path else {
+        return sanitize_text(fallback);
+    };
+    let file_name = p.file_name().and_then(|n| n.to_str()).unwrap_or(fallback);
+    if let Some(parent) = p
+        .parent()
+        .and_then(|par| par.file_name())
+        .and_then(|n| n.to_str())
+    {
+        sanitize_text(&format!("{parent}/{file_name}"))
+    } else {
+        sanitize_text(file_name)
     }
 }
 
@@ -794,7 +911,10 @@ fn render_slot_summary(
         ui.weak("[MISSING] Not loaded");
         return;
     };
-    ui.label(sanitize_text(&snap.label));
+    ui.label(display_short_path(
+        snap.project_path.as_deref(),
+        &snap.label,
+    ));
     if snap.stale {
         let reason = snap.stale_reason.as_deref().unwrap_or("Stale");
         ui.colored_label(
@@ -805,7 +925,14 @@ fn render_slot_summary(
     match snap.overall_verdict {
         Some(v) => {
             let (badge, color) = verdict_badge(v);
-            ui.colored_label(color, format!("Verdict: {badge}"));
+            if snap.stale && v == Verdict::Pass {
+                ui.colored_label(
+                    egui::Color32::from_rgb(245, 190, 70),
+                    format!("Verdict: [PRIOR: {badge}]"),
+                );
+            } else {
+                ui.colored_label(color, format!("Verdict: {badge}"));
+            }
         }
         None => {
             let msg = snap.report_error.as_deref().unwrap_or("No report");
@@ -822,10 +949,12 @@ fn render_opt_verdict(ui: &mut egui::Ui, verdict: Option<Verdict>, stale: bool) 
         Some(v) => {
             let (badge, color) = verdict_badge(v);
             if stale {
-                ui.colored_label(
-                    egui::Color32::from_rgb(245, 190, 70),
-                    format!("[STALE] {badge}"),
-                );
+                let text = if v == Verdict::Pass {
+                    format!("[PRIOR: {badge}]")
+                } else {
+                    format!("[STALE] {badge}")
+                };
+                ui.colored_label(egui::Color32::from_rgb(245, 190, 70), text);
             } else {
                 ui.colored_label(color, badge);
             }
@@ -878,6 +1007,9 @@ fn input_status_badge(status: InputDiffStatus) -> (&'static str, egui::Color32) 
         InputDiffStatus::UnitMismatch => {
             ("[UNIT MISMATCH]", egui::Color32::from_rgb(240, 100, 100))
         }
+        InputDiffStatus::AmbiguousDuplicate => {
+            ("[DUPLICATE KEY]", egui::Color32::from_rgb(240, 100, 100))
+        }
     }
 }
 
@@ -894,11 +1026,26 @@ fn format_signed_number(v: f64) -> String {
     format!("{sign}{}", format_number(v))
 }
 
+fn is_bidi_override(c: char) -> bool {
+    matches!(
+        c,
+        '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}' | '\u{061C}'
+    )
+}
+
 fn sanitize_text(s: &str) -> String {
-    s.chars()
+    let cleaned: String = s
+        .chars()
+        .filter(|c| !is_bidi_override(*c))
         .map(|c| if c.is_control() && c != ' ' { ' ' } else { c })
-        .take(MAX_DISPLAY_TEXT)
-        .collect()
+        .collect();
+    if cleaned.chars().count() > MAX_DISPLAY_TEXT {
+        let mut out: String = cleaned.chars().take(MAX_DISPLAY_TEXT - 3).collect();
+        out.push_str("...");
+        out
+    } else {
+        cleaned
+    }
 }
 
 #[cfg(test)]
@@ -969,6 +1116,7 @@ mod tests {
                 },
             ],
             overall_verdict: Some(Verdict::Pass),
+            currency: ResultCurrency::Current,
             stale: false,
             stale_reason: None,
             report_error: None,
@@ -1000,6 +1148,7 @@ mod tests {
                 },
             ],
             overall_verdict: Some(Verdict::Warn),
+            currency: ResultCurrency::Current,
             stale: false,
             stale_reason: None,
             report_error: None,
@@ -1031,6 +1180,7 @@ mod tests {
                 verdict: Verdict::Pass,
             }],
             overall_verdict: Some(Verdict::Pass),
+            currency: ResultCurrency::OutOfDate("Unfinished pipeline run".into()),
             stale: true,
             stale_reason: Some("Unfinished pipeline run".into()),
             report_error: None,
@@ -1043,6 +1193,7 @@ mod tests {
             uncomparable_inputs: vec![],
             results: vec![],
             overall_verdict: None,
+            currency: ResultCurrency::Unknown("Missing report".into()),
             stale: true,
             stale_reason: Some("Missing report".into()),
             report_error: Some("Missing report".into()),

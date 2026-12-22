@@ -1,15 +1,17 @@
 use crate::{
-    DISK_BYTES, MeshJob, MeshResult, Pipeline, PipelineDocument, Solution, StageName, StageStore,
+    DISK_BYTES, MeshJob, MeshResult, OverrideStore, Pipeline, PipelineDocument, ProposalState,
+    ProposalStore, Solution, StageName, StageStore,
     pipeline::{
         case_signature_inputs, geometry_signature_inputs, mesh_signature_inputs,
         solve_signature_inputs, verify_signature_inputs,
     },
     stage_store::{StageRecord, StageSignature, tree_sha256},
 };
-use isogaze_core::graph::CancellationToken;
+use isogaze_core::{graph::CancellationToken, project::PreviewProject};
 use isogaze_verify::{Verdict, VerificationReport};
 use serde::Deserialize;
 use std::{
+    env,
     fs::{self, File},
     io::Read,
     path::{Path, PathBuf},
@@ -19,11 +21,35 @@ const RECORD_VERSION: u32 = 1;
 const RECORD_FILE: &str = "record.json";
 const RECORD_BYTES: u64 = 64 * 1024;
 const MAX_FAILURE_CHARS: usize = 512;
+const PIPELINE_EXTENSION: &str = "pipeline";
+const SCOPE_EXTENSION: &str = "agent_scope";
+const STATE_VARIABLE: &str = "ISOGAZE_STATE_DIR";
 
 #[derive(Debug, Deserialize)]
 struct StoredRecord {
     version: u32,
     stages: Vec<StageRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResultCurrency {
+    Current,
+    OutOfDate(String),
+    Unknown(String),
+    NoPipeline,
+}
+
+impl ResultCurrency {
+    pub fn is_current(&self) -> bool {
+        matches!(self, Self::Current)
+    }
+
+    pub fn non_current_reason(&self) -> Option<&str> {
+        match self {
+            Self::Current | Self::NoPipeline => None,
+            Self::OutOfDate(r) | Self::Unknown(r) => Some(r.as_str()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +99,7 @@ pub struct StageStoreSnapshot {
     pub out_of_date_reason: Option<String>,
     pub currency_unknown_reason: Option<String>,
     pub store_error: Option<String>,
+    pub currency: ResultCurrency,
     pub stages: Vec<StageEntryStatus>,
 }
 
@@ -83,6 +110,47 @@ pub fn inspect_stage_store(project_path: &Path) -> StageStoreSnapshot {
 pub fn inspect_stage_store_for_project(
     project_path: &Path,
     pipeline_doc: Option<&PipelineDocument>,
+) -> StageStoreSnapshot {
+    inspect_inner(project_path, pipeline_doc, None, None, false)
+}
+
+pub fn inspect_project_currency(
+    project_path: &Path,
+    project: &PreviewProject,
+    project_report: Option<&VerificationReport>,
+    unfinished_run: bool,
+) -> StageStoreSnapshot {
+    let pipeline_json = project.extensions.get(PIPELINE_EXTENSION);
+    let pipeline_doc = pipeline_json
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<PipelineDocument>(s).ok());
+    let pipeline_parse_error = match pipeline_json {
+        Some(raw) => serde_json::from_str::<PipelineDocument>(&raw)
+            .err()
+            .map(|e| truncate_text(&format!("Invalid pipeline entry: {e}"))),
+        None => None,
+    };
+    let mut snap = inspect_inner(
+        project_path,
+        pipeline_doc.as_ref(),
+        Some(project),
+        project_report,
+        unfinished_run,
+    );
+    if let Some(err) = pipeline_parse_error {
+        snap.currency_unknown_reason = Some(err.clone());
+        snap.currency = ResultCurrency::Unknown(err);
+        snap.out_of_date = true;
+    }
+    snap
+}
+
+fn inspect_inner(
+    project_path: &Path,
+    pipeline_doc: Option<&PipelineDocument>,
+    project: Option<&PreviewProject>,
+    project_report: Option<&VerificationReport>,
+    unfinished_run: bool,
 ) -> StageStoreSnapshot {
     let store_path = StageStore::path_for(project_path);
     let mut stages: Vec<StageEntryStatus> = StageName::ALL
@@ -98,7 +166,7 @@ pub fn inspect_stage_store_for_project(
         })
         .collect();
 
-    let Ok(meta) = fs::symlink_metadata(&store_path) else {
+    if project.is_some() && pipeline_doc.is_none() && fs::symlink_metadata(&store_path).is_err() {
         return StageStoreSnapshot {
             store_path,
             store_exists: false,
@@ -107,19 +175,37 @@ pub fn inspect_stage_store_for_project(
             out_of_date_reason: None,
             currency_unknown_reason: None,
             store_error: None,
+            currency: ResultCurrency::NoPipeline,
+            stages,
+        };
+    }
+
+    let Ok(meta) = fs::symlink_metadata(&store_path) else {
+        let reason = "Pipeline has not been run yet (no stage store)".to_string();
+        return StageStoreSnapshot {
+            store_path,
+            store_exists: false,
+            store_valid: true,
+            out_of_date: true,
+            out_of_date_reason: Some(reason.clone()),
+            currency_unknown_reason: None,
+            store_error: None,
+            currency: ResultCurrency::OutOfDate(reason),
             stages,
         };
     };
 
     if !meta.is_dir() {
+        let reason = "Stage store path exists but is not a directory".to_string();
         return StageStoreSnapshot {
             store_path,
             store_exists: true,
             store_valid: false,
             out_of_date: true,
-            out_of_date_reason: Some("Stage store path is not a directory".to_string()),
+            out_of_date_reason: Some(reason.clone()),
             currency_unknown_reason: None,
-            store_error: Some("Stage store path exists but is not a directory".to_string()),
+            store_error: Some(reason.clone()),
+            currency: ResultCurrency::OutOfDate(reason),
             stages,
         };
     }
@@ -133,17 +219,16 @@ pub fn inspect_stage_store_for_project(
     {
         Ok(record) if record.version == RECORD_VERSION => record,
         Ok(record) => {
+            let reason = format!("Unsupported stage record version {}", record.version);
             return StageStoreSnapshot {
                 store_path,
                 store_exists: true,
                 store_valid: false,
                 out_of_date: true,
-                out_of_date_reason: Some("Unsupported stage record version".to_string()),
+                out_of_date_reason: Some(reason.clone()),
                 currency_unknown_reason: None,
-                store_error: Some(format!(
-                    "Unsupported stage record version {}",
-                    record.version
-                )),
+                store_error: Some(reason.clone()),
+                currency: ResultCurrency::OutOfDate(reason),
                 stages,
             };
         }
@@ -156,7 +241,8 @@ pub fn inspect_stage_store_for_project(
                 out_of_date: true,
                 out_of_date_reason: Some(msg.clone()),
                 currency_unknown_reason: None,
-                store_error: Some(msg),
+                store_error: Some(msg.clone()),
+                currency: ResultCurrency::OutOfDate(msg),
                 stages,
             };
         }
@@ -171,25 +257,41 @@ pub fn inspect_stage_store_for_project(
             Ok((p, mj)) => Ok((p, mj)),
             Err(err) => Err(truncate_text(&format!("Cannot decide currency: {err}"))),
         },
-        None => Err("Cannot decide currency: pipeline configuration not supplied".to_string()),
+        None => Err("Cannot decide currency: project has no pipeline configuration".to_string()),
     };
 
+    let override_store = build_override_store(project_dir, project);
+
     let mut upstream_broken = false;
-    let mut out_of_date_reason: Option<String> = None;
+    let mut out_of_date_reason: Option<String> = if unfinished_run {
+        Some("Last pipeline run did not finish".to_string())
+    } else {
+        None
+    };
     let mut currency_unknown_reason: Option<String> = pipeline_ctx.as_ref().err().cloned();
     let mut completed_records: Vec<StageRecord> = Vec::new();
+    let mut verify_stage_report: Option<VerificationReport> = None;
 
-    for entry in &mut stages {
-        let Some(rec) = stored.stages.iter().find(|r| r.stage == entry.stage) else {
+    for (idx, entry) in stages.iter_mut().enumerate() {
+        let rec_opt = stored.stages.get(idx).filter(|r| r.stage == entry.stage);
+        let Some(rec) = rec_opt else {
+            upstream_broken = true;
+            if out_of_date_reason.is_none() {
+                out_of_date_reason = Some(format!(
+                    "Stage {} has not completed",
+                    entry.stage.directory_name()
+                ));
+            }
             continue;
         };
+
         entry.signature = Some(rec.signature.as_str().to_string());
         entry.artifact_sha256 = Some(rec.artifact_sha256.clone());
 
         if upstream_broken {
-            entry.state = StageInspectionState::Damaged("Upstream stage invalidated".to_string());
-            entry.failure_reason =
-                Some("Upstream stage artifact is missing or damaged".to_string());
+            let msg = "Upstream stage artifact is missing or damaged".to_string();
+            entry.state = StageInspectionState::Damaged(msg.clone());
+            entry.failure_reason = Some(msg);
             continue;
         }
 
@@ -197,26 +299,45 @@ pub fn inspect_stage_store_for_project(
         if !dir.is_dir() {
             upstream_broken = true;
             entry.state = StageInspectionState::MissingArtifact;
-            entry.failure_reason = Some("Stage artifact directory is missing".to_string());
+            let msg = format!(
+                "Stage {} artifact directory is missing",
+                entry.stage.directory_name()
+            );
+            entry.failure_reason = Some(msg.clone());
+            if out_of_date_reason.is_none() {
+                out_of_date_reason = Some(msg);
+            }
             continue;
         }
 
         match tree_sha256(&dir) {
             Ok(digest) if digest == rec.artifact_sha256 => {
-                populate_stage_details(entry, &dir);
+                populate_stage_details(entry, &dir, &mut verify_stage_report);
             }
             Ok(_) => {
                 upstream_broken = true;
-                let msg = "Artifact digest mismatch".to_string();
+                let msg = format!(
+                    "Stage {} artifact digest mismatch",
+                    entry.stage.directory_name()
+                );
                 entry.state = StageInspectionState::Damaged(msg.clone());
-                entry.failure_reason = Some(msg);
+                entry.failure_reason = Some(msg.clone());
+                if out_of_date_reason.is_none() {
+                    out_of_date_reason = Some(msg);
+                }
                 continue;
             }
             Err(err) => {
                 upstream_broken = true;
-                let msg = truncate_text(&format!("Artifact check failed: {err}"));
+                let msg = truncate_text(&format!(
+                    "Stage {} artifact check failed: {err}",
+                    entry.stage.directory_name()
+                ));
                 entry.state = StageInspectionState::Damaged(msg.clone());
-                entry.failure_reason = Some(msg);
+                entry.failure_reason = Some(msg.clone());
+                if out_of_date_reason.is_none() {
+                    out_of_date_reason = Some(msg);
+                }
                 continue;
             }
         }
@@ -241,6 +362,7 @@ pub fn inspect_stage_store_for_project(
             source_job,
             &store_path,
             &completed_records,
+            override_store.as_ref(),
         ) {
             Ok(expected_sig) => {
                 if expected_sig == rec.signature {
@@ -263,14 +385,52 @@ pub fn inspect_stage_store_for_project(
         }
     }
 
-    let out_of_date = out_of_date_reason.is_some()
-        || currency_unknown_reason.is_some()
-        || !stages.iter().all(|s| {
-            matches!(
-                s.state,
-                StageInspectionState::Completed | StageInspectionState::NotRun
-            )
-        });
+    if out_of_date_reason.is_none() && currency_unknown_reason.is_none() {
+        match ProposalStore::new(project_path).and_then(|s| s.list()) {
+            Ok(list) => {
+                if let Some(approved) = list
+                    .proposals
+                    .iter()
+                    .find(|p| matches!(p.status, ProposalState::Approved { .. }))
+                {
+                    out_of_date_reason = Some(format!(
+                        "Proposal {} is approved and waiting to be applied",
+                        approved.id
+                    ));
+                }
+            }
+            Err(err) => {
+                currency_unknown_reason =
+                    Some(truncate_text(&format!("Cannot check proposals: {err}")));
+            }
+        }
+    }
+
+    if out_of_date_reason.is_none()
+        && currency_unknown_reason.is_none()
+        && project.is_some()
+        && verify_stage_report.as_ref() != project_report
+    {
+        out_of_date_reason =
+            Some("Stored project report does not match the verify stage report".to_string());
+    }
+
+    let currency = if let Some(reason) = &out_of_date_reason {
+        ResultCurrency::OutOfDate(reason.clone())
+    } else if let Some(reason) = &currency_unknown_reason {
+        ResultCurrency::Unknown(reason.clone())
+    } else if stages
+        .iter()
+        .all(|s| matches!(s.state, StageInspectionState::Completed))
+    {
+        ResultCurrency::Current
+    } else {
+        let reason = "Not all pipeline stages have completed".to_string();
+        out_of_date_reason = Some(reason.clone());
+        ResultCurrency::OutOfDate(reason)
+    };
+
+    let out_of_date = !currency.is_current();
 
     StageStoreSnapshot {
         store_path,
@@ -280,8 +440,32 @@ pub fn inspect_stage_store_for_project(
         out_of_date_reason,
         currency_unknown_reason,
         store_error: None,
+        currency,
         stages,
     }
+}
+
+fn build_override_store(
+    project_dir: &Path,
+    project: Option<&PreviewProject>,
+) -> Result<OverrideStore, String> {
+    let state_dir = env::var_os(STATE_VARIABLE)
+        .map(PathBuf::from)
+        .or_else(|| env::home_dir().map(|home| home.join(".isogaze")))
+        .filter(|path| path.is_absolute())
+        .ok_or_else(|| format!("set {STATE_VARIABLE} or HOME to an absolute directory"))?;
+    let agent_writable = project
+        .and_then(|p| p.extensions.get(SCOPE_EXTENSION))
+        .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
+        .and_then(|v| v.get("writable_roots").and_then(|r| r.as_array()).cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|v| v.as_str().map(|s| project_dir.join(s)))
+        .collect();
+    Ok(OverrideStore::new(
+        state_dir.join("mesh-overrides"),
+        agent_writable,
+    ))
 }
 
 fn compute_expected_signature(
@@ -290,6 +474,7 @@ fn compute_expected_signature(
     source_job: &MeshJob,
     store_path: &Path,
     completed: &[StageRecord],
+    override_store: Result<&OverrideStore, &String>,
 ) -> Result<StageSignature, crate::SolveError> {
     let token = CancellationToken::default();
     match stage {
@@ -327,13 +512,10 @@ fn compute_expected_signature(
             Ok(StageSignature::new(StageName::Solve, completed, &refs))
         }
         StageName::Verify => {
+            let overrides = override_store.map_err(|e| crate::SolveError::Failed(e.clone()))?;
             let mesh_dir = store_path.join(StageName::Mesh.directory_name());
             let prepared = pipeline.prepare_in(&mesh_dir, &token)?;
-            let verify_dir = store_path.join(StageName::Verify.directory_name());
-            let stored_override =
-                read_bounded_json::<VerificationReport>(&verify_dir.join("report.json"))
-                    .and_then(|r| r.mesh_quality_override);
-            let admitted = prepared.admit_with(|_, _| Ok(stored_override))?;
+            let admitted = prepared.admit_with(|mesh, failures| overrides.find(mesh, failures))?;
             let inputs = verify_signature_inputs(pipeline.case(), &admitted)?;
             let refs: Vec<&[u8]> = inputs.iter().map(Vec::as_slice).collect();
             Ok(StageSignature::new(StageName::Verify, completed, &refs))
@@ -341,7 +523,11 @@ fn compute_expected_signature(
     }
 }
 
-fn populate_stage_details(entry: &mut StageEntryStatus, dir: &Path) {
+fn populate_stage_details(
+    entry: &mut StageEntryStatus,
+    dir: &Path,
+    verify_report_out: &mut Option<VerificationReport>,
+) {
     match entry.stage {
         StageName::Mesh => {
             if let Some(mesh) = read_bounded_json::<MeshResult>(&dir.join("mesh.json")) {
@@ -361,17 +547,19 @@ fn populate_stage_details(entry: &mut StageEntryStatus, dir: &Path) {
         }
         StageName::Verify => {
             if let Some(report) = read_bounded_json::<VerificationReport>(&dir.join("report.json"))
-                && report.verdict == Verdict::Fail
             {
-                let failed: Vec<String> = report
-                    .checks
-                    .iter()
-                    .filter(|c| c.outcome.verdict == Verdict::Fail)
-                    .map(|c| format!("{}: {}", c.id, c.outcome.reason))
-                    .collect();
-                if !failed.is_empty() {
-                    entry.failure_reason = Some(truncate_text(&failed.join("; ")));
+                if report.verdict == Verdict::Fail {
+                    let failed: Vec<String> = report
+                        .checks
+                        .iter()
+                        .filter(|c| c.outcome.verdict == Verdict::Fail)
+                        .map(|c| format!("{}: {}", c.id, c.outcome.reason))
+                        .collect();
+                    if !failed.is_empty() {
+                        entry.failure_reason = Some(truncate_text(&failed.join("; ")));
+                    }
                 }
+                *verify_report_out = Some(report);
             }
         }
         StageName::Geometry | StageName::Case => {}
@@ -389,8 +577,16 @@ fn read_bounded_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
 }
 
 fn truncate_text(s: &str) -> String {
-    s.chars()
-        .map(|c| if c.is_control() && c != ' ' { ' ' } else { c })
+    let total = s.chars().count();
+    let mut out: String = s
+        .chars()
         .take(MAX_FAILURE_CHARS)
-        .collect()
+        .map(|c| if c.is_control() && c != ' ' { ' ' } else { c })
+        .collect();
+    if total > MAX_FAILURE_CHARS {
+        out.push_str(&format!(
+            "... [truncated: showing {MAX_FAILURE_CHARS} of {total} chars]"
+        ));
+    }
+    out
 }
