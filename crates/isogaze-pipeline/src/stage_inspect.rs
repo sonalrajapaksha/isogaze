@@ -1,0 +1,237 @@
+use crate::{
+    DISK_BYTES, MeshResult, Solution, StageName, StageStore,
+    stage_store::{StageRecord, tree_sha256},
+};
+use isogaze_verify::{Verdict, VerificationReport};
+use serde::Deserialize;
+use std::{
+    fs::{self, File},
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+const RECORD_VERSION: u32 = 1;
+const RECORD_FILE: &str = "record.json";
+const RECORD_BYTES: u64 = 64 * 1024;
+const MAX_FAILURE_CHARS: usize = 512;
+
+#[derive(Debug, Deserialize)]
+struct StoredRecord {
+    version: u32,
+    stages: Vec<StageRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StageInspectionState {
+    NotRun,
+    Completed,
+    Damaged(String),
+    MissingArtifact,
+}
+
+impl StageInspectionState {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::NotRun => "Not Run",
+            Self::Completed => "Completed",
+            Self::Damaged(_) => "Damaged",
+            Self::MissingArtifact => "Missing Artifact",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StageEntryStatus {
+    pub stage: StageName,
+    pub code_revision: u32,
+    pub state: StageInspectionState,
+    pub signature: Option<String>,
+    pub artifact_sha256: Option<String>,
+    pub wall_ms: Option<u64>,
+    pub failure_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StageStoreSnapshot {
+    pub store_path: PathBuf,
+    pub store_exists: bool,
+    pub store_valid: bool,
+    pub store_error: Option<String>,
+    pub stages: Vec<StageEntryStatus>,
+}
+
+pub fn inspect_stage_store(project_path: &Path) -> StageStoreSnapshot {
+    let store_path = StageStore::path_for(project_path);
+    let mut stages: Vec<StageEntryStatus> = StageName::ALL
+        .into_iter()
+        .map(|stage| StageEntryStatus {
+            stage,
+            code_revision: stage.revision(),
+            state: StageInspectionState::NotRun,
+            signature: None,
+            artifact_sha256: None,
+            wall_ms: None,
+            failure_reason: None,
+        })
+        .collect();
+
+    let Ok(meta) = fs::symlink_metadata(&store_path) else {
+        return StageStoreSnapshot {
+            store_path,
+            store_exists: false,
+            store_valid: true,
+            store_error: None,
+            stages,
+        };
+    };
+
+    if !meta.is_dir() {
+        return StageStoreSnapshot {
+            store_path,
+            store_exists: true,
+            store_valid: false,
+            store_error: Some("Stage store path exists but is not a directory".to_string()),
+            stages,
+        };
+    }
+
+    let record_path = store_path.join(RECORD_FILE);
+    let mut bytes = Vec::new();
+    let stored: StoredRecord = match File::open(&record_path)
+        .and_then(|file| file.take(RECORD_BYTES).read_to_end(&mut bytes))
+        .map_err(|e| e.to_string())
+        .and_then(|_| serde_json::from_slice::<StoredRecord>(&bytes).map_err(|e| e.to_string()))
+    {
+        Ok(record) if record.version == RECORD_VERSION => record,
+        Ok(record) => {
+            return StageStoreSnapshot {
+                store_path,
+                store_exists: true,
+                store_valid: false,
+                store_error: Some(format!(
+                    "Unsupported stage record version {}",
+                    record.version
+                )),
+                stages,
+            };
+        }
+        Err(err) => {
+            return StageStoreSnapshot {
+                store_path,
+                store_exists: true,
+                store_valid: false,
+                store_error: Some(truncate_text(&format!(
+                    "Unable to read stage record: {err}"
+                ))),
+                stages,
+            };
+        }
+    };
+
+    let mut upstream_broken = false;
+    for entry in &mut stages {
+        let Some(rec) = stored.stages.iter().find(|r| r.stage == entry.stage) else {
+            continue;
+        };
+        entry.signature = Some(rec.signature.as_str().to_string());
+        entry.artifact_sha256 = Some(rec.artifact_sha256.clone());
+
+        if upstream_broken {
+            entry.state = StageInspectionState::Damaged("Upstream stage invalidated".to_string());
+            entry.failure_reason =
+                Some("Upstream stage artifact is missing or damaged".to_string());
+            continue;
+        }
+
+        let dir = store_path.join(entry.stage.directory_name());
+        if !dir.is_dir() {
+            upstream_broken = true;
+            entry.state = StageInspectionState::MissingArtifact;
+            entry.failure_reason = Some("Stage artifact directory is missing".to_string());
+            continue;
+        }
+
+        match tree_sha256(&dir) {
+            Ok(digest) if digest == rec.artifact_sha256 => {
+                entry.state = StageInspectionState::Completed;
+                populate_stage_details(entry, &dir);
+            }
+            Ok(_) => {
+                upstream_broken = true;
+                let msg = "Artifact digest mismatch".to_string();
+                entry.state = StageInspectionState::Damaged(msg.clone());
+                entry.failure_reason = Some(msg);
+            }
+            Err(err) => {
+                upstream_broken = true;
+                let msg = truncate_text(&format!("Artifact check failed: {err}"));
+                entry.state = StageInspectionState::Damaged(msg.clone());
+                entry.failure_reason = Some(msg);
+            }
+        }
+    }
+
+    StageStoreSnapshot {
+        store_path,
+        store_exists: true,
+        store_valid: true,
+        store_error: None,
+        stages,
+    }
+}
+
+fn populate_stage_details(entry: &mut StageEntryStatus, dir: &Path) {
+    match entry.stage {
+        StageName::Mesh => {
+            if let Some(mesh) = read_bounded_json::<MeshResult>(&dir.join("mesh.json")) {
+                entry.wall_ms = Some(mesh.provenance.mesher_wall_ms);
+            }
+        }
+        StageName::Solve => {
+            if let Some(solution) = read_bounded_json::<Solution>(&dir.join("solution.json")) {
+                entry.wall_ms = Some(solution.provenance.solver_wall_ms);
+                if solution.provenance.exit_code != 0 {
+                    entry.failure_reason = Some(format!(
+                        "Solver exited with code {}",
+                        solution.provenance.exit_code
+                    ));
+                }
+            }
+        }
+        StageName::Verify => {
+            if let Some(report) = read_bounded_json::<VerificationReport>(&dir.join("report.json"))
+                && report.verdict == Verdict::Fail
+            {
+                let failed: Vec<String> = report
+                    .checks
+                    .iter()
+                    .filter(|c| c.outcome.verdict == Verdict::Fail)
+                    .map(|c| format!("{}: {}", c.id, c.outcome.reason))
+                    .collect();
+                if !failed.is_empty() {
+                    entry.failure_reason = Some(truncate_text(&failed.join("; ")));
+                }
+            }
+        }
+        StageName::Geometry | StageName::Case => {}
+    }
+}
+
+fn read_bounded_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    let mut bytes = Vec::new();
+    File::open(path)
+        .ok()?
+        .take(DISK_BYTES)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn truncate_text(s: &str) -> String {
+    let cleaned: String = s
+        .chars()
+        .map(|c| if c.is_control() && c != ' ' { ' ' } else { c })
+        .take(MAX_FAILURE_CHARS)
+        .collect();
+    cleaned
+}

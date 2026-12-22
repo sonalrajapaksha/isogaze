@@ -24,6 +24,7 @@ mod section;
 mod solid;
 mod solution;
 mod solved_dataset;
+mod stage_inspect;
 mod stage_store;
 #[cfg(test)]
 #[path = "../tests/support/mod.rs"]
@@ -55,6 +56,9 @@ pub use quality::AdmittedCase;
 use serde::{Deserialize, Serialize};
 pub use solution::{Provenance, Solution, SolveResult, SolveSummary};
 pub use solved_dataset::SolvedDataset;
+pub use stage_inspect::{
+    StageEntryStatus, StageInspectionState, StageStoreSnapshot, inspect_stage_store,
+};
 pub use stage_store::{StageName, StageStore};
 use std::{
     fs::File,
