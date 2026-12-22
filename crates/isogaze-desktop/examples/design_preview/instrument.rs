@@ -1,7 +1,10 @@
 use eframe::egui::{
     self, Align2, Color32, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, pos2, vec2,
 };
-use isogaze_desktop::design::{Calibration, ControlState, Notice, Palette, section};
+use isogaze_desktop::design::{
+    Calibration, CellKind, Column, Control, ControlKind, ControlState, Notice, Palette, data_table,
+    section,
+};
 
 use super::{button, buttons, field, group};
 
@@ -25,7 +28,7 @@ pub fn scene(ui: &mut Ui, p: Palette) -> Rect {
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, p.field);
     let center = rect.center() + vec2(34.0, 48.0);
-    let scale = (rect.width() / 3.2).min(rect.height() / 1.75);
+    let scale = (rect.width() / 3.2).min(((rect.height() - 106.0) / 1.45).max(32.0));
     let project =
         |x: f32, y: f32, z: f32| center + vec2(x - 0.55 * y, 0.33 * x + 0.42 * y - z) * scale;
     for i in -6..=6 {
@@ -162,9 +165,20 @@ pub fn catalog(ui: &mut Ui, p: Palette) {
         ] {
             ui.horizontal_wrapped(|ui| {
                 let mut checked = name == "Pressure";
-                ui.checkbox(&mut checked, name);
-                button(ui, p, "VIS", ControlState::Selected);
-                buttons(ui, p, &["UNL", "Color"]);
+                ui.allocate_ui_with_layout(
+                    [152.0, 32.0].into(),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.checkbox(&mut checked, name);
+                    },
+                );
+                for (label, state) in [
+                    ("Visible", ControlState::Selected),
+                    ("Unlocked", ControlState::Ready),
+                    ("Color", ControlState::Ready),
+                ] {
+                    Control { label, state }.show_kind(ui, p, ControlKind::Segment);
+                }
                 ui.label(detail);
             });
             ui.separator();
@@ -180,13 +194,13 @@ pub fn catalog(ui: &mut Ui, p: Palette) {
 
 pub fn plot(ui: &mut Ui, p: Palette, compact: bool) {
     section(ui, "Pressure history");
-    ui.label("Point (0.421, 0.280, 0.135) m · Exact samples");
+    ui.label("Pressure / Pa · Point (0.421, 0.280, 0.135) m · Exact samples");
     let (rect, _) = ui.allocate_exact_size(
-        vec2(ui.available_width(), if compact { 162.0 } else { 268.0 }),
+        vec2(ui.available_width(), if compact { 202.0 } else { 340.0 }),
         Sense::hover(),
     );
     let painter = ui.painter_at(rect);
-    let plot = Rect::from_min_max(rect.min + vec2(61.0, 19.0), rect.max - vec2(18.0, 24.0));
+    let plot = Rect::from_min_max(rect.min + vec2(61.0, 19.0), rect.max - vec2(18.0, 38.0));
     painter.rect_filled(rect, 0.0, p.field);
     for i in 0..=4 {
         let y = plot.bottom() - plot.height() * i as f32 / 4.0;
@@ -213,33 +227,54 @@ pub fn plot(ui: &mut Ui, p: Palette, compact: bool) {
     let selected = samples[23];
     painter.vline(selected.x, plot.y_range(), Stroke::new(1.0, p.accent));
     painter.circle_filled(selected, 4.0, p.accent);
-    painter.text(
-        rect.right_bottom() - vec2(14.0, 6.0),
-        Align2::RIGHT_BOTTOM,
-        "Time / s",
+    Calibration::new(5, 10, 23.0 / 50.0).paint(
+        &painter,
+        Rect::from_min_size(
+            plot.left_bottom() + vec2(0.0, 4.0),
+            vec2(plot.width(), 30.0),
+        ),
+        p,
+        &["0.00", "0.20", "0.40", "0.60", "0.80", "1.00 s"],
         egui::TextStyle::Monospace.resolve(ui.style()),
-        p.ink,
     );
     group(ui, "Exact samples · select a row to seek", |ui| {
-        for (i, row) in [
-            "0.440 s      101887.235 Pa      rev 011",
-            "0.460 s      101824.204 Pa      rev 011",
-            "0.480 s      101793.843 Pa      rev 011",
-        ]
-        .iter()
-        .enumerate()
-        {
-            button(
-                ui,
-                p,
-                row,
-                if i == 1 {
-                    ControlState::Selected
-                } else {
-                    ControlState::Ready
+        data_table(
+            ui,
+            p,
+            &[
+                Column {
+                    label: "Time (s)",
+                    fraction: 120.0,
+                    kind: CellKind::Decimal(3),
                 },
-            );
-        }
+                Column {
+                    label: "Pressure",
+                    fraction: 150.0,
+                    kind: CellKind::Decimal(3),
+                },
+                Column {
+                    label: "Unit",
+                    fraction: 94.0,
+                    kind: CellKind::Unit,
+                },
+                Column {
+                    label: "Revision",
+                    fraction: 160.0,
+                    kind: CellKind::Unit,
+                },
+                Column {
+                    label: "State",
+                    fraction: 158.0,
+                    kind: CellKind::Text,
+                },
+            ],
+            &[
+                &["0.440", "101887.235", "Pa", "011", "Available"],
+                &["0.460", "101824.204", "Pa", "011", "Displayed"],
+                &["0.480", "101793.843", "Pa", "011", "Available"],
+            ],
+            false,
+        );
     });
     ui.label(RichText::new("Committed Slice · area 0.03142 m²").monospace());
 }
@@ -247,6 +282,18 @@ pub fn plot(ui: &mut Ui, p: Palette, compact: bool) {
 pub fn analysis(ui: &mut Ui, p: Palette) {
     section(ui, "Analysis & Export");
     ui.label("/cases/elbow/frames.pvd · 51 frames");
+    if ui.available_width() >= 960.0 {
+        ui.columns(2, |cols| {
+            operators(&mut cols[0], p);
+            export(&mut cols[1], p);
+        });
+    } else {
+        operators(ui, p);
+        export(ui, p);
+    }
+}
+
+fn operators(ui: &mut Ui, p: Palette) {
     group(ui, "Workflow operators", |ui| {
         for (label, value) in [
             ("Slice field", "pressure"),
@@ -259,9 +306,17 @@ pub fn analysis(ui: &mut Ui, p: Palette) {
             field(ui, label, value, 230.0);
         }
         ui.horizontal_wrapped(|ui| {
-            buttons(ui, p, &["Run Workflow (Exact)", "Run Workflow (Preview)"])
+            Control {
+                label: "Run Workflow (Exact)",
+                state: ControlState::Ready,
+            }
+            .show_kind(ui, p, ControlKind::Primary);
+            button(ui, p, "Run Workflow (Preview)", ControlState::Ready);
         });
     });
+}
+
+fn export(ui: &mut Ui, p: Palette) {
     group(ui, "Project file", |ui| {
         field(ui, "File", "/cases/elbow/design.isogaze.json", 300.0);
         ui.horizontal_wrapped(|ui| buttons(ui, p, &["Save Project Atomic", "Safe Reopen & Run"]));

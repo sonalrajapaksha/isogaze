@@ -139,7 +139,8 @@ fn probe(ui: &mut Ui, p: Palette) {
 use eframe::egui::{Id, Rect, Sense, pos2, vec2};
 use egui_dock::{DockArea, DockState, TabViewer};
 use isogaze_desktop::design::{
-    Calibration, Control, ControlKind, ControlState, Metrics, Theme, focus_ring, section,
+    Calibration, CellKind, Column, Control, ControlKind, ControlState, Metrics, Theme, data_table,
+    focus_ring, section,
 };
 
 use super::{field, group, select_screen};
@@ -366,13 +367,43 @@ pub fn show(ui: &mut Ui, p: Palette, theme: Theme, compact: bool, show_tasks: bo
                     }
                     control(ui, p, "Cancel [X]", ControlKind::Key, ControlState::Ready);
                 });
-                for (name, state, result) in [
-                    ("Solve", "Running · Exact", "6.24 s"),
-                    ("Import elbow", "Complete · Exact", "84.0 MiB"),
-                    ("Slice plane", "Cancelled · Preview", "0.19 s"),
-                ] {
-                    aligned_values(ui, [(name, state), ("", result)]);
-                }
+                data_table(
+                    ui,
+                    p,
+                    &[
+                        Column {
+                            label: "Job",
+                            fraction: 172.0,
+                            kind: CellKind::Label,
+                        },
+                        Column {
+                            label: "State",
+                            fraction: 126.0,
+                            kind: CellKind::Text,
+                        },
+                        Column {
+                            label: "Quality",
+                            fraction: 120.0,
+                            kind: CellKind::Text,
+                        },
+                        Column {
+                            label: "Elapsed",
+                            fraction: 120.0,
+                            kind: CellKind::Decimal(2),
+                        },
+                        Column {
+                            label: "Unit",
+                            fraction: 75.0,
+                            kind: CellKind::Unit,
+                        },
+                    ],
+                    &[
+                        &["Solve", "Running", "Exact", "6.24", "s"],
+                        &["Import elbow", "Complete", "Exact", "0.54", "s"],
+                        &["Slice plane", "Cancelled", "Preview", "0.19", "s"],
+                    ],
+                    false,
+                );
                 ui.weak("Metal device · 284 MiB · retained output rev 011");
             });
     }
