@@ -1,7 +1,10 @@
 mod calculix;
 mod case;
 mod docker;
+mod geometry;
 mod openfoam;
+mod polymesh;
+mod tetmesh;
 mod verification;
 
 pub use case::*;
