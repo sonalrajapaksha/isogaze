@@ -7,6 +7,7 @@ import gmsh
 INVALID_REQUEST = 65
 UNSUPPORTED_VERSION = 78
 MESH_TAG_OFFSET = 1
+MESH_ADAPT = 1
 
 
 def stop(status, message):
@@ -117,8 +118,11 @@ def main():
             gmsh.model.addPhysicalGroup(dimension, tags, index + MESH_TAG_OFFSET)
 
     gmsh.option.setNumber("Mesh.MeshSizeMax", job["maximum_size_m"])
-    gmsh.option.setNumber("Mesh.ElementOrder", job["element_order"])
+    gmsh.option.setNumber("Mesh.Algorithm", MESH_ADAPT)
+    gmsh.option.setNumber("Mesh.OptimizeNetgen", 1)
     gmsh.model.mesh.generate(3)
+    gmsh.model.mesh.optimize("Netgen")
+    gmsh.model.mesh.setOrder(job["element_order"])
     gmsh.option.setNumber("Mesh.MshFileVersion", 2.2)
     gmsh.option.setNumber("Mesh.Binary", 0)
     gmsh.option.setNumber("Mesh.SaveAll", 0)

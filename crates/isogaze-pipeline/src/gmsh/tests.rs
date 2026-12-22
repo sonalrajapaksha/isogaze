@@ -234,6 +234,43 @@ fn print_distribution(mesh: &VolumeMesh) {
 }
 
 #[test]
+fn step_meshes_meet_the_verification_limits_at_three_sizes() {
+    let Some(docker) = gmsh() else {
+        return;
+    };
+    for (name, sizes) in [
+        ("cantilever.json", [0.02, 0.015, 0.01]),
+        ("pipe.json", [0.0016, 0.0012, 0.001]),
+    ] {
+        for size in sizes {
+            let source = MeshJob::read(&fixtures().join(name)).unwrap();
+            let mut request = source.request().clone();
+            request.maximum_size_m = size;
+            let result = run(&docker, &MeshJob::new(request, &fixtures()).unwrap()).unwrap();
+            println!(
+                "{name} at {size} m on {}: {} elements, {:?}",
+                result.provenance.platform,
+                result.mesh.cells().len(),
+                result.quality
+            );
+            match result.quality {
+                MeshQuality::Calculix(quality) => {
+                    assert!(quality.minimum_scaled_jacobian >= 0.2);
+                    assert!(quality.maximum_distortion <= 0.75);
+                    assert!(quality.maximum_aspect_ratio <= 20.);
+                }
+                MeshQuality::OpenFoam(quality) => {
+                    assert!(quality.minimum_volume_m3 > 0.);
+                    assert!(quality.maximum_non_orthogonality_deg <= 70.);
+                    assert!(quality.maximum_skewness <= 4.);
+                    assert!(quality.maximum_aspect_ratio <= 250.);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn step_cantilever_bends_correctly_in_calculix() {
     let Some(docker) = gmsh_and(Solver::Calculix) else {
         return;
