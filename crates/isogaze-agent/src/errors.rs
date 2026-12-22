@@ -40,11 +40,13 @@ impl ToolError {
     }
 
     pub(crate) fn solve(error: isogaze_pipeline::SolveError) -> Self {
-        use isogaze_pipeline::SolveError;
+        use isogaze_pipeline::{CaseError, SolveError};
         Self::new(
             match error {
-                SolveError::Unavailable(_) | SolveError::Unsupported(_) => ErrorCode::Unsupported,
-                SolveError::InvalidCase(_) => ErrorCode::InvalidInput,
+                SolveError::Unavailable(_)
+                | SolveError::Unsupported(_)
+                | SolveError::Case(CaseError::UnsupportedVersion { .. }) => ErrorCode::Unsupported,
+                SolveError::InvalidCase(_) | SolveError::Case(_) => ErrorCode::InvalidInput,
                 SolveError::Cancelled => ErrorCode::Cancelled,
                 SolveError::Budget(_) => ErrorCode::BudgetRefused,
                 SolveError::Failed(_) | SolveError::Io(_) => ErrorCode::ToolFailed,

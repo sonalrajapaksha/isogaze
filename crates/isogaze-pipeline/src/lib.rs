@@ -1,8 +1,10 @@
 mod calculix;
+mod case;
 mod docker;
 mod openfoam;
 mod verification;
 
+pub use case::*;
 pub use docker::Docker;
 use isogaze_core::{
     Dataset,
@@ -11,7 +13,7 @@ use isogaze_core::{
 use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
-    io::{self, Read, Write},
+    io::{self, Write},
     path::Path,
     time::Duration,
 };
@@ -28,6 +30,8 @@ pub enum SolveError {
     Unsupported(String),
     #[error("invalid case: {0}")]
     InvalidCase(String),
+    #[error("invalid case: {0}")]
+    Case(#[from] CaseError),
     #[error("solve cancelled")]
     Cancelled,
     #[error("solver resource limit exceeded: {0}")]
@@ -99,12 +103,19 @@ pub enum Physics {
 
 impl Case {
     pub fn read(path: &Path) -> Result<Self, SolveError> {
-        let mut bytes = Vec::new();
-        File::open(path)?.take(16_385).read_to_end(&mut bytes)?;
-        if bytes.len() > 16_384 {
-            return Err(SolveError::InvalidCase("case exceeds 16 KiB".into()));
+        Self::parse(&case::read_document(path)?)
+    }
+
+    fn parse(bytes: &[u8]) -> Result<Self, SolveError> {
+        match case::document_version(bytes)? {
+            1 => {}
+            version => {
+                return Err(SolveError::Unsupported(format!(
+                    "case version {version} needs an exported mesh, prepare it with `isogaze case write`"
+                )));
+            }
         }
-        let case: Self = serde_json::from_slice(&bytes)
+        let case: Self = serde_json::from_slice(bytes)
             .map_err(|error| SolveError::InvalidCase(error.to_string()))?;
         case.validate()?;
         Ok(case)
