@@ -1,10 +1,11 @@
 mod instrument;
 mod review;
 mod specimens;
+mod workspace;
 
 use eframe::egui::{self, Frame, Margin, RichText, Stroke, Ui};
-use isogaze_desktop::design::{Control, ControlState, Metrics, Palette, Theme, measurement};
-use isogaze_desktop::workspace::COMMAND_PALETTE_ENTRIES;
+use isogaze_desktop::design::{Control, ControlState, Metrics, Palette, Theme};
+use isogaze_desktop::workspace::{PaletteCommand, filter_palette_commands};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
@@ -22,10 +23,15 @@ pub enum Screen {
     Compare,
     Agent,
     Gallery,
+    GallerySurfaces,
+    StudySide,
+    StudyBench,
+    StudyRail,
+    Grid,
 }
 
 impl Screen {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Viewport,
         Self::Catalog,
         Self::Pipeline,
@@ -40,7 +46,10 @@ impl Screen {
         Self::Compare,
         Self::Agent,
         Self::Gallery,
+        Self::GallerySurfaces,
     ];
+
+    pub const STUDIES: [Self; 3] = [Self::StudySide, Self::StudyBench, Self::StudyRail];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -58,6 +67,11 @@ impl Screen {
             Self::Compare => "Iteration Comparison",
             Self::Agent => "Agent Review",
             Self::Gallery => "Component Gallery",
+            Self::GallerySurfaces => "Structure Gallery",
+            Self::StudySide => "Side bay",
+            Self::StudyBench => "Bench console",
+            Self::StudyRail => "Retractable rail",
+            Self::Grid => "Grid overlay",
         }
     }
 
@@ -77,194 +91,71 @@ impl Screen {
             Self::Compare => "iteration-comparison",
             Self::Agent => "agent-review",
             Self::Gallery => "gallery",
+            Self::GallerySurfaces => "gallery-surfaces",
+            Self::StudySide => "01-side-bay",
+            Self::StudyBench => "02-bench-console",
+            Self::StudyRail => "03-retractable-rail",
+            Self::Grid => "grid-overlay",
         }
     }
 }
 
 pub fn draw(ui: &mut Ui, screen: Screen, theme: Theme) {
-    let palette = theme.palette();
+    let p = theme.palette();
     let compact = ui.available_width() < 1000.0;
-    if screen == Screen::Gallery {
-        egui::CentralPanel::default()
-            .show(ui, |ui| specimens::gallery(ui, palette, theme, compact));
+    if Screen::STUDIES.contains(&screen) {
+        workspace::study(ui, screen, p);
         return;
     }
-    egui::Panel::top("design_toolbar")
-        .frame(strip(palette.chassis))
-        .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Isogaze").strong().size(Metrics::HEADING));
-                ui.separator();
-                ui.label("Elbow flow");
-                ui.separator();
-                buttons(
-                    ui,
-                    palette,
-                    &["Open…", "Native Picker", "Add Filter", "Undo", "Redo"],
-                );
-                if compact {
-                    ui.menu_button("File…", |ui| {
-                        buttons(ui, palette, &["Save", "Reopen", "Export"]);
-                    });
-                } else {
-                    buttons(ui, palette, &["Save", "Reopen", "Export"]);
-                }
-                buttons(
-                    ui,
-                    palette,
-                    &[
-                        "Commands",
-                        "Layout",
-                        if theme == Theme::Dark {
-                            "Dark"
-                        } else {
-                            "Light"
-                        },
-                    ],
-                );
-            });
-        });
-    egui::Panel::bottom("design_tasks")
-        .frame(strip(palette.chassis))
-        .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                button(
-                    ui,
-                    palette,
-                    if screen == Screen::Tasks {
-                        "Hide Tasks [J]"
-                    } else {
-                        "Show Tasks [J]"
-                    },
-                    ControlState::Ready,
-                );
-                ui.monospace("3 jobs");
-                ui.separator();
-                ui.label("Running · Solve");
-                ui.monospace("rev 012");
-                button(ui, palette, "Cancel [X]", ControlState::Ready);
-            });
-            if screen == Screen::Tasks {
-                tasks(ui);
-            }
-        });
-    egui::Panel::bottom("design_time")
-        .frame(strip(palette.panel))
-        .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.vertical(|ui| {
-                    isogaze_desktop::design::time_index(ui, palette, 24, 51, "0.460", "s");
-                });
-                ui.separator();
-                buttons(ui, palette, &["|<", "< [", "Play", "> ]"]);
-                let mut looping = true;
-                ui.checkbox(&mut looping, "Loop");
-                let mut frame = 23;
-                ui.scope(|ui| {
-                    ui.spacing_mut().slider_width = if compact { 64.0 } else { 100.0 };
-                    isogaze_desktop::design::time_slider(
-                        ui,
-                        palette,
-                        egui::Slider::new(&mut frame, 0..=50).show_value(false),
-                        true,
-                    );
-                });
-                ui.menu_button("Physical…", |ui| {
-                    buttons(ui, palette, &["Physical", "Index"])
-                });
-                buttons(ui, palette, &["Seek", "Quality: Exact"]);
-            });
-        });
-    egui::Panel::top("design_dock_tabs")
-        .frame(strip(palette.chassis))
-        .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                let active = match screen {
-                    Screen::Tasks | Screen::Commands | Screen::Open => Screen::Viewport,
-                    _ => screen,
-                };
-                let primary = [
-                    Screen::Viewport,
-                    Screen::Catalog,
-                    Screen::Pipeline,
-                    Screen::Inspector,
-                    Screen::Plot,
-                    Screen::Analysis,
-                ];
-                let evidence = [
-                    Screen::Status,
-                    Screen::Report,
-                    Screen::Compare,
-                    Screen::Agent,
-                ];
-                for tab in primary {
-                    tab_button(ui, palette, tab, active);
-                }
-                if compact {
-                    let label = if evidence.contains(&active) {
-                        active.title()
-                    } else {
-                        "Evidence"
-                    };
-                    ui.menu_button(format!("{label}…"), |ui| {
-                        for tab in evidence {
-                            tab_button(ui, palette, tab, active);
-                        }
-                    });
-                } else {
-                    ui.separator();
-                    for tab in evidence {
-                        tab_button(ui, palette, tab, active);
-                    }
-                }
-            });
-        });
+    if screen == Screen::GallerySurfaces {
+        egui::CentralPanel::default().show(ui, |ui| specimens::surfaces(ui, p, compact));
+        return;
+    }
+    if screen == Screen::Gallery {
+        egui::CentralPanel::default().show(ui, |ui| specimens::gallery(ui, p, theme, compact));
+        return;
+    }
+
     let scene = matches!(
         screen,
-        Screen::Viewport | Screen::Tasks | Screen::Commands | Screen::Open
+        Screen::Viewport | Screen::Tasks | Screen::Open | Screen::Commands
     );
-    if scene && !compact {
-        egui::Panel::left("design_pipeline")
-            .default_size(212.0)
-            .frame(strip(palette.panel))
+    workspace::command_bar(ui, p, theme, scene, compact);
+    if scene {
+        workspace::show(ui, p, theme, compact, screen == Screen::Tasks);
+    } else {
+        egui::CentralPanel::default()
+            .frame(strip(p.panel))
             .show(ui, |ui| {
-                instrument::pipeline(ui, palette, true);
-            });
-        egui::Panel::right("design_inspector")
-            .default_size(236.0)
-            .frame(strip(palette.panel))
-            .show(ui, |ui| {
-                instrument::inspector(ui, palette, true);
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| match screen {
+                        Screen::Catalog => instrument::catalog(ui, p),
+                        Screen::Pipeline => workspace::pipeline_page(ui, p),
+                        Screen::Inspector => workspace::inspector_page(ui, p),
+                        Screen::Plot => instrument::plot(ui, p, compact),
+                        Screen::Analysis => instrument::analysis(ui, p),
+                        Screen::Status => review::status(ui, p, compact),
+                        Screen::Report | Screen::Grid => {
+                            review::report(ui, p, compact, screen == Screen::Grid)
+                        }
+                        Screen::Compare => review::compare(ui, p, compact),
+                        Screen::Agent => review::agent(ui, p, compact),
+                        _ => unreachable!(),
+                    });
             });
     }
-    egui::CentralPanel::default()
-        .frame(strip(palette.panel))
-        .show(ui, |ui| {
-            if scene {
-                instrument::viewport(ui, palette, compact);
-                return;
-            }
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| match screen {
-                    Screen::Catalog => instrument::catalog(ui, palette),
-                    Screen::Pipeline => instrument::pipeline(ui, palette, false),
-                    Screen::Inspector => instrument::inspector(ui, palette, false),
-                    Screen::Plot => instrument::plot(ui, palette, compact),
-                    Screen::Analysis => instrument::analysis(ui, palette),
-                    Screen::Status => review::status(ui, palette, compact),
-                    Screen::Report => review::report(ui, palette, compact),
-                    Screen::Compare => review::compare(ui, palette, compact),
-                    Screen::Agent => review::agent(ui, palette, compact),
-                    _ => unreachable!(),
-                });
-        });
     if screen == Screen::Commands {
-        commands(ui, palette);
+        commands(ui, p);
     }
     if screen == Screen::Open {
-        open(ui, palette);
+        open(ui, p);
     }
+}
+
+pub fn select_screen(ui: &Ui, screen: Screen) {
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(egui::Id::unique("screen_request"), Some(screen)));
 }
 
 fn strip(fill: egui::Color32) -> Frame {
@@ -283,32 +174,20 @@ fn buttons(ui: &mut Ui, colors: Palette, labels: &[&str]) {
     }
 }
 
-fn tab_button(ui: &mut Ui, colors: Palette, screen: Screen, active: Screen) {
-    button(
-        ui,
-        colors,
-        screen.title(),
-        if screen == active {
-            ControlState::Selected
-        } else {
-            ControlState::Ready
-        },
-    );
-}
-
 fn group(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
     ui.add_space(Metrics::GAP);
-    ui.strong(title);
+    ui.label(RichText::new(title).size(Metrics::SECTION).strong());
     ui.separator();
     add(ui);
 }
 
 fn field(ui: &mut Ui, title: &str, initial: &str, width: f32) -> egui::Response {
     let mut value = initial.to_owned();
-    ui.horizontal_wrapped(|ui| {
-        let label = ui.label(title);
+    ui.horizontal(|ui| {
+        let label =
+            isogaze_desktop::design::field_label(ui, title, egui::vec2(132.0, Metrics::CONTROL));
         ui.add_sized(
-            [width.min(ui.available_width().max(108.0)), Metrics::CONTROL],
+            [width.min(ui.available_width()), Metrics::CONTROL],
             egui::TextEdit::singleline(&mut value),
         )
         .labelled_by(label.id)
@@ -326,28 +205,90 @@ fn overlay(ui: &Ui, colors: Palette, title: &str, width: f32, add: impl FnOnce(&
 }
 
 fn commands(ui: &Ui, colors: Palette) {
-    overlay(ui, colors, "Command Palette", 488.0, |ui| {
-        let search = field(ui, "Command", "run", 360.0);
-        search.request_focus();
+    overlay(ui, colors, "Command Palette", 528.0, |ui| {
+        let query_id = egui::Id::unique("preview_command_query");
+        let mut query = ui
+            .ctx()
+            .data(|data| data.get_temp::<String>(query_id))
+            .unwrap_or_else(|| "run".to_owned());
+        let first_show = !ui
+            .ctx()
+            .data(|data| data.get_temp::<bool>(query_id.with("opened")))
+            .unwrap_or(false);
+        let response = ui.add_sized(
+            [ui.available_width(), 32.0],
+            egui::TextEdit::singleline(&mut query).hint_text("Search commands"),
+        );
+        ui.ctx()
+            .accesskit_node_builder(response.id, |node| node.set_label("Command palette search"));
+        if first_show {
+            response.request_focus();
+        }
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(query_id, query.clone());
+            data.insert_temp(query_id.with("opened"), true);
+        });
+        let matches = filter_palette_commands(&query);
+        let mut chosen = None;
         ui.separator();
-        for (index, item) in COMMAND_PALETTE_ENTRIES
-            .iter()
-            .filter(|item| item.label.starts_with("Run"))
-            .enumerate()
-        {
-            ui.horizontal_wrapped(|ui| {
-                button(
-                    ui,
-                    colors,
-                    item.label,
-                    if index == 0 {
-                        ControlState::Selected
-                    } else {
-                        ControlState::Ready
-                    },
-                );
-                ui.monospace(item.shortcut);
+        egui::ScrollArea::vertical()
+            .max_height(220.0)
+            .show(ui, |ui| {
+                for (index, item) in matches.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        if button(
+                            ui,
+                            colors,
+                            item.label,
+                            if index == 0 {
+                                ControlState::Selected
+                            } else {
+                                ControlState::Ready
+                            },
+                        )
+                        .clicked()
+                        {
+                            chosen = Some(item.command);
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.monospace(item.shortcut)
+                        });
+                    });
+                }
+                if matches.is_empty() {
+                    ui.weak("No matching commands");
+                }
             });
+        if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            chosen = matches.first().map(|item| item.command);
+        }
+        if let Some(command) = chosen {
+            let destination = match command {
+                PaletteCommand::OpenDialog | PaletteCommand::OpenNativePicker => Screen::Open,
+                PaletteCommand::RunExactWorkflow
+                | PaletteCommand::SaveProject
+                | PaletteCommand::ReopenProject
+                | PaletteCommand::ExportExact => Screen::Analysis,
+                PaletteCommand::RunExactGraph
+                | PaletteCommand::RunPreviewGraph
+                | PaletteCommand::AddSliceFilter
+                | PaletteCommand::AddSurfaceFilter
+                | PaletteCommand::AddThresholdFilter
+                | PaletteCommand::AddProbeFilter
+                | PaletteCommand::AddContourFilter => Screen::Pipeline,
+                PaletteCommand::ToggleTasksDrawer | PaletteCommand::CancelActiveJob => {
+                    Screen::Tasks
+                }
+                PaletteCommand::FocusPipelineStatus => Screen::Status,
+                PaletteCommand::FocusVerificationReport => Screen::Report,
+                PaletteCommand::FocusIterationComparison => Screen::Compare,
+                PaletteCommand::FocusAgentReview => Screen::Agent,
+                _ => Screen::Viewport,
+            };
+            select_screen(ui, destination);
+        }
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            select_screen(ui, Screen::Viewport);
         }
         ui.add_space(Metrics::GAP);
         ui.weak("Enter  Run first match    ·    Esc  Dismiss");
@@ -371,30 +312,4 @@ fn open(ui: &Ui, colors: Palette) {
             ui.horizontal_wrapped(|ui| buttons(ui, colors, &["Locate…", "Remove"]));
         });
     });
-}
-
-fn tasks(ui: &mut Ui) {
-    ui.separator();
-    for (job, detail, timing) in [
-        ("Solve", "Running · Exact · rev 012", "Elapsed 6.24 s"),
-        (
-            "Import elbow",
-            "Complete · Exact · rev 011",
-            "Read 84.0 MiB",
-        ),
-        (
-            "Slice plane",
-            "Cancelled · Preview · rev 010",
-            "Elapsed 0.19 s",
-        ),
-    ] {
-        ui.horizontal_wrapped(|ui| {
-            ui.strong(job);
-            ui.label(detail);
-            ui.monospace(timing);
-        });
-    }
-    ui.separator();
-    measurement(ui, "Memory", "284", "MiB");
-    ui.weak("Metal device · retained output rev 011");
 }

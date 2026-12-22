@@ -91,13 +91,24 @@ impl eframe::App for Gallery {
                 egui::ComboBox::from_id_salt("gallery_screen")
                     .selected_text(self.screen.title())
                     .show_ui(ui, |ui| {
-                        for screen in preview::Screen::ALL {
+                        for screen in preview::Screen::ALL
+                            .into_iter()
+                            .chain([preview::Screen::Grid])
+                        {
                             ui.selectable_value(&mut self.screen, screen, screen.title());
                         }
                     });
                 ui.selectable_value(&mut self.theme, Theme::Light, "Light");
                 ui.selectable_value(&mut self.theme, Theme::Dark, "Dark");
             });
+        }
+        if self.capture_dir.is_none()
+            && let Some(screen) = ctx.data_mut(|data| {
+                data.remove_temp::<Option<preview::Screen>>(egui::Id::unique("screen_request"))
+                    .flatten()
+            })
+        {
+            self.screen = screen;
         }
         preview::draw(ui, self.screen, self.theme);
     }
@@ -120,12 +131,38 @@ fn main() -> eframe::Result {
     let mut captures = Vec::new();
     if let Some(dir) = &capture_dir {
         fs::create_dir_all(dir).map_err(|error| eframe::Error::AppCreation(Box::new(error)))?;
-        for theme in [Theme::Light, Theme::Dark] {
-            for size in [Metrics::DEFAULT_SIZE, Metrics::COMPACT_SIZE] {
-                for screen in preview::Screen::ALL {
-                    if theme == Theme::Light
-                        || matches!(screen, preview::Screen::Gallery | preview::Screen::Viewport)
+        if std::env::args_os()
+            .nth(2)
+            .is_some_and(|mode| mode == "--studies")
+        {
+            for screen in preview::Screen::STUDIES {
+                captures.push(Capture {
+                    screen,
+                    theme: Theme::Light,
+                    size: Metrics::DEFAULT_SIZE,
+                });
+            }
+        } else {
+            for theme in [Theme::Light, Theme::Dark] {
+                for size in [Metrics::DEFAULT_SIZE, Metrics::COMPACT_SIZE] {
+                    for screen in preview::Screen::ALL
+                        .into_iter()
+                        .chain([preview::Screen::Grid])
                     {
+                        if std::env::args_os()
+                            .nth(2)
+                            .is_some_and(|mode| mode == "--check")
+                            && !matches!(
+                                screen,
+                                preview::Screen::Viewport
+                                    | preview::Screen::Grid
+                                    | preview::Screen::Gallery
+                                    | preview::Screen::GallerySurfaces
+                                    | preview::Screen::Agent
+                            )
+                        {
+                            continue;
+                        }
                         captures.push(Capture {
                             screen,
                             theme,

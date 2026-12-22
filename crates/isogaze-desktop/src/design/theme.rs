@@ -40,7 +40,13 @@ impl Metrics {
     pub const CORNER: CornerRadius = CornerRadius::same(2);
     pub const CAPTION: f32 = 12.0;
     pub const BODY: f32 = 14.0;
-    pub const HEADING: f32 = 18.0;
+    pub const HEADING: f32 = 24.0;
+    pub const SECTION: f32 = 16.0;
+    pub const READOUT: f32 = 36.0;
+    pub const ROW: f32 = 32.0;
+    pub const BAY: f32 = 248.0;
+    pub const COMMAND_BAR: f32 = 48.0;
+    pub const TRANSPORT: f32 = 64.0;
     pub const DEFAULT_SIZE: [f32; 2] = [1280.0, 800.0];
     pub const COMPACT_SIZE: [f32; 2] = [720.0, 640.0];
 }
@@ -245,6 +251,8 @@ mod tests {
     fn semantic_foregrounds_meet_aa_across_surfaces() {
         for theme in [Theme::Light, Theme::Dark] {
             let p = theme.palette();
+            assert!(contrast(p.field, p.accent) >= 4.5);
+            assert!(contrast(p.field, p.ink) >= 4.5);
             for bg in [p.chassis, p.panel, p.field, p.hover, p.pressed, p.selected] {
                 for fg in [p.ink, p.secondary, p.accent, p.pass, p.fault] {
                     assert!(contrast(fg, bg) >= 4.5, "{theme:?} {fg:?} on {bg:?}");

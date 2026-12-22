@@ -12,6 +12,26 @@ pub enum ControlState {
     Error,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ControlKind {
+    Primary,
+    #[default]
+    Quiet,
+    Key,
+    Tab,
+    Segment,
+    Tree,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ControlPhase {
+    #[default]
+    Rest,
+    Hover,
+    Pressed,
+    Focus,
+}
+
 pub struct Control<'a> {
     pub label: &'a str,
     pub state: ControlState,
@@ -19,6 +39,20 @@ pub struct Control<'a> {
 
 impl Control<'_> {
     pub fn show(self, ui: &mut Ui, colors: Palette) -> Response {
+        self.show_kind(ui, colors, ControlKind::Quiet)
+    }
+
+    pub fn show_kind(self, ui: &mut Ui, colors: Palette, kind: ControlKind) -> Response {
+        self.show_phase(ui, colors, kind, ControlPhase::Rest)
+    }
+
+    pub fn show_phase(
+        self,
+        ui: &mut Ui,
+        colors: Palette,
+        kind: ControlKind,
+        phase: ControlPhase,
+    ) -> Response {
         let (visible, ink) = match self.state {
             ControlState::Loading => (format!("{} · Working", self.label), colors.secondary),
             ControlState::Error => (format!("{} · Retry", self.label), colors.fault),
@@ -27,44 +61,102 @@ impl Control<'_> {
         };
         let selected = self.state == ControlState::Selected;
         let enabled = !matches!(self.state, ControlState::Disabled | ControlState::Loading);
-        let button = egui::Button::new(RichText::new(visible).color(ink))
-            .selected(selected)
-            .min_size(Vec2::splat(Metrics::CONTROL));
-        let response = if enabled {
-            ui.add(button)
-        } else {
-            ui.scope(|ui| {
+        let primary = kind == ControlKind::Primary && enabled && !selected;
+        let response = ui
+            .scope(|ui| {
                 let visuals = ui.visuals_mut();
-                visuals.disabled_alpha = 1.0;
-                visuals.widgets.noninteractive.weak_bg_fill = colors.chassis;
-                visuals.widgets.noninteractive.bg_stroke =
-                    Stroke::new(Metrics::DIVIDER, colors.edge);
-                ui.add_enabled(false, button)
+                let widget = &mut visuals.widgets;
+                if !enabled {
+                    visuals.disabled_alpha = 1.0;
+                    widget.noninteractive.weak_bg_fill = colors.chassis;
+                }
+                let (base_fill, edge) = match kind {
+                    ControlKind::Primary if primary => (colors.accent, Stroke::NONE),
+                    ControlKind::Key => (colors.field, Stroke::new(1.0, colors.edge)),
+                    ControlKind::Segment => (colors.chassis, Stroke::NONE),
+                    _ => (egui::Color32::TRANSPARENT, Stroke::NONE),
+                };
+                widget.inactive.weak_bg_fill = match phase {
+                    ControlPhase::Pressed if primary => colors.ink,
+                    ControlPhase::Hover if !primary => colors.hover,
+                    ControlPhase::Pressed if !primary => colors.pressed,
+                    _ => base_fill,
+                };
+                widget.inactive.bg_stroke = edge;
+                widget.hovered.bg_stroke = edge;
+                widget.active.bg_stroke = edge;
+                widget.noninteractive.bg_stroke = Stroke::NONE;
+                if primary {
+                    widget.hovered.weak_bg_fill = colors.accent;
+                    widget.active.weak_bg_fill = colors.ink;
+                }
+                let mut text =
+                    RichText::new(visible).color(if primary { colors.field } else { ink });
+                if primary || (selected && kind != ControlKind::Segment) {
+                    text = text.strong();
+                }
+                let button = egui::Button::new(text)
+                    .selected(selected)
+                    .frame(true)
+                    .min_size(Vec2::splat(Metrics::CONTROL));
+                ui.add_enabled(enabled, button)
             })
-            .inner
-        };
-        if selected {
-            let edge = response.rect.left_bottom() + egui::vec2(4.0, -3.0);
+            .inner;
+        if kind == ControlKind::Key && enabled {
+            let baseline = response.rect.bottom() - 2.0;
+            let pressed = response.is_pointer_button_down_on() || phase == ControlPhase::Pressed;
             ui.painter().hline(
-                edge.x..=(response.rect.right() - 4.0),
-                edge.y,
-                Stroke::new(Metrics::FOCUS, colors.accent),
+                (response.rect.left() + 2.0)..=(response.rect.right() - 2.0),
+                if pressed { baseline - 1.0 } else { baseline },
+                Stroke::new(if pressed { 1.0 } else { 2.0 }, colors.edge),
             );
         }
-        focus_ring(ui, &response, colors);
+        if selected {
+            if kind == ControlKind::Tree {
+                ui.painter().vline(
+                    response.rect.left() + 1.0,
+                    response.rect.y_range(),
+                    Stroke::new(2.0, colors.accent),
+                );
+            } else {
+                let edge = response.rect.left_bottom() + egui::vec2(4.0, -3.0);
+                ui.painter().hline(
+                    edge.x..=(response.rect.right() - 4.0),
+                    edge.y,
+                    Stroke::new(Metrics::FOCUS, colors.accent),
+                );
+            }
+        }
+        if primary && (response.has_focus() || phase == ControlPhase::Focus) {
+            ui.painter().rect_stroke(
+                response.rect.shrink(3.0),
+                Metrics::CORNER,
+                Stroke::new(2.0, colors.field),
+                StrokeKind::Inside,
+            );
+        }
+        if phase == ControlPhase::Focus {
+            paint_focus(ui, response.rect, colors);
+        } else {
+            focus_ring(ui, &response, colors);
+        }
         response
     }
 }
 
 pub fn focus_ring(ui: &Ui, response: &Response, colors: Palette) {
     if response.has_focus() {
-        ui.painter().rect_stroke(
-            response.rect,
-            Metrics::CORNER,
-            Stroke::new(Metrics::FOCUS, colors.accent),
-            StrokeKind::Inside,
-        );
+        paint_focus(ui, response.rect.expand(2.0), colors);
     }
+}
+
+fn paint_focus(ui: &Ui, rect: egui::Rect, colors: Palette) {
+    ui.painter().rect_stroke(
+        rect,
+        Metrics::CORNER,
+        Stroke::new(Metrics::FOCUS, colors.accent),
+        StrokeKind::Inside,
+    );
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
