@@ -1,0 +1,344 @@
+use std::path::PathBuf;
+
+use eframe::egui;
+use isogaze_verify::{Evidence, ReportCheck, ResultKind, Verdict, VerificationReport};
+use serde_json::Value;
+
+const MAX_DISPLAY_TEXT: usize = 240;
+const MAX_CHECKS_DISPLAY: usize = 64;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VerificationPanelAction {
+    None,
+    Refresh(PathBuf),
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct VerificationPanelState {
+    pub project_path: Option<PathBuf>,
+    pub report: Option<VerificationReport>,
+    pub error: Option<String>,
+    pub unfinished_run: bool,
+    pub loading: bool,
+    pub selected_check: usize,
+}
+
+impl VerificationPanelState {
+    pub fn set_loading(&mut self, path: PathBuf) {
+        self.project_path = Some(path);
+        self.loading = true;
+        self.error = None;
+    }
+
+    pub fn apply_report(
+        &mut self,
+        project_path: PathBuf,
+        report: Result<VerificationReport, String>,
+        unfinished_run: bool,
+    ) {
+        self.project_path = Some(project_path);
+        self.unfinished_run = unfinished_run;
+        self.loading = false;
+        match report {
+            Ok(r) => {
+                self.report = Some(r);
+                self.error = None;
+            }
+            Err(err) => {
+                self.report = None;
+                self.error = Some(sanitize_text(&err));
+            }
+        }
+        self.selected_check = 0;
+    }
+
+    pub fn ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> VerificationPanelAction {
+        let mut action = VerificationPanelAction::None;
+
+        ui.horizontal(|ui| {
+            ui.heading("Verification Report");
+            if let Some(path) = &self.project_path {
+                let btn = ui.button("Reload Report");
+                ctx.accesskit_node_builder(btn.id, |node| {
+                    node.set_label("Reload verification report");
+                });
+                if btn.clicked() && !self.loading {
+                    action = VerificationPanelAction::Refresh(path.clone());
+                }
+            }
+        });
+
+        if self.loading {
+            ui.label("[LOADING] Reading verification report...");
+        }
+
+        if self.unfinished_run {
+            ui.colored_label(
+                egui::Color32::from_rgb(245, 190, 70),
+                "[UNFINISHED] The last pipeline run did not finish, so no current report is available.",
+            );
+        }
+
+        if let Some(err) = &self.error {
+            if !self.unfinished_run {
+                ui.colored_label(
+                    egui::Color32::from_rgb(240, 100, 100),
+                    format!("[UNAVAILABLE] {}", sanitize_text(err)),
+                );
+            }
+            return action;
+        }
+
+        let Some(report) = &self.report else {
+            ui.weak("Open a verified project to inspect its Phase 06 verification checks.");
+            return action;
+        };
+
+        let (overall_badge, verdict_color) = verdict_badge(report.verdict);
+        ui.horizontal(|ui| {
+            let banner =
+                ui.colored_label(verdict_color, format!("Overall Verdict: {overall_badge}"));
+            ctx.accesskit_node_builder(banner.id, |node| {
+                node.set_label(format!("Overall verification verdict: {overall_badge}"));
+            });
+            ui.weak(format!("Kind: {}", result_kind_label(report.kind)));
+        });
+
+        ui.horizontal_wrapped(|ui| {
+            ui.weak(format!(
+                "Case: {}",
+                sanitize_text(&report.provenance.case_id)
+            ));
+            ui.weak("·");
+            ui.weak(format!(
+                "Solver: {}",
+                sanitize_text(&report.provenance.solver_version)
+            ));
+            ui.weak("·");
+            let sha_prefix: String = report.result.source_sha256.chars().take(12).collect();
+            ui.weak(format!("Source SHA: {sha_prefix}"));
+        });
+
+        if let Some(override_info) = &report.mesh_quality_override {
+            ui.colored_label(
+                egui::Color32::from_rgb(245, 190, 70),
+                format!(
+                    "[OVERRIDE] Mesh accepted by {} at {}: {}",
+                    sanitize_text(&override_info.engineer),
+                    sanitize_text(&override_info.recorded_at),
+                    sanitize_text(&override_info.reason),
+                ),
+            );
+        }
+
+        ui.separator();
+
+        egui::ScrollArea::vertical()
+            .id_salt("verification_checks_scroll")
+            .show(ui, |ui| {
+                egui::Grid::new("verification_checks_grid")
+                    .num_columns(6)
+                    .striped(true)
+                    .spacing([10.0, 6.0])
+                    .show(ui, |ui| {
+                        ui.strong("Check");
+                        ui.strong("Verdict");
+                        ui.strong("Value");
+                        ui.strong("Limit");
+                        ui.strong("Units");
+                        ui.strong("Reason");
+                        ui.end_row();
+
+                        for (idx, check) in
+                            report.checks.iter().take(MAX_CHECKS_DISPLAY).enumerate()
+                        {
+                            let selected = self.selected_check == idx;
+                            let (badge, color) = verdict_badge(check.outcome.verdict);
+                            let (values_text, units_text) =
+                                format_evidence_values_and_units(&check.outcome.evidence);
+                            let limit_text = format_thresholds_summary(&check.thresholds);
+                            let reason_text = sanitize_text(&check.outcome.reason);
+
+                            let row = ui.selectable_label(
+                                selected,
+                                format!("{} (v{})", sanitize_text(&check.id), check.version),
+                            );
+                            ctx.accesskit_node_builder(row.id, |node| {
+                                node.set_label(check_accessible_label(
+                                    check,
+                                    &values_text,
+                                    &limit_text,
+                                    &units_text,
+                                ));
+                            });
+                            if row.clicked() {
+                                self.selected_check = idx;
+                            }
+
+                            ui.colored_label(color, badge);
+                            ui.label(values_text);
+                            ui.label(limit_text);
+                            ui.label(units_text);
+                            ui.label(reason_text);
+                            ui.end_row();
+                        }
+                    });
+
+                if !report.coverage.limitations.is_empty() {
+                    ui.separator();
+                    ui.strong("Coverage & Limitations");
+                    for lim in report.coverage.limitations.iter().take(16) {
+                        ui.weak(format!("• {}", sanitize_text(lim)));
+                    }
+                }
+            });
+
+        action
+    }
+}
+
+pub fn verdict_badge(verdict: Verdict) -> (&'static str, egui::Color32) {
+    match verdict {
+        Verdict::Pass => ("[PASS] Pass", egui::Color32::from_rgb(95, 200, 130)),
+        Verdict::Warn => ("[WARN] Warning", egui::Color32::from_rgb(245, 190, 70)),
+        Verdict::Fail => ("[FAIL] Fail", egui::Color32::from_rgb(240, 100, 100)),
+        Verdict::NotApplicable => (
+            "[N/A] Not Applicable",
+            egui::Color32::from_rgb(160, 165, 175),
+        ),
+    }
+}
+
+pub fn result_kind_label(kind: ResultKind) -> &'static str {
+    match kind {
+        ResultKind::SimpleFoamLaminarDuct => "OpenFOAM Laminar Duct",
+        ResultKind::CalculixLinearCantilever => "CalculiX Linear Cantilever",
+    }
+}
+
+pub fn format_evidence_values_and_units(evidence: &[Evidence]) -> (String, String) {
+    if evidence.is_empty() {
+        return ("—".to_string(), "—".to_string());
+    }
+    let vals: Vec<String> = evidence
+        .iter()
+        .take(4)
+        .map(|e| {
+            let v = match e.value {
+                Some(v) if v.abs() >= 1e4 || (v != 0.0 && v.abs() < 1e-3) => format!("{v:.3e}"),
+                Some(v) => format!("{v:.6}"),
+                None => "N/A".to_string(),
+            };
+            format!("{}={v}", sanitize_text(&e.quantity))
+        })
+        .collect();
+    let units: Vec<String> = evidence
+        .iter()
+        .take(4)
+        .map(|e| {
+            if e.unit.is_empty() {
+                "1".to_string()
+            } else {
+                sanitize_text(&e.unit)
+            }
+        })
+        .collect();
+    (
+        sanitize_text(&vals.join(", ")),
+        sanitize_text(&units.join(", ")),
+    )
+}
+
+pub fn format_thresholds_summary(thresholds: &Value) -> String {
+    match thresholds {
+        Value::Null => "—".to_string(),
+        Value::Object(map) if map.is_empty() => "—".to_string(),
+        Value::Object(map) => {
+            let parts: Vec<String> = map
+                .iter()
+                .take(4)
+                .map(|(k, v)| format!("{}={}", sanitize_text(k), format_json_scalar(v)))
+                .collect();
+            sanitize_text(&parts.join(", "))
+        }
+        other => format_json_scalar(other),
+    }
+}
+
+fn format_json_scalar(v: &Value) -> String {
+    match v {
+        Value::Null => "null".to_string(),
+        Value::Bool(b) => b.to_string(),
+        Value::Number(n) => {
+            if let Some(f) = n.as_f64() {
+                if f.abs() >= 1e4 || (f != 0.0 && f.abs() < 1e-3) {
+                    format!("{f:.3e}")
+                } else {
+                    format!("{f}")
+                }
+            } else {
+                n.to_string()
+            }
+        }
+        Value::String(s) => sanitize_text(s),
+        Value::Array(arr) => format!("[{} items]", arr.len()),
+        Value::Object(obj) => format!("{{{} fields}}", obj.len()),
+    }
+}
+
+pub fn check_accessible_label(
+    check: &ReportCheck,
+    values: &str,
+    limit: &str,
+    units: &str,
+) -> String {
+    let (badge, _) = verdict_badge(check.outcome.verdict);
+    format!(
+        "Check {}, {}, value {}, limit {}, units {}, reason {}",
+        sanitize_text(&check.id),
+        badge,
+        values,
+        limit,
+        units,
+        sanitize_text(&check.outcome.reason)
+    )
+}
+
+fn sanitize_text(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_control() && c != ' ' { ' ' } else { c })
+        .take(MAX_DISPLAY_TEXT)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn warnings_and_failures_have_non_color_signals_distinct_from_pass() {
+        let (pass_txt, pass_col) = verdict_badge(Verdict::Pass);
+        let (warn_txt, warn_col) = verdict_badge(Verdict::Warn);
+        let (fail_txt, fail_col) = verdict_badge(Verdict::Fail);
+        let (na_txt, _) = verdict_badge(Verdict::NotApplicable);
+
+        assert!(pass_txt.contains("[PASS]"));
+        assert!(warn_txt.contains("[WARN]"));
+        assert!(fail_txt.contains("[FAIL]"));
+        assert!(na_txt.contains("[N/A]"));
+        assert_ne!(pass_txt, warn_txt);
+        assert_ne!(pass_txt, fail_txt);
+        assert_ne!(warn_txt, fail_txt);
+        assert_ne!(pass_col, warn_col);
+        assert_ne!(pass_col, fail_col);
+    }
+
+    #[test]
+    fn untrusted_text_is_bounded_and_sanitized() {
+        let dirty = format!("ok\n\x1b[31m{}", "x".repeat(400));
+        let clean = sanitize_text(&dirty);
+        assert_eq!(clean.chars().count(), MAX_DISPLAY_TEXT);
+        assert!(!clean.contains('\n'));
+        assert!(!clean.contains('\x1b'));
+    }
+}

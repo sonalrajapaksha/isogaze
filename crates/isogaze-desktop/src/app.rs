@@ -20,6 +20,9 @@ use isogaze_core::{
 };
 
 use crate::catalog::{CatalogId, SortOrder, VirtualCatalog};
+use crate::comparison_panel::{
+    ComparisonPanelAction, ComparisonPanelState, ComparisonSlot, IterationSnapshot,
+};
 use crate::hooks::{
     DesktopHooks, ExportRequest, HookAction, HookCapabilities, HookContext, ProjectRestore,
     ProjectSnapshot,
@@ -30,12 +33,14 @@ use crate::native_open::{
     open_dataset_dialog_async,
 };
 use crate::outline::{FILTER_CATALOG, NodeStatus, PipelineOutline, node_summary, search_filters};
+use crate::pipeline_status_panel::{PipelineStatusAction, PipelineStatusState};
 use crate::render::{
     Camera, CameraMode, ColorMap, Framebuffer, PickResult, RenderQuality, RenderSnapshot,
     RepresentationMode, VectorDisplay, dataset_bounds, default_field_choice, field_stats,
     map_scalar_color, render_snapshot,
 };
 use crate::time::{TimeController, TimeInterpolationMode, TimeSeekMode};
+use crate::verification_panel::{VerificationPanelAction, VerificationPanelState};
 use crate::workflow_bridge::{from_core_quality, run_export_bundle, to_core_quality};
 use crate::workspace::{
     DockPane, LayoutPreset, PaletteCommand, ThemePreference, build_dock_state,
@@ -47,6 +52,9 @@ use crate::workspace::{
 pub struct DesktopConfig {
     pub title: String,
     pub initial_source: Option<PathBuf>,
+    pub compare_a: Option<PathBuf>,
+    pub compare_b: Option<PathBuf>,
+    pub focus_pane: Option<DockPane>,
     pub virtual_catalog_entries: usize,
     pub viewport_size: [f32; 2],
     pub smoke_mode: bool,
@@ -58,6 +66,9 @@ impl Default for DesktopConfig {
         Self {
             title: "Isogaze Desktop Preview (Phase 03)".to_string(),
             initial_source: None,
+            compare_a: None,
+            compare_b: None,
+            focus_pane: None,
             virtual_catalog_entries: 50_000,
             viewport_size: [1280.0, 800.0],
             smoke_mode: false,
@@ -176,6 +187,10 @@ pub struct DesktopApp {
     outline: PipelineOutline,
     filter_search: String,
     inspector_tab: InspectorTab,
+    pipeline_status: PipelineStatusState,
+    verification_panel: VerificationPanelState,
+    comparison_panel: ComparisonPanelState,
+    current_iteration: Option<IterationSnapshot>,
 
     time: TimeController,
     time_input_text: String,
@@ -304,6 +319,10 @@ impl DesktopApp {
             outline: PipelineOutline::new(),
             filter_search: String::new(),
             inspector_tab: InspectorTab::Parameters,
+            pipeline_status: PipelineStatusState::default(),
+            verification_panel: VerificationPanelState::default(),
+            comparison_panel: ComparisonPanelState::default(),
+            current_iteration: None,
 
             time: TimeController::default(),
             time_input_text: "0.0".to_string(),
@@ -369,6 +388,10 @@ impl DesktopApp {
             smoke_failure: None,
         };
 
+        let focus_pane = config.focus_pane;
+        let compare_a = config.compare_a.clone();
+        let compare_b = config.compare_b.clone();
+
         if auto_open {
             let startup_path = config
                 .initial_source
@@ -376,6 +399,15 @@ impl DesktopApp {
             if let Some(path) = startup_path {
                 app.open_path(path, Duration::ZERO);
             }
+        }
+        if let Some(a) = compare_a {
+            app.load_comparison_iteration(ComparisonSlot::Baseline, a);
+        }
+        if let Some(b) = compare_b {
+            app.load_comparison_iteration(ComparisonSlot::Candidate, b);
+        }
+        if let Some(pane) = focus_pane {
+            app.focus_dock_pane(pane);
         }
         app
     }
@@ -396,6 +428,14 @@ impl DesktopApp {
     }
 
     fn open_path(&mut self, path: PathBuf, delay: Duration) {
+        if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+        {
+            self.open_pipeline_project(path);
+            return;
+        }
         if let Err(err) = classify_source_path(&path) {
             self.status_banner = Some((err, true));
             return;
@@ -408,6 +448,58 @@ impl DesktopApp {
             Err(err) => {
                 self.status_banner = Some((format!("Failed to queue open job: {err}"), true));
             }
+        }
+    }
+
+    fn open_pipeline_project(&mut self, path: PathBuf) {
+        self.open_path_input = path.display().to_string();
+        self.pipeline_status.set_loading(path.clone());
+        self.verification_panel.set_loading(path.clone());
+        match self.jobs.submit_inspect_pipeline_project(path.clone()) {
+            Ok(_) => {
+                self.status_banner =
+                    Some((format!("Inspecting project {}...", path.display()), false));
+            }
+            Err(err) => {
+                self.pipeline_status.apply_error(err.clone());
+                self.verification_panel
+                    .apply_report(path, Err(err.clone()), false);
+                self.status_banner = Some((format!("Failed to queue inspect job: {err}"), true));
+            }
+        }
+    }
+
+    fn load_comparison_iteration(&mut self, slot: ComparisonSlot, path: PathBuf) {
+        self.comparison_panel.set_loading(slot, path.clone());
+        if let Err(err) = self
+            .jobs
+            .submit_load_comparison_iteration(slot, path.clone())
+        {
+            self.comparison_panel.apply_iteration(
+                slot,
+                IterationSnapshot {
+                    label: path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("project")
+                        .to_string(),
+                    project_path: Some(path),
+                    inputs: Vec::new(),
+                    results: Vec::new(),
+                    overall_verdict: None,
+                    stale: true,
+                    stale_reason: Some(err.clone()),
+                    report_error: Some(err),
+                },
+            );
+        }
+    }
+
+    pub fn focus_dock_pane(&mut self, pane: DockPane) {
+        if let Some(tab_path) = self.dock_state.find_tab(&pane) {
+            let _ = self.dock_state.set_active_tab(tab_path);
+            self.dock_state
+                .set_focused_node_and_surface(tab_path.node_path());
         }
     }
 
@@ -670,6 +762,35 @@ impl DesktopApp {
                         format!("Exported {count} verified exact artifact(s)"),
                         false,
                     ));
+                }
+                JobEvent::PipelineProjectInspected {
+                    project_path,
+                    snapshot,
+                    report,
+                    unfinished_run,
+                    iteration,
+                    ..
+                } => {
+                    self.pipeline_status.apply_snapshot(
+                        project_path.clone(),
+                        snapshot,
+                        unfinished_run,
+                    );
+                    self.verification_panel.apply_report(
+                        project_path.clone(),
+                        report,
+                        unfinished_run,
+                    );
+                    self.current_iteration = Some(*iteration);
+                    self.status_banner = Some((
+                        format!("Inspected project {}", project_path.display()),
+                        false,
+                    ));
+                }
+                JobEvent::ComparisonIterationLoaded {
+                    slot, iteration, ..
+                } => {
+                    self.comparison_panel.apply_iteration(slot, *iteration);
                 }
                 JobEvent::GraphCommitted {
                     graph,
@@ -1422,6 +1543,15 @@ impl DesktopApp {
             }
             PaletteCommand::CycleTheme => {
                 self.theme = self.theme.next();
+            }
+            PaletteCommand::FocusPipelineStatus => {
+                self.focus_dock_pane(DockPane::PipelineStatus);
+            }
+            PaletteCommand::FocusVerificationReport => {
+                self.focus_dock_pane(DockPane::VerificationReport);
+            }
+            PaletteCommand::FocusIterationComparison => {
+                self.focus_dock_pane(DockPane::IterationComparison);
             }
         }
     }
@@ -2570,6 +2700,9 @@ struct PendingUiActions {
     rebuild_snapshot: bool,
     mark_render_dirty: bool,
     hook_actions: Vec<HookAction>,
+    pipeline_action: Option<PipelineStatusAction>,
+    verification_action: Option<VerificationPanelAction>,
+    comparison_action: Option<ComparisonPanelAction>,
 }
 
 struct DesktopTabViewer<'a> {
@@ -2581,6 +2714,9 @@ struct DesktopTabViewer<'a> {
     outline: &'a mut PipelineOutline,
     filter_search: &'a mut String,
     inspector_tab: &'a mut InspectorTab,
+    pipeline_status: &'a mut PipelineStatusState,
+    verification_panel: &'a mut VerificationPanelState,
+    comparison_panel: &'a mut ComparisonPanelState,
     source_path: Option<&'a PathBuf>,
     source_kind: Option<SourceKind>,
     opened_source: Option<&'a Arc<OpenedSource>>,
@@ -2629,10 +2765,28 @@ impl TabViewer for DesktopTabViewer<'_> {
         match tab {
             DockPane::Catalog => self.ui_catalog(ui, &ctx),
             DockPane::Pipeline => self.ui_pipeline(ui),
+            DockPane::PipelineStatus => {
+                let act = self.pipeline_status.ui(ui, &ctx);
+                if act != PipelineStatusAction::None {
+                    self.actions.pipeline_action = Some(act);
+                }
+            }
             DockPane::Viewport => self.ui_viewport(ui, &ctx),
             DockPane::Inspector => self.ui_inspector(ui),
             DockPane::Plot => self.ui_plot(ui),
             DockPane::Analysis => self.ui_analysis(ui),
+            DockPane::VerificationReport => {
+                let act = self.verification_panel.ui(ui, &ctx);
+                if act != VerificationPanelAction::None {
+                    self.actions.verification_action = Some(act);
+                }
+            }
+            DockPane::IterationComparison => {
+                let act = self.comparison_panel.ui(ui, &ctx);
+                if act != ComparisonPanelAction::None {
+                    self.actions.comparison_action = Some(act);
+                }
+            }
         }
     }
 }
@@ -3453,6 +3607,9 @@ impl eframe::App for DesktopApp {
                 outline: &mut self.outline,
                 filter_search: &mut self.filter_search,
                 inspector_tab: &mut self.inspector_tab,
+                pipeline_status: &mut self.pipeline_status,
+                verification_panel: &mut self.verification_panel,
+                comparison_panel: &mut self.comparison_panel,
                 source_path: self.source_path.as_ref(),
                 source_kind: self.source_kind,
                 opened_source: self.opened_source.as_ref(),
@@ -3517,6 +3674,28 @@ impl eframe::App for DesktopApp {
         {
             self.refresh_texture(&ctx);
             self.last_pick = self.fb.pick(&snap, self.fb.width / 2, self.fb.height / 2);
+        }
+        if let Some(PipelineStatusAction::Refresh(path)) = actions.pipeline_action {
+            self.open_pipeline_project(path);
+        }
+        if let Some(VerificationPanelAction::Refresh(path)) = actions.verification_action {
+            self.open_pipeline_project(path);
+        }
+        if let Some(comp_action) = actions.comparison_action {
+            match comp_action {
+                ComparisonPanelAction::None => {}
+                ComparisonPanelAction::Swap => self.comparison_panel.swap(),
+                ComparisonPanelAction::UseCurrentProject(slot) => {
+                    if let Some(cur) = &self.current_iteration {
+                        self.comparison_panel.apply_iteration(slot, cur.clone());
+                    } else if let Some(path) = &self.pipeline_status.project_path {
+                        self.load_comparison_iteration(slot, path.clone());
+                    }
+                }
+                ComparisonPanelAction::LoadProjectFile(slot, path) => {
+                    self.load_comparison_iteration(slot, path);
+                }
+            }
         }
         if actions.rebuild_snapshot {
             self.rebuild_render_snapshot();
@@ -4370,5 +4549,124 @@ mod tests {
                 "missing render snapshot for {rel}"
             );
         }
+    }
+
+    #[test]
+    fn phase08_review_panels_expose_accesskit_names_and_keyboard_route() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".to_string(),
+            false,
+        );
+
+        app.execute_palette_command(PaletteCommand::FocusPipelineStatus, &ctx);
+        app.pipeline_status.apply_snapshot(
+            PathBuf::from("project.json"),
+            isogaze_pipeline::inspect_stage_store(Path::new("nonexistent-project.json")),
+            false,
+        );
+        app.verification_panel.apply_report(
+            PathBuf::from("project.json"),
+            Err("No report".to_string()),
+            false,
+        );
+
+        let mut labels: Vec<String> = Vec::new();
+        for pane in [
+            DockPane::PipelineStatus,
+            DockPane::VerificationReport,
+            DockPane::IterationComparison,
+        ] {
+            app.focus_dock_pane(pane);
+            let output = run_headless_pass(&ctx, |ui| {
+                let c = ui.ctx().clone();
+                match pane {
+                    DockPane::PipelineStatus => {
+                        let _ = app.pipeline_status.ui(ui, &c);
+                    }
+                    DockPane::VerificationReport => {
+                        let _ = app.verification_panel.ui(ui, &c);
+                    }
+                    DockPane::IterationComparison => {
+                        let _ = app.comparison_panel.ui(ui, &c);
+                    }
+                    _ => {}
+                }
+            });
+            if let Some(update) = output.platform_output.accesskit_update {
+                for (_, node) in update.nodes {
+                    if let Some(lbl) = node.label() {
+                        labels.push(lbl.to_string());
+                    }
+                }
+            }
+        }
+
+        assert!(
+            labels.iter().any(|l| l == "Refresh pipeline status"),
+            "missing pipeline refresh AccessKit label in {labels:?}"
+        );
+        assert!(
+            labels.iter().any(|l| l == "Reload verification report"),
+            "missing verification reload AccessKit label in {labels:?}"
+        );
+        assert!(
+            labels
+                .iter()
+                .any(|l| l == "Swap baseline and candidate iterations"),
+            "missing comparison swap AccessKit label in {labels:?}"
+        );
+        assert!(
+            labels.iter().any(|l| l == "Iteration A project path"),
+            "missing comparison A input AccessKit label in {labels:?}"
+        );
+        assert!(
+            labels.iter().any(|l| l == "Iteration B project path"),
+            "missing comparison B input AccessKit label in {labels:?}"
+        );
+    }
+
+    #[test]
+    fn phase08_pipeline_project_inspection_runs_off_ui_thread_and_flags_unfinished() {
+        let dir = std::env::temp_dir().join(format!(
+            "isogaze-desktop-phase08-inspect-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let proj_path = dir.join("beam.isogaze.json");
+        let cube = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase-02/f-cube.vtu")
+            .canonicalize()
+            .unwrap();
+        let project = isogaze_core::workflow::default_project_for_source(
+            &isogaze_core::workflow::open_source(&cube).unwrap(),
+            &proj_path,
+        )
+        .unwrap();
+        project.save_atomic(&proj_path).unwrap();
+
+        isogaze_verify::VerificationReport::mark_unfinished_run(project, &proj_path).unwrap();
+
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".to_string(),
+            false,
+        );
+        app.open_path(proj_path.clone(), Duration::ZERO);
+        wait_desktop_idle(&mut app, 15);
+
+        assert!(app.pipeline_status.unfinished_run);
+        assert!(app.verification_panel.unfinished_run);
+        assert!(app.verification_panel.report.is_none());
+        assert!(app.verification_panel.error.is_some());
+        assert!(app.current_iteration.as_ref().is_some_and(|it| it.stale));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
