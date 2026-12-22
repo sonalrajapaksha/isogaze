@@ -559,6 +559,167 @@ fn the_next_run_finishes_an_approval_that_could_not_write_every_file() {
     assert_eq!(decisions, ["received", "interrupted", "applied"]);
 }
 
+const RESIZED: [&str; 3] = ["design/pipe.geo", "design/mesh.json", "design/case.json"];
+const KILL_ATTEMPTS: usize = 50;
+
+struct Killed {
+    design: Design,
+    resize: String,
+    other: String,
+    before: [String; 3],
+    after: [String; 3],
+}
+
+impl Killed {
+    fn approval_with(written: std::ops::Range<usize>) -> Self {
+        for attempt in 1..=KILL_ATTEMPTS {
+            let design = Design::pipe();
+            let mut client = solver_client(&design.project);
+            let resize = submit(
+                &mut client,
+                proposal(vec![
+                    change("geometry", "radius", json!(0.005), json!(0.006)),
+                    change("mesh", "/maximum_size_m", json!(0.0016), json!(0.0018)),
+                    change("case", "/reference/radius_m", json!(0.005), json!(0.006)),
+                ]),
+            );
+            let other = submit(&mut client, faster(json!(0.001)));
+            drop(client);
+            let before = texts(&design);
+            let record = design.path(&format!("project.json.proposals/{resize}.json"));
+            let geometry = design.path(RESIZED[0]);
+            let killed = terminal::confirm_and_kill_when(
+                &mut design.proposal("approve", &resize, &APPROVE),
+                || {
+                    if written.start == 0 {
+                        fs::read_to_string(&record)
+                            .unwrap()
+                            .contains("\"approved\"")
+                    } else {
+                        fs::read_to_string(&geometry).unwrap() != before[0]
+                    }
+                },
+            );
+            let stored: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+            let Some(rewrites) = stored["rewrites"].as_array().filter(|_| killed) else {
+                continue;
+            };
+            let after = [0, 1, 2].map(|file| rewrites[file]["after"].as_str().unwrap().to_owned());
+            let found = texts(&design);
+            let replaced = (0..3).filter(|&file| found[file] == after[file]).count();
+            for file in 0..3 {
+                let expected = if file < replaced { &after } else { &before };
+                assert_eq!(found[file], expected[file], "{}", RESIZED[file]);
+            }
+            if written.contains(&replaced) {
+                println!("killed with {replaced} of 3 files replaced, attempt {attempt}");
+                assert_eq!(design.state(&resize), "approved");
+                return Self {
+                    design,
+                    resize,
+                    other,
+                    before,
+                    after,
+                };
+            }
+        }
+        panic!("no kill in {KILL_ATTEMPTS} attempts left {written:?} files replaced");
+    }
+
+    fn run_without_tools(&self) -> String {
+        let output = self
+            .design
+            .command(&["run", self.design.project.manifest.to_str().unwrap()])
+            .env("PATH", self.design.path("no-tools"))
+            .output()
+            .unwrap();
+        String::from_utf8(output.stderr).unwrap()
+    }
+
+    fn require_settled(&self, state: &str, files: &[String; 3]) {
+        assert_eq!(&texts(&self.design), files);
+        assert_eq!(self.design.state(&self.resize), state);
+        let (replayed, shown) = self.design.decide("approve", &self.resize);
+        assert!(!replayed);
+        assert!(shown.contains(&format!("already {state}")), "{shown}");
+        if self.design.state(&self.other) == "pending" {
+            let (rejected, shown) = self.design.decide("reject", &self.other);
+            assert!(rejected, "{shown}");
+        }
+        assert_eq!(self.design.state(&self.other), "rejected");
+        assert_eq!(&texts(&self.design), files);
+        let output = self
+            .design
+            .command(&[
+                "proposal",
+                "list",
+                self.design.project.manifest.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        let listed: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(listed["proposals"].as_array().unwrap().len(), 2);
+        assert_eq!(listed["unreadable"], json!([]));
+        let entries = journal(&self.design.project);
+        let count = |decision: &str| {
+            entries
+                .iter()
+                .filter(|row| row["proposal_id"] == self.resize && row["decision"] == decision)
+                .filter(|row| row["actor"] == "engineer")
+                .count()
+        };
+        assert_eq!(count(state), 1);
+        assert_eq!(count("received"), 2);
+    }
+}
+
+fn texts(design: &Design) -> [String; 3] {
+    RESIZED.map(|name| fs::read_to_string(design.path(name)).unwrap())
+}
+
+#[test]
+fn the_next_run_applies_an_approval_killed_after_its_intent_was_stored() {
+    let killed = Killed::approval_with(0..1);
+    let message = killed.run_without_tools();
+    assert!(message.contains("p-0001: applied"), "{message}");
+    killed.require_settled("applied", &killed.after);
+}
+
+#[test]
+fn the_next_decision_applies_an_approval_killed_after_its_intent_was_stored() {
+    let killed = Killed::approval_with(0..1);
+    let (rejected, shown) = killed.design.decide("reject", &killed.other);
+    assert!(rejected, "{shown}");
+    killed.require_settled("applied", &killed.after);
+}
+
+#[test]
+fn the_next_run_applies_an_approval_killed_between_two_files() {
+    let killed = Killed::approval_with(1..3);
+    let message = killed.run_without_tools();
+    assert!(message.contains("p-0001: applied"), "{message}");
+    killed.require_settled("applied", &killed.after);
+}
+
+#[test]
+fn the_next_decision_applies_an_approval_killed_between_two_files() {
+    let killed = Killed::approval_with(1..3);
+    let (rejected, shown) = killed.design.decide("reject", &killed.other);
+    assert!(rejected, "{shown}");
+    killed.require_settled("applied", &killed.after);
+}
+
+#[test]
+fn a_killed_approval_is_undone_when_an_input_was_edited_before_the_next_run() {
+    let killed = Killed::approval_with(1..3);
+    let mut files = killed.before.clone();
+    files[2].push('\n');
+    fs::write(killed.design.path(RESIZED[2]), &files[2]).unwrap();
+    let message = killed.run_without_tools();
+    assert!(message.contains("p-0001: abandoned"), "{message}");
+    killed.require_settled("abandoned", &files);
+}
+
 fn tools_available(solver: Solver) -> bool {
     match Docker::local().and_then(|docker| docker.discover_gmsh(&Default::default())) {
         Ok(_) => solver_available(solver),
