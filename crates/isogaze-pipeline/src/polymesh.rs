@@ -2,6 +2,8 @@ use crate::{CaseError, DISK_BYTES, MeshRegion, RegionKind, RegionName, geometry:
 use isogaze_core::project::sha256_bytes;
 use std::{collections::BTreeMap, fmt::Write, fs, io::Read, ops::Range, path::Path, str::FromStr};
 
+mod dual;
+
 const FILES: [&str; 6] = [
     "points",
     "faces",
@@ -164,12 +166,7 @@ impl PolyMesh {
                 format!("face {face} must have an owner below its neighbour"),
             ));
         }
-        let cells = self
-            .owner
-            .iter()
-            .chain(&self.neighbour)
-            .max()
-            .map_or(0, |cell| cell.saturating_add(1));
+        let cells = self.cell_count();
         if cells == 0 || cells > self.faces.len() {
             return Err(invalid("owner", "cell labels do not match the faces"));
         }
@@ -224,6 +221,14 @@ impl PolyMesh {
         Ok(())
     }
 
+    fn cell_count(&self) -> usize {
+        self.owner
+            .iter()
+            .chain(&self.neighbour)
+            .max()
+            .map_or(0, |cell| cell.saturating_add(1))
+    }
+
     pub(crate) fn regions(&self) -> Vec<MeshRegion> {
         let region = |name: &RegionName, kind| MeshRegion {
             name: name.clone(),
@@ -259,6 +264,10 @@ impl PolyMesh {
             .filter(|(_, count)| *count == 1)
             .map(|([a, b], _)| norm(subtract(self.points[a], self.points[b])))
             .collect()
+    }
+
+    pub(crate) fn face_corners(&self, face: usize) -> &[usize] {
+        &self.faces[face]
     }
 
     pub(crate) fn face_points(&self, face: usize) -> Vec<Vector> {

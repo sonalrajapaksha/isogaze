@@ -1,10 +1,9 @@
 use crate::{
     Case, CaseError, FlowCase, FlowCondition, InletProfile, Physics, geometry::*,
-    polymesh::PolyMesh,
+    polymesh::PolyMesh, section::MeshedSection,
 };
 use isogaze_verify::ReferenceSection;
 
-const INLET_CIRCULARITY: f64 = 0.9;
 const PLANARITY: f64 = 0.999;
 const PEAK_SPEED_FACTOR: f64 = 2.2;
 
@@ -89,6 +88,7 @@ pub(crate) struct FlowNumerics {
     pub(crate) velocity_relaxation: f64,
     pub(crate) gradient: &'static str,
     pub(crate) interpolation: &'static str,
+    pub(crate) convection: &'static str,
     pub(crate) pressure_solver: &'static str,
 }
 
@@ -123,8 +123,7 @@ struct Opening {
     area: f64,
     outward: Vector,
     centre: Vector,
-    faces: Vec<(Vector, Vector)>,
-    rim: f64,
+    polygons: Vec<(Vec<usize>, Vec<Vector>)>,
     rim_edges: Vec<f64>,
 }
 
@@ -136,11 +135,11 @@ impl Opening {
         let polygons: Vec<_> = patch
             .faces
             .clone()
-            .map(|face| mesh.face_points(face))
+            .map(|face| (mesh.face_corners(face).to_vec(), mesh.face_points(face)))
             .collect();
         let faces: Vec<_> = polygons
             .iter()
-            .map(|points| polygon_area_and_centre(points))
+            .map(|(_, points)| polygon_area_and_centre(points))
             .collect();
         let vector = faces.iter().fold([0.; 3], |sum, (area, _)| add(sum, *area));
         let surface: f64 = faces.iter().map(|(area, _)| norm(*area)).sum();
@@ -157,17 +156,11 @@ impl Opening {
             }),
             1. / surface,
         );
-        let rim = polygons
-            .iter()
-            .flatten()
-            .map(|&point| norm(subtract(point, centre)))
-            .fold(0., f64::max);
         Ok(Self {
             area: norm(vector),
             outward,
             centre,
-            faces,
-            rim,
+            polygons,
             rim_edges: mesh.rim_edges(patch),
         })
     }
@@ -177,27 +170,24 @@ impl Opening {
         region: &crate::RegionName,
         mean_velocity: f64,
     ) -> Result<Vec<Vector>, CaseError> {
-        if self.area < INLET_CIRCULARITY * std::f64::consts::PI * self.rim.powi(2) {
-            return Err(CaseError::UnsuitableRegion {
+        let shape = MeshedSection::new(&self.polygons)
+            .developed_shape()
+            .ok_or_else(|| CaseError::UnsuitableRegion {
                 region: region.to_string(),
-                detail: "a fully developed profile needs a circular inlet".into(),
-            });
-        }
-        let shape: Vec<f64> = self
-            .faces
-            .iter()
-            .map(|(_, centre)| 1. - (norm(subtract(*centre, self.centre)) / self.rim).powi(2))
-            .collect();
+                detail: "no fully developed flow could be found on the meshed inlet".into(),
+            })?;
         let flow: f64 = self
-            .faces
+            .polygons
             .iter()
             .zip(&shape)
-            .map(|((area, _), value)| value * dot(*area, self.outward))
+            .map(|((_, points), value)| {
+                value * dot(polygon_area_and_centre(points).0, self.outward)
+            })
             .sum();
-        let peak = mean_velocity * self.area / flow;
+        let scaling = mean_velocity * self.area / flow;
         Ok(shape
             .into_iter()
-            .map(|value| scale(self.outward, -peak * value))
+            .map(|value| scale(self.outward, -scaling * value))
             .collect())
     }
 }
@@ -260,6 +250,7 @@ impl FlowSetup {
                 velocity_relaxation: 0.7,
                 gradient: "Gauss linear",
                 interpolation: "linear",
+                convection: "linearUpwind grad(U)",
                 pressure_solver: "solver GAMG; smoother GaussSeidel;",
             },
             expected_pressure_drop_pa: Some(hagen_poiseuille(
@@ -274,20 +265,29 @@ impl FlowSetup {
         })
     }
 
-    pub(crate) fn external(case: &FlowCase, mesh: PolyMesh) -> Result<Self, CaseError> {
-        let opening = |wanted: fn(&FlowCondition) -> bool| {
+    pub(crate) fn external(case: &FlowCase, source: PolyMesh) -> Result<Self, CaseError> {
+        let opening = |mesh: &PolyMesh, wanted: fn(&FlowCondition) -> bool| {
             let boundary = case
                 .boundaries
                 .iter()
                 .find(|boundary| wanted(&boundary.condition))
                 .expect("a validated flow case has one inlet and one outlet");
-            Opening::measure(&mesh, &boundary.region)
+            Opening::measure(mesh, &boundary.region)
         };
-        let inlet = opening(|condition| matches!(condition, FlowCondition::VelocityInlet { .. }))?;
-        let outlet =
-            opening(|condition| matches!(condition, FlowCondition::PressureOutlet { .. }))?;
+        let is_inlet =
+            |condition: &FlowCondition| matches!(condition, FlowCondition::VelocityInlet { .. });
+        let inlet = opening(&source, is_inlet)?;
+        let outlet = opening(&source, |condition| {
+            matches!(condition, FlowCondition::PressureOutlet { .. })
+        })?;
         case.require_laminar("the inlet area", (inlet.area / std::f64::consts::PI).sqrt())?;
 
+        let mesh = if source.is_tetrahedral() {
+            source.median_dual()?
+        } else {
+            source
+        };
+        let solved_inlet = opening(&mesh, is_inlet)?;
         let velocity = case.inlet_velocity();
         let initial_velocity = scale(inlet.outward, -velocity);
         let patches = case
@@ -302,7 +302,8 @@ impl FlowSetup {
                         velocity: match profile {
                             InletProfile::Uniform => InletVelocity::Uniform(initial_velocity),
                             InletProfile::FullyDeveloped => InletVelocity::PerFace(
-                                inlet.developed_profile(&boundary.region, mean_velocity_m_s)?,
+                                solved_inlet
+                                    .developed_profile(&boundary.region, mean_velocity_m_s)?,
                             ),
                         },
                         pressure: InletPressure::ExtrapolatedFromMomentum,
@@ -375,6 +376,7 @@ impl FlowSetup {
                 velocity_relaxation: case.solver.velocity_relaxation,
                 gradient: "pointCellsLeastSquares",
                 interpolation: "skewCorrected linear",
+                convection: "LUST grad(U)",
                 pressure_solver: "solver PCG; preconditioner DIC;",
             },
             expected_pressure_drop_pa: case.reference.map(|reference| {

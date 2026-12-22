@@ -12,6 +12,7 @@ mod mesh_quality;
 mod openfoam;
 mod polymesh;
 mod prepared;
+mod section;
 mod solid;
 #[cfg(test)]
 #[path = "../tests/support/mod.rs"]

@@ -127,8 +127,9 @@ fn openfoam_input_takes_patch_types_and_profile_from_the_case() {
         .skip(2)
         .map_while(|line| line.strip_prefix('(')?.split(' ').next()?.parse().ok())
         .collect();
-    assert_eq!(speeds.len(), 54);
-    let mean = speeds.iter().sum::<f64>() / 54.;
+    let quadrangles = 3 * 54;
+    assert_eq!(speeds.len(), quadrangles);
+    let mean = speeds.iter().sum::<f64>() / quadrangles as f64;
     let peak = speeds.iter().copied().fold(0., f64::max);
     assert!(speeds.iter().all(|speed| *speed > 0.));
     assert!((1.6..2.2).contains(&(peak / mean)), "{peak} {mean}");

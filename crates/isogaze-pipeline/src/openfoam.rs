@@ -34,7 +34,7 @@ for field in p U; do
         fi
     done < patches
 done
-foamToVTK -ascii -latestTime -no-point-data -fields '(p U)'
+foamToVTK -ascii -latestTime -poly-decomp -no-point-data -fields '(p U)'
 for grid in VTK/*/internal.vtu; do
     sed -i '/<FieldData>/,/<\/FieldData>/d' "$grid"
 done
@@ -230,12 +230,12 @@ functions {{ {functions} }}
             r#"
 ddtSchemes {{ default steadyState; }}
 gradSchemes {{ default {}; }}
-divSchemes {{ default none; div(phi,U) Gauss linearUpwind grad(U); div((nuEff*dev2(T(grad(U))))) Gauss linear; }}
+divSchemes {{ default none; div(phi,U) Gauss {}; div((nuEff*dev2(T(grad(U))))) Gauss linear; }}
 laplacianSchemes {{ default Gauss linear corrected; }}
 interpolationSchemes {{ default {}; }}
 snGradSchemes {{ default corrected; }}
 "#,
-            setup.numerics.gradient, setup.numerics.interpolation
+            setup.numerics.gradient, setup.numerics.convection, setup.numerics.interpolation
         ),
     )?;
     dictionary(
