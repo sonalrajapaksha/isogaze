@@ -132,7 +132,12 @@ fn skewness(face: &Face, points: &[Vector], owner: Vector, between: Vector, reac
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{MeshParts, MeshQuality, Solver, VolumeMesh, test_meshes};
+    use crate::{
+        MeshParts, MeshQuality, Solver, VolumeMesh,
+        flow_accuracy::tests::{export, swept_pipe},
+        test_meshes,
+    };
+    use std::path::Path;
 
     #[test]
     fn exported_tetrahedra_have_the_quality_measured_before_export() {
@@ -161,10 +166,21 @@ mod tests {
             "fluid",
             test_meshes::end_or_side(0.03),
         );
-        let measured = PolyMesh::read(&exported, &Default::default())
+        assert_same_quality(&mesh, &exported);
+    }
+
+    #[test]
+    fn exported_prisms_have_the_quality_measured_before_export() {
+        let mesh = swept_pipe(3, 6);
+        let root = tempfile::tempdir().unwrap();
+        assert_same_quality(&mesh, &export(&mesh, root.path()));
+    }
+
+    fn assert_same_quality(mesh: &VolumeMesh, exported: &Path) {
+        let measured = PolyMesh::read(exported, &Default::default())
             .unwrap()
             .quality();
-        let MeshQuality::OpenFoam(expected) = MeshQuality::of(Solver::OpenFoam, &mesh).unwrap()
+        let MeshQuality::OpenFoam(expected) = MeshQuality::of(Solver::OpenFoam, mesh).unwrap()
         else {
             panic!()
         };

@@ -290,3 +290,41 @@ fn rotated_cantilever_with_custom_region_names_passes_every_check() {
     };
     assert_eq!(result.verification_report.verdict, Verdict::Pass);
 }
+
+fn accuracy_verdict(result: &SolveResult) -> Verdict {
+    let checks = &result.verification_report.checks;
+    let check = checks.iter().find(|check| check.id == "cfd.accuracy-range");
+    check.unwrap().outcome.verdict
+}
+
+fn without_reference(speed_m_s: f64) -> String {
+    let mut document: serde_json::Value =
+        serde_json::from_str(Template::LaminarPipe.document()).unwrap();
+    document.as_object_mut().unwrap().remove("reference");
+    document["boundaries"][0]["mean_velocity_m_s"] = speed_m_s.into();
+    document.to_string()
+}
+
+#[test]
+fn a_tetrahedral_flow_without_a_reference_warns_at_an_unproven_reynolds_number() {
+    let root = tempfile::tempdir().unwrap();
+    let mesh = support::template_pipe_mesh(root.path());
+    let Some(result) = solve(&without_reference(0.02), &mesh) else {
+        return;
+    };
+    assert_eq!(accuracy_verdict(&result), Verdict::Warn);
+    assert_eq!(result.verification_report.verdict, Verdict::Warn);
+}
+
+#[test]
+fn a_swept_flow_without_a_reference_passes_inside_the_shown_range() {
+    let root = tempfile::tempdir().unwrap();
+    let Some((export, _)) = mesh_step("pipe-swept.json", root.path()) else {
+        return;
+    };
+    let Some(result) = solve(&without_reference(0.002), &export.join("constant/polyMesh")) else {
+        return;
+    };
+    assert_eq!(accuracy_verdict(&result), Verdict::Pass);
+    assert_eq!(result.verification_report.verdict, Verdict::Pass);
+}

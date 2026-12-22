@@ -6,7 +6,7 @@ use crate::{
 use isogaze_core::{Association, Dataset, project::sha256_file, vtk_xml::read_vtu_ascii};
 use isogaze_verify::{
     CfdInputs, CfdMeshQuality, CfdReferenceQuantity, FieldAssociation, FieldQuantity,
-    PatchCondition, PatchFlux, ReferenceComparison, ResultField,
+    FlowAccuracyInputs, PatchCondition, PatchFlux, ReferenceComparison, ResultField,
 };
 use std::{collections::BTreeMap, fs, path::Path};
 
@@ -392,6 +392,7 @@ pub(crate) fn verification_inputs(
     log: &str,
     progress: &[Progress],
     evidence: &Evidence,
+    accuracy: Option<FlowAccuracyInputs>,
 ) -> CfdInputs {
     let Evidence::Pipe {
         patches,
@@ -502,6 +503,7 @@ pub(crate) fn verification_inputs(
             }),
         reference_quantity: Some(CfdReferenceQuantity::PressureDrop),
         reference_section: setup.reference_section,
+        accuracy,
     }
 }
 
@@ -593,7 +595,7 @@ mod tests {
                 .collect();
             let mut parser = ProgressParser::default();
             let progress: Vec<_> = log.lines().filter_map(|line| parser.line(line)).collect();
-            let inputs = verification_inputs(&setup, &dataset, &log, &progress, &evidence);
+            let inputs = verification_inputs(&setup, &dataset, &log, &progress, &evidence, None);
             cfd_convergence(
                 &VerificationInputs::SimpleFoamLaminarDuct(inputs),
                 &limits.convergence,

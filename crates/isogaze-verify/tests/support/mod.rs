@@ -12,6 +12,7 @@ pub fn cfd() -> CfdInputs {
         reference: None,
         reference_quantity: None,
         reference_section: None,
+        accuracy: None,
     }
 }
 
@@ -28,5 +29,6 @@ pub fn fea() -> FeaInputs {
         beam_length_m: 1.0,
         fields: Vec::new(),
         reference: None,
+        reference_beam: None,
     }
 }

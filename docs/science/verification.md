@@ -28,7 +28,8 @@ Checks are pure functions of their inputs, deterministic and independently testa
 | Conservation | Mass imbalance between inlets and outlets. Energy balance where solved. | Sum of reactions equals applied loads. |
 | Bounds | Physical ranges (positive pressure where absolute, temperature, turbulence quantities). | Displacement within small-strain assumption for linear analysis. Stress magnitudes finite. |
 | Boundary consistency | Every patch has a condition. Patch names match the case document. | Every load and constraint lands on a non-empty region. The model is not under-constrained. |
-| Reference comparison | Analytic or benchmark case when the case declares one. | Analytic beam, plate or bar case when declared. |
+| Reference comparison | Analytic or benchmark case when the case declares one. | Analytic beam, plate or bar case when declared and valid for the shape. |
+| Accuracy range | Without a reference, a warning unless accuracy has been measured for the same kind of flow and mesh. | None yet. |
 
 ## Report
 
@@ -275,7 +276,7 @@ discrete checks use exact comparisons.
 `cfd.reference-comparison@1` compares volume flow with the case-declared
 Hagen–Poiseuille value for fully developed flow in a circular pipe. A
 pressure-driven case compares volume flow with πR⁴Δp/(8μL). The pinned
-velocity-driven pipe compares pressure drop with 8μLU/R². `fea.reference-comparison@1` compares signed transverse tip
+velocity-driven pipe compares pressure drop with 8μLU/R². `fea.reference-comparison@2` compares signed transverse tip
 displacement with FL³/(3EI) for an Euler–Bernoulli cantilever with a transverse
 tip load. The case supplies the analytic value in the same coordinate and
 sign conventions as the measured value. For an external mesh the measured
@@ -285,6 +286,98 @@ force, so both values are positive.
 Both checks compare absolute error with absolute tolerance plus relative
 tolerance times the absolute reference value. Missing references give
 `not-applicable`. Present nonfinite values and invalid tolerances fail.
+
+#### Where the beam reference is valid
+
+Euler–Bernoulli theory leaves out two effects. Shear makes the beam softer, and
+the clamped root makes it stiffer, because a fixed face cannot contract
+sideways. `fea.reference-comparison@2` estimates both from the declared shape
+and Poisson ratio ν before it compares anything. L is the length, h the height
+along the force and w the width.
+
+- Shear adds 0.6 (1 + ν) (h/L)² to the relative deflection.
+- The root takes away between 0 and 1.02 ν² max(w, h) / L. This is three times
+  a length shift of at most 0.34 ν² max(w, h), divided by L.
+
+The true answer therefore lies between those two sums, relative to
+Euler–Bernoulli. If either end of that range is larger than the relative
+tolerance, the check returns `not-applicable`, gives the range as
+`lowest_theory_gap` and `highest_theory_gap`, and states the tolerance. The
+measured value and the reference are never corrected.
+
+Both numbers have limits. The factor 0.34 is the largest value measured in 12
+three-dimensional solutions from
+[`clamped_beam_reference.py`](../../tools/clamped_beam_reference.py). It is not
+derived. The typical shift is 0.27 ν² w for w/h from 1 to 4. The shear
+coefficient 6/5 behind the factor 0.6 is not exact for wide sections. The
+solutions cover w/h from 0.25 to 8, ν from 0.1 to 0.45 and lengths of at least
+5 times the widest side. Outside those shapes the check also returns
+`not-applicable`.
+
+| Beam | L, w, h (m) | ν | Estimated range | Three-dimensional solution | At 3% tolerance |
+| --- | --- | ---: | --- | ---: | --- |
+| Reference | 1, 0.04, 0.04 | 0.3 | −0.24% to +0.12% | −0.15% | Compared |
+| Upright section | 0.6, 0.03, 0.06 | 0.25 | +0.11% to +0.75% | +0.45% | Compared |
+| Slender | 0.8, 0.02, 0.02 | 0.1 | +0.02% to +0.04% | +0.02% | Compared |
+| Deep | 0.25, 0.05, 0.05 | 0.3 | +1.28% to +3.12% | +1.75% | Not applicable |
+| Flat | 0.4, 0.08, 0.02 | 0.45 | −3.91% to +0.22% | −3.14% | Not applicable |
+
+The deep beam is excluded because the upper end of its range passes 3%, although
+its true gap is smaller. A tolerance below the estimated gap also makes the
+check not applicable. `not-applicable` does not lower the overall verdict, so
+read `not_applicable_checks` in the coverage to see that no reference judged
+the result.
+
+### Accuracy range
+
+A solve can meet every other check and still be wrong. The
+[held-out](held-out-accuracy.md) pipe at a Reynolds number of 1,500 on
+tetrahedra was 30% off while its residuals, mesh quality and mass balance
+passed. `cfd.accuracy-range@1` stops such a result from reading as a pass when
+no reference is there to catch it.
+
+| Case | Verdict |
+| --- | --- |
+| The case has a reference | `not-applicable`. The reference comparison passes or fails the result |
+| No reference, inside a measured range | `pass`, with the largest error seen there as `largest_shown_error` |
+| No reference, outside every measured range | `warn`, with the reason |
+| No reference, and the inputs do not describe the mesh | `warn` |
+
+The connector describes the case with four values, all taken from the mesh and
+the case before the solve:
+
+- **Flow pattern.** A developed inlet into a straight pipe, a uniform inlet, or
+  a duct that is not straight. A straight duct has parallel and equal ends in
+  line with each other, and walls along the axis. Accuracy is about the reported
+  total pressure drop, and that has not been shown behind a uniform inlet.
+- **Element kind.** Prisms swept along the flow, tetrahedra, or anything else.
+  Prisms count as swept only if their triangles face the flow direction.
+- **Reynolds number.** From the mean inlet speed and the diameter of a circle
+  with the inlet area.
+- **Cells across the section.** For swept prisms, √(4n/π) for the n faces of the
+  coarser end. For other cells, that diameter divided by the cube root of the
+  mean cell volume. The two scales differ, so compare them only within one
+  element kind.
+
+The measured ranges are the table `SHOWN_FLOW_ACCURACY` in
+`crates/isogaze-verify/src/accuracy.rs`. To extend the range, add a row with the
+evidence in [Held-out accuracy](held-out-accuracy.md). The report prints the
+whole table as the thresholds of the check. A request cannot change it.
+
+| Flow pattern | Elements | Reynolds number | Cells across | Largest error | Evidence |
+| --- | --- | --- | ---: | ---: | --- |
+| Developed, straight pipe | Swept prisms | 0.98 to 1,500 | 27.5 | 1.01% | Re 1, 20, 200 and 1,500 |
+| Developed, straight pipe | Tetrahedra | 0.98 to 20 | 13.4 | 1.16% | Re 1 and 20 |
+
+The lower Reynolds number is 0.98 because a faceted inlet is slightly smaller
+than its circle, so a nominal Reynolds number of 1 measures just below 1.
+
+A later mesh study can also satisfy the check. A measured two-mesh uncertainty
+would be a new optional input beside `accuracy`, tested before the table. No
+such input exists yet.
+
+A stored flow report from before this check stays readable if a reference
+judged it. Without one it is refused, and the case must be solved again.
 
 ### Report and command interfaces
 

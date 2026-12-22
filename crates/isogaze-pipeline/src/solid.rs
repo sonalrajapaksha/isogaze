@@ -2,6 +2,7 @@ use crate::{
     Case, CaseError, EquationSolver, Physics, SolidCase, SolidCondition, geometry::*,
     tetmesh::TetMesh,
 };
+use isogaze_verify::ReferenceBeam;
 use std::collections::BTreeMap;
 
 const TRANSVERSE_TOLERANCE: f64 = 1e-3;
@@ -57,6 +58,7 @@ pub(crate) struct SolidSetup {
     pub(crate) length_m: f64,
     pub(crate) equation_solver: Option<EquationSolver>,
     pub(crate) expected_displacement_m: Option<f64>,
+    pub(crate) reference_beam: Option<ReferenceBeam>,
 }
 
 const STRUCTURED_FACE_NODES: usize = 9;
@@ -131,6 +133,12 @@ impl SolidSetup {
                 width_m,
                 height_m,
             )),
+            reference_beam: Some(ReferenceBeam {
+                length_m,
+                width_m,
+                height_m,
+                poisson_ratio,
+            }),
             points,
             elements: Elements::Hexahedra(cells),
         })
@@ -261,6 +269,12 @@ impl SolidSetup {
             length_m,
             equation_solver: Some(case.solver.equation_solver),
             expected_displacement_m,
+            reference_beam: case.reference.map(|reference| ReferenceBeam {
+                length_m: reference.length_m,
+                width_m: reference.width_m,
+                height_m: reference.height_m,
+                poisson_ratio: case.materials[0].poisson_ratio,
+            }),
         })
     }
 

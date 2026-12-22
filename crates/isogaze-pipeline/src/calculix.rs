@@ -427,6 +427,7 @@ pub(crate) fn verification_inputs(
                 measured: tip_displacement_m,
                 expected,
             }),
+        reference_beam: setup.reference_beam,
     })
 }
 

@@ -10,6 +10,7 @@ use std::{collections::BTreeMap, path::Path};
 use crate::{
     AdmittedCase, PreparedCase, Solution, SolveError, SolveResult, calculix,
     flow::{FlowMesh, FlowSetup, InletVelocity, PatchRole},
+    flow_accuracy,
     geometry::{dot, polygon_area_and_centre},
     openfoam,
     prepared::Setup,
@@ -33,12 +34,12 @@ pub(crate) const TETRAHEDRAL_MESH_LIMITS: FeaMeshLimits = FeaMeshLimits {
     ..HEXAHEDRAL_MESH_LIMITS
 };
 
-fn declared_inflow(flow: &FlowSetup) -> f64 {
+pub(crate) fn declared_volume_flow(flow: &FlowSetup) -> f64 {
     let inlet = flow.inlet();
     let PatchRole::Inlet { velocity, .. } = &inlet.role else {
         unreachable!("the inlet patch has an inlet role")
     };
-    let volume_flow = match &flow.mesh {
+    match &flow.mesh {
         FlowMesh::Wedge { radius_m, .. } => {
             let InletVelocity::Uniform(velocity) = velocity else {
                 unreachable!("a wedge inlet has a uniform velocity")
@@ -64,8 +65,7 @@ fn declared_inflow(flow: &FlowSetup) -> f64 {
                 })
                 .sum()
         }
-    };
-    flow.density_kg_m3 * volume_flow
+    }
 }
 
 pub(crate) fn thresholds(case: &PreparedCase) -> VerificationThresholds {
@@ -88,7 +88,7 @@ pub(crate) fn thresholds(case: &PreparedCase) -> VerificationThresholds {
             },
             mesh: FLOW_MESH_LIMITS,
             conservation: MassBalanceTolerance {
-                declared_inflow_kg_s: declared_inflow(flow),
+                declared_inflow_kg_s: flow.density_kg_m3 * declared_volume_flow(flow),
                 relative: 1e-5,
             },
             bounds: CfdBounds {
@@ -190,6 +190,7 @@ impl Solution {
                     &self.log,
                     &self.progress,
                     &self.evidence,
+                    flow_accuracy::inputs(setup, declared_volume_flow(setup)),
                 ))
             }
             Setup::Solid(setup) => {

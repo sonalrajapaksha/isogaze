@@ -5,6 +5,7 @@ mod engineer_override;
 #[cfg(test)]
 mod equilibrium_tests;
 mod flow;
+mod flow_accuracy;
 mod geometry;
 mod gmsh;
 mod mesh;

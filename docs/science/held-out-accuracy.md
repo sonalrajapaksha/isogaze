@@ -60,6 +60,13 @@ Each case ran once with the frozen settings. "Residuals" is the verdict of `cfd.
 | Short air pipe, tetrahedra | 9,808 | +6.878% | −1.5 to −0.3% | **No** | +6.391% | Pass |
 | Fast water pipe, tetrahedra | 28,712 | +29.70% | −1.5 to 0% | **No** | +40.96% | Pass |
 
+Two more tetrahedral runs, made later for the [accuracy range check](verification.md#accuracy-range), set the range in which tetrahedra are accurate. They had no prediction, and the settings and density are the frozen ones. The reports passed.
+
+| Case | Cells | Error | Developed gradient |
+| --- | ---: | ---: | ---: |
+| Viscous pipe, Re 1, tetrahedra | 38,001 | −1.155% | −1.241% |
+| Reference pipe, Re 20, tetrahedra | 19,238 | −0.700% | −0.674% |
+
 | Case | Elements | Against 3D | Predicted range | Inside | Against Euler-Bernoulli | Report |
 | --- | ---: | ---: | --- | --- | ---: | --- |
 | Deep beam, L/h 5 | 381 | −0.395% | −0.8 to 0% | Yes | +1.345% | Pass |

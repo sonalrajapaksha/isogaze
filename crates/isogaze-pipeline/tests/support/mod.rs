@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     f64::consts::TAU,
     fmt::Write,
     fs,
@@ -92,6 +92,22 @@ pub fn pipe(radius: f64, length: f64, rings: usize, layers: usize) -> Tets {
         }
     }
     extrude(&section, &triangles, length, layers)
+}
+
+pub fn prisms(mesh: &Tets) -> Vec<[usize; 6]> {
+    mesh.cells
+        .chunks_exact(3)
+        .map(|cells| {
+            let nodes: BTreeSet<_> = cells.iter().flatten().copied().collect();
+            let nodes: Vec<_> = nodes.into_iter().collect();
+            let [a, b, c, d, e, f] = nodes.try_into().unwrap();
+            if signed_volume([a, b, c, d].map(|node| mesh.points[node])) > 0. {
+                [a, c, b, d, f, e]
+            } else {
+                [a, b, c, d, e, f]
+            }
+        })
+        .collect()
 }
 
 pub fn beam(length: f64, width: f64, height: f64, across: usize, layers: usize) -> Tets {

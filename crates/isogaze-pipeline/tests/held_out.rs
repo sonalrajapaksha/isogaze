@@ -532,6 +532,28 @@ fn square_duct() {
 
 #[test]
 #[ignore = "held out"]
+fn viscous_pipe_on_tetrahedra() {
+    Duct {
+        name: "viscous-pipe-tetrahedra",
+        cells: Cells::Tetrahedra,
+        ..VISCOUS_PIPE
+    }
+    .solve();
+}
+
+#[test]
+#[ignore = "held out"]
+fn reference_pipe_on_tetrahedra() {
+    Duct {
+        name: "reference-pipe-tetrahedra",
+        cells: Cells::Tetrahedra,
+        ..REFERENCE_PIPE
+    }
+    .solve();
+}
+
+#[test]
+#[ignore = "held out"]
 fn short_air_pipe_on_tetrahedra() {
     Duct {
         name: "short-air-pipe-tetrahedra",

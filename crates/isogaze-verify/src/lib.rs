@@ -1,3 +1,4 @@
+mod accuracy;
 mod boundary;
 
 mod bounds;
@@ -10,6 +11,10 @@ mod mesh;
 mod reference;
 mod report;
 
+pub use accuracy::{
+    FlowAccuracyInputs, FlowElement, FlowPattern, SHOWN_FLOW_ACCURACY, ShownFlowAccuracy,
+    cfd_accuracy_definition, cfd_accuracy_range,
+};
 pub use boundary::{
     cfd_boundary_consistency, cfd_boundary_definition, fea_boundary_consistency,
     fea_boundary_definition,

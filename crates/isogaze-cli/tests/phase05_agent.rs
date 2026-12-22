@@ -1020,9 +1020,9 @@ fn solver_results_match_cli_and_mcp() {
     let project = Project::new();
     authorize_solves(&project);
     let mut client = solver_client(&project);
-    for (solver, fixture) in [
-        (Solver::OpenFoam, "pipe.json"),
-        (Solver::Calculix, "cantilever.json"),
+    for (solver, fixture, checks) in [
+        (Solver::OpenFoam, "pipe.json", 7),
+        (Solver::Calculix, "cantilever.json", 6),
     ] {
         if !solver_available(solver) {
             continue;
@@ -1051,7 +1051,7 @@ fn solver_results_match_cli_and_mcp() {
         );
         assert_eq!(result["verification_verdict"], "pass");
         let report = &result["verification_report"];
-        assert_eq!(report["checks"].as_array().unwrap().len(), 6);
+        assert_eq!(report["checks"].as_array().unwrap().len(), checks);
         comparable(
             &report["checks"],
             &expected["verification_report"]["checks"],

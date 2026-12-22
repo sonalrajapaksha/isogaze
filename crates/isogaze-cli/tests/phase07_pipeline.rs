@@ -53,9 +53,13 @@ impl Project {
             root: tempfile::tempdir().unwrap(),
         };
         let phase07 = fixtures().join("phase07/mesh");
+        let request: Value =
+            serde_json::from_slice(&fs::read(phase07.join(format!("{name}.json"))).unwrap())
+                .unwrap();
+        let geometry = request["geometry"].as_str().unwrap();
         for (source, target) in [
             (fixtures().join("phase-02/f-cube.vtu"), "cube.vtu".into()),
-            (phase07.join(format!("{name}.step")), format!("{name}.step")),
+            (phase07.join(geometry), geometry.to_owned()),
             (phase07.join(format!("{name}.json")), "mesh.json".into()),
         ] {
             fs::copy(source, project.path(&target)).unwrap();
@@ -285,9 +289,9 @@ fn a_change_reruns_only_the_stages_it_can_affect() {
         case["reference"]["relative_tolerance"] = json!(0.0001);
     });
     let strict = project.run("verification limit", &["verify"], &[]);
-    assert_eq!(strict["result"]["verification_verdict"], "fail");
     let checks = &strict["result"]["verification_report"]["checks"];
     assert_eq!(checks[5]["thresholds"]["relative"], 0.0001);
+    assert_eq!(checks[5]["verdict"], "not-applicable");
 
     project.edit("mesh.json", |mesh| {
         mesh["maximum_size_m"] = json!(0.018);
@@ -333,6 +337,34 @@ fn a_change_reruns_only_the_stages_it_can_affect() {
 
     fs::remove_dir_all(project.stage("")).unwrap();
     project.run("deleted store", &STAGES, &[GMSH, CALCULIX]);
+}
+
+#[test]
+fn a_swept_mesh_runs_from_step_to_report() {
+    let _containers = CONTAINERS.lock().unwrap_or_else(|error| error.into_inner());
+    if !tools_available(Solver::OpenFoam) {
+        return;
+    }
+    let case = Template::LaminarPipe
+        .document()
+        .replace("\"length_m\": 0.03", "\"length_m\": 0.1");
+    let project = Project::new("pipe-swept", &case);
+    let compared = project.run("first run", &STAGES, &[GMSH, OPENFOAM]);
+    assert_eq!(compared["result"]["verification_verdict"], "pass");
+    project.run("unchanged", &[], &[]);
+
+    project.edit("case.json", |case| {
+        case.as_object_mut().unwrap().remove("reference");
+    });
+    let guarded = project.run(
+        "without a reference",
+        &["case", "solve", "verify"],
+        &[OPENFOAM],
+    );
+    assert_eq!(guarded["result"]["verification_verdict"], "pass");
+    let checks = &guarded["result"]["verification_report"]["checks"];
+    assert_eq!(checks[6]["id"], "cfd.accuracy-range");
+    assert_eq!(checks[6]["verdict"], "pass");
 }
 
 #[test]
@@ -509,7 +541,7 @@ fn a_solve_that_fails_verification_prints_its_summary_and_exits_7() {
     let mut case: Value =
         serde_json::from_slice(&fs::read(fixtures().join("phase06/cantilever.json")).unwrap())
             .unwrap();
-    for (tolerance, code, verdict) in [(0.03, 0, "pass"), (1e-6, 7, "fail")] {
+    for (tolerance, code, verdict) in [(0.03, 0, "pass"), (0.0035, 7, "fail")] {
         case["reference_relative_tolerance"] = json!(tolerance);
         fs::write(project.path("beam.json"), case.to_string()).unwrap();
         let result = project.path(&format!("{verdict}.json"));

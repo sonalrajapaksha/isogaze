@@ -1,8 +1,11 @@
+use std::ops::RangeInclusive;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CfdReferenceQuantity, CheckDefinition, CheckOutcome, ReferenceComparison, ResultKind, Verdict,
-    VerificationInputs, check_outcome, measurement, unsupported_result, within_tolerance,
+    CfdReferenceQuantity, CheckDefinition, CheckOutcome, ReferenceBeam, ReferenceComparison,
+    ResultKind, Verdict, VerificationInputs, check_outcome, measurement, unsupported_result,
+    within_tolerance,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -25,9 +28,9 @@ impl ReferenceTolerance {
     pub fn fea_definition(&self) -> CheckDefinition<&Self> {
         CheckDefinition {
             id: "fea.reference-comparison",
-            version: 1,
+            version: 2,
             applies_to: ResultKind::CalculixLinearCantilever,
-            method: "Compare measured signed tip deflection against the declared Euler–Bernoulli reference.",
+            method: "Compare measured signed tip deflection against the declared Euler–Bernoulli reference, where shear and the clamped root move the exact answer by less than the tolerance.",
             thresholds: self,
         }
     }
@@ -73,7 +76,68 @@ pub fn fea_reference_comparison(
     let VerificationInputs::CalculixLinearCantilever(inputs) = inputs else {
         return unsupported_result();
     };
+    if inputs.reference.is_some()
+        && let Some(beam) = inputs.reference_beam
+        && let Some(outcome) = beam.outside_simple_theory(tolerance.relative)
+    {
+        return outcome;
+    }
     compare(inputs.reference, tolerance, "m")
+}
+
+const SHEAR_COEFFICIENT: f64 = 0.6;
+const LARGEST_ROOT_SHIFT: f64 = 0.34;
+const TESTED_WIDTH_TO_HEIGHT: RangeInclusive<f64> = 0.25..=8.;
+const TESTED_POISSON_RATIO: RangeInclusive<f64> = 0.1..=0.45;
+const TESTED_LENGTH_TO_WIDEST_SIDE: f64 = 5.;
+
+impl ReferenceBeam {
+    fn theory_gap(&self) -> RangeInclusive<f64> {
+        let shear =
+            SHEAR_COEFFICIENT * (1. + self.poisson_ratio) * (self.height_m / self.length_m).powi(2);
+        let widest = self.width_m.max(self.height_m);
+        let root = 3. * LARGEST_ROOT_SHIFT * self.poisson_ratio.powi(2) * widest / self.length_m;
+        shear - root..=shear
+    }
+
+    fn outside_simple_theory(&self, tolerance: f64) -> Option<CheckOutcome> {
+        let gap = self.theory_gap();
+        let largest = gap.start().abs().max(gap.end().abs());
+        let shape = self.width_m / self.height_m;
+        let slenderness = self.length_m / self.width_m.max(self.height_m);
+        let tested = TESTED_WIDTH_TO_HEIGHT.contains(&shape)
+            && TESTED_POISSON_RATIO.contains(&self.poisson_ratio)
+            && slenderness >= TESTED_LENGTH_TO_WIDEST_SIDE;
+        let reason = if !tested {
+            format!(
+                "Euler–Bernoulli theory has not been shown to apply to this beam. Its error was measured for a width to height ratio from {} to {}, a Poisson ratio from {} to {} and a length of at least {} times the widest side, while this beam has {shape:.3}, {} and {slenderness:.3}.",
+                TESTED_WIDTH_TO_HEIGHT.start(),
+                TESTED_WIDTH_TO_HEIGHT.end(),
+                TESTED_POISSON_RATIO.start(),
+                TESTED_POISSON_RATIO.end(),
+                TESTED_LENGTH_TO_WIDEST_SIDE,
+                self.poisson_ratio
+            )
+        } else if largest > tolerance {
+            format!(
+                "Euler–Bernoulli theory leaves out shear and the stiffening of the clamped root. For this beam they change the deflection by {:+.2}% to {:+.2}%, which is more than the tolerance of {:.2}%.",
+                100. * gap.start(),
+                100. * gap.end(),
+                100. * tolerance
+            )
+        } else {
+            return None;
+        };
+        Some(CheckOutcome {
+            verdict: Verdict::NotApplicable,
+            reason,
+            evidence: vec![
+                measurement("lowest_theory_gap", "1", *gap.start()),
+                measurement("highest_theory_gap", "1", *gap.end()),
+                measurement("allowed_theory_gap", "1", tolerance),
+            ],
+        })
+    }
 }
 
 fn compare(

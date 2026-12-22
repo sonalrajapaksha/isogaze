@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ResultKind;
+use crate::{FlowAccuracyInputs, ResultKind};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -35,6 +35,8 @@ pub struct CfdInputs {
     pub reference_quantity: Option<CfdReferenceQuantity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reference_section: Option<ReferenceSection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accuracy: Option<FlowAccuracyInputs>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -59,6 +61,16 @@ pub struct FeaInputs {
     pub beam_length_m: f64,
     pub fields: Vec<ResultField>,
     pub reference: Option<ReferenceComparison>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference_beam: Option<ReferenceBeam>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ReferenceBeam {
+    pub length_m: f64,
+    pub width_m: f64,
+    pub height_m: f64,
+    pub poisson_ratio: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

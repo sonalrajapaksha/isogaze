@@ -51,7 +51,15 @@ fn report_records_all_checks_and_preserves_failed_verdict() {
     let report = request.run().unwrap();
     assert_eq!(report.verdict, Verdict::Fail);
     assert_eq!(report.result, request.result);
-    assert_eq!(report.checks.len(), 6);
+    assert_eq!(report.checks.len(), 7);
+    assert_eq!(report.checks[6].id, "cfd.accuracy-range");
+    assert_eq!(report.checks[6].outcome.verdict, Verdict::Warn);
+    report.validate().unwrap();
+    let mut unguarded = report.clone();
+    unguarded.checks.pop();
+    assert!(unguarded.validate().is_err());
+    unguarded.checks[5].outcome.verdict = Verdict::Pass;
+    unguarded.validate().unwrap();
     assert_eq!(report.checks[0].id, "cfd.residuals");
     assert_eq!(report.checks[0].thresholds["monitor_window"], 3);
     assert_eq!(
