@@ -111,6 +111,10 @@ fn calculix_cantilever_matches_euler_bernoulli() {
     assert!((root_reaction_n[2] - 100.).abs() < 0.01);
     assert!(root_stress_pa > 0.);
     assert_eq!(result.dataset.fields.len(), 3);
+    assert_eq!(
+        result.verification_report.verdict,
+        isogaze_verify::Verdict::Pass
+    );
     assert!(
         result
             .progress

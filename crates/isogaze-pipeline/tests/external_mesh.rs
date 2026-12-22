@@ -46,15 +46,6 @@ fn solve(document: &str, mesh: &Path) -> Option<SolveResult> {
     Some(result)
 }
 
-fn verdicts(result: &SolveResult) -> Vec<(&str, Verdict)> {
-    result
-        .verification_report
-        .checks
-        .iter()
-        .map(|check| (check.id.as_str(), check.outcome.verdict))
-        .collect()
-}
-
 #[test]
 fn full_pipe_on_tetrahedra_matches_hagen_poiseuille() {
     let root = tempfile::tempdir().unwrap();
@@ -90,14 +81,7 @@ fn quadratic_tetrahedral_cantilever_matches_euler_bernoulli() {
     let Some(result) = solve(Template::LinearCantilever.document(), &mesh) else {
         return;
     };
-    for (check, verdict) in verdicts(&result) {
-        let expected = if check == "fea.convergence" {
-            Verdict::Warn
-        } else {
-            Verdict::Pass
-        };
-        assert_eq!(verdict, expected, "{check}");
-    }
+    assert_eq!(result.verification_report.verdict, Verdict::Pass);
     let Evidence::Cantilever {
         root_reaction_n, ..
     } = result.evidence
@@ -162,10 +146,5 @@ fn rotated_cantilever_with_custom_region_names_passes_every_check() {
     let Some(result) = solve(&document, &mesh) else {
         return;
     };
-    assert_eq!(result.verification_report.verdict, Verdict::Warn);
-    assert!(
-        verdicts(&result)
-            .into_iter()
-            .all(|(check, verdict)| verdict == Verdict::Pass || check == "fea.convergence")
-    );
+    assert_eq!(result.verification_report.verdict, Verdict::Pass);
 }
