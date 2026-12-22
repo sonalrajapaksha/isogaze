@@ -79,7 +79,7 @@ A `surface_force` is a uniform traction with the declared resultant. Each node r
 
 A `fully_developed` inlet sets a parabolic velocity on each face and scales it so that the inlet flow is the mean velocity times the meshed inlet area. External meshes use the `leastSquares` gradient scheme. The wedge keeps `Gauss linear`.
 
-The iterative CalculiX solver is outside the support matrix. On the template beam it left a 0.124 N force imbalance, above the 0.0101 N limit of `fea.force-balance`.
+The iterative CalculiX solver is outside the support matrix. On the template beam it left a 0.124 N force imbalance, above the 0.0101 N limit of `fea.force-balance`, and a 0.315 N equilibrium residual, above the 0.001 N limit of `fea.convergence`. A unit test runs it to prove that both checks fail.
 
 ### Write solver input
 
