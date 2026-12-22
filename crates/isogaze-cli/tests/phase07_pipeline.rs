@@ -291,7 +291,8 @@ fn a_change_reruns_only_the_stages_it_can_affect() {
     let strict = project.run("verification limit", &["verify"], &[]);
     let checks = &strict["result"]["verification_report"]["checks"];
     assert_eq!(checks[5]["thresholds"]["relative"], 0.0001);
-    assert_eq!(checks[5]["verdict"], "not-applicable");
+    assert_eq!(checks[5]["verdict"], "warn");
+    assert_eq!(strict["result"]["verification_verdict"], "warn");
 
     project.edit("mesh.json", |mesh| {
         mesh["maximum_size_m"] = json!(0.018);

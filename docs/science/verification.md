@@ -276,7 +276,7 @@ discrete checks use exact comparisons.
 `cfd.reference-comparison@1` compares volume flow with the case-declared
 Hagen–Poiseuille value for fully developed flow in a circular pipe. A
 pressure-driven case compares volume flow with πR⁴Δp/(8μL). The pinned
-velocity-driven pipe compares pressure drop with 8μLU/R². `fea.reference-comparison@2` compares signed transverse tip
+velocity-driven pipe compares pressure drop with 8μLU/R². `fea.reference-comparison@3` compares signed transverse tip
 displacement with FL³/(3EI) for an Euler–Bernoulli cantilever with a transverse
 tip load. The case supplies the analytic value in the same coordinate and
 sign conventions as the measured value. For an external mesh the measured
@@ -291,7 +291,7 @@ tolerance times the absolute reference value. Missing references give
 
 Euler–Bernoulli theory leaves out two effects. Shear makes the beam softer, and
 the clamped root makes it stiffer, because a fixed face cannot contract
-sideways. `fea.reference-comparison@2` estimates both from the declared shape
+sideways. `fea.reference-comparison@3` estimates both from the declared shape
 and Poisson ratio ν before it compares anything. L is the length, h the height
 along the force and w the width.
 
@@ -301,7 +301,7 @@ along the force and w the width.
 
 The true answer therefore lies between those two sums, relative to
 Euler–Bernoulli. If either end of that range is larger than the relative
-tolerance, the check returns `not-applicable`, gives the range as
+tolerance, the check returns `warn`, gives the range as
 `lowest_theory_gap` and `highest_theory_gap`, and states the tolerance. The
 measured value and the reference are never corrected.
 
@@ -312,21 +312,22 @@ derived. The typical shift is 0.27 ν² w for w/h from 1 to 4. The shear
 coefficient 6/5 behind the factor 0.6 is not exact for wide sections. The
 solutions cover w/h from 0.25 to 8, ν from 0.1 to 0.45 and lengths of at least
 5 times the widest side. Outside those shapes the check also returns
-`not-applicable`.
+`warn`.
 
 | Beam | L, w, h (m) | ν | Estimated range | Three-dimensional solution | At 3% tolerance |
 | --- | --- | ---: | --- | ---: | --- |
 | Reference | 1, 0.04, 0.04 | 0.3 | −0.24% to +0.12% | −0.15% | Compared |
 | Upright section | 0.6, 0.03, 0.06 | 0.25 | +0.11% to +0.75% | +0.45% | Compared |
 | Slender | 0.8, 0.02, 0.02 | 0.1 | +0.02% to +0.04% | +0.02% | Compared |
-| Deep | 0.25, 0.05, 0.05 | 0.3 | +1.28% to +3.12% | +1.75% | Not applicable |
-| Flat | 0.4, 0.08, 0.02 | 0.45 | −3.91% to +0.22% | −3.14% | Not applicable |
+| Deep | 0.25, 0.05, 0.05 | 0.3 | +1.28% to +3.12% | +1.75% | Warns |
+| Flat | 0.4, 0.08, 0.02 | 0.45 | −3.91% to +0.22% | −3.14% | Warns |
 
 The deep beam is excluded because the upper end of its range passes 3%, although
-its true gap is smaller. A tolerance below the estimated gap also makes the
-check not applicable. `not-applicable` does not lower the overall verdict, so
-read `not_applicable_checks` in the coverage to see that no reference judged
-the result.
+its true gap is smaller. A tolerance below the estimated gap also gives a
+warning, because the theory cannot judge the result that closely. The overall
+verdict is then `warn` at best, so a declared reference that was not used never
+reads as a plain pass. `not-applicable` is only for a case that declares no
+reference. Nonfinite values and a negative tolerance still fail.
 
 ### Accuracy range
 

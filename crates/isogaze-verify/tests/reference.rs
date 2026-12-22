@@ -140,15 +140,15 @@ fn a_beam_that_simple_theory_describes_is_compared() {
 #[test]
 fn a_beam_beyond_simple_theory_is_not_judged_by_it() {
     let outcome = beam(FLAT, 0.9656, 0.03);
-    assert_eq!(outcome.verdict, Verdict::NotApplicable);
+    assert_eq!(outcome.verdict, Verdict::Warn);
     assert!(
         outcome.reason.contains("-3.91% to +0.22%") && outcome.reason.contains("3.00%"),
         "{}",
         outcome.reason
     );
-    assert_eq!(beam(DEEP, 1.013, 0.03).verdict, Verdict::NotApplicable);
+    assert_eq!(beam(DEEP, 1.013, 0.03).verdict, Verdict::Warn);
     assert_eq!(beam(DEEP, 1.013, 0.05).verdict, Verdict::Pass);
-    assert_eq!(beam(REFERENCE, 1., 0.001).verdict, Verdict::NotApplicable);
+    assert_eq!(beam(REFERENCE, 1., 0.001).verdict, Verdict::Warn);
 }
 
 #[test]
@@ -179,7 +179,13 @@ fn a_beam_outside_the_tested_shapes_is_not_judged_by_simple_theory() {
         [0.1, 0.04, 0.04, 0.3],
     ] {
         let outcome = beam(shape, 1., 0.5);
-        assert_eq!(outcome.verdict, Verdict::NotApplicable, "{shape:?}");
+        assert_eq!(outcome.verdict, Verdict::Warn, "{shape:?}");
         assert!(outcome.reason.contains("has not been shown"));
     }
+}
+
+#[test]
+fn an_invalid_value_fails_even_where_simple_theory_does_not_apply() {
+    assert_eq!(beam(FLAT, f64::NAN, 0.03).verdict, Verdict::Fail);
+    assert_eq!(beam(FLAT, 1., -0.03).verdict, Verdict::Fail);
 }

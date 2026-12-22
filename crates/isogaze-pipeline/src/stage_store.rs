@@ -54,7 +54,7 @@ impl StageName {
             Self::Mesh => 2,
             Self::Case => 3,
             Self::Solve => 1,
-            Self::Verify => 3,
+            Self::Verify => 4,
         }
     }
 

@@ -3,8 +3,9 @@ mod support;
 use isogaze_verify::{
     CfdBounds, CfdConvergence, CfdMeshLimits, CfdThresholds, FeaBounds, FeaConvergence, FeaInputs,
     FeaMeshLimits, FeaMeshQuality, FeaThresholds, ForceBalanceTolerance, MassBalanceTolerance,
-    MeshQualityOverride, ReferenceTolerance, ReportError, ResultIdentity, SolverProvenance,
-    Verdict, VerificationInputs, VerificationRequest, VerificationThresholds,
+    MeshQualityOverride, ReferenceBeam, ReferenceComparison, ReferenceTolerance, ReportError,
+    ResultIdentity, SolverProvenance, Verdict, VerificationInputs, VerificationRequest,
+    VerificationThresholds,
 };
 
 #[test]
@@ -206,4 +207,78 @@ fn solver_report_without_the_force_table_digest_is_refused() {
         .supporting_sha256
         .insert("beam.dat".into(), "not a digest".into());
     assert!(matches!(request.run(), Err(ReportError::InvalidIdentity)));
+}
+
+fn clean_beam_verdict(beam: Option<[f64; 4]>, relative: f64) -> Verdict {
+    let VerificationInputs::CalculixLinearCantilever(mut inputs) =
+        include_str!("../../../fixtures/phase-06/verification.jsonl")
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|case| case["check"].is_null())
+            .map(|case| serde_json::from_value(case["inputs"].clone()).unwrap())
+            .find(|inputs| matches!(inputs, VerificationInputs::CalculixLinearCantilever(_)))
+            .unwrap()
+    else {
+        unreachable!()
+    };
+    inputs.reference = beam.map(|_| ReferenceComparison {
+        measured: 1.,
+        expected: 1.,
+    });
+    inputs.reference_beam =
+        beam.map(
+            |[length_m, width_m, height_m, poisson_ratio]| ReferenceBeam {
+                length_m,
+                width_m,
+                height_m,
+                poisson_ratio,
+            },
+        );
+    let report = VerificationRequest {
+        result: ResultIdentity {
+            id: "beam-001".into(),
+            source_sha256: "a".repeat(64),
+            source_generation: 1,
+            supporting_sha256: Default::default(),
+        },
+        provenance: SolverProvenance {
+            case_id: "beam".into(),
+            solver_version: "2.23".into(),
+        },
+        inputs: VerificationInputs::CalculixLinearCantilever(inputs),
+        thresholds: VerificationThresholds::CalculixLinearCantilever(FeaThresholds {
+            convergence: FeaConvergence {
+                residual_to_load_max: 0.001,
+            },
+            mesh: FeaMeshLimits {
+                minimum_scaled_jacobian: 0.2,
+                maximum_aspect_ratio: 10.0,
+                maximum_distortion: 0.5,
+            },
+            conservation: ForceBalanceTolerance { relative: 1e-6 },
+            bounds: FeaBounds {
+                maximum_displacement_ratio: 0.01,
+            },
+            reference: ReferenceTolerance {
+                absolute: 0.,
+                relative,
+            },
+        }),
+    }
+    .run()
+    .unwrap();
+    report.validate().unwrap();
+    report.verdict
+}
+
+#[test]
+fn a_declared_beam_reference_that_cannot_judge_keeps_the_report_from_passing() {
+    let reference = [1., 0.04, 0.04, 0.3];
+    let deep = [0.25, 0.05, 0.05, 0.3];
+    let flat = [0.4, 0.08, 0.02, 0.45];
+    assert_eq!(clean_beam_verdict(Some(reference), 0.03), Verdict::Pass);
+    assert_eq!(clean_beam_verdict(Some(deep), 0.03), Verdict::Warn);
+    assert_eq!(clean_beam_verdict(Some(flat), 0.03), Verdict::Warn);
+    assert_eq!(clean_beam_verdict(Some(reference), 0.0001), Verdict::Warn);
+    assert_eq!(clean_beam_verdict(None, 0.03), Verdict::Pass);
 }

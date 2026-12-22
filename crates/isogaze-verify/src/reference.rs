@@ -28,9 +28,9 @@ impl ReferenceTolerance {
     pub fn fea_definition(&self) -> CheckDefinition<&Self> {
         CheckDefinition {
             id: "fea.reference-comparison",
-            version: 2,
+            version: 3,
             applies_to: ResultKind::CalculixLinearCantilever,
-            method: "Compare measured signed tip deflection against the declared Euler–Bernoulli reference, where shear and the clamped root move the exact answer by less than the tolerance.",
+            method: "Compare measured signed tip deflection against the declared Euler–Bernoulli reference, where shear and the clamped root move the exact answer by less than the tolerance. Warn elsewhere.",
             thresholds: self,
         }
     }
@@ -76,7 +76,10 @@ pub fn fea_reference_comparison(
     let VerificationInputs::CalculixLinearCantilever(inputs) = inputs else {
         return unsupported_result();
     };
-    if inputs.reference.is_some()
+    if let Some(reference) = inputs.reference
+        && reference.measured.is_finite()
+        && reference.expected.is_finite()
+        && tolerance.relative >= 0.
         && let Some(beam) = inputs.reference_beam
         && let Some(outcome) = beam.outside_simple_theory(tolerance.relative)
     {
@@ -110,7 +113,7 @@ impl ReferenceBeam {
             && slenderness >= TESTED_LENGTH_TO_WIDEST_SIDE;
         let reason = if !tested {
             format!(
-                "Euler–Bernoulli theory has not been shown to apply to this beam. Its error was measured for a width to height ratio from {} to {}, a Poisson ratio from {} to {} and a length of at least {} times the widest side, while this beam has {shape:.3}, {} and {slenderness:.3}.",
+                "Euler–Bernoulli theory has not been shown to apply to this beam, so the result was not compared with it. Its error was measured for a width to height ratio from {} to {}, a Poisson ratio from {} to {} and a length of at least {} times the widest side, while this beam has {shape:.3}, {} and {slenderness:.3}.",
                 TESTED_WIDTH_TO_HEIGHT.start(),
                 TESTED_WIDTH_TO_HEIGHT.end(),
                 TESTED_POISSON_RATIO.start(),
@@ -120,7 +123,7 @@ impl ReferenceBeam {
             )
         } else if largest > tolerance {
             format!(
-                "Euler–Bernoulli theory leaves out shear and the stiffening of the clamped root. For this beam they change the deflection by {:+.2}% to {:+.2}%, which is more than the tolerance of {:.2}%.",
+                "Euler–Bernoulli theory leaves out shear and the stiffening of the clamped root. For this beam they change the deflection by {:+.2}% to {:+.2}%, which is more than the tolerance of {:.2}%, so the result was not compared with it.",
                 100. * gap.start(),
                 100. * gap.end(),
                 100. * tolerance
@@ -129,7 +132,7 @@ impl ReferenceBeam {
             return None;
         };
         Some(CheckOutcome {
-            verdict: Verdict::NotApplicable,
+            verdict: Verdict::Warn,
             reason,
             evidence: vec![
                 measurement("lowest_theory_gap", "1", *gap.start()),
