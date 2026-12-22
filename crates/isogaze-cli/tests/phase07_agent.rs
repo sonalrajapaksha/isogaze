@@ -59,13 +59,10 @@ fn without(value: &Value, keys: &[&str]) -> Value {
 
 fn mesh_source(project: &Project, name: &str, size: f64) -> PathBuf {
     let source = fixtures().join("phase07/mesh");
-    fs::copy(
-        source.join(format!("{name}.step")),
-        project.root.join(format!("{name}.step")),
-    )
-    .unwrap();
     let mut request: Value =
         serde_json::from_slice(&fs::read(source.join(format!("{name}.json"))).unwrap()).unwrap();
+    let geometry = request["geometry"].as_str().unwrap();
+    fs::copy(source.join(geometry), project.root.join(geometry)).unwrap();
     request["maximum_size_m"] = json!(size);
     let path = project.root.join(format!("{name}-request.json"));
     fs::write(&path, request.to_string()).unwrap();
@@ -97,6 +94,14 @@ fn mesh_case_and_version_two_solves_match_cli_and_mcp() {
         (
             Solver::OpenFoam,
             "pipe",
+            0.0016,
+            pipe.clone(),
+            "constant/polyMesh",
+            vec!["wall"],
+        ),
+        (
+            Solver::OpenFoam,
+            "pipe-swept",
             0.0016,
             pipe,
             "constant/polyMesh",

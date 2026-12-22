@@ -39,6 +39,6 @@ gmsh is licensed under GPL version 2 or later with a linking exception, and Open
 
 ## Consequences
 
-- The amd64 variant passes the gmsh conformance tests under emulation on arm64. It has not run on an amd64 host. The same request gives a different mesh on each architecture, and the amd64 reference cantilever fails the scaled Jacobian limit. [Evidence](../../product/phase-07-status.md#gmsh-on-amd64)
+- The amd64 variant passes the gmsh conformance tests under emulation on arm64. It has not run on an amd64 host. The same request gives a different mesh on each architecture, and the first amd64 reference cantilever failed the scaled Jacobian limit. The mesher settings have changed since. [Evidence](../../product/phase-07-status.md#gmsh-on-amd64)
 - The 256 MiB container limit bounds the mesh size. [Measured capacity](../../product/phase-07-status.md#capacity)
 - gmsh 4.15.2 does not expose STEP face names, so STEP regions come from typed selections. [Region assignment](../../pipeline/connectors.md#regions)

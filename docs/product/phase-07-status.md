@@ -153,6 +153,8 @@ The 07A report said the new scheme costs about eight times as much per iteration
 
 ### gmsh on amd64
 
+These figures are from before the mesher settings changed. The mesher now uses MeshAdapt surfaces and two Netgen passes to remove slivers.
+
 The amd64 variant of the pinned image ran under emulation on arm64. All 12 gmsh tests passed, including `checkMesh`, the CalculiX solve and cancellation. The run used a temporary local change that selects the platform, because the connector always uses the host architecture.
 
 The two architectures give different meshes for the same request.
@@ -169,7 +171,7 @@ The amd64 cantilever contains a sliver and fails the scaled Jacobian limit of 0.
 
 ### Open points
 
-- The amd64 cantilever needs a mesh without slivers, for example through a gmsh optimization step. The limit is unchanged.
+- The [live CI job](../delivery/ci.md#live-external-tools) has not run yet, so no result from a native amd64 host confirms the new cantilever mesh.
 - The pressure drop does not converge to the analytic value on tetrahedra. A finer check needs another scheme or a tolerance tied to the mesh.
 
 ## 07C
@@ -309,6 +311,13 @@ An independent review of Phase 07 found ten defects. Nine are fixed here. The te
 | A removed residual field was ignored | Refused by name |
 | An interrupted first run blocked the store | The next run [recovers it](../projects/persistence.md#stage-store) |
 | Changed stage code reused old output | Each stage has a [revision](../runtime/graph.md#pipeline-stage-reuse) |
+
+### Accuracy checks
+
+The accuracy work is merged at `bba0826`. Swept prism meshes now work through `isogaze run`, `mesh_generate`, `case_write` and `solve_run`. The stage revisions are 2 for `Mesh`, 3 for `Case` and 3 for `Verify`, so stored stages from earlier builds run again.
+
+- A flow result without a reference [warns](../science/verification.md#accuracy-range) unless accuracy has been measured for the same kind of flow and mesh.
+- The beam reference applies only [where simple beam theory is valid](../science/verification.md#where-the-beam-reference-is-valid) for the declared tolerance.
 
 ### Carried forward
 

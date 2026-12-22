@@ -110,14 +110,16 @@ A mesher or solver run may take 120 s by default. `--wall-time <seconds>` on `is
 
 `isogaze mesh request.json --out mesh.json --export case` runs the pinned gmsh image from the [gmsh ADR](../architecture/decisions/0006-gmsh-version-and-distribution.md). `--out` saves the versioned mesh artifact and `--export` creates a directory of solver files. Neither destination may exist. The command prints a JSON summary with regions, measured areas and volumes, and quality metrics.
 
-The version 1 request is a JSON document. Unknown fields are refused. The [pipe](../../fixtures/phase07/mesh/pipe.json) and [cantilever](../../fixtures/phase07/mesh/cantilever.json) requests are complete examples.
+The version 1 request is a JSON document. Unknown fields are refused. The [pipe](../../fixtures/phase07/mesh/pipe.json) and [cantilever](../../fixtures/phase07/mesh/cantilever.json) requests are complete examples. The [swept pipe](../../fixtures/phase07/mesh/pipe-swept.json) shows a `sweep`.
 
 | Field | Meaning |
 | --- | --- |
 | `version` | `1` |
 | `geometry` | Relative path to a `.step`, `.stp` or `.geo` file below the directory of the request. Links that leave it are refused |
-| `solver` | `open_foam` gives four-node tetrahedra. `calculix` gives ten-node tetrahedra |
+| `solver` | `open_foam` gives four-node tetrahedra, or prisms with a `sweep`. `calculix` gives ten-node tetrahedra |
 | `maximum_size_m` | Largest element size |
+| `sweep`, optional | `from` and `to` name the two end regions, and `layers` is the number of prism layers between them. `open_foam` only. The part must be one straight extrusion |
+| `edges_per_turn`, optional | Edges on a full circle, from 6 to 10,000 |
 | `selection_tolerance_m` | Tolerance for region selection, 1 × 10⁻⁶ m by default |
 | `boundaries`, `volumes` | Region names, each with a `select` rule |
 
@@ -207,4 +209,4 @@ Publish a matrix per connector: tool versions, problem classes, element and cell
 | OpenFOAM 2412 | amd64 | Selected on amd64 hosts. No recorded run |
 | CalculiX 2.23 | amd64 | Reference runs under emulation on arm64 hosts |
 | gmsh 4.15.2 | arm64 | Reference meshes on arm64 hosts |
-| gmsh 4.15.2 | amd64 | Conformance tests under emulation. The reference cantilever fails the scaled Jacobian limit there. [Details](../product/phase-07-status.md#gmsh-on-amd64) |
+| gmsh 4.15.2 | amd64 | Conformance tests under emulation. The earlier reference cantilever had a sliver there. [Details](../product/phase-07-status.md#gmsh-on-amd64) |

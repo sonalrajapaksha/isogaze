@@ -33,10 +33,11 @@ An empty value or `0` leaves the skips in place. The Docker tests need the pinne
 
 | Test target | Needs | Tests |
 | --- | --- | --- |
-| `isogaze-pipeline` unit tests | Docker | `a_direct_solve_passes_and_an_under_converged_solve_fails`, `real_solves_pass_at_micronewton_and_kilonewton_loads`, `real_cantilever_result_normalizes_to_verification_inputs`, `ambiguous_or_incomplete_selections_are_refused`, `cancellation_and_wall_time_stop_the_mesher_and_clean_up`, `geo_groups_and_selections_name_the_regions_together`, `step_cantilever_bends_correctly_in_calculix`, `step_pipe_exports_a_poly_mesh_that_check_mesh_accepts` |
+| `isogaze-pipeline` unit tests | Docker | `a_direct_solve_passes_and_an_under_converged_solve_fails`, `real_solves_pass_at_micronewton_and_kilonewton_loads`, `real_cantilever_result_normalizes_to_verification_inputs`, `ambiguous_or_incomplete_selections_are_refused`, `cancellation_and_wall_time_stop_the_mesher_and_clean_up`, `geo_groups_and_selections_name_the_regions_together`, `step_cantilever_bends_correctly_in_calculix`, `step_pipe_exports_a_poly_mesh_that_check_mesh_accepts`, `swept_step_pipe_exports_prisms_that_check_mesh_accepts`, `step_meshes_meet_the_verification_limits_at_three_sizes`, `a_volume_that_is_not_a_straight_sweep_is_refused` |
 | `connectors` | Docker | `calculix_cantilever_matches_euler_bernoulli`, `openfoam_pipe_matches_hagen_poiseuille` |
-| `external_mesh` | Docker | All six |
-| `phase07_pipeline` | Docker | `a_change_reruns_only_the_stages_it_can_affect`, `a_flow_change_reuses_the_mesh`, `a_poor_mesh_stops_before_solve_until_an_engineer_accepts_it`, `a_solve_past_its_wall_time_says_so`, `a_solve_that_fails_verification_prints_its_summary_and_exits_7` |
+| `external_mesh` | Docker | All nine |
+| `held_out` | Docker | `reference_pipe_agrees_with_theory`, `reference_beam_agrees_with_the_three_dimensional_solution`, and the ignored held-out cases, which run only with `--ignored` |
+| `phase07_pipeline` | Docker | `a_change_reruns_only_the_stages_it_can_affect`, `a_flow_change_reuses_the_mesh`, `a_swept_mesh_runs_from_step_to_report`, `a_poor_mesh_stops_before_solve_until_an_engineer_accepts_it`, `a_solve_past_its_wall_time_says_so`, `a_solve_that_fails_verification_prints_its_summary_and_exits_7` |
 | `phase07_agent` | Docker | `mesh_case_and_version_two_solves_match_cli_and_mcp`, `a_cancelled_mesh_leaves_no_container_and_no_output`, `a_poor_generated_mesh_comes_with_a_warning_and_is_not_solved` |
 | `phase07_mesh` | Docker | `mesh_publishes_an_artifact_and_a_solver_export` |
 | `phase05_agent` | Docker | `solver_results_match_cli_and_mcp`, `mcp_cancel_meets_b09_solver_targets` |
