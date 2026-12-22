@@ -112,17 +112,28 @@ Both direct residuals are below their rounding bound, so they show only that the
 
 | Case | Mesh | Measured | Analytic | Relative error | Tolerance | Report |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
-| STEP pipe, pressure drop | gmsh, 22,329 tetrahedra | 0.063341 Pa | 0.064000 Pa | −1.0% | 8% | Pass |
-| STEP cantilever, tip displacement | gmsh, 1,002 C3D10 | 0.742217 mm | 0.744048 mm | −0.25% | 3% | Pass |
-| Generated pipe | 23,328 tetrahedra | 0.017880 Pa | 0.019200 Pa | −6.9% | 8% | Pass |
-| Generated pipe along z, renamed regions | 6,912 tetrahedra | 0.018021 Pa | 0.019200 Pa | −6.1% | 8% | Pass |
-| Generated cantilever, both orientations | 960 C3D10 | 0.741262 mm | 0.744048 mm | −0.37% | 3% | Pass |
+| STEP pipe, swept, 56 edges per turn | gmsh, 13,892 prisms | 0.063981 Pa | 0.064000 Pa | −0.03% | 4% | Pass |
+| STEP pipe, tetrahedra at 0.8 mm | gmsh, 67,430 tetrahedra | 0.063013 Pa | 0.064000 Pa | −1.54% | 4% | Pass |
+| STEP cantilever, tip displacement | gmsh, C3D10 | 0.742380 mm | 0.744048 mm | −0.22% | 1.5% | Pass |
+| Generated pipe | 23,328 tetrahedra | 0.018825 Pa | 0.019200 Pa | −1.95% | 4% | Pass |
+| Generated pipe along z, renamed regions | 6,912 tetrahedra | 0.018493 Pa | 0.019200 Pa | −3.68% | 4% | Pass |
+| Generated cantilever, both orientations | 960 C3D10 | 0.741262 mm | 0.744048 mm | −0.37% | 1.5% | Pass |
 
-The gmsh cantilever has an equilibrium residual of 1.31 × 10⁻⁶ N, with an output rounding bound of 2.5 × 10⁻⁶ N, a largest nodal component of 4.2 × 10⁻⁷ N and 6,768 free degrees of freedom. The limit is 0.001 N. The residual is below its rounding bound, so it shows only that the true residual is at or below that level.
+Tetrahedral flow meshes are solved on their median dual. [Accuracy](../science/held-out-accuracy.md) gives the method, the refinement tables, the held-out cases, the supported range and the reason for each tolerance.
 
 The version 1 reference pressure drop is unchanged at 0.323424 Pa and the tip displacement at −0.740593 mm.
 
+### Limits met
+
+| Limit | What it stops |
+| --- | --- |
+| 256 MiB container memory | Dual meshes above about 40,000 cells. 198,197 tetrahedra used 211 MiB. A graded mesh with 53,977 dual cells was killed |
+| 64 MiB staging | Reached near 200,000 tetrahedra until the connector stopped storing the mesh twice. The limit did not change |
+| 120 s default wall time | Default tetrahedral meshes above Re 400 need 600 iterations and 250 to 330 s on a busy Mac. Set a longer wall time for them |
+
 ### Gradient scheme
+
+These measurements led to the choice of `pointCellsLeastSquares`. They were made on the tetrahedra themselves, before the median dual, so the errors in the table no longer describe the connector.
 
 External meshes use `pointCellsLeastSquares`. The version 1 wedge keeps `Gauss linear`. The wall shear column compares the viscous force from the near-wall cell velocities with the exact force. In developed flow the pressure force must balance it, so the last column should be 1.
 
@@ -172,7 +183,6 @@ The amd64 cantilever contains a sliver and fails the scaled Jacobian limit of 0.
 ### Open points
 
 - The [live CI job](../delivery/ci.md#live-external-tools) has not run yet, so no result from a native amd64 host confirms the new cantilever mesh.
-- The pressure drop does not converge to the analytic value on tetrahedra. A finer check needs another scheme or a tolerance tied to the mesh.
 
 ## 07C
 
@@ -330,3 +340,5 @@ The accuracy work is merged at `bba0826`. Swept prism meshes now work through `i
 - An agent with a shell under the engineer's account can record an override. [Trust limits](../security/threat-model.md#mesh-quality-overrides)
 - The stage store keeps one result per stage and holds no history.
 - `isogaze run` has no MCP tool and shows no live progress.
+- Unswept flow at Re 1500 is 2.5% off at the finest mesh that fits the limits.
+- The bend is one case with a discretisation uncertainty of about 4%. Junctions and changes of section have no evidence.
