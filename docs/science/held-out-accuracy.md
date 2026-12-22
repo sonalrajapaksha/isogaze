@@ -77,3 +77,106 @@ Two more tetrahedral runs, made later for the [accuracy range check](verificatio
 The beam settings hold on every case. The flat beam fails its report because Euler-Bernoulli theory is 3.1% away from the three-dimensional solution there, not because of the mesh.
 
 The flow settings do not hold in general. The reference pipe has a Reynolds number of 20, where convection errors are too small to see.
+
+## Diagnosis of the uniform inlet
+
+The first results above stay as they are. The uniform inlet pipe and the square duct are no longer held out, because the work below used them.
+
+**Result.** The solve inside the pipe is right and the correlation is close. The +15.4% comes from the pressure read on the inlet plane. That pressure has no mesh-independent value beside a uniform profile, and the inlet pressure condition multiplies the error when the first layer is thick.
+
+Pressures below are in dynamic heads, `ρU²/2`, relative to the outlet. The correlation gives 10.80 for the whole pipe and the held-out solve gave 12.47.
+
+### The inlet corner
+
+At the edge of the inlet the fluid enters at speed U and the wall holds it still. Close to that corner the flow is Taylor's scraper flow, a Stokes solution with pressure `2.14 μU/r` on the inlet plane at a distance r from the wall. The mean of `1/r` over the inlet grows without limit as the cells shrink. The solution predicts a rise of `17.1/Re × ln 2` dynamic heads for every halving of the corner cells, which is 0.119 at Re 100. No constant is fitted.
+
+An independent axisymmetric solve with cells graded towards the corner shows this rise. The column "copied" sets the inlet pressure from the first cell. "Extrapolated" is the condition that external meshes use.
+
+| Corner cell / R | Drop, copied | Rise | Drop, extrapolated | Rise | Drop from 0.25 D | Drop from 1 D |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.05 | 11.187 | | 11.242 | | 10.328 | 9.382 |
+| 0.025 | 11.320 | 0.133 | 11.380 | 0.138 | 10.337 | 9.391 |
+| 0.0125 | 11.440 | 0.120 | 11.505 | 0.124 | 10.341 | 9.393 |
+| 0.00625 | 11.558 | 0.119 | 11.625 | 0.121 | 10.342 | 9.394 |
+
+The drop from the inlet plane does not converge. The drop from any section a quarter of a diameter or more inside does.
+
+Sharma and others report the same problem in [their study of entrance flow](https://arxiv.org/pdf/1707.04947): without wall slip they found no grid-independent pressure drop increment as the Reynolds number goes to zero, and they name the singular inlet condition as the cause.
+
+### The first layer
+
+The held-out mesh has 34 layers, so its first layer is 0.44 diameters thick. `fixedFluxExtrapolatedPressure` carries the pressure gradient at the inlet across half of that layer. Beside the wall the gradient includes the corner, so the extrapolated value is far too high. An axisymmetric mesh with the same cell sizes reproduces the held-out number.
+
+| Axial cells | Radial cells | Drop, copied | Drop, extrapolated |
+| ---: | ---: | ---: | ---: |
+| 34 | 10 | 10.860 | 11.493 |
+| 34 | 20 | 10.949 | **12.488** |
+| 34 | 40 | 10.972 | 14.385 |
+| 136 | 10 | 10.948 | 11.072 |
+| 136 | 40 | 11.125 | 11.851 |
+| 544 | 10 | 11.011 | 11.036 |
+
+With thick layers, refining the section makes the extrapolated value worse. Thinner layers bring the two conditions together. The first-cell pressure in the held-out solve is 10.99, so the extrapolation adds 1.48 of the 1.67 dynamic heads by which the result exceeds the correlation.
+
+### The correlation
+
+The held-out test uses the form of R. K. Shah, "A Correlation for Laminar Hydrodynamic Entry Length Solutions for Circular and Noncircular Ducts", Journal of Fluids Engineering 100 (1978), pages 177 to 179, [doi:10.1115/1.3448626](https://doi.org/10.1115/1.3448626). The paper itself was not available to read. Its abstract states an accuracy of ±2.4%. The equation was checked in [Muzychka and Yovanovich, 2009](https://fluidi.mas.bg.ac.rs/mfPhD/jupyter/lesson-1/links/JFG111105.pdf), equation 3.
+
+What such a correlation leaves out was read in the source report by [Shah and London, 1971](https://archive.org/details/DTIC_AD0736260), Stanford Technical Report 75. The entry length solutions for the circular tube use the boundary layer equations: diffusion along the axis is dropped and the pressure depends on x only (section on the hydrodynamic entry length, and page 73). They describe the limit of a large Reynolds number, and they have no corner. The variable `x/(D Re)` covers every length, but at a finite Reynolds number the first diameters differ. Table 6 of the report gives full Navier–Stokes results by Schmidt and Zeldin. At `x/(D Re)` = 0.0455 the pressure drop increment is 1.314 for Re 10,000, 1.346 for Re 500 and 1.397 for Re 100. At Re 100 that is 0.08 dynamic heads, or 0.8% of this drop.
+
+Away from the inlet all three agree. Each row is the drop from a section to the outlet.
+
+| Section | Held-out solve | Axisymmetric reference | Correlation | Solve against reference | Reference against correlation |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0.5 D | 10.235 | 9.951 | 9.763 | +2.86% | +1.93% |
+| 1 D | 9.453 | 9.394 | 9.257 | +0.63% | +1.48% |
+| 2 D | 8.539 | 8.538 | 8.470 | +0.01% | +0.80% |
+| 3 D | 7.792 | 7.798 | 7.778 | −0.07% | +0.25% |
+| 5 D | 6.431 | 6.440 | 6.455 | −0.13% | −0.25% |
+
+### Proposed rule
+
+These changes touch `flow.rs` and the connector, so they are proposals and nothing is changed yet.
+
+- Behind a uniform inlet, use the copied inlet pressure (`zeroGradient`). Keep the extrapolated pressure for a developed inlet, which has no corner jump.
+- Report the drop from a section at least one diameter inside. State that the inlet-plane value depends on the mesh.
+- Keep the [accuracy range](verification.md#accuracy-range) warning for the inlet-plane drop. No mesh can remove its cause.
+
+## Diagnosis of the square duct
+
+**Result.** This is a density problem. The error falls at about second order, and the number of layers does not matter.
+
+| Maximum size | Layers | Cells | Faces in the section | Edges around the section | Error of the developed gradient |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `4πR/56`, as held out | 34 | 6,732 | 198 | 36 | −1.897% |
+| 1/1.5 of it | 51 | 23,766 | 466 | 56 | −0.839% |
+| 1/2 of it | 34 | 26,112 | 768 | 72 | −0.534% |
+| 1/2 of it | 68 | 52,224 | 768 | 72 | −0.534% |
+
+The observed order, from the number of faces, is 1.91 between the first two densities and 1.81 between the last two.
+
+The size `4πR/56` is twice the wall edge of the circle. On a circle, `edges_per_turn` brings the wall edges down to `2πR/56`. A flat side has no curvature, so on the square the wall edges stay at the maximum size. The square therefore had 36 edges around it instead of 56, each twice as long as on the circle, and 198 faces instead of about 604.
+
+### Proposed rule for sections with corners
+
+Give every section the wall edge of the circle, scaled with the hydraulic diameter `D_h = 4A/P`:
+
+- maximum size `π D_h / 56` on sections with flat sides
+- `ceil(56 (L/D_h) / 25)` layers, as before
+
+The length comes from the circle rule and not from a fit to the square. For the square it is the third row above, where the error is −0.53%.
+
+## Second held-out round
+
+### Predictions, written before any case ran
+
+The two ducts test the proposed density rule. Both have a uniform inlet, and the developed gradient is fitted between 70% and 95% of the length. The exact values of `f Re` are 13.333 for the triangle and the series value for the rectangle. The pipe tests the two readings of the drop behind a uniform inlet on the frozen density. Its reference is an axisymmetric solve with a corner cell of 0.00625 R.
+
+| Case | Section | L/D | Re | Density, viscosity | Quantity | Predicted error | Range |
+| --- | --- | ---: | ---: | --- | --- | ---: | --- |
+| Flat duct | 9 mm by 3 mm | 15 | 80 | 1100, 4e-6 | Developed gradient | −0.6% | −1.2 to 0% |
+| Triangular duct | Equilateral, side 6 mm | 10 | 20 | 900, 1e-4 | Developed gradient | −0.6% | −1.2 to 0% |
+| Uniform inlet pipe 2 | Radius 2.5 mm | 10 | 300 | 750, 2e-6 | Drop from 1 D, against the reference | +1.0% | −0.5 to +2.5% |
+| | | | | | Drop from 2 D, against the reference | +0.3% | −0.5 to +1.0% |
+| | | | | | Inlet-plane drop, copied, against the correlation | +1.5% | −2 to +4% |
+| | | | | | Inlet-plane drop, extrapolated, against the correlation | +16% | +8 to +25% |
