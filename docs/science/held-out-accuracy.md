@@ -70,3 +70,78 @@ Each case ran once with the frozen settings. "Residuals" is the verdict of `cfd.
 The beam settings hold on every case. The flat beam fails its report because Euler-Bernoulli theory is 3.1% away from the three-dimensional solution there, not because of the mesh.
 
 The flow settings do not hold in general. The reference pipe has a Reynolds number of 20, where convection errors are too small to see.
+
+## What changed after the first round
+
+The misses had three causes. Each was found on the reference pipe (R 5 mm, L/D 10), never on a held-out case.
+
+**Convection on tetrahedra.** Interpolation to the faces of a tetrahedron leaves an error of 13 to 21% of the pressure gradient in each cell at Re 20, and it grows with the Reynolds number. The connector now solves on the median dual of the tetrahedra: one polyhedral cell around each mesh node. There the same term is about 5%. Convection uses `LUST`. Pure central interpolation is more accurate at Re 200 but diverges at Re 1500.
+
+**The inlet.** The parabola was exact for a circle, not for the flow that the mesh can carry, so the flow had to adjust near the inlet. The velocity profile now comes from solving fully developed flow on the meshed inlet section. It uses no pipe formula and works for any section shape.
+
+**The face-normal gradient, which remains.** A dual cell around a wall node is half a cell, so its centre moves inward and the first interior face is about 18% off the middle between two centres. This lowers the drop. It is a second-order error. A direct check of the diffusion term predicts 5.3, 3.4 and 1.65% at 1.6, 1.2 and 0.8 mm. The solves give 4.6, 3.0 and 1.35% in the interior. Moving the dual points by solid-angle weights gained only a tenth of it, so that change was dropped.
+
+The OpenFOAM tool `polyDualMesh` was tried first and gives +0.05% at 1.2 mm and Re 20. That number is a cancellation and was not used. The tool cuts the curved wall, which reduces the volume by 1.3% and raises the drop by 2.7%, and this hides the error above. The connector's dual keeps the volume and all patch areas of the tetrahedra to rounding.
+
+`snappyHexMesh` (8,270 and 23,006 cells) did not converge steadily: +30.8% and then −2.5% at Re 1500 with upwind-biased interpolation, where inlet and outlet errors of 27 mm of pipe length cancelled.
+
+### Reference pipe, new settings
+
+Swept prisms:
+
+| Edges per turn | Cells | Re 20 | Re 200 | Re 1500 |
+| ---: | ---: | ---: | ---: | ---: |
+| 20 | 688 | +0.203% | −0.235% | −1.456% |
+| 40 | 5,024 | −0.054% | −0.210% | −0.563% |
+| 56 | 13,892 | −0.030% | −0.115% | −0.379% |
+
+The Re 20 and Re 200 columns are not a clean order: the flat facets of the wall raise the drop and the discretisation lowers it, so the sum can pass through zero.
+
+Tetrahedra, solved on the dual:
+
+| Maximum size | D/size | Tetrahedra | Dual cells | Re 20 | Re 200 | Re 1500 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1.6 mm | 6 | 10,050 | 2,665 | −5.09% | −3.39% | diverges |
+| 1.2 mm | 8 | 22,305 | 5,484 | −3.23% | −2.79% | −9.63% |
+| 0.8 mm | 12.5 | 67,430 | 14,950 | −1.54% | −1.52% | −3.21% |
+| 0.6 mm | 17 | 155,035 | 32,435 | −0.86% | −1.06% | −2.51% |
+| 0.55 mm | 18 | 198,197 | | −0.75% | | |
+
+Re 1500 is still outside 2% at 0.6 mm. The 0.55 mm mesh uses 211 MiB of the 256 MiB limit. The 0.5 mm mesh (259,295 tetrahedra) fits in memory but did not finish 600 iterations in 590 s while other work ran. The curve at Re 1500 is the best general result inside the limits.
+
+At Re 1500 a fine mesh needs about 600 iterations. After 300 iterations the 0.6 mm mesh has velocity residuals of 4e-2 and reads −6.8%. The limit in `cfd.residuals` is 1e-5, so such a run fails the report.
+
+## Frozen settings, second round
+
+The beam settings did not change. For flow:
+
+| Item | Value |
+| --- | --- |
+| Swept prisms | 56 edges per turn, `ceil(56 (L/D) / 25)` layers, as before |
+| Tetrahedra | Maximum size `D/16`, solved on the median dual |
+| Gradients and interpolation | `pointCellsLeastSquares`, `skewCorrected linear` |
+| Convection | `LUST` |
+| Inlet | Developed profile from the meshed section, `fixedFluxExtrapolatedPressure` |
+| Iterations | 400 up to Re 400, 600 above. Relaxation 0.3 and 0.7, one non-orthogonal corrector |
+
+## Second round predictions, written before any case ran
+
+For tetrahedra the diffusion error scales with `(size/D)²`, which gives −0.94% at `D/16`. End effects grow with the Reynolds number and shrink with L/D: about −0.2% at Re 200 and −1.6% at Re 1500 for L/D 10.
+
+| Case | Mesh | R | L/D | Re | Density, viscosity | Axis | Predicted error | Range |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Thin oil pipe | Tetrahedra | 3.5 mm | 8 | 60 | 850, 4e-6 | (2, −1, 2) | −1.0% | −1.4 to −0.6% |
+| Wide air pipe | Tetrahedra | 12 mm | 10 | 500 | 1.2, 1.5e-5 | −z | −1.5% | −2.2 to −0.8% |
+| Narrow water pipe | Tetrahedra | 1.5 mm | 12 | 1200 | 998, 1e-6 | (1, 1, 1) | −2.1% | −3.0 to −1.0% |
+| Swept fast pipe | Prisms | 2.5 mm | 12 | 1000 | 998, 1e-6 | (1, −1, 0) | −0.25% | −0.5 to 0% |
+| Swept long pipe | Prisms | 10 mm | 30 | 300 | 1.2, 1.5e-5 | (0, −3, 1) | −0.06% | −0.2 to +0.05% |
+
+The U-bend cannot be swept along one direction. It has R 4 mm, a bend radius of 20 mm over 180°, a straight inlet leg of 2 D, a straight outlet leg of 3 D, Re 200, density 998 and viscosity 1e-6. The Dean number is 89.4. It runs at `D/10`, `D/12.8` and the default `D/16`.
+
+| Quantity | Prediction | Range |
+| --- | --- | --- |
+| Total drop at `D/16` against the value extrapolated from the three meshes at second order | −1.5% | −3 to 0% |
+| Change of the total drop from mesh to mesh | Steady rise, smaller each time | |
+| Gradient between 120° and 165° against Ito (1959), `21.5 De / (1.56 + log₁₀ De)^5.73` times the straight-pipe gradient | 0% | −8 to +8% |
+
+Ito's formula is for fully developed flow in a coil and holds for 13.5 < De < 2000. The flow here may not be fully developed at 120°, and scaling with the Dean number alone is approximate when the bend is tight. The range allows for both.
