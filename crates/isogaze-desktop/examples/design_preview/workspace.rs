@@ -883,7 +883,8 @@ mod tests {
         let input = egui::RawInput {
             events: vec![egui::Event::AccessKitActionRequest(ActionRequest {
                 action: Action::SetValue,
-                target: *id,
+                target_tree: egui::accesskit::TreeId::ROOT,
+                target_node: *id,
                 data: Some(ActionData::NumericValue(27.6)),
             })],
             ..Default::default()
