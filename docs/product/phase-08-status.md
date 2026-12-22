@@ -139,7 +139,7 @@ A pending or rejected proposal reruns nothing. The cantilever passes verificatio
 
 ### Second review
 
-A review of `7cfab73` during the merge confirmed these defects. Each has a test that failed before the fix.
+A review of `7cfab73` during the merge confirmed these defects. Each has a test that failed before the fix, except the mistyped path, which has a test but was found by reading.
 
 | Severity | Defect | Change |
 | --- | --- | --- |
@@ -154,6 +154,8 @@ A review of `7cfab73` during the merge confirmed these defects. Each has a test 
 | Medium | A damaged journal line made safe-open fail, and recovery ignored a lost project if the journal had no open edit | Safe-open shows the project. Recovery restores the last checkpoint and keeps a damaged file |
 | Medium | If Docker could not remove a container after a run, its staging directory and record were deleted, so nothing could find the container | Both stay for the next recovery |
 | Low | Relink suggested the journal files of the project as candidates, and a mistyped path created directories | Fixed |
+
+Known limit: a run does not journal its `unfinished-run` mark. If the manifest is lost or damaged after a killed run, recovery restores the version from before that run, with its earlier report. Run the project again to replace the report.
 
 ### Approval and project recovery
 
@@ -173,11 +175,11 @@ An approval changes the mesh request, the case and the geometry, but not the man
 
 - **Script**: `python3 tools/soak_b11.py --binary <path-to-isogaze> --duration <seconds>` (default `28800` s for 8 hours).
 - **8-hour soak**: Not done.
-- **10-minute single-project soak** (`--duration 600`, `7cfab73`, macOS arm64, debug binary, one project kept for the entire run):
-  - Elapsed: `600.061 s`, `2,180` cycles, `0` failures
-  - Operations: `2,180` atomic checkpoints (with 32-entry compaction), `2,180` truncated-tail journal recoveries, `2,180` autosave status/discard checks, `2,180` moved-source relinks, `4,360` safe-opens
-  - Stability across 19 periodic samples (26.2 s to 572.5 s): journal stayed bounded at `44,445`–`44,563` bytes (~43.5 KiB), project directory stayed bounded at `64,557`–`64,679` bytes (~63.2 KiB), open FDs constant at `5`, `0` leftover temp files, child max RSS `14,155,776` bytes (~13.5 MiB), harness max RSS `21,168,128` bytes (~20.2 MiB)
-  - Not covered by this soak: 8-hour duration, live Docker mesh/solve runs inside the soak loop, and desktop GUI interactive autosave loop.
+- **10-minute soak** at `5f4abb7` with `--duration 600`, macOS arm64, debug binary, one project for the whole run:
+  - 3,563 cycles in 600.05 s without a failure. Each cycle makes a checkpoint, recovers a truncated journal, checks and discards an autosave, relinks a moved source and safe-opens the project twice.
+  - In 20 samples the journal stayed between 44,445 and 44,595 bytes and the project directory between 64,557 and 64,711 bytes. No temporary file was left. The largest Isogaze process used 14.4 MB.
+  - Each command is its own process, so the run shows nothing about leaks in a long-lived process. The script counts only its own open files.
+  - Not covered: 8 hours, solver runs inside the loop, and the desktop.
 
 ## 08D
 
