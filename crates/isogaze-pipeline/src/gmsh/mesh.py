@@ -1,4 +1,5 @@
 import json
+import math
 import sys
 
 sys.path.insert(0, "/usr/local/lib")
@@ -9,6 +10,9 @@ UNSUPPORTED_VERSION = 78
 MESH_TAG_OFFSET = 1
 MESH_ADAPT = 1
 RELATIVE_MASS = 1e-6
+LAYERS_PER_EDGE_AND_DIAMETER = 1 / 25
+CURVATURE_ALLOWANCE = 0.99
+CURVATURE_SAMPLES = 17
 
 
 def stop(status, message):
@@ -92,7 +96,32 @@ def same_shape(first, second, tolerance):
     )
 
 
-def rebuild_as_sweep(sweep, boundary_regions, volume_regions, tolerance):
+def least_curvature(curve):
+    lower, upper = (bound[0] for bound in gmsh.model.getParametrizationBounds(1, curve))
+    samples = [
+        lower + (upper - lower) * (index + 0.5) / CURVATURE_SAMPLES
+        for index in range(CURVATURE_SAMPLES)
+    ]
+    return min(abs(value) for value in gmsh.model.getCurvature(1, curve, samples))
+
+
+def section_density(surface, length, edges, largest_edge):
+    walls = [
+        abs(tag) for _, tag in gmsh.model.getBoundary([(2, surface)], oriented=False)
+    ]
+    perimeter = sum(gmsh.model.occ.getMass(1, wall) for wall in walls)
+    diameter = 4 * gmsh.model.occ.getMass(2, surface) / perimeter
+    layers = math.ceil(
+        edges * length / diameter * LAYERS_PER_EDGE_AND_DIAMETER - RELATIVE_MASS
+    )
+    circle = 2 / diameter
+    if any(least_curvature(wall) < CURVATURE_ALLOWANCE * circle for wall in walls):
+        largest_edge = min(largest_edge, math.pi * diameter / edges)
+    return largest_edge, layers
+
+
+def rebuild_as_sweep(job, boundary_regions, volume_regions, tolerance):
+    sweep = job["sweep"]
     refuse = lambda reason: stop(INVALID_REQUEST, "the volume cannot be swept: " + reason)
     volumes = [tag for tags in volume_regions.values() for tag in tags]
     ends = [boundary_regions[sweep[end]] for end in ("from", "to")]
@@ -105,12 +134,21 @@ def rebuild_as_sweep(sweep, boundary_regions, volume_regions, tolerance):
     }
     solid = record(3, volumes[0])
     start, end = (record(2, tags[0])[1] for tags in ends)
+    largest_edge, layers = job["maximum_size_m"], sweep.get("layers")
+    if job["edges_per_turn"]:
+        largest_edge, layers_by_rule = section_density(
+            ends[0][0], math.dist(start, end), job["edges_per_turn"], largest_edge
+        )
+        layers = layers or layers_by_rule
+    if layers > job["maximum_sweep_layers"]:
+        refuse(f"it needs {layers} layers, above the limit of {job['maximum_sweep_layers']}")
+    print(f"isogaze_sweep maximum_size_m {largest_edge:.6g} layers {layers}", flush=True)
     section = gmsh.model.occ.copy([(2, ends[0][0])])
     gmsh.model.occ.remove([(3, volumes[0])], recursive=True)
     swept = gmsh.model.occ.extrude(
         section,
         *(b - a for a, b in zip(start, end)),
-        numElements=[sweep["layers"]],
+        numElements=[layers],
         recombine=True,
     )
     gmsh.model.occ.synchronize()
@@ -130,7 +168,7 @@ def rebuild_as_sweep(sweep, boundary_regions, volume_regions, tolerance):
         regions[owners[0]].append(tag)
     if any(len(regions[name]) != len(tags) for name, tags in boundary_regions.items()):
         refuse("a side surface does not match the original geometry")
-    return regions, {name: volume for name in volume_regions}
+    return regions, {name: volume for name in volume_regions}, largest_edge
 
 
 def main():
@@ -168,15 +206,16 @@ def main():
         stop(INVALID_REQUEST, "surfaces without a region: " + describe(2, free_surfaces))
 
     gmsh.model.removePhysicalGroups()
+    largest_edge = job["maximum_size_m"]
     if job["sweep"]:
-        boundary_regions, volume_regions = rebuild_as_sweep(
-            job["sweep"], boundary_regions, volume_regions, tolerance
+        boundary_regions, volume_regions, largest_edge = rebuild_as_sweep(
+            job, boundary_regions, volume_regions, tolerance
         )
     for dimension, regions in ((2, boundary_regions), (3, volume_regions)):
         for index, tags in enumerate(regions.values()):
             gmsh.model.addPhysicalGroup(dimension, tags, index + MESH_TAG_OFFSET)
 
-    gmsh.option.setNumber("Mesh.MeshSizeMax", job["maximum_size_m"])
+    gmsh.option.setNumber("Mesh.MeshSizeMax", largest_edge)
     if job["edges_per_turn"]:
         gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", job["edges_per_turn"])
     if job["sweep"]:

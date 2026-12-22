@@ -469,6 +469,69 @@ fn a_volume_that_is_not_a_straight_sweep_is_refused() {
 }
 
 #[test]
+fn a_sweep_without_layers_needs_a_density_to_set_them() {
+    let mut request = MeshJob::read(&fixtures().join("pipe-swept.json"))
+        .unwrap()
+        .request()
+        .clone();
+    request.sweep.as_mut().unwrap().layers = None;
+    assert!(MeshJob::new(request.clone(), &fixtures()).is_ok());
+    request.edges_per_turn = None;
+    let error = MeshJob::new(request, &fixtures()).unwrap_err();
+    assert!(error.to_string().contains("edges_per_turn"), "{error}");
+}
+
+fn swept_faces_and_layers(docker: &Docker, solid: &str, ends: [&str; 3]) -> [usize; 2] {
+    let root = tempfile::tempdir().unwrap();
+    let [inlet, outlet, wall] = ends;
+    fs::write(
+        root.path().join("part.geo"),
+        format!(
+            "SetFactory(\"OpenCASCADE\");\n{solid}\nPhysical Surface(\"inlet\") = {{{inlet}}};\nPhysical Surface(\"outlet\") = {{{outlet}}};\nPhysical Surface(\"wall\") = {{{wall}}};\nPhysical Volume(\"fluid\") = {{1}};\n"
+        ),
+    )
+    .unwrap();
+    let request: MeshRequest = serde_json::from_value(serde_json::json!({
+        "version": 1, "geometry": "part.geo", "solver": "open_foam",
+        "maximum_size_m": 0.5, "edges_per_turn": 20,
+        "sweep": {"from": "inlet", "to": "outlet"}
+    }))
+    .unwrap();
+    let result = run(docker, &MeshJob::new(request, root.path()).unwrap()).unwrap();
+    let faces = result
+        .mesh
+        .regions()
+        .into_iter()
+        .find(|region| region.name == "inlet")
+        .unwrap()
+        .elements;
+    [faces, result.mesh.cells().len() / faces]
+}
+
+#[test]
+fn swept_sections_get_the_density_of_a_circle_with_their_hydraulic_diameter() {
+    let Some(docker) = gmsh() else {
+        return;
+    };
+    let box_ends = ["5", "6", "1, 2, 3, 4"];
+    let faces_and_layers = |solid: &str, ends| swept_faces_and_layers(&docker, solid, ends);
+    let circle = faces_and_layers("Cylinder(1) = {0, 0, 0, 0, 0, 5, 0.5};", ["3", "2", "1"]);
+    let square = faces_and_layers("Box(1) = {0, 0, 0, 1, 1, 5};", box_ends);
+    let flat = faces_and_layers("Box(1) = {0, 0, 0, 3, 0.6, 5};", box_ends);
+    assert_eq!([circle[1], square[1], flat[1]], [4, 4, 4]);
+    let edge = std::f64::consts::PI / 20.;
+    let expected = |area: f64| area / (3_f64.sqrt() / 4. * edge.powi(2));
+    for (faces, area) in [
+        (circle[0], std::f64::consts::PI / 4.),
+        (square[0], 1.),
+        (flat[0], 1.8),
+    ] {
+        let ratio = faces as f64 / expected(area);
+        assert!((0.9..1.5).contains(&ratio), "{faces} faces, ratio {ratio}");
+    }
+}
+
+#[test]
 fn cancellation_and_wall_time_stop_the_mesher_and_clean_up() {
     let Some(docker) = gmsh() else {
         return;

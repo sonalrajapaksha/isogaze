@@ -71,7 +71,8 @@ pub struct MeshRequest {
 pub struct Sweep {
     pub from: String,
     pub to: String,
-    pub layers: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layers: Option<u32>,
 }
 
 const fn default_selection_tolerance() -> f64 {
@@ -168,7 +169,16 @@ impl MeshRequest {
                     "a swept mesh has linear prisms, which only open_foam accepts".into(),
                 ));
             }
-            if !(1..=MAX_SWEEP_LAYERS).contains(&sweep.layers) || sweep.from == sweep.to {
+            if sweep.layers.is_none() && self.edges_per_turn.is_none() {
+                return Err(SolveError::InvalidMesh(
+                    "a sweep without layers needs edges_per_turn, which sets them".into(),
+                ));
+            }
+            if sweep
+                .layers
+                .is_some_and(|layers| !(1..=MAX_SWEEP_LAYERS).contains(&layers))
+                || sweep.from == sweep.to
+            {
                 return Err(SolveError::InvalidMesh(format!(
                     "a sweep needs two different boundary regions and 1 to {MAX_SWEEP_LAYERS} layers"
                 )));
@@ -373,6 +383,7 @@ impl MeshJob {
             boundaries: &'a [BoundarySelection],
             volumes: &'a [VolumeSelection],
             sweep: Option<&'a Sweep>,
+            maximum_sweep_layers: u32,
             edges_per_turn: Option<u32>,
         }
         let job = StagedJob {
@@ -388,6 +399,7 @@ impl MeshJob {
             boundaries: &self.request.boundaries,
             volumes: &self.request.volumes,
             sweep: self.request.sweep.as_ref(),
+            maximum_sweep_layers: MAX_SWEEP_LAYERS,
             edges_per_turn: self.request.edges_per_turn,
         };
         fs::write(input.join(self.format.staged_name()), &self.staged)?;

@@ -117,11 +117,20 @@ The version 1 request is a JSON document. Unknown fields are refused. The [pipe]
 | `version` | `1` |
 | `geometry` | Relative path to a `.step`, `.stp` or `.geo` file below the directory of the request. Links that leave it are refused |
 | `solver` | `open_foam` gives four-node tetrahedra, or prisms with a `sweep`. `calculix` gives ten-node tetrahedra |
-| `maximum_size_m` | Largest element size |
-| `sweep`, optional | `from` and `to` name the two end regions, and `layers` is the number of prism layers between them. `open_foam` only. The part must be one straight extrusion |
+| `maximum_size_m` | Largest element size. A sweep with `edges_per_turn` can [lower it](#density-of-a-swept-section) |
+| `sweep`, optional | `from` and `to` name the two end regions, and `layers` is the number of prism layers between them. Without `layers`, `edges_per_turn` [sets the number](#density-of-a-swept-section). `open_foam` only. The part must be one straight extrusion |
 | `edges_per_turn`, optional | Edges on a full circle, from 6 to 10,000 |
 | `selection_tolerance_m` | Tolerance for region selection, 1 × 10⁻⁶ m by default |
 | `boundaries`, `volumes` | Region names, each with a `select` rule |
+
+### Density of a swept section
+
+`edges_per_turn` = N gives a curved wall N edges for a full circle. A flat wall has no curvature, so N alone would leave it as coarse as `maximum_size_m`. For a sweep the mesher therefore applies one rule to every section, from its hydraulic diameter `D_h`, which is four times the area divided by the perimeter:
+
+- If any wall of the section is flatter than a circle of diameter `D_h`, the largest element size is at most `π D_h / N`. That is the wall edge of the circle.
+- If the request gives no `layers`, the sweep gets `N L / (25 D_h)` layers for its length `L`, rounded up.
+
+A circle keeps the requested size. The mesh log records the size and the layers that were used. With N = 56, developed flow in five ducts that are not circles was within 0.6% of theory. [Held-out accuracy](../science/held-out-accuracy.md#proposed-rule-for-sections-with-corners)
 
 STEP lengths are converted to metres. `.geo` coordinates must be in metres.
 
