@@ -44,7 +44,7 @@ const EXIT_RUNTIME_IO: u8 = 5;
 const EXIT_REFUSED: u8 = 6;
 const EXIT_VERIFICATION_FAILED: u8 = 7;
 
-const USAGE: &str = "usage: isogaze verify <result-or-project> [--project <manifest>] | solve <case.json> [--out <result.json>] [--project <manifest>] | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
+const USAGE: &str = "usage: isogaze verify <result-or-project> [--project <manifest>] | solve <case.json> [--out <result.json>] [--project <manifest>] | case write <case.json> [--mesh <polyMesh|mesh.inp>] --out <directory> | case template <laminar-pipe|linear-cantilever> | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
 
 #[derive(Debug)]
 struct CliError {
@@ -64,6 +64,21 @@ impl CliError {
         Self {
             code: EXIT_CANCELLED,
             message: message.into(),
+        }
+    }
+
+    fn from_case(error: isogaze_pipeline::SolveError) -> Self {
+        use isogaze_pipeline::{CaseError, SolveError};
+        let code = match error {
+            SolveError::Unsupported(_) | SolveError::Case(CaseError::UnsupportedVersion { .. }) => {
+                EXIT_UNSUPPORTED
+            }
+            SolveError::InvalidCase(_) | SolveError::Case(_) => EXIT_INVALID_INPUT,
+            _ => EXIT_RUNTIME_IO,
+        };
+        Self {
+            code,
+            message: error.to_string(),
         }
     }
 
@@ -354,6 +369,7 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
         "verify" => verify(rest),
 
         "solve" => solve(rest),
+        "case" => case(rest),
         "demo" if rest.is_empty() => demo(),
         "inspect" if !rest.is_empty() => inspect(rest),
         "validate" if !rest.is_empty() => validate(rest),
@@ -431,6 +447,53 @@ fn verify(args: &[String]) -> Result<(), CliError> {
         });
     }
     Ok(())
+}
+
+fn case(args: &[String]) -> Result<(), CliError> {
+    use isogaze_pipeline::{CaseDocument, PreparedCase, Template};
+
+    match args {
+        [action, name] if action == "template" => {
+            let template = Template::ALL
+                .into_iter()
+                .find(|template| template.name() == name)
+                .ok_or_else(|| CliError::invalid(USAGE))?;
+            print!("{}", template.document());
+            Ok(())
+        }
+        [action, document, options @ ..] if action == "write" => {
+            let mut mesh = None;
+            let mut output = None;
+            for option in options.chunks(2) {
+                match option {
+                    [flag, path] if flag == "--mesh" && mesh.is_none() => {
+                        mesh = Some(Path::new(path));
+                    }
+                    [flag, path] if flag == "--out" && output.is_none() => {
+                        output = Some(Path::new(path));
+                    }
+                    _ => return Err(CliError::invalid(USAGE)),
+                }
+            }
+            let output = output.ok_or_else(|| CliError::invalid(USAGE))?;
+            let prepared = CaseDocument::read(Path::new(document))
+                .and_then(|document| PreparedCase::new(document, mesh))
+                .map_err(CliError::from_case)?;
+            prepared.write_input(output).map_err(CliError::from_case)?;
+            println!(
+                "{}",
+                serde_json::json!({
+                    "status": "written",
+                    "destination": output,
+                    "solver": prepared.solver(),
+                    "solver_version": prepared.solver().version(),
+                    "mesh_sha256": prepared.mesh_sha256(),
+                })
+            );
+            Ok(())
+        }
+        _ => Err(CliError::invalid(USAGE)),
+    }
 }
 
 fn solve(args: &[String]) -> Result<(), CliError> {
