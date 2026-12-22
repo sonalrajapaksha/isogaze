@@ -1,12 +1,20 @@
 mod calculix;
+mod case;
 mod docker;
+mod flow;
+mod geometry;
 mod gmsh;
 mod mesh;
 mod mesh_export;
 mod mesh_quality;
 mod openfoam;
+mod polymesh;
+mod prepared;
+mod solid;
+mod tetmesh;
 mod verification;
 
+pub use case::*;
 pub use docker::Docker;
 pub use gmsh::{
     Axis, BoundarySelection, BoundarySelector, GMSH_IMAGE, GMSH_KERNEL, GMSH_VERSION,
@@ -15,18 +23,18 @@ pub use gmsh::{
 };
 use isogaze_core::{
     Dataset,
-    graph::{CancellationToken, CostClass, PipelineStage, PortType, StageOperation},
+    graph::{CancellationToken, StageOperation},
 };
 pub use mesh::{
-    BoundaryRegion, CellFace, Element, MeshParts, RegionKind, RegionSummary, VolumeMesh,
-    VolumeRegion,
+    BoundaryRegion, CellFace, Element, MeshParts, RegionSummary, VolumeMesh, VolumeRegion,
 };
 pub use mesh_export::{write_calculix_mesh, write_poly_mesh};
 pub use mesh_quality::MeshQuality;
+pub use prepared::PreparedCase;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
-    io::{self, Read, Write},
+    io::{self, Write},
     path::Path,
     time::Duration,
 };
@@ -43,6 +51,8 @@ pub enum SolveError {
     Unsupported(String),
     #[error("invalid case: {0}")]
     InvalidCase(String),
+    #[error("invalid case: {0}")]
+    Case(#[from] CaseError),
     #[error("invalid mesh request: {0}")]
     InvalidMesh(String),
     #[error("run cancelled")]
@@ -116,12 +126,19 @@ pub enum Physics {
 
 impl Case {
     pub fn read(path: &Path) -> Result<Self, SolveError> {
-        let mut bytes = Vec::new();
-        File::open(path)?.take(16_385).read_to_end(&mut bytes)?;
-        if bytes.len() > 16_384 {
-            return Err(SolveError::InvalidCase("case exceeds 16 KiB".into()));
+        Self::parse(&case::read_document(path)?)
+    }
+
+    fn parse(bytes: &[u8]) -> Result<Self, SolveError> {
+        match case::document_version(bytes)? {
+            1 => {}
+            version => {
+                return Err(SolveError::Unsupported(format!(
+                    "case version {version} needs an exported mesh, prepare it with `isogaze case write`"
+                )));
+            }
         }
-        let case: Self = serde_json::from_slice(&bytes)
+        let case: Self = serde_json::from_slice(bytes)
             .map_err(|error| SolveError::InvalidCase(error.to_string()))?;
         case.validate()?;
         Ok(case)
@@ -197,18 +214,7 @@ impl Case {
     }
 
     pub fn stage(&self) -> Result<StageOperation, SolveError> {
-        use std::hash::{DefaultHasher, Hash, Hasher};
-        self.validate()?;
-        let mut signature = DefaultHasher::new();
-        self.solver().image().hash(&mut signature);
-        serde_json::to_vec(self)
-            .map_err(|e| SolveError::InvalidCase(e.to_string()))?
-            .hash(&mut signature);
-        Ok(StageOperation::Solve(PipelineStage {
-            outputs: vec![PortType::Solution],
-            cost: CostClass::External,
-            content_signature: signature.finish(),
-        }))
+        PreparedCase::structured(self.clone())?.stage()
     }
 }
 
@@ -309,7 +315,9 @@ pub struct Provenance {
     pub container_memory_limit_bytes: u64,
     pub staging_limit_bytes: u64,
     pub wall_time_limit_ms: u128,
-    pub case: Case,
+    pub case: CaseDocument,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mesh_sha256: Option<String>,
     pub exit_code: i32,
     pub solver_wall_ms: u128,
     pub connector_wall_ms: u128,

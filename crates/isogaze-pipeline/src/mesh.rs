@@ -1,4 +1,4 @@
-use crate::SolveError;
+use crate::{RegionKind, SolveError};
 use isogaze_core::{Association, CellBlock, Dataset, Field, NumericBuffer};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -46,13 +46,6 @@ pub struct BoundaryRegion {
 pub struct VolumeRegion {
     pub name: String,
     pub cells: Vec<u32>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum RegionKind {
-    Boundary,
-    Volume,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
