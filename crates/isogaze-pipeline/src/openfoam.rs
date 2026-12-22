@@ -446,7 +446,7 @@ fn nonempty_patches(log: &str) -> impl Iterator<Item = &str> {
         })
 }
 
-fn mesh_quality(log: &str) -> Option<CfdMeshQuality> {
+pub(crate) fn mesh_quality(log: &str) -> Option<CfdMeshQuality> {
     let value = |marker: &str| {
         let value: f64 = log.lines().find_map(|line| {
             line.split_once(marker)?

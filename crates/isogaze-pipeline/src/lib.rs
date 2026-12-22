@@ -22,17 +22,17 @@ pub const DISK_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Error)]
 pub enum SolveError {
-    #[error("solver unavailable: {0}")]
+    #[error("external tool unavailable: {0}")]
     Unavailable(String),
-    #[error("unsupported solve: {0}")]
+    #[error("unsupported request: {0}")]
     Unsupported(String),
     #[error("invalid case: {0}")]
     InvalidCase(String),
-    #[error("solve cancelled")]
+    #[error("run cancelled")]
     Cancelled,
-    #[error("solver resource limit exceeded: {0}")]
+    #[error("external tool resource limit exceeded: {0}")]
     Budget(String),
-    #[error("solver failed: {0}")]
+    #[error("external tool failed: {0}")]
     Failed(String),
     #[error(transparent)]
     Io(#[from] std::io::Error),
@@ -360,60 +360,76 @@ impl SolveResult {
     }
 
     pub fn publish(&self, destination: &Path, token: &CancellationToken) -> Result<(), SolveError> {
-        use serde::ser::SerializeStruct;
-
-        let parent = destination
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-        {
-            let mut writer = io::BufWriter::new(ArtifactWriter {
-                file: staged.as_file_mut(),
-                remaining: DISK_BYTES,
-                token,
-            });
-            let result = (|| {
-                let mut serializer = serde_json::Serializer::new(&mut writer);
-                let mut artifact =
-                    serde::Serializer::serialize_struct(&mut serializer, "SolveArtifact", 8)?;
-                artifact.serialize_field("schema_version", &1)?;
-                artifact.serialize_field("provenance", &self.provenance)?;
-                artifact.serialize_field("progress", &self.progress)?;
-                artifact.serialize_field("log", &self.log)?;
-                artifact.serialize_field("evidence", &self.evidence)?;
-                artifact.serialize_field("dataset", &DatasetArtifact(&self.dataset))?;
-                artifact
-                    .serialize_field("verification_verdict", &self.verification_report.verdict)?;
-                artifact.serialize_field("verification_report", &self.verification_report)?;
-                artifact.end()?;
-                Ok::<_, serde_json::Error>(())
-            })();
-            if token.is_cancelled() {
-                return Err(SolveError::Cancelled);
-            }
-            result.map_err(|error| {
-                if error.io_error_kind() == Some(io::ErrorKind::FileTooLarge) {
-                    SolveError::Budget("result artifact bytes".into())
-                } else {
-                    SolveError::Failed(error.to_string())
-                }
-            })?;
-            writer.flush().map_err(|error| match error.kind() {
-                io::ErrorKind::FileTooLarge => SolveError::Budget("result artifact bytes".into()),
-                io::ErrorKind::BrokenPipe if token.is_cancelled() => SolveError::Cancelled,
-                _ => SolveError::Io(error),
-            })?;
+        #[derive(Serialize)]
+        struct SolveArtifact<'a> {
+            schema_version: u32,
+            provenance: &'a Provenance,
+            progress: &'a [Progress],
+            log: &'a str,
+            evidence: &'a Evidence,
+            dataset: DatasetArtifact<'a>,
+            verification_verdict: isogaze_verify::Verdict,
+            verification_report: &'a isogaze_verify::VerificationReport,
         }
-        staged.as_file().sync_all()?;
+
+        publish_artifact(
+            &SolveArtifact {
+                schema_version: 1,
+                provenance: &self.provenance,
+                progress: &self.progress,
+                log: &self.log,
+                evidence: &self.evidence,
+                dataset: DatasetArtifact(&self.dataset),
+                verification_verdict: self.verification_report.verdict,
+                verification_report: &self.verification_report,
+            },
+            destination,
+            token,
+        )
+    }
+}
+
+fn publish_artifact(
+    artifact: &impl Serialize,
+    destination: &Path,
+    token: &CancellationToken,
+) -> Result<(), SolveError> {
+    let parent = destination
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+    {
+        let mut writer = io::BufWriter::new(ArtifactWriter {
+            file: staged.as_file_mut(),
+            remaining: DISK_BYTES,
+            token,
+        });
+        let result = serde_json::to_writer(&mut writer, artifact);
         if token.is_cancelled() {
             return Err(SolveError::Cancelled);
         }
-        staged
-            .persist_noclobber(destination)
-            .map_err(|error| error.error)?;
-        Ok(())
+        result.map_err(|error| {
+            if error.io_error_kind() == Some(io::ErrorKind::FileTooLarge) {
+                SolveError::Budget("result artifact bytes".into())
+            } else {
+                SolveError::Failed(error.to_string())
+            }
+        })?;
+        writer.flush().map_err(|error| match error.kind() {
+            io::ErrorKind::FileTooLarge => SolveError::Budget("result artifact bytes".into()),
+            io::ErrorKind::BrokenPipe if token.is_cancelled() => SolveError::Cancelled,
+            _ => SolveError::Io(error),
+        })?;
     }
+    staged.as_file().sync_all()?;
+    if token.is_cancelled() {
+        return Err(SolveError::Cancelled);
+    }
+    staged
+        .persist_noclobber(destination)
+        .map_err(|error| error.error)?;
+    Ok(())
 }
 
 struct ArtifactWriter<'a> {
