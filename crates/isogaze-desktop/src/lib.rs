@@ -8,6 +8,7 @@
 pub mod app;
 pub mod catalog;
 pub mod comparison_panel;
+pub mod design;
 pub mod hooks;
 pub mod jobs;
 pub mod multiblock_browser;
