@@ -212,3 +212,18 @@ The round also showed something that was not predicted. The copied inlet pressur
 The reference is 5.6% to 6.0% above the correlation in these rows, and 1.3% to 2.7% above the boundary layer solution. The correlation is a fit to the drop from the inlet, so subtracting two of its values magnifies its error. It should not be used to judge the drop between two sections.
 
 The axisymmetric reference solves used the pinned OpenFOAM image with a 5° wedge, `Gauss linear` gradients and the version 1 schemes. Cells grew from the corner size to 0.05 D over the first diameter, then to 0.25 D at the outlet, and from the corner size at the wall to 0.04 R at the axis. The two smallest corner cells agree within 0.05% on every drop from 0.25 D onward.
+
+## Third held-out round
+
+### The rule as it will be built
+
+The [density rule](#proposed-rule-for-sections-with-corners) names flat sides. The mesher applies it from the geometry and not from the name of a shape. `edges_per_turn` = N gives a wall curve of radius r an edge of `2πr/N`. That equals `π D_h/N` only on a circle, where `r = D_h/2`. A wall that is flatter than that circle at any point gets longer edges, and a flat side gets no limit at all. So a swept section with such a wall gets the maximum size `π D_h/N`. A circle keeps the size that the request gives.
+
+### Predictions, written before any case ran
+
+Both sections are new. The half circle has a flat and a curved side. The ellipse has no flat side, but its long sides are flatter than the circle, so the rule refines it too. Both cases use N = 56, a uniform inlet and layers from the rule. The developed gradient is fitted between 70% and 95% of the length. The exact values of `f Re` are 15.767 for the half circle and 16.823 for the ellipse.
+
+| Case | Section | L/D_h | Re | Density, viscosity | Predicted error of the developed gradient | Range |
+| --- | --- | ---: | ---: | --- | ---: | --- |
+| Half-circle duct | Radius 4 mm | 12 | 60 | 950, 5e-6 | −0.55% | −1.2 to 0% |
+| Elliptic duct | Half axes 5 mm and 2.5 mm | 12 | 40 | 1050, 8e-6 | −0.55% | −1.2 to 0% |
