@@ -2,7 +2,10 @@ use crate::{
     ErrorCode, ProposalStatusArgs, ProposalStatusResult, ProposalSubmitArgs, ProposalView,
     ToolError, operations::SAMPLE_LIMIT, service::MAX_RESPONSE_BYTES,
 };
-use isogaze_core::{admission::ProductBudgets, resources::Resources};
+use isogaze_core::{
+    admission::ProductBudgets,
+    resources::{Lease, Resources},
+};
 use isogaze_pipeline::{Proposal, ProposalDraft, ProposalState, ProposalStore, Submitter};
 use serde::Serialize;
 use serde_json::Value;
@@ -21,16 +24,8 @@ pub(crate) fn submit(
     for input in store.input_paths().map_err(ToolError::proposal)? {
         bytes += std::fs::metadata(input).map_err(ToolError::io)?.len();
     }
-    let _lease = budget
-        .reserve(
-            Resources {
-                memory: bytes.saturating_mul(COPIES_PER_INPUT),
-                disk: bytes,
-                shared: 0,
-            },
-            "proposal validation",
-        )
-        .map_err(ToolError::admission)?;
+    let stored = store.stored_bytes().map_err(ToolError::proposal)?;
+    let _lease = reserve(budget, bytes + stored, bytes, "proposal validation")?;
     let draft = ProposalDraft {
         changes: args.changes,
         rationale: args.rationale,
@@ -41,7 +36,17 @@ pub(crate) fn submit(
     value(&proposal)
 }
 
-pub(crate) fn status(store: &ProposalStore, args: ProposalStatusArgs) -> Result<Value, ToolError> {
+pub(crate) fn status(
+    store: &ProposalStore,
+    args: ProposalStatusArgs,
+    budget: &ProductBudgets,
+) -> Result<Value, ToolError> {
+    let _lease = reserve(
+        budget,
+        store.stored_bytes().map_err(ToolError::proposal)?,
+        0,
+        "proposal records",
+    )?;
     let view = |proposal: Proposal| ProposalView {
         changed_since_submission: (proposal.status == ProposalState::Pending)
             .then(|| store.staleness(&proposal)),
@@ -79,6 +84,24 @@ pub(crate) fn status(store: &ProposalStore, args: ProposalStatusArgs) -> Result<
         design_parameters,
         design_parameters_omitted,
     })
+}
+
+fn reserve(
+    budget: &ProductBudgets,
+    read: u64,
+    disk: u64,
+    purpose: &'static str,
+) -> Result<Lease, ToolError> {
+    budget
+        .reserve(
+            Resources {
+                memory: read.saturating_mul(COPIES_PER_INPUT),
+                disk,
+                shared: 0,
+            },
+            purpose,
+        )
+        .map_err(ToolError::admission)
 }
 
 fn value(result: &impl Serialize) -> Result<Value, ToolError> {

@@ -506,7 +506,7 @@ fn b17_replayed_stale_and_unattended_approvals_are_refused() {
 }
 
 #[test]
-fn the_next_run_finishes_an_approval_that_could_not_write_every_file() {
+fn an_approval_that_cannot_write_every_file_changes_none() {
     let design = Design::pipe();
     let locked = design.path("locked");
     fs::create_dir(&locked).unwrap();
@@ -523,40 +523,26 @@ fn the_next_run_finishes_an_approval_that_could_not_write_every_file() {
         ]),
     );
     let mode = |mode| fs::set_permissions(&locked, fs::Permissions::from_mode(mode)).unwrap();
-    let written = || {
-        (
-            fs::read_to_string(design.path("design/pipe.geo"))
-                .unwrap()
-                .contains("radius = 0.006;"),
-            fs::read_to_string(locked.join("case.json"))
-                .unwrap()
-                .contains("\"radius_m\": 0.006"),
-        )
-    };
+    let before = design.inputs();
     mode(0o500);
     let (approved, shown) = design.decide("approve", &id);
-    let partly = written();
     mode(0o700);
     assert!(!approved);
-    assert!(shown.contains("not fully applied"), "{shown}");
-    assert_eq!(partly, (true, false));
-    assert_eq!(design.state(&id), "approved");
+    assert!(shown.contains("case.json"), "{shown}");
+    assert!(design.inputs() == before);
+    assert_eq!(design.state(&id), "pending");
 
-    let output = design
-        .command(&["run", design.project.manifest.to_str().unwrap()])
-        .env("PATH", design.path("no-tools"))
-        .output()
-        .unwrap();
-    let message = String::from_utf8_lossy(&output.stderr);
-    assert!(message.contains("p-0001: applied"), "{message}");
-    assert_eq!(written(), (true, true));
-    assert_eq!(design.state(&id), "applied");
+    let (approved, shown) = design.decide("approve", &id);
+    assert!(approved, "{shown}");
+    let written = |path: &str| fs::read_to_string(design.path(path)).unwrap();
+    assert!(written("design/pipe.geo").contains("radius = 0.006;"));
+    assert!(written("locked/case.json").contains("\"radius_m\": 0.006"));
     let decisions: Vec<_> = journal(&design.project)
         .iter()
         .filter(|row| row["actor"] == "engineer")
         .map(|row| row["decision"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(decisions, ["received", "interrupted", "applied"]);
+    assert_eq!(decisions, ["received", "refused", "received", "applied"]);
 }
 
 const RESIZED: [&str; 3] = ["design/pipe.geo", "design/mesh.json", "design/case.json"];
@@ -587,7 +573,8 @@ impl Killed {
             drop(client);
             let before = texts(&design);
             let record = design.path(&format!("project.json.proposals/{resize}.json"));
-            let geometry = design.path(RESIZED[0]);
+            let last = written.start.saturating_sub(1);
+            let replacing = design.path(RESIZED[last]);
             let killed = terminal::confirm_and_kill_when(
                 &mut design.proposal("approve", &resize, &APPROVE),
                 || {
@@ -596,7 +583,7 @@ impl Killed {
                             .unwrap()
                             .contains("\"approved\"")
                     } else {
-                        fs::read_to_string(&geometry).unwrap() != before[0]
+                        fs::read_to_string(&replacing).unwrap() != before[last]
                     }
                 },
             );
@@ -637,6 +624,8 @@ impl Killed {
     }
 
     fn require_settled(&self, state: &str, files: &[String; 3]) {
+        let names = fs::read_dir(self.design.path("design")).unwrap();
+        assert_eq!(names.count(), RESIZED.len());
         assert_eq!(&texts(&self.design), files);
         assert_eq!(self.design.state(&self.resize), state);
         let (replayed, shown) = self.design.decide("approve", &self.resize);
@@ -671,6 +660,21 @@ impl Killed {
         assert_eq!(count(state), 1);
         assert_eq!(count("received"), 2);
     }
+}
+
+#[test]
+fn an_edit_after_an_approval_was_killed_with_every_file_replaced_is_kept() {
+    let killed = Killed::approval_with(3..4);
+    let mut files = killed.after.clone();
+    files[2] = files[2].replace(
+        "\"mean_velocity_m_s\": 0.002",
+        "\"mean_velocity_m_s\": 0.0019",
+    );
+    assert_ne!(files[2], killed.after[2]);
+    fs::write(killed.design.path(RESIZED[2]), &files[2]).unwrap();
+    let message = killed.run_without_tools();
+    assert!(message.contains("p-0001: applied"), "{message}");
+    killed.require_settled("applied", &files);
 }
 
 fn texts(design: &Design) -> [String; 3] {

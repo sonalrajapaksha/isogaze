@@ -24,9 +24,9 @@ One test makes 83 refused tool calls and finds 83 refusals in the journal.
 
 ### Interrupted approval
 
-Unit tests stop an approval after 0, 1, 2 and 3 of its three files. Recovery finishes each one once. If an input was edited in between, recovery restores the other files and marks the proposal abandoned. A CLI test makes the second file unwritable, sees the approval stop, and sees the next `isogaze run` finish it. These tests simulate the interruption.
+Unit tests stop an approval after 0, 1, 2 and 3 of its three files. Recovery finishes each one once. They also edit each file before and after it was replaced, and check every row of the [recovery table](../agent/proposals.md#states-and-recovery). A CLI test makes one file unwritable. The approval is refused, no file changes, and the proposal stays pending.
 
-Five more tests start the real `isogaze proposal approve` in a pseudo-terminal and kill it with SIGKILL. The test watches the project files to choose the moment, so the program has no test switch.
+Six tests start the real `isogaze proposal approve` in a pseudo-terminal and kill it with SIGKILL. The test watches the project files to choose the moment, so the program has no test switch.
 
 | Killed | Next command | Result |
 | --- | --- | --- |
@@ -34,9 +34,26 @@ Five more tests start the real `isogaze proposal approve` in a pseudo-terminal a
 | | Decision on another proposal | Applied |
 | One or two of three files replaced | `isogaze run` | Applied |
 | | Decision on another proposal | Applied |
-| | `isogaze run` after an input was edited | Abandoned. The replaced files have their old content |
+| | `isogaze run` after an edit to a file that was not yet replaced | Abandoned. The replaced files have their old content |
+| All three files replaced, final state not stored | `isogaze run` after an edit to one of them | Applied. The edit stays |
 
 Afterwards both proposals are readable, the journal holds one outcome, a replayed approval is refused, and a new decision can take the lock. SIGKILL stops the process, not the machine, so a power failure is not covered.
+
+### Independent review
+
+A review of `4df38db` led to these changes.
+
+| Finding | Change |
+| --- | --- |
+| A crash after the last file was replaced, followed by an edit, reverted part of an applied change | Staged files show which files were replaced. A missing journal entry is added later |
+| A submission could read a half-written design, and parallel submissions could pass the limit of 64 | Submissions and decisions share a lock in the proposal store. It is not the stage store lock, so an agent can still submit during a run |
+| Recovery read a replaced input of any size, and listing had no memory budget | Recovery compares the size first. The tools reserve memory for the stored records |
+| Text direction characters could be stored, and the CLI prompt printed them inside text values | Refused in rationales, values, engineer names and reasons. Removed from client names |
+| Staged files could be on another file system than the input | They are now beside the input |
+| Long journal entries from two processes had no lock | Each append and each read takes a file lock |
+| A space after a minus sign in a `.geo` file hid every parameter | Accepted |
+
+The approval does not take the 08C project lock yet. That is part of the merge.
 
 ### Stages that rerun after approval
 

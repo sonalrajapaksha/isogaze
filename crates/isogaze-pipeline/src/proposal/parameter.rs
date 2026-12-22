@@ -1,5 +1,5 @@
 use super::{DesignDocument, ProposalError};
-use crate::gmsh::geo::named_numbers;
+use crate::{engineer_override::alters_display, gmsh::geo::named_numbers};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Number, Value};
@@ -40,6 +40,17 @@ impl ParameterValue {
             None => Some(Self::Absent),
             Some(Value::Null | Value::Bool(_) | Value::Object(_)) => None,
             Some(value) => Self::deserialize(value).ok(),
+        }
+    }
+
+    fn alters_display(&self) -> bool {
+        match self {
+            Self::Text(text) => text.chars().any(alters_display),
+            Self::Texts(texts) => texts
+                .iter()
+                .flat_map(|text| text.chars())
+                .any(alters_display),
+            _ => false,
         }
     }
 
@@ -175,7 +186,8 @@ impl Editor {
                     .into_iter()
                     .find(|number| number.name == parameter)
                     .ok_or_else(unknown)?;
-                source[found.value]
+                found
+                    .number
                     .parse()
                     .ok()
                     .and_then(Number::from_f64)
@@ -199,6 +211,12 @@ impl Editor {
         request: &ChangeRequest,
     ) -> Result<ProposedChange, ProposalError> {
         let current = self.value(&request.parameter)?;
+        if current.alters_display() || request.new.alters_display() {
+            return Err(ProposalError::Invalid(format!(
+                "{} {} holds control or text direction characters",
+                request.document, request.parameter
+            )));
+        }
         if !current.equals(&request.old) {
             return Err(ProposalError::OldValueMismatch {
                 document: request.document,

@@ -123,9 +123,17 @@ pub(crate) fn engineer_reason(text: &str) -> Result<String, String> {
     statement("reason", text, REASON_CHARACTERS)
 }
 
+pub(crate) fn alters_display(letter: char) -> bool {
+    letter.is_control()
+        || matches!(
+            letter,
+            '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        )
+}
+
 fn statement(name: &str, text: &str, limit: usize) -> Result<String, String> {
     let text = text.trim();
-    if text.is_empty() || text.chars().count() > limit || text.chars().any(char::is_control) {
+    if text.is_empty() || text.chars().count() > limit || text.chars().any(alters_display) {
         return Err(format!(
             "the {name} needs 1 to {limit} characters on one line"
         ));
