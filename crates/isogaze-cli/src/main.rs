@@ -1,3 +1,4 @@
+mod durability;
 mod pipeline;
 mod proposal;
 
@@ -47,7 +48,7 @@ const EXIT_RUNTIME_IO: u8 = 5;
 const EXIT_REFUSED: u8 = 6;
 const EXIT_VERIFICATION_FAILED: u8 = 7;
 
-const USAGE: &str = "usage: isogaze verify <result-or-project> [--project <manifest>] | run <project.json> [--out <result.json>] | accept-mesh <project.json> --engineer <name> --reason <text> | proposal list <project.json> | proposal show <project.json> <id> | proposal approve <project.json> <id> --engineer <name> [--reason <text>] | proposal reject <project.json> <id> --engineer <name> --reason <text> | solve <case.json> [--mesh <polyMesh|mesh.inp>] [--wall-time <seconds>] [--out <result.json>] [--project <manifest>] | mesh <request.json> [--wall-time <seconds>] [--out <mesh.json>] [--export <new-directory>] [--wall <region>]... | case write <case.json> [--mesh <polyMesh|mesh.inp>] --out <directory> | case template <laminar-pipe|linear-cantilever> | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
+const USAGE: &str = "usage: isogaze project <safe-open|recover|checkpoint|autosave|relink> <project.json> [options] | verify <result-or-project> [--project <manifest>] | run <project.json> [--out <result.json>] | accept-mesh <project.json> --engineer <name> --reason <text> | proposal list <project.json> | proposal show <project.json> <id> | proposal approve <project.json> <id> --engineer <name> [--reason <text>] | proposal reject <project.json> <id> --engineer <name> --reason <text> | solve <case.json> [--mesh <polyMesh|mesh.inp>] [--wall-time <seconds>] [--out <result.json>] [--project <manifest>] | mesh <request.json> [--wall-time <seconds>] [--out <mesh.json>] [--export <new-directory>] [--wall <region>]... | case write <case.json> [--mesh <polyMesh|mesh.inp>] --out <directory> | case template <laminar-pipe|linear-cantilever> | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
 
 #[derive(Debug)]
 struct CliError {
@@ -164,6 +165,18 @@ impl CliError {
             ProjectError::Io { .. } | ProjectError::MissingSourceFile { .. } => EXIT_RUNTIME_IO,
             ProjectError::UnsupportedSchemaVersion { .. } => EXIT_UNSUPPORTED,
             ProjectError::Series(series) => return Self::from_series(series),
+            _ => EXIT_INVALID_INPUT,
+        };
+        Self {
+            code,
+            message: error.to_string(),
+        }
+    }
+
+    fn from_project_ref(error: &ProjectError) -> Self {
+        let code = match error {
+            ProjectError::Io { .. } | ProjectError::MissingSourceFile { .. } => EXIT_RUNTIME_IO,
+            ProjectError::UnsupportedSchemaVersion { .. } => EXIT_UNSUPPORTED,
             _ => EXIT_INVALID_INPUT,
         };
         Self {
@@ -374,6 +387,7 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
             _ => Err(CliError::invalid(USAGE)),
         },
         "verify" => verify(rest),
+        "project" => durability::run(rest),
 
         "run" => pipeline::run(rest),
         "proposal" => proposal::run(rest),
@@ -417,10 +431,18 @@ fn verify(args: &[String]) -> Result<(), CliError> {
             .run()
             .map_err(|error| CliError::invalid(error.to_string()))?;
         if let Some(path) = destination {
+            let _lock = isogaze_core::project_lock::ProjectLock::try_acquire(Path::new(path))
+                .map_err(|error| CliError {
+                    code: EXIT_REFUSED,
+                    message: error.to_string(),
+                })?;
             let loaded = PreviewProject::load_safe(path).map_err(CliError::from_project)?;
             report
                 .store_project(loaded)
                 .map_err(|error| CliError::invalid(error.to_string()))?;
+            if let Ok(updated) = PreviewProject::load_safe(path) {
+                let _ = isogaze_core::journal::checkpoint_atomic(Path::new(path), &updated.project);
+            }
         }
         report
     } else if destination.is_none() && value.get("dataset").is_some() {
@@ -566,10 +588,19 @@ fn solve(args: &[String]) -> Result<(), CliError> {
         result.publish(path, &token).map_err(CliError::from_case)?;
     }
     if let Some(loaded) = load_project()? {
+        let _lock = isogaze_core::project_lock::ProjectLock::try_acquire(&loaded.project_path)
+            .map_err(|error| CliError {
+                code: EXIT_REFUSED,
+                message: error.to_string(),
+            })?;
         result
             .verification_report
             .store_solver_project(loaded.project, &loaded.project_path)
             .map_err(|error| CliError::invalid(error.to_string()))?;
+        if let Ok(updated) = PreviewProject::load_safe(&loaded.project_path) {
+            let _ =
+                isogaze_core::journal::checkpoint_atomic(&loaded.project_path, &updated.project);
+        }
     }
     println!("{}", serde_json::json!(result.summary(destination)));
     require_verified(&result.verification_report)
@@ -1509,9 +1540,20 @@ fn save_project(args: &[String]) -> Result<(), CliError> {
         project.history_field = f;
     }
 
-    project
-        .save_atomic(&out_path)
-        .map_err(CliError::from_project)?;
+    let _lock =
+        isogaze_core::project_lock::ProjectLock::try_acquire(&out_path).map_err(|error| {
+            CliError {
+                code: EXIT_REFUSED,
+                message: error.to_string(),
+            }
+        })?;
+    isogaze_core::journal::checkpoint_atomic(&out_path, &project).map_err(|error| match error {
+        isogaze_core::journal::JournalError::Project(e) => CliError::from_project(e),
+        other => CliError {
+            code: EXIT_RUNTIME_IO,
+            message: other.to_string(),
+        },
+    })?;
     println!(
         r#"{{"status":"saved","project_path":"{}","schema_version":{},"source_path":"{}","source_kind":"{}","source_sha256":"{}","selected_frame_index":{},"selected_time":{},"quality":"{}"}}"#,
         json_escape(&out_path.display().to_string()),

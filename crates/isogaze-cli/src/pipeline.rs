@@ -5,6 +5,7 @@ use isogaze_agent::AgentScope;
 use isogaze_core::{
     graph::CancellationToken,
     project::{LoadedProject, PreviewProject},
+    project_lock::ProjectLock,
     resources::Resources,
 };
 use isogaze_pipeline::{
@@ -104,6 +105,11 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
         [path, flag, output] if flag == "--out" => (path, Some(PathBuf::from(output))),
         _ => return Err(CliError::invalid(USAGE)),
     };
+    let canonical_path = Path::new(path).canonicalize().map_err(runtime)?;
+    let _project_lock = ProjectLock::try_acquire(&canonical_path).map_err(|error| CliError {
+        code: crate::EXIT_REFUSED,
+        message: error.to_string(),
+    })?;
     let entry = Entry::read(path)?;
     let store = entry.store()?;
     entry.finish_approvals(&store)?;
@@ -150,6 +156,10 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
     verification_report
         .store_solver_project(latest.project, &latest.project_path)
         .map_err(|error| CliError::invalid(error.to_string()))?;
+    if let Ok(updated) = PreviewProject::load_safe(&entry.loaded.project_path) {
+        let _ =
+            isogaze_core::journal::checkpoint_atomic(&entry.loaded.project_path, &updated.project);
+    }
     println!(
         "{}",
         serde_json::json!({
@@ -178,6 +188,11 @@ pub(crate) fn accept_mesh(args: &[String]) -> Result<(), CliError> {
             "a mesh quality override needs an engineer at an interactive terminal",
         ));
     }
+    let canonical_path = Path::new(path).canonicalize().map_err(runtime)?;
+    let _project_lock = ProjectLock::try_acquire(&canonical_path).map_err(|error| CliError {
+        code: crate::EXIT_REFUSED,
+        message: error.to_string(),
+    })?;
     let entry = Entry::read(path)?;
     let project = entry.open()?;
     let refused = project

@@ -3,6 +3,7 @@ mod beam_accuracy;
 mod calculix;
 mod case;
 mod docker;
+pub mod durability;
 mod engineer_override;
 #[cfg(test)]
 mod equilibrium_tests;
@@ -36,7 +37,12 @@ mod wall_time;
 
 pub use agent_journal::{AgentJournal, JournalEntry, JournalTail};
 pub use case::*;
-pub use docker::Docker;
+pub use docker::{Docker, RecoveredStaging};
+pub use durability::{
+    PipelineDurabilityError, PipelineInputKind, PipelineRecoveryReport, PipelineRelinkOutcome,
+    PipelineSafeOpenReport, recover_pipeline_project, relink_pipeline_input,
+    safe_open_pipeline_project,
+};
 pub use engineer_override::OverrideStore;
 pub use gmsh::{
     Axis, BoundarySelection, BoundarySelector, GMSH_IMAGE, GMSH_KERNEL, GMSH_VERSION,
