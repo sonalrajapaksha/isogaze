@@ -8,3 +8,5 @@ Requires Phase 06. Use [connectors](../docs/pipeline/connectors.md), [persistenc
 4. Add mesh quality refusal with recorded engineer override, and B15 loop latency measurement.
 
 Exit with STEP → mesh → case → solve → verify run locally from one project for both P0 problem classes, with B15 recorded and stage reuse shown on a parameter change.
+
+[Phase 07 status](../docs/product/phase-07-status.md)

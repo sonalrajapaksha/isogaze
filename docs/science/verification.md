@@ -106,6 +106,12 @@ minimum scaled Jacobian and maximum aspect ratio and distortion. Zero or
 negative cell volumes and scaled Jacobians fail regardless of declared limits.
 Missing or nonfinite extrema fail. Case limits apply inclusively.
 
+The CalculiX connector measures distortion as equiangle skew against the
+ideal face angle, 90° for hexahedra and 60° for tetrahedra. The scaled
+Jacobian is 1 for a cube and for a regular tetrahedron. For C3D10 it is
+multiplied by the smallest ratio of the curved to the straight Jacobian
+determinant over the ten nodes, so a folded curved element is negative.
+
 ### Conservation
 
 `cfd.mass-balance@1` compares the absolute signed net mass flow to an
@@ -154,7 +160,9 @@ pressure-driven case compares volume flow with πR⁴Δp/(8μL). The pinned
 velocity-driven pipe compares pressure drop with 8μLU/R². `fea.reference-comparison@1` compares signed transverse tip
 displacement with FL³/(3EI) for an Euler–Bernoulli cantilever with a transverse
 tip load. The case supplies the analytic value in the same coordinate and
-sign conventions as the measured value.
+sign conventions as the measured value. For an external mesh the measured
+value is the area-weighted mean displacement of the loaded face along the
+force, so both values are positive.
 
 Both checks compare absolute error with absolute tolerance plus relative
 tolerance times the absolute reference value. Missing references give
@@ -188,7 +196,8 @@ parsed patch conditions show a wedge patch, the connector exempts `Uz` from
 `cfd.residuals`. The report keeps its initial residual as
 `exempt_initial_residual.Uz` and states the reason. Any other mesh is judged
 on all of `p`, `Ux`, `Uy` and `Uz`. A wedge case with swirl would need this
-exemption revisited. CalculiX supplies nodal displacements, stresses and support
+exemption revisited. A full 3D pipe has no wedge patch, so all four equations
+are judged and its fluxes cover the whole cross section. CalculiX supplies nodal displacements, stresses and support
 reactions, and the exact applied loads, constraint sets and mesh geometry
 from the generated case. The report identity uses the SHA-256 of the raw
 VTU or FRD produced by the connector.
