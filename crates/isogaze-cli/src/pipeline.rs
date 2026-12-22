@@ -215,7 +215,7 @@ fn runtime(error: std::io::Error) -> CliError {
 fn state_directory() -> Result<PathBuf, CliError> {
     env::var_os(STATE_VARIABLE)
         .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".isogaze")))
+        .or_else(|| env::home_dir().map(|home| home.join(".isogaze")))
         .filter(|path| path.is_absolute())
         .ok_or_else(|| {
             CliError::invalid(format!(

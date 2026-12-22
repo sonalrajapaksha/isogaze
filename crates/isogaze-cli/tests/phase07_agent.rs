@@ -497,9 +497,12 @@ fn an_agent_cannot_create_or_use_a_mesh_quality_override() {
         mesh_sha256: prepared.mesh_sha256().unwrap().into(),
         failures: prepared.mesh_failures().unwrap(),
     };
-    OverrideStore::new(state.path().join("mesh-overrides"), Vec::new())
-        .record(&refused, "A. Engineer", "Accepted for a project run")
-        .unwrap();
+    let recorded = OverrideStore::new(state.path().join("mesh-overrides"), Vec::new()).record(
+        &refused,
+        "A. Engineer",
+        "Accepted for a project run",
+    );
+    assert_eq!(recorded.is_ok(), cfg!(unix), "{recorded:?}");
     refuse(solve.clone());
 
     let mut forged = solve;
@@ -678,6 +681,7 @@ fn a_run_that_does_not_finish_leaves_no_current_pass() {
             .args(["run", manifest])
             .args(options)
             .env("PATH", project.root.join("no-tools"))
+            .env_remove("HOME")
             .env(
                 "ISOGAZE_MEMORY_BUDGET_BYTES",
                 SOLVER_TEST_MEMORY_BUDGET_BYTES,
