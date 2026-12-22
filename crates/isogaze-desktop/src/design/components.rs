@@ -150,13 +150,43 @@ pub fn measurement(ui: &mut Ui, label: &str, value: &str, unit: &str) {
     });
 }
 
-pub fn time_index(ui: &mut Ui, frame: usize, count: usize, time: &str, unit: &str) {
-    measurement(ui, "Displayed", time, unit);
-    ui.label(
-        RichText::new(format!("Frame {frame} / {count}"))
-            .monospace()
-            .small(),
-    );
+pub fn time_index(
+    ui: &mut Ui,
+    colors: Palette,
+    frame: usize,
+    count: usize,
+    time: &str,
+    unit: &str,
+) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Displayed");
+        ui.label(RichText::new(format!("{time} {unit}")).monospace().strong());
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label(
+            RichText::new(format!("Frame {frame} / {count}"))
+                .monospace()
+                .small(),
+        );
+        if count > 1 && (1..=count).contains(&frame) {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(48.0, 9.0), egui::Sense::hover());
+            let ticks = (count - 1).min(8);
+            for tick in 0..=ticks {
+                let x = rect.left() + rect.width() * tick as f32 / ticks as f32;
+                ui.painter().vline(
+                    x,
+                    rect.bottom() - 3.0..=rect.bottom(),
+                    Stroke::new(1.0, colors.edge),
+                );
+            }
+            let x = rect.left() + rect.width() * (frame - 1) as f32 / (count - 1) as f32;
+            ui.painter().vline(
+                x,
+                rect.y_range(),
+                Stroke::new(Metrics::FOCUS, colors.accent),
+            );
+        }
+    });
 }
 
 #[cfg(test)]

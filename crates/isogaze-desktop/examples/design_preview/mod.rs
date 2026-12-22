@@ -151,7 +151,7 @@ pub fn draw(ui: &mut Ui, screen: Screen, theme: Theme) {
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.vertical(|ui| {
-                    isogaze_desktop::design::time_index(ui, 24, 51, "0.460", "s");
+                    isogaze_desktop::design::time_index(ui, palette, 24, 51, "0.460", "s");
                 });
                 ui.separator();
                 buttons(ui, palette, &["|<", "< [", "Play", "> ]"]);

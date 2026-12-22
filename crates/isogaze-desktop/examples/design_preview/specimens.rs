@@ -171,7 +171,7 @@ pub fn gallery(ui: &mut Ui, p: Palette, theme: Theme, compact: bool) {
             ui.horizontal_wrapped(|ui| {
                 measurement(ui, "Pressure", "101824.204", "Pa");
                 ui.separator();
-                time_index(ui, 24, 51, "0.460", "s");
+                time_index(ui, p, 24, 51, "0.460", "s");
             });
             field(ui, "Physical time", "0.460", 116.0);
         });
