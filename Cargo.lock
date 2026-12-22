@@ -1477,6 +1477,7 @@ dependencies = [
  "isogaze-pipeline",
  "isogaze-verify",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

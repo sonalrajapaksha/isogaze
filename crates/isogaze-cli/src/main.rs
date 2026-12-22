@@ -44,7 +44,7 @@ const EXIT_RUNTIME_IO: u8 = 5;
 const EXIT_REFUSED: u8 = 6;
 const EXIT_VERIFICATION_FAILED: u8 = 7;
 
-const USAGE: &str = "usage: isogaze verify <result-or-project> [--project <manifest>] | solve <case.json> [--out <result.json>] [--project <manifest>] | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
+const USAGE: &str = "usage: isogaze verify <result-or-project> [--project <manifest>] | solve <case.json> [--out <result.json>] [--project <manifest>] | mesh <request.json> [--out <mesh.json>] [--export <new-directory>] [--wall <region>]... | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
 
 #[derive(Debug)]
 struct CliError {
@@ -354,6 +354,7 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
         "verify" => verify(rest),
 
         "solve" => solve(rest),
+        "mesh" => mesh(rest),
         "demo" if rest.is_empty() => demo(),
         "inspect" if !rest.is_empty() => inspect(rest),
         "validate" if !rest.is_empty() => validate(rest),
@@ -494,6 +495,84 @@ fn solve(args: &[String]) -> Result<(), CliError> {
             .map_err(|error| CliError::invalid(error.to_string()))?;
     }
     println!("{}", serde_json::json!(result.summary(destination)));
+    Ok(())
+}
+
+fn mesh(args: &[String]) -> Result<(), CliError> {
+    use isogaze_pipeline::{
+        DISK_BYTES, Docker, MEMORY_BYTES, MeshJob, SolveError, SolveLimits, Solver,
+    };
+
+    let map_error = |error: SolveError| match error {
+        SolveError::InvalidMesh(_) => CliError::invalid(error.to_string()),
+        _ => CliError {
+            code: EXIT_RUNTIME_IO,
+            message: error.to_string(),
+        },
+    };
+    let [request, options @ ..] = args else {
+        return Err(CliError::invalid(USAGE));
+    };
+    let mut output = None;
+    let mut export = None;
+    let mut walls = Vec::new();
+    for option in options.chunks(2) {
+        match option {
+            [flag, path] if flag == "--out" && output.is_none() => {
+                output = Some(PathBuf::from(path));
+            }
+            [flag, path] if flag == "--export" && export.is_none() => {
+                export = Some(PathBuf::from(path));
+            }
+            [flag, region] if flag == "--wall" => walls.push(region.clone()),
+            _ => return Err(CliError::invalid(USAGE)),
+        }
+    }
+    let job = MeshJob::read(Path::new(request)).map_err(map_error)?;
+    let solver = job.request().solver;
+    if !walls.is_empty() && (export.is_none() || solver != Solver::OpenFoam) {
+        return Err(CliError::invalid(
+            "--wall names wall patches of an open_foam mesh and needs --export",
+        ));
+    }
+    for path in output.iter().chain(&export) {
+        if path.symlink_metadata().is_ok() {
+            return Err(CliError::invalid(format!(
+                "{} already exists",
+                path.display()
+            )));
+        }
+    }
+    let budgets = product_budgets()?;
+    let _lease = budgets
+        .reserve(
+            isogaze_core::resources::Resources {
+                memory: MEMORY_BYTES * 2,
+                disk: DISK_BYTES,
+                shared: 0,
+            },
+            "mesher and Docker client",
+        )
+        .map_err(CliError::from_admission)?;
+    let token = isogaze_core::graph::CancellationToken::default();
+    let result = Docker::local()
+        .and_then(|docker| {
+            docker.mesh(
+                &job.stage()?,
+                &job,
+                &env::temp_dir(),
+                SolveLimits::default(),
+                &token,
+            )
+        })
+        .map_err(map_error)?;
+    if let Some(destination) = &export {
+        result.export(destination, &walls).map_err(map_error)?;
+    }
+    if let Some(path) = &output {
+        result.publish(path, &token).map_err(map_error)?;
+    }
+    println!("{}", serde_json::json!(result.summary(output, export)));
     Ok(())
 }
 
