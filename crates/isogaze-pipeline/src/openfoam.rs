@@ -57,10 +57,16 @@ fn vector([x, y, z]: Vector) -> String {
 
 fn velocity_entry(role: &PatchRole) -> String {
     let value = match role {
-        PatchRole::Inlet(InletVelocity::Uniform(velocity)) => {
+        PatchRole::Inlet {
+            velocity: InletVelocity::Uniform(velocity),
+            ..
+        } => {
             format!(" value uniform {};", vector(*velocity))
         }
-        PatchRole::Inlet(InletVelocity::PerFace(velocities)) => format!(
+        PatchRole::Inlet {
+            velocity: InletVelocity::PerFace(velocities),
+            ..
+        } => format!(
             " value nonuniform List<vector> {}\n(\n{}\n);",
             velocities.len(),
             velocities
@@ -239,12 +245,13 @@ snGradSchemes {{ default corrected; }}
         &format!(
             r#"
 solvers {{
-    p {{ solver GAMG; smoother GaussSeidel; tolerance 1e-10; relTol 0.01; }}
+    p {{ {} tolerance 1e-10; relTol 0.01; }}
     U {{ solver smoothSolver; smoother symGaussSeidel; tolerance 1e-11; relTol 0.01; }}
 }}
 SIMPLE {{ nNonOrthogonalCorrectors {}; }}
 relaxationFactors {{ fields {{ p {}; }} equations {{ U {}; }} }}
 "#,
+            setup.numerics.pressure_solver,
             setup.numerics.non_orthogonal_correctors,
             setup.numerics.pressure_relaxation,
             setup.numerics.velocity_relaxation
@@ -493,6 +500,7 @@ pub(crate) fn verification_inputs(
                 expected,
             }),
         reference_quantity: Some(CfdReferenceQuantity::PressureDrop),
+        reference_section: setup.reference_section,
     }
 }
 

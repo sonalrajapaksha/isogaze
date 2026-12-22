@@ -33,6 +33,17 @@ pub struct CfdInputs {
     pub reference: Option<ReferenceComparison>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reference_quantity: Option<CfdReferenceQuantity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference_section: Option<ReferenceSection>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ReferenceSection {
+    pub declared_area_m2: f64,
+    pub inlet_area_m2: f64,
+    pub outlet_area_m2: f64,
+    pub allowed_inlet_difference_m2: f64,
+    pub allowed_outlet_difference_m2: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

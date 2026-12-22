@@ -44,7 +44,26 @@ pub fn cfd_reference_comparison(
         Some(CfdReferenceQuantity::PressureDrop) => "Pa",
         _ => "m³/s",
     };
-    compare(inputs.reference, tolerance, unit)
+    let mut outcome = compare(inputs.reference, tolerance, unit);
+    if let Some(section) = inputs.reference_section {
+        outcome.evidence.extend(
+            [
+                ("declared_section_area", section.declared_area_m2),
+                ("meshed_inlet_area", section.inlet_area_m2),
+                ("meshed_outlet_area", section.outlet_area_m2),
+                (
+                    "allowed_inlet_area_difference",
+                    section.allowed_inlet_difference_m2,
+                ),
+                (
+                    "allowed_outlet_area_difference",
+                    section.allowed_outlet_difference_m2,
+                ),
+            ]
+            .map(|(quantity, area)| measurement(quantity, "m²", area)),
+        );
+    }
+    outcome
 }
 
 pub fn fea_reference_comparison(

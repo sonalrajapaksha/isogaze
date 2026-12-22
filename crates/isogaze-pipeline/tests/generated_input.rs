@@ -283,6 +283,26 @@ fn a_reference_that_does_not_describe_the_mesh_is_refused() {
             &pipe,
             "reference.radius_m",
         ),
+        (
+            pipe_case.replace("\"radius_m\": 0.005", "\"radius_m\": 0.00478"),
+            &pipe,
+            "reference.radius_m",
+        ),
+        (
+            pipe_case.replace("\"radius_m\": 0.005", "\"radius_m\": 0.00525"),
+            &pipe,
+            "reference.radius_m",
+        ),
+        (
+            pipe_case.replace("\"length_m\": 0.03", "\"length_m\": 0.0301"),
+            &pipe,
+            "reference.length_m",
+        ),
+        (
+            matching.replace("\"length_m\": 1.0", "\"length_m\": 1.005"),
+            &beam,
+            "reference.length_m",
+        ),
         (beam_case.to_owned(), &beam, "reference.height_m"),
         (rotated, &beam, "reference.height_m"),
         (axial, &beam, "reference.formula"),
