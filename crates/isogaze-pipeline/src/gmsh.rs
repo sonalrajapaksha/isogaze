@@ -1,0 +1,663 @@
+mod geo;
+mod msh;
+#[cfg(test)]
+mod tests;
+
+use crate::{
+    DISK_BYTES, Docker, MEMORY_BYTES, SolveError, SolveLimits, Solver,
+    docker::{ContainerJob, Staging, native_platform, tree_bytes},
+    mesh::{Element, RegionSummary, VolumeMesh, require_region_names},
+    mesh_export::{write_calculix_mesh, write_poly_mesh},
+    mesh_quality::MeshQuality,
+    publish_artifact,
+};
+use isogaze_core::{
+    graph::{CancellationToken, CostClass, PipelineStage, PortType, StageOperation},
+    project::sha256_bytes,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File},
+    io::{ErrorKind, Read},
+    path::{Component, Path, PathBuf},
+    time::Instant,
+};
+
+pub const GMSH_IMAGE: &str =
+    "dolfinx/dev-env@sha256:26cba2e85b7899e2938ff67fcc725a61a1c08ecb7d64455a223ea002f8de4436";
+pub const GMSH_VERSION: &str = "4.15.2";
+pub const GMSH_KERNEL: &str = "OpenCASCADE 7.9.3";
+const REPORTED_GMSH_VERSION: &str = "4.15.2-git";
+const REPORTED_OCC_VERSION: &str = "7.9.3";
+
+const ARTIFACT_VERSION: u32 = 1;
+const REQUEST_VERSION: u32 = 1;
+const MAX_REQUEST_BYTES: u64 = 16 * 1024;
+const MAX_STEP_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_GEO_BYTES: u64 = 1024 * 1024;
+const EXPORT_BYTES: u64 = DISK_BYTES / 2;
+const MAX_REGIONS: usize = 64;
+const DEFAULT_SELECTION_TOLERANCE_M: f64 = 1e-6;
+const INVALID_REQUEST_EXIT: i32 = 65;
+const MESHER: &str = include_str!("gmsh/mesh.py");
+const SCRIPT: &str = r#"
+TIMEFORMAT="isogaze_compute_seconds %R"
+time python3 -I /input/mesh.py
+"#;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MeshRequest {
+    pub version: u32,
+    pub geometry: PathBuf,
+    pub solver: Solver,
+    pub maximum_size_m: f64,
+    #[serde(default = "default_selection_tolerance")]
+    pub selection_tolerance_m: f64,
+    #[serde(default)]
+    pub boundaries: Vec<BoundarySelection>,
+    #[serde(default)]
+    pub volumes: Vec<VolumeSelection>,
+}
+
+const fn default_selection_tolerance() -> f64 {
+    DEFAULT_SELECTION_TOLERANCE_M
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BoundarySelection {
+    pub name: String,
+    pub select: BoundarySelector,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VolumeSelection {
+    pub name: String,
+    pub select: VolumeSelector,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BoundarySelector {
+    Plane {
+        axis: Axis,
+        at_m: f64,
+    },
+    Box {
+        minimum_m: [f64; 3],
+        maximum_m: [f64; 3],
+    },
+    Remaining {},
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
+pub enum VolumeSelector {
+    Box {
+        minimum_m: [f64; 3],
+        maximum_m: [f64; 3],
+    },
+    Remaining {},
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Axis {
+    X,
+    Y,
+    Z,
+}
+
+impl MeshRequest {
+    pub fn element(&self) -> Element {
+        match self.solver {
+            Solver::OpenFoam => Element::Tetrahedron4,
+            Solver::Calculix => Element::Tetrahedron10,
+        }
+    }
+
+    fn validate(&self) -> Result<(), SolveError> {
+        if self.version != REQUEST_VERSION {
+            return Err(SolveError::Unsupported(format!(
+                "mesh request version {}",
+                self.version
+            )));
+        }
+        if ![self.maximum_size_m, self.selection_tolerance_m]
+            .iter()
+            .all(|value| value.is_finite() && *value > 0.)
+        {
+            return Err(SolveError::InvalidMesh(
+                "maximum_size_m and selection_tolerance_m must be positive".into(),
+            ));
+        }
+        if self.boundaries.len() + self.volumes.len() > MAX_REGIONS {
+            return Err(SolveError::InvalidMesh(format!(
+                "a mesh request may select at most {MAX_REGIONS} regions"
+            )));
+        }
+        let boxes = self
+            .boundaries
+            .iter()
+            .filter_map(|region| match region.select {
+                BoundarySelector::Box {
+                    minimum_m,
+                    maximum_m,
+                } => Some((minimum_m, maximum_m)),
+                _ => None,
+            })
+            .chain(
+                self.volumes
+                    .iter()
+                    .filter_map(|region| match region.select {
+                        VolumeSelector::Box {
+                            minimum_m,
+                            maximum_m,
+                        } => Some((minimum_m, maximum_m)),
+                        VolumeSelector::Remaining {} => None,
+                    }),
+            );
+        for (minimum, maximum) in boxes {
+            if !minimum
+                .iter()
+                .zip(&maximum)
+                .all(|(low, high)| low.is_finite() && high.is_finite() && low <= high)
+            {
+                return Err(SolveError::InvalidMesh(
+                    "a selection box needs finite corners with minimum_m at most maximum_m".into(),
+                ));
+            }
+        }
+        let remaining_boundaries = self
+            .boundaries
+            .iter()
+            .filter(|region| region.select == BoundarySelector::Remaining {})
+            .count();
+        let remaining_volumes = self
+            .volumes
+            .iter()
+            .filter(|region| region.select == VolumeSelector::Remaining {})
+            .count();
+        if remaining_boundaries > 1 || remaining_volumes > 1 {
+            return Err(SolveError::InvalidMesh(
+                "only one boundary region and one volume region may select the remainder".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GeometryFormat {
+    Step,
+    GmshGeo,
+}
+
+impl GeometryFormat {
+    fn of(path: &Path) -> Result<Self, SolveError> {
+        let extension = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .map(str::to_ascii_lowercase);
+        match extension.as_deref() {
+            Some("step" | "stp") => Ok(Self::Step),
+            Some("geo") => Ok(Self::GmshGeo),
+            _ => Err(SolveError::Unsupported(
+                "geometry must be a .step, .stp or .geo file".into(),
+            )),
+        }
+    }
+
+    const fn staged_name(self) -> &'static str {
+        match self {
+            Self::Step => "geometry.step",
+            Self::GmshGeo => "geometry.geo",
+        }
+    }
+
+    const fn byte_limit(self) -> u64 {
+        match self {
+            Self::Step => MAX_STEP_BYTES,
+            Self::GmshGeo => MAX_GEO_BYTES,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct MeshJob {
+    request: MeshRequest,
+    format: GeometryFormat,
+    source_sha256: String,
+    staged: Vec<u8>,
+    boundary_names: Vec<String>,
+    volume_names: Vec<String>,
+}
+
+impl MeshJob {
+    pub fn read(path: &Path) -> Result<Self, SolveError> {
+        let bytes = read_bounded(path, MAX_REQUEST_BYTES)?;
+        let request: MeshRequest = serde_json::from_slice(&bytes)
+            .map_err(|error| SolveError::InvalidMesh(error.to_string()))?;
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        Self::new(request, parent)
+    }
+
+    pub fn new(request: MeshRequest, geometry_root: &Path) -> Result<Self, SolveError> {
+        request.validate()?;
+        let format = GeometryFormat::of(&request.geometry)?;
+        let source = resolve_geometry(&request.geometry, geometry_root)?;
+        let bytes = read_bounded(&source, format.byte_limit())?;
+        let source_sha256 = sha256_bytes(&bytes);
+        let (staged, mut boundary_names, mut volume_names) = match format {
+            GeometryFormat::Step => {
+                if !bytes.trim_ascii_start().starts_with(b"ISO-10303-21;") {
+                    return Err(SolveError::InvalidMesh(
+                        "geometry is not a STEP file: it lacks the ISO-10303-21 header".into(),
+                    ));
+                }
+                (bytes, Vec::new(), Vec::new())
+            }
+            GeometryFormat::GmshGeo => {
+                let text = std::str::from_utf8(&bytes)
+                    .map_err(|_| SolveError::InvalidMesh("gmsh geometry is not UTF-8".into()))?;
+                let accepted = geo::accept(text)?;
+                (
+                    accepted.text.into_bytes(),
+                    accepted.boundaries.into_iter().collect(),
+                    accepted.volumes.into_iter().collect(),
+                )
+            }
+        };
+        boundary_names.extend(request.boundaries.iter().map(|region| region.name.clone()));
+        volume_names.extend(request.volumes.iter().map(|region| region.name.clone()));
+        require_region_names(
+            boundary_names
+                .iter()
+                .chain(&volume_names)
+                .map(String::as_str),
+        )?;
+        if volume_names.is_empty() {
+            return Err(SolveError::InvalidMesh(
+                "at least one volume region is needed".into(),
+            ));
+        }
+        Ok(Self {
+            request,
+            format,
+            source_sha256,
+            staged,
+            boundary_names,
+            volume_names,
+        })
+    }
+
+    pub fn request(&self) -> &MeshRequest {
+        &self.request
+    }
+
+    pub fn stage(&self) -> Result<StageOperation, SolveError> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut signature = DefaultHasher::new();
+        GMSH_IMAGE.hash(&mut signature);
+        MESHER.hash(&mut signature);
+        self.source_sha256.hash(&mut signature);
+        serde_json::to_vec(&self.request)
+            .map_err(|error| SolveError::InvalidMesh(error.to_string()))?
+            .hash(&mut signature);
+        Ok(StageOperation::Mesh(PipelineStage {
+            outputs: vec![PortType::Mesh],
+            cost: CostClass::External,
+            content_signature: signature.finish(),
+        }))
+    }
+
+    fn write(&self, input: &Path) -> Result<(), SolveError> {
+        #[derive(Serialize)]
+        struct StagedJob<'a> {
+            gmsh_version: &'a str,
+            occ_version: &'a str,
+            geometry: &'a str,
+            element_order: u8,
+            maximum_size_m: f64,
+            selection_tolerance_m: f64,
+            require_every_boundary: bool,
+            boundary_names: &'a [String],
+            volume_names: &'a [String],
+            boundaries: &'a [BoundarySelection],
+            volumes: &'a [VolumeSelection],
+        }
+        let job = StagedJob {
+            gmsh_version: REPORTED_GMSH_VERSION,
+            occ_version: REPORTED_OCC_VERSION,
+            geometry: self.format.staged_name(),
+            element_order: self.request.element().order(),
+            maximum_size_m: self.request.maximum_size_m,
+            selection_tolerance_m: self.request.selection_tolerance_m,
+            require_every_boundary: self.request.solver == Solver::OpenFoam,
+            boundary_names: &self.boundary_names,
+            volume_names: &self.volume_names,
+            boundaries: &self.request.boundaries,
+            volumes: &self.request.volumes,
+        };
+        fs::write(input.join(self.format.staged_name()), &self.staged)?;
+        fs::write(input.join("mesh.py"), MESHER)?;
+        fs::write(
+            input.join("job.json"),
+            serde_json::to_vec(&job).map_err(|error| SolveError::Failed(error.to_string()))?,
+        )?;
+        Ok(())
+    }
+}
+
+fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, SolveError> {
+    let mut bytes = Vec::new();
+    File::open(path)?.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(SolveError::InvalidMesh(format!(
+            "{} exceeds {limit} bytes",
+            path.display()
+        )));
+    }
+    Ok(bytes)
+}
+
+fn resolve_geometry(geometry: &Path, root: &Path) -> Result<PathBuf, SolveError> {
+    if !geometry
+        .components()
+        .all(|component| matches!(component, Component::Normal(_)))
+    {
+        return Err(SolveError::InvalidMesh(
+            "geometry must be a path below the request's directory".into(),
+        ));
+    }
+    let root = root.canonicalize()?;
+    let resolved = root.join(geometry).canonicalize()?;
+    if !resolved.starts_with(&root) || !resolved.is_file() {
+        return Err(SolveError::InvalidMesh(
+            "geometry must be a file inside the request's directory".into(),
+        ));
+    }
+    Ok(resolved)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum MeshProgress {
+    Dimension { dimension: u8 },
+    Percent { dimension: u8, percent: u8 },
+    Generated { nodes: u64, elements: u64 },
+}
+
+#[derive(Default)]
+struct ProgressParser {
+    dimension: u8,
+}
+
+impl ProgressParser {
+    fn line(&mut self, line: &str) -> Option<MeshProgress> {
+        let message = line.trim_end().strip_prefix("Info    : ")?;
+        if let Some(dimension) = message
+            .strip_prefix("Meshing ")
+            .and_then(|rest| rest.strip_suffix("D..."))
+            .and_then(|digit| digit.parse().ok())
+            .filter(|dimension| (1..=3).contains(dimension))
+        {
+            self.dimension = dimension;
+            return Some(MeshProgress::Dimension { dimension });
+        }
+        if let Some(percent) = message
+            .strip_prefix('[')
+            .and_then(|rest| rest.split_once("%] Meshing "))
+            .and_then(|(percent, _)| percent.trim().parse().ok())
+            .filter(|percent| *percent <= 100 && self.dimension > 0)
+        {
+            return Some(MeshProgress::Percent {
+                dimension: self.dimension,
+                percent,
+            });
+        }
+        let (nodes, elements) = message.strip_suffix(" elements")?.split_once(" nodes ")?;
+        Some(MeshProgress::Generated {
+            nodes: nodes.parse().ok()?,
+            elements: elements.parse().ok()?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MeshProvenance {
+    pub mesher: String,
+    pub version: String,
+    pub geometry_kernel: String,
+    pub image: String,
+    pub platform: String,
+    pub host_os: String,
+    pub container_memory_limit_bytes: u64,
+    pub staging_limit_bytes: u64,
+    pub wall_time_limit_ms: u64,
+    pub request: MeshRequest,
+    pub geometry_format: GeometryFormat,
+    pub geometry_sha256: String,
+    pub mesh_sha256: String,
+    pub exit_code: i32,
+    pub mesher_wall_ms: u64,
+    pub connector_wall_ms: u64,
+    pub docker_client_peak_bytes: Option<u64>,
+    pub container_peak_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MeshResult {
+    pub schema_version: u32,
+    pub provenance: MeshProvenance,
+    pub quality: MeshQuality,
+    pub progress: Vec<MeshProgress>,
+    pub log: String,
+    pub mesh: VolumeMesh,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MeshSummary {
+    pub status: &'static str,
+    pub destination: Option<PathBuf>,
+    pub export: Option<PathBuf>,
+    pub solver: Solver,
+    pub version: String,
+    pub image: String,
+    pub element: Element,
+    pub points: usize,
+    pub cells: usize,
+    pub regions: Vec<RegionSummary>,
+    pub unassigned_faces: usize,
+    pub quality: MeshQuality,
+    pub mesher_wall_ms: u64,
+    pub connector_wall_ms: u64,
+}
+
+impl MeshResult {
+    pub fn read(path: &Path) -> Result<Self, SolveError> {
+        let result: Self = serde_json::from_slice(&read_bounded(path, DISK_BYTES)?)
+            .map_err(|error| SolveError::InvalidMesh(error.to_string()))?;
+        if result.schema_version != ARTIFACT_VERSION {
+            return Err(SolveError::Unsupported(format!(
+                "mesh artifact version {}",
+                result.schema_version
+            )));
+        }
+        Ok(result)
+    }
+
+    pub fn publish(&self, destination: &Path, token: &CancellationToken) -> Result<(), SolveError> {
+        publish_artifact(self, destination, token)
+    }
+
+    pub fn export(&self, destination: &Path, walls: &[String]) -> Result<(), SolveError> {
+        if destination.symlink_metadata().is_ok() {
+            return Err(SolveError::Io(ErrorKind::AlreadyExists.into()));
+        }
+        let parent = destination
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let staged = tempfile::Builder::new()
+            .prefix(".isogaze-export-")
+            .tempdir_in(parent)?;
+        let files = staged.path().join("files");
+        fs::create_dir(&files)?;
+        match self.provenance.request.solver {
+            Solver::OpenFoam => write_poly_mesh(&self.mesh, walls, &files)?,
+            Solver::Calculix => write_calculix_mesh(&self.mesh, &files.join("mesh.inp"))?,
+        }
+        if tree_bytes(&files)? > EXPORT_BYTES {
+            return Err(SolveError::Budget("exported mesh bytes".into()));
+        }
+        fs::rename(&files, destination)?;
+        Ok(())
+    }
+
+    pub fn summary(&self, destination: Option<PathBuf>, export: Option<PathBuf>) -> MeshSummary {
+        MeshSummary {
+            status: "meshed",
+            destination,
+            export,
+            solver: self.provenance.request.solver,
+            version: self.provenance.version.clone(),
+            image: self.provenance.image.clone(),
+            element: self.mesh.element(),
+            points: self.mesh.points().len(),
+            cells: self.mesh.cells().len(),
+            regions: self.mesh.regions(),
+            unassigned_faces: self.mesh.unassigned_faces().len(),
+            quality: self.quality,
+            mesher_wall_ms: self.provenance.mesher_wall_ms,
+            connector_wall_ms: self.provenance.connector_wall_ms,
+        }
+    }
+}
+
+impl Docker {
+    pub fn discover_gmsh(
+        &self,
+        cancellation: &CancellationToken,
+    ) -> Result<&'static str, SolveError> {
+        self.require_image(GMSH_IMAGE, native_platform(), cancellation)?;
+        Ok(GMSH_VERSION)
+    }
+
+    pub fn mesh(
+        &self,
+        stage: &StageOperation,
+        job: &MeshJob,
+        staging_root: &Path,
+        limits: SolveLimits,
+        cancellation: &CancellationToken,
+    ) -> Result<MeshResult, SolveError> {
+        self.mesh_with_progress(stage, job, staging_root, limits, cancellation, |_| {})
+    }
+
+    pub fn mesh_with_progress(
+        &self,
+        stage: &StageOperation,
+        job: &MeshJob,
+        staging_root: &Path,
+        limits: SolveLimits,
+        cancellation: &CancellationToken,
+        report: impl FnMut(MeshProgress) + Send,
+    ) -> Result<MeshResult, SolveError> {
+        let started = Instant::now();
+        if *stage != job.stage()? {
+            return Err(SolveError::InvalidMesh(
+                "stage declaration does not match this mesh request".into(),
+            ));
+        }
+        if cancellation.is_cancelled() {
+            return Err(SolveError::Cancelled);
+        }
+        self.discover_gmsh(cancellation)?;
+        let staging = Staging::new(staging_root, "isogaze-mesh-")?;
+        job.write(&staging.input())?;
+        let platform = native_platform();
+        let mut live = ProgressParser::default();
+        let run = self.run_container(
+            &ContainerJob {
+                image: GMSH_IMAGE,
+                version: GMSH_VERSION,
+                platform,
+                script: SCRIPT,
+                staging: &staging,
+                started,
+                wall_time: limits.wall_time,
+            },
+            cancellation,
+            |line| live.line(line),
+            report,
+        )?;
+        if run.exit_code == INVALID_REQUEST_EXIT {
+            let reason = run
+                .log
+                .lines()
+                .find_map(|line| line.strip_prefix("*ERROR "))
+                .unwrap_or("gmsh refused the request");
+            return Err(SolveError::InvalidMesh(reason.into()));
+        }
+        if run.exit_code != 0 {
+            return Err(run.failure());
+        }
+        let raw = fs::read(staging.work().join("mesh.msh"))?;
+        let text = std::str::from_utf8(&raw)
+            .map_err(|_| SolveError::Failed("gmsh returned a non-text mesh".into()))?;
+        let mesh = msh::read(
+            text,
+            job.request.element(),
+            &job.boundary_names,
+            &job.volume_names,
+        )?;
+        let quality = MeshQuality::of(job.request.solver, &mesh);
+        let mut parser = ProgressParser::default();
+        let progress = run
+            .log
+            .lines()
+            .filter_map(|line| parser.line(line))
+            .collect();
+        if cancellation.is_cancelled() {
+            return Err(SolveError::Cancelled);
+        }
+        let mesher_wall_ms = run.compute_wall_ms()? as u64;
+        Ok(MeshResult {
+            schema_version: ARTIFACT_VERSION,
+            provenance: MeshProvenance {
+                mesher: "gmsh".into(),
+                version: GMSH_VERSION.into(),
+                geometry_kernel: GMSH_KERNEL.into(),
+                image: GMSH_IMAGE.into(),
+                platform: platform.into(),
+                host_os: std::env::consts::OS.into(),
+                container_memory_limit_bytes: MEMORY_BYTES,
+                staging_limit_bytes: DISK_BYTES,
+                wall_time_limit_ms: limits.wall_time.as_millis() as u64,
+                request: job.request.clone(),
+                geometry_format: job.format,
+                geometry_sha256: job.source_sha256.clone(),
+                mesh_sha256: sha256_bytes(&raw),
+                exit_code: run.exit_code,
+                mesher_wall_ms,
+                connector_wall_ms: (started.elapsed().as_millis() as u64)
+                    .saturating_sub(mesher_wall_ms),
+                docker_client_peak_bytes: run.docker_client_peak_bytes,
+                container_peak_bytes: run.container_peak_bytes,
+            },
+            quality,
+            progress,
+            log: run.log,
+            mesh,
+        })
+    }
+}

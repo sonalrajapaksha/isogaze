@@ -44,7 +44,7 @@ impl ToolError {
         Self::new(
             match error {
                 SolveError::Unavailable(_) | SolveError::Unsupported(_) => ErrorCode::Unsupported,
-                SolveError::InvalidCase(_) => ErrorCode::InvalidInput,
+                SolveError::InvalidCase(_) | SolveError::InvalidMesh(_) => ErrorCode::InvalidInput,
                 SolveError::Cancelled => ErrorCode::Cancelled,
                 SolveError::Budget(_) => ErrorCode::BudgetRefused,
                 SolveError::Failed(_) | SolveError::Io(_) => ErrorCode::ToolFailed,

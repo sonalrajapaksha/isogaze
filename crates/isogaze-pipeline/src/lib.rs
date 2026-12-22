@@ -1,13 +1,28 @@
 mod calculix;
 mod docker;
+mod gmsh;
+mod mesh;
+mod mesh_export;
+mod mesh_quality;
 mod openfoam;
 mod verification;
 
 pub use docker::Docker;
+pub use gmsh::{
+    Axis, BoundarySelection, BoundarySelector, GMSH_IMAGE, GMSH_KERNEL, GMSH_VERSION,
+    GeometryFormat, MeshJob, MeshProgress, MeshProvenance, MeshRequest, MeshResult, MeshSummary,
+    VolumeSelection, VolumeSelector,
+};
 use isogaze_core::{
     Dataset,
     graph::{CancellationToken, CostClass, PipelineStage, PortType, StageOperation},
 };
+pub use mesh::{
+    BoundaryRegion, CellFace, Element, MeshParts, RegionKind, RegionSummary, VolumeMesh,
+    VolumeRegion,
+};
+pub use mesh_export::{write_calculix_mesh, write_poly_mesh};
+pub use mesh_quality::MeshQuality;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
@@ -28,6 +43,8 @@ pub enum SolveError {
     Unsupported(String),
     #[error("invalid case: {0}")]
     InvalidCase(String),
+    #[error("invalid mesh request: {0}")]
+    InvalidMesh(String),
     #[error("run cancelled")]
     Cancelled,
     #[error("external tool resource limit exceeded: {0}")]

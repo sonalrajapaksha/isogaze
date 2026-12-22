@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "geometry": "pipe.step",
+  "solver": "open_foam",
+  "maximum_size_m": 0.0012,
+  "boundaries": [
+    { "name": "inlet", "select": { "by": "plane", "axis": "x", "at_m": 0.0 } },
+    { "name": "outlet", "select": { "by": "plane", "axis": "x", "at_m": 0.1 } },
+    { "name": "wall", "select": { "by": "remaining" } }
+  ],
+  "volumes": [{ "name": "fluid", "select": { "by": "remaining" } }]
+}
