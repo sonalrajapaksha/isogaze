@@ -1,4 +1,4 @@
-use crate::geometry::*;
+use crate::{CaseError, geometry::*, mesh_budget::MeshBudget};
 use std::collections::BTreeMap;
 
 const TOLERANCE: f64 = 1e-12;
@@ -48,7 +48,18 @@ impl MeshedSection {
         }
     }
 
-    pub(crate) fn developed_shape(&self) -> Option<Vec<f64>> {
+    pub(crate) fn developed_shape(
+        &self,
+        budget: &MeshBudget,
+    ) -> Result<Option<Vec<f64>>, CaseError> {
+        self.developed_shape_within(self.points.len(), budget)
+    }
+
+    fn developed_shape_within(
+        &self,
+        steps: usize,
+        budget: &MeshBudget,
+    ) -> Result<Option<Vec<f64>>, CaseError> {
         let count = self.points.len();
         let mut diagonal = vec![0.; count];
         let mut couplings = BTreeMap::<[usize; 2], f64>::new();
@@ -58,7 +69,7 @@ impl MeshedSection {
             let opposite = [subtract(c, b), subtract(a, c), subtract(b, a)];
             let area = norm(cross(opposite[2], subtract(c, a))) / 2.;
             if area <= 0. {
-                return None;
+                return Ok(None);
             }
             for i in 0..3 {
                 load[triangle[i]] += area / 3.;
@@ -94,10 +105,11 @@ impl MeshedSection {
         let mut direction = scaled.clone();
         let mut energy = inner(&residual, &scaled);
         let target = energy * TOLERANCE.powi(2);
-        for _ in 0..count {
+        for _ in 0..steps {
             if energy <= target {
                 break;
             }
+            budget.require_active()?;
             let image = apply(&direction);
             let step = energy / inner(&direction, &image);
             for node in 0..count {
@@ -113,13 +125,15 @@ impl MeshedSection {
             }
         }
         let shape = speed.split_off(self.first_centre);
-        shape.iter().all(|value| *value > 0.).then_some(shape)
+        let converged = energy <= target;
+        Ok((converged && shape.iter().all(|value| *value > 0.)).then_some(shape))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use isogaze_core::graph::CancellationToken;
 
     fn rectangle(cells: usize, width: f64) -> Vec<(Vec<usize>, Vec<Vector>)> {
         let node = |i: usize, j: usize| i * (cells + 1) + j;
@@ -139,7 +153,8 @@ mod tests {
 
     fn peak_over_mean(cells: usize) -> f64 {
         let shape = MeshedSection::new(&rectangle(cells, 1.))
-            .developed_shape()
+            .developed_shape(&MeshBudget::new(&Default::default()))
+            .unwrap()
             .unwrap();
         let mean = shape.iter().sum::<f64>() / shape.len() as f64;
         shape.iter().copied().fold(0., f64::max) / mean
@@ -152,5 +167,25 @@ mod tests {
         let fine = (peak_over_mean(45) / exact - 1.).abs();
         assert!(fine < 0.002, "{fine}");
         assert!(fine < coarse / 5., "{coarse} {fine}");
+    }
+
+    #[test]
+    fn a_profile_that_has_not_converged_is_not_returned() {
+        let section = MeshedSection::new(&rectangle(15, 1.));
+        let token = Default::default();
+        let budget = MeshBudget::new(&token);
+        assert!(section.developed_shape(&budget).unwrap().is_some());
+        assert_eq!(section.developed_shape_within(8, &budget), Ok(None));
+    }
+
+    #[test]
+    fn cancellation_stops_the_profile() {
+        let token = CancellationToken::default();
+        token.cancel();
+        let section = MeshedSection::new(&rectangle(15, 1.));
+        assert_eq!(
+            section.developed_shape(&MeshBudget::new(&token)),
+            Err(CaseError::Cancelled)
+        );
     }
 }

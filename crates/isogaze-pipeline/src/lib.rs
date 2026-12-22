@@ -103,7 +103,7 @@ impl From<CaseError> for SolveError {
     }
 }
 
-fn list(failures: &[isogaze_verify::MeshFailure]) -> String {
+pub(crate) fn list(failures: &[isogaze_verify::MeshFailure]) -> String {
     failures
         .iter()
         .map(ToString::to_string)

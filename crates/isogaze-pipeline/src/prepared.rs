@@ -1,7 +1,7 @@
 use crate::{
     Case, CaseDocument, CaseError, ExternalCase, Problem, SolveError, Solver, calculix,
-    docker::platform, flow::FlowSetup, openfoam, polymesh::PolyMesh, publish_directory,
-    solid::SolidSetup, tetmesh::TetMesh,
+    docker::platform, flow::FlowSetup, mesh_budget::MeshBudget, openfoam, polymesh::PolyMesh,
+    publish_directory, solid::SolidSetup, tetmesh::TetMesh, verification::FLOW_MESH_LIMITS,
 };
 use isogaze_core::graph::{CancellationToken, CostClass, PipelineStage, PortType, StageOperation};
 use serde::Serialize;
@@ -69,10 +69,23 @@ impl PreparedCase {
     ) -> Result<Self, SolveError> {
         let (setup, sha256) = match case.problem() {
             Problem::LaminarPipeFlow(flow) => {
-                let mesh = PolyMesh::read(mesh, token)?;
+                let mut budget = MeshBudget::new(token);
+                let mesh = PolyMesh::read(mesh, &mut budget)?;
                 case.check_regions(&mesh.regions())?;
                 let sha256 = mesh.sha256.clone();
-                (Setup::Flow(FlowSetup::external(flow, mesh, token)?), sha256)
+                if mesh.is_tetrahedral() {
+                    let failures = FLOW_MESH_LIMITS.failures(&mesh.quality());
+                    if !failures.is_empty() {
+                        return Err(SolveError::MeshQuality {
+                            mesh_sha256: sha256,
+                            failures,
+                        });
+                    }
+                }
+                (
+                    Setup::Flow(FlowSetup::external(flow, mesh, &mut budget)?),
+                    sha256,
+                )
             }
             Problem::LinearStaticCantilever(solid) => {
                 let mesh = TetMesh::read(mesh, token)?;

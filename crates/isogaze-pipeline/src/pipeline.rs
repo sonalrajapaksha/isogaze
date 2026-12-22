@@ -2,7 +2,7 @@ use crate::{
     AdmittedCase, CaseDocument, Docker, GMSH_IMAGE, MeshJob, MeshProgress, PreparedCase, Progress,
     Solution, SolveError, SolveLimits, SolveResult, Solver, WallTime,
     docker::{native_platform, platform},
-    publish_artifact,
+    list, publish_artifact,
     stage_store::{
         StageName, StageRecord, StageSignature, StageStore, copy_tree, declared, read_json,
         revision,
@@ -219,7 +219,13 @@ impl Pipeline {
                 "the project has no stored mesh to review, so run it first".into(),
             ));
         }
-        let prepared = self.prepare(store, token)?;
+        let prepared = self.prepare(store, token).map_err(|error| match error {
+            SolveError::MeshQuality { failures, .. } => SolveError::InvalidMesh(format!(
+                "tetrahedra for a flow solve must meet the quality limits and cannot be accepted by an engineer: {}. Change the mesh",
+                list(&failures)
+            )),
+            error => error,
+        })?;
         let failures = prepared.mesh_failures()?;
         Ok(prepared
             .mesh_sha256()

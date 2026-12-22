@@ -128,10 +128,11 @@ mod tests {
     fn polyhedra_split_into_standard_cells_that_fill_the_solid_and_keep_their_values() {
         let root = tempfile::tempdir().unwrap();
         let token = CancellationToken::default();
+        let mut budget = MeshBudget::new(&token);
         let tetrahedra =
-            PolyMesh::read(&test_meshes::template_pipe_mesh(root.path()), &token).unwrap();
+            PolyMesh::read(&test_meshes::template_pipe_mesh(root.path()), &mut budget).unwrap();
         assert!(!tetrahedra.has_polyhedra());
-        let dual = tetrahedra.median_dual(&MeshBudget::new(&token)).unwrap();
+        let dual = tetrahedra.median_dual(&mut budget).unwrap();
         assert!(dual.has_polyhedra());
         let labels: Vec<f32> = (0..dual.cell_count()).map(|cell| cell as f32).collect();
         let dataset = dual
@@ -162,5 +163,28 @@ mod tests {
             );
         }
         assert!(dual.decomposed_dataset(1, &[("p", 3, labels)]).is_err());
+    }
+
+    #[test]
+    fn pieces_beside_a_concave_edge_are_not_inverted() {
+        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase07/dual/concave");
+        let token = CancellationToken::default();
+        let mut budget = MeshBudget::new(&token);
+        let dual = PolyMesh::read(&directory, &mut budget)
+            .unwrap()
+            .median_dual(&mut budget)
+            .unwrap();
+        let labels = vec![0.; dual.cell_count()];
+        let dataset = dual.decomposed_dataset(1, &[("p", 1, labels)]).unwrap();
+        let volumes: Vec<f64> = (0..dataset.cells.types.len())
+            .map(|cell| signed_volume(&dataset, cell))
+            .collect();
+        let rounding = 1e-9 * volumes.iter().sum::<f64>() / volumes.len() as f64;
+        let inverted: Vec<_> = volumes
+            .iter()
+            .filter(|volume| **volume < -rounding)
+            .collect();
+        assert!(inverted.is_empty(), "{inverted:?}");
     }
 }

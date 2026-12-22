@@ -2,7 +2,6 @@ use crate::{
     Case, CaseError, FlowCase, FlowCondition, InletProfile, Physics, geometry::*,
     mesh_budget::MeshBudget, polymesh::PolyMesh, section::MeshedSection,
 };
-use isogaze_core::graph::CancellationToken;
 use isogaze_verify::ReferenceSection;
 
 const PLANARITY: f64 = 0.999;
@@ -171,12 +170,13 @@ impl Opening {
         &self,
         region: &crate::RegionName,
         mean_velocity: f64,
+        budget: &MeshBudget,
     ) -> Result<Vec<Vector>, CaseError> {
         let shape = MeshedSection::new(&self.polygons)
-            .developed_shape()
+            .developed_shape(budget)?
             .ok_or_else(|| CaseError::UnsuitableRegion {
                 region: region.to_string(),
-                detail: "no fully developed flow could be found on the meshed inlet".into(),
+                detail: "the solve for fully developed flow on the meshed inlet did not converge to a forward flow".into(),
             })?;
         let flow: f64 = self
             .polygons
@@ -271,7 +271,7 @@ impl FlowSetup {
     pub(crate) fn external(
         case: &FlowCase,
         source: PolyMesh,
-        token: &CancellationToken,
+        budget: &mut MeshBudget,
     ) -> Result<Self, CaseError> {
         let opening = |mesh: &PolyMesh, wanted: fn(&FlowCondition) -> bool| {
             let boundary = case
@@ -291,7 +291,7 @@ impl FlowSetup {
 
         let on_median_dual = source.is_tetrahedral();
         let mesh = if on_median_dual {
-            source.median_dual(&MeshBudget::new(token))?
+            source.median_dual(budget)?
         } else {
             source
         };
@@ -309,10 +309,13 @@ impl FlowSetup {
                     } => PatchRole::Inlet {
                         velocity: match profile {
                             InletProfile::Uniform => InletVelocity::Uniform(initial_velocity),
-                            InletProfile::FullyDeveloped => InletVelocity::PerFace(
-                                solved_inlet
-                                    .developed_profile(&boundary.region, mean_velocity_m_s)?,
-                            ),
+                            InletProfile::FullyDeveloped => {
+                                InletVelocity::PerFace(solved_inlet.developed_profile(
+                                    &boundary.region,
+                                    mean_velocity_m_s,
+                                    budget,
+                                )?)
+                            }
                         },
                         pressure: InletPressure::ExtrapolatedFromMomentum,
                     },

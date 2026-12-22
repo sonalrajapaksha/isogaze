@@ -3,7 +3,7 @@ use crate::{
     geometry::*,
     mesh_budget::{MeshBudget, invalid},
 };
-use isogaze_core::{graph::CancellationToken, project::sha256_bytes};
+use isogaze_core::project::sha256_bytes;
 use std::{collections::BTreeMap, fmt::Write, fs, ops::Range, path::Path, str::FromStr};
 
 mod decompose;
@@ -42,8 +42,7 @@ pub(crate) struct PolyMesh {
 }
 
 impl PolyMesh {
-    pub(crate) fn read(directory: &Path, token: &CancellationToken) -> Result<Self, CaseError> {
-        let mut budget = MeshBudget::new(token);
+    pub(crate) fn read(directory: &Path, budget: &mut MeshBudget) -> Result<Self, CaseError> {
         let mut texts = Vec::new();
         for file in FILES {
             texts.push(budget.read_text(&directory.join(file), file)?);
@@ -53,7 +52,7 @@ impl PolyMesh {
             .map(|text| sha256_bytes(text.as_bytes()))
             .collect();
         let points =
-            Parser::open("points", &texts[0], &["vectorField"], &mut budget)?.whole(|parser| {
+            Parser::open("points", &texts[0], &["vectorField"], budget)?.whole(|parser| {
                 parser.list(|parser| {
                     parser.expect("(")?;
                     let point = [parser.number()?, parser.number()?, parser.number()?];
@@ -65,14 +64,14 @@ impl PolyMesh {
                     }
                 })
             })?;
-        let faces = Parser::open("faces", &texts[1], &["faceList"], &mut budget)?
+        let faces = Parser::open("faces", &texts[1], &["faceList"], budget)?
             .whole(|parser| parser.list(|parser| parser.list(Parser::number::<usize>)))?;
         let owner =
-            Parser::open("owner", &texts[2], &["labelList"], &mut budget)?.whole(Parser::labels)?;
-        let neighbour = Parser::open("neighbour", &texts[3], &["labelList"], &mut budget)?
-            .whole(Parser::labels)?;
-        let patches = Parser::open("boundary", &texts[4], &["polyBoundaryMesh"], &mut budget)?
-            .whole(|parser| {
+            Parser::open("owner", &texts[2], &["labelList"], budget)?.whole(Parser::labels)?;
+        let neighbour =
+            Parser::open("neighbour", &texts[3], &["labelList"], budget)?.whole(Parser::labels)?;
+        let patches = Parser::open("boundary", &texts[4], &["polyBoundaryMesh"], budget)?.whole(
+            |parser| {
                 parser.list(|parser| {
                     let name = RegionName::new("boundary", parser.next()?)?;
                     let (mut count, mut start) = (None, None);
@@ -90,12 +89,13 @@ impl PolyMesh {
                         .ok_or_else(|| parser.error("a patch needs nFaces and startFace"))?;
                     Ok(MeshPatch { name, faces })
                 })
-            })?;
+            },
+        )?;
         let zones = Parser::open(
             "cellZones",
             &texts[5],
             &["regIOobject", "cellZoneMesh"],
-            &mut budget,
+            budget,
         )?
         .whole(|parser| {
             parser.list(|parser| {
@@ -123,7 +123,7 @@ impl PolyMesh {
             zones,
             sha256: sha256_bytes(digests.as_bytes()),
         };
-        mesh.validate(&budget)?;
+        mesh.validate(budget)?;
         Ok(mesh)
     }
 
@@ -553,6 +553,7 @@ impl<'a, 'b> Parser<'a, 'b> {
 mod tests {
     use super::*;
     use crate::test_meshes;
+    use isogaze_core::graph::CancellationToken;
 
     #[test]
     fn cancellation_stops_every_step_of_reading() {
@@ -564,7 +565,11 @@ mod tests {
             "fluid",
             test_meshes::end_or_side(0.03),
         );
-        let mesh = PolyMesh::read(&exported, &CancellationToken::default()).unwrap();
+        let mesh = PolyMesh::read(
+            &exported,
+            &mut MeshBudget::new(&CancellationToken::default()),
+        )
+        .unwrap();
         let token = CancellationToken::default();
         token.cancel();
         let mut budget = MeshBudget::new(&token);
@@ -575,7 +580,7 @@ mod tests {
             .whole(Parser::labels);
         assert_eq!(read, Err(CaseError::Cancelled));
         assert!(matches!(
-            PolyMesh::read(&exported, &token),
+            PolyMesh::read(&exported, &mut MeshBudget::new(&token)),
             Err(CaseError::Cancelled)
         ));
     }

@@ -20,8 +20,8 @@ struct Cell {
 }
 
 impl PolyMesh {
-    pub(crate) fn quality(&self) -> CfdMeshQuality {
-        let faces: Vec<Face> = (0..self.face_count())
+    fn measured_faces(&self) -> Vec<Face> {
+        (0..self.face_count())
             .map(|face| {
                 let (area, centre) = polygon_area_and_centre(&self.face_points(face));
                 let (owner, neighbour) = self.face_cells(face);
@@ -32,7 +32,20 @@ impl PolyMesh {
                     neighbour,
                 }
             })
-            .collect();
+            .collect()
+    }
+
+    pub(crate) fn boundary_face_behind_its_cell(&self) -> Option<usize> {
+        let faces = self.measured_faces();
+        let cells = measure_cells(&faces);
+        faces.iter().position(|face| {
+            let distance = dot(face.area, subtract(face.centre, cells[face.owner].centre));
+            face.neighbour.is_none() && distance <= 0.
+        })
+    }
+
+    pub(crate) fn quality(&self) -> CfdMeshQuality {
+        let faces = self.measured_faces();
         let cells = measure_cells(&faces);
         let mut quality = CfdMeshQuality {
             minimum_volume_m3: f64::INFINITY,
@@ -135,6 +148,7 @@ mod tests {
     use crate::{
         MeshParts, MeshQuality, Solver, VolumeMesh,
         flow_accuracy::tests::{export, swept_pipe},
+        mesh_budget::MeshBudget,
         test_meshes,
     };
     use std::path::Path;
@@ -177,7 +191,7 @@ mod tests {
     }
 
     fn assert_same_quality(mesh: &VolumeMesh, exported: &Path) {
-        let measured = PolyMesh::read(exported, &Default::default())
+        let measured = PolyMesh::read(exported, &mut MeshBudget::new(&Default::default()))
             .unwrap()
             .quality();
         let MeshQuality::OpenFoam(expected) = MeshQuality::of(Solver::OpenFoam, mesh).unwrap()
@@ -232,7 +246,7 @@ mod tests {
             "regIOobject",
             "1(fluid { type cellZone; cellLabels List<label> 1(0); })",
         );
-        let quality = PolyMesh::read(root.path(), &Default::default())
+        let quality = PolyMesh::read(root.path(), &mut MeshBudget::new(&Default::default()))
             .unwrap()
             .quality();
         assert!((quality.minimum_volume_m3 - 4.).abs() < 1e-12);
