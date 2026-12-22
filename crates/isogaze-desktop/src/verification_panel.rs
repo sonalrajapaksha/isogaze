@@ -193,10 +193,16 @@ impl VerificationPanelState {
                                 }
 
                                 ui.colored_label(color, badge);
-                                ui.add(egui::Label::new(values_text).wrap());
-                                ui.add(egui::Label::new(limit_text).wrap());
+                                ui.allocate_ui(egui::vec2(200.0, 0.0), |ui| {
+                                    ui.add(egui::Label::new(values_text).wrap());
+                                });
+                                ui.allocate_ui(egui::vec2(140.0, 0.0), |ui| {
+                                    ui.add(egui::Label::new(limit_text).wrap());
+                                });
                                 ui.label(units_text);
-                                ui.add(egui::Label::new(reason_text).wrap());
+                                ui.allocate_ui(egui::vec2(220.0, 0.0), |ui| {
+                                    ui.add(egui::Label::new(reason_text).wrap());
+                                });
                                 ui.end_row();
                             }
                         });
@@ -295,7 +301,7 @@ pub fn format_evidence_values_and_units(evidence: &[Evidence]) -> (String, Strin
         })
         .collect();
     (
-        sanitize_text(&vals.join(", ")),
+        sanitize_text(&vals.join("\n")),
         sanitize_text(&units.join(", ")),
     )
 }

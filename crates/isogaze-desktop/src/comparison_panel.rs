@@ -495,28 +495,20 @@ impl ComparisonPanelState {
 
         ui.separator();
         if ui.available_width() >= 480.0 {
-            egui::Grid::new("comparison_slots_grid")
-                .num_columns(2)
-                .spacing([16.0, 4.0])
-                .show(ui, |ui| {
-                    ui.vertical(|ui| {
-                        render_slot_summary(
-                            ui,
-                            "Iteration A (Baseline)",
-                            self.baseline.as_ref(),
-                            self.loading_a,
-                        );
-                    });
-                    ui.vertical(|ui| {
-                        render_slot_summary(
-                            ui,
-                            "Iteration B (Candidate)",
-                            self.candidate.as_ref(),
-                            self.loading_b,
-                        );
-                    });
-                    ui.end_row();
-                });
+            ui.columns(2, |cols| {
+                render_slot_summary(
+                    &mut cols[0],
+                    "Iteration A (Baseline)",
+                    self.baseline.as_ref(),
+                    self.loading_a,
+                );
+                render_slot_summary(
+                    &mut cols[1],
+                    "Iteration B (Candidate)",
+                    self.candidate.as_ref(),
+                    self.loading_b,
+                );
+            });
         } else {
             render_slot_summary(
                 ui,
