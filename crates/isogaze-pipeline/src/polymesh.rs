@@ -213,7 +213,53 @@ impl PolyMesh {
         Ok(())
     }
 
-    fn cell_count(&self) -> usize {
+    pub(crate) fn from_cells(
+        points: Vec<Vector>,
+        faces: Vec<Vec<usize>>,
+        owner: Vec<usize>,
+        neighbour: Vec<usize>,
+    ) -> Result<Self, String> {
+        if owner.len() != faces.len() || neighbour.len() > faces.len() {
+            return Err("the cell lists do not match the faces".into());
+        }
+        if faces.iter().any(|face| face.len() < 3) {
+            return Err("a face has fewer than 3 points".into());
+        }
+        if faces.iter().flatten().any(|&point| point >= points.len()) {
+            return Err("a face uses a point that does not exist".into());
+        }
+        let mesh = Self {
+            points,
+            faces,
+            owner,
+            neighbour,
+            patches: Vec::new(),
+            zones: Vec::new(),
+            sha256: String::new(),
+        };
+        if mesh.cell_count() > mesh.faces.len() {
+            return Err("there are more cells than faces".into());
+        }
+        Ok(mesh)
+    }
+
+    pub(crate) fn points(&self) -> &[Vector] {
+        &self.points
+    }
+
+    pub(crate) fn faces(&self) -> &[Vec<usize>] {
+        &self.faces
+    }
+
+    pub(crate) fn owner(&self) -> &[usize] {
+        &self.owner
+    }
+
+    pub(crate) fn neighbour(&self) -> &[usize] {
+        &self.neighbour
+    }
+
+    pub(crate) fn cell_count(&self) -> usize {
         self.owner
             .iter()
             .chain(&self.neighbour)

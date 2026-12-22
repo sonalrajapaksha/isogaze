@@ -582,3 +582,58 @@ fn a_run_recovers_from_an_interrupted_first_run() {
     assert!(!project.stage("staged-geometry").exists());
     assert!(project.stage("geometry").is_dir());
 }
+
+#[test]
+fn a_tetrahedral_pipe_at_the_recommended_density_is_saved_and_read_back() {
+    if !tools_available(Solver::OpenFoam) {
+        return;
+    }
+    let _guard = CONTAINERS.lock().unwrap_or_else(|error| error.into_inner());
+    let mut case: Value = serde_json::from_str(Template::LaminarPipe.document()).unwrap();
+    case["fluid"]["density_kg_m3"] = json!(850.);
+    case["fluid"]["kinematic_viscosity_m2_s"] = json!(4e-6);
+    case["boundaries"][0]["mean_velocity_m_s"] = json!(0.034);
+    case["solver"]["iterations"] = json!(3);
+    case.as_object_mut().unwrap().remove("reference");
+    let project = Project::new("pipe", &case.to_string());
+    fs::write(
+        project.path("part.geo"),
+        r#"SetFactory("OpenCASCADE");
+Cylinder(1) = {0, 0, 0, 0.056, 0, 0, 0.0035};
+Physical Surface("inlet") = {3};
+Physical Surface("outlet") = {2};
+Physical Surface("wall") = {1};
+Physical Volume("fluid") = {1};
+"#,
+    )
+    .unwrap();
+    fs::write(
+        project.path("mesh.json"),
+        r#"{"version":1,"geometry":"part.geo","solver":"open_foam","maximum_size_m":0.0004375,"boundaries":[],"volumes":[]}"#,
+    )
+    .unwrap();
+    let result = project.path("result.json");
+    let output = project
+        .command()
+        .arg("run")
+        .arg(project.manifest())
+        .arg("--out")
+        .arg(&result)
+        .output()
+        .unwrap();
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(7), "{message}");
+    let first: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(first["result"]["status"], "solved", "{message}");
+    println!(
+        "{} stored cells in {} bytes",
+        first["result"]["cells"],
+        fs::metadata(&result).unwrap().len()
+    );
+
+    fs::remove_file(project.stage("verify").join("report.json")).unwrap();
+    let again = project.run("saved result", &["verify"], &[]);
+    for value in ["cells", "points", "evidence", "verification_report"] {
+        assert_eq!(first["result"][value], again["result"][value], "{value}");
+    }
+}

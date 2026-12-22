@@ -1,5 +1,5 @@
 use crate::{
-    Evidence, Patch, Progress, SolveError,
+    Evidence, Patch, Progress, SolveError, SolvedDataset,
     flow::{FlowMesh, FlowSetup, InletVelocity, PatchRole},
     geometry::Vector,
     polymesh::PolyMesh,
@@ -338,7 +338,7 @@ fn polyhedral_dataset(
     mesh: &PolyMesh,
     directory: &Path,
     generation: u64,
-) -> Result<(Dataset, String), SolveError> {
+) -> Result<(SolvedDataset, String), SolveError> {
     let mut digests = String::new();
     let mut fields = Vec::new();
     for (name, components) in [("p", 1), ("U", 3)] {
@@ -349,7 +349,7 @@ fn polyhedral_dataset(
         fields.push((name, components, values));
     }
     Ok((
-        mesh.decomposed_dataset(generation, &fields)?,
+        SolvedDataset::from_cells(mesh, generation, &fields)?,
         sha256_bytes(digests.as_bytes()),
     ))
 }
@@ -373,12 +373,15 @@ pub(crate) fn read(
     work: &Path,
     log: &str,
     generation: u64,
-) -> Result<(Dataset, Evidence, String), SolveError> {
+) -> Result<(SolvedDataset, Evidence, String), SolveError> {
     let (dataset, digest) = match &setup.mesh {
         FlowMesh::External(mesh) if mesh.has_polyhedra() => {
             polyhedral_dataset(mesh, &work.join("cell_fields"), generation)?
         }
-        _ => vtk_dataset(&work.join("VTK"), generation)?,
+        _ => {
+            let (dataset, digest) = vtk_dataset(&work.join("VTK"), generation)?;
+            (dataset.into(), digest)
+        }
     };
     let mut patches = Vec::new();
     for name in setup.patches.iter().map(|patch| &patch.name) {

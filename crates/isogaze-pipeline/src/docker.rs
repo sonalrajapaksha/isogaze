@@ -160,6 +160,9 @@ impl Docker {
         let case = case.case();
         let solver = case.solver();
         self.discover(solver, cancellation)?;
+        if let Setup::Flow(setup) = &case.setup {
+            setup.require_storable_result()?;
+        }
         let staging = Staging::new(staging_root, "isogaze-solve-")?;
         let work = staging.work();
         let script = write_input(&staging.input())?;
@@ -199,7 +202,7 @@ impl Docker {
                 let (dataset, evidence) = calculix::read(setup, &work, &log, generation)?;
                 let residual = calculix::read_equilibrium_residual(setup, &work)?;
                 let sources = ResultSources::calculix(&work)?;
-                (dataset, evidence, sources, Some(residual))
+                (dataset.into(), evidence, sources, Some(residual))
             }
         };
         let interior_pressure_drop = match &case.setup {

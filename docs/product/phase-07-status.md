@@ -129,6 +129,7 @@ The version 1 reference pressure drop is unchanged at 0.323424 Pa and the tip di
 | --- | --- |
 | 256 MiB container memory | Dual meshes above about 40,000 cells. 198,197 tetrahedra used 211 MiB. A graded mesh with 53,977 dual cells was killed |
 | 64 MiB staging | Reached near 200,000 tetrahedra until the connector stopped storing the mesh twice. The limit did not change |
+| 64 MiB result file | About 80,000 tetrahedra, until the file [stored each solved cell once](../pipeline/connectors.md#result-file). The limit did not change |
 | 120 s default wall time | Default tetrahedral meshes above Re 400 need 600 iterations and 250 to 330 s on a busy Mac. Set a longer wall time for them |
 
 ### Gradient scheme

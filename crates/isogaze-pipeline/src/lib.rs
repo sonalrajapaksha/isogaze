@@ -23,6 +23,7 @@ mod quality;
 mod section;
 mod solid;
 mod solution;
+mod solved_dataset;
 mod stage_store;
 #[cfg(test)]
 #[path = "../tests/support/mod.rs"]
@@ -53,6 +54,7 @@ pub use prepared::{CaseSummary, PreparedCase};
 pub use quality::AdmittedCase;
 use serde::{Deserialize, Serialize};
 pub use solution::{Provenance, Solution, SolveResult, SolveSummary};
+pub use solved_dataset::SolvedDataset;
 pub use stage_store::{StageName, StageStore};
 use std::{
     fs::File,
@@ -380,6 +382,13 @@ fn parent_directory(path: &Path) -> &Path {
         .unwrap_or(Path::new("."))
 }
 
+fn full_file() -> SolveError {
+    SolveError::Budget(format!(
+        "the result does not fit in the {} MiB allowed for one file. Use larger cells",
+        DISK_BYTES >> 20
+    ))
+}
+
 fn publish_artifact(
     artifact: &impl Serialize,
     destination: &Path,
@@ -398,13 +407,13 @@ fn publish_artifact(
         }
         result.map_err(|error| {
             if error.io_error_kind() == Some(io::ErrorKind::FileTooLarge) {
-                SolveError::Budget("result artifact bytes".into())
+                full_file()
             } else {
                 SolveError::Failed(error.to_string())
             }
         })?;
         writer.flush().map_err(|error| match error.kind() {
-            io::ErrorKind::FileTooLarge => SolveError::Budget("result artifact bytes".into()),
+            io::ErrorKind::FileTooLarge => full_file(),
             io::ErrorKind::BrokenPipe if token.is_cancelled() => SolveError::Cancelled,
             _ => SolveError::Io(error),
         })?;

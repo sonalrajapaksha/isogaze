@@ -1,6 +1,7 @@
 use crate::{
-    Case, CaseError, FlowCase, FlowCondition, InletProfile, Physics, geometry::*,
-    mesh_budget::MeshBudget, polymesh::PolyMesh, section::MeshedSection,
+    Case, CaseError, DISK_BYTES, FlowCase, FlowCondition, InletProfile, Physics, SolveError,
+    geometry::*, mesh_budget::MeshBudget, polymesh::PolyMesh, section::MeshedSection,
+    solved_dataset,
 };
 use isogaze_verify::ReferenceSection;
 
@@ -195,6 +196,15 @@ impl Opening {
 }
 
 impl FlowSetup {
+    pub(crate) fn require_storable_result(&self) -> Result<(), SolveError> {
+        match &self.mesh {
+            FlowMesh::External(mesh) if mesh.has_polyhedra() => {
+                solved_dataset::require_room(mesh, DISK_BYTES)
+            }
+            _ => Ok(()),
+        }
+    }
+
     pub(crate) fn structured(case: &Case) -> Option<Self> {
         let Physics::Pipe {
             radius_m,

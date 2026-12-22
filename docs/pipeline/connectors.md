@@ -40,7 +40,7 @@ The version 1 JSON document contains a `physics` object tagged by `problem`. Uni
 - [Pipe reference](../../fixtures/phase06/pipe.json) assigns a uniform axial inlet velocity, zero gauge pressure at the outlet, a no-slip wall and two wedge symmetry patches. OpenFOAM solves for kinematic pressure `p` in m²/s². The connector multiplies patch averages by density for evidence in Pa. Flux and area are for the simulated wedge.
 - [Cantilever reference](../../fixtures/phase06/cantilever.json) fixes all translations on the root and distributes the downward tip load by tributary area on the tip face. FRD point arrays are in metres, pascals and newtons. The root reaction sums the nodal force vectors at the nine fixed nodes. The reported root stress is the maximum absolute nodal axial stress across the fixed face.
 
-Run `isogaze solve fixtures/phase06/pipe.json --out pipe-result.json` to save a versioned result artifact. The CLI prints a bounded JSON summary, with `--out` optionally saving the canonical mesh and fields, evidence, typed progress, complete solver log and provenance. The artifact is written to a new path. Temporaries are removed when the connector returns. The pipe reader discards the redundant OpenFOAM VTU time metadata before using the native ASCII VTU reader. The case and solver log retain the iteration history. CalculiX FRD scalar columns use fixed widths and are joined to the generated mesh by node ID.
+Run `isogaze solve fixtures/phase06/pipe.json --out pipe-result.json` to save a versioned result artifact. The CLI prints a bounded JSON summary, with `--out` optionally saving the canonical mesh and fields, evidence, typed progress, complete solver log and provenance. The artifact is written to a new path, and [its format](#result-file) is described below. Temporaries are removed when the connector returns. The pipe reader discards the redundant OpenFOAM VTU time metadata before using the native ASCII VTU reader. The case and solver log retain the iteration history. CalculiX FRD scalar columns use fixed widths and are joined to the generated mesh by node ID.
 
 ### Version 2
 
@@ -123,6 +123,21 @@ MCP `case_write` does the same for an agent.
 `isogaze solve case.json --mesh polyMesh --out result.json` solves a version 2 case on an exported mesh. MCP `solve_run` takes the same mesh as `mesh`. A version 1 case takes no mesh. The command verifies the solution after the solver has stopped. It exits with 7 when the verdict is `fail`, after it has printed the summary and written the result and report. A `warn` verdict exits with 0.
 
 A version 2 mesh must meet the limits of the [mesh quality check](../science/verification.md#mesh-quality) before a solver starts. The command exits with 7 when it does not, and names each failed value and its limit. A version 1 case builds its own mesh and has no such gate, but its report still contains the check.
+
+### Result file
+
+`--out`, `destination` in MCP `solve_run` and the stored `solve` stage hold the mesh and fields under `dataset`. One file may have 64 MiB.
+
+| `schema_version` | When | Mesh and values |
+| --- | --- | --- |
+| 1 | Version 1 pipes, swept flow meshes and beams | `dataset.cells` lists the VTK cells, and `fields` has one value for each point or cell |
+| 2 | Flow on tetrahedra, solved on the median dual | `dataset.solved_cells` lists the polyhedra that OpenFOAM solved, and `fields` has one value for each of them |
+
+In version 2, `faces` lists the points of each face. `owner` gives the cell behind each face. `neighbour` gives the cell in front, for the first faces only, because the rest are on the boundary. This is the OpenFOAM order. Viewers need standard cells, so Isogaze splits each polyhedron into tetrahedra and pyramids when it reads the file. The pieces and their values are the same as before the file was written.
+
+Version 1 stored those pieces. It wrote each face twice, repeated each value for about 25 pieces, and wrote 32-bit values with 64-bit digits. A pipe at the recommended density, about 110,000 tetrahedra, did not fit in 64 MiB. It now needs about 20 MiB. At that rate, 200,000 tetrahedra need about 38 MB, and [the memory limit](../product/phase-07-status.md#limits-met) stops the solver near that size.
+
+If the mesh alone shows that the result cannot fit, the solve is refused before it starts, with the size it would need. A stored `solve` stage from before this change is still read.
 
 ### Wall time
 
