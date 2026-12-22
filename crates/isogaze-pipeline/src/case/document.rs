@@ -263,6 +263,8 @@ pub struct SolidSolver {
 #[serde(rename_all = "snake_case")]
 pub enum EquationSolver {
     Direct,
+    #[cfg(test)]
+    Iterative,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
