@@ -1318,14 +1318,7 @@ fn solver_results_match_cli_and_mcp() {
             result["verification_verdict"],
             expected["verification_verdict"]
         );
-        assert_eq!(
-            result["verification_verdict"],
-            if solver == Solver::Calculix {
-                "warn"
-            } else {
-                "pass"
-            }
-        );
+        assert_eq!(result["verification_verdict"], "pass");
         let report = &result["verification_report"];
         assert_eq!(report["checks"].as_array().unwrap().len(), 6);
         comparable(
