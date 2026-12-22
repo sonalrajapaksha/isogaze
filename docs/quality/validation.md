@@ -29,7 +29,7 @@ These tests skip when their tool is missing, so a passing run does not prove tha
 ISOGAZE_REQUIRE_TEST_TOOLS=1 ISOGAZE_VTK_PYTHON=/path/to/python cargo test --workspace --locked
 ```
 
-An empty value or `0` leaves the skips in place. The Docker tests need the pinned images on the machine. The VTK tests need `ISOGAZE_VTK_PYTHON` to name a Python with VTK. The three in `phase05_agent` and the catalog test in `phase04_adapter_supervisor` also need filesystem confinement. CI does not set the variable yet.
+An empty value or `0` leaves the skips in place. The Docker tests need the pinned images on the machine. The VTK tests need `ISOGAZE_VTK_PYTHON` to name a Python with VTK. The three in `phase05_agent` and the catalog test in `phase04_adapter_supervisor` also need filesystem confinement. The [live CI job](../delivery/ci.md#live-external-tools) sets the variable for the Docker tests.
 
 | Test target | Needs | Tests |
 | --- | --- | --- |

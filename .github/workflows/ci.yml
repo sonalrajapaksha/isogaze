@@ -20,10 +20,12 @@ jobs:
     timeout-minutes: 10
     outputs:
       rust: ${{ steps.workspace.outputs.rust }}
+      live: ${{ steps.changes.outputs.live }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Check specification links, phases and traceability
         run: python3 tools/check_specs.py
       - name: Lint GitHub Actions
@@ -51,6 +53,20 @@ jobs:
             echo 'Specification-only repository. Rust checks will activate with the workspace.'
             echo 'rust=false' >> "$GITHUB_OUTPUT"
           fi
+      - name: Detect changes that need the live external tools
+        id: changes
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          COMPARISON: ${{ github.event_name == 'pull_request' && '...' || '..' }}
+        run: |
+          live=true
+          if [[ -n "$BASE" ]] && files=$(git diff --name-only --no-renames "$BASE$COMPARISON$GITHUB_SHA"); then
+            if ! grep -qE '^(crates/isogaze-(pipeline|verify)/|fixtures/|\.github/workflows/)' <<< "$files"; then
+              live=false
+            fi
+          fi
+          echo "live=$live" >> "$GITHUB_OUTPUT"
 
   rust:
     name: Rust on ${{ matrix.os }}
@@ -77,9 +93,38 @@ jobs:
       - name: Build workspace
         run: cargo build --workspace --locked
 
+  live:
+    name: Live external tools on Linux x86-64
+    needs: specification
+    if: needs.specification.outputs.rust == 'true' && needs.specification.outputs.live == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      ISOGAZE_REQUIRE_TEST_TOOLS: 1
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Pull the pinned images
+        id: images
+        run: |
+          docker pull --quiet --platform linux/amd64 opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483
+          docker pull --quiet --platform linux/amd64 ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370
+          docker pull --quiet --platform linux/amd64 dolfinx/dev-env@sha256:26cba2e85b7899e2938ff67fcc725a61a1c08ecb7d64455a223ea002f8de4436
+      - name: Test the connectors
+        run: cargo test -p isogaze-pipeline --locked --no-fail-fast --lib --test connectors --test external_mesh
+      - name: Test the pipeline commands and tools
+        if: ${{ !cancelled() && steps.images.outcome == 'success' }}
+        run: cargo test -p isogaze --locked --no-fail-fast --test phase07_mesh --test phase07_pipeline --test phase07_agent
+      - name: Test the agent solver jobs without timing or VTK tests
+        if: ${{ !cancelled() && steps.images.outcome == 'success' }}
+        run: cargo test -p isogaze --locked --test phase05_agent -- --skip b09 --skip scoped_
+
   result:
     name: CI result
-    needs: [specification, rust]
+    needs: [specification, rust, live]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -87,6 +132,8 @@ jobs:
       SPEC_RESULT: ${{ needs.specification.result }}
       RUST_ENABLED: ${{ needs.specification.outputs.rust }}
       RUST_RESULT: ${{ needs.rust.result }}
+      LIVE_ENABLED: ${{ needs.specification.outputs.live }}
+      LIVE_RESULT: ${{ needs.live.result }}
     steps:
       - name: Require applicable checks
         shell: bash
@@ -95,5 +142,10 @@ jobs:
           case "$RUST_ENABLED" in
             true) test "$RUST_RESULT" = success ;;
             false) test "$RUST_RESULT" = skipped ;;
+            *) exit 1 ;;
+          esac
+          case "$RUST_ENABLED $LIVE_ENABLED" in
+            'true true') test "$LIVE_RESULT" = success ;;
+            'true false' | 'false true' | 'false false') test "$LIVE_RESULT" = skipped ;;
             *) exit 1 ;;
           esac
