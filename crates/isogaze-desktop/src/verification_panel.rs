@@ -193,14 +193,17 @@ impl VerificationPanelState {
                                 }
 
                                 ui.colored_label(color, badge);
-                                ui.allocate_ui(egui::vec2(200.0, 0.0), |ui| {
+                                ui.vertical(|ui| {
+                                    ui.set_max_width(220.0);
                                     ui.add(egui::Label::new(values_text).wrap());
                                 });
-                                ui.allocate_ui(egui::vec2(140.0, 0.0), |ui| {
+                                ui.vertical(|ui| {
+                                    ui.set_max_width(140.0);
                                     ui.add(egui::Label::new(limit_text).wrap());
                                 });
                                 ui.label(units_text);
-                                ui.allocate_ui(egui::vec2(220.0, 0.0), |ui| {
+                                ui.vertical(|ui| {
+                                    ui.set_max_width(220.0);
                                     ui.add(egui::Label::new(reason_text).wrap());
                                 });
                                 ui.end_row();
