@@ -139,6 +139,7 @@ mod worker_memory {
             temporary_root: dir.to_path_buf(),
             output_limit: 1 << 20,
             memory_reservation: limit,
+            readable_roots: None,
         }
     }
     fn request() -> AdapterRequest {

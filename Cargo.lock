@@ -1474,6 +1474,8 @@ version = "0.1.0"
 dependencies = [
  "isogaze-agent",
  "isogaze-core",
+ "isogaze-pipeline",
+ "isogaze-verify",
  "serde_json",
 ]
 
@@ -1482,6 +1484,8 @@ name = "isogaze-agent"
 version = "0.1.0"
 dependencies = [
  "isogaze-core",
+ "isogaze-pipeline",
+ "isogaze-verify",
  "libc",
  "rmcp",
  "schemars",
@@ -1512,6 +1516,31 @@ dependencies = [
  "eframe",
  "egui_dock",
  "isogaze-core",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "isogaze-pipeline"
+version = "0.1.0"
+dependencies = [
+ "isogaze-core",
+ "isogaze-verify",
+ "libc",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "isogaze-verify"
+version = "0.1.0"
+dependencies = [
+ "isogaze-core",
+ "schemars",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 

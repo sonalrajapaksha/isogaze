@@ -33,14 +33,14 @@ Phase 05 exposes the capabilities the core already has. Later phases add pipelin
 | --- | --- | --- | --- |
 | `catalog_inspect` | instant | none | `catalog`, `vtk_series`, `vtk_multiblock`, `adapter::inspect_adapter` |
 | `dataset_validate` | bounded | none | `validate` CLI path |
-| `field_stats` | long | none | `field-stats` streaming path, admission budgets |
+| `field_stats` | long | none | Native field streaming or adapter decode, with admission budgets |
 | `operator_slice`, `operator_contour`, `operator_threshold`, `operator_probe`, `operator_surface` | bounded | none | `graph::Operation`, `execution::execute_graph_admitted` |
 | `series_history` | long | none | `vtk_series` point history |
 | `project_read` | instant | none | `project::LoadedProject` |
 | `export_result` | long | writes-outputs | `export` with atomic commit |
 | `job_status`, `job_cancel` | instant | none | `graph::CancellationToken`, job queue |
 
-Phase 06 adds `solve_run`, `verify_run` and `verify_report`. Phase 07 adds `mesh_generate` and `case_write`. Phase 08 adds `proposal_submit` and `proposal_status`.
+Phase 06 adds `solve_run` (long, starts-process) and the verification tools `verify_run` and `verify_report`. Phase 07 adds `mesh_generate` and `case_write`. Phase 08 adds `proposal_submit` and `proposal_status`.
 
 ## Scope and approval
 
@@ -90,7 +90,8 @@ Add an `agent_scope` object to the saved project JSON before starting `isogaze a
       "concurrent_processes": 2
     },
     "approval": {
-      "starts_process_requires_approval": true
+      "starts_process_requires_approval": true,
+      "allow_unconfined_adapters": false
     }
   }
 }
@@ -104,4 +105,36 @@ MCP tool names are unversioned identifiers such as `operator_slice`. The tool li
 
 The journal is the adjacent `<project filename>.agent.jsonl` file. Entries share a request ID across receipt and terminal decision. Oversized requests record their size in place of their argument payload. Once an export publishes an artifact, a journal append failure appears as a warning on the successful export result. Keep the project directory and journal under engineer control. Saving a loaded project carries its own agent scope and other extension fields forward. Saving back to the original manifest also preserves additional extension keys from disk, while the loaded project determines the entire agent scope. A new project starts with no agent scope. Relative roots resolve from the new manifest directory.
 
-Scoped stdio currently supports the native VTU, PVD and VTM paths. Adapter-backed formats require filesystem isolation for their subprocess and indirect file reads. The service refuses those calls with a typed permission error while the standalone CLI retains its adapter commands.
+Scoped stdio supports native VTU, PVD and VTM. With process starts authorized, `catalog_inspect`, `dataset_validate`, `field_stats` and the five single-dataset operators also accept OpenFOAM, VTKHDF and Exodus within the adapter's format coverage. Set `approval.starts_process_requires_approval` to `false` in an engineer-controlled manifest to authorize process starts for the permitted tools. Install VTK in the Python environment selected by `ISOGAZE_VTK_PYTHON`. The scoped worker uses Python isolated mode, so use an installation visible to `python -I`. The process reads scoped data and trusted runtime paths, writes to its private staging directory, and has network access disabled. [Filesystem isolation decision](../architecture/decisions/0004-supervised-process-filesystem-isolation.md)
+
+Inspection and validation support explicit adapter format selection. Validation also accepts its existing time, block, object and field selections. Statistics and operators use the adapter's default dataset selection. Adapter statistics decode one projected field and report `tile_kind` as `adapter-decoded`. Stream-specific byte counts, reservations and GPU measurements are null. The adapter worker uses a fixed memory reservation and a file limit, so scope budgets must admit those reservations. [Adapter format coverage](../data/phase-04-vtk-adapter.md)
+
+On hosts without a confinement backend, adapter calls require `approval.allow_unconfined_adapters` in addition to process-start authorization. The server records `unconfined_adapter_approved` under the request ID before the worker can start. Windows also requires process-tree supervision before an approved worker can run. [Platform evidence](../product/phase-06-status.md)
+
+### Phase 06 verification tools
+
+`verify_run` takes `{"path":"result.json"}`, evaluates the normalized solver
+evidence and stores the report in the active project. The tool requires the
+evidence file and project source in readable roots and the project manifest
+in a writable root. `verify_report` takes `{}` and returns the stored report
+for the current project source. A stale report returns `SourceChanged`.
+Tool receipts and decisions are journaled, including the report verdict in
+the successful decision. The returned report and project summary carry the
+failure label when verification fails.
+
+## Solver jobs
+
+Call `solve_run` with `{"path":"data/pipe.json","destination":"outputs/pipe-result.json"}`. The project must grant `solve_run`, read access to the case and write access to the destination parent. The owner must authorize process starts with `approval.starts_process_requires_approval: false`. The destination must be new. The agent reserves 512 MiB of memory and 64 MiB of disk for the job and applies the project wall-time and concurrency limits. Install the pinned image locally before starting the job.
+
+The call returns a job handle. `job_status` can include the latest typed solver progress, and a completed job returns the result path, counts, solver provenance identifiers and compact scientific evidence. The artifact holds the full fields, log and progress history. `job_cancel` acknowledges immediately, and the terminal status follows container removal and staging cleanup. The journal records the request and its terminal decision. [Connector contract and local setup](../pipeline/connectors.md)
+
+`solve_run` includes `verification_verdict` and `verification_report` in its
+completed job result and artifact. It stores the report in the active
+project, which must be within a writable root. `verify_report` reads the
+latest solver report when the project has one, until a later `verify_run`
+stores a newer report. The project summary exposes
+its verdict as `latest_solve_verification_verdict`.
+
+A confined OpenFOAM read fails when VTK reports a file that it could not
+open. Other VTK messages from that read are returned in the result
+`warnings`.

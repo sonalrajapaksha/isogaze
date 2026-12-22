@@ -39,6 +39,20 @@ impl ToolError {
         Self::new(ErrorCode::ToolFailed, error.to_string())
     }
 
+    pub(crate) fn solve(error: isogaze_pipeline::SolveError) -> Self {
+        use isogaze_pipeline::SolveError;
+        Self::new(
+            match error {
+                SolveError::Unavailable(_) | SolveError::Unsupported(_) => ErrorCode::Unsupported,
+                SolveError::InvalidCase(_) => ErrorCode::InvalidInput,
+                SolveError::Cancelled => ErrorCode::Cancelled,
+                SolveError::Budget(_) => ErrorCode::BudgetRefused,
+                SolveError::Failed(_) | SolveError::Io(_) => ErrorCode::ToolFailed,
+            },
+            error.to_string(),
+        )
+    }
+
     pub(crate) fn resource(error: ResourceError) -> Self {
         Self::new(
             match error {

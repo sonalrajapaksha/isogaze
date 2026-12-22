@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import gzip
 import shutil
@@ -205,6 +206,60 @@ class AdapterTests(unittest.TestCase):
                 self.assertEqual(result['times'], times)
                 self.assertEqual(result['default_block'], default_block)
                 self.assertEqual(result['available_arrays']['cell'], cell_arrays)
+
+    def test_openfoam_inspect_survives_missing_boundary_and_truncated_field(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            case = Path(tmp) / 'case'
+            shutil.copytree(FIXTURES / 'openfoam-cube', case)
+            (case / 'constant/polyMesh/boundary').unlink()
+            (case / '0/q.gz').write_bytes(gzip.compress((case / '0/p').read_bytes(), mtime=0)[:12])
+            request = {'format': 'openfoam', 'source': str(case / 'case.foam'), 'inspect_only': True}
+            process = subprocess.run([sys.executable, str(WORKER)], input=json.dumps(request), text=True, capture_output=True)
+            self.assertEqual(process.returncode, 0, process.stderr + process.stdout)
+            result = json.loads(process.stdout)
+            self.assertEqual(result['blocks'], ['internalMesh'])
+            self.assertEqual(result['available_arrays']['cell'], ['p', 'q'])
+
+    @unittest.skipIf(not hasattr(os, 'geteuid') or os.geteuid() == 0, 'needs enforced file permissions')
+    def test_openfoam_inspect_fails_closed_on_denied_reads(self):
+        for relative in ('constant/polyMesh/boundary', '0/p'):
+            with self.subTest(relative=relative), tempfile.TemporaryDirectory() as tmp:
+                case = Path(tmp) / 'case'
+                shutil.copytree(FIXTURES / 'openfoam-cube', case)
+                (case / relative).chmod(0)
+                request = {'format': 'openfoam', 'source': str(case / 'case.foam'), 'inspect_only': True}
+                process = subprocess.run([sys.executable, str(WORKER)], input=json.dumps(request), text=True, capture_output=True)
+                self.assertEqual(json.loads(process.stdout)['status'], 'failed', process.stdout)
+
+    def test_confined_openfoam_read_returns_harmless_warnings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            case = Path(tmp) / 'case'
+            shutil.copytree(FIXTURES / 'openfoam-cube', case)
+            field = case / '1/p'
+            field.write_text(field.read_text().replace('walls', 'renamed'))
+            request = {'format': 'openfoam', 'source': str(case / 'case.foam'), 'output': str(Path(tmp) / 'out.vtu'),
+                       'block': 'internalMesh', 'time': 1.0, 'point_arrays': [], 'cell_arrays': ['p'], 'confined': True}
+            process = subprocess.run([sys.executable, str(WORKER)], input=json.dumps(request), text=True, capture_output=True)
+            self.assertEqual(process.returncode, 0, process.stderr + process.stdout)
+            warnings = json.loads(process.stdout)['warnings']
+            self.assertTrue(any('boundaryField walls not found' in warning for warning in warnings), warnings)
+
+    def test_confined_openfoam_read_fails_on_unreadable_mesh_files(self):
+        for name, remove in (('points', True), ('owner', True), ('points', False)):
+            if not remove and (not hasattr(os, 'geteuid') or os.geteuid() == 0):
+                continue
+            with self.subTest(name=name, remove=remove), tempfile.TemporaryDirectory() as tmp:
+                case = Path(tmp) / 'case'
+                shutil.copytree(FIXTURES / 'openfoam-cube', case)
+                path = case / 'constant/polyMesh' / name
+                path.unlink() if remove else path.chmod(0)
+                output = Path(tmp) / 'out.vtu'
+                request = {'format': 'openfoam', 'source': str(case / 'case.foam'), 'output': str(output),
+                           'block': 'internalMesh', 'time': 1.0, 'point_arrays': [], 'cell_arrays': ['p'], 'confined': True}
+                process = subprocess.run([sys.executable, str(WORKER)], input=json.dumps(request), text=True, capture_output=True)
+                result = json.loads(process.stdout)
+                self.assertEqual(result['status'], 'failed', result)
+                self.assertIn('could not read a case file', result['error'])
 
     def test_openfoam_batch_selective_view_and_excluded_field_isolation(self):
         with tempfile.TemporaryDirectory() as tmp:

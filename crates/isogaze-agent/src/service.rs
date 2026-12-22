@@ -21,10 +21,12 @@ use crate::{
     Cost, ErrorCode, JobHandle, JobResult, JobState, Quality, ToolArgs, ToolError, ToolResult,
     operations,
     scope::{MAX_ARGUMENT_BYTES, ScopedProject},
+    verification,
 };
 use tokio::sync::Semaphore;
 
 const RETAINED_JOBS: usize = 256;
+pub(crate) const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 
 #[derive(Clone)]
 pub struct Agent(Arc<ProjectSession>);
@@ -34,12 +36,14 @@ struct ProjectSession {
     compute: Arc<Semaphore>,
     budget: ProductBudgets,
     journal: Mutex<File>,
+    verification_update: Mutex<()>,
     next_request: AtomicU64,
     jobs: Mutex<BTreeMap<u64, Job>>,
 }
 
 struct Job {
     token: CancellationToken,
+    progress: Option<isogaze_pipeline::Progress>,
     result: Option<Result<ToolResult, ToolError>>,
 }
 
@@ -61,6 +65,7 @@ impl Agent {
             compute,
             budget,
             journal: Mutex::new(file),
+            verification_update: Mutex::new(()),
             next_request: AtomicU64::new(start_id),
             jobs: Mutex::default(),
         })))
@@ -105,7 +110,10 @@ impl Agent {
                 && self.0.project.allow_tool(name).is_ok()
                 && let Ok(ToolArgs::Status(args)) = ToolArgs::parse(name, arguments)
                 && let Ok(result) = self.job(id, args.job_id, false)
-                && result.data["result"]["data"]["status"] == "exported"
+                && matches!(
+                    result.data["result"]["data"]["status"].as_str(),
+                    Some("exported" | "solved")
+                )
             {
                 return Ok(with_journal_warning(result, error));
             }
@@ -115,6 +123,7 @@ impl Agent {
             return self.finish(
                 id,
                 start,
+                false,
                 Err(ToolError::new(
                     ErrorCode::BudgetRefused,
                     "Tool arguments exceed the request byte limit",
@@ -122,13 +131,17 @@ impl Agent {
             );
         }
         if let Err(error) = self.0.project.allow_tool(name) {
-            return self.finish(id, start, Err(error));
+            return self.finish(id, start, false, Err(error));
         }
         let args = match ToolArgs::parse(name, arguments) {
             Ok(args) => args,
-            Err(error) => return self.finish(id, start, Err(error)),
+            Err(error) => return self.finish(id, start, false, Err(error)),
         };
         if args.cost() == Cost::Long {
+            let job_token = CancellationToken::default();
+            if token.is_cancelled() {
+                job_token.cancel();
+            }
             {
                 let mut jobs = self.0.jobs.lock().expect("job lock poisoned");
                 if jobs.len() >= RETAINED_JOBS {
@@ -142,6 +155,7 @@ impl Agent {
                         return self.finish(
                             id,
                             start,
+                            false,
                             Err(ToolError::new(
                                 ErrorCode::BudgetRefused,
                                 "Job registry is full",
@@ -152,15 +166,16 @@ impl Agent {
                 jobs.insert(
                     id,
                     Job {
-                        token: token.clone(),
+                        token: job_token.clone(),
+                        progress: None,
                         result: None,
                     },
                 );
             }
             let agent = self.clone();
             tokio::spawn(async move {
-                let result = agent.run(id, args, token).await;
-                let result = agent.finish(id, start, result);
+                let result = agent.run(id, args, job_token).await;
+                let result = agent.finish(id, start, false, result);
                 if let Some(job) = agent.0.jobs.lock().expect("job lock poisoned").get_mut(&id) {
                     job.result = Some(result);
                 }
@@ -169,28 +184,41 @@ impl Agent {
             handle.complete = false;
             return Ok(handle);
         }
+        let stores_report = matches!(&args, ToolArgs::Verify(_));
         let result = self.run(id, args, token).await;
-        self.finish(id, start, result)
+        self.finish(id, start, stores_report, result)
     }
 
     fn finish(
         &self,
         id: u64,
         start: Instant,
+        stores_report: bool,
         result: Result<ToolResult, ToolError>,
     ) -> Result<ToolResult, ToolError> {
         let (decision, summary) = match &result {
-            Ok(result) => (
-                "allowed",
-                json!({"complete":result.complete,"quality":result.quality}),
-            ),
+            Ok(result) => ("allowed", {
+                let mut summary = json!({"complete":result.complete,"quality":result.quality});
+                if let Some(verdict) = result
+                    .data
+                    .get("verdict")
+                    .or_else(|| result.data.get("verification_verdict"))
+                {
+                    summary["verification_verdict"] = verdict.clone();
+                }
+                summary
+            }),
             Err(error) => ("refused", json!(error)),
         };
         let appended = self.append(json!({"request_id":id,"duration_ms":start.elapsed().as_millis(),"decision":decision,"summary":summary}));
         match (result, appended) {
             (Ok(result), Err(error))
-                if result.data["status"] == "exported"
-                    || result.data["result"]["data"]["status"] == "exported" =>
+                if matches!(result.data["status"].as_str(), Some("exported" | "solved"))
+                    || matches!(
+                        result.data["result"]["data"]["status"].as_str(),
+                        Some("exported" | "solved")
+                    )
+                    || stores_report =>
             {
                 Ok(with_journal_warning(result, error))
             }
@@ -218,6 +246,7 @@ impl Agent {
                 "agent_scope.budget.concurrent_processes exceeded",
             )
         })?;
+        let stores_report = matches!(&args, ToolArgs::Verify(_));
         let agent = self.clone();
         let compute_token = token.clone();
         let mut work = tokio::task::spawn_blocking(move || {
@@ -229,7 +258,8 @@ impl Agent {
             Err(_) => {
                 token.cancel();
                 let result = work.await;
-                if !matches!(&result,Ok(Ok(result)) if result.data["status"] == "exported") {
+                if !matches!(&result,Ok(Ok(result)) if matches!(result.data["status"].as_str(), Some("exported" | "solved")) || stores_report)
+                {
                     return Err(ToolError::new(
                         ErrorCode::BudgetRefused,
                         "agent_scope.budget.wall_time_ms exceeded",
@@ -273,6 +303,7 @@ impl Agent {
             json!(JobResult {
                 job_id,
                 state,
+                progress: job.progress.clone(),
                 result,
                 error
             }),
@@ -295,34 +326,73 @@ impl Agent {
                 "Request cancelled before execution",
             ));
         }
-        self.0.project.authorize(&mut args)?;
+        let _update = matches!(args, ToolArgs::Verify(_)).then(|| {
+            self.0
+                .verification_update
+                .lock()
+                .expect("verification lock poisoned")
+        });
+        let refreshed;
+        let project = if matches!(
+            args,
+            ToolArgs::Verify(_)
+                | ToolArgs::VerifyReport(_)
+                | ToolArgs::Project(_)
+                | ToolArgs::Export(_)
+                | ToolArgs::Solve(_)
+        ) {
+            refreshed = ScopedProject::open(self.0.project.path().to_path_buf())?;
+            refreshed.allow_tool(args.name())?;
+            &refreshed
+        } else {
+            &self.0.project
+        };
+        let access = project.authorize(&mut args, token)?;
+        if matches!(
+            access,
+            Some(crate::scope::AdapterAccess::UnconfinedApproved)
+        ) {
+            self.append(
+                json!({"request_id":id,"decision":"unconfined_adapter_approved",
+                "scope_entry":"agent_scope.approval.allow_unconfined_adapters"}),
+            )?;
+        }
+        let adapter = access.map(operations::adapter_config).transpose()?;
+        let adapter = adapter.as_ref();
         let budget = &self.0.budget;
         let mut generations = Vec::new();
         let mut provenance = Vec::new();
+        let mut warnings = Vec::new();
         let data = match args {
             ToolArgs::Inspect(args) => {
                 provenance.push(args.path.display().to_string());
-                let bytes = fs::metadata(&args.path).map_err(ToolError::io)?.len();
-                let _metadata = budget
-                    .reserve(
-                        isogaze_core::resources::Resources {
-                            memory: bytes.saturating_mul(8),
-                            ..Default::default()
-                        },
-                        "catalog metadata",
+                let _metadata = if adapter.is_none() {
+                    let bytes = fs::metadata(&args.path).map_err(ToolError::io)?.len();
+                    Some(
+                        budget
+                            .reserve(
+                                isogaze_core::resources::Resources {
+                                    memory: bytes.saturating_mul(8),
+                                    ..Default::default()
+                                },
+                                "catalog metadata",
+                            )
+                            .map_err(ToolError::admission)?,
                     )
-                    .map_err(ToolError::admission)?;
-                operations::inspect(args, token)?
+                } else {
+                    None
+                };
+                operations::inspect(args, adapter, budget, token)?
             }
             ToolArgs::Validate(args) => {
                 provenance.push(args.path.display().to_string());
-                let data = operations::validate(args, budget, token)?;
+                let data = operations::validate(args, adapter, budget, token, &mut warnings)?;
                 generations.extend(data["source_generation"].as_u64());
                 data
             }
             ToolArgs::Stats(args) => {
                 provenance.push(args.path.display().to_string());
-                operations::stats(args, budget, token)?
+                operations::stats(args, adapter, budget, token, &mut warnings)?
             }
             ToolArgs::History(args) => {
                 provenance.push(args.path.display().to_string());
@@ -338,11 +408,79 @@ impl Agent {
             }
             ToolArgs::Project(_) => {
                 provenance.push(self.0.project.path().display().to_string());
-                operations::project(self.0.project.loaded()?)?
+                operations::project(project.loaded()?)?
+            }
+            ToolArgs::Verify(args) => {
+                provenance.push(args.path.display().to_string());
+                let report = verification::run(project, &args.path, budget, token)?;
+                generations.extend(report["result"]["source_generation"].as_u64());
+                report
+            }
+            ToolArgs::VerifyReport(_) => {
+                provenance.push(project.path().display().to_string());
+                let report = verification::read(project)?;
+                generations.extend(report["result"]["source_generation"].as_u64());
+                report
+            }
+            ToolArgs::Solve(args) => {
+                use isogaze_pipeline::{Case, DISK_BYTES, Docker, MEMORY_BYTES, SolveLimits};
+
+                let case = Case::read(&args.path).map_err(ToolError::solve)?;
+                let _lease = budget
+                    .reserve(
+                        isogaze_core::resources::Resources {
+                            memory: MEMORY_BYTES * 2,
+                            disk: DISK_BYTES,
+                            shared: 0,
+                        },
+                        "solver and Docker client",
+                    )
+                    .map_err(ToolError::admission)?;
+                let stage = case.stage().map_err(ToolError::solve)?;
+                let result = Docker::local()
+                    .and_then(|docker| {
+                        docker.execute_with_progress(
+                            &stage,
+                            &case,
+                            args.destination
+                                .parent()
+                                .expect("scoped destination has a parent"),
+                            SolveLimits {
+                                wall_time: project.wall_time(),
+                            },
+                            token,
+                            |event| {
+                                if let Some(job) =
+                                    self.0.jobs.lock().expect("job lock poisoned").get_mut(&id)
+                                {
+                                    job.progress = Some(event);
+                                }
+                            },
+                        )
+                    })
+                    .map_err(ToolError::solve)?;
+                generations.push(result.dataset.source_generation);
+                provenance.push(result.provenance.image.into());
+                provenance.push(args.path.display().to_string());
+                result
+                    .publish(&args.destination, token)
+                    .map_err(ToolError::solve)?;
+                let _update = self
+                    .0
+                    .verification_update
+                    .lock()
+                    .expect("verification lock poisoned");
+                if let Err(error) = project.store_solver_report(&result.verification_report) {
+                    warnings.push(format!(
+                        "The result artifact contains its report. Project storage failed ({})",
+                        error.message
+                    ));
+                }
+                json!(result.summary(Some(args.destination)))
             }
             ToolArgs::Export(args) => {
                 provenance.push(self.0.project.path().display().to_string());
-                operations::export(self.0.project.loaded()?, args, budget, token, id)?
+                operations::export(project.loaded()?, args, budget, token, id)?
             }
             args => {
                 let (path, operation) = match args {
@@ -377,20 +515,30 @@ impl Agent {
                     _ => unreachable!("job operations handled before compute"),
                 };
                 provenance.push(path.display().to_string());
-                let (data, generation) = operations::operator(&path, 0, operation, budget, token)?;
+                let (data, generation) =
+                    operations::operator(&path, operation, adapter, budget, token, &mut warnings)?;
                 generations.push(generation);
                 data
             }
         };
-        if data.to_string().len() > 256 * 1024 {
+        if data.to_string().len() > MAX_RESPONSE_BYTES {
             return Err(ToolError::new(
                 ErrorCode::BudgetRefused,
                 "Tool result exceeds the response byte limit",
             ));
         }
         let mut result = Self::envelope(id, data, generations, provenance);
+        result.warnings = warnings;
         if result.data["quality"] == "preview" {
             result.quality = Quality::Preview;
+        }
+        if result.data["verdict"] == "fail"
+            || result.data["verification_verdict"] == "fail"
+            || result.data["latest_solve_verification_verdict"] == "fail"
+        {
+            result
+                .warnings
+                .push("The solver result failed verification.".into());
         }
         if was_sampled(&result.data) {
             result
@@ -564,7 +712,7 @@ mod tests {
         assert!(destination.is_file());
         *agent.0.journal.lock().unwrap() = File::open(manifest).unwrap();
 
-        let result = agent.finish(1, Instant::now(), Ok(result)).unwrap();
+        let result = agent.finish(1, Instant::now(), false, Ok(result)).unwrap();
         assert_eq!(result.data["status"], "exported");
         assert!(
             result
@@ -576,6 +724,7 @@ mod tests {
             1,
             Job {
                 token: CancellationToken::default(),
+                progress: None,
                 result: Some(Ok(result)),
             },
         );
@@ -591,5 +740,57 @@ mod tests {
                 .iter()
                 .any(|warning| warning.contains("journal"))
         );
+    }
+
+    #[test]
+    fn a_job_outlives_the_token_of_the_request_that_started_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let source = root.join("cube.vtu");
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu"),
+            &source,
+        )
+        .unwrap();
+        let manifest = root.join("project.json");
+        let project =
+            default_project_for_source(&open_source(&source).unwrap(), &manifest).unwrap();
+        let mut document: Value = serde_json::from_str(&project.to_json().unwrap()).unwrap();
+        document["agent_scope"] = json!({
+            "readable_roots":[root],
+            "writable_roots":[root],
+            "allowed_tools":["field_stats","job_status"],
+            "budget":{"memory_bytes":536870912_u64,"disk_bytes":16777216,"wall_time_ms":30000,"concurrent_processes":2},
+            "approval":{"starts_process_requires_approval":true}
+        });
+        fs::write(&manifest, document.to_string()).unwrap();
+        let agent = Agent::open(&manifest).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let request = CancellationToken::default();
+            let job = agent
+                .call_with_token(
+                    "field_stats",
+                    json!({"path":source,"field":"pressure"}),
+                    request.clone(),
+                )
+                .await
+                .unwrap();
+            request.cancel();
+            let state = loop {
+                let status = agent
+                    .call("job_status", json!({"job_id":job.data["job_id"]}))
+                    .await
+                    .unwrap();
+                if status.data["state"] != "running" && status.data["state"] != "cancel_requested" {
+                    break status.data["state"].clone();
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            };
+            assert_eq!(state, "completed");
+        });
     }
 }

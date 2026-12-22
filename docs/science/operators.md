@@ -31,3 +31,18 @@ P1 expands implicit clipping, surfaces and geometry operators, tensors and stres
 | Temporal | Interpolation, derivatives, transforms and moving-mesh particle trajectories | Adaptive temporal pipelines; validate irregular steps, topology transitions, dropped previews and analytical completeness. |
 | Comparison | Registration, interpolated comparison, validity/error masks and ensemble parameters | Uncertainty visualization and probabilistic fields; document distribution assumptions, units and confidence semantics. |
 | Sources | Parametric geometry and programmable sources under the extension trust contract | Domain-specific sources with method, bounds and provenance validation. |
+
+## Phase 06 balance operators
+
+The CPU methods below use float64 Neumaier compensated summation in input
+order. They return no value for an empty population, nonfinite input or
+nonfinite arithmetic. Supply physical faces and force contributions exactly
+once, with any partition duplicates removed. All three accept a serial
+stream of contributions with constant accumulator storage and no halo
+requirement.
+
+| Operator | Input and convention | Output |
+| --- | --- | --- |
+| `surface_integral@1` | Positive face areas in m² and piecewise constant scalar face samples. For mass flow, provide density of outward mass flow in kg/(m²·s). | Sum of area times sample, in kg/s for mass flow. |
+| `patch_mass_balance@1` | Integrated patch mass flows in kg/s, positive outward. | Inward magnitude, outward magnitude, and signed net, all in kg/s. Net is reduced directly to preserve small imbalances. |
+| `sum_nodal_forces@1` | Nodal force contributions in newtons in one Cartesian frame. | Cartesian vector sum in newtons. |

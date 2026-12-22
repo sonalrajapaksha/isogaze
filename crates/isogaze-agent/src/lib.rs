@@ -71,9 +71,14 @@ record!(HistoryArgs {
     point: [f64; 3]
 });
 record!(ProjectArgs {});
+record!(VerifyArgs { path: PathBuf });
 record!(ExportArgs {
     destination: PathBuf,
     format: ExportFormat
+});
+record!(SolveArgs {
+    path: PathBuf,
+    destination: PathBuf
 });
 record!(JobArgs { job_id: u64 });
 
@@ -123,6 +128,7 @@ pub enum Cost {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SideEffects {
+    StartsProcess,
     None,
     WritesOutputs,
 }
@@ -221,7 +227,10 @@ tools! {
     Surface: SourceArgs, "operator_surface", Bounded, None, SurfaceResult;
     History: HistoryArgs, "series_history", Long, None, JobHandle;
     Project: ProjectArgs, "project_read", Instant, None, ProjectResult;
+    Verify: VerifyArgs, "verify_run", Bounded, WritesOutputs, isogaze_verify::VerificationReport;
+    VerifyReport: ProjectArgs, "verify_report", Bounded, None, isogaze_verify::VerificationReport;
     Export: ExportArgs, "export_result", Long, WritesOutputs, JobHandle;
+    Solve: SolveArgs, "solve_run", Long, StartsProcess, JobHandle;
     Status: JobArgs, "job_status", Instant, None, JobResult<CompletedData>;
     Cancel: JobArgs, "job_cancel", Instant, None, JobResult<CompletedData>;
 }
@@ -229,6 +238,7 @@ tools! {
 mod errors;
 mod operations;
 mod service;
+mod verification;
 
 pub use service::Agent;
 

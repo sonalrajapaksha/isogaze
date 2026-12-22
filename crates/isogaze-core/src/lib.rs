@@ -7,6 +7,7 @@ use thiserror::Error;
 pub mod adapter;
 pub mod admission;
 pub mod catalog;
+pub mod confinement;
 pub mod execution;
 pub mod export;
 pub mod footprint;

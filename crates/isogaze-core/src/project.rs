@@ -1,7 +1,7 @@
 //! Minimal Phase 03 durable project manifest (`schema_version = 1`), safe-open validation,
 //! atomic save, portable relative source paths, and FIPS 180-4 SHA-256 fingerprinting.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -120,7 +120,27 @@ pub struct PreviewProject {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ManifestExtensions {
     fields: BTreeMap<String, JsonValue>,
+    changed: BTreeSet<String>,
     loaded_from: Option<PathBuf>,
+}
+
+pub const VERIFICATION_REPORT_EXTENSION: &str = "verification_report";
+pub const SOLVE_VERIFICATION_EXTENSION: &str = "latest_solve_verification";
+const REPORT_EXTENSIONS: [&str; 2] = [VERIFICATION_REPORT_EXTENSION, SOLVE_VERIFICATION_EXTENSION];
+
+impl ManifestExtensions {
+    pub fn get(&self, key: &str) -> Option<String> {
+        let value = self.fields.get(key)?;
+        let mut json = String::new();
+        value.write_json(&mut json, 0);
+        Some(json)
+    }
+
+    pub fn insert(&mut self, key: &str, json: &str) -> Result<(), ProjectError> {
+        self.fields.insert(key.to_owned(), parse_json(json)?);
+        self.changed.insert(key.to_owned());
+        Ok(())
+    }
 }
 
 /// Result of safe-opening a project manifest, including resolved source path and fingerprint status.
@@ -427,30 +447,7 @@ impl PreviewProject {
     pub fn save_atomic(&self, path: impl AsRef<Path>) -> Result<(), ProjectError> {
         let dest = path.as_ref();
         let owned = self.to_core_json()?;
-        let mut extensions = BTreeMap::new();
-        if self.extensions.loaded_from.is_some()
-            && self.extensions.loaded_from == manifest_location(dest)
-        {
-            match fs::read(dest) {
-                Ok(existing) => {
-                    if let Some(JsonValue::Object(mut fields)) = std::str::from_utf8(&existing)
-                        .ok()
-                        .and_then(|text| parse_json(text).ok())
-                    {
-                        fields.remove("agent_scope");
-                        extensions = fields;
-                    }
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(source) => {
-                    return Err(ProjectError::Io {
-                        path: dest.to_path_buf(),
-                        source,
-                    });
-                }
-            }
-        }
-        merge_fields(&mut extensions, self.extensions.fields.clone());
+        let extensions = self.extensions_to_save(dest)?;
         let json = merge_manifest(JsonValue::Object(extensions), &owned)?;
         let parent = dest
             .parent()
@@ -494,6 +491,52 @@ impl PreviewProject {
             });
         }
         Ok(())
+    }
+
+    fn extensions_to_save(&self, dest: &Path) -> Result<BTreeMap<String, JsonValue>, ProjectError> {
+        let memory = &self.extensions;
+        let mut disk = match fs::read(dest) {
+            Ok(existing) => match std::str::from_utf8(&existing).map(parse_json) {
+                Ok(Ok(JsonValue::Object(fields))) => fields,
+                _ => BTreeMap::new(),
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+            Err(source) => {
+                return Err(ProjectError::Io {
+                    path: dest.to_path_buf(),
+                    source,
+                });
+            }
+        };
+        let same_manifest =
+            memory.loaded_from.is_some() && memory.loaded_from == manifest_location(dest);
+        let same_project = same_manifest
+            || disk.get("source_path") == Some(&JsonValue::String(self.source_path.clone()));
+        let reports = REPORT_EXTENSIONS.map(|key| {
+            let on_disk = disk.remove(key);
+            let report = if memory.changed.contains(key) || !same_project {
+                memory.fields.get(key).cloned()
+            } else if same_manifest {
+                on_disk
+            } else {
+                on_disk.or_else(|| memory.fields.get(key).cloned())
+            };
+            (key, report)
+        });
+        let mut extensions = if same_manifest {
+            disk.remove("agent_scope");
+            disk
+        } else {
+            BTreeMap::new()
+        };
+        merge_fields(&mut extensions, memory.fields.clone());
+        for (key, report) in reports {
+            match report {
+                Some(report) => extensions.insert(key.to_owned(), report),
+                None => extensions.remove(key),
+            };
+        }
+        Ok(extensions)
     }
 
     /// Safe-opens a project manifest from disk: validates JSON schema and invariants first,
@@ -1513,5 +1556,46 @@ mod tests {
             PreviewProject::from_json(&abs_path),
             Err(ProjectError::UnsafeSourcePath { .. })
         ));
+    }
+
+    #[test]
+    fn saving_keeps_reports_written_to_the_manifest_by_others() {
+        let root = std::env::temp_dir().join(format!("isogaze-report-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let f_cube =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu");
+        fs::copy(f_cube, root.join("f-cube.vtu")).unwrap();
+        let source = crate::workflow::open_source(root.join("f-cube.vtu")).unwrap();
+        let write_report = |path: &Path, verdict: &str| {
+            let mut project = PreviewProject::load_safe(path).unwrap().project;
+            project
+                .extensions
+                .insert(
+                    VERIFICATION_REPORT_EXTENSION,
+                    &format!(r#"{{"verdict":"{verdict}"}}"#),
+                )
+                .unwrap();
+            project.save_atomic(path).unwrap();
+        };
+        let assert_fail_survives = |project: &PreviewProject, path: &Path| {
+            write_report(path, "fail");
+            project.save_atomic(path).unwrap();
+            let saved = PreviewProject::load_safe(path).unwrap().project.extensions;
+            let report = saved.get(VERIFICATION_REPORT_EXTENSION).unwrap();
+            assert!(report.contains("fail"), "{report}");
+        };
+
+        let first = root.join("first.json");
+        let never_loaded = crate::workflow::default_project_for_source(&source, &first).unwrap();
+        never_loaded.save_atomic(&first).unwrap();
+        assert_fail_survives(&never_loaded, &first);
+
+        write_report(&first, "pass");
+        let opened_elsewhere = PreviewProject::load_safe(&first).unwrap().project;
+        let second = root.join("second.json");
+        opened_elsewhere.save_atomic(&second).unwrap();
+        assert_fail_survives(&opened_elsewhere, &second);
+
+        fs::remove_dir_all(root).unwrap();
     }
 }

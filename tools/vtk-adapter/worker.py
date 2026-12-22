@@ -6,8 +6,10 @@ import json
 import math
 import os
 import re
+import stat
 import sys
 import tempfile
+import zlib
 
 
 class Unsupported(Exception):
@@ -16,6 +18,38 @@ class Unsupported(Exception):
 
 PROCESSOR_RE = re.compile(r'^processor(\d+)$')
 FOAM_CLASS_RE = re.compile(r'\bclass\s+([A-Za-z0-9_]+)\s*;')
+FILE_ACCESS_RE = re.compile(
+    r"(cannot|can'?t|could ?n[o']t|failed to|unable to) open|error opening|permission denied"
+    r'|operation not permitted|no such file|does not exist',
+    re.IGNORECASE,
+)
+VTK_MESSAGE_START_RE = re.compile(r'(?m)^(?=(?:Generic )?(?:Warning|ERROR): )')
+MESSAGE_LIMIT = 20
+MESSAGE_LENGTH_LIMIT = 500
+
+
+class VtkDiagnostics:
+    def __init__(self, reader):
+        from vtkmodules.vtkCommonCore import vtkOutputWindow, vtkStringOutputWindow
+
+        self.window = vtkStringOutputWindow()
+        vtkOutputWindow.SetInstance(self.window)
+        self.reader_warnings = []
+
+        def note(_caller, _event, message):
+            self.reader_warnings.append(message)
+
+        note.CallDataType = 'string0'
+        reader.AddObserver('WarningEvent', note)
+
+    def warnings(self):
+        raw = self.reader_warnings + VTK_MESSAGE_START_RE.split(self.window.GetOutput())
+        messages = dict.fromkeys(' '.join(message.split()) for message in raw)
+        messages.pop('', None)
+        denied = [message for message in messages if FILE_ACCESS_RE.search(message)]
+        if denied:
+            raise RuntimeError(f'VTK could not read a case file: {denied[0][:MESSAGE_LENGTH_LIMIT]}')
+        return [message[:MESSAGE_LENGTH_LIMIT] for message in list(messages)[:MESSAGE_LIMIT]]
 
 
 def select_arrays(selection, requested):
@@ -91,37 +125,45 @@ def _scan_time_dir_fields(time_dir_path):
 
 def _read_foam_header_class(path):
     """Read only the initial FoamFile header chunk to classify point vs cell fields."""
+    opener = gzip.open if path.endswith('.gz') else open
     try:
-        if path.endswith('.gz'):
-            with gzip.open(path, 'rb') as stream:
-                head = stream.read(1024)
-        else:
-            with open(path, 'rb') as stream:
-                head = stream.read(1024)
-    except OSError:
+        with opener(path, 'rb') as stream:
+            head = stream.read(1024)
+    except PermissionError:
+        raise
+    except (OSError, EOFError, zlib.error):
         return None
     text = head.decode('latin-1', errors='ignore')
     match = FOAM_CLASS_RE.search(text)
     return match.group(1) if match else None
 
 
+def _path_mode(path):
+    try:
+        return os.stat(path).st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return 0
+
+
 def _parse_openfoam_patches(boundary_path):
     patches = ['internalMesh']
-    actual = boundary_path if os.path.isfile(boundary_path) else (boundary_path + '.gz')
-    if not os.path.isfile(actual):
-        return patches
+    limit = 256 * 1024
     try:
-        if actual.endswith('.gz'):
-            with gzip.open(actual, 'rt', encoding='latin-1', errors='ignore') as stream:
-                text = stream.read(256 * 1024)
-        else:
-            with open(actual, 'rt', encoding='latin-1', errors='ignore') as stream:
-                text = stream.read(256 * 1024)
-    except OSError:
-        return patches
+        with open(boundary_path, 'rt', encoding='latin-1', errors='ignore') as stream:
+            text = stream.read(limit + 1)
+    except FileNotFoundError:
+        try:
+            with gzip.open(boundary_path + '.gz', 'rt', encoding='latin-1', errors='ignore') as stream:
+                text = stream.read(limit + 1)
+        except FileNotFoundError:
+            return patches
 
+    if len(text) > limit:
+        raise Unsupported(f'OpenFOAM boundary exceeds the catalog read limit: {boundary_path}')
     cleaned = re.sub(r'/\*.*?\*/', '', text, flags=re.S)
     cleaned = re.sub(r'//.*', '', cleaned)
+    if re.search(r'(?m)^\s*#include', cleaned):
+        raise Unsupported(f'OpenFOAM boundary includes cannot be cataloged completely: {boundary_path}')
     foam_end = cleaned.find('}')
     body = cleaned[foam_end + 1:] if foam_end != -1 else cleaned
     list_start = body.find('(')
@@ -161,20 +203,20 @@ def _stage_openfoam_view(staging_root, case_dir, has_system, proc_names, selecte
         if dst_root != staging_root:
             os.mkdir(dst_root)
         src_const = os.path.join(src_root, 'constant')
-        if os.path.isdir(src_const):
+        if stat.S_ISDIR(_path_mode(src_const)):
             os.symlink(src_const, os.path.join(dst_root, 'constant'))
         for tname in selected_time_names:
             src_time = os.path.join(src_root, tname)
-            if not os.path.isdir(src_time):
+            if not stat.S_ISDIR(_path_mode(src_time)):
                 raise Unsupported(f'time directory {tname} missing under {src_root}')
             dst_time = os.path.join(dst_root, tname)
             os.mkdir(dst_time)
             src_polymesh = os.path.join(src_time, 'polyMesh')
-            if os.path.isdir(src_polymesh):
+            if stat.S_ISDIR(_path_mode(src_polymesh)):
                 has_moving_mesh = True
                 os.symlink(src_polymesh, os.path.join(dst_time, 'polyMesh'))
             src_uniform = os.path.join(src_time, 'uniform')
-            if os.path.isdir(src_uniform):
+            if stat.S_ISDIR(_path_mode(src_uniform)):
                 os.symlink(src_uniform, os.path.join(dst_time, 'uniform'))
             if requested_fields is None:
                 with os.scandir(src_time) as entries:
@@ -185,9 +227,9 @@ def _stage_openfoam_view(staging_root, case_dir, has_system, proc_names, selecte
                 for field in requested_fields:
                     plain = os.path.join(src_time, field)
                     gz = plain + '.gz'
-                    if os.path.isfile(plain):
+                    if stat.S_ISREG(_path_mode(plain)):
                         os.symlink(plain, os.path.join(dst_time, field))
-                    elif os.path.isfile(gz):
+                    elif stat.S_ISREG(_path_mode(gz)):
                         os.symlink(gz, os.path.join(dst_time, field + '.gz'))
     return view_foam, has_moving_mesh
 
@@ -349,7 +391,7 @@ def inspect_source(request):
     reader.SetFileName(source)
     reader.UpdateInformation()
     if reader.GetErrorCode() or errors:
-        raise RuntimeError(f'VTK metadata error {reader.GetErrorCode()}')
+        raise RuntimeError(f'VTK metadata error {reader.GetErrorCode()}: {source}: {errors}')
     info = reader.GetOutputInformation(0)
     key = vtkStreamingDemandDrivenPipeline.TIME_STEPS()
     times = [info.Get(key, i) for i in range(info.Length(key))] if info.Has(key) else []
@@ -473,7 +515,7 @@ def run(request):
 
                 mesh_roots = [os.path.join(case_dir, p) for p in proc_names] if proc_names else [case_dir]
                 has_moving_mesh = any(
-                    os.path.isdir(os.path.join(root, name, 'polyMesh'))
+                    stat.S_ISDIR(_path_mode(os.path.join(root, name, 'polyMesh')))
                     for root in mesh_roots for _, name in time_dirs
                 )
                 if not has_moving_mesh and (explicit_projection or len(selected_time_names) < len(time_dirs)):
@@ -490,6 +532,8 @@ def run(request):
                         requested_times = resolved_times
                         selective_path = 'openfoam_staged_view'
                         projection_pushed_down = explicit_projection
+                    except PermissionError:
+                        raise
                     except OSError:
                         if staging_ctx is not None:
                             staging_ctx.cleanup()
@@ -500,6 +544,10 @@ def run(request):
         reader = readers[kind]()
         errors = []
         reader.AddObserver('ErrorEvent', lambda *_: errors.append('VTK reader reported an error'))
+        diagnostics = None
+        if request.get('confined') and kind in ('openfoam', 'openfoam_decomposed'):
+            diagnostics = VtkDiagnostics(reader)
+        warnings = diagnostics.warnings if diagnostics else list
         reader.SetFileName(effective_source)
         if kind in ('openfoam', 'openfoam_decomposed'):
             reader.CreateCellToPointOff()
@@ -509,8 +557,9 @@ def run(request):
             if selective_path == 'openfoam_staged_view' and hasattr(reader, 'ReadAllFilesToDetermineStructureOff'):
                 reader.ReadAllFilesToDetermineStructureOff()
         reader.UpdateInformation()
+        warnings()
         if reader.GetErrorCode() or errors:
-            raise RuntimeError(f'VTK metadata error {reader.GetErrorCode()}')
+            raise RuntimeError(f'VTK metadata error {reader.GetErrorCode()}: {source}: {errors}')
         info = reader.GetOutputInformation(0)
         key = vtkStreamingDemandDrivenPipeline.TIME_STEPS()
         reader_times = [info.Get(key, i) for i in range(info.Length(key))] if info.Has(key) else []
@@ -583,8 +632,9 @@ def run(request):
                 reader.Update()
             else:
                 reader.UpdateTimeStep(req_t)
+            warnings()
             if reader.GetErrorCode() or errors:
-                raise RuntimeError(f'VTK payload error {reader.GetErrorCode()}')
+                raise RuntimeError(f'VTK payload error {reader.GetErrorCode()}: {source}: {errors}')
             step_results.append(_extract_and_write_dataset(reader, kind, request, req_t, out_path, object_kind, block))
 
         topology_reused = kind in ('openfoam', 'openfoam_decomposed') and len(step_results) > 1 and not has_moving_mesh
@@ -600,6 +650,7 @@ def run(request):
                 'topology_reused': topology_reused,
                 'projection_pushed_down': projection_pushed_down,
                 'selective_path': selective_path,
+                'warnings': warnings(),
             }
         first = step_results[0]
         return {
@@ -614,6 +665,7 @@ def run(request):
             'metadata': first['metadata'],
             'projection_pushed_down': projection_pushed_down,
             'selective_path': selective_path,
+            'warnings': warnings(),
         }
     finally:
         if staging_ctx is not None:

@@ -1,0 +1,498 @@
+mod calculix;
+mod docker;
+mod openfoam;
+mod verification;
+
+pub use docker::Docker;
+use isogaze_core::{
+    Dataset,
+    graph::{CancellationToken, CostClass, PipelineStage, PortType, StageOperation},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::File,
+    io::{self, Read, Write},
+    path::Path,
+    time::Duration,
+};
+use thiserror::Error;
+
+pub const MEMORY_BYTES: u64 = 256 * 1024 * 1024;
+pub const DISK_BYTES: u64 = 64 * 1024 * 1024;
+
+#[derive(Debug, Error)]
+pub enum SolveError {
+    #[error("solver unavailable: {0}")]
+    Unavailable(String),
+    #[error("unsupported solve: {0}")]
+    Unsupported(String),
+    #[error("invalid case: {0}")]
+    InvalidCase(String),
+    #[error("solve cancelled")]
+    Cancelled,
+    #[error("solver resource limit exceeded: {0}")]
+    Budget(String),
+    #[error("solver failed: {0}")]
+    Failed(String),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Solver {
+    OpenFoam,
+    Calculix,
+}
+
+impl Solver {
+    pub const fn image(self) -> &'static str {
+        match self {
+            Self::OpenFoam => {
+                "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+            }
+            Self::Calculix => {
+                "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+            }
+        }
+    }
+
+    pub const fn version(self) -> &'static str {
+        match self {
+            Self::OpenFoam => "2412",
+            Self::Calculix => "2.23",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Case {
+    pub version: u32,
+    pub physics: Physics,
+    pub reference_relative_tolerance: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "problem", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Physics {
+    Pipe {
+        radius_m: f64,
+        length_m: f64,
+        density_kg_m3: f64,
+        kinematic_viscosity_m2_s: f64,
+        inlet_mean_velocity_m_s: f64,
+        axial_cells: u32,
+        radial_cells: u32,
+        iterations: u32,
+    },
+    Cantilever {
+        length_m: f64,
+        width_m: f64,
+        height_m: f64,
+        young_modulus_pa: f64,
+        poisson_ratio: f64,
+        tip_force_n: f64,
+        axial_elements: u32,
+    },
+}
+
+impl Case {
+    pub fn read(path: &Path) -> Result<Self, SolveError> {
+        let mut bytes = Vec::new();
+        File::open(path)?.take(16_385).read_to_end(&mut bytes)?;
+        if bytes.len() > 16_384 {
+            return Err(SolveError::InvalidCase("case exceeds 16 KiB".into()));
+        }
+        let case: Self = serde_json::from_slice(&bytes)
+            .map_err(|error| SolveError::InvalidCase(error.to_string()))?;
+        case.validate()?;
+        Ok(case)
+    }
+
+    pub fn solver(&self) -> Solver {
+        match self.physics {
+            Physics::Pipe { .. } => Solver::OpenFoam,
+            Physics::Cantilever { .. } => Solver::Calculix,
+        }
+    }
+
+    fn validate(&self) -> Result<(), SolveError> {
+        if self.version != 1 {
+            return Err(SolveError::Unsupported(format!(
+                "case version {}",
+                self.version
+            )));
+        }
+        if !self.reference_relative_tolerance.is_finite()
+            || self.reference_relative_tolerance <= 0.0
+            || self.reference_relative_tolerance >= 1.0
+        {
+            return Err(SolveError::InvalidCase(
+                "reference tolerance must be between 0 and 1".into(),
+            ));
+        }
+        let positive = |values: &[f64]| values.iter().all(|v| v.is_finite() && *v > 0.0);
+        let valid = match self.physics {
+            Physics::Pipe {
+                radius_m,
+                length_m,
+                density_kg_m3,
+                kinematic_viscosity_m2_s,
+                inlet_mean_velocity_m_s,
+                axial_cells,
+                radial_cells,
+                iterations,
+            } => {
+                positive(&[
+                    radius_m,
+                    length_m,
+                    density_kg_m3,
+                    kinematic_viscosity_m2_s,
+                    inlet_mean_velocity_m_s,
+                ]) && 2.0 * radius_m * inlet_mean_velocity_m_s / kinematic_viscosity_m2_s < 2000.0
+                    && (4..=2000).contains(&axial_cells)
+                    && (4..=128).contains(&radial_cells)
+                    && (1..=100_000).contains(&iterations)
+            }
+            Physics::Cantilever {
+                length_m,
+                width_m,
+                height_m,
+                young_modulus_pa,
+                poisson_ratio,
+                tip_force_n,
+                axial_elements,
+            } => {
+                positive(&[length_m, width_m, height_m, young_modulus_pa, tip_force_n])
+                    && (-1.0..0.5).contains(&poisson_ratio)
+                    && poisson_ratio > -1.0
+                    && (2..=4096).contains(&axial_elements)
+            }
+        };
+        if valid {
+            Ok(())
+        } else {
+            Err(SolveError::InvalidCase(
+                "parameters lie outside the supported template".into(),
+            ))
+        }
+    }
+
+    pub fn stage(&self) -> Result<StageOperation, SolveError> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        self.validate()?;
+        let mut signature = DefaultHasher::new();
+        self.solver().image().hash(&mut signature);
+        serde_json::to_vec(self)
+            .map_err(|e| SolveError::InvalidCase(e.to_string()))?
+            .hash(&mut signature);
+        Ok(StageOperation::Solve(PipelineStage {
+            outputs: vec![PortType::Solution],
+            cost: CostClass::External,
+            content_signature: signature.finish(),
+        }))
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum Progress {
+    Iteration {
+        iteration: u32,
+    },
+    Residual {
+        iteration: u32,
+        equation: String,
+        initial: f64,
+        final_value: f64,
+    },
+    Step {
+        step: u32,
+    },
+    Increment {
+        increment: u32,
+    },
+}
+
+#[derive(Default)]
+struct ProgressParser {
+    iteration: u32,
+}
+
+impl ProgressParser {
+    fn line(&mut self, line: &str) -> Option<Progress> {
+        let line = line.trim();
+        if let Some(iteration) = line
+            .strip_prefix("Time = ")
+            .and_then(|value| value.parse().ok())
+        {
+            self.iteration = iteration;
+            return Some(Progress::Iteration { iteration });
+        }
+        if let Some(step) = line
+            .strip_prefix("STEP ")
+            .and_then(|value| value.trim().parse().ok())
+        {
+            return Some(Progress::Step { step });
+        }
+        if let Some(increment) = line
+            .strip_prefix("increment ")
+            .or_else(|| line.strip_prefix("Increment "))
+            .and_then(|value| value.split_whitespace().next()?.parse().ok())
+        {
+            return Some(Progress::Increment { increment });
+        }
+        let (_, residual) = line.split_once("Solving for ")?;
+        let (equation, values) = residual.split_once(", Initial residual = ")?;
+        let (initial, values) = values.split_once(", Final residual = ")?;
+        let (final_value, _) = values.split_once(',')?;
+        let (initial, final_value): (f64, f64) = (initial.parse().ok()?, final_value.parse().ok()?);
+        (initial.is_finite() && final_value.is_finite() && equation.len() <= 32).then(|| {
+            Progress::Residual {
+                iteration: self.iteration,
+                equation: equation.into(),
+                initial,
+                final_value,
+            }
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Patch {
+    pub name: String,
+    pub faces: u64,
+    pub area_m2: f64,
+    pub outward_flow_m3_s: Option<f64>,
+    pub mean_pressure_pa: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "problem", rename_all = "snake_case")]
+pub enum Evidence {
+    Pipe {
+        patches: Vec<Patch>,
+        pressure_drop_pa: f64,
+    },
+    Cantilever {
+        tip_displacement_m: f64,
+        root_stress_pa: f64,
+        root_reaction_n: [f64; 3],
+    },
+}
+
+#[derive(Debug, Serialize)]
+pub struct Provenance {
+    pub solver: Solver,
+    pub version: &'static str,
+    pub image: &'static str,
+    pub platform: &'static str,
+    pub host_os: &'static str,
+    pub container_memory_limit_bytes: u64,
+    pub staging_limit_bytes: u64,
+    pub wall_time_limit_ms: u128,
+    pub case: Case,
+    pub exit_code: i32,
+    pub solver_wall_ms: u128,
+    pub connector_wall_ms: u128,
+    pub docker_client_peak_bytes: Option<u64>,
+    pub container_peak_bytes: Option<u64>,
+}
+
+#[derive(Debug)]
+pub struct SolveResult {
+    pub dataset: Dataset,
+    pub progress: Vec<Progress>,
+    pub log: String,
+    pub evidence: Evidence,
+    pub provenance: Provenance,
+    pub verification_report: isogaze_verify::VerificationReport,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct SolveLimits {
+    pub wall_time: Duration,
+}
+
+impl Default for SolveLimits {
+    fn default() -> Self {
+        Self {
+            wall_time: Duration::from_secs(120),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct SolveSummary {
+    pub status: String,
+    pub destination: Option<std::path::PathBuf>,
+    pub solver: Solver,
+    pub version: String,
+    pub image: String,
+    pub points: usize,
+    pub cells: usize,
+    pub progress_events: usize,
+    pub evidence: Evidence,
+    pub solver_wall_ms: u64,
+    pub connector_wall_ms: u64,
+    pub verification_verdict: isogaze_verify::Verdict,
+    pub verification_report: isogaze_verify::VerificationReport,
+}
+
+impl SolveResult {
+    pub fn summary(&self, destination: Option<std::path::PathBuf>) -> SolveSummary {
+        SolveSummary {
+            status: "solved".into(),
+            destination,
+            solver: self.provenance.solver,
+            version: self.provenance.version.into(),
+            image: self.provenance.image.into(),
+            points: self.dataset.points.len(),
+            cells: self.dataset.cells.types.len(),
+            progress_events: self.progress.len(),
+            evidence: self.evidence.clone(),
+            solver_wall_ms: self.provenance.solver_wall_ms as u64,
+            connector_wall_ms: self.provenance.connector_wall_ms as u64,
+            verification_verdict: self.verification_report.verdict,
+            verification_report: self.verification_report.clone(),
+        }
+    }
+
+    pub fn publish(&self, destination: &Path, token: &CancellationToken) -> Result<(), SolveError> {
+        use serde::ser::SerializeStruct;
+
+        let parent = destination
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+        {
+            let mut writer = io::BufWriter::new(ArtifactWriter {
+                file: staged.as_file_mut(),
+                remaining: DISK_BYTES,
+                token,
+            });
+            let result = (|| {
+                let mut serializer = serde_json::Serializer::new(&mut writer);
+                let mut artifact =
+                    serde::Serializer::serialize_struct(&mut serializer, "SolveArtifact", 8)?;
+                artifact.serialize_field("schema_version", &1)?;
+                artifact.serialize_field("provenance", &self.provenance)?;
+                artifact.serialize_field("progress", &self.progress)?;
+                artifact.serialize_field("log", &self.log)?;
+                artifact.serialize_field("evidence", &self.evidence)?;
+                artifact.serialize_field("dataset", &DatasetArtifact(&self.dataset))?;
+                artifact
+                    .serialize_field("verification_verdict", &self.verification_report.verdict)?;
+                artifact.serialize_field("verification_report", &self.verification_report)?;
+                artifact.end()?;
+                Ok::<_, serde_json::Error>(())
+            })();
+            if token.is_cancelled() {
+                return Err(SolveError::Cancelled);
+            }
+            result.map_err(|error| {
+                if error.io_error_kind() == Some(io::ErrorKind::FileTooLarge) {
+                    SolveError::Budget("result artifact bytes".into())
+                } else {
+                    SolveError::Failed(error.to_string())
+                }
+            })?;
+            writer.flush().map_err(|error| match error.kind() {
+                io::ErrorKind::FileTooLarge => SolveError::Budget("result artifact bytes".into()),
+                io::ErrorKind::BrokenPipe if token.is_cancelled() => SolveError::Cancelled,
+                _ => SolveError::Io(error),
+            })?;
+        }
+        staged.as_file().sync_all()?;
+        if token.is_cancelled() {
+            return Err(SolveError::Cancelled);
+        }
+        staged
+            .persist_noclobber(destination)
+            .map_err(|error| error.error)?;
+        Ok(())
+    }
+}
+
+struct ArtifactWriter<'a> {
+    file: &'a mut File,
+    remaining: u64,
+    token: &'a CancellationToken,
+}
+
+impl Write for ArtifactWriter<'_> {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        if self.token.is_cancelled() {
+            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "solve cancelled"));
+        }
+        if buffer.len() as u64 > self.remaining {
+            return Err(io::Error::from(io::ErrorKind::FileTooLarge));
+        }
+        let written = self.file.write(buffer)?;
+        self.remaining -= written as u64;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
+struct DatasetArtifact<'a>(&'a Dataset);
+
+impl Serialize for DatasetArtifact<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+
+        #[derive(Serialize)]
+        struct Cells<'a> {
+            types: &'a [u8],
+            offsets: &'a [u64],
+            connectivity: &'a [u64],
+        }
+
+        #[derive(Serialize)]
+        struct Field<'a> {
+            name: &'a str,
+            association: &'static str,
+            components: usize,
+            values: Vec<f64>,
+        }
+
+        let data = self.0;
+        let mut dataset = serializer.serialize_struct("Dataset", 5)?;
+        dataset.serialize_field("schema_version", &data.schema_version)?;
+        dataset.serialize_field("source_generation", &data.source_generation)?;
+        dataset.serialize_field("points", data.points.as_ref())?;
+        dataset.serialize_field(
+            "cells",
+            &Cells {
+                types: &data.cells.types,
+                offsets: &data.cells.offsets,
+                connectivity: &data.cells.connectivity,
+            },
+        )?;
+        let fields = data
+            .fields
+            .iter()
+            .map(|field| Field {
+                name: &field.name,
+                association: match field.association {
+                    isogaze_core::Association::Point => "point",
+                    isogaze_core::Association::Cell => "cell",
+                },
+                components: field.components,
+                values: (0..field.values.len())
+                    .map(|index| field.values.value_f64(index).unwrap())
+                    .collect(),
+            })
+            .collect::<Vec<_>>();
+        dataset.serialize_field("fields", &fields)?;
+        dataset.end()
+    }
+}

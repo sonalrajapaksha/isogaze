@@ -1,7 +1,7 @@
 #![cfg(unix)]
 use isogaze_core::{
     Association,
-    adapter::{AdapterConfig, AdapterError, AdapterRequest, read_adapter},
+    adapter::{AdapterConfig, AdapterError, AdapterRequest, inspect_adapter, read_adapter},
     graph::CancellationToken,
     resources::{Budget, ResourceError, Resources},
     vtk_series::SourceGeneration,
@@ -60,6 +60,7 @@ fn config(dir: &TestDir, worker: PathBuf, limit: u64) -> AdapterConfig {
         temporary_root: dir.0.clone(),
         output_limit: limit,
         memory_reservation: 268_435_456,
+        readable_roots: None,
     }
 }
 fn request() -> AdapterRequest {
@@ -338,4 +339,105 @@ fn malformed_or_misplaced_extent_is_refused_before_starting_a_worker() {
         );
         assert_eq!(budget.used().memory, 0);
     }
+}
+
+#[test]
+fn confined_worker_reads_sources_and_writes_only_its_own_staging() {
+    use isogaze_core::confinement::FilesystemConfinement;
+    use std::os::unix::fs::symlink;
+
+    if !FilesystemConfinement::available() {
+        eprintln!("skipping worker filesystem test: confinement unavailable");
+        return;
+    }
+    let dir = TestDir::new();
+    let readable = dir.0.join("readable");
+    fs::create_dir(&readable).unwrap();
+    let source = readable.join("cube.vtu");
+    fs::copy(fixture(), &source).unwrap();
+    let outside = dir.0.join("outside");
+    fs::write(&outside, b"outside").unwrap();
+    symlink(&outside, readable.join("link")).unwrap();
+    let worker = dir.worker(
+        r#"import json, pathlib, shutil, socket, sys
+
+def denied(action):
+    try:
+        action()
+    except PermissionError:
+        return
+    raise AssertionError("confinement did not deny operation")
+
+def bind():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as handle:
+        handle.bind(("127.0.0.1", 0))
+
+request = json.load(open(sys.argv[2]))
+source = pathlib.Path(request["source"])
+denied(lambda: source.with_name("link").read_bytes())
+denied(lambda: source.with_name("link").write_bytes(b"changed"))
+denied(lambda: source.with_name("new").write_bytes(b"changed"))
+denied(bind)
+shutil.copyfile(source, request["output"])
+json.dump({"status":"ok"}, open(sys.argv[4], "x"))
+"#,
+    );
+    let mut cfg = config(&dir, worker, 32768);
+    cfg.readable_roots = Some(vec![readable.canonicalize().unwrap()]);
+    let mut request = request();
+    request.source = source;
+    let generation = SourceGeneration::default();
+    let result = read_adapter(
+        &cfg,
+        &request,
+        &budget(),
+        &CancellationToken::default(),
+        &generation,
+        generation.current(),
+    )
+    .unwrap();
+    assert_eq!(result.dataset.cells.types.len(), 1);
+    assert_eq!(fs::read(outside).unwrap(), b"outside");
+    assert!(!readable.join("new").exists());
+    dir.assert_clean();
+}
+
+#[test]
+fn confined_openfoam_catalog_rejects_denied_boundary_read() {
+    use isogaze_core::confinement::FilesystemConfinement;
+    use std::os::unix::fs::symlink;
+
+    let Some(python) = std::env::var_os("ISOGAZE_VTK_PYTHON") else {
+        eprintln!("skipping confined OpenFOAM catalog test: set ISOGAZE_VTK_PYTHON");
+        return;
+    };
+    if !FilesystemConfinement::available() {
+        eprintln!("skipping confined OpenFOAM catalog test: filesystem confinement unavailable");
+        return;
+    }
+    let dir = TestDir::new();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let case = dir.0.join("case");
+    fs::create_dir(&case).unwrap();
+    let source = case.join("case.foam");
+    fs::write(&source, b"").unwrap();
+    symlink(
+        root.join("fixtures/phase-04/openfoam-cube/constant"),
+        case.join("constant"),
+    )
+    .unwrap();
+    let mut config = config(&dir, root.join("tools/vtk-adapter/worker.py"), 65536);
+    config.interpreter = python.into();
+    config.readable_roots = Some(vec![case.canonicalize().unwrap()]);
+    let error =
+        inspect_adapter(&config, "openfoam", &source, &CancellationToken::default()).unwrap_err();
+    assert!(
+        matches!(&error, AdapterError::Worker(message) if message.contains("constant/polyMesh/boundary")
+            && (message.contains("[Errno 1]") || message.contains("[Errno 13]"))),
+        "{error}"
+    );
+    dir.assert_clean();
 }

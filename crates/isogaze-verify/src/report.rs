@@ -1,0 +1,321 @@
+use std::path::Path;
+
+use isogaze_core::project::{
+    LoadedProject, PreviewProject, ProjectError, SOLVE_VERIFICATION_EXTENSION as SOLVER_EXTENSION,
+    VERIFICATION_REPORT_EXTENSION as EXTENSION, source_fingerprint,
+};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::{
+    BalanceTolerance, CfdBounds, CfdConvergence, CfdMeshLimits, CheckDefinition, CheckOutcome,
+    FeaBounds, FeaConvergence, FeaMeshLimits, ReferenceTolerance, ResultKind, Verdict,
+    VerificationInputs, cfd_boundary_consistency, cfd_boundary_definition, cfd_bounds,
+    cfd_conservation, cfd_convergence, cfd_mesh_quality, cfd_reference_comparison,
+    fea_boundary_consistency, fea_boundary_definition, fea_bounds, fea_conservation,
+    fea_convergence, fea_mesh_quality, fea_reference_comparison,
+};
+
+const REPORT_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ResultIdentity {
+    pub id: String,
+    pub source_sha256: String,
+    pub source_generation: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SolverProvenance {
+    pub case_id: String,
+    pub solver_version: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VerificationRequest {
+    pub result: ResultIdentity,
+    pub provenance: SolverProvenance,
+    pub inputs: VerificationInputs,
+    pub thresholds: VerificationThresholds,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum VerificationThresholds {
+    SimpleFoamLaminarDuct(CfdThresholds),
+    CalculixLinearCantilever(FeaThresholds),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CfdThresholds {
+    pub convergence: CfdConvergence,
+    pub mesh: CfdMeshLimits,
+    pub conservation: BalanceTolerance,
+    pub bounds: CfdBounds,
+    pub reference: ReferenceTolerance,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FeaThresholds {
+    pub convergence: FeaConvergence,
+    pub mesh: FeaMeshLimits,
+    pub conservation: BalanceTolerance,
+    pub bounds: FeaBounds,
+    pub reference: ReferenceTolerance,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ReportCheck {
+    pub id: String,
+    pub version: u32,
+    pub method: String,
+    pub thresholds: Value,
+    #[serde(flatten)]
+    pub outcome: CheckOutcome,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Coverage {
+    pub not_applicable_checks: Vec<String>,
+    pub limitations: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct EvidenceSeries {
+    pub quantity: String,
+    pub first_sample_index: usize,
+    pub values: Vec<Option<f64>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct VerificationReport {
+    pub schema_version: u32,
+    pub kind: ResultKind,
+    pub result: ResultIdentity,
+    pub provenance: SolverProvenance,
+    pub verdict: Verdict,
+    pub checks: Vec<ReportCheck>,
+    pub coverage: Coverage,
+    pub plots: Vec<EvidenceSeries>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ReportError {
+    #[error("Verification input and threshold configurations describe different result kinds")]
+    KindMismatch,
+    #[error("Verification requires a result ID, source digest, case ID and solver version")]
+    InvalidIdentity,
+    #[error("The report does not match the project's current result source")]
+    SourceMismatch,
+    #[error("The project has no verification report")]
+    MissingReport,
+    #[error("The verification report has an unsupported version or an inconsistent verdict")]
+    InvalidReport,
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    Project(#[from] ProjectError),
+}
+
+impl VerificationRequest {
+    pub fn run(&self) -> Result<VerificationReport, ReportError> {
+        let identity = &self.result;
+        if identity.id.trim().is_empty()
+            || !identity
+                .source_sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
+            || identity.source_sha256.len() != 64
+            || self.provenance.case_id.trim().is_empty()
+            || self.provenance.solver_version.trim().is_empty()
+        {
+            return Err(ReportError::InvalidIdentity);
+        }
+        let inputs = &self.inputs;
+        let checks = match (&self.thresholds, inputs) {
+            (
+                VerificationThresholds::SimpleFoamLaminarDuct(l),
+                VerificationInputs::SimpleFoamLaminarDuct(_),
+            ) => vec![
+                record(
+                    l.convergence.definition(),
+                    cfd_convergence(inputs, &l.convergence),
+                )?,
+                record(l.mesh.definition(), cfd_mesh_quality(inputs, &l.mesh))?,
+                record(
+                    l.conservation.cfd_definition(),
+                    cfd_conservation(inputs, &l.conservation),
+                )?,
+                record(l.bounds.definition(), cfd_bounds(inputs, &l.bounds))?,
+                record(cfd_boundary_definition(), cfd_boundary_consistency(inputs))?,
+                record(
+                    l.reference.cfd_definition(),
+                    cfd_reference_comparison(inputs, &l.reference),
+                )?,
+            ],
+            (
+                VerificationThresholds::CalculixLinearCantilever(l),
+                VerificationInputs::CalculixLinearCantilever(_),
+            ) => vec![
+                record(
+                    l.convergence.definition(),
+                    fea_convergence(inputs, &l.convergence),
+                )?,
+                record(l.mesh.definition(), fea_mesh_quality(inputs, &l.mesh))?,
+                record(
+                    l.conservation.fea_definition(),
+                    fea_conservation(inputs, &l.conservation),
+                )?,
+                record(l.bounds.definition(), fea_bounds(inputs, &l.bounds))?,
+                record(fea_boundary_definition(), fea_boundary_consistency(inputs))?,
+                record(
+                    l.reference.fea_definition(),
+                    fea_reference_comparison(inputs, &l.reference),
+                )?,
+            ],
+            _ => return Err(ReportError::KindMismatch),
+        };
+        let mut limitations = vec![
+            "These checks assess agreement with the stated model. Physical validation and discretization error estimation are outside their coverage.".into(),
+        ];
+        let plots = match inputs {
+            VerificationInputs::SimpleFoamLaminarDuct(data) => {
+                limitations
+                    .push("The isothermal steady model has no solved energy balance.".into());
+                data.residual_history
+                    .iter()
+                    .take(16)
+                    .map(|(name, values)| {
+                        let first_sample_index = values.len().saturating_sub(64);
+                        EvidenceSeries {
+                            quantity: format!("initial_residual.{name}"),
+                            first_sample_index,
+                            values: values[first_sample_index..]
+                                .iter()
+                                .map(|&value| value.is_finite().then_some(value))
+                                .collect(),
+                        }
+                    })
+                    .collect()
+            }
+            VerificationInputs::CalculixLinearCantilever(_) => {
+                limitations.push("The force check covers translational balance. The displacement screen does not establish local small strain.".into());
+                Vec::new()
+            }
+        };
+        let coverage = Coverage {
+            not_applicable_checks: checks
+                .iter()
+                .filter(|check| check.outcome.verdict == Verdict::NotApplicable)
+                .map(|check| check.id.clone())
+                .collect(),
+            limitations,
+        };
+        Ok(VerificationReport {
+            schema_version: REPORT_VERSION,
+            kind: inputs.kind(),
+            result: self.result.clone(),
+            provenance: self.provenance.clone(),
+            verdict: worst(&checks),
+            checks,
+            coverage,
+            plots,
+        })
+    }
+}
+
+impl VerificationReport {
+    pub fn read_project(loaded: &LoadedProject) -> Result<Self, ReportError> {
+        let json = loaded
+            .project
+            .extensions
+            .get(EXTENSION)
+            .ok_or(ReportError::MissingReport)?;
+        let report: Self = serde_json::from_str(&json)?;
+        report.validate_for_project(loaded)?;
+        Ok(report)
+    }
+
+    pub fn store_project(&self, mut loaded: LoadedProject) -> Result<(), ReportError> {
+        self.validate_for_project(&loaded)?;
+        loaded
+            .project
+            .extensions
+            .insert(EXTENSION, &serde_json::to_string(self)?)?;
+        if loaded.project.extensions.get(SOLVER_EXTENSION).is_some() {
+            loaded.project.extensions.insert(SOLVER_EXTENSION, "null")?;
+        }
+        if source_fingerprint(&loaded.resolved_source_path)? != self.result.source_sha256 {
+            return Err(ReportError::SourceMismatch);
+        }
+        loaded.project.save_atomic(&loaded.project_path)?;
+        Ok(())
+    }
+
+    pub fn read_solver_project(project: &PreviewProject) -> Result<Self, ReportError> {
+        let json = project
+            .extensions
+            .get(SOLVER_EXTENSION)
+            .ok_or(ReportError::MissingReport)?;
+        let report =
+            serde_json::from_str::<Option<Self>>(&json)?.ok_or(ReportError::MissingReport)?;
+        report.validate()?;
+        Ok(report)
+    }
+
+    pub fn store_solver_project(
+        &self,
+        mut project: PreviewProject,
+        path: &Path,
+    ) -> Result<(), ReportError> {
+        self.validate()?;
+        project
+            .extensions
+            .insert(SOLVER_EXTENSION, &serde_json::to_string(self)?)?;
+        project.save_atomic(path)?;
+        Ok(())
+    }
+
+    pub fn validate(&self) -> Result<(), ReportError> {
+        if self.schema_version != REPORT_VERSION
+            || self.checks.len() != 6
+            || self.verdict != worst(&self.checks)
+        {
+            return Err(ReportError::InvalidReport);
+        }
+        Ok(())
+    }
+
+    fn validate_for_project(&self, loaded: &LoadedProject) -> Result<(), ReportError> {
+        self.validate()?;
+        if !loaded.source_fingerprint_matches
+            || self.result.source_sha256 != loaded.observed_source_sha256
+        {
+            return Err(ReportError::SourceMismatch);
+        }
+        Ok(())
+    }
+}
+
+fn record<T: Serialize>(
+    definition: CheckDefinition<T>,
+    outcome: CheckOutcome,
+) -> Result<ReportCheck, serde_json::Error> {
+    Ok(ReportCheck {
+        id: definition.id.into(),
+        version: definition.version,
+        method: definition.method.into(),
+        thresholds: serde_json::to_value(definition.thresholds)?,
+        outcome,
+    })
+}
+
+fn worst(checks: &[ReportCheck]) -> Verdict {
+    checks
+        .iter()
+        .map(|check| check.outcome.verdict)
+        .max()
+        .unwrap_or(Verdict::NotApplicable)
+}

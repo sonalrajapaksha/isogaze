@@ -9,7 +9,9 @@ use std::{
 use isogaze_core::{
     adapter::AdapterFormat,
     admission::ProductBudgets,
-    project::{LoadedProject, PreviewProject, source_fingerprint},
+    confinement::FilesystemConfinement,
+    graph::CancellationToken,
+    project::{LoadedProject, PreviewProject, SourceKind, source_fingerprint},
     resources::Resources,
 };
 use serde::{Deserialize, Serialize};
@@ -42,6 +44,8 @@ pub struct ComputeBudget {
 #[serde(deny_unknown_fields)]
 pub struct ApprovalRules {
     pub starts_process_requires_approval: bool,
+    #[serde(default)]
+    pub allow_unconfined_adapters: bool,
 }
 
 impl Default for AgentScope {
@@ -58,6 +62,7 @@ impl Default for AgentScope {
             },
             approval: ApprovalRules {
                 starts_process_requires_approval: true,
+                allow_unconfined_adapters: false,
             },
         }
     }
@@ -67,6 +72,11 @@ impl Default for AgentScope {
 struct ManifestScope {
     #[serde(default)]
     agent_scope: AgentScope,
+}
+
+pub(crate) enum AdapterAccess {
+    Confined(Vec<PathBuf>),
+    UnconfinedApproved,
 }
 
 pub(crate) struct ScopedProject {
@@ -164,7 +174,11 @@ impl ScopedProject {
         }
     }
 
-    pub(crate) fn authorize(&self, args: &mut ToolArgs) -> Result<(), ToolError> {
+    pub(crate) fn authorize(
+        &self,
+        args: &mut ToolArgs,
+        token: &CancellationToken,
+    ) -> Result<Option<AdapterAccess>, ToolError> {
         let (path, format) = match args {
             ToolArgs::Inspect(args) => (&mut args.path, args.format.as_deref()),
             ToolArgs::Validate(args) => (&mut args.path, args.format.as_deref()),
@@ -175,32 +189,103 @@ impl ScopedProject {
             ToolArgs::Probe(args) => (&mut args.path, None),
             ToolArgs::Surface(args) => (&mut args.path, None),
             ToolArgs::History(args) => (&mut args.path, None),
+            ToolArgs::Solve(args) => {
+                if self.scope.approval.starts_process_requires_approval {
+                    return Err(ToolError::new(
+                        ErrorCode::PermissionDenied,
+                        "Missing agent_scope.approval for a solver process",
+                    ));
+                }
+                args.path = self.source_path(&args.path)?;
+                args.destination = self.destination(&args.destination)?;
+                self.check_root(&self.path, true)?;
+                return Ok(None);
+            }
             ToolArgs::Export(args) => {
                 args.destination = self.destination(&args.destination)?;
                 self.source()?;
-                return Ok(());
+                return Ok(None);
             }
-            ToolArgs::Project(_) => {
+            ToolArgs::Verify(args) => {
+                self.check_root(&self.path, true)?;
+                args.path = self.source_path(&args.path)?;
                 self.source()?;
-                return Ok(());
+                return Ok(None);
             }
-            ToolArgs::Status(_) | ToolArgs::Cancel(_) => return Ok(()),
+            ToolArgs::VerifyReport(_) | ToolArgs::Project(_) => {
+                self.source()?;
+                return Ok(None);
+            }
+            ToolArgs::Status(_) | ToolArgs::Cancel(_) => return Ok(None),
         };
         *path = self.source_path(path)?;
-        if format
+        let Some(adapter) = format
             .and_then(AdapterFormat::parse)
             .or_else(|| AdapterFormat::detect_from_path(path))
-            .is_some()
-        {
-            let entry = if self.scope.approval.starts_process_requires_approval {
-                "agent_scope.approval for an isolated adapter process"
-            } else {
-                "adapter filesystem isolation"
-            };
+        else {
+            return Ok(None);
+        };
+        if self.scope.approval.starts_process_requires_approval {
             return Err(ToolError::new(
                 ErrorCode::PermissionDenied,
-                format!("Missing {entry}"),
+                "Missing agent_scope.approval for an adapter process",
             ));
+        }
+        if matches!(
+            adapter,
+            AdapterFormat::OpenFoam | AdapterFormat::OpenFoamDecomposed
+        ) {
+            self.check_case(path.parent().expect("canonical source has a parent"), token)?;
+        }
+        if FilesystemConfinement::available() {
+            return Ok(Some(AdapterAccess::Confined(
+                self.scope.readable_roots.clone(),
+            )));
+        }
+        if self.scope.approval.allow_unconfined_adapters {
+            return Ok(Some(AdapterAccess::UnconfinedApproved));
+        }
+        Err(ToolError::new(
+            ErrorCode::PermissionDenied,
+            "Adapter filesystem isolation is unavailable and agent_scope.approval.allow_unconfined_adapters is false",
+        ))
+    }
+
+    fn check_case(&self, case: &Path, token: &CancellationToken) -> Result<(), ToolError> {
+        self.check_root(case, false)?;
+        let mut visited = BTreeSet::from([case.to_path_buf()]);
+        let mut pending = vec![fs::read_dir(case).map_err(ToolError::io)?];
+        while let Some(entries) = pending.last_mut() {
+            if token.is_cancelled() {
+                return Err(ToolError::new(
+                    ErrorCode::Cancelled,
+                    "OpenFOAM scope check cancelled",
+                ));
+            }
+            let Some(entry) = entries.next() else {
+                pending.pop();
+                continue;
+            };
+            let path = entry.map_err(ToolError::io)?.path();
+            let resolved = path.canonicalize().map_err(|error| {
+                ToolError::new(
+                    if error.kind() == io::ErrorKind::PermissionDenied {
+                        ErrorCode::PermissionDenied
+                    } else {
+                        ErrorCode::ToolFailed
+                    },
+                    format!("Cannot resolve OpenFOAM entry {}: {error}", path.display()),
+                )
+            })?;
+            self.check_root(&resolved, false).map_err(|mut error| {
+                error.message = format!("OpenFOAM entry {}: {}", path.display(), error.message);
+                error
+            })?;
+            if fs::metadata(&resolved).map_err(ToolError::io)?.is_dir()
+                && visited.insert(resolved.clone())
+            {
+                pending.push(fs::read_dir(&resolved).map_err(ToolError::io)?);
+            }
         }
         Ok(())
     }
@@ -230,6 +315,34 @@ impl ScopedProject {
 
     fn source(&self) -> Result<PathBuf, ToolError> {
         self.source_path(Path::new(&self.project.source_path))
+    }
+
+    pub(crate) fn read_solver_report(
+        &self,
+    ) -> Result<isogaze_verify::VerificationReport, isogaze_verify::ReportError> {
+        isogaze_verify::VerificationReport::read_solver_project(&self.project)
+    }
+
+    pub(crate) fn store_solver_report(
+        &self,
+        report: &isogaze_verify::VerificationReport,
+    ) -> Result<(), ToolError> {
+        let latest = Self::open(self.path.clone())?;
+        latest.allow_tool("solve_run")?;
+        latest.check_root(&latest.path, true)?;
+        report
+            .store_solver_project(latest.project, &latest.path)
+            .map_err(|error| ToolError::new(ErrorCode::ToolFailed, error.to_string()))
+    }
+
+    pub(crate) fn verification_project(&self) -> Result<LoadedProject, ToolError> {
+        if self.project.source_kind != SourceKind::Vtu {
+            return Err(ToolError::new(
+                ErrorCode::Unsupported,
+                "Project verification supports an exact VTU solver result source",
+            ));
+        }
+        self.loaded()
     }
 
     pub(crate) fn loaded(&self) -> Result<LoadedProject, ToolError> {

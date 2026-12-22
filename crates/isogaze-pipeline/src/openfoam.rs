@@ -1,0 +1,548 @@
+use crate::{Evidence, Patch, Physics, Progress, SolveError};
+use isogaze_core::{Association, Dataset, project::sha256_file, vtk_xml::read_vtu_ascii};
+use isogaze_verify::{
+    CfdInputs, CfdMeshQuality, CfdReferenceQuantity, FieldAssociation, FieldQuantity,
+    PatchCondition, PatchFlux, ReferenceComparison, ResultField,
+};
+use std::{collections::BTreeMap, fs, path::Path};
+
+const WEDGE_PATCH_TYPE: &str = "wedge";
+const WEDGE_CIRCUMFERENTIAL_VELOCITY: &str = "Uz";
+const WEDGE_EXEMPTION: &str = "it is the circumferential velocity of a wedge mesh, which this swirl-free case holds at zero, so its normalized residual is round-off";
+
+const SCRIPT: &str = r#"
+set +e
+source /usr/lib/openfoam/openfoam2412/etc/bashrc
+set -e
+test "${WM_PROJECT_VERSION#v}" = 2412 || exit 78
+cp -R /input/. /work/
+TIMEFORMAT="isogaze_compute_seconds %R"
+time { blockMesh; checkMesh -constant; simpleFoam; }
+latest=$(foamListTimes -latestTime)
+for field in p U; do
+    for patch in inlet outlet wall wedgeMinus wedgePlus; do
+        if condition=$(foamDictionary "$latest/$field" -entry "boundaryField.$patch.type" -value); then
+            printf 'isogaze_patch_condition %s %s %s\n' "$patch" "$field" "$condition"
+        fi
+    done
+done
+foamToVTK -ascii -latestTime -no-point-data -fields '(p U)'
+for grid in VTK/*/internal.vtu; do
+    sed -i '/<FieldData>/,/<\/FieldData>/d' "$grid"
+done
+"#;
+
+fn dictionary(root: &Path, file: &str, class: &str, body: &str) -> Result<(), SolveError> {
+    let object = file.rsplit('/').next().unwrap();
+    fs::write(
+        root.join(file),
+        format!(
+            "FoamFile {{ version 2.0; format ascii; class {class}; object {object}; }}\n{body}\n"
+        ),
+    )?;
+    Ok(())
+}
+
+pub(crate) fn write(physics: &Physics, root: &Path) -> Result<&'static str, SolveError> {
+    let &Physics::Pipe {
+        radius_m,
+        length_m,
+        kinematic_viscosity_m2_s,
+        inlet_mean_velocity_m_s,
+        axial_cells,
+        radial_cells,
+        iterations,
+        ..
+    } = physics
+    else {
+        unreachable!();
+    };
+    for name in ["0", "constant", "system"] {
+        fs::create_dir(root.join(name))?;
+    }
+    let half_angle = 2.5_f64.to_radians();
+    let y = radius_m * half_angle.cos();
+    let z = radius_m * half_angle.sin();
+    dictionary(
+        root,
+        "system/blockMeshDict",
+        "dictionary",
+        &format!(
+            r#"
+scale 1;
+vertices ((0 0 0) ({length_m} 0 0) ({length_m} {y} -{z}) (0 {y} -{z})
+          (0 {y} {z}) ({length_m} {y} {z}));
+blocks (hex (0 1 2 3 0 1 5 4) ({axial_cells} {radial_cells} 1) simpleGrading (1 1 1));
+edges ();
+boundary
+(
+    inlet {{ type patch; faces ((0 0 4 3)); }}
+    outlet {{ type patch; faces ((1 2 5 1)); }}
+    wall {{ type wall; faces ((3 4 5 2)); }}
+    wedgeMinus {{ type wedge; faces ((0 3 2 1)); }}
+    wedgePlus {{ type wedge; faces ((0 1 5 4)); }}
+);
+mergePatchPairs ();
+"#
+        ),
+    )?;
+    dictionary(
+        root,
+        "constant/transportProperties",
+        "dictionary",
+        &format!("transportModel Newtonian; nu [0 2 -1 0 0 0 0] {kinematic_viscosity_m2_s};"),
+    )?;
+    dictionary(
+        root,
+        "constant/turbulenceProperties",
+        "dictionary",
+        "simulationType laminar;",
+    )?;
+    dictionary(
+        root,
+        "0/U",
+        "volVectorField",
+        &format!(
+            r#"
+dimensions [0 1 -1 0 0 0 0];
+internalField uniform ({inlet_mean_velocity_m_s} 0 0);
+boundaryField {{
+    inlet {{ type fixedValue; value uniform ({inlet_mean_velocity_m_s} 0 0); }}
+    outlet {{ type zeroGradient; }}
+    wall {{ type noSlip; }}
+    wedgeMinus {{ type wedge; }}
+    wedgePlus {{ type wedge; }}
+}}
+"#
+        ),
+    )?;
+    dictionary(
+        root,
+        "0/p",
+        "volScalarField",
+        r#"
+dimensions [0 2 -2 0 0 0 0];
+internalField uniform 0;
+boundaryField {
+    inlet { type zeroGradient; }
+    outlet { type fixedValue; value uniform 0; }
+    wall { type zeroGradient; }
+    wedgeMinus { type wedge; }
+    wedgePlus { type wedge; }
+}
+"#,
+    )?;
+    let mut functions = String::new();
+    for patch in ["inlet", "outlet", "wall", "wedgeMinus", "wedgePlus"] {
+        for (operation, field) in [("areaAverage", "p"), ("sum", "phi")] {
+            let write_control = if patch == "outlet" && field == "phi" {
+                "timeStep; writeInterval 1"
+            } else {
+                "writeTime"
+            };
+            functions.push_str(&format!(
+                r#"
+{patch}_{field} {{
+    type surfaceFieldValue;
+    libs (fieldFunctionObjects);
+    regionType patch;
+    name {patch};
+    operation {operation};
+    fields ({field});
+    writeFields false;
+    log true;
+    writeControl {write_control};
+}}
+"#
+            ));
+        }
+    }
+    dictionary(
+        root,
+        "system/controlDict",
+        "dictionary",
+        &format!(
+            r#"
+application simpleFoam;
+startFrom startTime;
+startTime 0;
+stopAt endTime;
+endTime {iterations};
+deltaT 1;
+writeControl timeStep;
+writeInterval {iterations};
+writeFormat ascii;
+writePrecision 10;
+runTimeModifiable false;
+functions {{ {functions} }}
+"#
+        ),
+    )?;
+    dictionary(
+        root,
+        "system/fvSchemes",
+        "dictionary",
+        r#"
+ddtSchemes { default steadyState; }
+gradSchemes { default Gauss linear; }
+divSchemes { default none; div(phi,U) Gauss linearUpwind grad(U); div((nuEff*dev2(T(grad(U))))) Gauss linear; }
+laplacianSchemes { default Gauss linear corrected; }
+interpolationSchemes { default linear; }
+snGradSchemes { default corrected; }
+"#,
+    )?;
+    dictionary(
+        root,
+        "system/fvSolution",
+        "dictionary",
+        r#"
+solvers {
+    p { solver GAMG; smoother GaussSeidel; tolerance 1e-10; relTol 0.01; }
+    U { solver smoothSolver; smoother symGaussSeidel; tolerance 1e-11; relTol 0.01; }
+}
+SIMPLE { nNonOrthogonalCorrectors 0; }
+relaxationFactors { fields { p 0.3; } equations { U 0.7; } }
+"#,
+    )?;
+    Ok(SCRIPT)
+}
+
+pub(crate) fn read(
+    physics: &Physics,
+    work: &Path,
+    log: &str,
+    generation: u64,
+) -> Result<(Dataset, Evidence, String), SolveError> {
+    let Physics::Pipe { density_kg_m3, .. } = physics else {
+        unreachable!()
+    };
+    let vtk = work.join("VTK");
+    let mut candidates = Vec::new();
+    for entry in fs::read_dir(&vtk)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            let internal = path.join("internal.vtu");
+            if internal.is_file() {
+                candidates.push(internal);
+            }
+        } else if path.extension().is_some_and(|ext| ext == "vtu") {
+            candidates.push(path);
+        }
+    }
+    let [output] = candidates.as_slice() else {
+        return Err(SolveError::Failed(format!(
+            "expected one internal VTU, found {}",
+            candidates.len()
+        )));
+    };
+    let dataset = read_vtu_ascii(output, generation)
+        .map_err(|error| SolveError::Failed(error.to_string()))?;
+    let mut patches = Vec::new();
+    for name in ["inlet", "outlet", "wall", "wedgeMinus", "wedgePlus"] {
+        let pressure = metric(log, &format!("areaAverage({name}) of p = "));
+        let flow = metric(log, &format!("sum({name}) of phi = "));
+        let directory = work.join("postProcessing").join(format!("{name}_p"));
+        let file = fs::read_dir(directory)?
+            .next()
+            .ok_or_else(|| SolveError::Failed(format!("missing patch output on {name}")))??;
+        let patch = fs::read_to_string(file.path().join("surfaceFieldValue.dat"))?;
+        let faces = header(&patch, "Faces")
+            .and_then(|value| value.parse().ok())
+            .ok_or_else(|| SolveError::Failed(format!("missing face count on {name}: {patch}")))?;
+        let area_m2 = header(&patch, "Area")
+            .and_then(|value| value.parse().ok())
+            .ok_or_else(|| SolveError::Failed(format!("missing area on {name}: {patch}")))?;
+        patches.push(Patch {
+            name: name.into(),
+            faces,
+            area_m2,
+            outward_flow_m3_s: flow,
+            mean_pressure_pa: pressure.map(|p| p * density_kg_m3),
+        });
+    }
+    let pressure_drop_pa = patches[0]
+        .mean_pressure_pa
+        .zip(patches[1].mean_pressure_pa)
+        .map(|(a, b)| a - b)
+        .ok_or_else(|| SolveError::Failed("missing inlet or outlet pressure".into()))?;
+    Ok((
+        dataset,
+        Evidence::Pipe {
+            patches,
+            pressure_drop_pa,
+        },
+        sha256_file(output)?,
+    ))
+}
+
+fn header<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    text.lines().find_map(|line| {
+        let (key, value) = line.strip_prefix('#')?.split_once(':')?;
+        key.trim()
+            .eq_ignore_ascii_case(name)
+            .then_some(value.trim())
+    })
+}
+
+fn metric(log: &str, label: &str) -> Option<f64> {
+    log.lines().rev().find_map(|line| {
+        line.trim()
+            .strip_prefix(label)?
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+    })
+}
+
+pub(crate) fn verification_inputs(
+    physics: &Physics,
+    dataset: &Dataset,
+    log: &str,
+    progress: &[Progress],
+    evidence: &Evidence,
+) -> CfdInputs {
+    let Physics::Pipe {
+        radius_m,
+        length_m,
+        density_kg_m3,
+        kinematic_viscosity_m2_s,
+        inlet_mean_velocity_m_s,
+        ..
+    } = *physics
+    else {
+        unreachable!()
+    };
+    let Evidence::Pipe {
+        patches,
+        pressure_drop_pa,
+    } = evidence
+    else {
+        unreachable!()
+    };
+    let mut residual_history = BTreeMap::<String, Vec<f64>>::new();
+    for event in progress {
+        if let Progress::Residual {
+            equation, initial, ..
+        } = event
+        {
+            residual_history
+                .entry(equation.clone())
+                .or_default()
+                .push(*initial);
+        }
+    }
+    let monitor_history = [(
+        "outlet_volume_flow".into(),
+        log.lines()
+            .filter_map(|line| {
+                line.trim()
+                    .strip_prefix("sum(outlet) of phi = ")?
+                    .trim()
+                    .parse()
+                    .ok()
+            })
+            .collect(),
+    )]
+    .into();
+    let mut conditions = BTreeMap::<&str, BTreeMap<String, String>>::new();
+    for line in log.lines() {
+        if let Some(values) = line.trim().strip_prefix("isogaze_patch_condition ")
+            && let [patch, field, condition] =
+                values.split_whitespace().collect::<Vec<_>>().as_slice()
+        {
+            conditions
+                .entry(patch)
+                .or_default()
+                .insert((*field).into(), (*condition).into());
+        }
+    }
+    let wedge_mesh = conditions
+        .values()
+        .any(|fields| fields.values().any(|kind| kind == WEDGE_PATCH_TYPE));
+    let exempt_residuals = wedge_mesh
+        .then(|| {
+            (
+                WEDGE_CIRCUMFERENTIAL_VELOCITY.into(),
+                WEDGE_EXEMPTION.into(),
+            )
+        })
+        .into_iter()
+        .collect();
+    let patch_fluxes = nonempty_patches(log)
+        .map(|name| PatchFlux {
+            patch: PatchCondition {
+                name: name.into(),
+                conditions: conditions.remove(name).unwrap_or_default(),
+            },
+            outward_mass_flow_kg_s: patches
+                .iter()
+                .find(|patch| patch.name == name)
+                .and_then(|patch| patch.outward_flow_m3_s)
+                .map(|flow| flow * density_kg_m3),
+        })
+        .collect();
+    let expected_patches = [
+        ("inlet", "zeroGradient", "fixedValue"),
+        ("outlet", "fixedValue", "zeroGradient"),
+        ("wall", "zeroGradient", "noSlip"),
+        ("wedgeMinus", "wedge", "wedge"),
+        ("wedgePlus", "wedge", "wedge"),
+    ]
+    .into_iter()
+    .map(|(name, pressure, velocity)| PatchCondition {
+        name: name.into(),
+        conditions: [("p".into(), pressure.into()), ("U".into(), velocity.into())].into(),
+    })
+    .collect();
+    let fields = dataset
+        .fields
+        .iter()
+        .filter(|field| field.name == "U")
+        .map(|field| ResultField {
+            quantity: FieldQuantity::Velocity,
+            association: match field.association {
+                Association::Point => FieldAssociation::Point,
+                Association::Cell => FieldAssociation::Cell,
+            },
+            unit: "m/s".into(),
+            components: field.components,
+            values: (0..field.values.len())
+                .map(|index| field.values.value_f64(index))
+                .collect(),
+        })
+        .collect();
+    CfdInputs {
+        residual_history,
+        exempt_residuals,
+        monitor_history,
+        mesh: mesh_quality(log),
+        patch_fluxes,
+        expected_patches,
+        fields,
+        reference: Some(ReferenceComparison {
+            measured: *pressure_drop_pa,
+            expected: 8.0
+                * density_kg_m3
+                * kinematic_viscosity_m2_s
+                * length_m
+                * inlet_mean_velocity_m_s
+                / radius_m.powi(2),
+        }),
+        reference_quantity: Some(CfdReferenceQuantity::PressureDrop),
+    }
+}
+
+fn nonempty_patches(log: &str) -> impl Iterator<Item = &str> {
+    log.lines()
+        .skip_while(|line| !line.starts_with("Checking patch topology"))
+        .skip(2)
+        .take_while(|line| !line.trim().is_empty())
+        .filter_map(|line| {
+            let mut columns = line.split_whitespace();
+            let name = columns.next()?;
+            let faces: usize = columns.next()?.parse().ok()?;
+            (faces > 0 && name != "\".*\"").then_some(name)
+        })
+}
+
+fn mesh_quality(log: &str) -> Option<CfdMeshQuality> {
+    let value = |marker: &str| {
+        let value: f64 = log.lines().find_map(|line| {
+            line.split_once(marker)?
+                .1
+                .split_whitespace()
+                .next()?
+                .trim_end_matches('.')
+                .parse()
+                .ok()
+        })?;
+        value.is_finite().then_some(value)
+    };
+    Some(CfdMeshQuality {
+        minimum_volume_m3: value("Min volume =")?,
+        maximum_non_orthogonality_deg: value("Mesh non-orthogonality Max:")?,
+        maximum_skewness: value("Max skewness =")?,
+        maximum_aspect_ratio: value("Max aspect ratio =")?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{mesh_quality, verification_inputs};
+    use crate::{Case, Evidence, ProgressParser, verification::thresholds};
+    use isogaze_core::{CellBlock, Dataset};
+    use isogaze_verify::{Verdict, VerificationInputs, VerificationThresholds, cfd_convergence};
+
+    #[test]
+    fn convergence_is_judged_on_initial_residuals() {
+        let case = Case::read(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/phase06/pipe.json"),
+        )
+        .unwrap();
+        let VerificationThresholds::SimpleFoamLaminarDuct(limits) = thresholds(&case) else {
+            unreachable!()
+        };
+        let cells = CellBlock {
+            types: Vec::new().into(),
+            offsets: Vec::new().into(),
+            connectivity: Vec::new().into(),
+        };
+        let dataset = Dataset::new(1, Vec::new(), cells, Vec::new()).unwrap();
+        let evidence = Evidence::Pipe {
+            patches: Vec::new(),
+            pressure_drop_pa: 0.32,
+        };
+        let check = |initial: &str, velocity_type: &str| {
+            let log: String = (1..=3)
+                .flat_map(|iteration| {
+                    let residual = |equation: &str, initial: &str| {
+                        format!(
+                            "smoothSolver:  Solving for {equation}, Initial residual = {initial}, Final residual = 5e-08, No Iterations 2\n"
+                        )
+                    };
+                    [
+                        format!("Time = {iteration}\n"),
+                        residual("Ux", initial),
+                        residual("Uy", "1e-07"),
+                        residual("Uz", "9e-04"),
+                        residual("p", "1e-07"),
+                        "sum(outlet) of phi = 2e-06\n".into(),
+                    ]
+                })
+                .chain([format!(
+                    "isogaze_patch_condition wedgeMinus U {velocity_type}\n"
+                )])
+                .collect();
+            let mut parser = ProgressParser::default();
+            let progress: Vec<_> = log.lines().filter_map(|line| parser.line(line)).collect();
+            let inputs = verification_inputs(&case.physics, &dataset, &log, &progress, &evidence);
+            cfd_convergence(
+                &VerificationInputs::SimpleFoamLaminarDuct(inputs),
+                &limits.convergence,
+            )
+        };
+
+        assert_eq!(check("5e-04", "wedge").verdict, Verdict::Fail);
+        let wedge = check("5e-07", "wedge");
+        assert_eq!(wedge.verdict, Verdict::Pass);
+        assert!(wedge.reason.contains("Uz is exempt"), "{}", wedge.reason);
+        assert!(wedge.reason.contains("wedge"), "{}", wedge.reason);
+        assert!(wedge.evidence.iter().any(|evidence| {
+            evidence.quantity == "exempt_initial_residual.Uz" && evidence.value == Some(9e-4)
+        }));
+        assert_eq!(check("5e-07", "noSlip").verdict, Verdict::Fail);
+    }
+
+    #[test]
+    fn check_mesh_parses_sentence_punctuation_after_minimum_volume() {
+        let report = "Max aspect ratio = 48.04572888 OK.\n\
+            Min volume = 9.457003338e-12. Max volume = 4.444791565e-10.\n\
+            Mesh non-orthogonality Max: 0 average: 0\n\
+            Max skewness = 0.3307964654 OK.";
+        let quality = mesh_quality(report).expect("complete checkMesh quality report");
+        assert_eq!(quality.minimum_volume_m3, 9.457003338e-12);
+        assert_eq!(quality.maximum_aspect_ratio, 48.04572888);
+    }
+}

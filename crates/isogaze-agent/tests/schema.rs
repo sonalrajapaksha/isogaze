@@ -29,7 +29,7 @@ fn generated_outputs_describe_tool_specific_payloads() {
     use isogaze_agent::{JobHandle, SliceResult, ToolResult, definitions};
 
     let tools = definitions();
-    assert_eq!(tools.len(), 13);
+    assert_eq!(tools.len(), 16);
     for tool in &tools {
         for schema in [&tool.input_schema, &tool.output_schema] {
             let value = serde_json::to_value(schema).unwrap();
@@ -56,4 +56,11 @@ fn generated_outputs_describe_tool_specific_payloads() {
         export.output_schema,
         schemars::schema_for!(ToolResult<JobHandle>)
     );
+    for name in ["verify_run", "verify_report"] {
+        let verify = tools.iter().find(|tool| tool.name == name).unwrap();
+        assert_eq!(
+            verify.output_schema,
+            schemars::schema_for!(ToolResult<isogaze_verify::VerificationReport>)
+        );
+    }
 }

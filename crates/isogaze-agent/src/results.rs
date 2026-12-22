@@ -141,6 +141,10 @@ record!(ProjectResult {
     history_field: String,
     source_fingerprint_matches: bool,
     observed_source_sha256: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    verification_verdict: Option<isogaze_verify::Verdict>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    latest_solve_verification_verdict: Option<isogaze_verify::Verdict>,
 });
 
 record!(ProjectSlice {
@@ -173,6 +177,8 @@ pub enum JobState {
 pub struct JobResult<T = Value> {
     pub job_id: u64,
     pub state: JobState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<isogaze_pipeline::Progress>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub result: Option<ToolResult<T>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -204,10 +210,10 @@ record!(StatsResult {
     mean:Option<f64>,
     non_finite:u64,
     file_bytes:u64,
-    bytes_read:u64,
+    bytes_read:Option<u64>,
     tile_kind:String,
-    tile_bytes:u64,
-    reserved:StatsResources,
+    tile_bytes:Option<u64>,
+    reserved:Option<StatsResources>,
     gpu_before:Option<GpuSummary>,
     gpu_during:Option<GpuSummary>,
 });
@@ -264,12 +270,15 @@ record!(ExportResult {
     graph_signature:u64,
     quality:Quality,
     artifacts:Vec<Artifact>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    verification_verdict: Option<isogaze_verify::Verdict>,
 });
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(untagged)]
 pub enum CompletedData {
-    Stats(StatsResult),
+    Stats(Box<StatsResult>),
     History(HistoryResult),
     Export(ExportResult),
+    Solve(Box<isogaze_pipeline::SolveSummary>),
 }

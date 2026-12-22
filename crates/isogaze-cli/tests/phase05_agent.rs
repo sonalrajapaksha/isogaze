@@ -12,6 +12,9 @@ use std::{
 
 use serde_json::{Value, json};
 
+const TEST_ADAPTER_MEMORY_BYTES: &str = "268435456";
+const SOLVER_TEST_MEMORY_BUDGET_BYTES: &str = "1073741824";
+
 struct Project {
     root: PathBuf,
     manifest: PathBuf,
@@ -72,10 +75,34 @@ fn fixtures() -> PathBuf {
 }
 
 fn cli(args: &[&str]) -> Value {
-    let output = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+    cli_with(args, |_| {})
+}
+
+fn solver_cli(args: &[&str]) -> Value {
+    cli_with(args, |command| {
+        command.env(
+            "ISOGAZE_MEMORY_BUDGET_BYTES",
+            SOLVER_TEST_MEMORY_BUDGET_BYTES,
+        );
+    })
+}
+
+fn solver_client(project: &Project) -> Client {
+    Client::open_with(project, |command| {
+        command.env(
+            "ISOGAZE_MEMORY_BUDGET_BYTES",
+            SOLVER_TEST_MEMORY_BUDGET_BYTES,
+        );
+    })
+}
+
+fn cli_with(args: &[&str], configure: impl FnOnce(&mut Command)) -> Value {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_isogaze"));
+    command
         .args(args)
-        .output()
-        .unwrap();
+        .env("ISOGAZE_WORKER_MEMORY_BYTES", TEST_ADAPTER_MEMORY_BYTES);
+    configure(&mut command);
+    let output = command.output().unwrap();
     assert!(
         output.status.success(),
         "{args:?}: {}",
@@ -94,7 +121,14 @@ struct Client {
 
 impl Client {
     fn open(project: &Project) -> Self {
-        let mut process = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+        Self::open_with(project, |_| {})
+    }
+
+    fn open_with(project: &Project, configure: impl FnOnce(&mut Command)) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_isogaze"));
+        command.env("ISOGAZE_WORKER_MEMORY_BYTES", TEST_ADAPTER_MEMORY_BYTES);
+        configure(&mut command);
+        let mut process = command
             .args(["agent", "serve", "--project"])
             .arg(&project.manifest)
             .stdin(Stdio::piped())
@@ -164,7 +198,11 @@ impl Client {
     }
 
     fn complete(&mut self, job: Value) -> Value {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        self.complete_with_timeout(job, Duration::from_secs(10))
+    }
+
+    fn complete_with_timeout(&mut self, job: Value, timeout: Duration) -> Value {
+        let deadline = Instant::now() + timeout;
         loop {
             let result = self.tool("job_status", job.clone());
             match result["state"].as_str().unwrap() {
@@ -228,7 +266,17 @@ fn mcp_stdio_session_matches_cli() {
                 .bytes()
                 .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
     }));
-    assert_eq!(tools.len(), 13);
+    let expected = isogaze_agent::definitions()
+        .into_iter()
+        .map(|tool| tool.name)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        tools
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        expected
+    );
     assert!(
         tools
             .iter()
@@ -688,4 +736,693 @@ fn mcp_job_progress_is_reported_through_job_status() {
         mcp.responses.recv_timeout(Duration::from_millis(200)),
         Err(mpsc::RecvTimeoutError::Timeout)
     );
+}
+
+fn adapter_project() -> Project {
+    let project = Project::new();
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(&project.manifest).unwrap()).unwrap();
+    manifest["agent_scope"]["budget"]["disk_bytes"] = json!(1024 * 1024 * 1024);
+    manifest["agent_scope"]["budget"]["memory_bytes"] = json!(1024 * 1024 * 1024);
+    manifest["agent_scope"]["approval"]["starts_process_requires_approval"] = json!(false);
+    fs::write(&project.manifest, manifest.to_string()).unwrap();
+    project
+}
+
+#[test]
+fn scoped_adapters_match_cli() {
+    if !scoped_vtk_available() {
+        return;
+    }
+    let project = adapter_project();
+    let mut client = Client::open(&project);
+    for fixture in ["openfoam-cube/case.foam", "cube.vtkhdf", "cube.e"] {
+        let path = fixtures().join("phase-04").join(fixture);
+        let cli_path = path.to_str().unwrap();
+        let expected = cli(&["inspect", cli_path]);
+        let actual = client.tool("catalog_inspect", json!({"path":path}));
+        for key in [
+            "source_kind",
+            "backend",
+            "version",
+            "times",
+            "available_arrays",
+            "blocks",
+            "default_block",
+        ] {
+            comparable(&actual[key], &expected[key]);
+        }
+        let expected = cli(&["validate", cli_path]);
+        let actual = client.tool("dataset_validate", json!({"path":path}));
+        for key in ["point_count", "cell_count", "bounds", "fields"] {
+            comparable(&actual[key], &expected[key]);
+        }
+        if fixture.ends_with(".foam") {
+            let selected = client.tool(
+                "dataset_validate",
+                json!({"path":path,"time":1,"cell_arrays":["p"]}),
+            );
+            let expected = cli(&["validate", cli_path, "--time", "1", "--cell-arrays", "p"]);
+            comparable(&selected, &expected);
+        }
+        let field = if fixture.ends_with(".foam") {
+            "p"
+        } else {
+            "pressure"
+        };
+        let job = client.tool(
+            "field_stats",
+            json!({"path":path,"field":field,"association":"cell"}),
+        );
+        let stats = client.complete(job);
+        assert_eq!(stats["state"], "completed", "{stats}");
+        let data = &stats["result"]["data"];
+        let expected = cli(&[
+            "field-stats",
+            fixtures().join("phase-02/f-cube.vtu").to_str().unwrap(),
+            "--field",
+            "pressure",
+            "--association",
+            "cell",
+        ]);
+        for key in [
+            "min",
+            "max",
+            "count",
+            "components",
+            "sum",
+            "mean",
+            "non_finite",
+        ] {
+            comparable(&data[key], &expected[key]);
+        }
+        let surface = client.tool("operator_surface", json!({"path":path}));
+        comparable(&surface["boundary_faces"], &json!(6));
+    }
+}
+
+#[test]
+fn scoped_openfoam_reads_report_reader_warnings() {
+    if !scoped_vtk_available() {
+        return;
+    }
+    let project = adapter_project();
+    let source = fixtures().join("phase-04/openfoam-cube");
+    let case = project.root.join("case");
+    for name in [
+        "case.foam",
+        "constant/polyMesh/boundary",
+        "constant/polyMesh/faces",
+        "constant/polyMesh/neighbour",
+        "constant/polyMesh/owner",
+        "constant/polyMesh/points",
+        "0/p",
+        "1/p",
+    ] {
+        let destination = case.join(name);
+        fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        fs::copy(source.join(name), destination).unwrap();
+    }
+    let field = case.join("1/p");
+    let renamed = fs::read_to_string(&field)
+        .unwrap()
+        .replace("walls", "renamed");
+    fs::write(field, renamed).unwrap();
+    let mut client = Client::open(&project);
+    let response = client.request(
+        "tools/call",
+        json!({"name":"dataset_validate",
+            "arguments":{"path":case.join("case.foam"),"time":1,"cell_arrays":["p"]}}),
+    );
+    assert!(
+        response["structuredContent"]["warnings"]
+            .to_string()
+            .contains("boundaryField walls not found"),
+        "{response}"
+    );
+}
+
+fn scoped_vtk_available() -> bool {
+    if !isogaze_core::confinement::FilesystemConfinement::available() {
+        eprintln!("skipping scoped VTK evidence: filesystem confinement is unavailable");
+        return false;
+    }
+    let Some(python) = std::env::var_os("ISOGAZE_VTK_PYTHON") else {
+        eprintln!("skipping scoped VTK evidence: set ISOGAZE_VTK_PYTHON to Python with VTK");
+        return false;
+    };
+    let output = Command::new(python)
+        .args(["-I", "-c", "import vtkmodules.vtkCommonCore"])
+        .output()
+        .unwrap();
+    if !output.status.success() {
+        eprintln!(
+            "skipping scoped VTK evidence: VTK unavailable in isolated Python: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    output.status.success()
+}
+
+#[cfg(unix)]
+#[test]
+fn b17_refuses_adapter_paths_through_symlinked_parents() {
+    use std::os::unix::fs::symlink;
+
+    let project = adapter_project();
+    let inside = project.root.join("inside");
+    let outside = project.root.join("outside");
+    fs::create_dir(&inside).unwrap();
+    fs::create_dir(&outside).unwrap();
+    symlink(&outside, inside.join("linked")).unwrap();
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(&project.manifest).unwrap()).unwrap();
+    manifest["agent_scope"]["readable_roots"] = json!([inside]);
+    fs::write(&project.manifest, manifest.to_string()).unwrap();
+    let mut client = Client::open(&project);
+    for name in ["cube.e", "cube.vtkhdf"] {
+        fs::copy(fixtures().join("phase-04").join(name), outside.join(name)).unwrap();
+        let result = client.request(
+            "tools/call",
+            json!({"name":"catalog_inspect",
+            "arguments":{"path":inside.join("linked").join(name)}}),
+        );
+        assert_eq!(
+            result["structuredContent"]["code"], "PermissionDenied",
+            "{result}"
+        );
+    }
+    let records = journal(&project);
+    assert_eq!(
+        records
+            .iter()
+            .filter(
+                |row| row["decision"] == "refused" && row["summary"]["code"] == "PermissionDenied"
+            )
+            .count(),
+        2
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn b17_refuses_openfoam_indirect_reads() {
+    use std::os::unix::fs::symlink;
+
+    let project = adapter_project();
+    let source = fixtures().join("phase-04/openfoam-cube");
+    let case = project.root.join("case");
+    fs::create_dir(&case).unwrap();
+    fs::copy(source.join("case.foam"), case.join("case.foam")).unwrap();
+    fs::create_dir(case.join("0")).unwrap();
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(&project.manifest).unwrap()).unwrap();
+    manifest["agent_scope"]["readable_roots"] = json!([case]);
+    fs::write(&project.manifest, manifest.to_string()).unwrap();
+    let path = case.join("case.foam");
+    let mut client = Client::open_with(&project, |command| {
+        command.env(
+            "ISOGAZE_VTK_WORKER",
+            project.root.join("worker-must-not-start.py"),
+        );
+    });
+    for entry in ["constant", "0/p"] {
+        let escaped = case.join(entry);
+        symlink(source.join(entry), &escaped).unwrap();
+        let escaped_path = escaped.to_str().unwrap();
+        for name in ["catalog_inspect", "dataset_validate"] {
+            let result =
+                client.request("tools/call", json!({"name":name,"arguments":{"path":path}}));
+            let error = &result["structuredContent"];
+            assert_eq!(error["code"], "PermissionDenied", "{result}");
+            assert!(
+                error["message"].as_str().unwrap().contains(escaped_path),
+                "{result}"
+            );
+        }
+        assert_eq!(
+            journal(&project)
+                .iter()
+                .filter(|row| row["decision"] == "refused"
+                    && row["summary"]["code"] == "PermissionDenied"
+                    && row["summary"]["message"]
+                        .as_str()
+                        .is_some_and(|message| message.contains(escaped_path)))
+                .count(),
+            2
+        );
+        fs::remove_file(escaped).unwrap();
+    }
+}
+
+fn journal(project: &Project) -> Vec<Value> {
+    fs::read_to_string(project.root.join("project.json.agent.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn mcp_cancel_meets_b09_isolated_targets() {
+    if !scoped_vtk_available() {
+        return;
+    }
+    let project = adapter_project();
+    let staging = project.root.join("staging");
+    fs::create_dir(&staging).unwrap();
+    let worker = project.root.join("unresponsive_worker.py");
+    fs::write(
+        &worker,
+        r#"import os, pathlib, signal, time
+from vtkmodules.vtkCommonCore import vtkVersion
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+pathlib.Path("pid").write_text(str(os.getpid()))
+time.sleep(60)
+"#,
+    )
+    .unwrap();
+    let mut client = Client::open_with(&project, |command| {
+        command
+            .env("TMPDIR", &staging)
+            .env("ISOGAZE_VTK_WORKER", &worker);
+    });
+    let path = fixtures().join("phase-04/cube.vtkhdf");
+    let mut acknowledgement = Vec::new();
+    let mut stop = Vec::new();
+    for _ in 0..20 {
+        let job = client.tool(
+            "field_stats",
+            json!({"path":path,"field":"pressure","association":"cell"}),
+        );
+        let ready = Instant::now() + Duration::from_secs(10);
+        let pid = loop {
+            if let Some(pid) = fs::read_dir(&staging).unwrap().flatten().find_map(|entry| {
+                fs::read_to_string(entry.path().join("pid"))
+                    .ok()
+                    .filter(|pid| !pid.is_empty())
+            }) {
+                break pid;
+            }
+            assert!(
+                Instant::now() < ready,
+                "worker never became ready: {}",
+                client.tool("job_status", job.clone())
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let start = Instant::now();
+        let ack = client.tool("job_cancel", job.clone());
+        acknowledgement.push(start.elapsed());
+        assert_eq!(ack["state"], "cancel_requested", "{ack}");
+        assert_eq!(client.complete(job)["state"], "cancelled");
+        stop.push(start.elapsed());
+        let status = Command::new("/bin/kill")
+            .args(["-0", &pid])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!status.success(), "worker {pid} survived cancellation");
+        assert_eq!(fs::read_dir(&staging).unwrap().count(), 0);
+    }
+    acknowledgement.sort_unstable();
+    stop.sort_unstable();
+    let ack_p95 = acknowledgement[18];
+    let stop_p95 = stop[18];
+    let stop_max = stop[19];
+    eprintln!(
+        "B09 isolated n=20 ack p95={ack_p95:?}, stop p95={stop_p95:?}, stop max={stop_max:?}"
+    );
+    assert!(ack_p95 <= Duration::from_millis(100));
+    assert!(stop_max <= Duration::from_secs(5));
+}
+
+#[test]
+fn unavailable_filesystem_confinement_requires_journaled_approval() {
+    if isogaze_core::confinement::FilesystemConfinement::available() {
+        eprintln!("skipping fallback evidence: filesystem confinement is available");
+        return;
+    }
+    let project = adapter_project();
+    let path = fixtures().join("phase-04/cube.vtkhdf");
+    let mut client = Client::open(&project);
+    let refused = client.request(
+        "tools/call",
+        json!({"name":"catalog_inspect","arguments":{"path":path}}),
+    );
+    assert_eq!(
+        refused["structuredContent"]["code"], "PermissionDenied",
+        "{refused}"
+    );
+    drop(client);
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(&project.manifest).unwrap()).unwrap();
+    manifest["agent_scope"]["approval"]["allow_unconfined_adapters"] = json!(true);
+    fs::write(&project.manifest, manifest.to_string()).unwrap();
+    let mut client = Client::open(&project);
+    let result = client.request(
+        "tools/call",
+        json!({"name":"catalog_inspect","arguments":{"path":path}}),
+    );
+    let records = journal(&project);
+    let approval = records
+        .iter()
+        .find(|row| row["decision"] == "unconfined_adapter_approved")
+        .unwrap();
+    assert_eq!(
+        approval["scope_entry"],
+        "agent_scope.approval.allow_unconfined_adapters"
+    );
+    assert!(
+        records
+            .iter()
+            .any(|row| row["request_id"] == approval["request_id"]
+                && ["allowed", "refused"].contains(&row["decision"].as_str().unwrap_or_default())),
+        "{result}"
+    );
+}
+
+#[test]
+fn mcp_verification_persists_failed_reports_and_cli_prints_the_same_report() {
+    let project = Project::new();
+    let digest = isogaze_core::project::source_fingerprint(&project.source).unwrap();
+    let mut case: Value = serde_json::from_str(
+        include_str!("../../../fixtures/phase-06/verification.jsonl")
+            .lines()
+            .next()
+            .unwrap(),
+    )
+    .unwrap();
+    case["inputs"]["mesh"]["minimum_volume_m3"] = json!(-0.001);
+    let request = json!({
+        "result": {"id":"pipe", "source_sha256":digest, "source_generation":3},
+        "provenance": {"case_id":"pipe-b16", "solver_version":"2412"},
+        "inputs": case["inputs"],
+        "thresholds":{
+            "kind":"simple-foam-laminar-duct",
+            "convergence":{"initial_residual_max":{"p":1e-5,"Ux":1e-5},"monitor_relative_span_max":{"volume_flow":0.001},"monitor_window":3},
+            "mesh":{"minimum_volume_m3":0,"maximum_non_orthogonality_deg":65,"maximum_skewness":4,"maximum_aspect_ratio":10},
+            "conservation":{"absolute":1e-9,"relative":1e-6},
+            "bounds":{"absolute_pressure_max_pa":200000,"temperature_max_k":null},
+            "reference":{"absolute":1e-12,"relative":0.01}
+        }
+    });
+    let path = project.root.join("result.json");
+    fs::write(&path, request.to_string()).unwrap();
+
+    let mut client = Client::open(&project);
+    let result = client.tool("verify_run", json!({"path":"result.json"}));
+    assert_eq!(result["verdict"], "fail");
+    assert_eq!(result["checks"][1]["id"], "cfd.mesh-quality");
+    assert_eq!(result["checks"][1]["verdict"], "fail");
+    assert_eq!(client.tool("verify_report", json!({})), result);
+    assert_eq!(
+        client.tool("project_read", json!({}))["verification_verdict"],
+        "fail"
+    );
+
+    for file in [&path, &project.manifest] {
+        let output = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+            .arg("verify")
+            .arg(file)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(7), "{output:?}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+            result
+        );
+    }
+
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(&project.manifest).unwrap()).unwrap();
+    assert_eq!(manifest["verification_report"], result);
+    let mut earlier_solve = result.clone();
+    earlier_solve["provenance"]["case_id"] = json!("earlier-solve");
+    manifest["latest_solve_verification"] = earlier_solve.clone();
+    fs::write(&project.manifest, manifest.to_string()).unwrap();
+    assert_eq!(client.tool("verify_report", json!({})), earlier_solve);
+    let mut passing = result.clone();
+    passing["verdict"] = json!("pass");
+    manifest["verification_report"] = passing;
+    fs::write(&project.manifest, manifest.to_string()).unwrap();
+    let held_open = isogaze_core::project::PreviewProject::load_safe(&project.manifest).unwrap();
+    assert_eq!(
+        client.tool("verify_run", json!({"path":"result.json"})),
+        result
+    );
+    assert_eq!(client.tool("verify_report", json!({})), result);
+    held_open
+        .project
+        .save_atomic(&held_open.project_path)
+        .unwrap();
+    let saved: Value = serde_json::from_slice(&fs::read(&project.manifest).unwrap()).unwrap();
+    assert_eq!(saved["verification_report"], result);
+    assert_eq!(saved["latest_solve_verification"], Value::Null);
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(&project.manifest).unwrap()).unwrap();
+    manifest["agent_scope"]["writable_roots"] = json!([]);
+    fs::write(&project.manifest, manifest.to_string()).unwrap();
+    let denied = client.request(
+        "tools/call",
+        json!({
+            "name":"verify_run", "arguments":{"path":"result.json"}
+        }),
+    );
+    assert_eq!(denied["isError"], true);
+    assert_eq!(denied["structuredContent"]["code"], "PermissionDenied");
+
+    let mut source = fs::OpenOptions::new()
+        .append(true)
+        .open(&project.source)
+        .unwrap();
+    writeln!(source).unwrap();
+    let stale = client.request(
+        "tools/call",
+        json!({"name":"verify_report", "arguments":{}}),
+    );
+    assert_eq!(stale["isError"], true);
+    assert_eq!(stale["structuredContent"]["code"], "SourceChanged");
+    assert!(
+        journal(&project)
+            .iter()
+            .any(|entry| entry["summary"]["verification_verdict"] == "fail")
+    );
+    assert!(
+        journal(&project)
+            .iter()
+            .any(|entry| entry["summary"]["code"] == "PermissionDenied")
+    );
+}
+
+static DOCKER_SOLVES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn authorize_solves(project: &Project) {
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(&project.manifest).unwrap()).unwrap();
+    manifest["agent_scope"]["approval"]["starts_process_requires_approval"] = json!(false);
+    manifest["agent_scope"]["budget"]["disk_bytes"] = json!(134217728);
+    manifest["agent_scope"]["budget"]["wall_time_ms"] = json!(120000);
+    fs::write(&project.manifest, manifest.to_string()).unwrap();
+}
+
+fn solver_available(solver: isogaze_pipeline::Solver) -> bool {
+    use isogaze_pipeline::{Docker, SolveError};
+
+    match Docker::local().and_then(|docker| docker.discover(solver, &Default::default())) {
+        Ok(_) => true,
+        Err(error @ (SolveError::Unavailable(_) | SolveError::Unsupported(_))) => {
+            eprintln!("skipping Docker {solver:?} test: {error}");
+            false
+        }
+        Err(error) => panic!("{error}"),
+    }
+}
+
+#[test]
+fn solve_scope_refusals_are_journaled_without_docker() {
+    let project = Project::new();
+    let path = fixtures().join("phase06/pipe.json");
+    {
+        let mut client = Client::open(&project);
+        let job = client.tool(
+            "solve_run",
+            json!({"path":path,"destination":"result.json"}),
+        );
+        let result = client.complete(job);
+        assert_eq!(result["error"]["code"], "PermissionDenied");
+        assert!(
+            result["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("approval")
+        );
+    }
+    authorize_solves(&project);
+    let mut client = Client::open(&project);
+    let outside = project.root.parent().unwrap().join("result.json");
+    let job = client.tool("solve_run", json!({"path":path,"destination":outside}));
+    let result = client.complete(job);
+    assert_eq!(result["error"]["code"], "PermissionDenied");
+    assert!(
+        result["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("writable_roots")
+    );
+    assert_eq!(
+        journal(&project)
+            .iter()
+            .filter(|row| row["decision"] == "refused")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn solver_results_match_cli_and_mcp() {
+    use isogaze_pipeline::Solver;
+
+    let _docker = DOCKER_SOLVES.lock().unwrap();
+    let project = Project::new();
+    authorize_solves(&project);
+    let mut client = solver_client(&project);
+    for (solver, fixture) in [
+        (Solver::OpenFoam, "pipe.json"),
+        (Solver::Calculix, "cantilever.json"),
+    ] {
+        if !solver_available(solver) {
+            continue;
+        }
+        let path = fixtures().join("phase06").join(fixture);
+        let destination = project.root.join(fixture);
+        let expected = solver_cli(&[
+            "solve",
+            path.to_str().unwrap(),
+            "--project",
+            project.manifest.to_str().unwrap(),
+        ]);
+        assert_eq!(
+            solver_cli(&["verify", project.manifest.to_str().unwrap()]),
+            expected["verification_report"]
+        );
+        let job = client.tool("solve_run", json!({"path":path,"destination":destination}));
+        let outcome = client.complete_with_timeout(job, Duration::from_secs(120));
+        assert_eq!(outcome["state"], "completed", "{outcome}");
+        let result = &outcome["result"]["data"];
+        assert_eq!(result["image"], expected["image"]);
+        comparable(&result["evidence"], &expected["evidence"]);
+        assert_eq!(
+            result["verification_verdict"],
+            expected["verification_verdict"]
+        );
+        assert_eq!(
+            result["verification_verdict"],
+            if solver == Solver::Calculix {
+                "warn"
+            } else {
+                "pass"
+            }
+        );
+        let report = &result["verification_report"];
+        assert_eq!(report["checks"].as_array().unwrap().len(), 6);
+        comparable(
+            &report["checks"],
+            &expected["verification_report"]["checks"],
+        );
+        assert_eq!(client.tool("verify_report", json!({})), *report);
+        println!(
+            "{fixture} verdict {} checks {}",
+            report["verdict"], report["checks"]
+        );
+        let artifact: Value = serde_json::from_slice(&fs::read(&destination).unwrap()).unwrap();
+        assert_eq!(artifact["provenance"]["image"], result["image"]);
+        assert_eq!(artifact["verification_report"], *report);
+        assert_eq!(
+            solver_cli(&["verify", destination.to_str().unwrap()]),
+            *report
+        );
+        assert!(artifact["dataset"]["fields"].as_array().unwrap().len() >= 2);
+        assert!(!artifact["log"].as_str().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn mcp_cancel_meets_b09_solver_targets() {
+    let _docker = DOCKER_SOLVES.lock().unwrap();
+    if !solver_available(isogaze_pipeline::Solver::OpenFoam) {
+        return;
+    }
+    let project = Project::new();
+    authorize_solves(&project);
+    let mut client = solver_client(&project);
+    let mut case: Value =
+        serde_json::from_slice(&fs::read(fixtures().join("phase06/pipe.json")).unwrap()).unwrap();
+    case["physics"]["iterations"] = json!(100000);
+    case["physics"]["axial_cells"] = json!(480);
+    let path = project.root.join("long-pipe.json");
+    fs::write(&path, case.to_string()).unwrap();
+    let prior = project.root.join("prior-result.json");
+    fs::write(&prior, "prior").unwrap();
+    let output = project.root.join("cancelled.json");
+    let mut acknowledgement = Vec::new();
+    let mut stop = Vec::new();
+
+    for _ in 0..20 {
+        let job = client.tool("solve_run", json!({"path":path,"destination":output}));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let result = client.tool("job_status", job.clone());
+            assert_eq!(result["state"], "running", "{result}");
+            if matches!(
+                result["progress"]["event"].as_str(),
+                Some("iteration" | "residual")
+            ) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "solver never started: {result}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let name = fs::read_dir(&project.root)
+            .unwrap()
+            .flatten()
+            .find_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                name.starts_with("isogaze-solve-").then_some(name)
+            })
+            .unwrap();
+        let start = Instant::now();
+        let ack = client.tool("job_cancel", job.clone());
+        acknowledgement.push(start.elapsed());
+        assert_eq!(ack["state"], "cancel_requested", "{ack}");
+        let final_status = client.complete(job);
+        stop.push(start.elapsed());
+        assert_eq!(final_status["state"], "cancelled", "{final_status}");
+        let inspect = Command::new("docker")
+            .args(["container", "inspect", &name])
+            .output()
+            .unwrap();
+        assert!(!inspect.status.success());
+        assert!(String::from_utf8_lossy(&inspect.stderr).contains("No such container"));
+        let process_list = Command::new("ps").args(["-axo", "args="]).output().unwrap();
+        assert!(process_list.status.success());
+        assert!(
+            !String::from_utf8_lossy(&process_list.stdout)
+                .lines()
+                .any(|line| line.contains("start --attach") && line.ends_with(&name))
+        );
+        assert!(!project.root.join(name).exists());
+        assert!(!output.exists());
+        assert_eq!(fs::read_to_string(&prior).unwrap(), "prior");
+    }
+    acknowledgement.sort_unstable();
+    stop.sort_unstable();
+    eprintln!(
+        "B09 solver n=20 ack p95={:?}, stop p95={:?}, stop max={:?}",
+        acknowledgement[18], stop[18], stop[19]
+    );
+    assert!(acknowledgement[18] <= Duration::from_millis(100));
+    assert!(stop[19] <= Duration::from_secs(5));
 }

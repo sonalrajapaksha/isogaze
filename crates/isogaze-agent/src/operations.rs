@@ -8,7 +8,7 @@ use std::{
 use isogaze_core::{
     Dataset,
     adapter::{AdapterConfig, AdapterFormat, AdapterRequest, inspect_adapter, read_adapter},
-    admission::ProductBudgets,
+    admission::{ProductBudgets, SourceAdmission, SourceEstimate},
     catalog::{VtuCatalog, catalog_vtu_ascii},
     execution::{ExecutionOutput, estimate_graph_peak_bytes, execute_graph_admitted},
     export::{
@@ -17,12 +17,13 @@ use isogaze_core::{
     },
     graph::{CancellationToken, GraphRevision, Node, NodeId, Operation},
     project::{LoadedProject, SourceKind},
+    resources::Resources,
     vtk_multiblock::MultiblockCatalog,
     vtk_series::{
         PointScalarHistory, SourceGeneration, catalog_vtu_series,
         read_selected_vtu_frame_projected, read_vtu_series,
     },
-    vtk_stream::{DEFAULT_TILE_VALUES, stream_field_stats},
+    vtk_stream::{DEFAULT_TILE_VALUES, FieldStats, stream_field_stats},
     vtk_xml::read_vtu_ascii_projected_reader,
     workflow::{execute_workflow, open_source_admitted},
 };
@@ -30,6 +31,7 @@ use serde_json::{Value, json};
 
 use crate::{
     ErrorCode, ExportArgs, ExportFormat, HistorySample, InspectArgs, ToolError, ValidateArgs,
+    scope::AdapterAccess,
 };
 
 pub(crate) const SAMPLE_LIMIT: usize = 256;
@@ -50,12 +52,100 @@ fn format(path: &Path, requested: Option<&str>) -> Result<Option<AdapterFormat>,
     }
 }
 
-pub(crate) fn inspect(args: InspectArgs, token: &CancellationToken) -> Result<Value, ToolError> {
+pub(crate) fn adapter_config(access: AdapterAccess) -> Result<AdapterConfig, ToolError> {
+    let mut config = AdapterConfig::discover_default().map_err(ToolError::adapter)?;
+    if let AdapterAccess::Confined(roots) = access {
+        config.readable_roots = Some(roots);
+    }
+    Ok(config)
+}
+
+fn require_adapter(config: Option<&AdapterConfig>) -> Result<&AdapterConfig, ToolError> {
+    config.ok_or_else(|| {
+        ToolError::new(
+            ErrorCode::PermissionDenied,
+            "Adapter access was not authorized",
+        )
+    })
+}
+
+fn adapter_catalog(
+    config: &AdapterConfig,
+    format: AdapterFormat,
+    path: &Path,
+    budget: &ProductBudgets,
+    token: &CancellationToken,
+) -> Result<isogaze_core::adapter::AdapterCatalog, ToolError> {
+    let _lease = budget
+        .reserve(
+            Resources {
+                memory: config.memory_reservation,
+                disk: config.output_limit.min(256 * 1024) + 64 * 1024,
+                ..Resources::default()
+            },
+            "adapter catalog",
+        )
+        .map_err(ToolError::admission)?;
+    inspect_adapter(config, format.as_str(), path, token).map_err(ToolError::adapter)
+}
+
+fn adapter_dataset(
+    config: &AdapterConfig,
+    mut request: AdapterRequest,
+    budget: &ProductBudgets,
+    token: &CancellationToken,
+    warnings: &mut Vec<String>,
+) -> Result<(Dataset, SourceAdmission), ToolError> {
+    if request.block.is_none() {
+        request.block = match AdapterFormat::parse(&request.format) {
+            Some(AdapterFormat::OpenFoam | AdapterFormat::OpenFoamDecomposed) => {
+                Some("internalMesh".into())
+            }
+            Some(AdapterFormat::Exodus) => {
+                adapter_catalog(
+                    config,
+                    AdapterFormat::Exodus,
+                    &request.source,
+                    budget,
+                    token,
+                )?
+                .default_block
+            }
+            _ => None,
+        };
+    }
+    let generation = SourceGeneration::default();
+    let result = read_adapter(
+        config,
+        &request,
+        budget.budget(),
+        token,
+        &generation,
+        generation.current(),
+    )
+    .map_err(ToolError::adapter)?;
+    if let Some(reported) = result.metadata["warnings"].as_array() {
+        warnings.extend(reported.iter().filter_map(Value::as_str).map(String::from));
+    }
+    let lease = budget
+        .admit_estimate(
+            SourceEstimate::from_dataset(&result.dataset),
+            1,
+            "decoded adapter dataset",
+        )
+        .map_err(ToolError::admission)?;
+    Ok((result.dataset, lease))
+}
+
+pub(crate) fn inspect(
+    args: InspectArgs,
+    config: Option<&AdapterConfig>,
+    budget: &ProductBudgets,
+    token: &CancellationToken,
+) -> Result<Value, ToolError> {
     let path = args.path;
     if let Some(format) = format(&path, args.format.as_deref())? {
-        let config = AdapterConfig::discover_default().map_err(ToolError::adapter)?;
-        let catalog =
-            inspect_adapter(&config, format.as_str(), &path, token).map_err(ToolError::adapter)?;
+        let catalog = adapter_catalog(require_adapter(config)?, format, &path, budget, token)?;
         return Ok(
             json!({"source_kind":catalog.format,"backend":catalog.backend,"version":catalog.version,
             "times":catalog.times.iter().take(SAMPLE_LIMIT).collect::<Vec<_>>(),"default_block":catalog.default_block,
@@ -109,8 +199,10 @@ fn is_multiblock(path: &Path) -> bool {
 
 pub(crate) fn validate(
     args: ValidateArgs,
+    config: Option<&AdapterConfig>,
     budget: &ProductBudgets,
     token: &CancellationToken,
+    warnings: &mut Vec<String>,
 ) -> Result<Value, ToolError> {
     let path = args.path;
     let projection: Vec<_> = args
@@ -125,38 +217,18 @@ pub(crate) fn validate(
         .collect();
     let fields = (!projection.is_empty()).then_some(projection);
     if let Some(format) = format(&path, args.format.as_deref())? {
-        let config = AdapterConfig::discover_default().map_err(ToolError::adapter)?;
-        let block = match (args.block, format) {
-            (None, AdapterFormat::OpenFoam | AdapterFormat::OpenFoamDecomposed) => {
-                Some("internalMesh".into())
-            }
-            (None, AdapterFormat::Exodus) => {
-                inspect_adapter(&config, format.as_str(), &path, token)
-                    .map_err(ToolError::adapter)?
-                    .default_block
-            }
-            (given, _) => given,
-        };
         let request = AdapterRequest {
             format: format.as_str().into(),
             source: path.clone(),
-            block,
+            block: args.block,
             object_kind: args.object_kind,
             time: args.time,
             fields,
             extent: None,
         };
-        let generation = SourceGeneration::default();
-        let result = read_adapter(
-            &config,
-            &request,
-            budget.budget(),
-            token,
-            &generation,
-            generation.current(),
-        )
-        .map_err(ToolError::adapter)?;
-        return Ok(dataset_value(&path, &result.dataset));
+        let (dataset, _lease) =
+            adapter_dataset(require_adapter(config)?, request, budget, token, warnings)?;
+        return Ok(dataset_value(&path, &dataset));
     }
     match SourceKind::from_path(&path) {
         Some(SourceKind::Vtu) => {
@@ -254,10 +326,11 @@ fn dataset_value(path: &Path, data: &Dataset) -> Value {
 
 pub(crate) fn operator(
     path: &Path,
-    frame: usize,
     operation: Operation,
+    config: Option<&AdapterConfig>,
     budget: &ProductBudgets,
     token: &CancellationToken,
+    warnings: &mut Vec<String>,
 ) -> Result<(Value, u64), ToolError> {
     let (dataset, _lease) = match SourceKind::from_path(path) {
         Some(SourceKind::Vtu) => {
@@ -269,15 +342,29 @@ pub(crate) fn operator(
         }
         Some(SourceKind::Pvd) => {
             let lease = budget.admit_pvd_frame(path).map_err(ToolError::admission)?;
-            let selected = read_selected_vtu_frame_projected(path, frame, frame as u64 + 1, None)
-                .map_err(ToolError::series)?;
+            let selected =
+                read_selected_vtu_frame_projected(path, 0, 1, None).map_err(ToolError::series)?;
             (selected.frame.dataset, lease)
         }
         _ => {
-            return Err(ToolError::new(
-                ErrorCode::Unsupported,
-                "Operators require VTU or PVD",
-            ));
+            let format = AdapterFormat::detect_from_path(path).ok_or_else(|| {
+                ToolError::new(ErrorCode::Unsupported, "Unsupported operator source")
+            })?;
+            adapter_dataset(
+                require_adapter(config)?,
+                AdapterRequest {
+                    format: format.as_str().into(),
+                    source: path.to_path_buf(),
+                    block: None,
+                    object_kind: None,
+                    time: None,
+                    fields: None,
+                    extent: None,
+                },
+                budget,
+                token,
+                warnings,
+            )?
         }
     };
     let generation = dataset.source_generation;
@@ -369,8 +456,10 @@ pub(crate) fn operator(
 
 pub(crate) fn stats(
     args: crate::FieldArgs,
+    config: Option<&AdapterConfig>,
     budget: &ProductBudgets,
     token: &CancellationToken,
+    warnings: &mut Vec<String>,
 ) -> Result<Value, ToolError> {
     let tile = args.tile_values.unwrap_or(DEFAULT_TILE_VALUES);
     if (tile as u64).checked_mul(8).is_none() {
@@ -380,6 +469,38 @@ pub(crate) fn stats(
         ));
     }
     let assoc = args.association.into();
+    if let Some(format) = AdapterFormat::detect_from_path(&args.path) {
+        let (data, _lease) = adapter_dataset(
+            require_adapter(config)?,
+            AdapterRequest {
+                format: format.as_str().into(),
+                source: args.path.clone(),
+                block: None,
+                object_kind: None,
+                time: None,
+                fields: Some(vec![(assoc, args.field.clone())]),
+                extent: None,
+            },
+            budget,
+            token,
+            warnings,
+        )?;
+        let field = data.field(assoc, &args.field).ok_or_else(|| {
+            ToolError::new(
+                ErrorCode::InvalidInput,
+                format!("Missing field {}", args.field),
+            )
+        })?;
+        let stats = FieldStats::from_buffer(&field.values, token).map_err(ToolError::stream)?;
+        return Ok(
+            json!({"status":"passed","file":args.path,"field":args.field,
+            "association":association(assoc),"components":field.components,"count":stats.count,
+            "min":stats.min,"max":stats.max,"sum":stats.sum,"mean":stats.mean(),
+            "non_finite":stats.non_finite,"file_bytes":fs::metadata(&args.path).map_err(ToolError::io)?.len(),
+            "tile_kind":"adapter-decoded","bytes_read":null,"tile_bytes":null,"reserved":null,
+            "gpu_before":null,"gpu_during":null}),
+        );
+    }
     let (report, _) = stream_field_stats(&args.path, assoc, &args.field, budget, tile, token)
         .map_err(ToolError::stream)?;
     let stats = report.stats;
@@ -437,6 +558,12 @@ pub(crate) fn project(loaded: LoadedProject) -> Result<Value, ToolError> {
         .map_err(|error| ToolError::new(ErrorCode::ToolFailed, error.to_string()))?;
     value["source_fingerprint_matches"] = json!(loaded.source_fingerprint_matches);
     value["observed_source_sha256"] = json!(loaded.observed_source_sha256);
+    if let Ok(report) = isogaze_verify::VerificationReport::read_project(&loaded) {
+        value["verification_verdict"] = json!(report.verdict);
+    }
+    if let Ok(report) = isogaze_verify::VerificationReport::read_solver_project(&loaded.project) {
+        value["latest_solve_verification_verdict"] = json!(report.verdict);
+    }
     Ok(value)
 }
 
@@ -502,15 +629,17 @@ pub(crate) fn export(
     })?;
     artifact.path = dest;
     let p = artifact.provenance;
-    Ok(
-        json!({"status":"exported","project":path,"revision":out.revision,"graph_signature":out.graph_signature,"quality":out.quality.as_str(),
+    let mut data = json!({"status":"exported","project":path,"revision":out.revision,"graph_signature":out.graph_signature,"quality":out.quality.as_str(),
         "artifacts":[{"path":artifact.path,"format":artifact.format.as_str(),"bytes":artifact.bytes,"sha256":artifact.sha256,
             "provenance":{"software_version":p.software_version,"schema_version":p.schema_version,"source_path":p.source_path,
                 "source_sha256":p.source_sha256,"revision":p.revision,"graph_signature":p.graph_signature,"field":p.field,
                 "association":p.association,"dtype":p.dtype,"precision":p.precision,"backend":p.backend,
                 "requested_quality":p.requested_quality,"effective_quality":p.effective_quality,"resolution":p.resolution,
-                "dpi":p.dpi,"sample_count":p.sample_count}}]}),
-    )
+                "dpi":p.dpi,"sample_count":p.sample_count}}]});
+    if let Ok(report) = isogaze_verify::VerificationReport::read_project(&loaded) {
+        data["verification_verdict"] = json!(report.verdict);
+    }
+    Ok(data)
 }
 
 struct ExportStage(PathBuf);

@@ -42,8 +42,9 @@ const EXIT_UNSUPPORTED: u8 = 3;
 const EXIT_CANCELLED: u8 = 4;
 const EXIT_RUNTIME_IO: u8 = 5;
 const EXIT_REFUSED: u8 = 6;
+const EXIT_VERIFICATION_FAILED: u8 = 7;
 
-const USAGE: &str = "usage: isogaze agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
+const USAGE: &str = "usage: isogaze verify <result-or-project> [--project <manifest>] | solve <case.json> [--out <result.json>] [--project <manifest>] | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
 
 #[derive(Debug)]
 struct CliError {
@@ -350,6 +351,9 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
             }
             _ => Err(CliError::invalid(USAGE)),
         },
+        "verify" => verify(rest),
+
+        "solve" => solve(rest),
         "demo" if rest.is_empty() => demo(),
         "inspect" if !rest.is_empty() => inspect(rest),
         "validate" if !rest.is_empty() => validate(rest),
@@ -362,6 +366,135 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
         "benchmark" if !rest.is_empty() => benchmark(rest),
         _ => Err(CliError::invalid(USAGE)),
     }
+}
+
+fn verify(args: &[String]) -> Result<(), CliError> {
+    use isogaze_core::project::LoadedProject;
+    use isogaze_verify::{Verdict, VerificationReport, VerificationRequest};
+
+    let (input, destination) = match args {
+        [input] => (input, None),
+        [input, flag, destination] if flag == "--project" => (input, Some(destination)),
+        _ => return Err(CliError::invalid(USAGE)),
+    };
+    let raw = std::fs::read(input).map_err(|error| CliError {
+        code: EXIT_RUNTIME_IO,
+        message: error.to_string(),
+    })?;
+    let value: serde_json::Value =
+        serde_json::from_slice(&raw).map_err(|error| CliError::invalid(error.to_string()))?;
+    let report = if value.get("inputs").is_some() {
+        let request: VerificationRequest =
+            serde_json::from_value(value).map_err(|error| CliError::invalid(error.to_string()))?;
+        let report = request
+            .run()
+            .map_err(|error| CliError::invalid(error.to_string()))?;
+        if let Some(path) = destination {
+            let loaded = PreviewProject::load_safe(path).map_err(CliError::from_project)?;
+            report
+                .store_project(loaded)
+                .map_err(|error| CliError::invalid(error.to_string()))?;
+        }
+        report
+    } else if destination.is_none() && value.get("dataset").is_some() {
+        let report: VerificationReport =
+            serde_json::from_value(value["verification_report"].clone())
+                .map_err(|error| CliError::invalid(error.to_string()))?;
+        report
+            .validate()
+            .map_err(|error| CliError::invalid(error.to_string()))?;
+        report
+    } else if destination.is_none() {
+        let loaded: LoadedProject =
+            PreviewProject::load_safe(input).map_err(CliError::from_project)?;
+        match VerificationReport::read_solver_project(&loaded.project) {
+            Err(isogaze_verify::ReportError::MissingReport) => {
+                VerificationReport::read_project(&loaded)
+            }
+            result => result,
+        }
+        .map_err(|error| CliError::invalid(error.to_string()))?
+    } else {
+        return Err(CliError::invalid(
+            "--project requires a verification result input",
+        ));
+    };
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&report)
+            .map_err(|error| CliError::invalid(error.to_string()))?
+    );
+    if report.verdict == Verdict::Fail {
+        return Err(CliError {
+            code: EXIT_VERIFICATION_FAILED,
+            message: "Verification failed".into(),
+        });
+    }
+    Ok(())
+}
+
+fn solve(args: &[String]) -> Result<(), CliError> {
+    use isogaze_pipeline::{Case, DISK_BYTES, Docker, MEMORY_BYTES, SolveLimits};
+
+    let map_error = |error: isogaze_pipeline::SolveError| CliError {
+        code: EXIT_RUNTIME_IO,
+        message: error.to_string(),
+    };
+    let [case, options @ ..] = args else {
+        return Err(CliError::invalid(USAGE));
+    };
+    let mut output = None;
+    let mut project = None;
+    for option in options.chunks(2) {
+        match option {
+            [flag, path] if flag == "--out" && output.is_none() => output = Some(path),
+            [flag, path] if flag == "--project" && project.is_none() => project = Some(path),
+            _ => return Err(CliError::invalid(USAGE)),
+        }
+    }
+    let load_project = || {
+        project
+            .map(PreviewProject::load_safe)
+            .transpose()
+            .map_err(CliError::from_project)
+    };
+    load_project()?;
+    let case = Case::read(Path::new(case)).map_err(map_error)?;
+    let budgets = product_budgets()?;
+    let _lease = budgets
+        .reserve(
+            isogaze_core::resources::Resources {
+                memory: MEMORY_BYTES * 2,
+                disk: DISK_BYTES,
+                shared: 0,
+            },
+            "solver and Docker client",
+        )
+        .map_err(CliError::from_admission)?;
+    let token = isogaze_core::graph::CancellationToken::default();
+    let result = Docker::local()
+        .and_then(|docker| {
+            docker.execute(
+                &case.stage()?,
+                &case,
+                &env::temp_dir(),
+                SolveLimits::default(),
+                &token,
+            )
+        })
+        .map_err(map_error)?;
+    let destination = output.map(PathBuf::from);
+    if let Some(path) = &destination {
+        result.publish(path, &token).map_err(map_error)?;
+    }
+    if let Some(loaded) = load_project()? {
+        result
+            .verification_report
+            .store_solver_project(loaded.project, &loaded.project_path)
+            .map_err(|error| CliError::invalid(error.to_string()))?;
+    }
+    println!("{}", serde_json::json!(result.summary(destination)));
+    Ok(())
 }
 
 fn product_budgets() -> Result<ProductBudgets, CliError> {

@@ -9,3 +9,15 @@ Requires Phase 05. Use [connectors](../docs/pipeline/connectors.md), [verificati
 5. Produce verification reports stored in the project, printed by `isogaze verify` and returned by the `solve_run`, `verify_run` and `verify_report` tools.
 
 Exit with both solvers run locally from the CLI and through MCP on reference cases, a verification report attached to each result, B16 passing for every P0 check, and B09 cancellation for solver processes.
+
+[Phase 06 status and exit evidence](../docs/product/phase-06-status.md)
+
+Carried to Phase 07:
+
+- The workbench report panel.
+- A graph executor that schedules Solve and Verify as separate stages. The
+  solver connectors run verification inside the CLI and MCP solve path today.
+- The gmsh connector and broader case generation.
+- The B15 full mesh, solve and verification loop measurement.
+- Windows filesystem confinement and process-tree supervision, and runtime
+  coverage on Linux x86-64 and further macOS versions.
