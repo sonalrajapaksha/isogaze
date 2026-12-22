@@ -18,6 +18,7 @@ const RECORD_FILE: &str = "record.json";
 const RECORD_BYTES: u64 = 64 * 1024;
 const LOCK_FILE: &str = "lock";
 const STAGED_PREFIX: &str = "staged-";
+const ACTIVE_STAGING_FILE: &str = "active-staging.json";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -225,6 +226,117 @@ impl StageStore {
         self.root.join(stage.directory())
     }
 
+    pub(crate) fn set_active_staging(&self, staging_root: &Path) -> Result<(), SolveError> {
+        let payload = serde_json::json!({ "staging_root": staging_root });
+        let staged = tempfile::Builder::new()
+            .prefix(STAGED_PREFIX)
+            .tempfile_in(&self.root)?;
+        serde_json::to_writer(staged.as_file(), &payload)
+            .map_err(|error| SolveError::Failed(error.to_string()))?;
+        staged.as_file().sync_all()?;
+        staged
+            .persist(self.root.join(ACTIVE_STAGING_FILE))
+            .map_err(|error| error.error)?;
+        Ok(())
+    }
+
+    pub(crate) fn clear_active_staging(&self) {
+        let _ = fs::remove_file(self.root.join(ACTIVE_STAGING_FILE));
+    }
+
+    pub fn has_abandoned_containers(&self) -> bool {
+        self.root.join(ACTIVE_STAGING_FILE).is_file()
+    }
+
+    pub fn recover_containers(
+        &self,
+        docker: &crate::Docker,
+    ) -> Result<Vec<crate::docker::RecoveredStaging>, SolveError> {
+        let active_file = self.root.join(ACTIVE_STAGING_FILE);
+        let Some(staging_root) = read_active_staging(&active_file) else {
+            let _ = fs::remove_file(&active_file);
+            return Ok(Vec::new());
+        };
+        let recovered = docker.recover_orphaned_staging(&staging_root)?;
+        let _ = fs::remove_dir_all(&staging_root);
+        let _ = fs::remove_file(&active_file);
+        Ok(recovered)
+    }
+
+    pub fn invalidate_from(&self, stage: StageName) -> Result<Vec<StageName>, SolveError> {
+        let cutoff = StageName::ALL
+            .iter()
+            .position(|&s| s == stage)
+            .unwrap_or(StageName::ALL.len());
+        let intact = self.intact();
+        let kept: Vec<StageRecord> = intact
+            .into_iter()
+            .filter(|record| {
+                StageName::ALL
+                    .iter()
+                    .position(|&s| s == record.stage)
+                    .is_some_and(|idx| idx < cutoff)
+            })
+            .collect();
+        let mut invalidated = Vec::new();
+        for &target in &StageName::ALL[cutoff..] {
+            let dir = self.directory(target);
+            match fs::symlink_metadata(&dir) {
+                Ok(meta) if meta.is_dir() => {
+                    fs::remove_dir_all(&dir)?;
+                    invalidated.push(target);
+                }
+                Ok(_) => {
+                    fs::remove_file(&dir)?;
+                    invalidated.push(target);
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        self.save(&kept)?;
+        Ok(invalidated)
+    }
+
+    pub fn inspect_intact(root: &Path) -> Vec<StageName> {
+        let mut bytes = Vec::new();
+        let stored: StoreRecord = File::open(root.join(RECORD_FILE))
+            .and_then(|file| file.take(RECORD_BYTES).read_to_end(&mut bytes))
+            .ok()
+            .and_then(|_| serde_json::from_slice(&bytes).ok())
+            .filter(|record: &StoreRecord| record.version == RECORD_VERSION)
+            .unwrap_or_default();
+        stored
+            .stages
+            .into_iter()
+            .zip(StageName::ALL)
+            .take_while(|(record, stage)| {
+                record.stage == *stage
+                    && tree_sha256(&root.join(stage.directory()))
+                        .is_ok_and(|digest| digest == record.artifact_sha256)
+            })
+            .map(|(record, _)| record.stage)
+            .collect()
+    }
+
+    pub fn inspect_abandoned_containers(root: &Path) -> Vec<String> {
+        let Some(staging_root) = read_active_staging(&root.join(ACTIVE_STAGING_FILE)) else {
+            return Vec::new();
+        };
+        let Ok(entries) = fs::read_dir(&staging_root) else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                crate::docker::is_managed_staging_dir_name(&name).then_some(name)
+            })
+            .collect();
+        names.sort_unstable();
+        names
+    }
+
     pub(crate) fn intact(&self) -> Vec<StageRecord> {
         let mut bytes = Vec::new();
         let stored: StoreRecord = File::open(self.root.join(RECORD_FILE))
@@ -309,11 +421,20 @@ impl StageStore {
     }
 }
 
+fn read_active_staging(path: &Path) -> Option<PathBuf> {
+    let raw = fs::read(path).ok()?;
+    let value: serde_json::Value = serde_json::from_slice(&raw).ok()?;
+    value
+        .get("staging_root")
+        .and_then(|v| v.as_str())
+        .map(PathBuf::from)
+}
+
 fn holds_only_an_interrupted_open(root: &Path) -> io::Result<bool> {
     for entry in fs::read_dir(root)? {
         let name = entry?.file_name();
         let name = name.to_string_lossy();
-        if name != LOCK_FILE && !name.starts_with(STAGED_PREFIX) {
+        if name != LOCK_FILE && name != ACTIVE_STAGING_FILE && !name.starts_with(STAGED_PREFIX) {
             return Ok(false);
         }
     }
