@@ -2,7 +2,7 @@
   "version": 1,
   "geometry": "pipe.step",
   "solver": "open_foam",
-  "maximum_size_m": 0.0012,
+  "maximum_size_m": 0.0008,
   "boundaries": [
     { "name": "inlet", "select": { "by": "plane", "axis": "x", "at_m": 0.0 } },
     { "name": "outlet", "select": { "by": "plane", "axis": "x", "at_m": 0.1 } },

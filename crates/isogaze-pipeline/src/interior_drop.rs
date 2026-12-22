@@ -246,9 +246,8 @@ mod tests {
             .max()
             .unwrap();
         let dataset = |value: &dyn Fn(usize) -> f64| {
-            let values: String = (0..cells).map(|cell| format!("{} ", value(cell))).collect();
-            let vtu = format!("<CellData><DataArray Name='p'>{values}</DataArray>");
-            mesh.decomposed_dataset(1, &vtu, &[("p", 1)]).unwrap()
+            let values = (0..cells).map(|cell| value(cell) as f32).collect();
+            mesh.decomposed_dataset(1, &[("p", 1, values)]).unwrap()
         };
         let duct = StraightDuct {
             start: [0.; 3],

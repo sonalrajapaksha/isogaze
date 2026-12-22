@@ -8,15 +8,68 @@ use std::{f64::consts::PI, fs, time::Duration};
 
 const EDGES_PER_TURN: f64 = 56.;
 const DIAMETERS_PER_LAYER_TIMES_EDGES: f64 = 25.;
-const TETRAHEDRA_ACROSS_DIAMETER: f64 = 8.;
+const TETRAHEDRA_ACROSS_DIAMETER: f64 = 16.;
+const ITERATIONS: u32 = 400;
+const FAST_ITERATIONS: u32 = 600;
+const FAST_REYNOLDS: f64 = 400.;
 const ELEMENTS_THROUGH_THINNEST_SIDE: f64 = 2.;
 const SQUARE_DUCT_GRADIENT: f64 = 28.454;
 const DEVELOPED: std::ops::Range<f64> = 0.7..0.95;
 const LIMITS: SolveLimits = SolveLimits {
-    wall_time: Duration::from_secs(600),
+    wall_time: Duration::from_secs(1200),
 };
 
 type Vector = [f64; 3];
+
+fn iterations(reynolds: f64) -> u32 {
+    if reynolds > FAST_REYNOLDS {
+        FAST_ITERATIONS
+    } else {
+        ITERATIONS
+    }
+}
+
+fn slope(samples: &[(f64, f64)]) -> f64 {
+    let count = samples.len() as f64;
+    let mean_x = samples.iter().map(|(x, _)| x).sum::<f64>() / count;
+    let mean_y = samples.iter().map(|(_, y)| y).sum::<f64>() / count;
+    let rise: f64 = samples
+        .iter()
+        .map(|(x, y)| (x - mean_x) * (y - mean_y))
+        .sum();
+    rise / samples
+        .iter()
+        .map(|(x, _)| (x - mean_x).powi(2))
+        .sum::<f64>()
+}
+
+fn pressures(result: &SolveResult) -> Vec<(Vector, f64)> {
+    let dataset = &result.solution.dataset;
+    let pressure = dataset
+        .fields
+        .iter()
+        .find(|field| field.name == "p")
+        .unwrap();
+    let mut start = 0;
+    dataset
+        .cells
+        .offsets
+        .iter()
+        .enumerate()
+        .map(|(cell, &end)| {
+            let nodes = &dataset.cells.connectivity[start as usize..end as usize];
+            start = end;
+            let sum = nodes.iter().fold([0.; 3], |sum, &node| {
+                let point = dataset.points[node as usize];
+                std::array::from_fn(|axis| sum[axis] + point[axis])
+            });
+            (
+                sum.map(|value| value / nodes.len() as f64),
+                pressure.values.value_f64(cell).unwrap(),
+            )
+        })
+        .collect()
+}
 
 fn dot(a: Vector, b: Vector) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
@@ -50,6 +103,16 @@ struct Duct {
     density: f64,
     viscosity: f64,
     axis: Vector,
+}
+
+struct Bend {
+    name: &'static str,
+    radius: f64,
+    bend_radius: f64,
+    reynolds: f64,
+    density: f64,
+    viscosity: f64,
+    fitted_turn: std::ops::Range<f64>,
 }
 
 #[derive(Clone, Copy)]
@@ -174,6 +237,7 @@ impl Duct {
         document["fluid"]["density_kg_m3"] = self.density.into();
         document["fluid"]["kinematic_viscosity_m2_s"] = self.viscosity.into();
         document["boundaries"][0]["mean_velocity_m_s"] = self.speed().into();
+        document["solver"]["iterations"] = iterations(self.reynolds).into();
         if self.uniform_inlet {
             document["boundaries"][0]["profile"] = "uniform".into();
             document.as_object_mut().unwrap().remove("reference");
@@ -249,36 +313,103 @@ impl Duct {
     }
 
     fn developed_gradient(&self, result: &SolveResult) -> f64 {
-        let dataset = &result.solution.dataset;
-        let pressure = dataset
-            .fields
-            .iter()
-            .find(|field| field.name == "p")
-            .unwrap();
         let axis = unit(self.axis);
-        let mut start = 0;
-        let mut samples = Vec::new();
-        for (cell, &end) in dataset.cells.offsets.iter().enumerate() {
-            let nodes = &dataset.cells.connectivity[start as usize..end as usize];
-            start = end;
-            let along = nodes
-                .iter()
-                .map(|&node| dot(dataset.points[node as usize], axis))
-                .sum::<f64>()
-                / nodes.len() as f64;
-            if DEVELOPED.contains(&(along / self.length())) {
-                samples.push((along, pressure.values.value_f64(cell).unwrap()));
-            }
+        let samples: Vec<_> = pressures(result)
+            .into_iter()
+            .map(|(centre, pressure)| (dot(centre, axis), pressure))
+            .filter(|(along, _)| DEVELOPED.contains(&(along / self.length())))
+            .collect();
+        -self.density * slope(&samples)
+    }
+}
+
+impl Bend {
+    fn geometry(&self) -> String {
+        format!(
+            "SetFactory(\"OpenCASCADE\");\nTorus(1) = {{0, 0, 0, {bend:e}, {r:e}, Pi}};\nCylinder(2) = {{{bend:e}, {inlet:e}, 0, 0, {:e}, 0, {r:e}}};\nCylinder(3) = {{{:e}, {outlet:e}, 0, 0, {:e}, 0, {r:e}}};\nBooleanFragments{{ Volume{{1}}; Delete; }}{{ Volume{{2, 3}}; Delete; }}\n",
+            -self.inlet_end(),
+            -self.bend_radius,
+            -self.outlet_end(),
+            bend = self.bend_radius,
+            r = self.radius,
+            inlet = self.inlet_end(),
+            outlet = self.outlet_end(),
+        )
+    }
+
+    fn inlet_end(&self) -> f64 {
+        -4. * self.radius
+    }
+
+    fn outlet_end(&self) -> f64 {
+        -6. * self.radius
+    }
+
+    fn request(&self) -> Value {
+        json!({
+            "boundaries": [
+                {"name": "inlet", "select": {"by": "plane", "axis": "y", "at_m": self.inlet_end()}},
+                {"name": "outlet", "select": {"by": "plane", "axis": "y", "at_m": self.outlet_end()}},
+                {"name": "wall", "select": {"by": "remaining"}}
+            ],
+            "volumes": [{"name": "fluid", "select": {"by": "remaining"}}]
+        })
+    }
+
+    fn ito_gradient(&self) -> f64 {
+        let dean = self.reynolds * (self.radius / self.bend_radius).sqrt();
+        let speed = self.reynolds * self.viscosity / (2. * self.radius);
+        let straight = 8. * self.density * self.viscosity * speed / self.radius.powi(2);
+        straight * 21.5 * dean / (1.56 + dean.log10()).powf(5.73)
+    }
+
+    fn solve(&self, across_diameter: f64) -> Option<(f64, f64)> {
+        let mut document: Value = serde_json::from_str(Template::LaminarPipe.document()).unwrap();
+        document["fluid"]["density_kg_m3"] = self.density.into();
+        document["fluid"]["kinematic_viscosity_m2_s"] = self.viscosity.into();
+        document["boundaries"][0]["mean_velocity_m_s"] =
+            (self.reynolds * self.viscosity / (2. * self.radius)).into();
+        document["solver"]["iterations"] = iterations(self.reynolds).into();
+        document.as_object_mut().unwrap().remove("reference");
+        let (cells, result) = mesh_and_solve(
+            &self.geometry(),
+            2. * self.radius / across_diameter,
+            Solver::OpenFoam,
+            self.request(),
+            &document,
+        )?;
+        let Evidence::Pipe {
+            pressure_drop_pa, ..
+        } = result.solution.evidence
+        else {
+            panic!()
+        };
+        let samples: Vec<_> = pressures(&result)
+            .into_iter()
+            .map(|([x, y, _], pressure)| (y.atan2(x), pressure))
+            .filter(|(turn, _)| self.fitted_turn.contains(turn))
+            .map(|(turn, pressure)| (turn * self.bend_radius, pressure))
+            .collect();
+        let gradient = -self.density * slope(&samples);
+        println!(
+            "HELD {} across {across_diameter} cells {cells} verdict {:?} total {pressure_drop_pa:.6} Pa bend gradient against Ito {:+.3}% solver {} ms peak {:?} MiB",
+            self.name,
+            result.verification_report.verdict,
+            100. * (gradient / self.ito_gradient() - 1.),
+            result.solution.provenance.solver_wall_ms,
+            result
+                .solution
+                .provenance
+                .container_peak_bytes
+                .map(|bytes| bytes >> 20),
+        );
+        for check in &result.verification_report.checks {
+            println!(
+                "  {} {:?} {}",
+                check.id, check.outcome.verdict, check.outcome.reason
+            );
         }
-        let count = samples.len() as f64;
-        let mean_x = samples.iter().map(|(x, _)| x).sum::<f64>() / count;
-        let mean_p = samples.iter().map(|(_, p)| p).sum::<f64>() / count;
-        let rise: f64 = samples
-            .iter()
-            .map(|(x, p)| (x - mean_x) * (p - mean_p))
-            .sum();
-        let run: f64 = samples.iter().map(|(x, _)| (x - mean_x).powi(2)).sum();
-        -self.density * rise / run
+        Some((pressure_drop_pa, gradient))
     }
 }
 
@@ -507,9 +638,11 @@ fn viscous_pipe() {
 }
 
 #[test]
-#[ignore = "held out"]
 fn short_air_pipe() {
-    SHORT_AIR_PIPE.solve();
+    let Some(error) = SHORT_AIR_PIPE.solve() else {
+        return;
+    };
+    assert!(error.abs() < 0.005);
 }
 
 #[test]
@@ -575,9 +708,11 @@ fn fast_water_pipe_on_tetrahedra() {
 }
 
 #[test]
-#[ignore = "held out"]
 fn deep_beam() {
-    DEEP_BEAM.solve();
+    let Some((error, _)) = DEEP_BEAM.solve() else {
+        return;
+    };
+    assert!(error.abs() < 0.008);
 }
 
 #[test]
@@ -596,4 +731,122 @@ fn flat_beam() {
 #[ignore = "held out"]
 fn slender_beam() {
     SLENDER_BEAM.solve();
+}
+
+const THIN_OIL_PIPE: Duct = Duct {
+    name: "thin-oil-pipe",
+    cells: Cells::Tetrahedra,
+    half_width: 0.0035,
+    slenderness: 8.,
+    reynolds: 60.,
+    density: 850.,
+    viscosity: 4e-6,
+    axis: [2., -1., 2.],
+    ..REFERENCE_PIPE
+};
+
+const WIDE_AIR_PIPE: Duct = Duct {
+    name: "wide-air-pipe",
+    cells: Cells::Tetrahedra,
+    half_width: 0.012,
+    slenderness: 10.,
+    reynolds: 500.,
+    density: 1.2,
+    viscosity: 1.5e-5,
+    axis: [0., 0., -1.],
+    ..REFERENCE_PIPE
+};
+
+const NARROW_WATER_PIPE: Duct = Duct {
+    name: "narrow-water-pipe",
+    cells: Cells::Tetrahedra,
+    half_width: 0.0015,
+    slenderness: 12.,
+    reynolds: 1200.,
+    density: 998.,
+    axis: [1., 1., 1.],
+    ..REFERENCE_PIPE
+};
+
+const SWEPT_FAST_PIPE: Duct = Duct {
+    name: "swept-fast-pipe",
+    half_width: 0.0025,
+    slenderness: 12.,
+    reynolds: 1000.,
+    density: 998.,
+    axis: [1., -1., 0.],
+    ..REFERENCE_PIPE
+};
+
+const SWEPT_LONG_PIPE: Duct = Duct {
+    name: "swept-long-pipe",
+    half_width: 0.01,
+    slenderness: 30.,
+    reynolds: 300.,
+    density: 1.2,
+    viscosity: 1.5e-5,
+    axis: [0., -3., 1.],
+    ..REFERENCE_PIPE
+};
+
+const U_BEND: Bend = Bend {
+    name: "u-bend",
+    radius: 0.004,
+    bend_radius: 0.02,
+    reynolds: 200.,
+    density: 998.,
+    viscosity: 1e-6,
+    fitted_turn: 2. * PI / 3. ..11. * PI / 12.,
+};
+
+#[test]
+#[ignore = "held out"]
+fn thin_oil_pipe() {
+    THIN_OIL_PIPE.solve();
+}
+
+#[test]
+#[ignore = "held out"]
+fn wide_air_pipe() {
+    WIDE_AIR_PIPE.solve();
+}
+
+#[test]
+#[ignore = "held out"]
+fn narrow_water_pipe() {
+    NARROW_WATER_PIPE.solve();
+}
+
+#[test]
+fn swept_fast_pipe() {
+    let Some(error) = SWEPT_FAST_PIPE.solve() else {
+        return;
+    };
+    assert!(error.abs() < 0.005);
+}
+
+#[test]
+#[ignore = "held out"]
+fn swept_long_pipe() {
+    SWEPT_LONG_PIPE.solve();
+}
+
+#[test]
+fn u_bend_coarse() {
+    let Some((_, gradient)) = U_BEND.solve(TETRAHEDRA_ACROSS_DIAMETER / 1.6) else {
+        return;
+    };
+    assert!((gradient / U_BEND.ito_gradient() - 1.).abs() < 0.08);
+}
+
+#[test]
+#[ignore = "held out"]
+fn u_bend_medium() {
+    U_BEND.solve(TETRAHEDRA_ACROSS_DIAMETER / 1.25);
+}
+
+#[test]
+#[ignore = "held out"]
+fn u_bend() {
+    U_BEND.solve(TETRAHEDRA_ACROSS_DIAMETER);
 }
