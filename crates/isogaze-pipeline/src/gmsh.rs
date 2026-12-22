@@ -1,10 +1,11 @@
-mod geo;
+pub(crate) mod geo;
 mod msh;
 #[cfg(test)]
 mod tests;
 
 use crate::{
-    DISK_BYTES, Docker, MEMORY_BYTES, SolveError, SolveLimits, Solver,
+    CaseError, DISK_BYTES, Docker, MEMORY_BYTES, MeshRegion, RegionKind, RegionName, SolveError,
+    SolveLimits, Solver,
     docker::{ContainerJob, Staging, native_platform, tree_bytes},
     mesh::{Element, RegionSummary, VolumeMesh, require_region_names},
     mesh_export::{write_calculix_mesh, write_poly_mesh},
@@ -32,7 +33,7 @@ const REPORTED_OCC_VERSION: &str = "7.9.3";
 
 const ARTIFACT_VERSION: u32 = 1;
 const REQUEST_VERSION: u32 = 1;
-const MAX_REQUEST_BYTES: u64 = 16 * 1024;
+pub(crate) const MAX_REQUEST_BYTES: u64 = 16 * 1024;
 const MAX_STEP_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_GEO_BYTES: u64 = 1024 * 1024;
 const EXPORT_BYTES: u64 = DISK_BYTES / 2;
@@ -243,7 +244,7 @@ pub enum GeometryFormat {
 }
 
 impl GeometryFormat {
-    fn of(path: &Path) -> Result<Self, SolveError> {
+    pub(crate) fn of(path: &Path) -> Result<Self, SolveError> {
         let extension = path
             .extension()
             .and_then(|extension| extension.to_str())
@@ -264,7 +265,7 @@ impl GeometryFormat {
         }
     }
 
-    const fn byte_limit(self) -> u64 {
+    pub(crate) const fn byte_limit(self) -> u64 {
         match self {
             Self::Step => MAX_STEP_BYTES,
             Self::GmshGeo => MAX_GEO_BYTES,
@@ -352,6 +353,23 @@ impl MeshJob {
         &self.request
     }
 
+    pub(crate) fn regions(&self) -> Result<Vec<MeshRegion>, CaseError> {
+        let named = |names: &[String], kind| {
+            names
+                .iter()
+                .map(|name| {
+                    Ok(MeshRegion {
+                        name: RegionName::new("region", name)?,
+                        kind,
+                    })
+                })
+                .collect::<Result<Vec<_>, CaseError>>()
+        };
+        let mut regions = named(&self.boundary_names, RegionKind::Boundary)?;
+        regions.extend(named(&self.volume_names, RegionKind::Volume)?);
+        Ok(regions)
+    }
+
     pub fn stage(&self) -> Result<StageOperation, SolveError> {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut signature = DefaultHasher::new();
@@ -412,7 +430,13 @@ impl MeshJob {
     }
 }
 
-fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, SolveError> {
+pub fn requested_geometry(mesh_request: &Path) -> Option<PathBuf> {
+    let bytes = read_bounded(mesh_request, MAX_REQUEST_BYTES).ok()?;
+    let request: MeshRequest = serde_json::from_slice(&bytes).ok()?;
+    Some(parent_directory(mesh_request).join(request.geometry))
+}
+
+pub(crate) fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, SolveError> {
     let mut bytes = Vec::new();
     File::open(path)?.take(limit + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
@@ -424,7 +448,7 @@ fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, SolveError> {
     Ok(bytes)
 }
 
-fn resolve_geometry(geometry: &Path, root: &Path) -> Result<PathBuf, SolveError> {
+pub(crate) fn resolve_geometry(geometry: &Path, root: &Path) -> Result<PathBuf, SolveError> {
     if !geometry
         .components()
         .all(|component| matches!(component, Component::Normal(_)))

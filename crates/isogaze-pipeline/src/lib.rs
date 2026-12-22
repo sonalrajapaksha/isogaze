@@ -1,3 +1,4 @@
+mod agent_journal;
 mod beam_accuracy;
 mod calculix;
 mod case;
@@ -19,6 +20,7 @@ mod pipeline;
 mod polymesh;
 mod polymesh_quality;
 mod prepared;
+mod proposal;
 mod quality;
 mod section;
 mod solid;
@@ -32,13 +34,14 @@ mod tetmesh;
 mod verification;
 mod wall_time;
 
+pub use agent_journal::{AgentJournal, JournalEntry, JournalTail};
 pub use case::*;
 pub use docker::Docker;
 pub use engineer_override::OverrideStore;
 pub use gmsh::{
     Axis, BoundarySelection, BoundarySelector, GMSH_IMAGE, GMSH_KERNEL, GMSH_VERSION,
     GeometryFormat, MeshJob, MeshProgress, MeshProvenance, MeshRequest, MeshResult, MeshSummary,
-    Sweep, VolumeSelection, VolumeSelector,
+    Sweep, VolumeSelection, VolumeSelector, requested_geometry,
 };
 pub use interior_drop::InteriorPressureDrop;
 use isogaze_core::graph::{CancellationToken, StageOperation};
@@ -51,6 +54,11 @@ pub use pipeline::{
     Pipeline, PipelineDocument, PipelineProgress, PipelineRun, RefusedMesh, StageRun,
 };
 pub use prepared::{CaseSummary, PreparedCase};
+pub use proposal::{
+    ChangeRequest, DecidedProposal, Decision, DesignDocument, DesignParameter, DocumentRevision,
+    ParameterValue, ProjectRevision, Proposal, ProposalAction, ProposalDraft, ProposalError,
+    ProposalId, ProposalList, ProposalState, ProposalStore, ProposedChange, Staleness, Submitter,
+};
 pub use quality::AdmittedCase;
 use serde::{Deserialize, Serialize};
 pub use solution::{Provenance, Solution, SolveResult, SolveSummary};

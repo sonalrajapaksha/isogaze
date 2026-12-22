@@ -1,0 +1,52 @@
+[
+  {
+    "changes": [
+      {
+        "document": "geometry",
+        "parameter": "height",
+        "new": 0.05
+      },
+      {
+        "document": "case",
+        "parameter": "/reference/height_m",
+        "new": 0.05
+      }
+    ],
+    "rationale": "The tip deflection is {measured}, above the limit of 0.4 mm. It falls with the third power of the height, so raise the height to 50 mm. The mesh still has two elements through the thinnest side."
+  },
+  {
+    "changes": [
+      {
+        "document": "geometry",
+        "parameter": "width",
+        "new": 0.03
+      },
+      {
+        "document": "case",
+        "parameter": "/reference/width_m",
+        "new": 0.03
+      },
+      {
+        "document": "mesh",
+        "parameter": "/maximum_size_m",
+        "new": 0.015
+      }
+    ],
+    "rationale": "The tip deflection is {measured}, below the limit of 0.4 mm. Narrow the beam to 30 mm to save 25% of its mass and see how much stiffness that costs. The mesh size follows the thinner side."
+  },
+  {
+    "changes": [
+      {
+        "document": "geometry",
+        "parameter": "length",
+        "new": 0.9
+      },
+      {
+        "document": "case",
+        "parameter": "/reference/length_m",
+        "new": 0.9
+      }
+    ],
+    "rationale": "The tip deflection is {measured}, above the limit of 0.4 mm. It grows with the third power of the length. Shorten the beam to 0.9 m and keep the lighter section."
+  }
+]

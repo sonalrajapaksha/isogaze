@@ -6,3 +6,4 @@ crates/isogaze-pipeline/templates/** text=auto eol=lf
 *.py text=auto eol=lf
 *.vtu text=auto eol=lf
 *.pvd text=auto eol=lf
+studies/** text=auto eol=lf

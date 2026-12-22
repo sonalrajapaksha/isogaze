@@ -14,9 +14,10 @@ use isogaze_core::{
     project::{LoadedProject, PreviewProject, SourceKind, source_fingerprint},
     resources::Resources,
 };
+use isogaze_pipeline::{PipelineDocument, ProposalStore, StageStore};
 use serde::{Deserialize, Serialize};
 
-use crate::{ErrorCode, ToolArgs, ToolError};
+use crate::{ErrorCode, ProposalStatusArgs, ToolArgs, ToolError};
 
 const MAX_PROJECT_BYTES: u64 = 1024 * 1024;
 pub(crate) const MAX_ARGUMENT_BYTES: usize = 16 * 1024;
@@ -252,7 +253,20 @@ impl ScopedProject {
                 self.source()?;
                 return Ok(None);
             }
-            ToolArgs::Status(_) | ToolArgs::Cancel(_) => return Ok(None),
+            ToolArgs::ProposalSubmit(_)
+            | ToolArgs::ProposalStatus(ProposalStatusArgs { proposal_id: None }) => {
+                for input in self
+                    .proposals()?
+                    .input_paths()
+                    .map_err(ToolError::proposal)?
+                {
+                    self.check_root(&input, false)?;
+                }
+                return Ok(None);
+            }
+            ToolArgs::ProposalStatus(_) | ToolArgs::Status(_) | ToolArgs::Cancel(_) => {
+                return Ok(None);
+            }
         };
         *path = self.source_path(path)?;
         let Some(adapter) = format
@@ -446,11 +460,31 @@ impl ScopedProject {
             .map_err(ToolError::io)?;
         self.check_root(&parent, true)?;
         let dest = parent.join(name);
-        if dest.starts_with(isogaze_pipeline::StageStore::path_for(&self.path)) {
+        if is_within(&dest, &StageStore::path_for(&self.path)) {
             return Err(ToolError::new(
                 ErrorCode::PermissionDenied,
                 "The project's stage store accepts results only from `isogaze run`",
             ));
+        }
+        if is_within(&dest, &ProposalStore::path_for(&self.path)) {
+            return Err(ToolError::new(
+                ErrorCode::PermissionDenied,
+                "The project's proposal store accepts entries only from proposal_submit",
+            ));
+        }
+        if folded(&dest).starts_with(&format!("{}.", folded(&self.path))) {
+            return Err(ToolError::new(
+                ErrorCode::PermissionDenied,
+                "Names that extend the project file name are reserved for its own records",
+            ));
+        }
+        for input in self.design_inputs()? {
+            if is_within(&dest, &input) || is_within(&input, &dest) {
+                return Err(ToolError::new(
+                    ErrorCode::PermissionDenied,
+                    "A design input of the project changes only through an approved proposal",
+                ));
+            }
         }
         match fs::symlink_metadata(&dest) {
             Ok(meta) => {
@@ -471,6 +505,25 @@ impl ScopedProject {
         }
     }
 
+    pub(crate) fn proposals(&self) -> Result<ProposalStore, ToolError> {
+        ProposalStore::new(&self.path).map_err(ToolError::proposal)
+    }
+
+    fn design_inputs(&self) -> Result<Vec<PathBuf>, ToolError> {
+        let Some(pipeline) =
+            PipelineDocument::of_project(&self.project).map_err(ToolError::solve)?
+        else {
+            return Ok(Vec::new());
+        };
+        let mesh = located(self.directory.join(pipeline.mesh));
+        let mut inputs = vec![located(self.directory.join(pipeline.case))];
+        if let Some(geometry) = isogaze_pipeline::requested_geometry(&mesh) {
+            inputs.push(located(geometry));
+        }
+        inputs.push(mesh);
+        Ok(inputs)
+    }
+
     fn check_root(&self, path: &Path, write: bool) -> Result<(), ToolError> {
         let (entry, roots) = if write {
             ("writable_roots", &self.scope.writable_roots)
@@ -485,4 +538,22 @@ impl ScopedProject {
             format!("Missing agent_scope.{entry} entry for {}", path.display()),
         ))
     }
+}
+
+fn located(path: PathBuf) -> PathBuf {
+    if let Ok(resolved) = path.canonicalize() {
+        return resolved;
+    }
+    match (path.parent().map(Path::canonicalize), path.file_name()) {
+        (Some(Ok(parent)), Some(name)) => parent.join(name),
+        _ => path,
+    }
+}
+
+fn folded(path: &Path) -> String {
+    path.to_string_lossy().to_lowercase()
+}
+
+fn is_within(path: &Path, directory: &Path) -> bool {
+    Path::new(&folded(path)).starts_with(folded(directory))
 }

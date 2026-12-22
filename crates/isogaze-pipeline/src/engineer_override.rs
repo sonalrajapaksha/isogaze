@@ -32,8 +32,8 @@ impl OverrideStore {
         reason: &str,
     ) -> Result<MeshQualityOverride, SolveError> {
         let accepted = MeshQualityOverride {
-            engineer: statement("engineer name", engineer, ENGINEER_CHARACTERS)?,
-            reason: statement("reason", reason, REASON_CHARACTERS)?,
+            engineer: engineer_name(engineer).map_err(SolveError::InvalidCase)?,
+            reason: engineer_reason(reason).map_err(SolveError::InvalidCase)?,
             recorded_at: utc_time(SystemTime::now()),
             mesh_sha256: refused.mesh_sha256.clone(),
             failures: refused.failures.clone(),
@@ -115,12 +115,28 @@ fn untrusted(path: &Path) -> SolveError {
     ))
 }
 
-fn statement(name: &str, text: &str, limit: usize) -> Result<String, SolveError> {
+pub(crate) fn engineer_name(text: &str) -> Result<String, String> {
+    statement("engineer name", text, ENGINEER_CHARACTERS)
+}
+
+pub(crate) fn engineer_reason(text: &str) -> Result<String, String> {
+    statement("reason", text, REASON_CHARACTERS)
+}
+
+pub(crate) fn alters_display(letter: char) -> bool {
+    letter.is_control()
+        || matches!(
+            letter,
+            '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        )
+}
+
+fn statement(name: &str, text: &str, limit: usize) -> Result<String, String> {
     let text = text.trim();
-    if text.is_empty() || text.chars().count() > limit || text.chars().any(char::is_control) {
-        return Err(SolveError::InvalidCase(format!(
+    if text.is_empty() || text.chars().count() > limit || text.chars().any(alters_display) {
+        return Err(format!(
             "the {name} needs 1 to {limit} characters on one line"
-        )));
+        ));
     }
     Ok(text.into())
 }
@@ -144,7 +160,7 @@ fn is_private(_: &fs::Metadata) -> bool {
     false
 }
 
-fn utc_time(time: SystemTime) -> String {
+pub(crate) fn utc_time(time: SystemTime) -> String {
     let seconds = time
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
