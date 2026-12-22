@@ -159,7 +159,7 @@ impl Theme {
                     ),
                     inactive: visual(color.field, color.panel, color.edge, Metrics::DIVIDER),
                     hovered: visual(color.hover, color.hover, color.edge, Metrics::DIVIDER),
-                    active: visual(color.pressed, color.pressed, color.accent, Metrics::FOCUS),
+                    active: visual(color.pressed, color.pressed, color.ink, Metrics::DIVIDER),
                     open: visual(color.selected, color.selected, color.edge, Metrics::DIVIDER),
                 },
                 ..base

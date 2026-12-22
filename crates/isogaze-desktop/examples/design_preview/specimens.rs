@@ -58,7 +58,11 @@ impl Sample {
         let current = visuals.inactive;
         let applied = match self {
             Self::Hover => visuals.hovered,
-            Self::Pressed | Self::Focus => visuals.active,
+            Self::Pressed => visuals.active,
+            Self::Focus => WidgetVisuals {
+                bg_stroke: egui::Stroke::new(Metrics::FOCUS, colors.accent),
+                ..current
+            },
             Self::Selected => visuals.open,
             Self::Error => WidgetVisuals {
                 bg_stroke: egui::Stroke::new(1.0, colors.fault),
@@ -101,15 +105,22 @@ pub fn gallery(ui: &mut Ui, p: Palette, theme: Theme, compact: bool) {
                         .show(ui, p);
                         let mut checked = matches!(sample, Sample::Selected);
                         let enabled = !matches!(sample, Sample::Disabled | Sample::Loading);
-                        let checkbox =
-                            ui.add_enabled(enabled, egui::Checkbox::new(&mut checked, "Loop"));
-                        let mut offset = "0.420".to_owned();
-                        let value = ui.add_enabled(
-                            enabled,
-                            egui::TextEdit::singleline(&mut offset)
-                                .desired_width(74.0)
-                                .font(egui::TextStyle::Monospace),
-                        );
+                        let (checkbox, value) = ui
+                            .horizontal(|ui| {
+                                let checkbox = ui.add_enabled(
+                                    enabled,
+                                    egui::Checkbox::new(&mut checked, "Loop"),
+                                );
+                                let mut offset = "0.420".to_owned();
+                                let value = ui.add_enabled(
+                                    enabled,
+                                    egui::TextEdit::singleline(&mut offset)
+                                        .desired_width(62.0)
+                                        .font(egui::TextStyle::Monospace),
+                                );
+                                (checkbox, value)
+                            })
+                            .inner;
                         let mut step = 23;
                         let slider = ui.add_enabled(
                             enabled,

@@ -293,9 +293,9 @@ pub fn agent(ui: &mut Ui, p: Palette, compact: bool) {
             &[
                 "Case · inlet speed",
                 "4.000",
-                "4.000",
+                "4.200",
                 "m/s",
-                "Reference boundary condition",
+                "Update inlet boundary condition",
             ],
         ];
         if compact {
@@ -318,8 +318,15 @@ pub fn agent(ui: &mut Ui, p: Palette, compact: bool) {
         }
     });
     group(ui, "Engineer decision", |ui| {
-        field(ui, "Engineer", "", 230.0);
-        field(ui, "Reason", "", 360.0);
+        if compact {
+            ui.horizontal_wrapped(|ui| {
+                field(ui, "Engineer", "", 124.0);
+                field(ui, "Reason", "", 230.0);
+            });
+        } else {
+            field(ui, "Engineer", "", 230.0);
+            field(ui, "Reason", "", 360.0);
+        }
         ui.checkbox(&mut false, "I reviewed the complete changes and units");
         ui.horizontal_wrapped(|ui| {
             button(ui, p, "Approve Proposal", ControlState::Disabled);
