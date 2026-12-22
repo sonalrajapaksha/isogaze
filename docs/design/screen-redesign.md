@@ -1,12 +1,22 @@
 # Screen layouts and action inventory
 
-Stage 1 previews use an illustrative elbow flow project. The screenshot filenames below are stems in the handoff directory `design-screenshots/`. Each stem has a `-light-default.png` at 1280 × 800 and a `-light-compact.png` at 720 × 640 logical points. The viewport and component gallery also have Dark captures at both sizes. Native device pixel dimensions can be higher on Retina displays. The compact size follows the existing desktop layout test. Production Stage 1 has no enforced native minimum.
+## Composition studies
+
+Stage 1 uses an illustrative elbow flow model. The three studies are native 1280 × 800 renders in `design-screenshots/studies/`. The chosen composition is **Side bay** with the wide transport console from **Bench console**.
+
+| Study | What works against the brief | What the study cost |
+| --- | --- | --- |
+| 01 Side bay | A stable vertical datum and persistent pipeline support Swiss alignment and Rams's preference for self-explanatory operation. The scientific view dominates and controls stay on its perimeter. | The first study leaves its time controls too small and underspecified. The finished version dedicates the full canvas width to a calibrated transport console. |
+| 02 Bench console | A reference instrument's time controls and readouts are grouped along a shared horizontal datum, with maximum scene width above. | Pipeline rows spend vertical scene space and compete with transport. At narrow widths the console loses hierarchy. Keep its broad horizontal control grouping. |
+| 03 Retractable rail | The largest exposed canvas makes a useful inspection mode. | A floating probe can cover data, the complete reading wraps at the tested rail width, and hidden Pipeline increases the number of steps for an expert. Use the pane menu and docking affordances for optional inspection layouts. |
+
+The final light and dark captures cover 1280 × 800 and 720 × 640 logical points. Each surface has `-{light,dark}-{default,compact}.png` images in `design-screenshots/`. The grid overlay is the report with guides over its real table bounds. Retina files are twice the logical dimensions. The compact target follows the desktop layout test.
 
 ## Layout by surface
 
 | Image stem | Default layout | Compact layout |
 | --- | --- | --- |
-| `workspace` | Project and file bar at top, dock rail under it, Pipeline and Inspector flank full-height scene. View controls above scene, legend and axes sit inside field layer. Time and task strips use the full width at bottom. | Flanking docks join the labeled dock rail. Active canvas uses available width. File actions and evidence tabs group into named menus, with the existing commands still searchable. |
+| `workspace` | One command bar. Dockable Pipeline, Catalog and Probe share a left bay, with a persistent probe readout below. Field, Surface, Color range, Slice, Probe, Reset, Camera and View share contextual controls. The calibrated console spans beneath the canvas. | The bay folds into Panels. The canvas uses full width, the transport remains reachable, and View groups camera and glyph options when space is tight. |
 | `catalog` | Filter and sort then virtualized dataset/index rows. Multiblock region shows path, status and hierarchy. | Keep sort and row actions in the visible pane, wrapping detail below its row when needed. Keep virtualized row size consistent within each layout mode. |
 | `pipeline` | Searchable filter controls above the outline. Draft next to affected node, displayed revision next to Preview and Run Exact. | Full-width dock tab. Order and remove controls stay with the selected graph row. |
 | `inspector` | Parameters and Data & Probe share pane. Select a node to set parameter scope. Keep measures and provenance in aligned sections. | Full-width tab, fields continue vertically. Evidence, inputs, units and commits share the vertical scroll path. |
@@ -15,10 +25,10 @@ Stage 1 previews use an illustrative elbow flow project. The screenshot filename
 | `tasks` | Drawer opens above the persistent job strip without covering the viewport. Stage, quality, revision, time and diagnostics remain legible. | Rows wrap by job. Show/Hide and Cancel stay reachable with drawer open. |
 | `commands` | Centered picker, query at top, shortcut text aligned with each result. | Same hierarchy and a single vertical result list. Cmd/Ctrl+K and Escape retain the existing focus return behavior. |
 | `open` | Centered source picker with path, reader detection, Open and OS Picker, then recent/missing paths. | Path wraps to a dedicated line when necessary. Recent and missing paths can scroll in the dialog. |
-| `pipeline-status` | Ordered stage records with signature, time, reuse and reason, then selected stage evidence. | Rows wrap beneath each stage's label. State and currency stay ahead of historical details. |
-| `verification-report` | Check, Value, Limit, Unit and Reason share one table. Evidence expands below the selected check. | Each check becomes a labeled record. Its value and limit keep their units. The reason wraps below. No horizontal scroll. |
-| `iteration-comparison` | Named baseline and candidate paths, currency above comparison, then two aligned data tables. | Paths and loading controls stay paired. Each input/result has labeled A, B, delta and status lines. |
-| `agent-review` | Proposal and provenance above complete change table, then engineer decision and journal. | Change records show before and after values with units, then rationale and decision. Evidence and decision scroll together. |
+| `pipeline-status` | Ordered stage records with signature, time, reuse and reason, then selected stage evidence. | The same table preserves its column edges. Reason wraps within its cell. State and currency stay ahead of historical details. |
+| `verification-report` | Check, Value, Limit, Unit and Reason share one table. Evidence expands below the selected check. | The five columns remain together. Reason wraps within a vertically centered cell, with no horizontal scroll. |
+| `iteration-comparison` | Named baseline and candidate paths, currency above comparison, then two aligned data tables. | Paths and loading controls stay paired. The same columns retain A, B, delta, unit and status. |
+| `agent-review` | Proposal and provenance above complete change table, then engineer decision and journal. | Full-width rows keep before, after and unit aligned with the rationale. Evidence and decision scroll together. |
 | `gallery` | Eight control states side-by-side with notice and numeric specimens below. | Four control state columns per group, with notices wrapping persistently. |
 
 ## Existing actions and accessible names
@@ -27,9 +37,9 @@ Text-only controls keep their visible label as the fallback accessible name. Pre
 
 | Surface | Action, current name or role | Target |
 | --- | --- | --- |
-| Project toolbar | Open... [Ctrl+O], Native Picker, Add Filter (each operator + cost class), Undo, Redo, Save, Reopen, Export, Commands [Ctrl+K], Layout: {preset} [D], Theme: {theme} [T] | Same groups at default width. Save, Reopen and Export in the compact File menu. |
+| Project toolbar | Open... [Ctrl+O], Native Picker, Add Filter (each operator + cost class), Undo, Redo, Save, Reopen, Export, Commands [Ctrl+K], Layout: {preset} [D], Theme: {theme} [T] | Undo and Save are visible workspace keys. Open, native picker, Save, Reopen and Export are in File. Layout and theme live in Panels. Commands stays visible. |
 | Open Dataset | Dataset file path, Open, OS Picker..., recent path buttons, Locate..., Remove, drag/drop | Picker path with Enter to submit, grouped recents and missing entries, window drop target. |
-| Docking | Catalog, Pipeline, 3D Viewport, Inspector, Plot (03C), Analysis (03C), Pipeline Status, Verification Report, Iteration Compare, Agent & Proposals | Existing stable tabs, plus labeled compact menu for evidence tabs. Keep Default 3-Column, Bottom Inspector and Compact Tabbed presets. |
+| Docking | Catalog, Pipeline, 3D Viewport, Inspector, Plot (03C), Analysis (03C), Pipeline Status, Verification Report, Iteration Compare, Agent & Proposals | Live Pipeline, Catalog and Probe tabs in the workspace bay. Panels opens the named workspaces and evidence views at both sizes. Keep Default 3-Column, Bottom Inspector and Compact Tabbed presets. |
 | Time | `\|<` first frame, `< [` previous, Play/Pause, `> ]` next, Loop, Physical / Index seek mode, scrubber, Physical time, Seek, disabled Linear Interp, Quality: {mode} [M] | Shared displayed/requested readout and transport strip, exact entry next to Seek, interpolation state alongside scrubber. |
 | Tasks | Open Tasks Drawer [J] / Close Tasks Drawer [J], Cancel [X] with active job, inspect revision/stage/quality/queue/elapsed/bytes and resource/device diagnostic text | Persistent job strip and expandable drawer. |
 | Catalog | Catalog filter, ID ↑, ID ↓, Name, row checkbox named for dataset with `[SEL]` prefix when selected, VIS/HID, LOCK/UNL, Color | Filter and sort header, row-scoped selection, visibility, lock and color binding. Preserve search and focus during paging. |
@@ -104,3 +114,9 @@ All existing command labels below remain searchable in the palette. The last col
 ## Render the previews
 
 Run the `design_gallery` desktop example for an interactive component gallery and a screen selector. Pass an output directory to capture the native frames as PPM files. Convert them to PNG with an installed converter. The screenshot sample uses synthetic values and geometry. The application still uses its existing production screens during Stage 1.
+
+## Visible action placement
+
+The command bar offers File, Panels, Undo, Save, Tasks and Commands. View options sit with the scene. Color range opens map selection and its legend in the viewport reads the current probe mark. Slice and Probe are direct keys. Run Exact, Preview, Add Filter and Slice actions are in Pipeline. Move earlier, move later and remove occupy the selected node's action menu. This keeps the tree's state column stable. At compact width, Pipeline and the other bay tabs open from Panels. Transport is restricted to time-linked views. A report or proposal review never presents playback controls.
+
+The previews carry representative project values and test their composition with bundled fonts. The gallery and mockup widgets only change example state. Production command routing, window persistence and native screen-reader traversal are Stage 2 work.

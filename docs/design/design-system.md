@@ -4,18 +4,20 @@ The viewport is the working surface. Docked tools sit around it like the control
 
 ## Grid and typography
 
-Use logical points and a 4-point grid. Use 4 between related elements, 8 between controls, 12 at panel edges and 16 before a new group. Keep docking edges and readout columns aligned. Default window composition is 1280 × 800 with roughly 212 and 236 points for flanking docks. At 720 × 640 the active pane occupies the full working width. Dock navigation is still labeled. User-resized panes reflow based on their own available width. Extend rows vertically for long evidence. Preserve the existing virtualization, stable row IDs and bounded fetch sizes.
+Use logical points and a 4-point grid. Use 4 between related elements, 8 between controls, 12 at panel edges and 16 before a new group. Keep docking edges and readout columns aligned. Default window composition is 1280 × 800 with a 248-point tool bay, 48-point command bar and 64-point transport console. At 720 × 640 the active pane occupies the full working width. Dock navigation is still labeled. User-resized panes reflow based on their own available width. Extend rows vertically for long evidence. Preserve the existing virtualization, stable row IDs and bounded fetch sizes.
 
 | Role | Size | Use |
 | --- | ---: | --- |
 | Caption | 12 | Shortcuts, secondary metadata, axes and frames |
 | Body and control | 14 | Labels, fields, table rows and decisions |
 | Measurement | 14 mono | Values, times, identifiers and revisions |
-| Panel title | 18 | One title per pane or dialog |
+| Section | 16 | Group label |
+| Screen heading | 24–28 | Active work surface |
+| Precision display | 24–36 mono | Displayed time, probed value and verdict |
 
 Use flush-left labels and right-aligned comparable numbers. Align values on the decimal where precision is shared. Display a unit in the heading or beside each value. Keep significant digits and original units available in evidence. Monospace carries the value, sign and exponent. Prefer sentence case and reserve uppercase for short state readouts.
 
-`FontSet` is the single typography setting. It uses egui's bundled proportional and monospace families. IBM Plex Sans and IBM Plex Mono are candidates for a future approved font package under SIL Open Font License 1.1. [IBM Plex source and licensing](https://github.com/IBM/plex)
+`FontSet` is the single typography setting. The previews use egui's bundled proportional and monospace fonts. For an approved font package use **IBM Plex Sans** at 12 and 14 points in Regular, with 16–28 point headings in SemiBold. Use **IBM Plex Mono** Regular for 11–14 point ticks, values, units and IDs, and Medium for 24–36 point precision readouts. Keep the four TTFs and license together if packaged. [Sans Regular](https://github.com/IBM/plex/blob/master/packages/plex-sans/fonts/complete/ttf/IBMPlexSans-Regular.ttf), [Sans SemiBold](https://github.com/IBM/plex/blob/master/packages/plex-sans/fonts/complete/ttf/IBMPlexSans-SemiBold.ttf), [Mono Regular](https://github.com/IBM/plex/blob/master/packages/plex-mono/fonts/complete/ttf/IBMPlexMono-Regular.ttf), [Mono Medium](https://github.com/IBM/plex/blob/master/packages/plex-mono/fonts/complete/ttf/IBMPlexMono-Medium.ttf), [SIL OFL 1.1](https://github.com/IBM/plex/blob/master/LICENSE.txt)
 
 ## Palette
 
@@ -52,7 +54,7 @@ These measurements cover the token pairs. Assess rendered focus, control edges, 
 
 ## Controls
 
-Use 28-point minimum targets with rectangular faces, 2-point corners, 1-point outlines, and flat opaque surfaces. Use 2-point inner focus strokes without layout movement. Use a 1-point keyline to separate an elevated palette or picker. Keep shadows off. Use a concise tooltip or persistent adjacent explanation if the action is unavailable. Loading keeps the last readable content with its currency label and acknowledges Cancel immediately where supported.
+Use 28-point minimum targets on a 4-point grid. Give one context action a filled face, such as Run Exact in Pipeline. Quiet actions are text on a plain surface. Tool keys have a thin perimeter and a two-point base line. Tabs use a thin active line and distinct selected backing. Segments share a muted base. Tree rows have a leading selection bar, no box border, and a dedicated state column. Outlines identify text fields, tool keys, draggable boundaries and blocking dialogs. Use 2-point inner focus strokes without layout movement. Use a 1-point keyline to separate an elevated palette or picker. Keep shadows off. Use a concise tooltip or persistent adjacent explanation if the action is unavailable. Loading keeps the last readable content with its currency label and acknowledges Cancel immediately where supported.
 
 | Component | Rest | Hover | Pressed | Focus | Selected or open | Disabled | Loading | Error |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -69,7 +71,18 @@ Actions use click, Space/Enter on native widgets, and existing shortcuts. Readou
 
 ## Scientific status, feedback and wording
 
-The signature element is the **displayed time index**. A row of precise transport controls sits beside physical time and the frame index. When a seek is pending, place the requested time in an adjacent labeled readout. Immediate button depression, picked-cell evidence and exact readouts provide tactile response without transition delays or staged reveals. Repaint only for active work, visual changes, and existing playback. Avoid animated chrome and intermittent sparks, pulsing, or success flourishes.
+The signature element is a calibrated rule shared by time, scene color range and probe. Major ticks carry real endpoint and interval labels. Minor ticks follow the subdivision, including 50 exact frame intervals at desktop width. The only accent on the rule is the live pointer. The time fader snaps to the nearest frame and steps a frame at a time on the keyboard. Preview and displayed positions need separate labels while a seek is pending. The color range keeps scientific palette bins distinct and locates the probe's value on the same scale as its legend. Do not substitute a moving pointer for a written readout. Keep exact values unbroken. Give value and unit a shared row, and move the whole row or widen its column when needed.
+
+| Event | Feedback and timing |
+| --- | --- |
+| Press | Draw depression in the same input frame. Lift on release or cancel on pointer exit. Shift only the tool key's base line by one point. |
+| Commit | Accept once on release or keyboard activation. In the first subsequent frame show Working on the initiating control, the submitted revision in Tasks, and any prior output's currency. |
+| Run finished | On receipt of the matching terminal event update the result and status in the same frame. Show measured elapsed time. A non-blocking notice can remain for 4 seconds, with persistent details in Tasks. |
+| Approval | Mark the decision Working immediately after activation. Keep the proposal visible and prevent a second submission. Show Approved or the terminal error on receipt. Keep the approval distinct from the subsequent apply/run state. Retain full event details in the journal. |
+
+Use zero-duration transitions for pointer, key, focus and verdict states. With reduced motion, keep the same geometry and timing of state changes. Present notices without movement, fades or pulse. No animation delays any expert action.
+
+Tables use a 32-point header and a 44-point data row in the example. Center baselines within each row and stripe its full extent. Keep quantity names single-line. Assign value, limit and unit separate cells with an anchor for the decimal point. Ranges retain their written form and align to their column edge. Reserve wrapping for reasons and evidence. At zoom and with real long values, reflow evidence into labeled records when the measured columns stop fitting. Never reduce text size to make evidence fit.
 
 Report **PASS** only when the pipeline positively proves the displayed verification document is current, including stage integrity, signatures, override, report identity and no unfinished work or unapplied approvals. Use **OUT OF DATE**, **UNKNOWN** or **REPORT ONLY** with a reason. Historical verdicts, when retained as evidence, must say which run they belong to. Never assign a display role from a verdict color alone. Show words and state/selection geometry. Keep report value, limit, unit and reason together, including at narrow widths.
 
