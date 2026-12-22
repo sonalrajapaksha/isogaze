@@ -10,25 +10,37 @@ fn table(ui: &mut Ui, id: &str, widths: &[f32], headers: &[&str], rows: &[&[&str
         .spacing([8.0, 9.0])
         .striped(true)
         .show(ui, |ui| {
-            for (text, width) in headers.iter().zip(widths) {
-                ui.add_sized(
-                    [*width, 24.0],
-                    egui::Label::new(RichText::new(*text).strong()).wrap(),
-                );
-            }
-            ui.end_row();
-            for row in rows {
-                for (i, text) in row.iter().enumerate() {
+            for (row_index, row) in std::iter::once(headers)
+                .chain(rows.iter().copied())
+                .enumerate()
+            {
+                for ((text, width), header) in row.iter().zip(widths).zip(headers) {
+                    let numeric = matches!(
+                        *header,
+                        "Value"
+                            | "Limit"
+                            | "Before"
+                            | "After"
+                            | "Elapsed"
+                            | "A · historical"
+                            | "B · current"
+                    );
+                    let align = if numeric {
+                        egui::Align::Max
+                    } else {
+                        egui::Align::Min
+                    };
                     ui.allocate_ui_with_layout(
-                        [widths[i], 0.0].into(),
-                        egui::Layout::top_down(egui::Align::Min),
+                        [*width, 0.0].into(),
+                        egui::Layout::top_down(align),
                         |ui| {
-                            ui.set_width(widths[i]);
-                            let text = if i == 0 || i == row.len() - 1 {
-                                RichText::new(*text)
-                            } else {
-                                RichText::new(*text).monospace()
-                            };
+                            ui.set_width(*width);
+                            let mut text = RichText::new(*text);
+                            if row_index == 0 {
+                                text = text.strong();
+                            } else if numeric || matches!(*header, "Unit" | "Signature") {
+                                text = text.monospace();
+                            }
                             ui.add(egui::Label::new(text).wrap());
                         },
                     );
@@ -189,7 +201,11 @@ pub fn report(ui: &mut Ui, p: Palette, compact: bool) {
 pub fn compare(ui: &mut Ui, p: Palette, compact: bool) {
     section(ui, "Iteration Comparison");
     ui.horizontal_wrapped(|ui| {
-        buttons(ui, p, &["Swap A ↔ B", "Set A = Current", "Set B = Current"])
+        buttons(
+            ui,
+            p,
+            &["Swap A and B", "Set A = Current", "Set B = Current"],
+        )
     });
     for (label, path, action, notice) in [
         (

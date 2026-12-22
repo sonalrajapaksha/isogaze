@@ -117,7 +117,7 @@ pub fn gallery(ui: &mut Ui, p: Palette, theme: Theme, compact: bool) {
                         );
                         let combo = ui
                             .add_enabled_ui(enabled, |ui| {
-                                egui::ComboBox::from_id_salt("color")
+                                egui::ComboBox::from_id_salt(("color", sample.label()))
                                     .width(74.0)
                                     .selected_text("Pressure")
                                     .show_ui(ui, |ui| {
@@ -158,7 +158,7 @@ pub fn gallery(ui: &mut Ui, p: Palette, theme: Theme, compact: bool) {
                 Notice::Empty("Open a dataset"),
                 Notice::Error("Could not read result"),
             ];
-            let count = if compact { 2 } else { 3 };
+            let count = 3;
             for row in notices.chunks(count) {
                 ui.columns(count, |columns| {
                     for (ui, notice) in columns.iter_mut().zip(row) {

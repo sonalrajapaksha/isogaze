@@ -17,7 +17,20 @@ const SCIENCE: [Color32; 7] = [
 
 pub fn viewport(ui: &mut Ui, p: Palette, compact: bool) {
     ui.horizontal_wrapped(|ui| {
-        buttons(ui, p, &["Pressure ▾", "Surface ▾", "Color map ▾"]);
+        for (label, options) in [
+            ("Pressure", &["Pressure", "Velocity"][..]),
+            ("Surface", &["Surface", "Wireframe", "Points"][..]),
+            ("Color map", &["Viridis", "Grayscale", "Cool to warm"][..]),
+        ] {
+            egui::ComboBox::from_id_salt(label)
+                .width(72.0)
+                .selected_text(label)
+                .show_ui(ui, |ui| {
+                    for option in options {
+                        ui.label(*option);
+                    }
+                });
+        }
         ui.checkbox(&mut false, "Glyphs [G]");
         buttons(ui, p, &["Ortho [C]", "Reset [R]", "Pick [P]"]);
         if !compact {
@@ -34,8 +47,8 @@ pub fn viewport(ui: &mut Ui, p: Palette, compact: bool) {
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "VTK 3D viewport"));
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, p.field);
-    let center = rect.center() + vec2(-16.0, 0.0);
-    let scale = (rect.width() / 2.9).min(rect.height() / 1.75);
+    let center = rect.center() + vec2(12.0, 30.0);
+    let scale = (rect.width() / 3.2).min(rect.height() / 1.75);
     let project =
         |x: f32, y: f32, z: f32| center + vec2(x - 0.55 * y, 0.33 * x + 0.42 * y - z) * scale;
     for i in -6..=6 {
@@ -83,6 +96,11 @@ pub fn viewport(ui: &mut Ui, p: Palette, compact: bool) {
                 rings[i + 1][next],
                 rings[i][next],
             ];
+            let u = points[1] - points[0];
+            let v = points[3] - points[0];
+            if u.x * v.y - u.y * v.x < 0.0 {
+                continue;
+            }
             let index = (i * 6 / 20 + usize::from(j < 4)).min(6);
             let shade = 0.63 + 0.33 * (j as f32 / 16.0 * std::f32::consts::TAU).sin().abs();
             let depth = points.iter().map(|q| q.y).sum::<f32>();
@@ -147,8 +165,8 @@ pub fn catalog(ui: &mut Ui, p: Palette) {
     field(ui, "Catalog filter", "", 260.0);
     ui.horizontal_wrapped(|ui| {
         ui.label("Sort");
-        button(ui, p, "ID ↑", ControlState::Selected);
-        buttons(ui, p, &["ID ↓", "Name"]);
+        button(ui, p, "ID asc", ControlState::Selected);
+        buttons(ui, p, &["ID desc", "Name"]);
         ui.weak("4 / 4 indexed · 1 selected");
     });
     group(ui, "Dataset · frames.pvd", |ui| {
@@ -172,7 +190,7 @@ pub fn catalog(ui: &mut Ui, p: Palette) {
         field(ui, "Path", "/cases/elbow/blocks.vtm", 290.0);
         ui.horizontal_wrapped(|ui| buttons(ui, p, &["Open hierarchy", "Cancel"]));
         field(ui, "Filter", "", 200.0);
-        buttons(ui, p, &["▸ Fluid regions", "Load more (2 / 5 shown)…"]);
+        buttons(ui, p, &["+ Fluid regions", "Load more (2 / 5 shown)…"]);
     });
 }
 
@@ -217,7 +235,7 @@ pub fn pipeline(ui: &mut Ui, p: Palette, narrow: bool) {
                 );
                 ui.label(state);
                 if name == "Slice Plane" {
-                    buttons(ui, p, &["↑", "↓", "×"]);
+                    buttons(ui, p, &["Up", "Down", "Remove"]);
                 }
             });
         }

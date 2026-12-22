@@ -199,7 +199,7 @@ mod tests {
         let theme = super::super::Theme::Light;
         theme.install(&ctx, &super::super::FontSet::default());
         ctx.enable_accesskit();
-        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             for (label, state) in [
                 ("Run Exact", ControlState::Ready),
                 ("Refresh report", ControlState::Loading),
@@ -210,6 +210,7 @@ mod tests {
                 assert!(response.rect.height() >= Metrics::CONTROL);
             }
         });
+        output.textures_delta.clear();
         let update = output
             .platform_output
             .accesskit_update

@@ -103,7 +103,7 @@ pub fn draw(ui: &mut Ui, screen: Screen, theme: Theme) {
                     &["Open…", "Native Picker", "Add Filter", "Undo", "Redo"],
                 );
                 if compact {
-                    ui.menu_button("File ▾", |ui| {
+                    ui.menu_button("File…", |ui| {
                         buttons(ui, palette, &["Save", "Reopen", "Export"]);
                     });
                 } else {
@@ -160,8 +160,11 @@ pub fn draw(ui: &mut Ui, screen: Screen, theme: Theme) {
                 let mut looping = true;
                 ui.checkbox(&mut looping, "Loop");
                 let mut frame = 23;
-                ui.add(egui::Slider::new(&mut frame, 0..=50).show_value(false));
-                ui.menu_button("Physical ▾", |ui| {
+                ui.scope(|ui| {
+                    ui.spacing_mut().slider_width = if compact { 64.0 } else { 100.0 };
+                    ui.add(egui::Slider::new(&mut frame, 0..=50).show_value(false));
+                });
+                ui.menu_button("Physical…", |ui| {
                     buttons(ui, palette, &["Physical", "Index"])
                 });
                 buttons(ui, palette, &["Seek", "Quality: Exact"]);
@@ -198,7 +201,7 @@ pub fn draw(ui: &mut Ui, screen: Screen, theme: Theme) {
                     } else {
                         "Evidence"
                     };
-                    ui.menu_button(format!("{label} ▾"), |ui| {
+                    ui.menu_button(format!("{label}…"), |ui| {
                         for tab in evidence {
                             tab_button(ui, palette, tab, active);
                         }
