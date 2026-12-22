@@ -139,6 +139,7 @@ fn main() -> eframe::Result {
     let (signal, done) = mpsc::channel();
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
+            .with_decorations(capture_dir.is_none())
             .with_inner_size(Metrics::DEFAULT_SIZE)
             .with_min_inner_size(Metrics::COMPACT_SIZE),
         ..Default::default()
