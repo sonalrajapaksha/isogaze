@@ -52,7 +52,7 @@ def build():
             text, count = re.subn(r"'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d'", f"'{TIMESTAMP}'", text)
             if count != 1:
                 raise SystemExit(f"{name}: expected one timestamp, found {count}")
-            files[name] = text
+            files[name] = re.sub(r"[ \t]+$", "", text, flags=re.MULTILINE)
     files["SHA256SUMS"] = "".join(
         f"{hashlib.sha256(text.encode()).hexdigest()}  {name}\n"
         for name, text in files.items()
