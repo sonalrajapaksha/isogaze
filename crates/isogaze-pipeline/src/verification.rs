@@ -35,7 +35,7 @@ pub(crate) const TETRAHEDRAL_MESH_LIMITS: FeaMeshLimits = FeaMeshLimits {
 
 fn declared_inflow(flow: &FlowSetup) -> f64 {
     let inlet = flow.inlet();
-    let PatchRole::Inlet(velocity) = &inlet.role else {
+    let PatchRole::Inlet { velocity, .. } = &inlet.role else {
         unreachable!("the inlet patch has an inlet role")
     };
     let volume_flow = match &flow.mesh {

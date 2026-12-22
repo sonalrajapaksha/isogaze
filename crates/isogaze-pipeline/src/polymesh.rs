@@ -4,7 +4,7 @@ use crate::{
     mesh_budget::{MeshBudget, invalid},
 };
 use isogaze_core::{graph::CancellationToken, project::sha256_bytes};
-use std::{fmt::Write, fs, ops::Range, path::Path, str::FromStr};
+use std::{collections::BTreeMap, fmt::Write, fs, ops::Range, path::Path, str::FromStr};
 
 const FILES: [&str; 6] = [
     "points",
@@ -241,6 +241,23 @@ impl PolyMesh {
 
     pub(crate) fn face_cells(&self, face: usize) -> (usize, Option<usize>) {
         (self.owner[face], self.neighbour.get(face).copied())
+    }
+
+    pub(crate) fn rim_edges(&self, patch: &MeshPatch) -> Vec<f64> {
+        let mut uses = BTreeMap::<[usize; 2], usize>::new();
+        for face in patch.faces.clone() {
+            let corners = &self.faces[face];
+            for (index, &first) in corners.iter().enumerate() {
+                let second = corners[(index + 1) % corners.len()];
+                *uses
+                    .entry([first.min(second), first.max(second)])
+                    .or_default() += 1;
+            }
+        }
+        uses.into_iter()
+            .filter(|(_, count)| *count == 1)
+            .map(|([a, b], _)| norm(subtract(self.points[a], self.points[b])))
+            .collect()
     }
 
     pub(crate) fn face_points(&self, face: usize) -> Vec<Vector> {

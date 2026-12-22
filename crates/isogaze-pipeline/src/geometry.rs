@@ -1,5 +1,7 @@
 pub(crate) type Vector = [f64; 3];
 
+pub(crate) const COORDINATE_ROUNDING: f64 = 1e-5;
+
 pub(crate) fn add(a: Vector, b: Vector) -> Vector {
     std::array::from_fn(|axis| a[axis] + b[axis])
 }

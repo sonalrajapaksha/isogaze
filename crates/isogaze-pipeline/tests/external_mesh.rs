@@ -165,6 +165,42 @@ fn step_pipe_meshed_by_gmsh_passes_every_check() {
     assert!((quality.maximum_non_orthogonality_deg / reported - 1.).abs() < 1e-4);
 }
 
+fn swept_pipe_error(edges_per_turn: u32) -> Option<f64> {
+    let root = tempfile::tempdir().unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase07/mesh");
+    let mut request: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(fixtures.join("pipe-swept.json")).unwrap())
+            .unwrap();
+    request["edges_per_turn"] = edges_per_turn.into();
+    request["maximum_size_m"] =
+        (4. * std::f64::consts::PI * 0.005 / f64::from(edges_per_turn)).into();
+    request["sweep"]["layers"] = (edges_per_turn * 2 / 5).into();
+    std::fs::copy(fixtures.join("pipe.step"), root.path().join("pipe.step")).unwrap();
+    let path = root.path().join("request.json");
+    std::fs::write(&path, request.to_string()).unwrap();
+    let (export, _) = mesh_step(path.to_str().unwrap(), root.path())?;
+    let document = Template::LaminarPipe
+        .document()
+        .replace("\"length_m\": 0.03", "\"length_m\": 0.1");
+    let result = solve(&document, &export.join("constant/polyMesh"))?;
+    assert_eq!(result.verification_report.verdict, Verdict::Pass);
+    let measured = reported_metric(&result, "cfd.reference-comparison", "measured");
+    let expected = reported_metric(&result, "cfd.reference-comparison", "expected");
+    let declared = reported_metric(&result, "cfd.reference-comparison", "declared_section_area");
+    let meshed = reported_metric(&result, "cfd.reference-comparison", "meshed_inlet_area");
+    assert!(meshed < declared && meshed > 0.98 * declared);
+    Some(measured / expected - 1.)
+}
+
+#[test]
+fn swept_pipe_error_falls_at_second_order() {
+    let (Some(coarse), Some(fine)) = (swept_pipe_error(20), swept_pipe_error(40)) else {
+        return;
+    };
+    println!("20 edges {coarse:e}, 40 edges {fine:e}");
+    assert!(fine.abs() < coarse.abs() / 3.);
+}
+
 #[test]
 fn step_cantilever_meshed_by_gmsh_meets_the_tetrahedral_limits() {
     let root = tempfile::tempdir().unwrap();

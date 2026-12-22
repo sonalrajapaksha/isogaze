@@ -11,6 +11,7 @@ pub fn cfd() -> CfdInputs {
         fields: Vec::new(),
         reference: None,
         reference_quantity: None,
+        reference_section: None,
     }
 }
 

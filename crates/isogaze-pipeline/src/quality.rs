@@ -27,7 +27,9 @@ impl MeshQuality {
         match self {
             Self::OpenFoam(quality) => FLOW_MESH_LIMITS.failures(quality),
             Self::Calculix(quality) => match element {
-                Element::Tetrahedron4 | Element::Tetrahedron10 => TETRAHEDRAL_MESH_LIMITS,
+                Element::Tetrahedron4 | Element::Tetrahedron10 | Element::Wedge6 => {
+                    TETRAHEDRAL_MESH_LIMITS
+                }
             }
             .failures(quality),
         }

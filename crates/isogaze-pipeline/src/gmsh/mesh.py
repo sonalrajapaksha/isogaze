@@ -7,6 +7,8 @@ import gmsh
 INVALID_REQUEST = 65
 UNSUPPORTED_VERSION = 78
 MESH_TAG_OFFSET = 1
+MESH_ADAPT = 1
+RELATIVE_MASS = 1e-6
 
 
 def stop(status, message):
@@ -77,6 +79,60 @@ def describe(dimension, tags):
     return "; ".join(shown)
 
 
+def record(dimension, tag):
+    return (
+        gmsh.model.occ.getMass(dimension, tag),
+        gmsh.model.occ.getCenterOfMass(dimension, tag),
+    )
+
+
+def same_shape(first, second, tolerance):
+    return abs(first[0] - second[0]) <= RELATIVE_MASS * first[0] and all(
+        abs(a - b) <= tolerance for a, b in zip(first[1], second[1])
+    )
+
+
+def rebuild_as_sweep(sweep, boundary_regions, volume_regions, tolerance):
+    refuse = lambda reason: stop(INVALID_REQUEST, "the volume cannot be swept: " + reason)
+    volumes = [tag for tags in volume_regions.values() for tag in tags]
+    ends = [boundary_regions[sweep[end]] for end in ("from", "to")]
+    if len(volumes) != 1 or any(len(end) != 1 for end in ends):
+        refuse("it needs one volume and one surface at each end")
+    if (3, volumes[0]) not in gmsh.model.occ.getEntities(3):
+        refuse("its geometry is not an OpenCASCADE solid")
+    surfaces = {
+        name: [record(2, tag) for tag in tags] for name, tags in boundary_regions.items()
+    }
+    solid = record(3, volumes[0])
+    start, end = (record(2, tags[0])[1] for tags in ends)
+    section = gmsh.model.occ.copy([(2, ends[0][0])])
+    gmsh.model.occ.remove([(3, volumes[0])], recursive=True)
+    swept = gmsh.model.occ.extrude(
+        section,
+        *(b - a for a, b in zip(start, end)),
+        numElements=[sweep["layers"]],
+        recombine=True,
+    )
+    gmsh.model.occ.synchronize()
+    volume = [tag for dimension, tag in swept if dimension == 3]
+    if len(volume) != 1 or not same_shape(solid, record(3, volume[0]), tolerance):
+        refuse("moving the first surface to the second does not reproduce it")
+    regions = {name: [] for name in boundary_regions}
+    found = {tag: record(2, tag) for _, tag in gmsh.model.getEntities(2)}
+    for tag, shape in found.items():
+        owners = [
+            name
+            for name, shapes in surfaces.items()
+            if any(same_shape(known, shape, tolerance) for known in shapes)
+        ]
+        if len(owners) != 1:
+            refuse("a side surface does not match the original geometry")
+        regions[owners[0]].append(tag)
+    if any(len(regions[name]) != len(tags) for name, tags in boundary_regions.items()):
+        refuse("a side surface does not match the original geometry")
+    return regions, {name: volume for name in volume_regions}
+
+
 def main():
     with open("/input/job.json", encoding="utf-8") as file:
         job = json.load(file)
@@ -112,13 +168,25 @@ def main():
         stop(INVALID_REQUEST, "surfaces without a region: " + describe(2, free_surfaces))
 
     gmsh.model.removePhysicalGroups()
+    if job["sweep"]:
+        boundary_regions, volume_regions = rebuild_as_sweep(
+            job["sweep"], boundary_regions, volume_regions, tolerance
+        )
     for dimension, regions in ((2, boundary_regions), (3, volume_regions)):
         for index, tags in enumerate(regions.values()):
             gmsh.model.addPhysicalGroup(dimension, tags, index + MESH_TAG_OFFSET)
 
     gmsh.option.setNumber("Mesh.MeshSizeMax", job["maximum_size_m"])
-    gmsh.option.setNumber("Mesh.ElementOrder", job["element_order"])
-    gmsh.model.mesh.generate(3)
+    if job["edges_per_turn"]:
+        gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", job["edges_per_turn"])
+    if job["sweep"]:
+        gmsh.model.mesh.generate(3)
+    else:
+        gmsh.option.setNumber("Mesh.Algorithm", MESH_ADAPT)
+        gmsh.option.setNumber("Mesh.OptimizeNetgen", 1)
+        gmsh.model.mesh.generate(3)
+        gmsh.model.mesh.optimize("Netgen")
+        gmsh.model.mesh.setOrder(job["element_order"])
     gmsh.option.setNumber("Mesh.MshFileVersion", 2.2)
     gmsh.option.setNumber("Mesh.Binary", 0)
     gmsh.option.setNumber("Mesh.SaveAll", 0)

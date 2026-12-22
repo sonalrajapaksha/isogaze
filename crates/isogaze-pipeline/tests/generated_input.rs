@@ -139,6 +139,9 @@ fn openfoam_input_takes_patch_types_and_profile_from_the_case() {
     assert!((1.6..2.2).contains(&(peak / mean)), "{peak} {mean}");
     assert!(read("0/p").contains("outlet { type fixedValue; value uniform 0e0; }"));
     assert!(read("system/fvSolution").contains("nNonOrthogonalCorrectors 1;"));
+    let schemes = read("system/fvSchemes");
+    assert!(schemes.contains("gradSchemes { default pointCellsLeastSquares; }"));
+    assert!(schemes.contains("interpolationSchemes { default skewCorrected linear; }"));
 
     let error = case.write_input(&output).unwrap_err();
     assert!(matches!(error, SolveError::Io(_)), "{error}");
@@ -284,6 +287,26 @@ fn a_reference_that_does_not_describe_the_mesh_is_refused() {
             pipe_case.replace("\"radius_m\": 0.005", "\"radius_m\": 0.01"),
             &pipe,
             "reference.radius_m",
+        ),
+        (
+            pipe_case.replace("\"radius_m\": 0.005", "\"radius_m\": 0.00478"),
+            &pipe,
+            "reference.radius_m",
+        ),
+        (
+            pipe_case.replace("\"radius_m\": 0.005", "\"radius_m\": 0.00525"),
+            &pipe,
+            "reference.radius_m",
+        ),
+        (
+            pipe_case.replace("\"length_m\": 0.03", "\"length_m\": 0.0301"),
+            &pipe,
+            "reference.length_m",
+        ),
+        (
+            matching.replace("\"length_m\": 1.0", "\"length_m\": 1.005"),
+            &beam,
+            "reference.length_m",
         ),
         (beam_case.to_owned(), &beam, "reference.height_m"),
         (rotated, &beam, "reference.height_m"),

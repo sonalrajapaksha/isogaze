@@ -33,7 +33,7 @@ pub use engineer_override::OverrideStore;
 pub use gmsh::{
     Axis, BoundarySelection, BoundarySelector, GMSH_IMAGE, GMSH_KERNEL, GMSH_VERSION,
     GeometryFormat, MeshJob, MeshProgress, MeshProvenance, MeshRequest, MeshResult, MeshSummary,
-    VolumeSelection, VolumeSelector,
+    Sweep, VolumeSelection, VolumeSelector,
 };
 use isogaze_core::graph::{CancellationToken, StageOperation};
 pub use mesh::{

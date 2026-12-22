@@ -2,10 +2,9 @@ use crate::{
     Case, CaseError, FlowCase, FlowCondition, InletProfile, Physics, geometry::*,
     polymesh::PolyMesh,
 };
+use isogaze_verify::ReferenceSection;
 
 const INLET_CIRCULARITY: f64 = 0.9;
-const REFERENCE_AREA_TOLERANCE: f64 = 0.1;
-const REFERENCE_LENGTH_TOLERANCE: f64 = 0.01;
 const PLANARITY: f64 = 0.999;
 const PEAK_SPEED_FACTOR: f64 = 2.2;
 
@@ -26,10 +25,21 @@ pub(crate) enum InletVelocity {
     PerFace(Vec<Vector>),
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum InletPressure {
+    CopiedFromCell,
+    ExtrapolatedFromMomentum,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) enum PatchRole {
-    Inlet(InletVelocity),
-    Outlet { kinematic_pressure: f64 },
+    Inlet {
+        velocity: InletVelocity,
+        pressure: InletPressure,
+    },
+    Outlet {
+        kinematic_pressure: f64,
+    },
     Wall,
     Wedge,
 }
@@ -43,7 +53,7 @@ pub(crate) struct FlowPatch {
 impl PatchRole {
     pub(crate) fn mesh_type(&self) -> &'static str {
         match self {
-            Self::Inlet(_) | Self::Outlet { .. } => "patch",
+            Self::Inlet { .. } | Self::Outlet { .. } => "patch",
             Self::Wall => "wall",
             Self::Wedge => "wedge",
         }
@@ -51,7 +61,11 @@ impl PatchRole {
 
     pub(crate) fn pressure_type(&self) -> &'static str {
         match self {
-            Self::Inlet(_) | Self::Wall => "zeroGradient",
+            Self::Inlet {
+                pressure: InletPressure::ExtrapolatedFromMomentum,
+                ..
+            } => "fixedFluxExtrapolatedPressure",
+            Self::Inlet { .. } | Self::Wall => "zeroGradient",
             Self::Outlet { .. } => "fixedValue",
             Self::Wedge => "wedge",
         }
@@ -59,7 +73,7 @@ impl PatchRole {
 
     pub(crate) fn velocity_type(&self) -> &'static str {
         match self {
-            Self::Inlet(_) => "fixedValue",
+            Self::Inlet { .. } => "fixedValue",
             Self::Outlet { .. } => "zeroGradient",
             Self::Wall => "noSlip",
             Self::Wedge => "wedge",
@@ -74,6 +88,8 @@ pub(crate) struct FlowNumerics {
     pub(crate) pressure_relaxation: f64,
     pub(crate) velocity_relaxation: f64,
     pub(crate) gradient: &'static str,
+    pub(crate) interpolation: &'static str,
+    pub(crate) pressure_solver: &'static str,
 }
 
 #[derive(Debug, Clone)]
@@ -85,11 +101,22 @@ pub(crate) struct FlowSetup {
     pub(crate) initial_velocity: Vector,
     pub(crate) numerics: FlowNumerics,
     pub(crate) expected_pressure_drop_pa: Option<f64>,
+    pub(crate) reference_section: Option<ReferenceSection>,
     pub(crate) maximum_speed_m_s: Option<f64>,
 }
 
 fn hagen_poiseuille(density: f64, viscosity: f64, length: f64, velocity: f64, radius: f64) -> f64 {
     8. * density * viscosity * length * velocity / radius.powi(2)
+}
+
+fn faceting_area(rim_edges: &[f64], radius: f64) -> f64 {
+    rim_edges
+        .iter()
+        .map(|chord| {
+            let angle = 2. * (chord / (2. * radius)).asin();
+            radius.powi(2) * (angle - angle.sin()) / 2.
+        })
+        .sum()
 }
 
 struct Opening {
@@ -98,6 +125,7 @@ struct Opening {
     centre: Vector,
     faces: Vec<(Vector, Vector)>,
     rim: f64,
+    rim_edges: Vec<f64>,
 }
 
 impl Opening {
@@ -140,6 +168,7 @@ impl Opening {
             centre,
             faces,
             rim,
+            rim_edges: mesh.rim_edges(patch),
         })
     }
 
@@ -190,7 +219,13 @@ impl FlowSetup {
         };
         let velocity = [inlet_mean_velocity_m_s, 0., 0.];
         let patches = [
-            ("inlet", PatchRole::Inlet(InletVelocity::Uniform(velocity))),
+            (
+                "inlet",
+                PatchRole::Inlet {
+                    velocity: InletVelocity::Uniform(velocity),
+                    pressure: InletPressure::CopiedFromCell,
+                },
+            ),
             (
                 "outlet",
                 PatchRole::Outlet {
@@ -224,6 +259,8 @@ impl FlowSetup {
                 pressure_relaxation: 0.3,
                 velocity_relaxation: 0.7,
                 gradient: "Gauss linear",
+                interpolation: "linear",
+                pressure_solver: "solver GAMG; smoother GaussSeidel;",
             },
             expected_pressure_drop_pa: Some(hagen_poiseuille(
                 density_kg_m3,
@@ -232,6 +269,7 @@ impl FlowSetup {
                 inlet_mean_velocity_m_s,
                 radius_m,
             )),
+            reference_section: None,
             maximum_speed_m_s: Some(PEAK_SPEED_FACTOR * inlet_mean_velocity_m_s),
         })
     }
@@ -260,12 +298,15 @@ impl FlowSetup {
                     FlowCondition::VelocityInlet {
                         mean_velocity_m_s,
                         profile,
-                    } => PatchRole::Inlet(match profile {
-                        InletProfile::Uniform => InletVelocity::Uniform(initial_velocity),
-                        InletProfile::FullyDeveloped => InletVelocity::PerFace(
-                            inlet.developed_profile(&boundary.region, mean_velocity_m_s)?,
-                        ),
-                    }),
+                    } => PatchRole::Inlet {
+                        velocity: match profile {
+                            InletProfile::Uniform => InletVelocity::Uniform(initial_velocity),
+                            InletProfile::FullyDeveloped => InletVelocity::PerFace(
+                                inlet.developed_profile(&boundary.region, mean_velocity_m_s)?,
+                            ),
+                        },
+                        pressure: InletPressure::ExtrapolatedFromMomentum,
+                    },
                     FlowCondition::PressureOutlet { gauge_pressure_pa } => PatchRole::Outlet {
                         kinematic_pressure: gauge_pressure_pa / case.fluid.density_kg_m3,
                     },
@@ -278,27 +319,44 @@ impl FlowSetup {
             })
             .collect::<Result<_, CaseError>>()?;
 
+        let mut reference_section = None;
         if let Some(reference) = case.reference {
             let circle = std::f64::consts::PI * reference.radius_m.powi(2);
-            for (name, area) in [("inlet", inlet.area), ("outlet", outlet.area)] {
-                if (area / circle - 1.).abs() > REFERENCE_AREA_TOLERANCE {
+            let mut allowed_differences = [0.; 2];
+            for ((name, opening), recorded) in [("inlet", &inlet), ("outlet", &outlet)]
+                .into_iter()
+                .zip(&mut allowed_differences)
+            {
+                let area = opening.area;
+                let allowed = faceting_area(&opening.rim_edges, reference.radius_m)
+                    + 2. * COORDINATE_ROUNDING * circle;
+                *recorded = allowed;
+                let explained = (area - circle).abs() <= allowed;
+                if !explained {
                     return Err(CaseError::InconsistentReference {
                         field: "reference.radius_m",
                         detail: format!(
-                            "the {name} area is {area:.4e} m² and the reference circle is {circle:.4e} m²"
+                            "the {name} area is {area:.6e} m² and the reference circle is {circle:.6e} m², but the flat edges of the mesh explain a difference of at most {allowed:.1e} m²"
                         ),
                     });
                 }
             }
+            reference_section = Some(ReferenceSection {
+                declared_area_m2: circle,
+                inlet_area_m2: inlet.area,
+                outlet_area_m2: outlet.area,
+                allowed_inlet_difference_m2: allowed_differences[0],
+                allowed_outlet_difference_m2: allowed_differences[1],
+            });
             let span = subtract(outlet.centre, inlet.centre);
             let length = norm(span);
             let straight = dot(span, inlet.outward) <= -PLANARITY * length
                 && dot(span, outlet.outward) >= PLANARITY * length;
-            if !straight || (length / reference.length_m - 1.).abs() > REFERENCE_LENGTH_TOLERANCE {
+            if !straight || (length / reference.length_m - 1.).abs() > COORDINATE_ROUNDING {
                 return Err(CaseError::InconsistentReference {
                     field: "reference.length_m",
                     detail: format!(
-                        "the inlet and outlet must face each other {} m apart, and the mesh has {length:.4e} m between them",
+                        "the inlet and outlet must face each other {} m apart, and the mesh has {length:.6e} m between them",
                         reference.length_m
                     ),
                 });
@@ -316,6 +374,8 @@ impl FlowSetup {
                 pressure_relaxation: case.solver.pressure_relaxation,
                 velocity_relaxation: case.solver.velocity_relaxation,
                 gradient: "pointCellsLeastSquares",
+                interpolation: "skewCorrected linear",
+                pressure_solver: "solver PCG; preconditioner DIC;",
             },
             expected_pressure_drop_pa: case.reference.map(|reference| {
                 hagen_poiseuille(
@@ -326,12 +386,13 @@ impl FlowSetup {
                     reference.radius_m,
                 )
             }),
+            reference_section,
             maximum_speed_m_s: case.reference.map(|_| PEAK_SPEED_FACTOR * velocity),
         })
     }
 
     pub(crate) fn inlet(&self) -> &FlowPatch {
-        self.find(|role| matches!(role, PatchRole::Inlet(_)))
+        self.find(|role| matches!(role, PatchRole::Inlet { .. }))
     }
 
     pub(crate) fn outlet(&self) -> &FlowPatch {

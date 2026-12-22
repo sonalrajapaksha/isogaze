@@ -4,7 +4,6 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
-const REFERENCE_GEOMETRY_TOLERANCE: f64 = 0.01;
 const TRANSVERSE_TOLERANCE: f64 = 1e-3;
 const INDEPENDENCE: f64 = 1e-6;
 
@@ -201,7 +200,7 @@ impl SolidSetup {
             let root = mesh.share(surface(&root_region.region)?);
             let span = subtract(tip.centroid, root.centroid);
             let measured_length = norm(span);
-            if (measured_length / reference.length_m - 1.).abs() > REFERENCE_GEOMETRY_TOLERANCE {
+            if (measured_length / reference.length_m - 1.).abs() > COORDINATE_ROUNDING {
                 return Err(inconsistent(
                     "reference.length_m",
                     format!("the fixed and loaded faces are {measured_length:.4e} m apart"),
@@ -223,8 +222,8 @@ impl SolidSetup {
             });
             let expected_inertia = reference.width_m * reference.height_m.powi(3) / 12.;
             let expected_area = reference.width_m * reference.height_m;
-            if (tip.area / expected_area - 1.).abs() > REFERENCE_GEOMETRY_TOLERANCE
-                || (inertia / expected_inertia - 1.).abs() > REFERENCE_GEOMETRY_TOLERANCE
+            if (tip.area / expected_area - 1.).abs() > 2. * COORDINATE_ROUNDING
+                || (inertia / expected_inertia - 1.).abs() > 4. * COORDINATE_ROUNDING
                 || axial_spread > TRANSVERSE_TOLERANCE * inertia
             {
                 return Err(inconsistent(

@@ -13,9 +13,9 @@ use std::{
 const SET_ITEMS_PER_LINE: usize = 8;
 
 pub fn write_poly_mesh(mesh: &VolumeMesh, walls: &[String], case: &Path) -> Result<(), SolveError> {
-    if mesh.element() != Element::Tetrahedron4 {
+    if mesh.element().order() != 1 {
         return Err(SolveError::Unsupported(
-            "an OpenFOAM polyMesh needs a mesh generated for open_foam, with linear tetrahedra"
+            "an OpenFOAM polyMesh needs a mesh generated for open_foam, with linear elements"
                 .into(),
         ));
     }
@@ -66,8 +66,8 @@ pub fn write_poly_mesh(mesh: &VolumeMesh, walls: &[String], case: &Path) -> Resu
         "faceList",
         "",
         faces.iter().map(|&face| {
-            let [a, b, c] = mesh.face_corners(face);
-            format!("3({a} {b} {c})")
+            let corners: Vec<_> = mesh.face_corners(face).iter().map(u32::to_string).collect();
+            format!("{}({})", corners.len(), corners.join(" "))
         }),
     )?;
     foam_list(

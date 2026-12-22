@@ -5,13 +5,24 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub(crate) const FACES: [[usize; 3]; 4] = [[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]];
 pub(crate) const EDGES: [[usize; 2]; 6] = [[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]];
+const TETRAHEDRON_FACES: [&[usize]; 4] = [&FACES[0], &FACES[1], &FACES[2], &FACES[3]];
+const WEDGE_FACES: [&[usize]; 5] = [
+    &[0, 1, 2],
+    &[3, 5, 4],
+    &[0, 3, 4, 1],
+    &[1, 4, 5, 2],
+    &[2, 5, 3, 0],
+];
+const NO_CORNER: u32 = u32::MAX;
 const VTK_TETRA: u8 = 10;
+const VTK_WEDGE: u8 = 13;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Element {
     Tetrahedron4,
     Tetrahedron10,
+    Wedge6,
 }
 
 impl Element {
@@ -19,13 +30,44 @@ impl Element {
         match self {
             Self::Tetrahedron4 => 4,
             Self::Tetrahedron10 => 10,
+            Self::Wedge6 => 6,
         }
     }
 
     pub const fn order(self) -> u8 {
         match self {
-            Self::Tetrahedron4 => 1,
+            Self::Tetrahedron4 | Self::Wedge6 => 1,
             Self::Tetrahedron10 => 2,
+        }
+    }
+
+    pub(crate) const fn corners(self) -> usize {
+        match self {
+            Self::Tetrahedron4 | Self::Tetrahedron10 => 4,
+            Self::Wedge6 => 6,
+        }
+    }
+
+    pub(crate) const fn faces(self) -> &'static [&'static [usize]] {
+        match self {
+            Self::Tetrahedron4 | Self::Tetrahedron10 => &TETRAHEDRON_FACES,
+            Self::Wedge6 => &WEDGE_FACES,
+        }
+    }
+
+    const fn vtk_type(self) -> u8 {
+        match self {
+            Self::Tetrahedron4 | Self::Tetrahedron10 => VTK_TETRA,
+            Self::Wedge6 => VTK_WEDGE,
+        }
+    }
+
+    fn volume(self, points: &[Vector]) -> f64 {
+        match self {
+            Self::Tetrahedron4 | Self::Tetrahedron10 => {
+                tetrahedron_volume([0, 1, 2, 3].map(|local| points[local]))
+            }
+            Self::Wedge6 => PolyhedronMeasure::of(self, points).volume,
         }
     }
 }
@@ -120,8 +162,11 @@ impl TryFrom<MeshParts> for VolumeMesh {
             return Err(invalid("mesh has a point that no element uses".into()));
         }
         for (index, cell) in parts.connectivity.chunks_exact(nodes).enumerate() {
-            let corners = [0, 1, 2, 3].map(|local| parts.points[cell[local] as usize]);
-            if tetrahedron_volume(corners) <= 0. {
+            let corners: Vec<_> = cell
+                .iter()
+                .map(|&node| parts.points[node as usize])
+                .collect();
+            if parts.element.volume(&corners) <= 0. {
                 return Err(invalid(format!("element {index} is inverted or flat")));
             }
         }
@@ -154,7 +199,7 @@ impl TryFrom<MeshParts> for VolumeMesh {
             return Err(invalid("an element belongs to no volume region".into()));
         }
 
-        let (internal, open) = topology(&parts.connectivity, nodes)?;
+        let (internal, open) = topology(&parts.connectivity, parts.element)?;
         let mut boundary: BTreeSet<_> = open.into_values().collect();
         require_connected(count, &internal)?;
         for region in &parts.boundaries {
@@ -178,15 +223,16 @@ impl TryFrom<MeshParts> for VolumeMesh {
     }
 }
 
-type Topology = (Vec<InternalFace>, HashMap<[u32; 3], CellFace>);
+pub(crate) type FaceKey = [u32; 4];
+type Topology = (Vec<InternalFace>, HashMap<FaceKey, CellFace>);
 
-pub(crate) fn topology(connectivity: &[u32], nodes: usize) -> Result<Topology, SolveError> {
+pub(crate) fn topology(connectivity: &[u32], element: Element) -> Result<Topology, SolveError> {
     let mut open = HashMap::new();
     let mut internal = Vec::new();
     let mut closed = HashSet::new();
-    for (cell, corners) in (0_u32..).zip(connectivity.chunks_exact(nodes)) {
-        for (face, locals) in (0_u8..).zip(FACES) {
-            let key = face_key(locals.map(|local| corners[local]));
+    for (cell, corners) in (0_u32..).zip(connectivity.chunks_exact(element.nodes())) {
+        for (face, locals) in (0_u8..).zip(element.faces()) {
+            let key = face_key(locals.iter().map(|&local| corners[local]));
             if closed.contains(&key) {
                 return Err(SolveError::InvalidMesh(
                     "more than two elements share a face".into(),
@@ -235,9 +281,13 @@ fn require_connected(cells: usize, internal: &[InternalFace]) -> Result<(), Solv
     }
 }
 
-pub(crate) fn face_key(mut corners: [u32; 3]) -> [u32; 3] {
-    corners.sort_unstable();
-    corners
+pub(crate) fn face_key(corners: impl Iterator<Item = u32>) -> FaceKey {
+    let mut key = [NO_CORNER; 4];
+    for (slot, corner) in key.iter_mut().zip(corners) {
+        *slot = corner;
+    }
+    key.sort_unstable();
+    key
 }
 
 pub(crate) fn require_region_names<'a>(
@@ -292,15 +342,19 @@ impl VolumeMesh {
         &self.parts.connectivity[index as usize * nodes..][..nodes]
     }
 
-    pub fn face_corners(&self, CellFace(cell, face): CellFace) -> [u32; 3] {
-        FACES[usize::from(face)].map(|local| self.cell(cell)[local])
+    pub fn face_corners(&self, CellFace(cell, face): CellFace) -> Vec<u32> {
+        let nodes = self.cell(cell);
+        self.parts.element.faces()[usize::from(face)]
+            .iter()
+            .map(|&local| nodes[local])
+            .collect()
     }
 
     pub fn face_nodes(&self, face: CellFace) -> Vec<u32> {
-        let locals = FACES[usize::from(face.1)];
         let cell = self.cell(face.0);
-        let mut nodes = self.face_corners(face).to_vec();
+        let mut nodes = self.face_corners(face);
         if self.parts.element == Element::Tetrahedron10 {
+            let locals = FACES[usize::from(face.1)];
             nodes.extend([(0, 1), (1, 2), (2, 0)].map(|(a, b)| {
                 let edge = EDGES
                     .iter()
@@ -320,13 +374,22 @@ impl VolumeMesh {
             .collect()
     }
 
-    pub(crate) fn face_points(&self, face: CellFace) -> [[f64; 3]; 3] {
+    pub(crate) fn face_points(&self, face: CellFace) -> Vec<Vector> {
         self.face_corners(face)
+            .into_iter()
             .map(|node| self.parts.points[node as usize])
+            .collect()
     }
 
-    pub(crate) fn corner_points(&self, cell: &[u32]) -> [[f64; 3]; 4] {
-        [0, 1, 2, 3].map(|local| self.parts.points[cell[local] as usize])
+    pub(crate) fn face_area(&self, face: CellFace) -> f64 {
+        norm(polygon_area_and_centre(&self.face_points(face)).0)
+    }
+
+    pub(crate) fn corner_points(&self, cell: &[u32]) -> Vec<Vector> {
+        cell[..self.parts.element.corners()]
+            .iter()
+            .map(|&node| self.parts.points[node as usize])
+            .collect()
     }
 
     pub fn regions(&self) -> Vec<RegionSummary> {
@@ -334,11 +397,7 @@ impl VolumeMesh {
             name: region.name.clone(),
             kind: RegionKind::Boundary,
             elements: region.faces.len(),
-            measure: region
-                .faces
-                .iter()
-                .map(|&face| norm(area_vector(self.face_points(face))))
-                .sum(),
+            measure: region.faces.iter().map(|&face| self.face_area(face)).sum(),
             unit: "m²".into(),
         });
         let volumes = self.parts.volumes.iter().map(|region| RegionSummary {
@@ -348,7 +407,11 @@ impl VolumeMesh {
             measure: region
                 .cells
                 .iter()
-                .map(|&cell| tetrahedron_volume(self.corner_points(self.cell(cell))))
+                .map(|&cell| {
+                    self.parts
+                        .element
+                        .volume(&self.corner_points(self.cell(cell)))
+                })
                 .sum(),
             unit: "m³".into(),
         });
@@ -357,6 +420,7 @@ impl VolumeMesh {
 
     pub fn dataset(&self, generation: u64) -> Result<Dataset, SolveError> {
         let count = self.cells().len();
+        let corners = self.parts.element.corners();
         let mut region = vec![0_u32; count];
         for (index, volume) in (0_u32..).zip(&self.parts.volumes) {
             for &cell in &volume.cells {
@@ -364,11 +428,13 @@ impl VolumeMesh {
             }
         }
         let cells = CellBlock {
-            types: vec![VTK_TETRA; count].into(),
-            offsets: (1..=count as u64).map(|cell| 4 * cell).collect(),
+            types: vec![self.parts.element.vtk_type(); count].into(),
+            offsets: (1..=count as u64)
+                .map(|cell| corners as u64 * cell)
+                .collect(),
             connectivity: self
                 .cells()
-                .flat_map(|cell| cell[..4].iter().map(|&node| u64::from(node)))
+                .flat_map(|cell| cell[..corners].iter().map(|&node| u64::from(node)))
                 .collect(),
         };
         Dataset::new(
@@ -390,6 +456,39 @@ pub(crate) fn tetrahedron_volume([a, b, c, d]: [[f64; 3]; 4]) -> f64 {
     dot(cross(subtract(b, a), subtract(c, a)), subtract(d, a)) / 6.
 }
 
-pub(crate) fn area_vector([a, b, c]: [[f64; 3]; 3]) -> [f64; 3] {
-    scale(cross(subtract(b, a), subtract(c, a)), 0.5)
+pub(crate) struct PolyhedronMeasure {
+    pub(crate) volume: f64,
+    pub(crate) centre: Vector,
+}
+
+impl PolyhedronMeasure {
+    pub(crate) fn of(element: Element, points: &[Vector]) -> Self {
+        let faces: Vec<_> = element
+            .faces()
+            .iter()
+            .map(|face| {
+                let corners: Vec<_> = face.iter().map(|&local| points[local]).collect();
+                polygon_area_and_centre(&corners)
+            })
+            .collect();
+        let hub = centroid(faces.iter().map(|(_, centre)| *centre)).unwrap_or_default();
+        let mut volume = 0.;
+        let mut weighted = [0.; 3];
+        for (area, centre) in faces {
+            let pyramid = dot(area, subtract(centre, hub)) / 3.;
+            volume += pyramid;
+            weighted = add(
+                weighted,
+                scale(add(scale(centre, 0.75), scale(hub, 0.25)), pyramid),
+            );
+        }
+        Self {
+            volume,
+            centre: if volume > 0. {
+                scale(weighted, 1. / volume)
+            } else {
+                hub
+            },
+        }
+    }
 }
