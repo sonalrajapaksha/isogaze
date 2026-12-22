@@ -21,12 +21,12 @@ pub use conservation::{BalanceTolerance, cfd_conservation, fea_conservation};
 pub use convergence::{CfdConvergence, FeaConvergence, cfd_convergence, fea_convergence};
 
 pub use inputs::*;
-pub use mesh::{CfdMeshLimits, FeaMeshLimits, cfd_mesh_quality, fea_mesh_quality};
+pub use mesh::{CfdMeshLimits, FeaMeshLimits, MeshFailure, cfd_mesh_quality, fea_mesh_quality};
 pub use reference::{ReferenceTolerance, cfd_reference_comparison, fea_reference_comparison};
 
 pub use report::{
-    CfdThresholds, Coverage, EvidenceSeries, FeaThresholds, ReportCheck, ReportError,
-    ResultIdentity, SolverProvenance, VerificationReport, VerificationRequest,
+    CfdThresholds, Coverage, EvidenceSeries, FeaThresholds, MeshQualityOverride, ReportCheck,
+    ReportError, ResultIdentity, SolverProvenance, VerificationReport, VerificationRequest,
     VerificationThresholds,
 };
 

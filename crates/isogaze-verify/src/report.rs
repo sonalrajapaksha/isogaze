@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::{
     BalanceTolerance, CfdBounds, CfdConvergence, CfdMeshLimits, CheckDefinition, CheckOutcome,
-    FeaBounds, FeaConvergence, FeaMeshLimits, ReferenceTolerance, ResultKind, Verdict,
+    FeaBounds, FeaConvergence, FeaMeshLimits, MeshFailure, ReferenceTolerance, ResultKind, Verdict,
     VerificationInputs, cfd_boundary_consistency, cfd_boundary_definition, cfd_bounds,
     cfd_conservation, cfd_convergence, cfd_mesh_quality, cfd_reference_comparison,
     fea_boundary_consistency, fea_boundary_definition, fea_bounds, fea_conservation,
@@ -19,6 +19,7 @@ use crate::{
 
 const REPORT_VERSION: u32 = 1;
 const CALCULIX_FORCE_TABLE: &str = "beam.dat";
+const MESH_QUALITY_CHECKS: [&str; 2] = ["cfd.mesh-quality", "fea.mesh-quality"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ResultIdentity {
@@ -93,6 +94,16 @@ pub struct EvidenceSeries {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MeshQualityOverride {
+    pub engineer: String,
+    pub reason: String,
+    pub recorded_at: String,
+    pub mesh_sha256: String,
+    pub failures: Vec<MeshFailure>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct VerificationReport {
     pub schema_version: u32,
     pub kind: ResultKind,
@@ -102,6 +113,8 @@ pub struct VerificationReport {
     pub checks: Vec<ReportCheck>,
     pub coverage: Coverage,
     pub plots: Vec<EvidenceSeries>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh_quality_override: Option<MeshQualityOverride>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -118,6 +131,8 @@ pub enum ReportError {
     MissingSourceDigest(&'static str),
     #[error("The project has no verification report")]
     MissingReport,
+    #[error("A mesh quality override applies only to a report whose mesh quality check failed")]
+    UnneededOverride,
     #[error("The verification report has an unsupported version or an inconsistent verdict")]
     InvalidReport,
     #[error(transparent)]
@@ -229,11 +244,34 @@ impl VerificationRequest {
             checks,
             coverage,
             plots,
+            mesh_quality_override: None,
         })
     }
 }
 
 impl VerificationReport {
+    pub fn with_mesh_quality_override(
+        mut self,
+        accepted: MeshQualityOverride,
+    ) -> Result<Self, ReportError> {
+        if !self.mesh_quality_failed() {
+            return Err(ReportError::UnneededOverride);
+        }
+        self.coverage.limitations.push(format!(
+            "The mesh fails its quality limits. {} accepted it at {} for this reason: {}",
+            accepted.engineer, accepted.recorded_at, accepted.reason
+        ));
+        self.mesh_quality_override = Some(accepted);
+        Ok(self)
+    }
+
+    fn mesh_quality_failed(&self) -> bool {
+        self.checks.iter().any(|check| {
+            MESH_QUALITY_CHECKS.contains(&check.id.as_str())
+                && check.outcome.verdict == Verdict::Fail
+        })
+    }
+
     pub fn read_project(loaded: &LoadedProject) -> Result<Self, ReportError> {
         let json = loaded
             .project
@@ -289,6 +327,7 @@ impl VerificationReport {
         if self.schema_version != REPORT_VERSION
             || self.checks.len() != 6
             || self.verdict != worst(&self.checks)
+            || (self.mesh_quality_override.is_some() && !self.mesh_quality_failed())
         {
             return Err(ReportError::InvalidReport);
         }

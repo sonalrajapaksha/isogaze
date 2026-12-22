@@ -1,9 +1,55 @@
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CheckDefinition, CheckOutcome, Evidence, ResultKind, VerificationInputs, check_outcome,
-    unsupported_result,
+    CfdMeshQuality, CheckDefinition, CheckOutcome, Evidence, FeaMeshQuality, ResultKind,
+    VerificationInputs, check_outcome, unsupported_result,
 };
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MeshFailure {
+    pub quantity: String,
+    pub unit: String,
+    pub value: Option<f64>,
+    pub limit: f64,
+}
+
+impl std::fmt::Display for MeshFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(formatter, "{} is ", self.quantity)?;
+        match self.value {
+            Some(value) => write!(formatter, "{value:.4e}")?,
+            None => write!(formatter, "not finite")?,
+        }
+        write!(formatter, " against a limit of {}", self.limit)?;
+        if self.unit != "1" {
+            write!(formatter, " {}", self.unit)?;
+        }
+        Ok(())
+    }
+}
+
+struct Metric {
+    quantity: &'static str,
+    unit: &'static str,
+    value: f64,
+    limit: f64,
+    pass: bool,
+}
+
+fn failures(metrics: impl IntoIterator<Item = Metric>) -> Vec<MeshFailure> {
+    metrics
+        .into_iter()
+        .filter(|metric| !metric.pass)
+        .map(|metric| MeshFailure {
+            quantity: metric.quantity.into(),
+            unit: metric.unit.into(),
+            value: metric.value.is_finite().then_some(metric.value),
+            limit: metric.limit,
+        })
+        .collect()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct CfdMeshLimits {
@@ -22,6 +68,52 @@ impl CfdMeshLimits {
             method: "Check the minimum cell volume and maximum non-orthogonality, skewness and aspect ratio.",
             thresholds: self,
         }
+    }
+
+    pub fn failures(&self, mesh: &CfdMeshQuality) -> Vec<MeshFailure> {
+        failures(self.metrics(mesh))
+    }
+
+    fn metrics(&self, mesh: &CfdMeshQuality) -> [Metric; 4] {
+        [
+            Metric {
+                quantity: "minimum_volume",
+                unit: "m³",
+                value: mesh.minimum_volume_m3,
+                limit: self.minimum_volume_m3,
+                pass: self.minimum_volume_m3.is_finite()
+                    && self.minimum_volume_m3 >= 0.0
+                    && mesh.minimum_volume_m3.is_finite()
+                    && mesh.minimum_volume_m3 > 0.0
+                    && mesh.minimum_volume_m3 >= self.minimum_volume_m3,
+            },
+            Metric {
+                quantity: "maximum_non_orthogonality",
+                unit: "deg",
+                value: mesh.maximum_non_orthogonality_deg,
+                limit: self.maximum_non_orthogonality_deg,
+                pass: self.maximum_non_orthogonality_deg <= 180.0
+                    && within_range(
+                        mesh.maximum_non_orthogonality_deg,
+                        0.0,
+                        self.maximum_non_orthogonality_deg,
+                    ),
+            },
+            Metric {
+                quantity: "maximum_skewness",
+                unit: "1",
+                value: mesh.maximum_skewness,
+                limit: self.maximum_skewness,
+                pass: within_range(mesh.maximum_skewness, 0.0, self.maximum_skewness),
+            },
+            Metric {
+                quantity: "maximum_aspect_ratio",
+                unit: "1",
+                value: mesh.maximum_aspect_ratio,
+                limit: self.maximum_aspect_ratio,
+                pass: within_range(mesh.maximum_aspect_ratio, 1.0, self.maximum_aspect_ratio),
+            },
+        ]
     }
 }
 
@@ -42,84 +134,76 @@ impl FeaMeshLimits {
             thresholds: self,
         }
     }
+    pub fn failures(&self, mesh: &FeaMeshQuality) -> Vec<MeshFailure> {
+        failures(self.metrics(mesh))
+    }
+
+    fn metrics(&self, mesh: &FeaMeshQuality) -> [Metric; 3] {
+        [
+            Metric {
+                quantity: "minimum_scaled_jacobian",
+                unit: "1",
+                value: mesh.minimum_scaled_jacobian,
+                limit: self.minimum_scaled_jacobian,
+                pass: (0.0..=1.0).contains(&self.minimum_scaled_jacobian)
+                    && mesh.minimum_scaled_jacobian > 0.0
+                    && within_range(
+                        mesh.minimum_scaled_jacobian,
+                        self.minimum_scaled_jacobian,
+                        1.0,
+                    ),
+            },
+            Metric {
+                quantity: "maximum_aspect_ratio",
+                unit: "1",
+                value: mesh.maximum_aspect_ratio,
+                limit: self.maximum_aspect_ratio,
+                pass: within_range(mesh.maximum_aspect_ratio, 1.0, self.maximum_aspect_ratio),
+            },
+            Metric {
+                quantity: "maximum_distortion",
+                unit: "1",
+                value: mesh.maximum_distortion,
+                limit: self.maximum_distortion,
+                pass: within_range(mesh.maximum_distortion, 0.0, self.maximum_distortion),
+            },
+        ]
+    }
 }
 
 pub fn cfd_mesh_quality(inputs: &VerificationInputs, limits: &CfdMeshLimits) -> CheckOutcome {
     let VerificationInputs::SimpleFoamLaminarDuct(inputs) = inputs else {
         return unsupported_result();
     };
-    let Some(mesh) = inputs.mesh else {
-        return missing_metrics();
-    };
-    let pass = limits.minimum_volume_m3.is_finite()
-        && limits.minimum_volume_m3 >= 0.0
-        && mesh.minimum_volume_m3.is_finite()
-        && mesh.minimum_volume_m3 > 0.0
-        && mesh.minimum_volume_m3 >= limits.minimum_volume_m3
-        && limits.maximum_non_orthogonality_deg <= 180.0
-        && within_range(
-            mesh.maximum_non_orthogonality_deg,
-            0.0,
-            limits.maximum_non_orthogonality_deg,
-        )
-        && within_range(mesh.maximum_skewness, 0.0, limits.maximum_skewness)
-        && within_range(mesh.maximum_aspect_ratio, 1.0, limits.maximum_aspect_ratio);
-    mesh_outcome(
-        pass,
-        [
-            ("minimum_volume", "m³", mesh.minimum_volume_m3),
-            (
-                "maximum_non_orthogonality",
-                "deg",
-                mesh.maximum_non_orthogonality_deg,
-            ),
-            ("maximum_skewness", "1", mesh.maximum_skewness),
-            ("maximum_aspect_ratio", "1", mesh.maximum_aspect_ratio),
-        ],
-    )
+    inputs
+        .mesh
+        .map_or_else(missing_metrics, |mesh| mesh_outcome(limits.metrics(&mesh)))
 }
 
 pub fn fea_mesh_quality(inputs: &VerificationInputs, limits: &FeaMeshLimits) -> CheckOutcome {
     let VerificationInputs::CalculixLinearCantilever(inputs) = inputs else {
         return unsupported_result();
     };
-    let Some(mesh) = inputs.mesh else {
-        return missing_metrics();
-    };
-    let pass = (0.0..=1.0).contains(&limits.minimum_scaled_jacobian)
-        && mesh.minimum_scaled_jacobian > 0.0
-        && within_range(
-            mesh.minimum_scaled_jacobian,
-            limits.minimum_scaled_jacobian,
-            1.0,
-        )
-        && within_range(mesh.maximum_aspect_ratio, 1.0, limits.maximum_aspect_ratio)
-        && within_range(mesh.maximum_distortion, 0.0, limits.maximum_distortion);
-    mesh_outcome(
-        pass,
-        [
-            ("minimum_scaled_jacobian", "1", mesh.minimum_scaled_jacobian),
-            ("maximum_aspect_ratio", "1", mesh.maximum_aspect_ratio),
-            ("maximum_distortion", "1", mesh.maximum_distortion),
-        ],
-    )
+    inputs
+        .mesh
+        .map_or_else(missing_metrics, |mesh| mesh_outcome(limits.metrics(&mesh)))
 }
 
 fn within_range(value: f64, minimum: f64, maximum: f64) -> bool {
     maximum.is_finite() && (minimum..=maximum).contains(&value)
 }
 
-fn mesh_outcome<const N: usize>(pass: bool, metrics: [(&str, &str, f64); N]) -> CheckOutcome {
+fn mesh_outcome<const N: usize>(metrics: [Metric; N]) -> CheckOutcome {
     check_outcome(
-        pass,
+        metrics.iter().all(|metric| metric.pass),
         "Mesh metrics meet the declared limits.",
         "Mesh metrics or limits are invalid, or the mesh exceeds the declared limits.",
         metrics
             .into_iter()
-            .map(|(quantity, unit, value)| Evidence {
-                quantity: quantity.into(),
-                unit: unit.into(),
-                value: value.is_finite().then_some(value),
+            .map(|metric| Evidence {
+                quantity: metric.quantity.into(),
+                unit: metric.unit.into(),
+                value: metric.value.is_finite().then_some(metric.value),
             })
             .collect(),
     )
