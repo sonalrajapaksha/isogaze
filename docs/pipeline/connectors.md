@@ -237,9 +237,9 @@ The command stores the report in the project, and `isogaze verify project.json` 
 isogaze accept-mesh project.json --engineer "Name" --reason "Why this mesh is acceptable"
 ```
 
-The command shows the mesh digest and the failed values, and asks for the first 12 characters of the digest. It refuses to run without an interactive terminal, and refuses a mesh that meets its limits. The record holds the name, reason, UTC time, failed values and full mesh digest. It is written to `mesh-overrides/<digest>.json` under `~/.isogaze`, or under `ISOGAZE_STATE_DIR` when that is set.
+The command shows the mesh digest and the failed values, and asks for the first 12 characters of the digest. It refuses to run without an interactive terminal, and refuses a mesh that meets its limits. The record holds the name, reason, UTC time, failed values and full mesh digest. It is written to `mesh-overrides/<mesh digest>-<digest of the failed values>.json` under `~/.isogaze`, or under `ISOGAZE_STATE_DIR` when that is set. Recording an override needs macOS or Linux, because Windows has no check yet that only you can write the file.
 
-An override covers one mesh. A mesh with another digest or other failed values needs its own. The report shows the record under `mesh_quality_override` and in its limitations. The mesh quality check still reads `fail`, and so does the report, so the run still exits with 7. Delete the file to withdraw an override.
+An override covers one mesh. A mesh with another digest or other failed values needs its own. When the failed values of the same mesh change, for example because a limit changed, `isogaze run` refuses the mesh until an engineer runs `accept-mesh` again. The earlier record stays for audit and never applies to the new values. A record from an earlier version, named by the mesh digest alone, still covers the values that it holds. The report shows the record under `mesh_quality_override` and in its limitations. The mesh quality check still reads `fail`, and so does the report, so the run still exits with 7. Delete the file to withdraw an override.
 
 Tetrahedra in a flow case cannot be accepted. [Reason](#limits-of-the-median-dual)
 
