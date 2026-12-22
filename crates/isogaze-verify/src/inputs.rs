@@ -95,6 +95,14 @@ pub struct CfdMeshQuality {
     pub maximum_non_orthogonality_deg: f64,
     pub maximum_skewness: f64,
     pub maximum_aspect_ratio: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub centres_behind_boundary: Option<CentresBehindBoundary>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct CentresBehindBoundary {
+    pub faces: usize,
+    pub deepest_in_cell_sizes: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

@@ -551,7 +551,13 @@ pub(crate) fn verification_inputs(
         residual_history,
         exempt_residuals,
         monitor_history,
-        mesh: mesh_quality(log),
+        mesh: mesh_quality(log).map(|quality| CfdMeshQuality {
+            centres_behind_boundary: match &setup.mesh {
+                FlowMesh::External(mesh) => Some(mesh.centres_behind_boundary()),
+                FlowMesh::Wedge { .. } => None,
+            },
+            ..quality
+        }),
         patch_fluxes,
         expected_patches,
         fields,
@@ -598,6 +604,7 @@ pub(crate) fn mesh_quality(log: &str) -> Option<CfdMeshQuality> {
         maximum_non_orthogonality_deg: value("Mesh non-orthogonality Max:")?,
         maximum_skewness: value("Max skewness =")?,
         maximum_aspect_ratio: value("Max aspect ratio =")?,
+        centres_behind_boundary: None,
     })
 }
 

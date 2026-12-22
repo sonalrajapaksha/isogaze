@@ -100,7 +100,7 @@ Flow on tetrahedra is solved on a mesh with one cell around each node. That mesh
 | A face does not point out of its cell | Refused, with the face and the cell |
 | Two parts of the fluid touch only at a node | Accepted. Each part gets its own cell there, so no flow passes between them |
 | Two parts of the fluid touch only along an edge | Refused, with the ends of the edge |
-| A cell centre lies behind its own wall face, as at the end of a thin plate | Refused, with the position. Use smaller cells there or a thicker plate |
+| The centre of a cell lies behind its own boundary face, as happens where the fluid bends around a solid corner | Accepted with a warning. [`cfd.mesh-quality`](../science/verification.md#cell-centres-behind-a-wall) gives the number of faces and the deepest offset. Smaller cells do not remove it |
 | A point that no face uses | Left out |
 | Every node of a zone also belongs to an earlier zone | Refused, with the name of the zone |
 
