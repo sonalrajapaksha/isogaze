@@ -1,46 +1,72 @@
 # CI and verification
 
-## GitHub Actions today
+## Local CI
 
-[CI workflow](../../.github/workflows/ci.yml) runs on pull requests, pushes to `main` and `spec/**`, and manual dispatch. It runs the specification checker and Actionlint, uses a read-only token and a pinned checkout action, cancels superseded runs, and exposes a stable **CI result** check. [Live external tools](#live-external-tools) run when related files change. Rust jobs become active automatically when the root Cargo workspace exists. Expect skipped Rust jobs in the specification-only phase. Portable developer preview artifacts are built by [Developer Preview Artifacts](../../.github/workflows/preview-artifacts.yml) for pull requests to `main` and manual dispatch; see [developer preview packaging](developer-preview.md).
+Run every check on your own machine before you merge into `main`:
+
+```sh
+python3 tools/local_ci.py
+```
+
+It checks the specifications, workflows, whitespace and formatting, runs Clippy for this machine and for Windows, runs every test with `ISOGAZE_REQUIRE_TEST_TOOLS=1`, and builds the workspace. It exits with 0 only when everything passes, and then prints the commit it covers. Logs are in `target/local-ci`.
+
+Add `--held-out` to also run the ignored held-out accuracy cases. They take much longer. The fast water pipe on tetrahedra is [known not to converge](../science/held-out-accuracy.md).
+
+The command stops at once and lists what is missing if it cannot run every check. It needs:
+
+- Go, for Actionlint.
+- Docker, running, with the three pinned solver images.
+- The Rust target `x86_64-pc-windows-msvc`.
+- A Python with VTK, named by `ISOGAZE_VTK_PYTHON` or at `~/.cache/isogaze-ci/vtk/bin/python`.
+
+Cargo uses three jobs unless `CARGO_BUILD_JOBS` is set, because more can exhaust an 8 GB machine that also runs Docker. Commit before the final run. A run with uncommitted changes says so, and a run during which the checkout changed fails.
+
+**Local CI does not run anything on Windows or on native Linux.** Clippy for Windows finds code that does not compile there, not tests that fail there. Start the GitHub workflow before a release, and after a change to paths, processes, file handling or packaging.
+
+## GitHub Actions
+
+Both workflows start only by hand, because hosted minutes for a private repository are limited. Nothing runs on a pull request or on a push. Start them from the Actions page or with:
+
+```sh
+gh workflow run ci.yml --ref <branch>
+gh workflow run preview-artifacts.yml --ref <branch>
+```
+
+The [CI workflow](../../.github/workflows/ci.yml) runs the specification checker and Actionlint, uses a read-only token and a pinned checkout action, cancels superseded runs, and exposes a stable **CI result** check. The Rust jobs and the [live external tools](#live-external-tools) run when the root Cargo workspace exists. [Developer Preview Artifacts](../../.github/workflows/preview-artifacts.yml) builds the portable archives; see [developer preview packaging](developer-preview.md).
 
 The Rust matrix checks formatting, Clippy, locked tests, and a locked build on macOS ARM64, Windows x86-64 and Ubuntu x86-64. The first workspace PR must commit `Cargo.lock` and an exact `rust-toolchain.toml` containing rustfmt and Clippy components. Use workspace default features as the portable baseline, with additional lanes for specialized features once they exist.
 
 ## Live external tools
 
-**These jobs have not run yet.** They have passed Actionlint, and the change detection and result check were tested locally. The first push will be the first run.
-
 The job **Live external tools on Linux x86-64** pulls the pinned OpenFOAM, CalculiX and gmsh images by digest and runs the Docker tests with `ISOGAZE_REQUIRE_TEST_TOOLS=1`, so a missing image fails the job. The digests in the workflow must match the ones in the source. The tests never pull, so a digest that differs also fails.
-
-It runs only when a change touches the core, pipeline, verify, CLI or test support crate, `fixtures`, `.github/workflows`, `Cargo.lock`, the root `Cargo.toml` or `rust-toolchain.toml`, or when the workflow is started by hand. If the changed files cannot be determined, it runs. **CI result** accepts a skipped live job only when no such file changed. A change to only the agent crate does not start it, although some live tests use that crate. Start the workflow by hand for those.
 
 ### What runs when
 
-On each push and pull request that starts it, the job runs these tests:
+The job runs these tests each time the workflow is started:
 
 - The connector tests and the median dual tests, including ducts that touch at one node.
 - The mesher unit tests that start gmsh.
 - One swept pipe, one tetrahedral pipe and three beams compared with theory. One of the beams is held out.
 - The `isogaze mesh` command, and one project whose changes rerun only the affected stages.
 
-These live tests **do not run on a push**. They run only in the job **All live tests and held-out cases**, which starts only when the workflow is started by hand:
+These live tests run only in the job **All live tests and held-out cases**, which needs the `held_out` input (`-f held_out=true`):
 
 - The other held-out pipes, ducts, bends and beams.
 - The refinement series on tetrahedra, the STEP pipe, and the live flow cases of the accuracy range check.
 - The other project runs, including a tetrahedral pipe at the recommended density saved through `isogaze run`, the engineer override and recovery after an interrupted run.
 - The live MCP and agent jobs.
 
-The Rust job compiles these tests, but they return early there because it has no solver images. Start the manual run before a release and after a change to a solver input, a mesh rule, the project runner or the agent tools. A push to the same branch cancels a manual run.
+The Rust job compiles these tests, but they return early there because it has no solver images. Local CI runs them, except for the ignored held-out cases. A second run on the same branch cancels the first.
 
 ### Expected time
 
-The tests for each push took 91 s with two test threads on an Apple M2. A runner that is four times slower would need about 6 minutes. With an assumed 8 minutes for the images and 6 for the build, the job needs about 20 of its 45 minutes. This is an estimate, because no run on the runner has been recorded. Check the time of the first run.
+The live job took about 5 minutes in each of its first two runs, on pull request 9. Its limit is 45 minutes.
 
-The manual job may take 350 minutes. Its long held-out cases have no estimate for a runner, and each solve stops after 20 minutes.
+The held-out job may take 350 minutes and has not run on GitHub. Its long held-out cases have no estimate for a runner, and each solve stops after 20 minutes.
 
 Both jobs leave out the B09 timing tests and the tests that need VTK. The VTK tests still skip in CI.
 
-These tests may behave differently on native amd64. Some of them run only in the manual job:
+These tests may behave differently on native amd64. Some of them run only in the held-out job:
 
 | Tests | Reason |
 | --- | --- |
@@ -50,15 +76,7 @@ These tests may behave differently on native amd64. Some of them run only in the
 | `a_direct_solve_passes_and_an_under_converged_solve_fails`, `real_solves_pass_at_micronewton_and_kilonewton_loads`, and the other CalculiX tests | CalculiX has run only under emulation. The residuals are at rounding level |
 | `a_cancelled_mesh_leaves_no_container_and_no_output`, `cancellation_and_wall_time_stop_the_mesher_and_clean_up`, `a_solve_past_its_wall_time_says_so` | They depend on how quickly the runner starts and stops a container |
 
-Local documentation check:
-
-```sh
-python3 tools/check_specs.py
-go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-git diff --check
-```
-
-The checker validates local Markdown links and heading anchors, the release phase index, and coverage of every master requirement and benchmark ID. It checks reference integrity. Scientific correctness and completeness require the evidence below. If available on the GitHub plan, require **CI result** for main merges. Until then, review the result on the PR before merging.
+`tools/check_specs.py` validates local Markdown links and heading anchors, the release phase index, and coverage of every master requirement and benchmark ID. It checks reference integrity. Scientific correctness and completeness require the evidence below. Before merging into `main`, record the local CI result in the pull request.
 
 ## Growth by implementation stage
 

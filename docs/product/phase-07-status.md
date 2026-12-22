@@ -180,7 +180,7 @@ The first amd64 cantilever had a sliver with a scaled Jacobian of 0.013. The mes
 
 ### Open points
 
-- The [live CI job](../delivery/ci.md#live-external-tools) has not run yet, so no result from a native amd64 host confirms the new cantilever mesh.
+- The [live CI job](../delivery/ci.md#live-external-tools) passed on a native amd64 host for pull request 9. The held-out cases have not run there.
 
 ## 07C
 

@@ -1,10 +1,12 @@
 name: CI
 
 on:
-  pull_request:
-  push:
-    branches: [main, 'spec/**']
   workflow_dispatch:
+    inputs:
+      held_out:
+        description: Also run every live test and held-out case (can take hours)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -20,12 +22,10 @@ jobs:
     timeout-minutes: 10
     outputs:
       rust: ${{ steps.workspace.outputs.rust }}
-      live: ${{ steps.changes.outputs.live }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-          fetch-depth: 0
       - name: Check specification links, phases and traceability
         run: python3 tools/check_specs.py
       - name: Lint GitHub Actions
@@ -53,20 +53,6 @@ jobs:
             echo 'Specification-only repository. Rust checks will activate with the workspace.'
             echo 'rust=false' >> "$GITHUB_OUTPUT"
           fi
-      - name: Detect changes that need the live external tools
-        id: changes
-        shell: bash
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          COMPARISON: ${{ github.event_name == 'pull_request' && '...' || '..' }}
-        run: |
-          live=true
-          if [[ -n "$BASE" ]] && files=$(git diff --name-only --no-renames "$BASE$COMPARISON$GITHUB_SHA"); then
-            if ! grep -qE '^(crates/isogaze-(cli|core|pipeline|test-support|verify)/|fixtures/|\.github/workflows/|Cargo\.(lock|toml)$|rust-toolchain\.toml$)' <<< "$files"; then
-              live=false
-            fi
-          fi
-          echo "live=$live" >> "$GITHUB_OUTPUT"
 
   rust:
     name: Rust on ${{ matrix.os }}
@@ -96,7 +82,7 @@ jobs:
   live:
     name: Live external tools on Linux x86-64
     needs: specification
-    if: needs.specification.outputs.rust == 'true' && needs.specification.outputs.live == 'true'
+    if: needs.specification.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -134,7 +120,7 @@ jobs:
   live-all:
     name: All live tests and held-out cases
     needs: specification
-    if: needs.specification.outputs.rust == 'true' && github.event_name == 'workflow_dispatch'
+    if: needs.specification.outputs.rust == 'true' && inputs.held_out
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     env:
@@ -173,9 +159,8 @@ jobs:
       SPEC_RESULT: ${{ needs.specification.result }}
       RUST_ENABLED: ${{ needs.specification.outputs.rust }}
       RUST_RESULT: ${{ needs.rust.result }}
-      LIVE_ENABLED: ${{ needs.specification.outputs.live }}
       LIVE_RESULT: ${{ needs.live.result }}
-      EVENT: ${{ github.event_name }}
+      HELD_OUT: ${{ inputs.held_out }}
       LIVE_ALL_RESULT: ${{ needs.live-all.result }}
     steps:
       - name: Require applicable checks
@@ -183,16 +168,13 @@ jobs:
         run: |
           test "$SPEC_RESULT" = success
           case "$RUST_ENABLED" in
-            true) test "$RUST_RESULT" = success ;;
-            false) test "$RUST_RESULT" = skipped ;;
+            true) expected=success ;;
+            false) expected=skipped ;;
             *) exit 1 ;;
           esac
-          case "$RUST_ENABLED $LIVE_ENABLED" in
-            'true true') test "$LIVE_RESULT" = success ;;
-            'true false' | 'false true' | 'false false') test "$LIVE_RESULT" = skipped ;;
-            *) exit 1 ;;
-          esac
-          case "$RUST_ENABLED $EVENT" in
-            'true workflow_dispatch') test "$LIVE_ALL_RESULT" = success ;;
-            *) test "$LIVE_ALL_RESULT" = skipped ;;
-          esac
+          test "$RUST_RESULT" = "$expected"
+          test "$LIVE_RESULT" = "$expected"
+          if [[ "$HELD_OUT" != true ]]; then
+            expected=skipped
+          fi
+          test "$LIVE_ALL_RESULT" = "$expected"

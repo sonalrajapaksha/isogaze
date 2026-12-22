@@ -4,7 +4,7 @@
 
 ## Scope and artifact status
 
-Phase 03 distributes **unsigned, portable CI workflow artifacts** for pull requests to `main` and on manual dispatch via [Developer Preview Artifacts](../../.github/workflows/preview-artifacts.yml) (read-only `contents: read`, no release publishing). Signed installers, notarization, SBOMs, and auto-update rollback remain Phase 09 scope.
+Phase 03 distributes **unsigned, portable CI workflow artifacts** on manual dispatch via [Developer Preview Artifacts](../../.github/workflows/preview-artifacts.yml) (read-only `contents: read`, no release publishing). Signed installers, notarization, SBOMs, and auto-update rollback remain Phase 09 scope.
 
 | Platform | Runner | Archive format | Binaries |
 | --- | --- | --- | --- |
@@ -60,7 +60,7 @@ Preview artifacts modify no system directories, registries, or global state. Wit
 
 ## Evidence status
 
-- **Hosted builds and portable packages:** The pull-request workflows build Rust and package unsigned archives for macOS ARM64, Linux x86-64, and Windows x86-64. They verify archive checksums and run the bundled CLI parity checks. Headless hosted runners do not run the interactive desktop smoke test.
+- **Hosted builds and portable packages:** The manually started workflows build Rust and package unsigned archives for macOS ARM64, Linux x86-64, and Windows x86-64. They verify archive checksums and run the bundled CLI parity checks. Headless hosted runners do not run the interactive desktop smoke test.
 - **Local macOS desktop and accessibility:** The unpacked macOS package passed `--smoke` on Apple M2 Metal. An OS-level accessibility-tree and keyboard audit verified the named time and viewport controls, button focus, and shortcuts. The two `egui_dock` splitter nodes remain unnamed. VoiceOver speech has not been tested.
 - **Isolated Linux and Windows checks:** An Xvfb/Mesa Lavapipe Linux container passed `--smoke`, exposed the desktop through AT-SPI2, and drove GNOME Orca 43.1/`speech-dispatcher`/`espeak-ng` WAV speech on keyboard focus, but is containerized/emulated and not native Linux desktop evidence. Windows package and CI tests run on hosted Windows; Wine GUI testing did not provide a usable GPU, so native Windows desktop rendering remains unverified. See [Phase 03 implementation status](../product/phase-03-status.md) for measured benchmark and audit records.
 - **Pilot feedback:** Pilot discovery and recruitment remain deferred at the user's direction; no participant feedback or permissioned pilot data is claimed.
