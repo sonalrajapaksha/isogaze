@@ -29,7 +29,7 @@ Checks are pure functions of their inputs, deterministic and independently testa
 | Bounds | Physical ranges (positive pressure where absolute, temperature, turbulence quantities). | Displacement within small-strain assumption for linear analysis. Stress magnitudes finite. |
 | Boundary consistency | Every patch has a condition. Patch names match the case document. | Every load and constraint lands on a non-empty region. The model is not under-constrained. |
 | Reference comparison | Analytic or benchmark case when the case declares one. | Analytic beam, plate or bar case when declared and valid for the shape. |
-| Accuracy range | Without a reference, a warning unless accuracy has been measured for the same kind of flow and mesh. | Without a reference, a warning unless accuracy has been measured for the same kind of beam and mesh. |
+| Accuracy range | Without a reference, a warning unless accuracy has been measured for the same kind of flow and mesh. | Without a reference, a warning unless accuracy has been measured for the same kind of beam and mesh. It covers the tip deflection, not the root stress. |
 
 ## Report
 
@@ -438,8 +438,8 @@ judged it. Without one it is refused, and the case must be solved again.
 
 `fea.accuracy-range@1` applies the same rule to a cantilever. Without a
 reference, the result passes only if its beam is like the four held-out beams.
-Those were compared with an independent three-dimensional solution, not with beam
-theory. [Results](held-out-accuracy.md#first-round-results)
+The tip deflection of those was compared with an independent three-dimensional
+solution, not with beam theory. [Results](held-out-accuracy.md#first-round-results)
 
 | Quantity | Shown range |
 | --- | --- |
@@ -447,12 +447,19 @@ theory. [Results](held-out-accuracy.md#first-round-results)
 | Length to the widest side | 5 or more |
 | Width to height | 0.5 to 4 |
 | Poisson ratio | 0.1 to 0.45 |
-| Elements through the thinnest side | 3.83 or more |
-| Largest error | 0.40%, on the beam with L/h 5 |
+| Thinnest side divided by the longest element edge | 0.999 or more |
+| Largest error of the tip deflection | 0.40%, on the beam with L/h 5 |
 
-Height is the side along the force. The element count divides the thinnest side
-by the cube root of the mean element volume. The held-out meshes have 3.84 to
-4.24. The code widens the limits on shape by 0.01 to allow for rounding. Four
+**The root stress is not covered.** The report lists it as
+`root_stress_with_unknown_accuracy`, and the reason says so for every beam. No
+held-out case measured it, and at a clamped edge it can grow as the mesh is
+refined.
+
+Height is the side along the force. The longest edge of any element sets the
+element size. A mean size would hide elements that are large at the clamped end,
+and a volume would hide elements that are stretched. The held-out meshes have
+1.000 to 1.167. The code widens the limits on shape by 0.01 to allow for
+rounding. Four
 beams set these ranges, so combinations between them were not measured.
 
 The connector takes the shape from the mesh. It describes a beam only if all of

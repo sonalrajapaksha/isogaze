@@ -359,7 +359,9 @@ pub(crate) fn verification_inputs(
     equilibrium_residual: Option<EquilibriumResidual>,
 ) -> Result<FeaInputs, SolveError> {
     let &Evidence::Cantilever {
-        tip_displacement_m, ..
+        tip_displacement_m,
+        root_stress_pa,
+        ..
     } = evidence
     else {
         return Err(SolveError::Failed(
@@ -429,6 +431,7 @@ pub(crate) fn verification_inputs(
             }),
         reference_beam: setup.reference_beam,
         accuracy: setup.accuracy,
+        root_stress_pa: Some(root_stress_pa),
     })
 }
 

@@ -184,6 +184,7 @@ impl Solution {
         }
         let inputs = match &case.setup {
             Setup::Flow(setup) => {
+                setup.require_own_result(&self.dataset)?;
                 VerificationInputs::SimpleFoamLaminarDuct(openfoam::verification_inputs(
                     setup,
                     &self.dataset,

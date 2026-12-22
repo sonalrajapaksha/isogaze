@@ -131,9 +131,11 @@ A version 2 mesh must meet the limits of the [mesh quality check](../science/ver
 | `schema_version` | When | Mesh and values |
 | --- | --- | --- |
 | 1 | Version 1 pipes, swept flow meshes and beams | `dataset.cells` lists the VTK cells, and `fields` has one value for each point or cell |
-| 2 | Flow on tetrahedra, solved on the median dual | `dataset.solved_cells` lists the polyhedra that OpenFOAM solved, and `fields` has one value for each of them |
+| 2 | Flow on tetrahedra, solved on the median dual | `dataset.solved_cells` lists the polyhedra that OpenFOAM solved, with one pressure `p` and one velocity `U` for each of them |
 
-In version 2, `faces` lists the points of each face. `owner` gives the cell behind each face. `neighbour` gives the cell in front, for the first faces only, because the rest are on the boundary. This is the OpenFOAM order. Viewers need standard cells, so Isogaze splits each polyhedron into tetrahedra and pyramids when it reads the file. The pieces and their values are the same as before the file was written.
+In version 2, `faces` lists the points of each face. `owner` gives the cell behind each face. `neighbour` gives the cell in front, for the first faces only, because the rest are on the boundary. This is the OpenFOAM order. Viewers need standard cells, so Isogaze splits each polyhedron into tetrahedra and pyramids when it reads the file. The pieces and their 32-bit values are the same as before the file was written.
+
+A file cannot name other fields, and a mesh whose pieces would need more than 8,388,608 values is refused before memory is reserved for them. A result whose cell count differs from the mesh of its case is refused. A project then solves the case again.
 
 Version 1 stored those pieces. It wrote each face twice, repeated each value for about 25 pieces, and wrote 32-bit values with 64-bit digits. A pipe at the recommended density, about 110,000 tetrahedra, did not fit in 64 MiB. It now needs about 20 MiB. At that rate, 200,000 tetrahedra need about 38 MB, and [the memory limit](../product/phase-07-status.md#limits-met) stops the solver near that size.
 

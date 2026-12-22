@@ -149,6 +149,16 @@ impl TetMesh {
             .sum()
     }
 
+    pub(crate) fn longest_edge(&self) -> f64 {
+        self.elements
+            .iter()
+            .flat_map(|element| {
+                [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]]
+                    .map(|[a, b]| norm(subtract(self.points[element[a]], self.points[element[b]])))
+            })
+            .fold(0., f64::max)
+    }
+
     pub(crate) fn exterior_area(&self) -> f64 {
         let mut uses = BTreeMap::<[usize; 3], usize>::new();
         for element in &self.elements {

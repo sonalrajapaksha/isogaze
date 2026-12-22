@@ -50,8 +50,7 @@ pub(crate) fn inputs(case: &SolidCase, mesh: &TetMesh) -> Option<BeamAccuracyInp
             height_m,
             poisson_ratio: material.poisson_ratio,
         },
-        elements_through_thinnest_side: width_m.min(height_m)
-            / (mesh.volume() / mesh.elements.len() as f64).cbrt(),
+        thinnest_side_to_longest_edge: width_m.min(height_m) / mesh.longest_edge(),
     })
 }
 
@@ -108,11 +107,33 @@ mod tests {
         assert!((found.beam.width_m - 0.08).abs() < 1e-9);
         assert!((found.beam.height_m - 0.04).abs() < 1e-9);
         assert_eq!(found.beam.poisson_ratio, 0.3);
-        let element = (0.0032 / mesh.cells.len() as f64).cbrt();
-        assert!((found.elements_through_thinnest_side / (0.04 / element) - 1.).abs() < 1e-6);
+        let edge = longest_edge(&mesh);
+        assert!((found.thinnest_side_to_longest_edge / (0.04 / edge) - 1.).abs() < 1e-6);
 
         let sideways = measured(&mesh, with_force([0., 100., 0.])).unwrap();
         assert!((sideways.beam.width_m - 0.04).abs() < 1e-9);
+    }
+
+    fn longest_edge(mesh: &test_meshes::Tets) -> f64 {
+        mesh.cells
+            .iter()
+            .flat_map(|cell| (0..4).flat_map(move |a| (0..a).map(move |b| [cell[a], cell[b]])))
+            .map(|[a, b]| norm(subtract(mesh.points[a], mesh.points[b])))
+            .fold(0., f64::max)
+    }
+
+    #[test]
+    fn neither_many_thin_layers_nor_a_fine_free_end_hide_large_elements() {
+        let thin = measured(&test_meshes::beam(1., 0.04, 0.04, 1, 235), |_| {}).unwrap();
+        assert!(thin.thinnest_side_to_longest_edge < 0.75);
+
+        let mut coarse_root = test_meshes::beam(1., 0.04, 0.04, 2, 50);
+        for [x, _, _] in &mut coarse_root.points {
+            *x = 1. - (1. - *x).powi(2);
+        }
+        let even = measured(&test_meshes::beam(1., 0.04, 0.04, 2, 50), |_| {}).unwrap();
+        let graded = measured(&coarse_root, |_| {}).unwrap();
+        assert!(graded.thinnest_side_to_longest_edge < 0.9 * even.thinnest_side_to_longest_edge);
     }
 
     #[test]

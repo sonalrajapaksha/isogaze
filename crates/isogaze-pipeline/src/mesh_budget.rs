@@ -3,7 +3,7 @@ use isogaze_core::graph::CancellationToken;
 use std::{fs, io::Read, path::Path};
 
 const TEXT_BYTES: u64 = DISK_BYTES / 2;
-const ENTRIES: u64 = DISK_BYTES / 8;
+pub(crate) const ENTRIES: u64 = DISK_BYTES / 8;
 
 pub(crate) struct MeshBudget<'a> {
     bytes: u64,

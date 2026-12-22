@@ -322,7 +322,7 @@ An independent review of Phase 07 found ten defects. Nine are fixed here. The te
 
 ### Accuracy checks
 
-The accuracy work is merged at `caf17c7`. Swept prism meshes now work through `isogaze run`, `mesh_generate`, `case_write` and `solve_run`. The stage revisions are 3 for `Mesh`, 5 for `Case`, 4 for `Solve` and 8 for `Verify`, so stored stages from earlier builds run again.
+The accuracy work is merged at `caf17c7`. Swept prism meshes now work through `isogaze run`, `mesh_generate`, `case_write` and `solve_run`. The stage revisions are 3 for `Mesh`, 5 for `Case`, 4 for `Solve` and 9 for `Verify`, so stored stages from earlier builds run again.
 
 - A flow result without a reference [warns](../science/verification.md#accuracy-range) unless accuracy has been measured for the same kind of flow and mesh.
 - That covers only round sections. A beam without a reference also [warns](../science/verification.md#accuracy-range-of-a-beam) unless it is like the beams that were measured.

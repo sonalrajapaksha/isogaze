@@ -1022,7 +1022,7 @@ fn solver_results_match_cli_and_mcp() {
     let mut client = solver_client(&project);
     for (solver, fixture, checks) in [
         (Solver::OpenFoam, "pipe.json", 7),
-        (Solver::Calculix, "cantilever.json", 6),
+        (Solver::Calculix, "cantilever.json", 7),
     ] {
         if !solver_available(solver) {
             continue;

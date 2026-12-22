@@ -2,7 +2,9 @@ use crate::{
     AdmittedCase, CaseDocument, Docker, GMSH_IMAGE, MeshJob, MeshProgress, PreparedCase, Progress,
     Solution, SolveError, SolveLimits, SolveResult, Solver, WallTime,
     docker::{native_platform, platform},
-    list, publish_artifact,
+    list,
+    prepared::Setup,
+    publish_artifact,
     stage_store::{
         StageName, StageRecord, StageSignature, StageStore, copy_tree, declared, read_json,
         revision,
@@ -295,6 +297,9 @@ impl Pipeline {
             &inputs,
             |directory| {
                 let mut solution: Solution = read_json(&directory.join(SOLUTION))?;
+                if let Setup::Flow(setup) = &admitted.case().setup {
+                    setup.require_own_result(&solution.dataset)?;
+                }
                 solution.provenance.case = self.case.clone();
                 Ok((solution, 0))
             },

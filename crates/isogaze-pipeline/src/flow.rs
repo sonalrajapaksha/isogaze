@@ -1,7 +1,7 @@
 use crate::{
     Case, CaseError, DISK_BYTES, FlowCase, FlowCondition, InletProfile, Physics, SolveError,
-    geometry::*, mesh_budget::MeshBudget, polymesh::PolyMesh, section::MeshedSection,
-    solved_dataset,
+    SolvedDataset, geometry::*, mesh_budget::MeshBudget, polymesh::PolyMesh,
+    section::MeshedSection, solved_dataset,
 };
 use isogaze_verify::ReferenceSection;
 
@@ -196,6 +196,27 @@ impl Opening {
 }
 
 impl FlowSetup {
+    pub(crate) fn require_own_result(&self, dataset: &SolvedDataset) -> Result<(), SolveError> {
+        let is_own = match &self.mesh {
+            FlowMesh::Wedge {
+                axial_cells,
+                radial_cells,
+                ..
+            } => {
+                dataset.cells.types.len() as u64
+                    == u64::from(*axial_cells) * u64::from(*radial_cells)
+            }
+            FlowMesh::External(mesh) => dataset.matches(mesh),
+        };
+        if is_own {
+            Ok(())
+        } else {
+            Err(SolveError::Failed(
+                "result mesh does not match the case".into(),
+            ))
+        }
+    }
+
     pub(crate) fn require_storable_result(&self) -> Result<(), SolveError> {
         match &self.mesh {
             FlowMesh::External(mesh) if mesh.has_polyhedra() => {

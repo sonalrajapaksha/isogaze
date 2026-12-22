@@ -65,6 +65,8 @@ pub struct FeaInputs {
     pub reference_beam: Option<ReferenceBeam>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accuracy: Option<BeamAccuracyInputs>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_stress_pa: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

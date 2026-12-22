@@ -246,8 +246,8 @@ mod tests {
             .max()
             .unwrap();
         let dataset = |value: &dyn Fn(usize) -> f64| {
-            let values = (0..cells).map(|cell| value(cell) as f32).collect();
-            mesh.decomposed_dataset(1, &[("p", 1, values)]).unwrap()
+            let values: Vec<f32> = (0..cells).map(|cell| value(cell) as f32).collect();
+            mesh.decomposed_dataset(1, &[("p", 1, &values)]).unwrap()
         };
         let duct = StraightDuct {
             start: [0.; 3],

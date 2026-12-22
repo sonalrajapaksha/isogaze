@@ -19,12 +19,16 @@ const UNSWEPT_PIPE: FlowAccuracyInputs = FlowAccuracyInputs {
     cells_across_section: 15.45,
 };
 
-fn largest_shown_error(outcome: &CheckOutcome) -> Option<f64> {
+fn value(outcome: &CheckOutcome, quantity: &str) -> Option<f64> {
     outcome
         .evidence
         .iter()
-        .find(|evidence| evidence.quantity == "largest_shown_error")
+        .find(|evidence| evidence.quantity == quantity)
         .and_then(|evidence| evidence.value)
+}
+
+fn largest_shown_error(outcome: &CheckOutcome) -> Option<f64> {
+    value(outcome, "largest_shown_error")
 }
 
 fn check(accuracy: Option<FlowAccuracyInputs>) -> CheckOutcome {
@@ -177,7 +181,7 @@ fn beam_check(shape: [f64; 4], elements: f64) -> CheckOutcome {
             height_m,
             poisson_ratio,
         },
-        elements_through_thinnest_side: elements,
+        thinnest_side_to_longest_edge: elements,
     });
     fea_accuracy_range(&VerificationInputs::CalculixLinearCantilever(inputs))
 }
@@ -185,27 +189,54 @@ fn beam_check(shape: [f64; 4], elements: f64) -> CheckOutcome {
 #[test]
 fn every_held_out_beam_is_inside_the_shown_range() {
     for (shape, elements) in [
-        ([0.25, 0.05, 0.05, 0.3], 4.24),
-        ([0.6, 0.03, 0.06, 0.25], 4.),
-        ([0.4, 0.08, 0.02, 0.45], 3.84),
-        ([0.8, 0.02, 0.02, 0.1], 3.9),
+        ([0.25, 0.05, 0.05, 0.3], 1.167),
+        ([0.6, 0.03, 0.06, 0.25], 1.046),
+        ([0.4, 0.08, 0.02, 0.45], 1.),
+        ([0.8, 0.02, 0.02, 0.1], 1.065),
     ] {
         let outcome = beam_check(shape, elements);
         assert_eq!(outcome.verdict, Verdict::Pass, "{}", outcome.reason);
-        assert_eq!(largest_shown_error(&outcome), Some(0.004));
+        assert_eq!(
+            value(&outcome, "largest_shown_tip_deflection_error"),
+            Some(0.004)
+        );
+        assert!(outcome.reason.contains("tip deflection"));
+    }
+}
+
+#[test]
+fn the_root_stress_is_reported_as_not_covered_whatever_the_verdict() {
+    let mut with_reference = support::fea();
+    with_reference.reference = Some(ReferenceComparison {
+        measured: 1.,
+        expected: 1.,
+    });
+    let judged = fea_accuracy_range(&VerificationInputs::CalculixLinearCantilever(
+        with_reference,
+    ));
+    for outcome in [
+        beam_check([1., 0.05, 0.05, 0.3], 1.1),
+        beam_check([1., 0.05, 0.05, 0.3], 0.5),
+        judged,
+    ] {
+        assert!(outcome.reason.contains("root stress is not covered"));
+        assert_eq!(
+            value(&outcome, "root_stress_with_unknown_accuracy"),
+            Some(6e6)
+        );
     }
 }
 
 #[test]
 fn every_departure_from_the_held_out_beams_warns_and_names_itself() {
     for (shape, elements, reason) in [
-        ([0.2, 0.05, 0.05, 0.3], 4., "length"),
-        ([0.2, 0.08, 0.02, 0.3], 4., "widest side"),
-        ([1., 0.02, 0.1, 0.3], 4., "width"),
-        ([1., 0.05, 0.05, 0.], 4., "Poisson"),
-        ([1., 0.05, 0.05, 0.3], 3.4, "elements"),
-        ([f64::NAN, 0.05, 0.05, 0.3], 4., "length"),
-        ([1., 0.05, 0.05, 0.3], f64::NAN, "elements"),
+        ([0.2, 0.05, 0.05, 0.3], 1.1, "length"),
+        ([0.2, 0.08, 0.02, 0.3], 1.1, "widest side"),
+        ([1., 0.02, 0.1, 0.3], 1.1, "width"),
+        ([1., 0.05, 0.05, 0.], 1.1, "Poisson"),
+        ([1., 0.05, 0.05, 0.3], 0.86, "longest element edge"),
+        ([f64::NAN, 0.05, 0.05, 0.3], 1.1, "length"),
+        ([1., 0.05, 0.05, 0.3], f64::NAN, "longest element edge"),
     ] {
         let outcome = beam_check(shape, elements);
         assert_eq!(outcome.verdict, Verdict::Warn, "{shape:?}");

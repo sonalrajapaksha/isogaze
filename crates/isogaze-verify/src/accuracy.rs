@@ -3,8 +3,8 @@ use std::ops::RangeInclusive;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CheckDefinition, CheckOutcome, ReferenceBeam, ResultKind, Verdict, VerificationInputs,
-    measurement, unsupported_result,
+    CheckDefinition, CheckOutcome, FeaInputs, ReferenceBeam, ResultKind, Verdict,
+    VerificationInputs, measurement, unsupported_result,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -199,7 +199,7 @@ fn shown_accuracy(case: &FlowAccuracyInputs) -> Result<&'static ShownFlowAccurac
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct BeamAccuracyInputs {
     pub beam: ReferenceBeam,
-    pub elements_through_thinnest_side: f64,
+    pub thinnest_side_to_longest_edge: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -208,7 +208,7 @@ pub struct ShownBeamAccuracy {
     pub width_to_height: RangeInclusive<f64>,
     pub minimum_length_to_widest_side: f64,
     pub poisson_ratio: RangeInclusive<f64>,
-    pub minimum_elements_through_thinnest_side: f64,
+    pub minimum_thinnest_side_to_longest_edge: f64,
     pub largest_shown_error: f64,
 }
 
@@ -217,7 +217,7 @@ pub const SHOWN_BEAM_ACCURACY: ShownBeamAccuracy = ShownBeamAccuracy {
     width_to_height: 0.499..=4.01,
     minimum_length_to_widest_side: 4.99,
     poisson_ratio: 0.1..=0.45,
-    minimum_elements_through_thinnest_side: 3.83,
+    minimum_thinnest_side_to_longest_edge: 0.999,
     largest_shown_error: 0.004,
 };
 
@@ -226,26 +226,42 @@ pub fn fea_accuracy_definition() -> CheckDefinition<ShownBeamAccuracy> {
         id: "fea.accuracy-range",
         version: 1,
         applies_to: ResultKind::CalculixLinearCantilever,
-        method: "Without an analytic reference, look for clamped rectangular beams, measured against a three-dimensional solution, whose shape, Poisson ratio and element density cover this one.",
+        method: "Without an analytic reference, look for clamped rectangular beams, whose tip deflection was measured against a three-dimensional solution, and whose shape, Poisson ratio and longest element edge cover this one. The root stress is not covered.",
         thresholds: SHOWN_BEAM_ACCURACY,
     }
 }
+
+const ROOT_STRESS_NOT_SHOWN: &str = "The root stress is not covered. Its accuracy has not been shown, and it can grow with refinement at a clamped edge.";
 
 pub fn fea_accuracy_range(inputs: &VerificationInputs) -> CheckOutcome {
     let VerificationInputs::CalculixLinearCantilever(inputs) = inputs else {
         return unsupported_result();
     };
+    let mut outcome = tip_deflection_accuracy(inputs);
+    if let Some(stress) = inputs.root_stress_pa {
+        outcome.reason = format!("{} {ROOT_STRESS_NOT_SHOWN}", outcome.reason);
+        outcome.evidence.push(measurement(
+            "root_stress_with_unknown_accuracy",
+            "Pa",
+            stress,
+        ));
+    }
+    outcome
+}
+
+fn tip_deflection_accuracy(inputs: &FeaInputs) -> CheckOutcome {
     if inputs.reference.is_some() {
         return CheckOutcome {
             verdict: Verdict::NotApplicable,
-            reason: "The analytic reference comparison judges the accuracy of this result.".into(),
+            reason: "The analytic reference comparison judges the accuracy of the tip deflection."
+                .into(),
             evidence: Vec::new(),
         };
     }
     let Some(case) = inputs.accuracy else {
         return CheckOutcome {
             verdict: Verdict::Warn,
-            reason: "The error of this result is unknown. It has no analytic reference, and it is not shown to be a solid rectangular beam of one material, clamped at one end and loaded across the other.".into(),
+            reason: "The error of the tip deflection is unknown. It has no analytic reference, and it is not shown to be a solid rectangular beam of one material, clamped at one end and loaded across the other.".into(),
             evidence: Vec::new(),
         };
     };
@@ -259,12 +275,12 @@ pub fn fea_accuracy_range(inputs: &VerificationInputs) -> CheckOutcome {
     let length_to_height = length_m / height_m;
     let width_to_height = width_m / height_m;
     let length_to_widest_side = length_m / width_m.max(height_m);
-    let elements = case.elements_through_thinnest_side;
+    let elements = case.thinnest_side_to_longest_edge;
     let mut evidence = vec![
         measurement("length_to_height", "1", length_to_height),
         measurement("width_to_height", "1", width_to_height),
         measurement("poisson_ratio", "1", poisson_ratio),
-        measurement("elements_through_thinnest_side", "1", elements),
+        measurement("thinnest_side_to_longest_edge", "1", elements),
     ];
     let gap = if !shown.length_to_height.contains(&length_to_height)
         || length_to_widest_side.is_nan()
@@ -283,10 +299,10 @@ pub fn fea_accuracy_range(inputs: &VerificationInputs) -> CheckOutcome {
             shown.poisson_ratio.start(),
             shown.poisson_ratio.end()
         ))
-    } else if elements.is_nan() || elements < shown.minimum_elements_through_thinnest_side {
+    } else if elements.is_nan() || elements < shown.minimum_thinnest_side_to_longest_edge {
         Some(format!(
-            "accuracy has been shown only with at least {} elements through the thinnest side, while this mesh has {elements:.2}",
-            shown.minimum_elements_through_thinnest_side
+            "accuracy has been shown only where the thinnest side is at least {} times the longest element edge, while in this mesh it is {elements:.3} times",
+            shown.minimum_thinnest_side_to_longest_edge
         ))
     } else {
         None
@@ -295,19 +311,19 @@ pub fn fea_accuracy_range(inputs: &VerificationInputs) -> CheckOutcome {
         return CheckOutcome {
             verdict: Verdict::Warn,
             reason: format!(
-                "The error of this result is unknown. It has no analytic reference, and {gap}."
+                "The error of the tip deflection is unknown. It has no analytic reference, and {gap}."
             ),
             evidence,
         };
     }
     evidence.push(measurement(
-        "largest_shown_error",
+        "largest_shown_tip_deflection_error",
         "1",
         shown.largest_shown_error,
     ));
     CheckOutcome {
         verdict: Verdict::Pass,
-        reason: "Measured beams with this kind of shape, Poisson ratio and element density agree with the three-dimensional solution.".into(),
+        reason: "Measured beams with this kind of shape, Poisson ratio and element size agree with the three-dimensional solution in tip deflection.".into(),
         evidence,
     }
 }

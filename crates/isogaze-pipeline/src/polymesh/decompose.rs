@@ -13,10 +13,20 @@ impl PolyMesh {
             .any(|face| face.len() > LARGEST_STANDARD_FACE)
     }
 
+    pub(crate) fn piece_count(&self) -> Option<usize> {
+        self.faces
+            .iter()
+            .enumerate()
+            .try_fold(0_usize, |total, (index, face)| {
+                let sides = 1 + usize::from(index < self.neighbour.len());
+                total.checked_add(sides * ((face.len() - 1) / 2))
+            })
+    }
+
     pub(crate) fn decomposed_dataset(
         &self,
         generation: u64,
-        fields: &[(&str, usize, Vec<f32>)],
+        fields: &[(&str, usize, &[f32])],
     ) -> Result<Dataset, SolveError> {
         let failed = |message: String| SolveError::Failed(message);
         let cells = self.cell_count();
@@ -57,7 +67,7 @@ impl PolyMesh {
             .iter()
             .map(|(name, components, values)| {
                 let components = *components;
-                if values.len() != cells * components {
+                if cells.checked_mul(components) != Some(values.len()) {
                     return Err(failed(format!(
                         "the solver field {name} does not cover the {cells} cells"
                     )));
@@ -135,11 +145,10 @@ mod tests {
         let dual = tetrahedra.median_dual(&mut budget).unwrap();
         assert!(dual.has_polyhedra());
         let labels: Vec<f32> = (0..dual.cell_count()).map(|cell| cell as f32).collect();
-        let dataset = dual
-            .decomposed_dataset(1, &[("p", 1, labels.clone())])
-            .unwrap();
+        let dataset = dual.decomposed_dataset(1, &[("p", 1, &labels)]).unwrap();
 
         let count = dataset.cells.types.len();
+        assert_eq!(dual.piece_count(), Some(count));
         let volumes: Vec<f64> = (0..count)
             .map(|cell| signed_volume(&dataset, cell))
             .collect();
@@ -162,7 +171,7 @@ mod tests {
                 Some((apex - first_centre) as f64)
             );
         }
-        assert!(dual.decomposed_dataset(1, &[("p", 3, labels)]).is_err());
+        assert!(dual.decomposed_dataset(1, &[("p", 3, &labels)]).is_err());
     }
 
     #[test]
@@ -176,7 +185,7 @@ mod tests {
             .median_dual(&mut budget)
             .unwrap();
         let labels = vec![0.; dual.cell_count()];
-        let dataset = dual.decomposed_dataset(1, &[("p", 1, labels)]).unwrap();
+        let dataset = dual.decomposed_dataset(1, &[("p", 1, &labels)]).unwrap();
         let volumes: Vec<f64> = (0..dataset.cells.types.len())
             .map(|cell| signed_volume(&dataset, cell))
             .collect();

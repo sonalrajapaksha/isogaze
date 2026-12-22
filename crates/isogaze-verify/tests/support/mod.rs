@@ -31,5 +31,6 @@ pub fn fea() -> FeaInputs {
         reference: None,
         reference_beam: None,
         accuracy: None,
+        root_stress_pa: Some(6e6),
     }
 }

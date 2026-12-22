@@ -340,16 +340,15 @@ fn polyhedral_dataset(
     generation: u64,
 ) -> Result<(SolvedDataset, String), SolveError> {
     let mut digests = String::new();
-    let mut fields = Vec::new();
-    for (name, components) in [("p", 1), ("U", 3)] {
+    let mut read = |name: &str| {
         let text = fs::read_to_string(directory.join(name))?;
         digests.push_str(&sha256_bytes(text.as_bytes()));
-        let values = internal_field(&text)
-            .ok_or_else(|| SolveError::Failed(format!("the solver field {name} is unreadable")))?;
-        fields.push((name, components, values));
-    }
+        internal_field(&text)
+            .ok_or_else(|| SolveError::Failed(format!("the solver field {name} is unreadable")))
+    };
+    let (pressure, velocity) = (read("p")?, read("U")?);
     Ok((
-        SolvedDataset::from_cells(mesh, generation, &fields)?,
+        SolvedDataset::from_cells(mesh.clone(), generation, pressure, velocity)?,
         sha256_bytes(digests.as_bytes()),
     ))
 }

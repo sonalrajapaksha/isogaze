@@ -1,4 +1,4 @@
-use crate::{SolveError, geometry::Vector, polymesh::PolyMesh};
+use crate::{SolveError, geometry::Vector, mesh_budget::ENTRIES, polymesh::PolyMesh};
 use isogaze_core::{Association, CellBlock, Dataset, NumericBuffer};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use std::{
@@ -12,8 +12,6 @@ const SOLVED_CELLS_VERSION: u32 = 2;
 const VALUES_PER_CELL: u64 = 4;
 const SHORTEST_VALUE: u64 = "0.0,".len() as u64;
 
-type CellField = (String, usize, Vec<f32>);
-
 #[derive(Debug, Clone)]
 pub struct SolvedDataset {
     dataset: Dataset,
@@ -23,7 +21,8 @@ pub struct SolvedDataset {
 #[derive(Debug, Clone)]
 struct SolvedCells {
     mesh: PolyMesh,
-    fields: Vec<CellField>,
+    pressure: Vec<f32>,
+    velocity: Vec<f32>,
 }
 
 impl Deref for SolvedDataset {
@@ -45,22 +44,32 @@ impl From<Dataset> for SolvedDataset {
 
 impl SolvedDataset {
     pub(crate) fn from_cells(
-        mesh: &PolyMesh,
+        mesh: PolyMesh,
         generation: u64,
-        fields: &[(&str, usize, Vec<f32>)],
+        pressure: Vec<f32>,
+        velocity: Vec<f32>,
     ) -> Result<Self, SolveError> {
+        require_few_pieces(&mesh)?;
+        let dataset =
+            mesh.decomposed_dataset(generation, &[("p", 1, &pressure), ("U", 3, &velocity)])?;
         Ok(Self {
-            dataset: mesh.decomposed_dataset(generation, fields)?,
+            dataset,
             solved: Some(SolvedCells {
-                mesh: mesh.clone(),
-                fields: fields
-                    .iter()
-                    .map(|(name, components, values)| {
-                        ((*name).to_owned(), *components, values.clone())
-                    })
-                    .collect(),
+                mesh,
+                pressure,
+                velocity,
             }),
         })
+    }
+
+    pub(crate) fn matches(&self, mesh: &PolyMesh) -> bool {
+        match &self.solved {
+            Some(solved) => solved.mesh.cell_count() == mesh.cell_count(),
+            None if mesh.has_polyhedra() => {
+                Some(self.dataset.cells.types.len()) == mesh.piece_count()
+            }
+            None => self.dataset.cells.types.len() == mesh.cell_count(),
+        }
     }
 
     pub(crate) fn artifact_version(&self) -> u32 {
@@ -72,10 +81,26 @@ impl SolvedDataset {
     }
 }
 
+fn require_few_pieces(mesh: &PolyMesh) -> Result<(), SolveError> {
+    let values = mesh
+        .piece_count()
+        .and_then(|pieces| (pieces as u64).checked_mul(VALUES_PER_CELL));
+    if values.is_none_or(|values| values > ENTRIES) {
+        return Err(SolveError::Budget(format!(
+            "the solved cells split into pieces with more than {ENTRIES} values. Use larger cells"
+        )));
+    }
+    Ok(())
+}
+
 pub(crate) fn require_room(mesh: &PolyMesh, limit: u64) -> Result<(), SolveError> {
+    require_few_pieces(mesh)?;
     let mut size = ByteCount(0);
-    serde_json::to_writer(&mut size, &(mesh.points(), StoredSolvedCells::of(mesh)))
-        .map_err(|error| SolveError::Failed(error.to_string()))?;
+    serde_json::to_writer(
+        &mut size,
+        &(mesh.points(), StoredSolvedCells::of(mesh, &[], &[])),
+    )
+    .map_err(|error| SolveError::Failed(error.to_string()))?;
     let least = size.0 + mesh.cell_count() as u64 * VALUES_PER_CELL * SHORTEST_VALUE;
     if least > limit {
         return Err(SolveError::Budget(format!(
@@ -109,6 +134,7 @@ struct StoredDataset<'a> {
     cells: Option<StoredPieces<'a>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     solved_cells: Option<StoredSolvedCells<'a>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     fields: Vec<StoredField<'a>>,
 }
 
@@ -124,11 +150,17 @@ struct StoredSolvedCells<'a> {
     faces: Cow<'a, [Vec<usize>]>,
     owner: Cow<'a, [usize]>,
     neighbour: Cow<'a, [usize]>,
+    p: Vec<Option<f32>>,
+    #[serde(rename = "U")]
+    u: Vec<Option<f32>>,
 }
 
 impl<'a> StoredSolvedCells<'a> {
-    fn of(mesh: &'a PolyMesh) -> Self {
+    fn of(mesh: &'a PolyMesh, pressure: &[f32], velocity: &[f32]) -> Self {
+        let stored = |values: &[f32]| values.iter().copied().map(Some).collect();
         Self {
+            p: stored(pressure),
+            u: stored(velocity),
             faces: mesh.faces().into(),
             owner: mesh.owner().into(),
             neighbour: mesh.neighbour().into(),
@@ -141,48 +173,7 @@ struct StoredField<'a> {
     name: Cow<'a, str>,
     association: Location,
     components: usize,
-    values: StoredValues,
-}
-
-#[derive(Serialize)]
-#[serde(untagged)]
-enum StoredValues {
-    Single(Vec<Option<f32>>),
-    Double(Vec<Option<f64>>),
-}
-
-impl<'de> Deserialize<'de> for StoredValues {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Vec::deserialize(deserializer).map(Self::Double)
-    }
-}
-
-impl StoredValues {
-    fn to_single(&self) -> Vec<f32> {
-        match self {
-            Self::Single(values) => values
-                .iter()
-                .map(|value| value.unwrap_or(f32::NAN))
-                .collect(),
-            Self::Double(values) => values
-                .iter()
-                .map(|value| value.map_or(f32::NAN, |value| value as f32))
-                .collect(),
-        }
-    }
-
-    fn into_double(self) -> Vec<f64> {
-        match self {
-            Self::Single(values) => values
-                .into_iter()
-                .map(|value| value.map_or(f64::NAN, f64::from))
-                .collect(),
-            Self::Double(values) => values
-                .into_iter()
-                .map(|value| value.unwrap_or(f64::NAN))
-                .collect(),
-        }
-    }
+    values: Vec<Option<f64>>,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -199,19 +190,12 @@ impl Serialize for SolvedDataset {
             Some(solved) => (
                 solved.mesh.points(),
                 None,
-                Some(StoredSolvedCells::of(&solved.mesh)),
-                solved
-                    .fields
-                    .iter()
-                    .map(|(name, components, values)| StoredField {
-                        name: name.into(),
-                        association: Location::Cell,
-                        components: *components,
-                        values: StoredValues::Single(
-                            values.iter().map(|value| Some(*value)).collect(),
-                        ),
-                    })
-                    .collect(),
+                Some(StoredSolvedCells::of(
+                    &solved.mesh,
+                    &solved.pressure,
+                    &solved.velocity,
+                )),
+                Vec::new(),
             ),
             None => (
                 &*dataset.points,
@@ -231,11 +215,9 @@ impl Serialize for SolvedDataset {
                             Association::Cell => Location::Cell,
                         },
                         components: field.components,
-                        values: StoredValues::Double(
-                            (0..field.values.len())
-                                .map(|index| field.values.value_f64(index))
-                                .collect(),
-                        ),
+                        values: (0..field.values.len())
+                            .map(|index| field.values.value_f64(index))
+                            .collect(),
                     })
                     .collect(),
             ),
@@ -275,7 +257,13 @@ impl<'de> Deserialize<'de> for SolvedDataset {
                             Location::Cell => Association::Cell,
                         },
                         components: field.components,
-                        values: NumericBuffer::F64(field.values.into_double().into()),
+                        values: NumericBuffer::F64(
+                            field
+                                .values
+                                .into_iter()
+                                .map(|value| value.unwrap_or(f64::NAN))
+                                .collect(),
+                        ),
                     })
                     .collect(),
             )
@@ -289,12 +277,14 @@ impl<'de> Deserialize<'de> for SolvedDataset {
                     cells.neighbour.into_owned(),
                 )
                 .map_err(D::Error::custom)?;
-                let fields: Vec<(&str, usize, Vec<f32>)> = stored
-                    .fields
-                    .iter()
-                    .map(|field| (&*field.name, field.components, field.values.to_single()))
-                    .collect();
-                Self::from_cells(&mesh, stored.source_generation, &fields).map_err(D::Error::custom)
+                let read = |values: Vec<Option<f32>>| {
+                    values
+                        .into_iter()
+                        .map(|value| value.unwrap_or(f32::NAN))
+                        .collect()
+                };
+                Self::from_cells(mesh, stored.source_generation, read(cells.p), read(cells.u))
+                    .map_err(D::Error::custom)
             }
             _ => Err(D::Error::custom(
                 "a dataset needs either cells or solved_cells",
@@ -323,12 +313,7 @@ mod tests {
     fn solved(mesh: &PolyMesh) -> SolvedDataset {
         let values = |count: usize| (0..count).map(|index| 1. / (index as f32 + 3.)).collect();
         let cells = mesh.cell_count();
-        SolvedDataset::from_cells(
-            mesh,
-            7,
-            &[("p", 1, values(cells)), ("U", 3, values(3 * cells))],
-        )
-        .unwrap()
+        SolvedDataset::from_cells(mesh.clone(), 7, values(cells), values(3 * cells)).unwrap()
     }
 
     #[test]
@@ -337,7 +322,7 @@ mod tests {
         let dataset = solved(&mesh);
         let stored = serde_json::to_value(&dataset).unwrap();
         assert_eq!(
-            stored["fields"][0]["values"].as_array().unwrap().len(),
+            stored["solved_cells"]["p"].as_array().unwrap().len(),
             mesh.cell_count()
         );
         assert!(stored.get("cells").is_none());
@@ -392,9 +377,69 @@ mod tests {
         assert!(refused(
             &|stored| stored["solved_cells"]["owner"] = json!([])
         ));
-        assert!(refused(
-            &|stored| stored["fields"][0]["values"] = json!([1.])
-        ));
+        assert!(refused(&|stored| stored["solved_cells"]["p"] = json!([1.])));
         assert!(refused(&|stored| stored["solved_cells"] = Value::Null));
+    }
+
+    fn read(solved_cells: Value) -> Result<SolvedDataset, String> {
+        let text = json!({
+            "schema_version": 1, "source_generation": 1,
+            "points": [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]],
+            "solved_cells": solved_cells,
+        })
+        .to_string();
+        serde_json::from_str(&text).map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn a_small_file_cannot_ask_for_a_large_dataset() {
+        let fan = |corners: usize| {
+            let face: Vec<_> = (0..corners).map(|corner| corner % 3).collect();
+            read(json!({"faces": [face], "owner": [0], "neighbour": [], "p": [0], "U": [0, 0, 0]}))
+        };
+        assert_eq!(fan(20_000).unwrap().cells.types.len(), 9_999);
+        let error = fan(5_000_000).unwrap_err();
+        assert!(error.contains("Use larger cells"), "{error}");
+    }
+
+    #[test]
+    fn a_file_cannot_choose_its_own_fields() {
+        let text = json!({
+            "schema_version": 1, "source_generation": 1,
+            "points": [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]],
+            "solved_cells": {"faces": [[0, 1, 2], [0, 1, 3]], "owner": [0, 1], "neighbour": []},
+            "fields": [{"name": "p", "association": "cell",
+                        "components": 9_223_372_036_854_775_808_u64, "values": []}],
+        })
+        .to_string();
+        let error = serde_json::from_str::<SolvedDataset>(&text).unwrap_err();
+        assert!(error.to_string().contains("missing field `p`"), "{error}");
+    }
+
+    #[test]
+    fn single_precision_values_are_read_back_to_the_last_bit() {
+        let value = f32::from_bits(0x15ae_43fd);
+        let odd = [7.038_531e-26_f32, value, f32::MIN_POSITIVE, 0.1];
+        for value in odd {
+            let stored = read(json!({"faces": [[0, 1, 2]], "owner": [0], "neighbour": [],
+                                     "p": [value], "U": [value, value, value]}))
+            .unwrap();
+            let text = serde_json::to_string(&stored).unwrap();
+            let again: SolvedDataset = serde_json::from_str(&text).unwrap();
+            let solved = again.solved.unwrap();
+            assert_eq!(solved.pressure[0].to_bits(), value.to_bits(), "{value:e}");
+        }
+    }
+
+    #[test]
+    fn a_result_from_another_mesh_does_not_match() {
+        let mesh = dual();
+        let dataset = solved(&mesh);
+        assert!(dataset.matches(&mesh));
+        assert!(SolvedDataset::from((*dataset).clone()).matches(&mesh));
+        let small = read(json!({"faces": [[0, 1, 2]], "owner": [0], "neighbour": [],
+                                "p": [0], "U": [0, 0, 0]}))
+        .unwrap();
+        assert!(!small.matches(&mesh));
     }
 }
