@@ -315,7 +315,7 @@ impl FlowSetup {
                 non_orthogonal_correctors: case.solver.non_orthogonal_correctors,
                 pressure_relaxation: case.solver.pressure_relaxation,
                 velocity_relaxation: case.solver.velocity_relaxation,
-                gradient: "leastSquares",
+                gradient: "pointCellsLeastSquares",
             },
             expected_pressure_drop_pa: case.reference.map(|reference| {
                 hagen_poiseuille(
