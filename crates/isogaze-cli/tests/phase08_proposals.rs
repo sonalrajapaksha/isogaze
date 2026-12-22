@@ -261,6 +261,8 @@ fn b17_no_tool_call_approves_a_proposal_or_writes_a_design_input() {
         "PROJECT.json.Proposals/p-0002.json",
         "project.json.stages",
         "project.json.STAGES",
+        "project.json.journal.jsonl",
+        "Project.json.autosave.json",
     ] {
         calls.push((
             "case_write",

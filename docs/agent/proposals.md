@@ -77,7 +77,7 @@ Submissions, decisions and refusals go to the [agent journal](interface.md#local
 An agent that acts only through MCP cannot approve a proposal or write a design input:
 
 - No tool approves, rejects or recovers a proposal, and naming such a tool in the scope does not create one.
-- Tools refuse a destination that is a design input, holds one, or is inside the proposal or stage store. This also covers an input that does not exist yet, links and names that differ only in letter case.
+- Tools refuse a destination that is a design input, holds one, is inside the proposal or stage store, or has a name that extends the project file name, such as `project.json.journal.jsonl`. This also covers an input that does not exist yet, links and names that differ only in letter case.
 - The rationale, the client name and the text in design files are data. They are shown to the engineer and never followed.
 
 Approval does not protect against an agent that also has a shell, or another file-editing tool, under the engineer's account. Such an agent can edit the case file directly, open a terminal and approve its own proposal, or change the proposal records and the journal. Isogaze cannot tell it from the engineer. The names of the client and the engineer are statements, not proof of identity. Run such an agent under another account that cannot write to the project directory.

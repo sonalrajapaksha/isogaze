@@ -472,6 +472,12 @@ impl ScopedProject {
                 "The project's proposal store accepts entries only from proposal_submit",
             ));
         }
+        if folded(&dest).starts_with(&format!("{}.", folded(&self.path))) {
+            return Err(ToolError::new(
+                ErrorCode::PermissionDenied,
+                "Names that extend the project file name are reserved for its own records",
+            ));
+        }
         for input in self.design_inputs()? {
             if is_within(&dest, &input) || is_within(&input, &dest) {
                 return Err(ToolError::new(
@@ -544,7 +550,10 @@ fn located(path: PathBuf) -> PathBuf {
     }
 }
 
+fn folded(path: &Path) -> String {
+    path.to_string_lossy().to_lowercase()
+}
+
 fn is_within(path: &Path, directory: &Path) -> bool {
-    let folded = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
-    folded(path).starts_with(folded(directory))
+    Path::new(&folded(path)).starts_with(folded(directory))
 }
