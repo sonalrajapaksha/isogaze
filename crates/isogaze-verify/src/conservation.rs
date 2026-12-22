@@ -3,38 +3,48 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     CheckDefinition, CheckOutcome, ResultKind, VerificationInputs, check_outcome, measurement,
-    unsupported_result, within_tolerance,
+    resultant, unsupported_result, within_limit,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct BalanceTolerance {
-    pub absolute: f64,
+pub struct MassBalanceTolerance {
+    pub declared_inflow_kg_s: f64,
     pub relative: f64,
 }
 
-impl BalanceTolerance {
-    pub fn cfd_definition(&self) -> CheckDefinition<&Self> {
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ForceBalanceTolerance {
+    pub relative: f64,
+}
+
+impl MassBalanceTolerance {
+    pub fn definition(&self) -> CheckDefinition<&Self> {
         CheckDefinition {
             id: "cfd.mass-balance",
-            version: 1,
+            version: 2,
             applies_to: ResultKind::SimpleFoamLaminarDuct,
-            method: "Sum signed mass flow over every patch and compare the imbalance against the larger of inward and outward totals.",
-            thresholds: self,
-        }
-    }
-
-    pub fn fea_definition(&self) -> CheckDefinition<&Self> {
-        CheckDefinition {
-            id: "fea.force-balance",
-            version: 1,
-            applies_to: ResultKind::CalculixLinearCantilever,
-            method: "Sum nodal force vectors and compare the norm of the net force with the larger of reaction and load norms.",
+            method: "Sum signed mass flow over every patch, then compare both the imbalance and the difference between the inward total and the declared inflow with a fraction of the declared inflow.",
             thresholds: self,
         }
     }
 }
 
-pub fn cfd_conservation(inputs: &VerificationInputs, limits: &BalanceTolerance) -> CheckOutcome {
+impl ForceBalanceTolerance {
+    pub fn definition(&self) -> CheckDefinition<&Self> {
+        CheckDefinition {
+            id: "fea.force-balance",
+            version: 2,
+            applies_to: ResultKind::CalculixLinearCantilever,
+            method: "Sum nodal force vectors and compare the norm of the net force with a fraction of the applied load norm.",
+            thresholds: self,
+        }
+    }
+}
+
+pub fn cfd_conservation(
+    inputs: &VerificationInputs,
+    limits: &MassBalanceTolerance,
+) -> CheckOutcome {
     let VerificationInputs::SimpleFoamLaminarDuct(inputs) = inputs else {
         return unsupported_result();
     };
@@ -55,25 +65,30 @@ pub fn cfd_conservation(inputs: &VerificationInputs, limits: &BalanceTolerance) 
             Vec::new(),
         );
     };
-    let pass = within_tolerance(
-        net.abs(),
-        inward.max(outward),
-        limits.absolute,
-        limits.relative,
-    );
+    let declared = limits.declared_inflow_kg_s;
+    let allowed = limits.relative * declared;
+    let shortfall = (inward - declared).abs();
+    let pass = declared > 0.0
+        && within_limit(Some(net.abs()), allowed)
+        && within_limit(Some(shortfall), allowed);
     check_outcome(
         pass,
-        "Signed boundary mass flow is balanced.",
-        "Mass flow is missing, invalid, or outside the declared balance tolerance.",
+        "Boundary mass flow is balanced and enters at the declared rate.",
+        "The mass imbalance, or the difference from the declared inflow, exceeds the limit.",
         vec![
             measurement("inward_mass_flow", "kg/s", inward),
             measurement("outward_mass_flow", "kg/s", outward),
             measurement("net_outward_mass_flow", "kg/s", net),
+            measurement("declared_inflow", "kg/s", declared),
+            measurement("allowed_mass_flow_error", "kg/s", allowed),
         ],
     )
 }
 
-pub fn fea_conservation(inputs: &VerificationInputs, limits: &BalanceTolerance) -> CheckOutcome {
+pub fn fea_conservation(
+    inputs: &VerificationInputs,
+    limits: &ForceBalanceTolerance,
+) -> CheckOutcome {
     let VerificationInputs::CalculixLinearCantilever(inputs) = inputs else {
         return unsupported_result();
     };
@@ -89,10 +104,13 @@ pub fn fea_conservation(inputs: &VerificationInputs, limits: &BalanceTolerance) 
         );
     };
     let net = std::array::from_fn(|axis| reaction[axis] + load[axis]);
-    let error = norm(net);
-    let scale = norm(reaction).max(norm(load));
-    let pass = within_tolerance(error, scale, limits.absolute, limits.relative);
-    let mut evidence = vec![measurement("net_force_norm", "N", error)];
+    let error = resultant(net);
+    let allowed = limits.relative * resultant(load);
+    let pass = within_limit(Some(error), allowed);
+    let mut evidence = vec![
+        measurement("net_force_norm", "N", error),
+        measurement("allowed_net_force_norm", "N", allowed),
+    ];
     for (axis, label) in ["x", "y", "z"].into_iter().enumerate() {
         evidence.push(measurement(
             &format!("reaction.{label}"),
@@ -112,8 +130,4 @@ pub fn fea_conservation(inputs: &VerificationInputs, limits: &BalanceTolerance) 
         "Force contributions are missing, invalid, or outside the declared balance tolerance.",
         evidence,
     )
-}
-
-fn norm([x, y, z]: [f64; 3]) -> f64 {
-    x.hypot(y).hypot(z)
 }

@@ -62,7 +62,9 @@ configuration selected before the solve.
   volume flow in m³/s for a pressure-driven case or pressure drop in Pa for
   the pinned velocity-driven case.
 - `FeaInputs` is the linear static cantilever result from CalculiX.
-  `SolverLogSummary` records whether the solver completed the step.
+  `SolverLogSummary` records whether the solver completed the step. It
+  refuses the removed field `residual_force_norm_n` by name, because the
+  residual now comes from `EquilibriumResidual`.
   `EquilibriumResidual` holds the residual that Isogaze computes from nodal
   forces, its largest component, the output rounding bound and the number of
   unconstrained degrees of freedom. `FeaMeshQuality` summarizes element
@@ -93,10 +95,11 @@ with the monitor's relative span limit. An all-zero window has zero span.
 The case must declare at least one equation and monitor, and a window of at
 least two samples.
 
-`fea.convergence@2` requires a completed solve and an equilibrium residual
-within the declared limit. Isogaze computes the residual. CalculiX does not
-report one for a linear static step. Version 1 of the check expected a norm
-from the solver and always warned for CalculiX.
+`fea.convergence@3` requires a completed solve and an equilibrium residual
+within the declared fraction of the applied load. Isogaze computes the
+residual. CalculiX does not report one for a linear static step. Version 1 of
+the check expected a norm from the solver and always warned for CalculiX.
+Version 2 used a fixed limit in newtons.
 
 The residual at an unconstrained degree of freedom is the internal nodal force
 minus the applied load. The check uses the Euclidean norm over all of them, in
@@ -110,6 +113,10 @@ nodes are included.
 | Completed solve, no residual computed | Warn |
 | Norm above the limit | Fail |
 | Nonfinite or negative residual, no unconstrained degrees of freedom, invalid limit, or unconfirmed completion | Fail |
+
+The limit in newtons is `residual_to_load_max` times the norm of the summed
+applied loads. The report shows it as `allowed_residual_norm`.
+[Limits that follow the load](#limits-that-follow-the-load) gives the values.
 
 Both checks accept values equal to the declared limit and select no default
 limits. Supply the limits from case settings established before the solve.
@@ -127,7 +134,9 @@ reaction plus any applied load on constrained axes.
 The connector reads `RF` from the `*NODE PRINT` table in `beam.dat`, which has
 seven significant digits. The FRD file has six. Each printed component is
 within half a unit of its last digit, and the rounding bound is the Euclidean
-norm of those half units over the unconstrained degrees of freedom. A missing,
+norm of those half units over the unconstrained degrees of freedom. A printed
+zero adds nothing, because the exponent format shows any other value as
+nonzero digits. A missing,
 incomplete or malformed table stops the solve with an error.
 
 The residual measures how well the displacements satisfy the discrete
@@ -188,17 +197,52 @@ its equilateral-volume metric and are not used here.
 
 ### Conservation
 
-`cfd.mass-balance@1` compares the absolute signed net mass flow to an
-absolute tolerance in kg/s plus a relative tolerance times the larger
-aggregate inward or outward flow. Every observed patch must supply a finite
-integrated mass flow. The boundary consistency check establishes that the
+`cfd.mass-balance@2` compares two values with a fraction of the declared
+inflow: the absolute net mass flow, and the difference between the total
+inward flow and the declared inflow. The second comparison fails a still
+result, whose imbalance is zero. The declared inflow comes from the case and
+the inlet geometry before the solve, never from the result. The report shows
+it as `declared_inflow` and the limit as `allowed_mass_flow_error`, both in
+kg/s. Every observed patch must supply a finite integrated mass flow. The boundary consistency check establishes that the
 observed patches match the case. The steady isothermal template does not
 solve energy balance.
 
-`fea.force-balance@1` compares the Euclidean norm of the net force vector
-to an absolute tolerance in newtons plus a relative tolerance times the
-larger norm of the summed reaction and summed applied force vectors. Both
-contribution sets are required. This check covers translational balance.
+`fea.force-balance@2` compares the Euclidean norm of the net force vector
+with a fraction of the norm of the summed applied force vector. The report
+shows the limit in newtons as `allowed_net_force_norm`. Both contribution
+sets are required. This check covers translational balance.
+
+#### Limits that follow the load
+
+A fixed limit in newtons is too loose for a small load and too strict for a
+large one. With the fixed limits, a load of 0.00005 N passed with a result of
+zero, and seven-digit solver output could not prove a residual of 0.001 N under
+loads of many kilonewtons. Each limit is now a fraction of what the case applies.
+
+| Check | Fraction | Limit at the reference case |
+| --- | ---: | ---: |
+| `fea.convergence` | 1 × 10⁻⁵ of the applied load | 0.001 N at 100 N, unchanged |
+| `fea.force-balance` | 1.01 × 10⁻⁴ of the applied load | 0.0101 N at 100 N, unchanged |
+| `cfd.mass-balance` | 1 × 10⁻⁵ of the declared inflow | 2.18 × 10⁻¹¹ kg/s at 2.18 × 10⁻⁶ kg/s, was 2.28 × 10⁻¹¹ kg/s |
+
+No limit has an absolute part, so a zero result fails at any load. The mass
+flow limit is stricter than before at every flow, because the absolute part of
+10⁻¹² kg/s is gone. The connectors also set the absolute tolerance of the
+reference comparison to zero.
+
+A total force below 10⁻⁹ N is refused when the case is read. Far smaller values
+would underflow when the residual is squared.
+
+Tests apply loads from 10⁻⁹ N to 10⁹ N to both cantilevers. A zero result fails
+both checks and an equilibrium result passes both. Real solves at 10⁻⁶ N and
+1,000 N pass:
+
+| Load | Mesh | Residual | Residual limit | Net force | Net force limit |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 10⁻⁶ N | Hexahedra | 8.2 × 10⁻¹⁷ N | 10⁻¹¹ N | 1.0 × 10⁻¹¹ N | 1.01 × 10⁻¹⁰ N |
+| 10⁻⁶ N | Tetrahedra | 1.3 × 10⁻¹⁴ N | 10⁻¹¹ N | 3.3 × 10⁻¹¹ N | 1.01 × 10⁻¹⁰ N |
+| 1,000 N | Hexahedra | 7.9 × 10⁻⁸ N | 0.01 N | 0.010 N | 0.101 N |
+| 1,000 N | Tetrahedra | 1.3 × 10⁻⁵ N | 0.01 N | 0.024 N | 0.101 N |
 
 ### Physical bounds
 

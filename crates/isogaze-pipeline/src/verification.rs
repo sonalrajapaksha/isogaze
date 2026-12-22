@@ -1,17 +1,22 @@
 use isogaze_core::project::{sha256_bytes, sha256_file};
 use isogaze_verify::{
-    BalanceTolerance, CfdBounds, CfdConvergence, CfdMeshLimits, CfdThresholds, FeaBounds,
-    FeaConvergence, FeaMeshLimits, FeaThresholds, ReferenceTolerance, ResultIdentity,
-    SolverProvenance, VerificationInputs, VerificationReport, VerificationRequest,
+    CfdBounds, CfdConvergence, CfdMeshLimits, CfdThresholds, FeaBounds, FeaConvergence,
+    FeaMeshLimits, FeaThresholds, ForceBalanceTolerance, MassBalanceTolerance, ReferenceTolerance,
+    ResultIdentity, SolverProvenance, VerificationInputs, VerificationReport, VerificationRequest,
     VerificationThresholds,
 };
 use std::{collections::BTreeMap, path::Path};
 
 use crate::{
-    AdmittedCase, PreparedCase, Solution, SolveError, SolveResult, calculix, openfoam,
-    prepared::Setup, solid::Elements,
+    AdmittedCase, PreparedCase, Solution, SolveError, SolveResult, calculix,
+    flow::{FlowMesh, FlowSetup, InletVelocity, PatchRole},
+    geometry::{dot, polygon_area_and_centre},
+    openfoam,
+    prepared::Setup,
+    solid::Elements,
 };
 
+const WEDGE_ANGLE_DEG: f64 = 5.;
 pub(crate) const FLOW_MESH_LIMITS: CfdMeshLimits = CfdMeshLimits {
     minimum_volume_m3: 0.0,
     maximum_non_orthogonality_deg: 70.0,
@@ -28,9 +33,44 @@ pub(crate) const TETRAHEDRAL_MESH_LIMITS: FeaMeshLimits = FeaMeshLimits {
     ..HEXAHEDRAL_MESH_LIMITS
 };
 
+fn declared_inflow(flow: &FlowSetup) -> f64 {
+    let inlet = flow.inlet();
+    let PatchRole::Inlet(velocity) = &inlet.role else {
+        unreachable!("the inlet patch has an inlet role")
+    };
+    let volume_flow = match &flow.mesh {
+        FlowMesh::Wedge { radius_m, .. } => {
+            let InletVelocity::Uniform(velocity) = velocity else {
+                unreachable!("a wedge inlet has a uniform velocity")
+            };
+            0.5 * radius_m.powi(2) * WEDGE_ANGLE_DEG.to_radians().sin() * velocity[0]
+        }
+        FlowMesh::External(mesh) => {
+            let faces = mesh
+                .patches
+                .iter()
+                .find(|patch| patch.name.as_str() == inlet.name)
+                .map(|patch| patch.faces.clone())
+                .unwrap_or_default();
+            faces
+                .enumerate()
+                .map(|(index, face)| {
+                    let velocity = match velocity {
+                        InletVelocity::Uniform(velocity) => *velocity,
+                        InletVelocity::PerFace(velocities) => velocities[index],
+                    };
+                    let (area, _) = polygon_area_and_centre(&mesh.face_points(face));
+                    -dot(velocity, area)
+                })
+                .sum()
+        }
+    };
+    flow.density_kg_m3 * volume_flow
+}
+
 pub(crate) fn thresholds(case: &PreparedCase) -> VerificationThresholds {
     let reference = ReferenceTolerance {
-        absolute: 1e-12,
+        absolute: 0.,
         relative: case
             .document()
             .reference_relative_tolerance()
@@ -47,8 +87,8 @@ pub(crate) fn thresholds(case: &PreparedCase) -> VerificationThresholds {
                 monitor_window: 3,
             },
             mesh: FLOW_MESH_LIMITS,
-            conservation: BalanceTolerance {
-                absolute: 1e-12,
+            conservation: MassBalanceTolerance {
+                declared_inflow_kg_s: declared_inflow(flow),
                 relative: 1e-5,
             },
             bounds: CfdBounds {
@@ -60,13 +100,10 @@ pub(crate) fn thresholds(case: &PreparedCase) -> VerificationThresholds {
         }),
         Setup::Solid(solid) => VerificationThresholds::CalculixLinearCantilever(FeaThresholds {
             convergence: FeaConvergence {
-                residual_force_max_n: 0.001,
+                residual_to_load_max: 1e-5,
             },
             mesh: element_limits(&solid.elements),
-            conservation: BalanceTolerance {
-                absolute: 1e-4,
-                relative: 1e-4,
-            },
+            conservation: ForceBalanceTolerance { relative: 1.01e-4 },
             bounds: FeaBounds {
                 maximum_displacement_ratio: 0.01,
             },
@@ -198,7 +235,10 @@ pub(crate) fn report(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use isogaze_verify::{FeaMeshQuality, Verdict, fea_mesh_quality};
+    use crate::{Case, CaseDocument, Physics, Template, test_meshes};
+    use isogaze_verify::{
+        CheckOutcome, FeaMeshQuality, Verdict, cfd_conservation, fea_mesh_quality,
+    };
 
     fn verdict(elements: &Elements, maximum_distortion: f64) -> Verdict {
         let corpus = include_str!("../../../fixtures/phase-06/verification.jsonl");
@@ -253,5 +293,98 @@ mod tests {
         let hexahedra = Elements::Hexahedra(Vec::new());
         assert_eq!(verdict(&hexahedra, 0.5), Verdict::Pass);
         assert_eq!(verdict(&hexahedra, 0.5001), Verdict::Fail);
+    }
+
+    fn flow_cases(speed_m_s: f64) -> [PreparedCase; 2] {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase06");
+        let mut case = Case::read(&fixtures.join("pipe.json")).unwrap();
+        let Physics::Pipe {
+            inlet_mean_velocity_m_s,
+            ..
+        } = &mut case.physics
+        else {
+            unreachable!()
+        };
+        *inlet_mean_velocity_m_s = speed_m_s;
+        let root = tempfile::tempdir().unwrap();
+        let mesh = test_meshes::template_pipe_mesh(root.path());
+        let mut document: serde_json::Value =
+            serde_json::from_str(Template::LaminarPipe.document()).unwrap();
+        for boundary in document["boundaries"].as_array_mut().unwrap() {
+            if boundary["condition"] == "velocity_inlet" {
+                boundary["mean_velocity_m_s"] = speed_m_s.into();
+            }
+        }
+        let document = CaseDocument::parse(document.to_string().as_bytes()).unwrap();
+        [
+            PreparedCase::structured(case).unwrap(),
+            PreparedCase::new(document, Some(&mesh), &Default::default()).unwrap(),
+        ]
+    }
+
+    fn mass_balance(case: &PreparedCase, inlet: f64, outlet: f64) -> CheckOutcome {
+        let corpus = include_str!("../../../fixtures/phase-06/verification.jsonl");
+        let first: serde_json::Value =
+            serde_json::from_str(corpus.lines().next().unwrap()).unwrap();
+        let VerificationInputs::SimpleFoamLaminarDuct(mut inputs) =
+            serde_json::from_value(first["inputs"].clone()).unwrap()
+        else {
+            unreachable!()
+        };
+        inputs.patch_fluxes[0].outward_mass_flow_kg_s = Some(inlet);
+        inputs.patch_fluxes[1].outward_mass_flow_kg_s = Some(outlet);
+        let VerificationThresholds::SimpleFoamLaminarDuct(limits) = thresholds(case) else {
+            unreachable!()
+        };
+        cfd_conservation(
+            &VerificationInputs::SimpleFoamLaminarDuct(inputs),
+            &limits.conservation,
+        )
+    }
+
+    #[test]
+    fn a_still_result_fails_the_mass_balance_at_every_speed() {
+        for speed in [1e-9, 1e-6, 1e-3, 0.01] {
+            for case in flow_cases(speed) {
+                let still = mass_balance(&case, 0., 0.);
+                assert_eq!(still.verdict, Verdict::Fail, "still result at {speed} m/s");
+            }
+        }
+    }
+
+    #[test]
+    fn mass_flow_limits_follow_the_declared_inflow() {
+        for speed in [1e-9, 0.002, 0.01] {
+            for case in flow_cases(speed) {
+                let VerificationThresholds::SimpleFoamLaminarDuct(limits) = thresholds(&case)
+                else {
+                    unreachable!()
+                };
+                let inflow = limits.conservation.declared_inflow_kg_s;
+                let balanced = mass_balance(&case, -inflow, inflow);
+                assert_eq!(balanced.verdict, Verdict::Pass);
+                let allowed = balanced
+                    .evidence
+                    .iter()
+                    .find(|evidence| evidence.quantity == "allowed_mass_flow_error")
+                    .and_then(|evidence| evidence.value)
+                    .unwrap();
+                assert!((allowed / inflow - 1e-5).abs() < 1e-15);
+                for (inlet, outlet) in [
+                    (-inflow, inflow * (1. - 1.1e-5)),
+                    (-inflow / 2., inflow / 2.),
+                    (-inflow * 2., inflow * 2.),
+                ] {
+                    assert_eq!(mass_balance(&case, inlet, outlet).verdict, Verdict::Fail);
+                }
+            }
+        }
+        let [wedge, _] = flow_cases(0.002);
+        let VerificationThresholds::SimpleFoamLaminarDuct(limits) = thresholds(&wedge) else {
+            unreachable!()
+        };
+        let inflow = limits.conservation.declared_inflow_kg_s;
+        assert!((inflow / 2.1789e-6 - 1.).abs() < 1e-4, "{inflow}");
+        assert!(limits.conservation.relative * inflow <= 1e-12 + 1e-5 * inflow);
     }
 }

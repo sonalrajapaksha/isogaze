@@ -241,6 +241,7 @@ impl Case {
                 axial_elements,
             } => {
                 positive(&[length_m, width_m, height_m, young_modulus_pa, tip_force_n])
+                    && tip_force_n >= case::MINIMUM_FORCE_N
                     && (-1.0..0.5).contains(&poisson_ratio)
                     && poisson_ratio > -1.0
                     && (2..=4096).contains(&axial_elements)

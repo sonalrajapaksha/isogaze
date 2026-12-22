@@ -2,12 +2,13 @@ use super::{
     CaseError,
     reader::{Fields, Value},
 };
-use crate::{Case, SolveError, Solver};
+use crate::{Case, SolveError, Solver, geometry::norm};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fmt, fs::File, io::Read, path::Path};
 
 const DOCUMENT_BYTES: u64 = 16_384;
 const REGION_NAME_BYTES: usize = 64;
+pub(crate) const MINIMUM_FORCE_N: f64 = 1e-9;
 const LAMINAR_REYNOLDS_LIMIT: f64 = 2000.;
 const LENGTH_M: (f64, f64) = (1e-6, 1e4);
 
@@ -717,10 +718,18 @@ fn solid_boundary(value: Value) -> Result<SolidBoundary, CaseError> {
             let force_n = <[f64; 3]>::try_from(components)
                 .ok()
                 .filter(|force| force.iter().any(|component| *component != 0.))
-                .ok_or(CaseError::WrongType {
-                    field,
+                .ok_or_else(|| CaseError::WrongType {
+                    field: field.clone(),
                     expected: "three components in newtons with at least one nonzero",
                 })?;
+            let resultant = norm(force_n);
+            if resultant < MINIMUM_FORCE_N {
+                return Err(CaseError::OutOfRange {
+                    field,
+                    value: resultant,
+                    range: format!("at least {MINIMUM_FORCE_N:e} N in total"),
+                });
+            }
             SolidCondition::SurfaceForce { force_n }
         }
         Kind::Free => SolidCondition::TractionFree,

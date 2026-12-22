@@ -83,7 +83,7 @@ The version 1 reference results are unchanged at 0.323424 Pa and −0.740593 mm.
 
 ### Equilibrium residual
 
-[`fea.convergence@2`](../science/verification.md#convergence) computes the residual that version 1 expected from the solver. The limit is unchanged at 0.001 N. All values are in newtons.
+[`fea.convergence@2`](../science/verification.md#convergence) computes the residual that version 1 expected from the solver. The limit is 0.001 N at the 100 N reference load. [Version 3](../science/verification.md#limits-that-follow-the-load) scales it with the load. All values are in newtons.
 
 | Run | Residual norm | Rounding bound | Largest component | Free degrees of freedom | Convergence | Net force | Force balance |
 | --- | ---: | ---: | ---: | ---: | --- | ---: | --- |

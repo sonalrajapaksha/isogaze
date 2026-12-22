@@ -1,12 +1,12 @@
 use crate::{
-    Case, CaseDocument, Docker, EquationSolver, Evidence, PreparedCase, SolveError, SolveLimits,
-    SolveResult, Template, calculix, geometry::Vector, prepared::Setup, solid::SolidSetup,
-    test_meshes, verification,
+    Case, CaseDocument, Docker, EquationSolver, Evidence, Physics, PreparedCase, SolveError,
+    SolveLimits, SolveResult, Template, calculix, geometry::Vector, prepared::Setup,
+    solid::SolidSetup, test_meshes, verification,
 };
 use isogaze_core::{
     Association, CellBlock, Dataset, Field, NumericBuffer, graph::CancellationToken,
 };
-use isogaze_verify::{ReportCheck, Verdict, VerificationInputs};
+use isogaze_verify::{ReportCheck, Verdict, VerificationInputs, VerificationReport};
 use std::{fmt::Write, path::Path};
 
 fn structured() -> PreparedCase {
@@ -139,7 +139,7 @@ fn printed(forces: &[Vector]) -> String {
     text
 }
 
-fn verdicts(case: &PreparedCase, forces: &[Vector]) -> (Verdict, Verdict, f64) {
+fn report(case: &PreparedCase, forces: &[Vector]) -> (VerificationReport, f64) {
     let setup = solid(case);
     let work = tempfile::tempdir().unwrap();
     std::fs::write(work.path().join("beam.dat"), printed(forces)).unwrap();
@@ -190,10 +190,15 @@ fn verdicts(case: &PreparedCase, forces: &[Vector]) -> (Verdict, Verdict, f64) {
         verification::ResultSources::single("0".repeat(64)).identity(1),
     )
     .unwrap();
+    (report, residual.norm_n)
+}
+
+fn verdicts(case: &PreparedCase, forces: &[Vector]) -> (Verdict, Verdict, f64) {
+    let (report, norm_n) = report(case, forces);
     (
         check(&report.checks, "fea.convergence").outcome.verdict,
         check(&report.checks, "fea.force-balance").outcome.verdict,
-        residual.norm_n,
+        norm_n,
     )
 }
 
@@ -269,4 +274,88 @@ fn incomplete_printed_forces_are_refused() {
     let exponent = text.replacen("0.000000E+00", "1.000000-101", 1);
     std::fs::write(&file, exponent).unwrap();
     calculix::read_equilibrium_residual(setup, work.path()).unwrap();
+}
+
+const LOADS_N: [f64; 8] = [1e-9, 1e-6, 5e-5, 1., 100., 1e3, 1e6, 1e9];
+
+fn loaded(force_n: f64) -> [PreparedCase; 2] {
+    let CaseDocument::Structured(mut case) = structured().document else {
+        unreachable!()
+    };
+    let Physics::Cantilever { tip_force_n, .. } = &mut case.physics else {
+        unreachable!()
+    };
+    *tip_force_n = force_n;
+    let root = tempfile::tempdir().unwrap();
+    let mesh = test_meshes::template_beam_mesh(root.path());
+    let document = Template::LinearCantilever
+        .document()
+        .replace("-100.0", &format!("{:e}", -force_n));
+    let document = CaseDocument::parse(document.as_bytes()).unwrap();
+    [
+        PreparedCase::structured(case).unwrap(),
+        PreparedCase::new(document, Some(&mesh), &Default::default()).unwrap(),
+    ]
+}
+
+#[test]
+fn a_zero_result_fails_and_an_equilibrium_passes_at_every_load() {
+    for force_n in LOADS_N {
+        for case in loaded(force_n) {
+            let setup = solid(&case);
+            let still = vec![[0.; 3]; setup.points.len()];
+            let (convergence, balance, _) = verdicts(&case, &still);
+            assert_eq!(
+                (convergence, balance),
+                (Verdict::Fail, Verdict::Fail),
+                "zero result for {force_n} N"
+            );
+            let (convergence, balance, norm) = verdicts(&case, &equilibrium_forces(setup));
+            assert_eq!(
+                (convergence, balance),
+                (Verdict::Pass, Verdict::Pass),
+                "equilibrium at {force_n} N leaves {norm} N"
+            );
+        }
+    }
+}
+
+#[test]
+fn real_solves_pass_at_micronewton_and_kilonewton_loads() {
+    for force_n in [1e-6, 1e3] {
+        for case in loaded(force_n) {
+            let Some(result) = solve(&case) else {
+                return;
+            };
+            let report = &result.verification_report;
+            let convergence = check(&report.checks, "fea.convergence");
+            let balance = check(&report.checks, "fea.force-balance");
+            println!(
+                "{force_n:e} N: residual {:.3e} N, rounding {:.3e} N, limit {:.3e} N; net {:.3e} N, limit {:.3e} N",
+                value(convergence, "equilibrium_residual_norm"),
+                value(convergence, "output_rounding_norm"),
+                value(convergence, "allowed_residual_norm"),
+                value(balance, "net_force_norm"),
+                value(balance, "allowed_net_force_norm"),
+            );
+            assert_eq!(report.verdict, Verdict::Pass, "{force_n} N");
+        }
+    }
+}
+
+#[test]
+fn the_reference_load_keeps_its_limits_and_the_report_shows_them() {
+    for (force_n, residual_n, net_n) in [(100., 0.001, 0.0101), (5e3, 0.05, 0.505)] {
+        for case in loaded(force_n) {
+            let checks = report(&case, &equilibrium_forces(solid(&case))).0.checks;
+            for (id, quantity, version, limit) in [
+                ("fea.convergence", "allowed_residual_norm", 3, residual_n),
+                ("fea.force-balance", "allowed_net_force_norm", 2, net_n),
+            ] {
+                let check = check(&checks, id);
+                assert_eq!(check.version, version);
+                assert!((value(check, quantity) / limit - 1.).abs() < 1e-12);
+            }
+        }
+    }
 }

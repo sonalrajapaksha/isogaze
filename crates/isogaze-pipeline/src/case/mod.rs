@@ -8,6 +8,6 @@ pub use document::{
     FlowReference, FlowSolver, Fluid, InletProfile, MeshRegion, Problem, RegionKind, RegionName,
     SolidBoundary, SolidCase, SolidCondition, SolidMaterial, SolidReference, SolidSolver,
 };
-pub(crate) use document::{document_version, read_document};
+pub(crate) use document::{MINIMUM_FORCE_N, document_version, read_document};
 pub use error::CaseError;
 pub use templates::Template;

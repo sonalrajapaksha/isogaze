@@ -9,12 +9,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    BalanceTolerance, CfdBounds, CfdConvergence, CfdMeshLimits, CheckDefinition, CheckOutcome,
-    FeaBounds, FeaConvergence, FeaMeshLimits, MeshFailure, ReferenceTolerance, ResultKind, Verdict,
-    VerificationInputs, cfd_boundary_consistency, cfd_boundary_definition, cfd_bounds,
-    cfd_conservation, cfd_convergence, cfd_mesh_quality, cfd_reference_comparison,
-    fea_boundary_consistency, fea_boundary_definition, fea_bounds, fea_conservation,
-    fea_convergence, fea_mesh_quality, fea_reference_comparison,
+    CfdBounds, CfdConvergence, CfdMeshLimits, CheckDefinition, CheckOutcome, FeaBounds,
+    FeaConvergence, FeaMeshLimits, ForceBalanceTolerance, MassBalanceTolerance, MeshFailure,
+    ReferenceTolerance, ResultKind, Verdict, VerificationInputs, cfd_boundary_consistency,
+    cfd_boundary_definition, cfd_bounds, cfd_conservation, cfd_convergence, cfd_mesh_quality,
+    cfd_reference_comparison, fea_boundary_consistency, fea_boundary_definition, fea_bounds,
+    fea_conservation, fea_convergence, fea_mesh_quality, fea_reference_comparison,
 };
 
 const REPORT_VERSION: u32 = 1;
@@ -56,7 +56,7 @@ pub enum VerificationThresholds {
 pub struct CfdThresholds {
     pub convergence: CfdConvergence,
     pub mesh: CfdMeshLimits,
-    pub conservation: BalanceTolerance,
+    pub conservation: MassBalanceTolerance,
     pub bounds: CfdBounds,
     pub reference: ReferenceTolerance,
 }
@@ -65,7 +65,7 @@ pub struct CfdThresholds {
 pub struct FeaThresholds {
     pub convergence: FeaConvergence,
     pub mesh: FeaMeshLimits,
-    pub conservation: BalanceTolerance,
+    pub conservation: ForceBalanceTolerance,
     pub bounds: FeaBounds,
     pub reference: ReferenceTolerance,
 }
@@ -167,7 +167,7 @@ impl VerificationRequest {
                 )?,
                 record(l.mesh.definition(), cfd_mesh_quality(inputs, &l.mesh))?,
                 record(
-                    l.conservation.cfd_definition(),
+                    l.conservation.definition(),
                     cfd_conservation(inputs, &l.conservation),
                 )?,
                 record(l.bounds.definition(), cfd_bounds(inputs, &l.bounds))?,
@@ -187,7 +187,7 @@ impl VerificationRequest {
                 )?,
                 record(l.mesh.definition(), fea_mesh_quality(inputs, &l.mesh))?,
                 record(
-                    l.conservation.fea_definition(),
+                    l.conservation.definition(),
                     fea_conservation(inputs, &l.conservation),
                 )?,
                 record(l.bounds.definition(), fea_bounds(inputs, &l.bounds))?,

@@ -16,7 +16,9 @@ pub use boundary::{
 };
 
 pub use bounds::{CfdBounds, FeaBounds, cfd_bounds, fea_bounds};
-pub use conservation::{BalanceTolerance, cfd_conservation, fea_conservation};
+pub use conservation::{
+    ForceBalanceTolerance, MassBalanceTolerance, cfd_conservation, fea_conservation,
+};
 
 pub use convergence::{CfdConvergence, FeaConvergence, cfd_convergence, fea_convergence};
 
@@ -107,6 +109,14 @@ fn measurement(quantity: &str, unit: &str, value: f64) -> Evidence {
         unit: unit.into(),
         value: value.is_finite().then_some(value),
     }
+}
+
+fn within_limit(value: Option<f64>, limit: f64) -> bool {
+    limit.is_finite() && limit >= 0.0 && value.is_some_and(|value| value <= limit)
+}
+
+fn resultant([x, y, z]: [f64; 3]) -> f64 {
+    x.hypot(y).hypot(z)
 }
 
 fn within_tolerance(error: f64, scale: f64, absolute: f64, relative: f64) -> bool {

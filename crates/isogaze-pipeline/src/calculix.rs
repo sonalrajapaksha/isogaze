@@ -257,7 +257,11 @@ fn printed_force(text: &str) -> Option<PrintedForce> {
         .filter(|value| value.is_finite())?;
     Some(PrintedForce {
         value,
-        rounding: 0.5 * 10_f64.powi(exponent - PRINTED_DECIMALS),
+        rounding: if mantissa == 0. {
+            0.
+        } else {
+            0.5 * 10_f64.powi(exponent - PRINTED_DECIMALS)
+        },
     })
 }
 

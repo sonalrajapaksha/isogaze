@@ -336,3 +336,29 @@ fn case_regions_must_match_the_mesh() {
         }
     );
 }
+
+#[test]
+fn a_load_too_small_to_verify_is_refused() {
+    use isogaze_pipeline::{Case, PreparedCase};
+
+    let template = Template::LinearCantilever.document();
+    for (force, accepted) in [
+        ("1e-9", true),
+        ("0.9e-9", false),
+        ("1e-200", false),
+        ("5e-324", false),
+    ] {
+        let document = template.replace("-100.0", &format!("-{force}"));
+        let external = CaseDocument::parse(document.as_bytes());
+        assert_eq!(external.is_ok(), accepted, "{force}: {external:?}");
+        if let Err(error) = external {
+            assert!(error.to_string().contains("force_n"), "{error}");
+        }
+        let structured = include_str!("../../../fixtures/phase06/cantilever.json").replace(
+            "\"tip_force_n\": 100.0",
+            &format!("\"tip_force_n\": {force}"),
+        );
+        let case: Case = serde_json::from_str(&structured).unwrap();
+        assert_eq!(PreparedCase::structured(case).is_ok(), accepted, "{force}");
+    }
+}

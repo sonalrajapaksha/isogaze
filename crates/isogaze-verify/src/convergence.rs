@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
 
+use isogaze_core::operators::balance::sum_nodal_forces;
 use serde::{Deserialize, Serialize};
 
 use crate::{
     CheckDefinition, CheckOutcome, Evidence, ResultKind, Verdict, VerificationInputs,
-    check_outcome, measurement, unsupported_result,
+    check_outcome, measurement, resultant, unsupported_result, within_limit,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -28,16 +29,16 @@ impl CfdConvergence {
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct FeaConvergence {
-    pub residual_force_max_n: f64,
+    pub residual_to_load_max: f64,
 }
 
 impl FeaConvergence {
     pub fn definition(&self) -> CheckDefinition<&Self> {
         CheckDefinition {
             id: "fea.convergence",
-            version: 2,
+            version: 3,
             applies_to: ResultKind::CalculixLinearCantilever,
-            method: "Require a completed solve and check the equilibrium residual that Isogaze computes: the Euclidean norm of solver internal nodal force minus applied load over unconstrained degrees of freedom, plus the output rounding bound.",
+            method: "Require a completed solve and check the equilibrium residual that Isogaze computes: the Euclidean norm of solver internal nodal force minus applied load over unconstrained degrees of freedom, plus the output rounding bound, against a fraction of the applied load norm.",
             thresholds: self,
         }
     }
@@ -113,13 +114,17 @@ pub fn fea_convergence(inputs: &VerificationInputs, limits: &FeaConvergence) -> 
         return unsupported_result();
     };
     let converged = inputs.solver.converged;
-    let limit = limits.residual_force_max_n;
+    let limit = sum_nodal_forces(inputs.applied_loads.iter().map(|load| load.force_n))
+        .map_or(f64::NAN, |load| {
+            limits.residual_to_load_max * resultant(load)
+        });
     let valid_limit = limit.is_finite() && limit >= 0.0;
     let mut evidence = vec![Evidence {
         quantity: "solver_converged".into(),
         unit: "1".into(),
         value: converged.map(|value| f64::from(u8::from(value))),
     }];
+    evidence.push(measurement("allowed_residual_norm", "N", limit));
     let Some(residual) = inputs.equilibrium_residual else {
         evidence.push(Evidence {
             quantity: "equilibrium_residual_norm".into(),
@@ -175,10 +180,6 @@ pub fn fea_convergence(inputs: &VerificationInputs, limits: &FeaConvergence) -> 
                 .into();
     }
     outcome
-}
-
-fn within_limit(value: Option<f64>, limit: f64) -> bool {
-    limit.is_finite() && limit >= 0.0 && value.is_some_and(|value| value <= limit)
 }
 
 fn relative_span(samples: &[f64]) -> Option<f64> {

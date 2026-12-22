@@ -84,7 +84,7 @@ A short file can ask for a long list with `N{value}`. The reader accepts that fo
 
 ### Generated conditions
 
-A `surface_force` is a uniform traction with the declared resultant. Each node receives the integral of its quadratic shape function over the loaded faces, divided by their area. On a flat face with straight edges the corner nodes receive zero and each mid-side node one third of the face load. The connector writes the result as `*CLOAD`.
+A `surface_force` is a uniform traction with the declared resultant, which must be at least 10⁻⁹ N. Each node receives the integral of its quadratic shape function over the loaded faces, divided by their area. On a flat face with straight edges the corner nodes receive zero and each mid-side node one third of the face load. The connector writes the result as `*CLOAD`.
 
 A `fully_developed` inlet sets a parabolic velocity on each face and scales it so that the inlet flow is the mean velocity times the meshed inlet area. External meshes use the `pointCellsLeastSquares` gradient scheme, because `leastSquares` overestimates the wall shear on tetrahedra by about 15%. [Measurements](../product/phase-07-status.md#gradient-scheme). The wedge keeps `Gauss linear`.
 

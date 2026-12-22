@@ -51,7 +51,7 @@ fn cfd_checks_final_residuals_and_monitor_range() {
         fea_convergence(
             &inputs,
             &FeaConvergence {
-                residual_force_max_n: 0.01,
+                residual_to_load_max: 1e-4,
             },
         )
         .verdict,
@@ -96,7 +96,7 @@ fn residual(norm_n: f64, output_rounding_norm_n: f64) -> EquilibriumResidual {
 }
 
 const FEA_LIMITS: FeaConvergence = FeaConvergence {
-    residual_force_max_n: 0.001,
+    residual_to_load_max: 1e-5,
 };
 
 #[test]
@@ -126,7 +126,7 @@ fn fea_passes_only_a_completed_solve_with_a_resolved_small_residual() {
         assert_eq!(outcome.verdict, verdict, "{converged:?} {measured:?}");
     }
     let invalid = FeaConvergence {
-        residual_force_max_n: f64::NAN,
+        residual_to_load_max: f64::NAN,
     };
     for measured in [None, Some(residual(0., 0.))] {
         let outcome = fea_convergence(&fea_inputs(Some(true), measured), &invalid);
@@ -136,7 +136,7 @@ fn fea_passes_only_a_completed_solve_with_a_resolved_small_residual() {
 
 #[test]
 fn fea_attributes_the_residual_to_isogaze() {
-    assert_eq!(FEA_LIMITS.definition().version, 2);
+    assert_eq!(FEA_LIMITS.definition().version, 3);
     assert!(
         FEA_LIMITS
             .definition()
@@ -153,5 +153,16 @@ fn fea_attributes_the_residual_to_isogaze() {
             .evidence
             .iter()
             .any(|e| e.quantity == "output_rounding_norm" && e.value == Some(0.0001))
+    );
+}
+
+#[test]
+fn the_removed_solver_residual_field_is_refused_by_name() {
+    let mut inputs = serde_json::to_value(fea_inputs(Some(true), None)).unwrap();
+    inputs["solver"]["residual_force_norm_n"] = json!(0.0001);
+    let error = serde_json::from_value::<VerificationInputs>(inputs).unwrap_err();
+    assert!(
+        error.to_string().contains("residual_force_norm_n"),
+        "{error}"
     );
 }

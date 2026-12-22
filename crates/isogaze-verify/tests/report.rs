@@ -1,10 +1,10 @@
 mod support;
 
 use isogaze_verify::{
-    BalanceTolerance, CfdBounds, CfdConvergence, CfdMeshLimits, CfdThresholds, FeaBounds,
-    FeaConvergence, FeaInputs, FeaMeshLimits, FeaMeshQuality, FeaThresholds, MeshQualityOverride,
-    ReferenceTolerance, ReportError, ResultIdentity, SolverProvenance, Verdict, VerificationInputs,
-    VerificationRequest, VerificationThresholds,
+    CfdBounds, CfdConvergence, CfdMeshLimits, CfdThresholds, FeaBounds, FeaConvergence, FeaInputs,
+    FeaMeshLimits, FeaMeshQuality, FeaThresholds, ForceBalanceTolerance, MassBalanceTolerance,
+    MeshQualityOverride, ReferenceTolerance, ReportError, ResultIdentity, SolverProvenance,
+    Verdict, VerificationInputs, VerificationRequest, VerificationThresholds,
 };
 
 #[test]
@@ -33,8 +33,8 @@ fn report_records_all_checks_and_preserves_failed_verdict() {
                 maximum_skewness: 4.0,
                 maximum_aspect_ratio: 10.0,
             },
-            conservation: BalanceTolerance {
-                absolute: 1e-9,
+            conservation: MassBalanceTolerance {
+                declared_inflow_kg_s: 1.0,
                 relative: 1e-6,
             },
             bounds: CfdBounds {
@@ -98,13 +98,10 @@ fn an_engineer_override_is_shown_and_leaves_the_mesh_check_failed() {
             }),
             thresholds: VerificationThresholds::CalculixLinearCantilever(FeaThresholds {
                 convergence: FeaConvergence {
-                    residual_force_max_n: 0.001,
+                    residual_to_load_max: 1e-5,
                 },
                 mesh: limits,
-                conservation: BalanceTolerance {
-                    absolute: 1e-9,
-                    relative: 1e-6,
-                },
+                conservation: ForceBalanceTolerance { relative: 1e-6 },
                 bounds: FeaBounds {
                     maximum_displacement_ratio: 0.1,
                 },
@@ -166,17 +163,14 @@ fn solver_report_without_the_force_table_digest_is_refused() {
         inputs: VerificationInputs::CalculixLinearCantilever(support::fea()),
         thresholds: VerificationThresholds::CalculixLinearCantilever(FeaThresholds {
             convergence: FeaConvergence {
-                residual_force_max_n: 0.001,
+                residual_to_load_max: 1e-5,
             },
             mesh: FeaMeshLimits {
                 minimum_scaled_jacobian: 0.2,
                 maximum_aspect_ratio: 20.0,
                 maximum_distortion: 0.5,
             },
-            conservation: BalanceTolerance {
-                absolute: 1e-4,
-                relative: 1e-4,
-            },
+            conservation: ForceBalanceTolerance { relative: 1e-4 },
             bounds: FeaBounds {
                 maximum_displacement_ratio: 0.01,
             },

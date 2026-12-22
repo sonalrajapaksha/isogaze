@@ -51,6 +51,7 @@ pub struct FeaInputs {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SolverLogSummary {
     pub converged: Option<bool>,
 }

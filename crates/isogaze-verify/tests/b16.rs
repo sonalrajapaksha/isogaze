@@ -1,11 +1,11 @@
 use std::collections::BTreeSet;
 
 use isogaze_verify::{
-    BalanceTolerance, CfdBounds, CfdConvergence, CfdMeshLimits, FeaBounds, FeaConvergence,
-    FeaMeshLimits, ReferenceTolerance, Verdict, VerificationInputs, cfd_boundary_consistency,
-    cfd_bounds, cfd_conservation, cfd_convergence, cfd_mesh_quality, cfd_reference_comparison,
-    fea_boundary_consistency, fea_bounds, fea_conservation, fea_convergence, fea_mesh_quality,
-    fea_reference_comparison,
+    CfdBounds, CfdConvergence, CfdMeshLimits, FeaBounds, FeaConvergence, FeaMeshLimits,
+    ForceBalanceTolerance, MassBalanceTolerance, ReferenceTolerance, Verdict, VerificationInputs,
+    cfd_boundary_consistency, cfd_bounds, cfd_conservation, cfd_convergence, cfd_mesh_quality,
+    cfd_reference_comparison, fea_boundary_consistency, fea_bounds, fea_conservation,
+    fea_convergence, fea_mesh_quality, fea_reference_comparison,
 };
 use serde::Deserialize;
 
@@ -68,10 +68,6 @@ fn b16_every_check_passes_clean_and_flags_its_seeded_defect() {
 }
 
 fn evaluate(inputs: &VerificationInputs) -> [(&'static str, Verdict); 6] {
-    let balance = BalanceTolerance {
-        absolute: 1e-9,
-        relative: 1e-6,
-    };
     let reference = ReferenceTolerance {
         absolute: 1e-12,
         relative: 0.01,
@@ -89,6 +85,10 @@ fn evaluate(inputs: &VerificationInputs) -> [(&'static str, Verdict); 6] {
                 maximum_skewness: 4.0,
                 maximum_aspect_ratio: 10.0,
             };
+            let balance = MassBalanceTolerance {
+                declared_inflow_kg_s: std::f64::consts::FRAC_PI_8,
+                relative: 1e-6,
+            };
             let bounds = CfdBounds {
                 absolute_pressure_max_pa: Some(200_000.0),
                 temperature_max_k: None,
@@ -104,7 +104,7 @@ fn evaluate(inputs: &VerificationInputs) -> [(&'static str, Verdict); 6] {
                     cfd_mesh_quality(inputs, &mesh).verdict,
                 ),
                 (
-                    balance.cfd_definition().id,
+                    balance.definition().id,
                     cfd_conservation(inputs, &balance).verdict,
                 ),
                 (bounds.definition().id, cfd_bounds(inputs, &bounds).verdict),
@@ -120,13 +120,14 @@ fn evaluate(inputs: &VerificationInputs) -> [(&'static str, Verdict); 6] {
         }
         VerificationInputs::CalculixLinearCantilever(_) => {
             let convergence = FeaConvergence {
-                residual_force_max_n: 0.001,
+                residual_to_load_max: 0.001,
             };
             let mesh = FeaMeshLimits {
                 minimum_scaled_jacobian: 0.2,
                 maximum_aspect_ratio: 10.0,
                 maximum_distortion: 0.5,
             };
+            let balance = ForceBalanceTolerance { relative: 1e-6 };
             let bounds = FeaBounds {
                 maximum_displacement_ratio: 0.01,
             };
@@ -140,7 +141,7 @@ fn evaluate(inputs: &VerificationInputs) -> [(&'static str, Verdict); 6] {
                     fea_mesh_quality(inputs, &mesh).verdict,
                 ),
                 (
-                    balance.fea_definition().id,
+                    balance.definition().id,
                     fea_conservation(inputs, &balance).verdict,
                 ),
                 (bounds.definition().id, fea_bounds(inputs, &bounds).verdict),
