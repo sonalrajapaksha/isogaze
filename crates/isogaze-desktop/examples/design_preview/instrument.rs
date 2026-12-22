@@ -1,7 +1,7 @@
 use eframe::egui::{
     self, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, pos2, vec2,
 };
-use isogaze_desktop::design::{ControlState, Metrics, Notice, Palette, measurement, section};
+use isogaze_desktop::design::{ControlState, Notice, Palette, measurement, section};
 
 use super::{button, buttons, field, group};
 

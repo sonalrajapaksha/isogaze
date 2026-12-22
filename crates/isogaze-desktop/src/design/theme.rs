@@ -142,6 +142,7 @@ impl Theme {
                     bg_color: color.field,
                     stroke: Stroke::NONE,
                     text_color: Some(color.ink),
+                    margin: Margin::same(2),
                     corner_radius: Metrics::CORNER,
                 },
                 handle_shape: egui::style::HandleShape::Rect { aspect_ratio: 0.62 },

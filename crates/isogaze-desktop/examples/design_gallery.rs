@@ -107,7 +107,7 @@ fn write_ppm(path: &Path, image: &ColorImage) -> io::Result<()> {
     let mut file = io::BufWriter::new(fs::File::create(path)?);
     writeln!(file, "P6\n{} {}\n255", image.width(), image.height())?;
     let pixels: Vec<_> = image
-        .pixels
+        .pixels()
         .iter()
         .flat_map(|p| [p.r(), p.g(), p.b()])
         .collect();
