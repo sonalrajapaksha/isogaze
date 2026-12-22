@@ -4,7 +4,7 @@ use isogaze_pipeline::{
     Solver, Template,
 };
 use serde_json::{Value, json};
-use std::{f64::consts::PI, fs, path::Path, time::Duration};
+use std::{f64::consts::PI, fs, time::Duration};
 
 const EDGES_PER_TURN: f64 = 56.;
 const DIAMETERS_PER_LAYER_TIMES_EDGES: f64 = 25.;

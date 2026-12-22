@@ -44,3 +44,29 @@ On the reference beam the frozen mesh is 0.08% below the independent three-dimen
 | Slender beam | 0.8, 0.02, 0.02 | 40 | 0.1 | turned 1.1 rad about (1, 2, 3) | +0.023% | −0.05% | −0.2 to 0% |
 
 The flat beam is expected to differ from Euler-Bernoulli by more than the present 3% tolerance, because the wide fixed end stops the section from bending sideways.
+
+## First round results
+
+Each case ran once with the frozen settings. "Residuals" is the verdict of `cfd.residuals`.
+
+| Case | Cells | Error | Predicted range | Inside | Developed gradient | Residuals |
+| --- | ---: | ---: | --- | --- | ---: | --- |
+| Viscous pipe, Re 1 | 27,090 | +0.066% | 0 to +0.2% | Yes | +0.009% | Pass |
+| Short air pipe, Re 200 | 7,248 | +0.587% | +0.1 to +0.6% | Yes | +0.036% | Pass |
+| Fast water pipe, Re 1500 | 20,604 | +1.001% | 0 to +0.6% | **No** | +0.137% | Pass |
+| Uniform inlet pipe, developed gradient | 20,536 | +0.046% | 0 to +0.3% | Yes | +0.046% | Pass |
+| Uniform inlet pipe, total drop against Shah and London | | +15.4% | −3 to +3% | **No** | | |
+| Square duct | 6,732 | −1.896% | 0 to +0.8% | **No** | −1.896% | Pass |
+| Short air pipe, tetrahedra | 9,808 | +6.878% | −1.5 to −0.3% | **No** | +6.391% | Pass |
+| Fast water pipe, tetrahedra | 28,712 | +29.70% | −1.5 to 0% | **No** | +40.96% | Pass |
+
+| Case | Elements | Against 3D | Predicted range | Inside | Against Euler-Bernoulli | Report |
+| --- | ---: | ---: | --- | --- | ---: | --- |
+| Deep beam, L/h 5 | 381 | −0.395% | −0.8 to 0% | Yes | +1.345% | Pass |
+| Upright section, L/h 10 | 2,552 | −0.048% | −0.4 to 0% | Yes | +0.404% | Pass |
+| Flat beam, L/h 20 | 4,521 | −0.314% | −0.6 to 0% | Yes | −3.440% | Fail |
+| Slender beam, L/h 40 | 2,382 | −0.005% | −0.2 to 0% | Yes | +0.018% | Pass |
+
+The beam settings hold on every case. The flat beam fails its report because Euler-Bernoulli theory is 3.1% away from the three-dimensional solution there, not because of the mesh.
+
+The flow settings do not hold in general. The reference pipe has a Reynolds number of 20, where convection errors are too small to see.
