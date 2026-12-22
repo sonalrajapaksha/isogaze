@@ -16,8 +16,7 @@ impl PolyMesh {
     pub(crate) fn decomposed_dataset(
         &self,
         generation: u64,
-        vtu: &str,
-        fields: &[(&str, usize)],
+        fields: &[(&str, usize, Vec<f32>)],
     ) -> Result<Dataset, SolveError> {
         let failed = |message: String| SolveError::Failed(message);
         let cells = self.cell_count();
@@ -56,14 +55,15 @@ impl PolyMesh {
         }
         let fields = fields
             .iter()
-            .map(|&(name, components)| {
-                let values = cell_values(vtu, name)
-                    .filter(|values| values.len() == cells * components)
-                    .ok_or_else(|| {
-                        failed(format!("the solver wrote no complete cell field {name}"))
-                    })?;
+            .map(|(name, components, values)| {
+                let components = *components;
+                if values.len() != cells * components {
+                    return Err(failed(format!(
+                        "the solver field {name} does not cover the {cells} cells"
+                    )));
+                }
                 Ok(Field {
-                    name: name.into(),
+                    name: (*name).into(),
                     association: Association::Cell,
                     components,
                     values: NumericBuffer::F32(
@@ -104,16 +104,6 @@ fn standard_pieces(face: &[usize]) -> impl Iterator<Item = Vec<usize>> {
     })
 }
 
-fn cell_values(vtu: &str, name: &str) -> Option<Vec<f32>> {
-    let (_, cell_data) = vtu.split_once("<CellData>")?;
-    let (_, array) = cell_data.split_once(&format!("Name='{name}'"))?;
-    let (_, body) = array.split_once('>')?;
-    let (body, _) = body.split_once('<')?;
-    body.split_whitespace()
-        .map(|value| value.parse().ok())
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -140,11 +130,10 @@ mod tests {
         assert!(!tetrahedra.has_polyhedra());
         let dual = tetrahedra.median_dual().unwrap();
         assert!(dual.has_polyhedra());
-        let labels: String = (0..dual.cell_count())
-            .map(|cell| format!("{cell} "))
-            .collect();
-        let vtu = format!("<CellData><DataArray type='Float32' Name='p'>{labels}</DataArray>");
-        let dataset = dual.decomposed_dataset(1, &vtu, &[("p", 1)]).unwrap();
+        let labels: Vec<f32> = (0..dual.cell_count()).map(|cell| cell as f32).collect();
+        let dataset = dual
+            .decomposed_dataset(1, &[("p", 1, labels.clone())])
+            .unwrap();
 
         let count = dataset.cells.types.len();
         let volumes: Vec<f64> = (0..count)
@@ -169,6 +158,6 @@ mod tests {
                 Some((apex - first_centre) as f64)
             );
         }
-        assert!(dual.decomposed_dataset(1, &vtu, &[("p", 3)]).is_err());
+        assert!(dual.decomposed_dataset(1, &[("p", 3, labels)]).is_err());
     }
 }

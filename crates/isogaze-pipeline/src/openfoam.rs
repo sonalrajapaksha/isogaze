@@ -2,8 +2,13 @@ use crate::{
     Evidence, Patch, Progress, SolveError,
     flow::{FlowMesh, FlowSetup, InletVelocity, PatchRole},
     geometry::Vector,
+    polymesh::PolyMesh,
 };
-use isogaze_core::{Association, Dataset, project::sha256_file, vtk_xml::read_vtu_ascii};
+use isogaze_core::{
+    Association, Dataset,
+    project::{sha256_bytes, sha256_file},
+    vtk_xml::read_vtu_ascii,
+};
 use isogaze_verify::{
     CfdInputs, CfdMeshQuality, CfdReferenceQuantity, FieldAssociation, FieldQuantity,
     PatchCondition, PatchFlux, ReferenceComparison, ResultField,
@@ -19,7 +24,8 @@ set +e
 source /usr/lib/openfoam/openfoam2412/etc/bashrc
 set -e
 test "${WM_PROJECT_VERSION#v}" = 2412 || exit 78
-cp -R /input/. /work/
+trap 'find /work -type l -delete' EXIT
+cp -Rs /input/. /work/
 TIMEFORMAT="isogaze_compute_seconds %R"
 time {
     if test -f system/blockMeshDict; then blockMesh; fi
@@ -34,10 +40,15 @@ for field in p U; do
         fi
     done < patches
 done
-foamToVTK -ascii -latestTime -no-boundary -no-point-data -fields '(p U)'
-for grid in VTK/*/internal.vtu; do
-    sed -i '/<FieldData>/,/<\/FieldData>/d' "$grid"
-done
+if test -f polyhedra; then
+    mkdir cell_fields
+    mv "$latest/p" "$latest/U" cell_fields/
+else
+    foamToVTK -ascii -latestTime -no-boundary -no-point-data -fields '(p U)'
+    for grid in VTK/*/internal.vtu; do
+        sed -i '/<FieldData>/,/<\/FieldData>/d' "$grid"
+    done
+fi
 "#;
 
 fn dictionary(root: &Path, file: &str, class: &str, body: &str) -> Result<(), SolveError> {
@@ -132,6 +143,9 @@ pub(crate) fn write(setup: &FlowSetup, root: &Path) -> Result<&'static str, Solv
                 .find(|patch| patch.name == name.as_str())
                 .map_or("patch", |patch| patch.role.mesh_type())
         })?,
+    }
+    if matches!(&setup.mesh, FlowMesh::External(mesh) if mesh.has_polyhedra()) {
+        fs::write(root.join("polyhedra"), "")?;
     }
     fs::write(
         root.join("patches"),
@@ -295,15 +309,9 @@ mergePatchPairs ();
     )
 }
 
-pub(crate) fn read(
-    setup: &FlowSetup,
-    work: &Path,
-    log: &str,
-    generation: u64,
-) -> Result<(Dataset, Evidence, String), SolveError> {
-    let vtk = work.join("VTK");
+fn vtk_dataset(vtk: &Path, generation: u64) -> Result<(Dataset, String), SolveError> {
     let mut candidates = Vec::new();
-    for entry in fs::read_dir(&vtk)? {
+    for entry in fs::read_dir(vtk)? {
         let path = entry?.path();
         if path.is_dir() {
             let internal = path.join("internal.vtu");
@@ -320,14 +328,56 @@ pub(crate) fn read(
             candidates.len()
         )));
     };
-    let dataset = match &setup.mesh {
-        FlowMesh::External(mesh) if mesh.has_polyhedra() => mesh.decomposed_dataset(
-            generation,
-            &fs::read_to_string(output)?,
-            &[("p", 1), ("U", 3)],
-        )?,
-        _ => read_vtu_ascii(output, generation)
-            .map_err(|error| SolveError::Failed(error.to_string()))?,
+    let dataset = read_vtu_ascii(output, generation)
+        .map_err(|error| SolveError::Failed(error.to_string()))?;
+    Ok((dataset, sha256_file(output)?))
+}
+
+fn polyhedral_dataset(
+    mesh: &PolyMesh,
+    directory: &Path,
+    generation: u64,
+) -> Result<(Dataset, String), SolveError> {
+    let mut digests = String::new();
+    let mut fields = Vec::new();
+    for (name, components) in [("p", 1), ("U", 3)] {
+        let text = fs::read_to_string(directory.join(name))?;
+        digests.push_str(&sha256_bytes(text.as_bytes()));
+        let values = internal_field(&text)
+            .ok_or_else(|| SolveError::Failed(format!("the solver field {name} is unreadable")))?;
+        fields.push((name, components, values));
+    }
+    Ok((
+        mesh.decomposed_dataset(generation, &fields)?,
+        sha256_bytes(digests.as_bytes()),
+    ))
+}
+
+fn internal_field(text: &str) -> Option<Vec<f32>> {
+    let (_, field) = text.split_once("internalField")?;
+    let (list, _) = field
+        .trim_start()
+        .strip_prefix("nonuniform")?
+        .split_once(';')?;
+    let (_, values) = list.split_once('(')?;
+    values
+        .split(|c: char| c.is_whitespace() || matches!(c, '(' | ')'))
+        .filter(|token| !token.is_empty())
+        .map(|token| token.parse().ok())
+        .collect()
+}
+
+pub(crate) fn read(
+    setup: &FlowSetup,
+    work: &Path,
+    log: &str,
+    generation: u64,
+) -> Result<(Dataset, Evidence, String), SolveError> {
+    let (dataset, digest) = match &setup.mesh {
+        FlowMesh::External(mesh) if mesh.has_polyhedra() => {
+            polyhedral_dataset(mesh, &work.join("cell_fields"), generation)?
+        }
+        _ => vtk_dataset(&work.join("VTK"), generation)?,
     };
     let mut patches = Vec::new();
     for name in setup.patches.iter().map(|patch| &patch.name) {
@@ -368,7 +418,7 @@ pub(crate) fn read(
             patches,
             pressure_drop_pa,
         },
-        sha256_file(output)?,
+        digest,
     ))
 }
 

@@ -160,11 +160,11 @@ fn step_pipe_meshed_by_gmsh_passes_every_check() {
         panic!()
     };
     assert!((pressure_drop_pa / 0.064 - 1.).abs() < 0.03);
-    let MeshQuality::OpenFoam(quality) = quality else {
+    let MeshQuality::OpenFoam(tetrahedra) = quality else {
         panic!()
     };
-    let reported = reported_metric(&result, "cfd.mesh-quality", "maximum_non_orthogonality");
-    assert!((quality.maximum_non_orthogonality_deg / reported - 1.).abs() < 1e-4);
+    let solved = reported_metric(&result, "cfd.mesh-quality", "minimum_volume");
+    assert!(solved > tetrahedra.minimum_volume_m3);
 }
 
 fn swept_pipe_error(edges_per_turn: u32) -> Option<f64> {
@@ -181,6 +181,24 @@ fn swept_pipe_error(edges_per_turn: u32) -> Option<f64> {
     let path = root.path().join("request.json");
     std::fs::write(&path, request.to_string()).unwrap();
     let (export, _) = mesh_step(path.to_str().unwrap(), root.path())?;
+    solved_pipe_error(&export)
+}
+
+fn tetrahedral_pipe_error(size: f64) -> Option<f64> {
+    let root = tempfile::tempdir().unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase07/mesh");
+    let mut request: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(fixtures.join("pipe.json")).unwrap())
+            .unwrap();
+    request["maximum_size_m"] = size.into();
+    std::fs::copy(fixtures.join("pipe.step"), root.path().join("pipe.step")).unwrap();
+    let path = root.path().join("request.json");
+    std::fs::write(&path, request.to_string()).unwrap();
+    let (export, _) = mesh_step(path.to_str().unwrap(), root.path())?;
+    solved_pipe_error(&export)
+}
+
+fn solved_pipe_error(export: &Path) -> Option<f64> {
     let document = Template::LaminarPipe
         .document()
         .replace("\"length_m\": 0.03", "\"length_m\": 0.1");
@@ -195,12 +213,25 @@ fn swept_pipe_error(edges_per_turn: u32) -> Option<f64> {
 }
 
 #[test]
-fn swept_pipe_error_falls_at_second_order() {
+fn swept_pipe_error_falls_with_refinement() {
     let (Some(coarse), Some(fine)) = (swept_pipe_error(20), swept_pipe_error(40)) else {
         return;
     };
     println!("20 edges {coarse:e}, 40 edges {fine:e}");
     assert!(fine.abs() < coarse.abs() / 3.);
+}
+
+#[test]
+fn tetrahedral_pipe_error_falls_with_the_cell_size() {
+    let (Some(coarse), Some(fine)) = (
+        tetrahedral_pipe_error(0.0016),
+        tetrahedral_pipe_error(0.0011),
+    ) else {
+        return;
+    };
+    println!("1.6 mm {coarse:e}, 1.1 mm {fine:e}");
+    assert!(coarse < 0. && fine < 0.);
+    assert!(fine.abs() < 0.65 * coarse.abs());
 }
 
 #[test]
