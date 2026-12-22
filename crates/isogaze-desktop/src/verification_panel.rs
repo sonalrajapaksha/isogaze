@@ -5,7 +5,6 @@ use isogaze_verify::{Evidence, ReportCheck, ResultKind, Verdict, VerificationRep
 use serde_json::Value;
 
 const MAX_DISPLAY_TEXT: usize = 240;
-const MAX_CHECKS_DISPLAY: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VerificationPanelAction {
@@ -19,6 +18,7 @@ pub struct VerificationPanelState {
     pub report: Option<VerificationReport>,
     pub error: Option<String>,
     pub unfinished_run: bool,
+    pub out_of_date_reason: Option<String>,
     pub loading: bool,
     pub selected_check: usize,
 }
@@ -35,9 +35,11 @@ impl VerificationPanelState {
         project_path: PathBuf,
         report: Result<VerificationReport, String>,
         unfinished_run: bool,
+        out_of_date_reason: Option<String>,
     ) {
         self.project_path = Some(project_path);
         self.unfinished_run = unfinished_run;
+        self.out_of_date_reason = out_of_date_reason.map(|r| sanitize_text(&r));
         self.loading = false;
         match report {
             Ok(r) => {
@@ -94,12 +96,27 @@ impl VerificationPanelState {
             return action;
         };
 
+        if let Some(reason) = &self.out_of_date_reason {
+            ui.colored_label(
+                egui::Color32::from_rgb(245, 190, 70),
+                format!("[OUT OF DATE] {reason} — the report below is from an earlier run."),
+            );
+        }
+
         let (overall_badge, verdict_color) = verdict_badge(report.verdict);
         ui.horizontal(|ui| {
+            let (display_verdict, display_color) = if self.out_of_date_reason.is_some() {
+                (
+                    format!("[OUT OF DATE - PRIOR: {overall_badge}]"),
+                    egui::Color32::from_rgb(245, 190, 70),
+                )
+            } else {
+                (overall_badge.to_string(), verdict_color)
+            };
             let banner =
-                ui.colored_label(verdict_color, format!("Overall Verdict: {overall_badge}"));
+                ui.colored_label(display_color, format!("Overall Verdict: {display_verdict}"));
             ctx.accesskit_node_builder(banner.id, |node| {
-                node.set_label(format!("Overall verification verdict: {overall_badge}"));
+                node.set_label(format!("Overall verification verdict: {display_verdict}"));
             });
             ui.weak(format!("Kind: {}", result_kind_label(report.kind)));
         });
@@ -149,9 +166,7 @@ impl VerificationPanelState {
                         ui.strong("Reason");
                         ui.end_row();
 
-                        for (idx, check) in
-                            report.checks.iter().take(MAX_CHECKS_DISPLAY).enumerate()
-                        {
+                        for (idx, check) in report.checks.iter().enumerate() {
                             let selected = self.selected_check == idx;
                             let (badge, color) = verdict_badge(check.outcome.verdict);
                             let (values_text, units_text) =
@@ -222,7 +237,6 @@ pub fn format_evidence_values_and_units(evidence: &[Evidence]) -> (String, Strin
     }
     let vals: Vec<String> = evidence
         .iter()
-        .take(4)
         .map(|e| {
             let v = match e.value {
                 Some(v) if v.abs() >= 1e4 || (v != 0.0 && v.abs() < 1e-3) => format!("{v:.3e}"),
@@ -234,7 +248,6 @@ pub fn format_evidence_values_and_units(evidence: &[Evidence]) -> (String, Strin
         .collect();
     let units: Vec<String> = evidence
         .iter()
-        .take(4)
         .map(|e| {
             if e.unit.is_empty() {
                 "1".to_string()
@@ -256,7 +269,6 @@ pub fn format_thresholds_summary(thresholds: &Value) -> String {
         Value::Object(map) => {
             let parts: Vec<String> = map
                 .iter()
-                .take(4)
                 .map(|(k, v)| format!("{}={}", sanitize_text(k), format_json_scalar(v)))
                 .collect();
             sanitize_text(&parts.join(", "))
@@ -305,10 +317,18 @@ pub fn check_accessible_label(
 }
 
 fn sanitize_text(s: &str) -> String {
-    s.chars()
-        .map(|c| if c.is_control() && c != ' ' { ' ' } else { c })
+    let total = s.chars().count();
+    let mut out: String = s
+        .chars()
         .take(MAX_DISPLAY_TEXT)
-        .collect()
+        .map(|c| if c.is_control() && c != ' ' { ' ' } else { c })
+        .collect();
+    if total > MAX_DISPLAY_TEXT {
+        out.push_str(&format!(
+            "... [truncated: showing {MAX_DISPLAY_TEXT} of {total} chars]"
+        ));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -337,7 +357,7 @@ mod tests {
     fn untrusted_text_is_bounded_and_sanitized() {
         let dirty = format!("ok\n\x1b[31m{}", "x".repeat(400));
         let clean = sanitize_text(&dirty);
-        assert_eq!(clean.chars().count(), MAX_DISPLAY_TEXT);
+        assert!(clean.contains("truncated"));
         assert!(!clean.contains('\n'));
         assert!(!clean.contains('\x1b'));
     }

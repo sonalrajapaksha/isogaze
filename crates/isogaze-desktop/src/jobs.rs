@@ -39,8 +39,8 @@ use isogaze_core::{
 };
 
 use isogaze_pipeline::{
-    AgentJournal, CaseDocument, JournalTail, MeshJob, PipelineDocument, Proposal, ProposalStore,
-    StageInspectionState, StageStoreSnapshot, inspect_stage_store,
+    AgentJournal, CaseDocument, JournalTail, MeshJob, ParameterValue, PipelineDocument, Proposal,
+    ProposalStore, StageStoreSnapshot, inspect_stage_store_for_project,
 };
 use isogaze_verify::{ReportError, VerificationReport};
 
@@ -127,6 +127,13 @@ pub struct JobRecord {
 }
 
 /// Completion/progress events emitted from the background worker back to the UI thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReviewJobKind {
+    InspectPipeline(PathBuf),
+    LoadProposals(PathBuf),
+    DecideProposal(PathBuf),
+}
+
 #[derive(Debug)]
 pub enum JobEvent {
     Stage {
@@ -169,9 +176,11 @@ pub enum JobEvent {
     PipelineProjectInspected {
         job_id: u64,
         project_path: PathBuf,
+        has_pipeline: bool,
         snapshot: StageStoreSnapshot,
         report: Box<Result<VerificationReport, String>>,
         unfinished_run: bool,
+        out_of_date_reason: Option<String>,
         iteration: Box<IterationSnapshot>,
     },
     ComparisonIterationLoaded {
@@ -191,6 +200,11 @@ pub enum JobEvent {
         project_path: PathBuf,
         message: String,
         is_error: bool,
+    },
+    ReviewJobFailed {
+        job_id: u64,
+        kind: ReviewJobKind,
+        error: String,
     },
     Cancelled {
         job_id: u64,
@@ -262,7 +276,6 @@ enum WorkerCommand {
         approve: bool,
         engineer: String,
         reason: Option<String>,
-        cancellation: CancellationToken,
     },
 }
 
@@ -570,10 +583,9 @@ impl JobManager {
         let cmd = WorkerCommand::InspectPipelineProject {
             job_id,
             project_path,
-            cancellation: cancellation.clone(),
+            cancellation,
         };
         self.submitter.try_submit(cmd).map_err(|e| e.to_string())?;
-        self.active_cancellation = Some((job_id, cancellation));
         self.push_record(JobRecord {
             id: job_id,
             label,
@@ -610,10 +622,9 @@ impl JobManager {
             job_id,
             slot,
             project_path,
-            cancellation: cancellation.clone(),
+            cancellation,
         };
         self.submitter.try_submit(cmd).map_err(|e| e.to_string())?;
-        self.active_cancellation = Some((job_id, cancellation));
         self.push_record(JobRecord {
             id: job_id,
             label,
@@ -647,10 +658,9 @@ impl JobManager {
         let cmd = WorkerCommand::LoadProposalsAndJournal {
             job_id,
             project_path,
-            cancellation: cancellation.clone(),
+            cancellation,
         };
         self.submitter.try_submit(cmd).map_err(|e| e.to_string())?;
-        self.active_cancellation = Some((job_id, cancellation));
         self.push_record(JobRecord {
             id: job_id,
             label,
@@ -677,7 +687,6 @@ impl JobManager {
     ) -> Result<u64, String> {
         let job_id = self.next_job_id;
         self.next_job_id += 1;
-        let cancellation = CancellationToken::default();
         let action_label = if approve { "Approve" } else { "Reject" };
         let label = format!("{action_label} {}", proposal.id);
         let cmd = WorkerCommand::DecideProposal {
@@ -687,10 +696,8 @@ impl JobManager {
             approve,
             engineer,
             reason,
-            cancellation: cancellation.clone(),
         };
         self.submitter.try_submit(cmd).map_err(|e| e.to_string())?;
-        self.active_cancellation = Some((job_id, cancellation));
         self.push_record(JobRecord {
             id: job_id,
             label,
@@ -774,6 +781,9 @@ impl JobManager {
                     self.finish_record(*job_id, JobState::Cancelled, None);
                 }
                 JobEvent::Failed { job_id, error, .. } => {
+                    self.finish_record(*job_id, JobState::Failed(error.clone()), None);
+                }
+                JobEvent::ReviewJobFailed { job_id, error, .. } => {
                     self.finish_record(*job_id, JobState::Failed(error.clone()), None);
                 }
                 JobEvent::CatalogDiscovered { .. } => {}
@@ -1412,20 +1422,33 @@ fn handle_command(
                 stage: JobStage::Reading,
             });
             match inspect_pipeline_project_off_ui(&project_path) {
-                Ok((snapshot, report, unfinished_run, iteration)) => {
+                Ok((
+                    canonical,
+                    has_pipeline,
+                    snapshot,
+                    report,
+                    unfinished_run,
+                    out_of_date_reason,
+                    iteration,
+                )) => {
                     let _ = event_tx.send(JobEvent::PipelineProjectInspected {
                         job_id,
-                        project_path,
+                        project_path: canonical,
+                        has_pipeline,
                         snapshot,
                         report: Box::new(report),
                         unfinished_run,
+                        out_of_date_reason,
                         iteration: Box::new(iteration),
                     });
                 }
                 Err(error) => {
-                    let _ = event_tx.send(JobEvent::Failed {
+                    let canonical = project_path
+                        .canonicalize()
+                        .unwrap_or_else(|_| project_path.clone());
+                    let _ = event_tx.send(JobEvent::ReviewJobFailed {
                         job_id,
-                        revision: 0,
+                        kind: ReviewJobKind::InspectPipeline(canonical),
                         error,
                     });
                 }
@@ -1449,7 +1472,7 @@ fn handle_command(
                 stage: JobStage::Reading,
             });
             match inspect_pipeline_project_off_ui(&project_path) {
-                Ok((_, _, _, iteration)) => {
+                Ok((_, _, _, _, _, _, iteration)) => {
                     let _ = event_tx.send(JobEvent::ComparisonIterationLoaded {
                         job_id,
                         slot,
@@ -1465,6 +1488,8 @@ fn handle_command(
                             .to_string(),
                         project_path: Some(project_path),
                         inputs: Vec::new(),
+                        input_errors: vec![error.clone()],
+                        uncomparable_inputs: Vec::new(),
                         results: Vec::new(),
                         overall_verdict: None,
                         stale: true,
@@ -1485,9 +1510,10 @@ fn handle_command(
             cancellation,
         } => {
             if cancellation.is_cancelled() {
-                let _ = event_tx.send(JobEvent::Cancelled {
+                let _ = event_tx.send(JobEvent::ReviewJobFailed {
                     job_id,
-                    revision: 0,
+                    kind: ReviewJobKind::LoadProposals(project_path),
+                    error: "Cancelled".to_string(),
                 });
                 return;
             }
@@ -1496,19 +1522,22 @@ fn handle_command(
                 stage: JobStage::Reading,
             });
             match load_proposals_and_journal_off_ui(&project_path) {
-                Ok((proposals, unreadable_proposals, journal)) => {
+                Ok((canonical, proposals, unreadable_proposals, journal)) => {
                     let _ = event_tx.send(JobEvent::ProposalsAndJournalLoaded {
                         job_id,
-                        project_path,
+                        project_path: canonical,
                         proposals,
                         unreadable_proposals,
                         journal,
                     });
                 }
                 Err(error) => {
-                    let _ = event_tx.send(JobEvent::Failed {
+                    let canonical = project_path
+                        .canonicalize()
+                        .unwrap_or_else(|_| project_path.clone());
+                    let _ = event_tx.send(JobEvent::ReviewJobFailed {
                         job_id,
-                        revision: 0,
+                        kind: ReviewJobKind::LoadProposals(canonical),
                         error,
                     });
                 }
@@ -1521,21 +1550,16 @@ fn handle_command(
             approve,
             engineer,
             reason,
-            cancellation,
         } => {
-            if cancellation.is_cancelled() {
-                let _ = event_tx.send(JobEvent::Cancelled {
-                    job_id,
-                    revision: 0,
-                });
-                return;
-            }
             let _ = event_tx.send(JobEvent::Stage {
                 job_id,
                 stage: JobStage::Computing,
             });
+            let canonical = project_path
+                .canonicalize()
+                .unwrap_or_else(|_| project_path.clone());
             let (message, is_error) = match decide_proposal_off_ui(
-                &project_path,
+                &canonical,
                 &proposal,
                 approve,
                 &engineer,
@@ -1546,7 +1570,7 @@ fn handle_command(
             };
             let _ = event_tx.send(JobEvent::ProposalDecided {
                 job_id,
-                project_path,
+                project_path: canonical,
                 message,
                 is_error,
             });
@@ -1556,7 +1580,7 @@ fn handle_command(
 
 fn load_proposals_and_journal_off_ui(
     project_path: &std::path::Path,
-) -> Result<(Vec<ProposalView>, Vec<String>, JournalTail), String> {
+) -> Result<(PathBuf, Vec<ProposalView>, Vec<String>, JournalTail), String> {
     let canonical = project_path
         .canonicalize()
         .map_err(|e| format!("Failed to locate {}: {e}", project_path.display()))?;
@@ -1575,7 +1599,7 @@ fn load_proposals_and_journal_off_ui(
         .collect();
     let unreadable = list.unreadable.into_iter().map(|e| e.to_string()).collect();
     let journal = AgentJournal::read_tail(&canonical, 100).map_err(|e| e.to_string())?;
-    Ok((proposals, unreadable, journal))
+    Ok((canonical, proposals, unreadable, journal))
 }
 
 fn decide_proposal_off_ui(
@@ -1592,17 +1616,18 @@ fn decide_proposal_off_ui(
     let decided = if approve {
         store.approve(proposal, engineer, reason)
     } else {
-        store.reject(
-            &proposal.id,
-            engineer,
-            reason.unwrap_or("Rejected by engineer"),
-        )
+        let reject_reason = reason
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+            .ok_or_else(|| "Rejecting a proposal requires a reason".to_string())?;
+        store.reject(&proposal.id, engineer, reject_reason)
     }
     .map_err(|e| e.to_string())?;
     let state_label = match decided.proposal.status {
         isogaze_pipeline::ProposalState::Approved { .. } => {
             "approved (not yet applied; writing design inputs was interrupted)"
         }
+        isogaze_pipeline::ProposalState::Applied { .. } => "approved and applied",
         isogaze_pipeline::ProposalState::Rejected { .. } => "rejected",
         _ => decided.proposal.status.name(),
     };
@@ -1617,9 +1642,12 @@ fn inspect_pipeline_project_off_ui(
     project_path: &std::path::Path,
 ) -> Result<
     (
+        PathBuf,
+        bool,
         StageStoreSnapshot,
         Result<VerificationReport, String>,
         bool,
+        Option<String>,
         IterationSnapshot,
     ),
     String,
@@ -1629,7 +1657,12 @@ fn inspect_pipeline_project_off_ui(
         .map_err(|e| format!("Failed to locate {}: {e}", project_path.display()))?;
     let loaded = PreviewProject::load_safe(&canonical)
         .map_err(|e| format!("Failed to load project {}: {e}", canonical.display()))?;
-    let snapshot = inspect_stage_store(&canonical);
+    let pipeline_json = loaded.project.extensions.get("pipeline");
+    let has_pipeline = pipeline_json.is_some();
+    let pipeline_doc = pipeline_json
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<PipelineDocument>(s).ok());
+    let snapshot = inspect_stage_store_for_project(&canonical, pipeline_doc.as_ref());
 
     let (report, unfinished_run) = match VerificationReport::read_solver_project(&loaded.project) {
         Ok(rep) => (Ok(rep), false),
@@ -1641,13 +1674,18 @@ fn inspect_pipeline_project_off_ui(
         Err(err) => (Err(err.to_string()), false),
     };
 
-    let inputs = extract_pipeline_inputs(&loaded.project, &canonical);
-    let stage_stale = !snapshot.store_exists
-        || !snapshot.store_valid
-        || snapshot
-            .stages
-            .iter()
-            .any(|s| !matches!(s.state, StageInspectionState::Completed));
+    let out_of_date_reason = snapshot
+        .out_of_date_reason
+        .clone()
+        .or_else(|| snapshot.currency_unknown_reason.clone())
+        .or_else(|| {
+            (!snapshot.store_valid)
+                .then(|| snapshot.store_error.clone())
+                .flatten()
+        });
+
+    let (inputs, input_errors, uncomparable_inputs) =
+        extract_pipeline_inputs(&loaded.project, &canonical);
     let label = canonical
         .file_name()
         .and_then(|n| n.to_str())
@@ -1655,26 +1693,77 @@ fn inspect_pipeline_project_off_ui(
         .to_string();
     let iteration = IterationSnapshot::from_report(
         label,
-        Some(canonical),
+        Some(canonical.clone()),
         inputs,
+        input_errors,
+        uncomparable_inputs,
         report.clone(),
         unfinished_run,
-        stage_stale,
+        out_of_date_reason.clone(),
     );
 
-    Ok((snapshot, report, unfinished_run, iteration))
+    Ok((
+        canonical,
+        has_pipeline,
+        snapshot,
+        report,
+        unfinished_run,
+        out_of_date_reason,
+        iteration,
+    ))
 }
 
-fn extract_pipeline_inputs(
+pub(crate) fn extract_pipeline_inputs(
     project: &PreviewProject,
     project_path: &std::path::Path,
-) -> Vec<InputParam> {
+) -> (Vec<InputParam>, Vec<String>, Vec<String>) {
     let mut params = Vec::new();
+    let mut input_errors = Vec::new();
+    let mut uncomparable = Vec::new();
+    let mut covered_keys = std::collections::BTreeSet::new();
+
+    if let Ok(store) = ProposalStore::new(project_path) {
+        match store.parameters() {
+            Ok(design_params) => {
+                for dp in design_params {
+                    let key = format!("{}.{}", dp.document, dp.parameter);
+                    covered_keys.insert(key.clone());
+                    let value = match dp.value {
+                        ParameterValue::Number(n) => match n.as_f64() {
+                            Some(f) => InputValue::Number(f),
+                            None => InputValue::Text(n.to_string()),
+                        },
+                        ParameterValue::Text(t) => InputValue::Text(t),
+                        ParameterValue::Numbers(nums) => {
+                            let s: Vec<String> = nums.iter().map(|n| n.to_string()).collect();
+                            InputValue::Text(format!("[{}]", s.join(", ")))
+                        }
+                        ParameterValue::Texts(texts) => {
+                            InputValue::Text(format!("[{}]", texts.join(", ")))
+                        }
+                        ParameterValue::Absent => InputValue::Text("absent".to_string()),
+                    };
+                    params.push(InputParam {
+                        key,
+                        label: dp.label,
+                        value,
+                        unit: dp.unit.unwrap_or_default(),
+                    });
+                }
+            }
+            Err(err) => input_errors.push(format!("Design parameters: {err}")),
+        }
+    }
+
     let Some(pipeline_json) = project.extensions.get("pipeline") else {
-        return params;
+        return (params, input_errors, uncomparable);
     };
-    let Ok(doc) = serde_json::from_str::<PipelineDocument>(&pipeline_json) else {
-        return params;
+    let doc = match serde_json::from_str::<PipelineDocument>(&pipeline_json) {
+        Ok(doc) => doc,
+        Err(err) => {
+            input_errors.push(format!("Pipeline entry: {err}"));
+            return (params, input_errors, uncomparable);
+        }
     };
     params.push(InputParam {
         key: "pipeline.wall_time_s".to_string(),
@@ -1683,38 +1772,76 @@ fn extract_pipeline_inputs(
         unit: "s".to_string(),
     });
     let dir = project_path.parent().unwrap_or(std::path::Path::new("."));
-    if let Ok(mesh) = MeshJob::read(&dir.join(&doc.mesh)) {
-        let req = mesh.request();
-        params.push(InputParam {
-            key: "mesh.maximum_size_m".to_string(),
-            label: "Mesh max size".to_string(),
-            value: InputValue::Number(req.maximum_size_m),
-            unit: "m".to_string(),
-        });
-        params.push(InputParam {
-            key: "mesh.selection_tolerance_m".to_string(),
-            label: "Selection tolerance".to_string(),
-            value: InputValue::Number(req.selection_tolerance_m),
-            unit: "m".to_string(),
-        });
-        if let Some(edges) = req.edges_per_turn {
-            params.push(InputParam {
-                key: "mesh.edges_per_turn".to_string(),
-                label: "Sweep edges/turn".to_string(),
-                value: InputValue::Number(edges as f64),
-                unit: "1".to_string(),
-            });
+    match MeshJob::read(&dir.join(&doc.mesh)) {
+        Ok(mesh) => {
+            let req = mesh.request();
+            let geo_path = dir
+                .join(&doc.mesh)
+                .parent()
+                .unwrap_or(dir)
+                .join(&req.geometry);
+            match isogaze_core::project::sha256_file(&geo_path) {
+                Ok(digest) => {
+                    params.push(InputParam {
+                        key: "geometry.sha256".to_string(),
+                        label: format!("Geometry file ({}) SHA-256", req.geometry.display()),
+                        value: InputValue::Text(digest),
+                        unit: String::new(),
+                    });
+                }
+                Err(err) => {
+                    input_errors.push(format!("Geometry {}: {err}", req.geometry.display()))
+                }
+            }
+            if !covered_keys.contains("mesh./maximum_size_m") {
+                params.push(InputParam {
+                    key: "mesh.maximum_size_m".to_string(),
+                    label: "Mesh max size".to_string(),
+                    value: InputValue::Number(req.maximum_size_m),
+                    unit: "m".to_string(),
+                });
+            }
+            if !covered_keys.contains("mesh./selection_tolerance_m") {
+                params.push(InputParam {
+                    key: "mesh.selection_tolerance_m".to_string(),
+                    label: "Selection tolerance".to_string(),
+                    value: InputValue::Number(req.selection_tolerance_m),
+                    unit: "m".to_string(),
+                });
+            }
+            if let Some(edges) = req.edges_per_turn
+                && !covered_keys.contains("mesh./edges_per_turn")
+            {
+                params.push(InputParam {
+                    key: "mesh.edges_per_turn".to_string(),
+                    label: "Sweep edges/turn".to_string(),
+                    value: InputValue::Number(edges as f64),
+                    unit: "1".to_string(),
+                });
+            }
         }
+        Err(err) => input_errors.push(format!("Mesh request {}: {err}", doc.mesh.display())),
     }
-    if let Ok(CaseDocument::External(ext)) = CaseDocument::read(&dir.join(&doc.case))
-        && let Ok(val) = serde_json::to_value(&ext)
-    {
-        collect_case_inputs("", &val, &mut params);
+    match CaseDocument::read(&dir.join(&doc.case)) {
+        Ok(CaseDocument::External(ext)) => {
+            if let Ok(val) = serde_json::to_value(&ext) {
+                collect_case_inputs("", &val, &mut params, &mut uncomparable);
+            }
+        }
+        Ok(CaseDocument::Structured(_)) => {
+            uncomparable.push("Structured version 1 case inputs".to_string());
+        }
+        Err(err) => input_errors.push(format!("Case document {}: {err}", doc.case.display())),
     }
-    params
+    (params, input_errors, uncomparable)
 }
 
-fn collect_case_inputs(prefix: &str, value: &serde_json::Value, out: &mut Vec<InputParam>) {
+fn collect_case_inputs(
+    prefix: &str,
+    value: &serde_json::Value,
+    out: &mut Vec<InputParam>,
+    uncomparable: &mut Vec<String>,
+) {
     match value {
         serde_json::Value::Object(map) => {
             for (k, v) in map {
@@ -1723,7 +1850,33 @@ fn collect_case_inputs(prefix: &str, value: &serde_json::Value, out: &mut Vec<In
                 } else {
                     format!("{prefix}.{k}")
                 };
-                collect_case_inputs(&key, v, out);
+                collect_case_inputs(&key, v, out, uncomparable);
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            if arr
+                .iter()
+                .all(|v| v.is_number() || v.is_string() || v.is_boolean())
+            {
+                let items: Vec<String> = arr.iter().map(|v| v.to_string()).collect();
+                let unit = infer_unit_from_key(prefix);
+                out.push(InputParam {
+                    key: prefix.to_string(),
+                    label: prefix.strip_prefix("case.").unwrap_or(prefix).to_string(),
+                    value: InputValue::Text(format!("[{}]", items.join(", "))),
+                    unit: unit.to_string(),
+                });
+            } else {
+                for (idx, item) in arr.iter().enumerate() {
+                    let identity = item
+                        .as_object()
+                        .and_then(|obj| obj.get("region"))
+                        .and_then(|r| r.as_str())
+                        .map(|r| format!("[region={r}]"))
+                        .unwrap_or_else(|| format!("[{idx}]"));
+                    let key = format!("{prefix}{identity}");
+                    collect_case_inputs(&key, item, out, uncomparable);
+                }
             }
         }
         serde_json::Value::Number(n) => {
@@ -1742,6 +1895,22 @@ fn collect_case_inputs(prefix: &str, value: &serde_json::Value, out: &mut Vec<In
                 key: prefix.to_string(),
                 label: prefix.strip_prefix("case.").unwrap_or(prefix).to_string(),
                 value: InputValue::Text(s.clone()),
+                unit: String::new(),
+            });
+        }
+        serde_json::Value::Bool(b) => {
+            out.push(InputParam {
+                key: prefix.to_string(),
+                label: prefix.strip_prefix("case.").unwrap_or(prefix).to_string(),
+                value: InputValue::Text(b.to_string()),
+                unit: String::new(),
+            });
+        }
+        serde_json::Value::Null => {
+            out.push(InputParam {
+                key: prefix.to_string(),
+                label: prefix.strip_prefix("case.").unwrap_or(prefix).to_string(),
+                value: InputValue::Text("null".to_string()),
                 unit: String::new(),
             });
         }

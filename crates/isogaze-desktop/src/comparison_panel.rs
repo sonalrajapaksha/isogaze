@@ -70,6 +70,8 @@ pub struct IterationSnapshot {
     pub label: String,
     pub project_path: Option<PathBuf>,
     pub inputs: Vec<InputParam>,
+    pub input_errors: Vec<String>,
+    pub uncomparable_inputs: Vec<String>,
     pub results: Vec<ResultMetric>,
     pub overall_verdict: Option<Verdict>,
     pub stale: bool,
@@ -78,21 +80,22 @@ pub struct IterationSnapshot {
 }
 
 impl IterationSnapshot {
+    #[allow(clippy::too_many_arguments)]
     pub fn from_report(
         label: impl Into<String>,
         project_path: Option<PathBuf>,
         inputs: Vec<InputParam>,
+        input_errors: Vec<String>,
+        uncomparable_inputs: Vec<String>,
         report: Result<VerificationReport, String>,
         unfinished_run: bool,
-        stage_stale: bool,
+        out_of_date_reason: Option<String>,
     ) -> Self {
-        let mut stale = unfinished_run || stage_stale;
+        let mut stale = unfinished_run || out_of_date_reason.is_some();
         let mut stale_reason = if unfinished_run {
             Some("Unfinished pipeline run".to_string())
-        } else if stage_stale {
-            Some("Stage store missing or damaged".to_string())
         } else {
-            None
+            out_of_date_reason.map(|r| sanitize_text(&r))
         };
 
         let (results, overall_verdict, report_error) = match report {
@@ -138,6 +141,14 @@ impl IterationSnapshot {
             label: label.into(),
             project_path,
             inputs,
+            input_errors: input_errors
+                .into_iter()
+                .map(|e| sanitize_text(&e))
+                .collect(),
+            uncomparable_inputs: uncomparable_inputs
+                .into_iter()
+                .map(|e| sanitize_text(&e))
+                .collect(),
             results,
             overall_verdict,
             stale,
@@ -276,17 +287,25 @@ pub struct ResultDiffRow {
 }
 
 pub fn compare_results(a: &IterationSnapshot, b: &IterationSnapshot) -> Vec<ResultDiffRow> {
-    let mut map_a: BTreeMap<(String, String), &ResultMetric> = BTreeMap::new();
-    let mut map_b: BTreeMap<(String, String), &ResultMetric> = BTreeMap::new();
-    let mut keys: Vec<(String, String)> = Vec::new();
+    let mut map_a: BTreeMap<(String, String, usize), &ResultMetric> = BTreeMap::new();
+    let mut map_b: BTreeMap<(String, String, usize), &ResultMetric> = BTreeMap::new();
+    let mut counts_a: BTreeMap<(String, String), usize> = BTreeMap::new();
+    let mut counts_b: BTreeMap<(String, String), usize> = BTreeMap::new();
+    let mut keys: Vec<(String, String, usize)> = Vec::new();
 
     for m in &a.results {
-        let k = (m.definition_id.clone(), m.quantity.clone());
+        let base = (m.definition_id.clone(), m.quantity.clone());
+        let occ = counts_a.entry(base.clone()).or_insert(0);
+        let k = (base.0, base.1, *occ);
+        *occ += 1;
         map_a.insert(k.clone(), m);
         keys.push(k);
     }
     for m in &b.results {
-        let k = (m.definition_id.clone(), m.quantity.clone());
+        let base = (m.definition_id.clone(), m.quantity.clone());
+        let occ = counts_b.entry(base.clone()).or_insert(0);
+        let k = (base.0, base.1, *occ);
+        *occ += 1;
         map_b.insert(k.clone(), m);
         if !map_a.contains_key(&k) {
             keys.push(k);
@@ -496,6 +515,31 @@ impl ComparisonPanelState {
             );
             return action;
         };
+
+        for err in &a.input_errors {
+            ui.colored_label(
+                egui::Color32::from_rgb(240, 100, 100),
+                format!("[A INPUT ERROR] {err}"),
+            );
+        }
+        for err in &b.input_errors {
+            ui.colored_label(
+                egui::Color32::from_rgb(240, 100, 100),
+                format!("[B INPUT ERROR] {err}"),
+            );
+        }
+        for item in &a.uncomparable_inputs {
+            ui.colored_label(
+                egui::Color32::from_rgb(245, 190, 70),
+                format!("[A UNCOMPARABLE] {item}"),
+            );
+        }
+        for item in &b.uncomparable_inputs {
+            ui.colored_label(
+                egui::Color32::from_rgb(245, 190, 70),
+                format!("[B UNCOMPARABLE] {item}"),
+            );
+        }
 
         ui.separator();
         let cb = ui.checkbox(&mut self.only_changed_inputs, "Show changed inputs only");
@@ -853,6 +897,8 @@ mod tests {
             label: "A".into(),
             project_path: None,
             inputs: a_inputs,
+            input_errors: vec![],
+            uncomparable_inputs: vec![],
             results: vec![
                 ResultMetric {
                     definition_id: "fea.convergence".into(),
@@ -882,6 +928,8 @@ mod tests {
             label: "B".into(),
             project_path: None,
             inputs: b_inputs,
+            input_errors: vec![],
+            uncomparable_inputs: vec![],
             results: vec![
                 ResultMetric {
                     definition_id: "fea.convergence".into(),
@@ -922,6 +970,8 @@ mod tests {
             label: "A".into(),
             project_path: None,
             inputs: vec![],
+            input_errors: vec![],
+            uncomparable_inputs: vec![],
             results: vec![ResultMetric {
                 definition_id: "cfd.conservation".into(),
                 definition_version: 1,
@@ -940,6 +990,8 @@ mod tests {
             label: "B".into(),
             project_path: None,
             inputs: vec![],
+            input_errors: vec![],
+            uncomparable_inputs: vec![],
             results: vec![],
             overall_verdict: None,
             stale: true,
@@ -950,5 +1002,39 @@ mod tests {
         let diffs = compare_results(&snap_a, &snap_b);
         assert_eq!(diffs.len(), 1);
         assert_eq!(diffs[0].status, ResultCompareStatus::MissingB);
+    }
+
+    #[test]
+    fn keeps_duplicate_evidence_quantities_in_compare_results() {
+        let m1 = ResultMetric {
+            definition_id: "cfd.bounds".into(),
+            definition_version: 1,
+            method: "bounds".into(),
+            quantity: "peak_speed".into(),
+            unit: "m/s".into(),
+            value: Some(0.1),
+            verdict: Verdict::Pass,
+        };
+        let m2 = ResultMetric {
+            definition_id: "cfd.bounds".into(),
+            definition_version: 1,
+            method: "bounds".into(),
+            quantity: "peak_speed".into(),
+            unit: "m/s".into(),
+            value: Some(0.2),
+            verdict: Verdict::Warn,
+        };
+        let snap_a = IterationSnapshot {
+            label: "A".into(),
+            results: vec![m1.clone(), m2.clone()],
+            ..Default::default()
+        };
+        let snap_b = IterationSnapshot {
+            label: "B".into(),
+            results: vec![m1, m2],
+            ..Default::default()
+        };
+        let diffs = compare_results(&snap_a, &snap_b);
+        assert_eq!(diffs.len(), 2);
     }
 }

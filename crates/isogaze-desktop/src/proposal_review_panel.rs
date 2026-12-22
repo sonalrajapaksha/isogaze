@@ -40,6 +40,8 @@ pub struct ProposalReviewState {
     pub engineer_input: String,
     pub decision_reason_input: String,
     pub confirm_approve: bool,
+    pub confirmed_target: Option<(PathBuf, Proposal, bool)>,
+    pub show_full_rationale: bool,
     pub loading: bool,
     pub decision_in_flight: bool,
     pub error: Option<String>,
@@ -48,7 +50,18 @@ pub struct ProposalReviewState {
 
 impl ProposalReviewState {
     pub fn set_loading(&mut self, path: PathBuf) {
+        if self.project_path.as_ref() != Some(&path) {
+            self.proposals.clear();
+            self.unreadable_proposals.clear();
+            self.journal = JournalTail::default();
+            self.selected_proposal_id = None;
+            self.decision_reason_input.clear();
+            self.decision_banner = None;
+            self.show_full_rationale = false;
+        }
         self.project_path = Some(path);
+        self.confirmed_target = None;
+        self.confirm_approve = false;
         self.loading = true;
         self.error = None;
     }
@@ -60,6 +73,13 @@ impl ProposalReviewState {
         unreadable_proposals: Vec<String>,
         journal: JournalTail,
     ) {
+        let project_changed = self.project_path.as_ref() != Some(&project_path);
+        let prev_selected = self
+            .selected_proposal_id
+            .as_ref()
+            .and_then(|id| self.proposals.iter().find(|v| &v.proposal.id == id))
+            .map(|v| (v.proposal.clone(), v.staleness.is_stale()));
+
         self.project_path = Some(project_path);
         self.proposals = proposals;
         self.unreadable_proposals = unreadable_proposals
@@ -69,10 +89,36 @@ impl ProposalReviewState {
         self.journal = journal;
         self.loading = false;
         self.error = None;
+
+        if project_changed {
+            self.selected_proposal_id = self
+                .proposals
+                .iter()
+                .find(|p| matches!(p.proposal.status, ProposalState::Pending))
+                .or_else(|| self.proposals.first())
+                .map(|p| p.proposal.id.clone());
+            self.confirmed_target = None;
+            self.confirm_approve = false;
+            self.decision_reason_input.clear();
+            self.show_full_rationale = false;
+            return;
+        }
+
         if let Some(sel) = &self.selected_proposal_id {
-            if !self.proposals.iter().any(|p| &p.proposal.id == sel) {
+            if let Some(cur) = self.proposals.iter().find(|p| &p.proposal.id == sel) {
+                let record_changed = prev_selected
+                    .as_ref()
+                    .is_none_or(|(p, s)| p != &cur.proposal || *s != cur.staleness.is_stale());
+                if record_changed {
+                    self.confirmed_target = None;
+                    self.confirm_approve = false;
+                    self.decision_reason_input.clear();
+                }
+            } else {
                 self.selected_proposal_id = self.proposals.first().map(|p| p.proposal.id.clone());
+                self.confirmed_target = None;
                 self.confirm_approve = false;
+                self.decision_reason_input.clear();
             }
         } else {
             self.selected_proposal_id = self
@@ -81,18 +127,26 @@ impl ProposalReviewState {
                 .find(|p| matches!(p.proposal.status, ProposalState::Pending))
                 .or_else(|| self.proposals.first())
                 .map(|p| p.proposal.id.clone());
+            self.confirmed_target = None;
             self.confirm_approve = false;
+            self.decision_reason_input.clear();
         }
     }
 
     pub fn apply_load_error(&mut self, error: String) {
         self.loading = false;
+        self.confirmed_target = None;
+        self.confirm_approve = false;
         self.error = Some(sanitize_text(&error));
     }
 
     pub fn apply_decision_result(&mut self, message: String, is_error: bool) {
         self.decision_in_flight = false;
+        self.confirmed_target = None;
         self.confirm_approve = false;
+        if !is_error {
+            self.decision_reason_input.clear();
+        }
         self.decision_banner = Some((sanitize_text(&message), is_error));
     }
 
@@ -197,8 +251,13 @@ impl ProposalReviewState {
                             ));
                         });
                         if row.clicked() {
-                            self.selected_proposal_id = Some(p.id.clone());
-                            self.confirm_approve = false;
+                            if self.selected_proposal_id.as_ref() != Some(&p.id) {
+                                self.selected_proposal_id = Some(p.id.clone());
+                                self.confirmed_target = None;
+                                self.confirm_approve = false;
+                                self.decision_reason_input.clear();
+                                self.show_full_rationale = false;
+                            }
                         }
                     });
                 }
@@ -240,7 +299,22 @@ impl ProposalReviewState {
         }
 
         ui.strong("Rationale (untrusted text):");
-        ui.label(sanitize_text(&p.rationale));
+        let rationale_chars = p.rationale.chars().count();
+        if self.show_full_rationale || rationale_chars <= MAX_DISPLAY_TEXT {
+            ui.label(sanitize_unbounded(&p.rationale));
+        } else {
+            ui.label(sanitize_text(&p.rationale));
+        }
+        if rationale_chars > MAX_DISPLAY_TEXT {
+            let toggle_label = if self.show_full_rationale {
+                "Collapse rationale"
+            } else {
+                "Show full rationale"
+            };
+            if ui.small_button(toggle_label).clicked() {
+                self.show_full_rationale = !self.show_full_rationale;
+            }
+        }
 
         ui.strong("Exact Changes:");
         egui::Grid::new("proposal_changes_grid")
@@ -257,13 +331,13 @@ impl ProposalReviewState {
 
                 for ch in &p.changes {
                     ui.label(ch.document.to_string());
-                    ui.label(sanitize_text(&ch.label));
-                    ui.label(sanitize_text(&ch.old.to_string()));
-                    ui.label(sanitize_text(&ch.new.to_string()));
+                    ui.label(sanitize_unbounded(&ch.label));
+                    ui.label(sanitize_unbounded(&ch.old.to_string()));
+                    ui.label(sanitize_unbounded(&ch.new.to_string()));
                     ui.label(
                         ch.unit
                             .as_deref()
-                            .map(sanitize_text)
+                            .map(sanitize_unbounded)
                             .unwrap_or_else(|| "—".into()),
                     );
                     ui.end_row();
@@ -302,7 +376,7 @@ impl ProposalReviewState {
                     .add(
                         egui::TextEdit::singleline(&mut self.decision_reason_input)
                             .desired_width(220.0)
-                            .hint_text("optional reason"),
+                            .hint_text("reason (required to reject)"),
                     )
                     .labelled_by(lbl.id);
                 ctx.accesskit_node_builder(rsn_edit.id, |node| {
@@ -310,21 +384,41 @@ impl ProposalReviewState {
                 });
             });
 
-            let cb = ui.checkbox(
-                &mut self.confirm_approve,
-                "I have reviewed the exact changes above and confirm approval",
+            let expected_target = (project_path.to_path_buf(), p.clone(), is_stale);
+            let mut checked =
+                self.confirm_approve && self.confirmed_target.as_ref() == Some(&expected_target);
+            let cb = ui.add_enabled(
+                !self.loading && !self.decision_in_flight && !is_stale,
+                egui::Checkbox::new(
+                    &mut checked,
+                    "I have reviewed the exact changes above and confirm approval",
+                ),
             );
             ctx.accesskit_node_builder(cb.id, |node| {
                 node.set_label("Confirm proposal approval");
             });
+            if cb.changed() {
+                if checked {
+                    self.confirm_approve = true;
+                    self.confirmed_target = Some(expected_target.clone());
+                } else {
+                    self.confirm_approve = false;
+                    self.confirmed_target = None;
+                }
+            }
 
             let has_engineer = !self.engineer_input.trim().is_empty();
             let reason = (!self.decision_reason_input.trim().is_empty())
                 .then(|| self.decision_reason_input.trim().to_string());
+            let confirmed_exact =
+                self.confirm_approve && self.confirmed_target.as_ref() == Some(&expected_target);
 
             ui.horizontal(|ui| {
-                let approve_enabled =
-                    has_engineer && self.confirm_approve && !is_stale && !self.decision_in_flight;
+                let approve_enabled = has_engineer
+                    && confirmed_exact
+                    && !is_stale
+                    && !self.loading
+                    && !self.decision_in_flight;
                 let approve_btn =
                     ui.add_enabled(approve_enabled, egui::Button::new("Approve Proposal"));
                 ctx.accesskit_node_builder(approve_btn.id, |node| {
@@ -339,7 +433,8 @@ impl ProposalReviewState {
                     };
                 }
 
-                let reject_enabled = has_engineer && !self.decision_in_flight;
+                let reject_enabled =
+                    has_engineer && reason.is_some() && !self.loading && !self.decision_in_flight;
                 let reject_btn =
                     ui.add_enabled(reject_enabled, egui::Button::new("Reject Proposal"));
                 ctx.accesskit_node_builder(reject_btn.id, |node| {
@@ -438,7 +533,22 @@ fn is_bidi_control(c: char) -> bool {
     )
 }
 
+fn sanitize_unbounded(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        if is_bidi_control(c) {
+            out.push_str(&format!("\\u{{{:04X}}}", c as u32));
+        } else if c.is_control() && c != ' ' {
+            out.push(' ');
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 fn sanitize_text(s: &str) -> String {
+    let total = s.chars().count();
     let mut out = String::new();
     for c in s.chars().take(MAX_DISPLAY_TEXT) {
         if is_bidi_control(c) {
@@ -448,6 +558,11 @@ fn sanitize_text(s: &str) -> String {
         } else {
             out.push(c);
         }
+    }
+    if total > MAX_DISPLAY_TEXT {
+        out.push_str(&format!(
+            "... [truncated: showing {MAX_DISPLAY_TEXT} of {total} chars]"
+        ));
     }
     out
 }
@@ -477,7 +592,7 @@ mod tests {
     fn untrusted_rationale_control_chars_are_sanitized_and_bounded() {
         let dirty = format!("ok\n\x1b[31m{}", "a".repeat(600));
         let clean = sanitize_text(&dirty);
-        assert_eq!(clean.chars().count(), MAX_DISPLAY_TEXT);
+        assert!(clean.contains("truncated"));
         assert!(!clean.contains('\n'));
         assert!(!clean.contains('\x1b'));
     }
@@ -490,5 +605,59 @@ mod tests {
         assert!(clean.contains("\\u{2066}"));
         assert!(clean.contains("\\u{200F}"));
         assert!(!clean.chars().any(is_bidi_control));
+    }
+
+    #[test]
+    fn truncated_text_is_explicitly_marked() {
+        let long = "x".repeat(MAX_DISPLAY_TEXT + 50);
+        let clean = sanitize_text(&long);
+        assert!(
+            clean.contains("truncated"),
+            "expected explicit truncation marker, got: {clean}"
+        );
+    }
+
+    #[test]
+    fn apply_loaded_clears_confirmation_even_when_id_p0001_matches() {
+        let mut state = ProposalReviewState::default();
+        let proj_a = PathBuf::from("/tmp/proj-a/project.json");
+        let proj_b = PathBuf::from("/tmp/proj-b/project.json");
+        let proposal = Proposal {
+            id: "p-0001".parse().unwrap(),
+            project: isogaze_pipeline::ProjectRevision {
+                name: "proj".into(),
+                manifest: "project.json".into(),
+                pipeline_sha256: "0".repeat(64),
+            },
+            inputs: vec![],
+            changes: vec![],
+            rationale: "test".into(),
+            submitted_by: isogaze_pipeline::Submitter::new("agent", 1),
+            submitted_at: "2026-12-23T00:00:00Z".into(),
+            status: ProposalState::Pending,
+        };
+        state.apply_loaded(
+            proj_a,
+            vec![ProposalView {
+                proposal: proposal.clone(),
+                staleness: Staleness::default(),
+            }],
+            vec![],
+            JournalTail::default(),
+        );
+        state.confirm_approve = true;
+        state.decision_reason_input = "prior reason".into();
+
+        state.apply_loaded(
+            proj_b,
+            vec![ProposalView {
+                proposal,
+                staleness: Staleness::default(),
+            }],
+            vec![],
+            JournalTail::default(),
+        );
+        assert!(!state.confirm_approve);
+        assert!(state.decision_reason_input.is_empty());
     }
 }

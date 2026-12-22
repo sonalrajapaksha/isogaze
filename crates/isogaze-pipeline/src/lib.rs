@@ -66,6 +66,7 @@ pub use solution::{Provenance, Solution, SolveResult, SolveSummary};
 pub use solved_dataset::SolvedDataset;
 pub use stage_inspect::{
     StageEntryStatus, StageInspectionState, StageStoreSnapshot, inspect_stage_store,
+    inspect_stage_store_for_project,
 };
 pub use stage_store::{StageName, StageStore};
 use std::{

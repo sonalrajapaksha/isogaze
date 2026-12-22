@@ -94,6 +94,18 @@ impl PipelineStatusState {
             return action;
         };
 
+        if let Some(reason) = &snapshot.out_of_date_reason {
+            ui.colored_label(
+                egui::Color32::from_rgb(245, 190, 70),
+                format!("[OUT OF DATE] {}", sanitize_text(reason)),
+            );
+        } else if let Some(reason) = &snapshot.currency_unknown_reason {
+            ui.colored_label(
+                egui::Color32::from_rgb(245, 190, 70),
+                format!("[CURRENCY UNKNOWN] {}", sanitize_text(reason)),
+            );
+        }
+
         ui.separator();
         if !snapshot.store_exists {
             ui.label("[--] Stage store has not been created yet (run `isogaze run` to populate).");
@@ -104,6 +116,18 @@ impl PipelineStatusState {
             );
         } else {
             ui.weak(format!("Stage store: {}", snapshot.store_path.display()));
+        }
+
+        if let Some(reason) = &snapshot.out_of_date_reason {
+            ui.colored_label(
+                egui::Color32::from_rgb(245, 190, 70),
+                format!("[OUT OF DATE] {}", sanitize_text(reason)),
+            );
+        } else if let Some(reason) = &snapshot.currency_unknown_reason {
+            ui.colored_label(
+                egui::Color32::from_rgb(245, 190, 70),
+                format!("[CURRENCY UNKNOWN] {}", sanitize_text(reason)),
+            );
         }
 
         ui.separator();
@@ -166,10 +190,31 @@ impl PipelineStatusState {
                             let reason = entry
                                 .failure_reason
                                 .as_deref()
+                                .or(match &entry.state {
+                                    StageInspectionState::OutOfDate(r)
+                                    | StageInspectionState::CurrencyUnknown(r)
+                                    | StageInspectionState::Damaged(r) => Some(r.as_str()),
+                                    _ => None,
+                                })
                                 .map(sanitize_text)
                                 .unwrap_or_else(|| "—".to_string());
-                            if entry.failure_reason.is_some() {
-                                ui.colored_label(egui::Color32::from_rgb(240, 100, 100), reason);
+                            if entry.failure_reason.is_some()
+                                || matches!(
+                                    entry.state,
+                                    StageInspectionState::OutOfDate(_)
+                                        | StageInspectionState::CurrencyUnknown(_)
+                                        | StageInspectionState::Damaged(_)
+                                        | StageInspectionState::MissingArtifact
+                                )
+                            {
+                                let c = match entry.state {
+                                    StageInspectionState::OutOfDate(_)
+                                    | StageInspectionState::CurrencyUnknown(_) => {
+                                        egui::Color32::from_rgb(245, 190, 70)
+                                    }
+                                    _ => egui::Color32::from_rgb(240, 100, 100),
+                                };
+                                ui.colored_label(c, reason);
                             } else {
                                 ui.weak(reason);
                             }
@@ -198,6 +243,13 @@ pub fn state_badge(state: &StageInspectionState) -> (&'static str, egui::Color32
             ("[OK] Completed", egui::Color32::from_rgb(95, 200, 130))
         }
         StageInspectionState::NotRun => ("[--] Not Run", egui::Color32::from_rgb(160, 165, 175)),
+        StageInspectionState::OutOfDate(_) => {
+            ("[STALE] Out of Date", egui::Color32::from_rgb(245, 190, 70))
+        }
+        StageInspectionState::CurrencyUnknown(_) => (
+            "[UNKNOWN] Currency Unknown",
+            egui::Color32::from_rgb(245, 190, 70),
+        ),
         StageInspectionState::Damaged(_) => {
             ("[ERR] Damaged", egui::Color32::from_rgb(240, 100, 100))
         }
@@ -239,8 +291,16 @@ pub fn stage_row_accessible_label(entry: &StageEntryStatus, live: Option<&StageR
 }
 
 fn sanitize_text(s: &str) -> String {
-    s.chars()
-        .map(|c| if c.is_control() && c != ' ' { ' ' } else { c })
+    let total = s.chars().count();
+    let mut out: String = s
+        .chars()
         .take(MAX_DISPLAY_TEXT)
-        .collect()
+        .map(|c| if c.is_control() && c != ' ' { ' ' } else { c })
+        .collect();
+    if total > MAX_DISPLAY_TEXT {
+        out.push_str(&format!(
+            "... [truncated: showing {MAX_DISPLAY_TEXT} of {total} chars]"
+        ));
+    }
+    out
 }

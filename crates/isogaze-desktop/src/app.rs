@@ -27,7 +27,7 @@ use crate::hooks::{
     DesktopHooks, ExportRequest, HookAction, HookCapabilities, HookContext, ProjectRestore,
     ProjectSnapshot,
 };
-use crate::jobs::{JobEvent, JobManager, JobState};
+use crate::jobs::{JobEvent, JobManager, JobState, ReviewJobKind};
 use crate::native_open::{
     NativeOpenResult, RecentSources, SourceKind, classify_source_path, discover_workspace_fixtures,
     open_dataset_dialog_async,
@@ -192,6 +192,7 @@ pub struct DesktopApp {
     verification_panel: VerificationPanelState,
     comparison_panel: ComparisonPanelState,
     proposal_review: ProposalReviewState,
+    active_review_project: Option<PathBuf>,
     current_iteration: Option<IterationSnapshot>,
 
     time: TimeController,
@@ -325,6 +326,7 @@ impl DesktopApp {
             verification_panel: VerificationPanelState::default(),
             comparison_panel: ComparisonPanelState::default(),
             proposal_review: ProposalReviewState::default(),
+            active_review_project: None,
             current_iteration: None,
 
             time: TimeController::default(),
@@ -455,20 +457,24 @@ impl DesktopApp {
     }
 
     fn open_pipeline_project(&mut self, path: PathBuf) {
+        let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
+        self.active_review_project = Some(canonical.clone());
         self.open_path_input = path.display().to_string();
-        self.pipeline_status.set_loading(path.clone());
-        self.verification_panel.set_loading(path.clone());
-        self.proposal_review.set_loading(path.clone());
-        match self.jobs.submit_inspect_pipeline_project(path.clone()) {
+        self.pipeline_status.set_loading(canonical.clone());
+        self.verification_panel.set_loading(canonical.clone());
+        self.proposal_review.set_loading(canonical.clone());
+        match self.jobs.submit_inspect_pipeline_project(canonical.clone()) {
             Ok(_) => {
-                let _ = self.jobs.submit_load_proposals_and_journal(path.clone());
+                if let Err(err) = self.jobs.submit_load_proposals_and_journal(canonical) {
+                    self.proposal_review.apply_load_error(err);
+                }
                 self.status_banner =
                     Some((format!("Inspecting project {}...", path.display()), false));
             }
             Err(err) => {
                 self.pipeline_status.apply_error(err.clone());
                 self.verification_panel
-                    .apply_report(path, Err(err.clone()), false);
+                    .apply_report(canonical, Err(err.clone()), false, None);
                 self.proposal_review.apply_load_error(err.clone());
                 self.status_banner = Some((format!("Failed to queue inspect job: {err}"), true));
             }
@@ -491,6 +497,8 @@ impl DesktopApp {
                         .to_string(),
                     project_path: Some(path),
                     inputs: Vec::new(),
+                    input_errors: vec![err.clone()],
+                    uncomparable_inputs: Vec::new(),
                     results: Vec::new(),
                     overall_verdict: None,
                     stale: true,
@@ -771,12 +779,17 @@ impl DesktopApp {
                 }
                 JobEvent::PipelineProjectInspected {
                     project_path,
+                    has_pipeline,
                     snapshot,
                     report,
                     unfinished_run,
+                    out_of_date_reason,
                     iteration,
                     ..
                 } => {
+                    if self.active_review_project.as_ref() != Some(&project_path) {
+                        continue;
+                    }
                     self.pipeline_status.apply_snapshot(
                         project_path.clone(),
                         snapshot,
@@ -786,8 +799,12 @@ impl DesktopApp {
                         project_path.clone(),
                         *report,
                         unfinished_run,
+                        out_of_date_reason,
                     );
                     self.current_iteration = Some(*iteration);
+                    if !has_pipeline {
+                        let _ = self.reopen_project_from(project_path.clone());
+                    }
                     self.status_banner = Some((
                         format!("Inspected project {}", project_path.display()),
                         false,
@@ -805,6 +822,9 @@ impl DesktopApp {
                     journal,
                     ..
                 } => {
+                    if self.active_review_project.as_ref() != Some(&project_path) {
+                        continue;
+                    }
                     self.proposal_review.apply_loaded(
                         project_path,
                         proposals,
@@ -818,12 +838,57 @@ impl DesktopApp {
                     is_error,
                     ..
                 } => {
+                    if self.active_review_project.as_ref() != Some(&project_path) {
+                        continue;
+                    }
                     self.proposal_review
                         .apply_decision_result(message.clone(), is_error);
                     self.status_banner = Some((message, is_error));
+                    self.pipeline_status.set_loading(project_path.clone());
+                    self.verification_panel.set_loading(project_path.clone());
                     self.proposal_review.set_loading(project_path.clone());
-                    let _ = self.jobs.submit_load_proposals_and_journal(project_path);
+                    if let Err(err) = self
+                        .jobs
+                        .submit_inspect_pipeline_project(project_path.clone())
+                    {
+                        self.pipeline_status.apply_error(err.clone());
+                        self.verification_panel.apply_report(
+                            project_path.clone(),
+                            Err(err),
+                            false,
+                            None,
+                        );
+                    }
+                    if let Err(err) = self.jobs.submit_load_proposals_and_journal(project_path) {
+                        self.proposal_review.apply_load_error(err);
+                    }
                 }
+                JobEvent::ReviewJobFailed { kind, error, .. } => match kind {
+                    ReviewJobKind::InspectPipeline(project_path) => {
+                        if self.active_review_project.as_ref() == Some(&project_path) {
+                            self.pipeline_status.apply_error(error.clone());
+                            self.verification_panel.apply_report(
+                                project_path,
+                                Err(error.clone()),
+                                false,
+                                None,
+                            );
+                            self.status_banner = Some((error, true));
+                        }
+                    }
+                    ReviewJobKind::LoadProposals(project_path) => {
+                        if self.active_review_project.as_ref() == Some(&project_path) {
+                            self.proposal_review.apply_load_error(error.clone());
+                        }
+                    }
+                    ReviewJobKind::DecideProposal(project_path) => {
+                        if self.active_review_project.as_ref() == Some(&project_path) {
+                            self.proposal_review
+                                .apply_decision_result(error.clone(), true);
+                            self.status_banner = Some((error, true));
+                        }
+                    }
+                },
                 JobEvent::GraphCommitted {
                     graph,
                     snapshot,
@@ -4660,6 +4725,7 @@ mod tests {
             PathBuf::from("project.json"),
             Err("No report".to_string()),
             false,
+            None,
         );
         app.proposal_review.apply_loaded(
             PathBuf::from("project.json"),
@@ -4872,5 +4938,329 @@ mod tests {
         assert!(!app.proposal_review.journal.entries.is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn phase08_review_item2_extract_inputs_includes_boundaries_arrays_and_geometry_digest() {
+        let dir = std::env::temp_dir().join(format!(
+            "isogaze-desktop-phase08-item2-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let phase07 = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase07/mesh")
+            .canonicalize()
+            .unwrap();
+        let cube = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase-02/f-cube.vtu")
+            .canonicalize()
+            .unwrap();
+        std::fs::copy(&cube, dir.join("cube.vtu")).unwrap();
+        std::fs::copy(phase07.join("pipe.step"), dir.join("pipe.step")).unwrap();
+        std::fs::copy(phase07.join("pipe.json"), dir.join("mesh.json")).unwrap();
+        std::fs::write(
+            dir.join("case.json"),
+            isogaze_pipeline::Template::LaminarPipe.document(),
+        )
+        .unwrap();
+
+        let proj_path = dir.join("project.json");
+        let mut project = isogaze_core::workflow::default_project_for_source(
+            &isogaze_core::workflow::open_source(&dir.join("cube.vtu")).unwrap(),
+            &proj_path,
+        )
+        .unwrap();
+        project
+            .extensions
+            .insert(
+                "pipeline",
+                &serde_json::to_string(&serde_json::json!({
+                    "version": 1,
+                    "mesh": "mesh.json",
+                    "case": "case.json",
+                    "wall_time_s": 120
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        project.save_atomic(&proj_path).unwrap();
+
+        let (params, input_errors, _) = crate::jobs::extract_pipeline_inputs(&project, &proj_path);
+        assert!(
+            input_errors.is_empty(),
+            "unexpected errors: {input_errors:?}"
+        );
+        assert!(
+            params.iter().any(|p| p.key.contains("mean_velocity_m_s")),
+            "expected inlet mean_velocity_m_s in {params:?}"
+        );
+        assert!(
+            params
+                .iter()
+                .any(|p| p.key.contains("geometry") && p.key.contains("sha256")),
+            "expected geometry sha256 in {params:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn phase08_review_item1_changed_case_marks_stages_report_and_comparison_out_of_date() {
+        let dir = std::env::temp_dir().join(format!(
+            "isogaze-desktop-phase08-item1-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let phase07 = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase07/mesh")
+            .canonicalize()
+            .unwrap();
+        let cube = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase-02/f-cube.vtu")
+            .canonicalize()
+            .unwrap();
+        std::fs::copy(&cube, dir.join("cube.vtu")).unwrap();
+        std::fs::copy(phase07.join("cantilever.step"), dir.join("cantilever.step")).unwrap();
+        std::fs::copy(phase07.join("cantilever.json"), dir.join("mesh.json")).unwrap();
+        std::fs::write(
+            dir.join("case.json"),
+            isogaze_pipeline::Template::LinearCantilever.document(),
+        )
+        .unwrap();
+
+        let proj_path = dir.join("project.json");
+        let mut project = isogaze_core::workflow::default_project_for_source(
+            &isogaze_core::workflow::open_source(dir.join("cube.vtu")).unwrap(),
+            &proj_path,
+        )
+        .unwrap();
+        project
+            .extensions
+            .insert(
+                "pipeline",
+                &serde_json::to_string(&serde_json::json!({
+                    "version": 1,
+                    "mesh": "mesh.json",
+                    "case": "case.json",
+                    "wall_time_s": 120
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        project.save_atomic(&proj_path).unwrap();
+
+        let store_dir = isogaze_pipeline::StageStore::path_for(&proj_path);
+        std::fs::create_dir_all(store_dir.join("geometry")).unwrap();
+        std::fs::write(
+            store_dir.join("record.json"),
+            serde_json::json!({
+                "version": 1,
+                "stages": [
+                    {
+                        "stage": "geometry",
+                        "signature": "0000000000000000000000000000000000000000000000000000000000000000",
+                        "artifact_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".to_string(),
+            false,
+        );
+        app.open_path(proj_path.clone(), Duration::ZERO);
+        wait_desktop_idle(&mut app, 15);
+
+        let snap = app.pipeline_status.snapshot.as_ref().unwrap();
+        assert!(snap.out_of_date);
+        assert!(snap.out_of_date_reason.is_some());
+        assert!(matches!(
+            snap.stages[0].state,
+            isogaze_pipeline::StageInspectionState::OutOfDate(_)
+        ));
+        assert!(app.verification_panel.out_of_date_reason.is_some());
+        assert!(app.current_iteration.as_ref().is_some_and(|it| it.stale));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn phase08_review_item8_normal_saved_project_without_pipeline_still_opens() {
+        let dir = std::env::temp_dir().join(format!(
+            "isogaze-desktop-phase08-item8-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let cube = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase-02/f-cube.vtu")
+            .canonicalize()
+            .unwrap();
+        let proj_path = dir.join("plain.isogaze.json");
+        let project = isogaze_core::workflow::default_project_for_source(
+            &isogaze_core::workflow::open_source(&cube).unwrap(),
+            &proj_path,
+        )
+        .unwrap();
+        project.save_atomic(&proj_path).unwrap();
+
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".to_string(),
+            false,
+        );
+        app.open_path(proj_path.clone(), Duration::ZERO);
+        wait_desktop_idle(&mut app, 15);
+
+        assert!(app.active_dataset.is_some());
+        assert!(app.render_snapshot.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn phase08_review_item10_keyboard_tab_and_space_drive_proposal_review() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".to_string(),
+            false,
+        );
+        let proj_path = PathBuf::from("/tmp/kbd-test/project.json");
+        let proposal = isogaze_pipeline::Proposal {
+            id: "p-0001".parse().unwrap(),
+            project: isogaze_pipeline::ProjectRevision {
+                name: "kbd".into(),
+                manifest: "project.json".into(),
+                pipeline_sha256: "0".repeat(64),
+            },
+            inputs: vec![],
+            changes: vec![],
+            rationale: "Keyboard route test".into(),
+            submitted_by: isogaze_pipeline::Submitter::new("agent", 1),
+            submitted_at: "2026-12-23T00:00:00Z".into(),
+            status: isogaze_pipeline::ProposalState::Pending,
+        };
+        app.proposal_review.apply_loaded(
+            proj_path.clone(),
+            vec![crate::proposal_review_panel::ProposalView {
+                proposal: proposal.clone(),
+                staleness: isogaze_pipeline::Staleness::default(),
+            }],
+            vec![],
+            isogaze_pipeline::JournalTail::default(),
+        );
+        app.proposal_review.engineer_input = "ada".into();
+
+        let mut confirm_id = None;
+        let mut approve_id = None;
+        let mut reject_id = None;
+        let mut select_row_id = None;
+        let mut find_ids = |output: &egui::FullOutput| {
+            if let Some(update) = &output.platform_output.accesskit_update {
+                for (nid, node) in &update.nodes {
+                    match node.label() {
+                        Some("Confirm proposal approval") => confirm_id = Some(*nid),
+                        Some("Approve selected proposal") => approve_id = Some(*nid),
+                        Some("Reject selected proposal") => reject_id = Some(*nid),
+                        Some(l) if l.starts_with("Proposal p-0001") => select_row_id = Some(*nid),
+                        _ => {}
+                    }
+                }
+            }
+        };
+
+        let out1 = run_headless_pass(&ctx, |ui| {
+            let c = ui.ctx().clone();
+            let _ = app.proposal_review.ui(ui, &c);
+        });
+        find_ids(&out1);
+        assert!(select_row_id.is_some());
+        assert!(confirm_id.is_some());
+        assert!(approve_id.is_some());
+        assert!(reject_id.is_some());
+
+        let press_key = |key: egui::Key| {
+            let mut inp = egui::RawInput::default();
+            inp.events.push(egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+            inp
+        };
+
+        let mut saw_approve = false;
+        let mut saw_reject = false;
+        app.proposal_review.decision_reason_input = "needs refinement".into();
+        for _ in 0..20 {
+            let mut out_tab = ctx.run_ui(press_key(egui::Key::Tab), |ui| {
+                let c = ui.ctx().clone();
+                let _ = app.proposal_review.ui(ui, &c);
+            });
+            out_tab.textures_delta.clear();
+            if ctx.text_edit_focused() {
+                continue;
+            }
+            let mut action = crate::proposal_review_panel::ProposalReviewAction::None;
+            let mut out_space = ctx.run_ui(press_key(egui::Key::Space), |ui| {
+                let c = ui.ctx().clone();
+                action = app.proposal_review.ui(ui, &c);
+            });
+            out_space.textures_delta.clear();
+            match action {
+                crate::proposal_review_panel::ProposalReviewAction::Approve { .. } => {
+                    saw_approve = true;
+                }
+                crate::proposal_review_panel::ProposalReviewAction::Reject { .. } => {
+                    saw_reject = true;
+                }
+                _ => {}
+            }
+            if saw_approve && saw_reject {
+                break;
+            }
+        }
+        assert!(
+            app.proposal_review.confirm_approve,
+            "Tab+Space should toggle confirm"
+        );
+        assert!(saw_approve, "Tab+Space should trigger Approve");
+        assert!(saw_reject, "Tab+Space should trigger Reject");
+    }
+
+    #[test]
+    fn phase08_review_item5_failed_inspect_job_clears_loading_state() {
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".to_string(),
+            false,
+        );
+        app.open_path(
+            PathBuf::from("/nonexistent/phase08-missing/project.json"),
+            Duration::ZERO,
+        );
+        wait_desktop_idle(&mut app, 15);
+        assert!(!app.pipeline_status.loading);
+        assert!(!app.verification_panel.loading);
+        assert!(!app.proposal_review.loading);
     }
 }
