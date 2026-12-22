@@ -629,6 +629,14 @@ fn mesh(args: &[String]) -> Result<(), CliError> {
             )));
         }
     }
+    if let (Some(output), Some(export)) = (&output, &export) {
+        let [artifact, directory] = [resolved(output)?, resolved(export)?];
+        if artifact.starts_with(&directory) || directory.starts_with(&artifact) {
+            return Err(CliError::invalid(
+                "--out and --export need separate paths, and neither can be inside the other",
+            ));
+        }
+    }
     let budgets = product_budgets()?;
     let _lease = budgets
         .reserve(
@@ -655,11 +663,31 @@ fn mesh(args: &[String]) -> Result<(), CliError> {
     if let Some(destination) = &export {
         result.export(destination, &walls).map_err(map_error)?;
     }
-    if let Some(path) = &output {
-        result.publish(path, &token).map_err(map_error)?;
+    if let Some(path) = &output
+        && let Err(error) = result.publish(path, &token)
+    {
+        let mut error = map_error(error);
+        if let Some(created) = &export
+            && let Err(left) = std::fs::remove_dir_all(created)
+        {
+            error.message += &format!(". {} could not be removed: {left}", created.display());
+        }
+        return Err(error);
     }
     println!("{}", serde_json::json!(result.summary(output, export)));
     Ok(())
+}
+
+fn resolved(path: &Path) -> Result<PathBuf, CliError> {
+    let absolute =
+        std::path::absolute(path).map_err(|error| CliError::invalid(error.to_string()))?;
+    Ok(absolute
+        .ancestors()
+        .find_map(|ancestor| {
+            let rest = absolute.strip_prefix(ancestor).ok()?;
+            Some(ancestor.canonicalize().ok()?.join(rest))
+        })
+        .unwrap_or(absolute))
 }
 
 fn product_budgets() -> Result<ProductBudgets, CliError> {

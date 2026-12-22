@@ -118,3 +118,76 @@ fn mesh_refuses_a_geometry_script_that_runs_commands() {
         "{message}"
     );
 }
+
+#[test]
+fn a_mesh_that_cannot_be_published_leaves_no_export_and_can_be_retried() {
+    if !gmsh_available() {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let request = fixture("cantilever.json");
+    let export = root.path().join("export");
+    let artifact = root.path().join("missing/mesh.json");
+    let run = || {
+        isogaze(&[
+            &request,
+            Path::new("--out"),
+            &artifact,
+            Path::new("--export"),
+            &export,
+        ])
+    };
+    assert!(!run().status.success());
+    assert!(!export.exists());
+
+    std::fs::create_dir(root.path().join("missing")).unwrap();
+    let retried = run();
+    assert!(
+        retried.status.success(),
+        "{}",
+        String::from_utf8_lossy(&retried.stderr)
+    );
+    assert!(export.join("mesh.inp").exists() && artifact.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn equal_or_nested_destinations_are_refused_before_meshing() {
+    let root = tempfile::tempdir().unwrap();
+    let at = |name: &str| root.path().join(name);
+    std::fs::create_dir(at("real")).unwrap();
+    std::os::unix::fs::symlink(at("real"), at("link")).unwrap();
+    for (artifact, export) in [
+        ("same", "same"),
+        ("case/mesh.json", "case"),
+        ("mesh", "mesh/case"),
+        ("link/case/mesh.json", "real/case"),
+        ("real/./same", "link/same"),
+        ("real/../same", "same"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+            .env("PATH", root.path())
+            .arg("mesh")
+            .arg(fixture("cantilever.json"))
+            .arg("--out")
+            .arg(at(artifact))
+            .arg("--export")
+            .arg(at(export))
+            .output()
+            .unwrap();
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{artifact}: {message}");
+        assert!(message.contains("separate"), "{artifact}: {message}");
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+        .env("PATH", root.path())
+        .arg("mesh")
+        .arg(fixture("cantilever.json"))
+        .arg("--out")
+        .arg(at("mesh.json"))
+        .arg("--export")
+        .arg(at("mesh"))
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unavailable"));
+}

@@ -1,5 +1,5 @@
 use crate::{RefusedMesh, SolveError, publish_artifact, stage_store::read_json};
-use isogaze_core::graph::CancellationToken;
+use isogaze_core::{graph::CancellationToken, project::sha256_bytes};
 use isogaze_verify::{MeshFailure, MeshQualityOverride};
 use std::{
     fs, io,
@@ -42,7 +42,7 @@ impl OverrideStore {
         self.require_trusted_directory()?;
         publish_artifact(
             &accepted,
-            &self.file(&refused.mesh_sha256),
+            &self.file(&refused.mesh_sha256, &refused.failures)?,
             &CancellationToken::default(),
         )?;
         Ok(accepted)
@@ -53,28 +53,42 @@ impl OverrideStore {
         mesh_sha256: &str,
         failures: &[MeshFailure],
     ) -> Result<Option<MeshQualityOverride>, SolveError> {
-        let file = self.file(mesh_sha256);
-        let metadata = match fs::symlink_metadata(&file) {
+        if let Some(accepted) = self.read(&self.file(mesh_sha256, failures)?)? {
+            return if accepted.mesh_sha256 == mesh_sha256 && accepted.failures == failures {
+                Ok(Some(accepted))
+            } else {
+                Err(SolveError::Failed(format!(
+                    "the override in {} does not describe the mesh and failed values in its name",
+                    self.file(mesh_sha256, failures)?.display()
+                )))
+            };
+        }
+        Ok(self
+            .read(&self.directory.join(format!("{mesh_sha256}.json")))?
+            .filter(|accepted| {
+                accepted.mesh_sha256 == mesh_sha256 && accepted.failures == failures
+            }))
+    }
+
+    fn read(&self, file: &Path) -> Result<Option<MeshQualityOverride>, SolveError> {
+        let metadata = match fs::symlink_metadata(file) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
         };
         self.require_trusted_directory()?;
         if !metadata.is_file() || metadata.len() > OVERRIDE_BYTES || !is_private(&metadata) {
-            return Err(untrusted(&file));
+            return Err(untrusted(file));
         }
-        let accepted: MeshQualityOverride = read_json(&file)?;
-        if accepted.mesh_sha256 != mesh_sha256 || accepted.failures != failures {
-            return Err(SolveError::Failed(format!(
-                "the override in {} was given for other failed values, so it does not apply",
-                file.display()
-            )));
-        }
-        Ok(Some(accepted))
+        read_json(file).map(Some)
     }
 
-    fn file(&self, mesh_sha256: &str) -> PathBuf {
-        self.directory.join(format!("{mesh_sha256}.json"))
+    fn file(&self, mesh_sha256: &str, failures: &[MeshFailure]) -> Result<PathBuf, SolveError> {
+        let failures =
+            serde_json::to_vec(failures).map_err(|error| SolveError::Failed(error.to_string()))?;
+        Ok(self
+            .directory
+            .join(format!("{mesh_sha256}-{}.json", sha256_bytes(&failures))))
     }
 
     fn require_trusted_directory(&self) -> Result<(), SolveError> {
@@ -174,6 +188,7 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    #[cfg(unix)]
     fn refused(value: f64) -> RefusedMesh {
         RefusedMesh {
             mesh_sha256: "a".repeat(64),
@@ -225,12 +240,60 @@ mod tests {
             Some(accepted)
         );
         assert_eq!(store.find(&"b".repeat(64), &mesh.failures).unwrap(), None);
-        assert!(
-            store
-                .find(&mesh.mesh_sha256, &refused(0.95).failures)
-                .is_err()
-        );
+        let other = refused(0.95).failures;
+        assert_eq!(store.find(&mesh.mesh_sha256, &other).unwrap(), None);
         assert!(store.record(&mesh, "B. Engineer", "Again").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn new_failed_values_need_a_new_override_and_the_old_record_stays() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("overrides");
+        let store = OverrideStore::new(directory.clone(), Vec::new());
+        let (seen, changed) = (refused(0.9), refused(0.95));
+        let first = store.record(&seen, "A. Engineer", "Reviewed").unwrap();
+
+        assert_eq!(
+            store.find(&changed.mesh_sha256, &changed.failures).unwrap(),
+            None
+        );
+        let second = store
+            .record(&changed, "B. Engineer", "Reviewed again")
+            .unwrap();
+        for (mesh, accepted) in [(&seen, first), (&changed, second)] {
+            assert_eq!(
+                store.find(&mesh.mesh_sha256, &mesh.failures).unwrap(),
+                Some(accepted)
+            );
+        }
+        assert_eq!(fs::read_dir(directory).unwrap().count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_record_named_by_the_mesh_alone_covers_only_the_values_it_holds() {
+        let root = tempfile::tempdir().unwrap();
+        let store = OverrideStore::new(root.path().join("overrides"), Vec::new());
+        let (seen, changed) = (refused(0.9), refused(0.95));
+        let old = store.record(&seen, "A. Engineer", "Reviewed").unwrap();
+        let named = store.file(&seen.mesh_sha256, &seen.failures).unwrap();
+        let before = store.directory.join(format!("{}.json", seen.mesh_sha256));
+        fs::rename(&named, &before).unwrap();
+        let find = |mesh: &RefusedMesh| store.find(&mesh.mesh_sha256, &mesh.failures);
+        assert_eq!(find(&seen).unwrap(), Some(old.clone()));
+        assert_eq!(find(&changed).unwrap(), None);
+
+        let new = store.record(&changed, "B. Engineer", "Again").unwrap();
+        assert_eq!(find(&changed).unwrap(), Some(new));
+        assert_eq!(find(&seen).unwrap(), Some(old));
+
+        fs::copy(
+            &before,
+            store.file(&changed.mesh_sha256, &changed.failures).unwrap(),
+        )
+        .unwrap();
+        assert!(find(&changed).is_err());
     }
 
     #[cfg(unix)]
@@ -247,7 +310,12 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(message.contains("writable_roots"), "{message}");
-        assert!(!agent.file(&mesh.mesh_sha256).exists());
+        assert!(
+            !agent
+                .file(&mesh.mesh_sha256, &mesh.failures)
+                .unwrap()
+                .exists()
+        );
 
         let trusted = OverrideStore::new(directory.clone(), Vec::new());
         trusted.record(&mesh, "A. Engineer", "Reviewed").unwrap();
@@ -255,7 +323,7 @@ mod tests {
         assert!(find(&trusted).unwrap().is_some());
         assert!(find(&agent).is_err());
 
-        let file = trusted.file(&mesh.mesh_sha256);
+        let file = trusted.file(&mesh.mesh_sha256, &mesh.failures).unwrap();
         let mode = |path: &Path, mode| {
             fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
         };

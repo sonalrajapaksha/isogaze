@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::{
     fs,
     io::Write,
-    process::{Command, Stdio},
+    process::Command,
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -793,8 +793,8 @@ time.sleep(60)
         stop.push(start.elapsed());
         let status = Command::new("/bin/kill")
             .args(["-0", &pid])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .status()
             .unwrap();
         assert!(!status.success(), "worker {pid} survived cancellation");

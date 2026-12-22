@@ -2,5 +2,7 @@
 # (even when core.autocrlf=true) so file sizes and SHA-256 digests stay identical.
 # Use text=auto so future binary fixtures (e.g., raw appended VTK) are not modified.
 fixtures/** text=auto eol=lf
+crates/isogaze-pipeline/templates/** text=auto eol=lf
+*.py text=auto eol=lf
 *.vtu text=auto eol=lf
 *.pvd text=auto eol=lf
