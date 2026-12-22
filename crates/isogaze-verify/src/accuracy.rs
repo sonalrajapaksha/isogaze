@@ -28,6 +28,7 @@ impl FlowPattern {
 pub enum FlowElement {
     SweptPrisms,
     Tetrahedra,
+    MedianDual,
     Other,
 }
 
@@ -36,6 +37,7 @@ impl FlowElement {
         match self {
             Self::SweptPrisms => "prisms swept along the flow",
             Self::Tetrahedra => "tetrahedra",
+            Self::MedianDual => "the median dual of tetrahedra",
             Self::Other => "other cell shapes",
         }
     }
@@ -59,24 +61,14 @@ pub struct ShownFlowAccuracy {
     pub largest_shown_error: f64,
 }
 
-pub const SHOWN_FLOW_ACCURACY: &[ShownFlowAccuracy] = &[
-    ShownFlowAccuracy {
-        pattern: FlowPattern::DevelopedStraightPipe,
-        element: FlowElement::SweptPrisms,
-        minimum_reynolds_number: 0.98,
-        maximum_reynolds_number: 1500.,
-        minimum_cells_across_section: 27.5,
-        largest_shown_error: 0.0101,
-    },
-    ShownFlowAccuracy {
-        pattern: FlowPattern::DevelopedStraightPipe,
-        element: FlowElement::Tetrahedra,
-        minimum_reynolds_number: 0.98,
-        maximum_reynolds_number: 20.,
-        minimum_cells_across_section: 13.4,
-        largest_shown_error: 0.0116,
-    },
-];
+pub const SHOWN_FLOW_ACCURACY: &[ShownFlowAccuracy] = &[ShownFlowAccuracy {
+    pattern: FlowPattern::DevelopedStraightPipe,
+    element: FlowElement::SweptPrisms,
+    minimum_reynolds_number: 0.98,
+    maximum_reynolds_number: 1500.,
+    minimum_cells_across_section: 27.5,
+    largest_shown_error: 0.0101,
+}];
 
 impl ShownFlowAccuracy {
     fn covers_reynolds_number(&self, value: f64) -> bool {

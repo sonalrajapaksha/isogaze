@@ -38,7 +38,14 @@ fn every_departure_from_the_shown_range_warns_and_names_itself() {
                 element: FlowElement::Tetrahedra,
                 ..SWEPT_PIPE
             },
-            "Reynolds number",
+            "has not been shown",
+        ),
+        (
+            FlowAccuracyInputs {
+                element: FlowElement::MedianDual,
+                ..SWEPT_PIPE
+            },
+            "median dual",
         ),
         (
             FlowAccuracyInputs {

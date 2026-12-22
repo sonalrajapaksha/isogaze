@@ -231,12 +231,12 @@ functions {{ {functions} }}
             r#"
 ddtSchemes {{ default steadyState; }}
 gradSchemes {{ default {}; }}
-divSchemes {{ default none; div(phi,U) Gauss linearUpwind grad(U); div((nuEff*dev2(T(grad(U))))) Gauss linear; }}
+divSchemes {{ default none; div(phi,U) Gauss {}; div((nuEff*dev2(T(grad(U))))) Gauss linear; }}
 laplacianSchemes {{ default Gauss linear corrected; }}
 interpolationSchemes {{ default {}; }}
 snGradSchemes {{ default corrected; }}
 "#,
-            setup.numerics.gradient, setup.numerics.interpolation
+            setup.numerics.gradient, setup.numerics.convection, setup.numerics.interpolation
         ),
     )?;
     dictionary(
@@ -321,8 +321,15 @@ pub(crate) fn read(
             candidates.len()
         )));
     };
-    let dataset = read_vtu_ascii(output, generation)
-        .map_err(|error| SolveError::Failed(error.to_string()))?;
+    let dataset = match &setup.mesh {
+        FlowMesh::External(mesh) if mesh.has_polyhedra() => mesh.decomposed_dataset(
+            generation,
+            &fs::read_to_string(output)?,
+            &[("p", 1), ("U", 3)],
+        )?,
+        _ => read_vtu_ascii(output, generation)
+            .map_err(|error| SolveError::Failed(error.to_string()))?,
+    };
     let mut patches = Vec::new();
     for name in setup.patches.iter().map(|patch| &patch.name) {
         let pressure = metric(log, &format!("areaAverage({name}) of p = "));

@@ -37,7 +37,11 @@ pub(crate) fn inputs(setup: &FlowSetup, volume_flow_m3_s: f64) -> Option<FlowAcc
     let inlet = Section::of(mesh, &setup.inlet().name)?;
     let outlet = Section::of(mesh, &setup.outlet().name)?;
     let axis = scale(inlet.outward, -1.);
-    let element = element(mesh, axis);
+    let element = if setup.on_median_dual {
+        FlowElement::MedianDual
+    } else {
+        element(mesh, axis)
+    };
     let straight = is_straight(setup, mesh, axis, &inlet, &outlet);
     let pattern = match &setup.inlet().role {
         _ if !straight => FlowPattern::VaryingSection,
@@ -50,7 +54,9 @@ pub(crate) fn inputs(setup: &FlowSetup, volume_flow_m3_s: f64) -> Option<FlowAcc
     let diameter = 2. * (inlet.area / PI).sqrt();
     let cells_across_section = match element {
         FlowElement::SweptPrisms => (4. * inlet.faces.min(outlet.faces) as f64 / PI).sqrt(),
-        FlowElement::Tetrahedra | FlowElement::Other => diameter / mean_cell_size(mesh),
+        FlowElement::Tetrahedra | FlowElement::MedianDual | FlowElement::Other => {
+            diameter / mean_cell_size(mesh)
+        }
     };
     Some(FlowAccuracyInputs {
         pattern,
@@ -267,13 +273,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_tetrahedral_pipe_is_recognised_and_its_density_follows_the_cells() {
+    fn a_tetrahedral_pipe_is_solved_on_its_dual_and_its_density_follows_the_nodes() {
         let root = tempfile::tempdir().unwrap();
         let found = measured(&tetrahedra(root.path(), |_| 1.), |_| {});
-        assert_eq!(found.element, FlowElement::Tetrahedra);
+        assert_eq!(found.element, FlowElement::MedianDual);
         assert_eq!(found.pattern, FlowPattern::DevelopedStraightPipe);
-        let cells: f64 = 216. * 36. * 3.;
-        let expected = (cells * 4. * 0.01 / (PI * LENGTH)).cbrt();
+        let nodes: f64 = 127. * 37.;
+        let expected = (nodes * 4. * 0.01 / (PI * LENGTH)).cbrt();
         assert!((found.cells_across_section / expected - 1.).abs() < 0.01);
     }
 

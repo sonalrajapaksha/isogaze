@@ -72,7 +72,7 @@ impl PreparedCase {
                 let mesh = PolyMesh::read(mesh, token)?;
                 case.check_regions(&mesh.regions())?;
                 let sha256 = mesh.sha256.clone();
-                (Setup::Flow(FlowSetup::external(flow, mesh)?), sha256)
+                (Setup::Flow(FlowSetup::external(flow, mesh, token)?), sha256)
             }
             Problem::LinearStaticCantilever(solid) => {
                 let mesh = TetMesh::read(mesh, token)?;

@@ -351,7 +351,8 @@ the case before the solve:
   a duct that is not straight. A straight duct has parallel and equal ends in
   line with each other, and walls along the axis. Accuracy is about the reported
   total pressure drop, and that has not been shown behind a uniform inlet.
-- **Element kind.** Prisms swept along the flow, tetrahedra, or anything else.
+- **Element kind.** Prisms swept along the flow, tetrahedra, the median dual of
+  tetrahedra, or anything else. A tetrahedral mesh is solved on its dual.
   Prisms count as swept only if their triangles face the flow direction.
 - **Reynolds number.** From the mean inlet speed and the diameter of a circle
   with the inlet area.
@@ -368,7 +369,10 @@ whole table as the thresholds of the check. A request cannot change it.
 | Flow pattern | Elements | Reynolds number | Cells across | Largest error | Evidence |
 | --- | --- | --- | ---: | ---: | --- |
 | Developed, straight pipe | Swept prisms | 0.98 to 1,500 | 27.5 | 1.01% | Re 1, 20, 200 and 1,500 |
-| Developed, straight pipe | Tetrahedra | 0.98 to 20 | 13.4 | 1.16% | Re 1 and 20 |
+
+A tetrahedral mesh warns at every Reynolds number. An earlier row for
+tetrahedra, 1.16% at Re 1 and 20, was measured before those meshes were solved
+on their dual, so it says nothing about the present method.
 
 The lower Reynolds number is 0.98 because a faceted inlet is slightly smaller
 than its circle, so a nominal Reynolds number of 1 measures just below 1.
