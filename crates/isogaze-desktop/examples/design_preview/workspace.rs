@@ -752,11 +752,19 @@ fn probe_readout(ui: &mut Ui, p: Palette) {
             .color(p.secondary),
     );
     ui.horizontal(|ui| {
-        ui.label(RichText::new("101824.204").monospace().size(27.0).strong());
+        ui.add(
+            egui::Label::new(
+                RichText::new(format!("{:.3}", instrument::PROBE_VALUE_PA))
+                    .monospace()
+                    .size(27.0)
+                    .strong(),
+            )
+            .extend(),
+        );
         ui.label(RichText::new("Pa").monospace());
     });
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
-    Calibration::new(2, 6, (101824.204 - 101200.0) / 1200.0).paint(
+    Calibration::new(2, 6, instrument::PROBE_FRACTION).paint(
         ui.painter(),
         rect.shrink2(vec2(2.0, 4.0)),
         p,

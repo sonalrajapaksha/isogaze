@@ -5,6 +5,9 @@ use isogaze_desktop::design::{Calibration, ControlState, Notice, Palette, sectio
 
 use super::{button, buttons, field, group};
 
+pub const PROBE_VALUE_PA: f64 = 101_824.204;
+pub const PROBE_FRACTION: f32 = ((PROBE_VALUE_PA - 101_200.0) / 1_200.0) as f32;
+
 const SCIENCE: [Color32; 7] = [
     Color32::from_rgb(49, 54, 149),
     Color32::from_rgb(61, 97, 171),
@@ -125,7 +128,7 @@ pub fn scene(ui: &mut Ui, p: Palette) -> Rect {
             mono.clone(),
             p.ink,
         );
-        Calibration::new(2, 10, (101824.204 - 101200.0) / 1200.0).paint(
+        Calibration::new(2, 10, PROBE_FRACTION).paint(
             &painter,
             ruler,
             p,
