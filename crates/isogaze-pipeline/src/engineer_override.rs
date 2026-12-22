@@ -174,6 +174,7 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    #[cfg(unix)]
     fn refused(value: f64) -> RefusedMesh {
         RefusedMesh {
             mesh_sha256: "a".repeat(64),
