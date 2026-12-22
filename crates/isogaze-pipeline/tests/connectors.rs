@@ -243,7 +243,9 @@ fn a_container_that_docker_could_not_remove_is_recovered_later() {
         .unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
     };
-    let docker = Docker::new(executable.clone(), root.path().join("socket"));
+    let socket = root.path().join("socket");
+    fs::write(&socket, []).unwrap();
+    let docker = Docker::new(executable.clone(), socket);
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase06");
     let case = Case::read(&fixtures.join("cantilever.json")).unwrap();
 
