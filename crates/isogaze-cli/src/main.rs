@@ -1,4 +1,5 @@
 mod pipeline;
+mod proposal;
 
 use std::fs::File;
 use std::io::BufReader;
@@ -46,7 +47,7 @@ const EXIT_RUNTIME_IO: u8 = 5;
 const EXIT_REFUSED: u8 = 6;
 const EXIT_VERIFICATION_FAILED: u8 = 7;
 
-const USAGE: &str = "usage: isogaze verify <result-or-project> [--project <manifest>] | run <project.json> [--out <result.json>] | accept-mesh <project.json> --engineer <name> --reason <text> | solve <case.json> [--mesh <polyMesh|mesh.inp>] [--wall-time <seconds>] [--out <result.json>] [--project <manifest>] | mesh <request.json> [--wall-time <seconds>] [--out <mesh.json>] [--export <new-directory>] [--wall <region>]... | case write <case.json> [--mesh <polyMesh|mesh.inp>] --out <directory> | case template <laminar-pipe|linear-cantilever> | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
+const USAGE: &str = "usage: isogaze verify <result-or-project> [--project <manifest>] | run <project.json> [--out <result.json>] | accept-mesh <project.json> --engineer <name> --reason <text> | proposal list <project.json> | proposal show <project.json> <id> | proposal approve <project.json> <id> --engineer <name> [--reason <text>] | proposal reject <project.json> <id> --engineer <name> --reason <text> | solve <case.json> [--mesh <polyMesh|mesh.inp>] [--wall-time <seconds>] [--out <result.json>] [--project <manifest>] | mesh <request.json> [--wall-time <seconds>] [--out <mesh.json>] [--export <new-directory>] [--wall <region>]... | case write <case.json> [--mesh <polyMesh|mesh.inp>] --out <directory> | case template <laminar-pipe|linear-cantilever> | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
 
 #[derive(Debug)]
 struct CliError {
@@ -375,6 +376,7 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
         "verify" => verify(rest),
 
         "run" => pipeline::run(rest),
+        "proposal" => proposal::run(rest),
         "accept-mesh" => pipeline::accept_mesh(rest),
         "solve" => solve(rest),
         "mesh" => mesh(rest),

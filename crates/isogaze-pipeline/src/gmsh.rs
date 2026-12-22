@@ -430,6 +430,12 @@ impl MeshJob {
     }
 }
 
+pub fn requested_geometry(mesh_request: &Path) -> Option<PathBuf> {
+    let bytes = read_bounded(mesh_request, MAX_REQUEST_BYTES).ok()?;
+    let request: MeshRequest = serde_json::from_slice(&bytes).ok()?;
+    Some(parent_directory(mesh_request).join(request.geometry))
+}
+
 pub(crate) fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, SolveError> {
     let mut bytes = Vec::new();
     File::open(path)?.take(limit + 1).read_to_end(&mut bytes)?;

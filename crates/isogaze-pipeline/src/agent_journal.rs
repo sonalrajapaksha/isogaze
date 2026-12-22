@@ -41,6 +41,12 @@ pub struct JournalTail {
     pub older_entries_omitted: bool,
 }
 
+impl From<File> for AgentJournal {
+    fn from(file: File) -> Self {
+        Self(file)
+    }
+}
+
 impl AgentJournal {
     pub fn path_for(project: &Path) -> PathBuf {
         let mut path = project.as_os_str().to_owned();

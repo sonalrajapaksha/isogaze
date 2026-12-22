@@ -306,6 +306,20 @@ record!(CaseResult {
     mesh_sha256: Option<String>,
 });
 
+record!(ProposalView {
+    proposal: isogaze_pipeline::Proposal,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    changed_since_submission: Option<isogaze_pipeline::Staleness>,
+});
+
+record!(ProposalStatusResult {
+    proposals: Vec<ProposalView>,
+    older_proposals_omitted: usize,
+    unreadable_records: usize,
+    design_parameters: Vec<isogaze_pipeline::DesignParameter>,
+    design_parameters_omitted: usize,
+});
+
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(untagged)]
 pub enum CompletedData {

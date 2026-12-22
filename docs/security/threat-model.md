@@ -29,4 +29,19 @@ An override lets an engineer solve a mesh that fails its limits. An agent must n
 
 These defenses cover an agent that acts through MCP. An agent with a shell under the engineer's account can open a terminal or write the record itself, and Isogaze cannot tell the two apart. Run such an agent under another account.
 
+## Design proposals
+
+An agent proposes design changes, and only an engineer applies them. [What approval protects against](../agent/proposals.md#what-approval-protects-against)
+
+| Route | Defense |
+| --- | --- |
+| MCP tool or argument | No tool approves, rejects or recovers a proposal. Unknown arguments are refused |
+| Tool output written over a design input or proposal record | Destinations that match, hold or are inside one are refused after link resolution, ignoring letter case |
+| Old or repeated proposal | Approval compares the digest of every design input and accepts only a pending proposal |
+| Record changed after review | Approval compares the stored record with the reviewed one |
+| Instructions in a rationale or design file | Shown as escaped text and never followed |
+| `isogaze proposal approve` in a script | The command needs an interactive terminal and a typed code |
+
+An agent with a shell under the engineer's account can bypass all of these. Run it under another account that cannot write to the project directory.
+
 Define data retention, enterprise audit access and privacy obligations before exposing hosted capabilities. Review distributor rights on optional adapters and fixture permissions before publication. Document incident reporting and readiness gates in [release engineering](../delivery/release.md).

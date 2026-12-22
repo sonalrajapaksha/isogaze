@@ -2,7 +2,7 @@
 
 [Master §3.1](../../Master-Spec.md) · [Archived master §9](../archive/paraview-alternative-master-spec.md) · PROJ-01
 
-The versioned JSON manifest stores stable IDs, pipeline stages, case documents, verification reports, agent scope, proposals and approvals, source references/fingerprints, selection, graph/operator versions, quality and precision, view and layout settings, time/camera/color/link state, annotations, export presets and provenance. Keep optional assets and caches separable from source datasets. Validate schema before live graph construction. One writer holds a lock or the application offers a read-only/conflict flow.
+The versioned JSON manifest stores stable IDs, pipeline stages, case documents, verification reports, agent scope, source references/fingerprints, selection, graph/operator versions, quality and precision, view and layout settings, time/camera/color/link state, annotations, export presets and provenance. Keep optional assets and caches separable from source datasets. Validate schema before live graph construction. One writer holds a lock or the application offers a read-only/conflict flow.
 
 Journal committed edits and checkpoint atomically, keeping a recoverable prior snapshot. Sequence journal updates and validate replay. After interrupted writes recover through the last valid entry and report discarded partial writes. Keep unresolved sources and nodes visible. Autosave uncommitted work according to B11. Undo/redo replays project edits and does not undo external files already committed.
 
@@ -28,6 +28,12 @@ The store holds one result per stage. Going back to an earlier parameter value r
 The digests detect damage. They do not prove who wrote a file, because anyone who can edit the store can also edit the record. The MCP tools refuse to write there. The store can be deleted at any time, and the next run rebuilds it. The manifest keeps the latest report under `latest_solve_verification`.
 
 After `isogaze run` takes the lock, it replaces that report with an `unfinished-run` mark before it does anything else. Only a run that produces a report replaces the mark, so a refused, failed, cancelled or killed run never leaves an old pass as the current report. While the mark is there, `isogaze verify project.json` exits with 2 and `verify_report` returns `InvalidInput`. Neither falls back to the older `verification_report`. An unchanged run restores its report from the store.
+
+## Proposal store
+
+`project.json.proposals` beside the manifest holds one record for each design proposal and its decision. `isogaze run` finishes an interrupted approval after it takes the stage store lock and before it reads the design. Keep the directory with the project, because it is the record of who approved each change. [Design proposals](../agent/proposals.md)
+
+## Mesh quality overrides
 
 Mesh quality overrides are not part of the project. They live in the engineer's own state directory, so a copied project does not carry them. [Overrides](../pipeline/connectors.md#accept-a-mesh-that-fails-its-limits)
 
