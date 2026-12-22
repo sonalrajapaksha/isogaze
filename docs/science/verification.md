@@ -112,6 +112,36 @@ Jacobian is 1 for a cube and for a regular tetrahedron. For C3D10 it is
 multiplied by the smallest ratio of the curved to the straight Jacobian
 determinant over the ten nodes, so a folded curved element is negative.
 
+The connector sets the maximum distortion by element shape. The report records
+the applied value in the thresholds of the `fea.mesh-quality` check.
+
+| Elements | Maximum distortion | Basis |
+| --- | ---: | --- |
+| Hexahedra | 0.5 | Version 1 cantilever limit |
+| Tetrahedra | 0.75 | User decision of 22 December 2026, supported by the Ansys Meshing User's Guide |
+
+The source is [Skewness, Ansys Meshing User's Guide, Release 2024 R2](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/wb_msh/msh_skewness.html),
+read on 22 December 2026. It covers the same metric:
+
+- "In the normalized angle deviation method, skewness is defined (in general)
+  as", followed by a formula in the "largest angle in the face or cell", the
+  "smallest angle in the face or cell" and the "angle for an equiangular
+  face/cell (60 for a triangle, 90 for a square)". The
+  [Ansys ICEM CFD manual](https://ansyshelp.ansys.com/public/Views/Secured/corp/v242/en/icm_help/iedit_equiangle.html)
+  prints the formula as text and states that it "applies to tetra, hexa, quad,
+  and tri elements". ICEM CFD reports one minus the skew.
+- Its table rates "0.5 — 0.75" as "fair", "0.75 — 0.9" as "poor" and
+  "0.9 — <1" as "bad (sliver)".
+- "The guidelines in the table above apply to the normalized equiangular
+  skewness as well."
+- "In 3D, most cells should be good or better, but a small percentage will
+  generally be in the fair range and there are usually even a few poor cells."
+
+The guide grades single cells and gives no pass or fail limit. Isogaze places
+the limit at the top of the "fair" grade, so one "poor" tetrahedron fails the
+check. The guide's averages for quality meshes, such as 0.4 in 3D, belong to
+its equilateral-volume metric and are not used here.
+
 ### Conservation
 
 `cfd.mass-balance@1` compares the absolute signed net mass flow to an
