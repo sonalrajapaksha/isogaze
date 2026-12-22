@@ -1,17 +1,23 @@
 use crate::{
-    CliError, EXIT_RUNTIME_IO, USAGE, product_budgets, proposal::proposal_error, require_verified,
+    CliError, EXIT_RUNTIME_IO, USAGE,
+    durability::{from_journal, from_lock},
+    product_budgets,
+    proposal::proposal_error,
+    require_verified,
 };
 use isogaze_agent::AgentScope;
 use isogaze_core::{
     graph::CancellationToken,
+    journal::ManifestUpdate,
     project::{LoadedProject, PreviewProject},
+    project_lock::ProjectLock,
     resources::Resources,
 };
 use isogaze_pipeline::{
     DISK_BYTES, Docker, MEMORY_BYTES, OverrideStore, Pipeline, PipelineDocument, ProposalStore,
     StageStore,
 };
-use isogaze_verify::VerificationReport;
+use isogaze_verify::{ReportError, VerificationReport};
 use std::{
     env,
     io::{BufRead, IsTerminal, Write},
@@ -104,7 +110,14 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
         [path, flag, output] if flag == "--out" => (path, Some(PathBuf::from(output))),
         _ => return Err(CliError::invalid(USAGE)),
     };
+    let canonical_path = Path::new(path).canonicalize().map_err(runtime)?;
+    let project_lock = ProjectLock::try_acquire(&canonical_path).map_err(from_lock)?;
     let entry = Entry::read(path)?;
+    let update = match VerificationReport::read_solver_project(&entry.loaded.project) {
+        Err(ReportError::UnfinishedRun) => ManifestUpdate::resume(&project_lock),
+        _ => ManifestUpdate::begin(&project_lock),
+    }
+    .map_err(from_journal)?;
     let store = entry.store()?;
     entry.finish_approvals(&store)?;
     entry.mark_unfinished()?;
@@ -150,6 +163,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
     verification_report
         .store_solver_project(latest.project, &latest.project_path)
         .map_err(|error| CliError::invalid(error.to_string()))?;
+    let journaled = update.commit();
     println!(
         "{}",
         serde_json::json!({
@@ -163,6 +177,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
             "result": run.result.summary(output),
         })
     );
+    journaled.map_err(from_journal)?;
     require_verified(&verification_report)
 }
 
@@ -178,6 +193,8 @@ pub(crate) fn accept_mesh(args: &[String]) -> Result<(), CliError> {
             "a mesh quality override needs an engineer at an interactive terminal",
         ));
     }
+    let canonical_path = Path::new(path).canonicalize().map_err(runtime)?;
+    let _project_lock = ProjectLock::try_acquire(&canonical_path).map_err(from_lock)?;
     let entry = Entry::read(path)?;
     let project = entry.open()?;
     let refused = project
@@ -226,7 +243,7 @@ pub(crate) fn confirm(shown: &str, digest: &str) -> Result<bool, CliError> {
     Ok(answer.trim() == code)
 }
 
-fn runtime(error: std::io::Error) -> CliError {
+pub(crate) fn runtime(error: std::io::Error) -> CliError {
     CliError {
         code: EXIT_RUNTIME_IO,
         message: error.to_string(),

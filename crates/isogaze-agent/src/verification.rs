@@ -14,7 +14,7 @@ pub(crate) fn run(
     budget: &ProductBudgets,
     token: &CancellationToken,
 ) -> Result<Value, ToolError> {
-    let loaded = project.verification_project()?;
+    project.verification_project()?;
     let file = File::open(path).map_err(ToolError::io)?;
     let length = file.metadata().map_err(ToolError::io)?.len();
     if length > MAX_INPUT_BYTES {
@@ -72,7 +72,7 @@ pub(crate) fn run(
             "Verification cancelled before storing the report",
         ));
     }
-    report.store_project(loaded).map_err(report_error)?;
+    project.store_verification_report(&report)?;
     Ok(data)
 }
 
@@ -89,7 +89,7 @@ pub(crate) fn read(project: &ScopedProject) -> Result<Value, ToolError> {
         .map_err(|error| ToolError::new(ErrorCode::ToolFailed, error.to_string()))
 }
 
-fn report_error(error: ReportError) -> ToolError {
+pub(crate) fn report_error(error: ReportError) -> ToolError {
     match error {
         ReportError::SourceMismatch => ToolError::new(ErrorCode::SourceChanged, error.to_string()),
         ReportError::Project(error) => ToolError::project(error),

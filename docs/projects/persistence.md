@@ -31,7 +31,28 @@ After `isogaze run` takes the lock, it replaces that report with an `unfinished-
 
 ## Proposal store
 
-`project.json.proposals` beside the manifest holds one record for each design proposal and its decision. `isogaze run` finishes an interrupted approval after it takes the stage store lock and before it reads the design. Keep the directory with the project, because it is the record of who approved each change. [Design proposals](../agent/proposals.md)
+`project.json.proposals` beside the manifest holds one record for each design proposal and its decision. `isogaze run`, `isogaze project recover`, a relink and the next decision finish an interrupted approval before they use the design. Keep the directory with the project, because it is the record of who approved each change. [Design proposals](../agent/proposals.md)
+
+## Recovery and locks
+
+A command that writes the manifest takes the project lock, then the stage store lock, then the proposal store lock. It never waits for the first two. If another process holds one, the command is refused.
+
+| File beside `project.json` | Content |
+| --- | --- |
+| `.lock` | Lock of the writer. The file stays when nobody holds it |
+| `.lock.holder` | Process ID and start time of the writer. Safe-open looks only at this file, so it cannot make a writer fail |
+| `.journal.jsonl` | The last 32 versions of the manifest, each with a digest of the entry before it |
+| `.prev.json` | The manifest before the last change. A run that follows an unfinished run keeps the version from before the unfinished one |
+| `.autosave.json` | Unsaved work |
+| `.damaged.json` | An unreadable manifest that `isogaze project recover` replaced |
+
+MCP tools refuse to write to these names.
+
+If a command stops with "Run `isogaze project recover` first", the journal holds an edit that is not in the manifest, or ends in a partial entry. Recovery completes the edit or removes the partial entry. If the manifest was edited in between, recovery reports a conflict and changes nothing. `isogaze project checkpoint` then keeps the manifest as it is.
+
+`isogaze project recover` also finishes an interrupted approval and removes the containers and temporary files of a killed run. If it cannot remove something, it keeps the record of it in `project.json.stages/active-staging.json`, names the file and says what to do. `isogaze project safe-open` shows all of this and changes nothing.
+
+`isogaze agent serve` does not record its temporary directories. After a kill, run `isogaze project recover project.json --staging-root <directory>` with the directory that holds the `isogaze-solve-` or `isogaze-mesh-` directory.
 
 ## Mesh quality overrides
 

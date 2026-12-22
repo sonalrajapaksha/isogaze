@@ -1,6 +1,6 @@
 use super::{DesignDocument, ProposalId, Staleness};
 use crate::SolveError;
-use isogaze_core::project::ProjectError;
+use isogaze_core::{journal::JournalError, project::ProjectError, project_lock::ProjectLockError};
 use std::path::PathBuf;
 use thiserror::Error;
 
@@ -46,6 +46,10 @@ pub enum ProposalError {
     Damaged { path: PathBuf, reason: String },
     #[error("the agent journal cannot be written, so nothing was decided: {0}")]
     Journal(std::io::Error),
+    #[error(transparent)]
+    Locked(#[from] ProjectLockError),
+    #[error(transparent)]
+    ProjectJournal(#[from] JournalError),
     #[error(transparent)]
     Design(#[from] SolveError),
     #[error(transparent)]

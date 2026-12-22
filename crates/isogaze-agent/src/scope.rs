@@ -6,6 +6,8 @@ use std::{
     time::Duration,
 };
 
+use isogaze_core::journal::ManifestUpdate;
+use isogaze_core::project_lock::ProjectLock;
 use isogaze_core::{
     adapter::AdapterFormat,
     admission::ProductBudgets,
@@ -416,12 +418,41 @@ impl ScopedProject {
         &self,
         report: &isogaze_verify::VerificationReport,
     ) -> Result<(), ToolError> {
+        self.update("solve_run", |latest| {
+            report
+                .store_solver_project(latest.project, &latest.path)
+                .map_err(|error| ToolError::new(ErrorCode::ToolFailed, error.to_string()))
+        })
+    }
+
+    pub(crate) fn store_verification_report(
+        &self,
+        report: &isogaze_verify::VerificationReport,
+    ) -> Result<(), ToolError> {
+        self.update("verify_run", |latest| {
+            report
+                .store_project(latest.verification_project()?)
+                .map_err(crate::verification::report_error)
+        })
+    }
+
+    fn update(
+        &self,
+        tool: &str,
+        store: impl FnOnce(Self) -> Result<(), ToolError>,
+    ) -> Result<(), ToolError> {
+        let failed = |error: String| ToolError::new(ErrorCode::ToolFailed, error);
+        let lock =
+            ProjectLock::try_acquire(&self.path).map_err(|error| failed(error.to_string()))?;
+        let update = ManifestUpdate::begin(&lock).map_err(|error| failed(error.to_string()))?;
         let latest = Self::open(self.path.clone())?;
-        latest.allow_tool("solve_run")?;
+        latest.allow_tool(tool)?;
         latest.check_root(&latest.path, true)?;
-        report
-            .store_solver_project(latest.project, &latest.path)
-            .map_err(|error| ToolError::new(ErrorCode::ToolFailed, error.to_string()))
+        store(latest)?;
+        update
+            .commit()
+            .map(|_| ())
+            .map_err(|error| failed(format!("The report was stored. {error}")))
     }
 
     pub(crate) fn verification_project(&self) -> Result<LoadedProject, ToolError> {

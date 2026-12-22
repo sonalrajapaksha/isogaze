@@ -1,4 +1,7 @@
-use crate::{DISK_BYTES, SolveError};
+use crate::{
+    DISK_BYTES, SolveError,
+    docker::{is_directory, is_file, is_managed_staging_dir_name},
+};
 use isogaze_core::{
     graph::{
         CostClass, GraphRevision, NodeId, OutputPort, PipelineStage, PortType, Stage, StageInput,
@@ -18,6 +21,10 @@ const RECORD_FILE: &str = "record.json";
 const RECORD_BYTES: u64 = 64 * 1024;
 const LOCK_FILE: &str = "lock";
 const STAGED_PREFIX: &str = "staged-";
+const ACTIVE_STAGING_FILE: &str = "active-staging.json";
+pub(crate) const RUN_DIR_PREFIX: &str = "isogaze-run-";
+pub(crate) const RUN_OWNER_FILE: &str = ".isogaze-run-owner";
+pub(crate) const RUN_OWNER_MARKER: &str = "isogaze-run-staging-v1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -225,6 +232,178 @@ impl StageStore {
         self.root.join(stage.directory())
     }
 
+    pub(crate) fn set_active_run_dir(&self, run_dir_name: &str) -> Result<(), SolveError> {
+        if !is_valid_run_dir_name(run_dir_name) {
+            return Err(SolveError::Failed(format!(
+                "invalid run staging directory name: {run_dir_name}"
+            )));
+        }
+        let payload = serde_json::json!({ "run_dir": run_dir_name });
+        let staged = tempfile::Builder::new()
+            .prefix(STAGED_PREFIX)
+            .tempfile_in(&self.root)?;
+        serde_json::to_writer(staged.as_file(), &payload)
+            .map_err(|error| SolveError::Failed(error.to_string()))?;
+        staged.as_file().sync_all()?;
+        staged
+            .persist(self.root.join(ACTIVE_STAGING_FILE))
+            .map_err(|error| error.error)?;
+        Ok(())
+    }
+
+    pub(crate) fn release_run_dir(&self, run_path: &Path) -> Result<(), SolveError> {
+        remove_run_dir(run_path)?;
+        self.forget_run_dir()
+    }
+
+    fn forget_run_dir(&self) -> Result<(), SolveError> {
+        match fs::remove_file(self.root.join(ACTIVE_STAGING_FILE)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn has_abandoned_containers(&self) -> bool {
+        self.root.join(ACTIVE_STAGING_FILE).is_file()
+    }
+
+    pub fn recover_containers(
+        &self,
+        docker: &crate::Docker,
+    ) -> Result<Vec<crate::docker::RecoveredStaging>, SolveError> {
+        self.recover_containers_under(docker, &std::env::temp_dir())
+    }
+
+    pub(crate) fn recover_containers_under(
+        &self,
+        docker: &crate::Docker,
+        base_root: &Path,
+    ) -> Result<Vec<crate::docker::RecoveredStaging>, SolveError> {
+        let active_file = self.root.join(ACTIVE_STAGING_FILE);
+        if !active_file.is_file() {
+            return Ok(Vec::new());
+        }
+        let Some(run_dir_name) = read_active_run_dir(&active_file) else {
+            return Err(SolveError::Failed(format!(
+                "{} does not name a run directory of Isogaze. Remove any container that `docker ps --all --filter name=isogaze-` lists and no other run uses, delete this file, then try again",
+                active_file.display()
+            )));
+        };
+        let run_path = base_root.join(&run_dir_name);
+        match fs::symlink_metadata(&run_path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.forget_run_dir()?;
+                return Ok(Vec::new());
+            }
+            Err(error) => return Err(error.into()),
+            Ok(metadata) if !metadata.is_dir() => {
+                return Err(SolveError::Failed(format!(
+                    "{} is not a directory, so its containers cannot be recovered. Check it, delete {}, then try again",
+                    run_path.display(),
+                    active_file.display()
+                )));
+            }
+            Ok(_) => {}
+        }
+        if !owns_run_dir(&run_path)? {
+            return Err(SolveError::Failed(format!(
+                "{} has no ownership marker of Isogaze. Check its content, delete {}, then try again",
+                run_path.display(),
+                active_file.display()
+            )));
+        }
+        let recovery = docker.recover_staging(&run_path)?;
+        if let Some(path) = recovery.in_use.first() {
+            return Err(SolveError::Failed(format!(
+                "another process still uses {}. Wait for it or stop it, then try again",
+                path.display()
+            )));
+        }
+        self.release_run_dir(&run_path)?;
+        Ok(recovery.recovered)
+    }
+
+    pub fn invalidate_from(&self, stage: StageName) -> Result<Vec<StageName>, SolveError> {
+        let cutoff = StageName::ALL
+            .iter()
+            .position(|&s| s == stage)
+            .unwrap_or(StageName::ALL.len());
+        let intact = self.intact();
+        let kept: Vec<StageRecord> = intact
+            .into_iter()
+            .filter(|record| {
+                StageName::ALL
+                    .iter()
+                    .position(|&s| s == record.stage)
+                    .is_some_and(|idx| idx < cutoff)
+            })
+            .collect();
+        let mut invalidated = Vec::new();
+        for &target in &StageName::ALL[cutoff..] {
+            let dir = self.directory(target);
+            match fs::symlink_metadata(&dir) {
+                Ok(meta) if meta.is_dir() => {
+                    fs::remove_dir_all(&dir)?;
+                    invalidated.push(target);
+                }
+                Ok(_) => {
+                    fs::remove_file(&dir)?;
+                    invalidated.push(target);
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        self.save(&kept)?;
+        Ok(invalidated)
+    }
+
+    pub fn inspect_intact(root: &Path) -> Vec<StageName> {
+        let mut bytes = Vec::new();
+        let stored: StoreRecord = File::open(root.join(RECORD_FILE))
+            .and_then(|file| file.take(RECORD_BYTES).read_to_end(&mut bytes))
+            .ok()
+            .and_then(|_| serde_json::from_slice(&bytes).ok())
+            .filter(|record: &StoreRecord| record.version == RECORD_VERSION)
+            .unwrap_or_default();
+        stored
+            .stages
+            .into_iter()
+            .zip(StageName::ALL)
+            .take_while(|(record, stage)| {
+                record.stage == *stage
+                    && tree_sha256(&root.join(stage.directory()))
+                        .is_ok_and(|digest| digest == record.artifact_sha256)
+            })
+            .map(|(record, _)| record.stage)
+            .collect()
+    }
+
+    pub fn inspect_abandoned_containers(root: &Path) -> Vec<String> {
+        let Some(run_dir_name) = read_active_run_dir(&root.join(ACTIVE_STAGING_FILE)) else {
+            return Vec::new();
+        };
+        let staging_root = std::env::temp_dir().join(run_dir_name);
+        let Ok(meta) = fs::symlink_metadata(&staging_root) else {
+            return Vec::new();
+        };
+        if !meta.is_dir() || meta.file_type().is_symlink() {
+            return Vec::new();
+        }
+        let Ok(entries) = fs::read_dir(&staging_root) else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                is_managed_staging_dir_name(&name).then_some(name)
+            })
+            .collect();
+        names.sort_unstable();
+        names
+    }
+
     pub(crate) fn intact(&self) -> Vec<StageRecord> {
         let mut bytes = Vec::new();
         let stored: StoreRecord = File::open(self.root.join(RECORD_FILE))
@@ -309,11 +488,63 @@ impl StageStore {
     }
 }
 
+fn is_valid_run_dir_name(name: &str) -> bool {
+    let Some(suffix) = name.strip_prefix(RUN_DIR_PREFIX) else {
+        return false;
+    };
+    suffix.len() == 6 && suffix.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+fn owns_run_dir(run_path: &Path) -> io::Result<bool> {
+    let marker = run_path.join(RUN_OWNER_FILE);
+    if is_file(&marker)? {
+        let mut content = Vec::new();
+        File::open(&marker)?
+            .take(RUN_OWNER_MARKER.len() as u64 + 1)
+            .read_to_end(&mut content)?;
+        return Ok(content == RUN_OWNER_MARKER.as_bytes());
+    }
+    Ok(fs::read_dir(run_path)?.next().is_none())
+}
+
+fn remove_run_dir(run_path: &Path) -> io::Result<()> {
+    if !is_directory(run_path)? {
+        return Ok(());
+    }
+    for entry in fs::read_dir(run_path)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name == RUN_OWNER_FILE {
+            continue;
+        }
+        let empty_staging = is_managed_staging_dir_name(&name.to_string_lossy())
+            && fs::remove_dir(entry.path()).is_ok();
+        if !empty_staging {
+            return Err(io::Error::other(format!(
+                "{} is left in a run directory of Isogaze. Check it, delete it, then try again",
+                entry.path().display()
+            )));
+        }
+    }
+    let marker = run_path.join(RUN_OWNER_FILE);
+    if is_file(&marker)? {
+        fs::remove_file(marker)?;
+    }
+    fs::remove_dir(run_path)
+}
+
+fn read_active_run_dir(path: &Path) -> Option<String> {
+    let raw = fs::read(path).ok()?;
+    let value: serde_json::Value = serde_json::from_slice(&raw).ok()?;
+    let name = value.get("run_dir")?.as_str()?;
+    is_valid_run_dir_name(name).then(|| name.to_owned())
+}
+
 fn holds_only_an_interrupted_open(root: &Path) -> io::Result<bool> {
     for entry in fs::read_dir(root)? {
         let name = entry?.file_name();
         let name = name.to_string_lossy();
-        if name != LOCK_FILE && !name.starts_with(STAGED_PREFIX) {
+        if name != LOCK_FILE && name != ACTIVE_STAGING_FILE && !name.starts_with(STAGED_PREFIX) {
             return Ok(false);
         }
     }
@@ -570,5 +801,230 @@ mod tests {
             StageSignature::new(StageName::Mesh, &[current], &[]),
             StageSignature::new(StageName::Mesh, &[raised], &[])
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn active_staging_rejects_absolute_parent_symlink_and_unowned_dirs() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let fake_docker = temp.path().join("docker");
+        fs::write(&fake_docker, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&fake_docker, fs::Permissions::from_mode(0o700)).unwrap();
+        let fake_sock = temp.path().join("docker.sock");
+        fs::write(&fake_sock, "").unwrap();
+        let docker = crate::Docker::new(fake_docker, fake_sock);
+
+        let victim_abs = temp.path().join("user-home");
+        fs::create_dir(&victim_abs).unwrap();
+        fs::write(victim_abs.join("important.txt"), "keep").unwrap();
+
+        let base_root = temp.path().join("fake-tmp");
+        fs::create_dir(&base_root).unwrap();
+        let symlink_run = base_root.join("isogaze-run-sym123");
+        std::os::unix::fs::symlink(&victim_abs, &symlink_run).unwrap();
+        let unowned_run = base_root.join("isogaze-run-uno123");
+        fs::create_dir(&unowned_run).unwrap();
+        fs::write(unowned_run.join("user-note.txt"), "stay").unwrap();
+
+        let store_dir = temp.path().join("project.json.stages");
+        let store = StageStore::open(&store_dir).unwrap();
+        for payload in [
+            serde_json::json!({"staging_root": victim_abs}),
+            serde_json::json!({"run_dir": victim_abs}),
+            serde_json::json!({"run_dir": "../user-home"}),
+            serde_json::json!({"run_dir": "isogaze-run-sym123"}),
+            serde_json::json!({"run_dir": "isogaze-run-uno123"}),
+        ] {
+            fs::write(store_dir.join(ACTIVE_STAGING_FILE), payload.to_string()).unwrap();
+            assert!(store.recover_containers_under(&docker, &base_root).is_err());
+        }
+        assert_eq!(
+            fs::read_to_string(victim_abs.join("important.txt")).unwrap(),
+            "keep"
+        );
+        assert_eq!(
+            fs::read_to_string(unowned_run.join("user-note.txt")).unwrap(),
+            "stay"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn staging_without_lock_file_is_never_treated_as_abandoned() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let fake_docker = temp.path().join("docker");
+        fs::write(&fake_docker, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&fake_docker, fs::Permissions::from_mode(0o700)).unwrap();
+        let fake_sock = temp.path().join("docker.sock");
+        fs::write(&fake_sock, "").unwrap();
+        let docker = crate::Docker::new(fake_docker, fake_sock);
+
+        let live_no_lock = temp.path().join("isogaze-solve-live01");
+        fs::create_dir(&live_no_lock).unwrap();
+        fs::write(live_no_lock.join("work.txt"), "active").unwrap();
+
+        let recovered = docker.recover_orphaned_staging(temp.path()).unwrap();
+        assert!(recovered.is_empty());
+        assert!(live_no_lock.join("work.txt").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_docker_removal_preserves_staging_dir_and_returns_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let fake_docker = temp.path().join("docker");
+        fs::write(
+            &fake_docker,
+            "#!/bin/sh\necho 'Cannot connect to the Docker daemon' >&2\nexit 1\n",
+        )
+        .unwrap();
+        fs::set_permissions(&fake_docker, fs::Permissions::from_mode(0o700)).unwrap();
+        let fake_sock = temp.path().join("docker.sock");
+        fs::write(&fake_sock, "").unwrap();
+        let docker = crate::Docker::new(fake_docker, fake_sock);
+
+        let orphan = temp.path().join("isogaze-solve-dead01");
+        fs::create_dir(&orphan).unwrap();
+        fs::write(orphan.join(".isogaze-staging.lock"), "").unwrap();
+
+        let result = docker.recover_orphaned_staging(temp.path());
+        assert!(result.is_err());
+        assert!(orphan.is_dir());
+    }
+
+    #[cfg(unix)]
+    struct Interrupted {
+        temp: tempfile::TempDir,
+        docker: crate::Docker,
+        store: StageStore,
+        run: PathBuf,
+        staging: PathBuf,
+    }
+
+    #[cfg(unix)]
+    impl Interrupted {
+        fn new() -> Self {
+            use std::os::unix::fs::PermissionsExt;
+            let temp = tempfile::tempdir().unwrap();
+            let program = temp.path().join("docker");
+            fs::write(&program, "#!/bin/sh\nexit 0\n").unwrap();
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+            let docker = crate::Docker::new(program, temp.path().join("docker.sock"));
+            let store = StageStore::open(&temp.path().join("project.json.stages")).unwrap();
+            let run = temp.path().join("tmp/isogaze-run-abc123");
+            let staging = run.join("isogaze-solve-def456");
+            fs::create_dir_all(staging.join("work")).unwrap();
+            fs::write(run.join(RUN_OWNER_FILE), RUN_OWNER_MARKER).unwrap();
+            fs::write(staging.join(".isogaze-staging.lock"), "").unwrap();
+            fs::write(staging.join("work/field"), "1").unwrap();
+            store.set_active_run_dir("isogaze-run-abc123").unwrap();
+            Self {
+                docker,
+                store,
+                run,
+                staging,
+                temp,
+            }
+        }
+
+        fn recover(&self) -> Result<usize, String> {
+            self.store
+                .recover_containers_under(&self.docker, &self.temp.path().join("tmp"))
+                .map(|recovered| recovered.len())
+                .map_err(|error| error.to_string())
+        }
+
+        fn require_gone(&self) {
+            assert!(!self.run.exists());
+            assert!(!self.store.has_abandoned_containers());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn container_recovery_continues_after_a_crash_at_any_of_its_steps() {
+        let complete = Interrupted::new();
+        assert!(complete.store.release_run_dir(&complete.run).is_err());
+        assert!(complete.store.has_abandoned_containers());
+        assert_eq!(complete.recover(), Ok(1));
+        complete.require_gone();
+        assert_eq!(complete.recover(), Ok(0));
+
+        let removals: [&[&str]; 6] = [
+            &["work"],
+            &["work", ".isogaze-staging.lock"],
+            &["work", ".isogaze-staging.lock", ""],
+            &["work", ".isogaze-staging.lock", "", "../.isogaze-run-owner"],
+            &[
+                "work",
+                ".isogaze-staging.lock",
+                "",
+                "../.isogaze-run-owner",
+                "..",
+            ],
+            &[],
+        ];
+        for removed in removals {
+            let interrupted = Interrupted::new();
+            for name in removed {
+                let path = match *name {
+                    "" => interrupted.staging.clone(),
+                    ".." => interrupted.run.clone(),
+                    "../.isogaze-run-owner" => interrupted.run.join(RUN_OWNER_FILE),
+                    name => interrupted.staging.join(name),
+                };
+                if path.is_dir() {
+                    fs::remove_dir_all(path).unwrap();
+                } else {
+                    fs::remove_file(path).unwrap();
+                }
+            }
+            let recovered = interrupted.recover();
+            assert!(recovered.is_ok(), "{removed:?}: {recovered:?}");
+            interrupted.require_gone();
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn container_recovery_keeps_its_record_while_a_staging_directory_is_in_use() {
+        let interrupted = Interrupted::new();
+        let lock = File::open(interrupted.staging.join(".isogaze-staging.lock")).unwrap();
+        lock.lock().unwrap();
+        for _ in 0..2 {
+            let refused = interrupted.recover().unwrap_err();
+            assert!(refused.contains("isogaze-solve-def456"), "{refused}");
+            assert!(refused.contains("again"), "{refused}");
+            assert!(interrupted.store.has_abandoned_containers());
+            assert!(interrupted.run.join(RUN_OWNER_FILE).is_file());
+        }
+        drop(lock);
+        assert_eq!(interrupted.recover(), Ok(1));
+        interrupted.require_gone();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_container_recovery_says_what_to_do() {
+        let interrupted = Interrupted::new();
+        fs::write(interrupted.run.join("notes.txt"), "mine").unwrap();
+        let refused = interrupted.recover().unwrap_err();
+        assert!(refused.contains("notes.txt"), "{refused}");
+        assert!(refused.contains("delete"), "{refused}");
+        assert!(interrupted.store.has_abandoned_containers());
+        assert!(interrupted.run.join("notes.txt").is_file());
+        fs::remove_file(interrupted.run.join("notes.txt")).unwrap();
+        assert_eq!(interrupted.recover(), Ok(0));
+        interrupted.require_gone();
+
+        let interrupted = Interrupted::new();
+        let record = interrupted.store.root.join(ACTIVE_STAGING_FILE);
+        fs::write(&record, "{").unwrap();
+        let refused = interrupted.recover().unwrap_err();
+        assert!(refused.contains("active-staging.json"), "{refused}");
+        assert!(refused.contains("delete"), "{refused}");
     }
 }

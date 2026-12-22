@@ -1,3 +1,4 @@
+use crate::durability::{from_journal, from_lock};
 use crate::{
     CliError, EXIT_RUNTIME_IO, USAGE,
     pipeline::{at_terminal, confirm},
@@ -50,6 +51,8 @@ pub(crate) fn proposal_error(error: ProposalError) -> CliError {
     match error {
         ProposalError::Design(error) => CliError::from_case(error),
         ProposalError::Project(error) => CliError::from_project(error),
+        ProposalError::Locked(error) => from_lock(error),
+        ProposalError::ProjectJournal(error) => from_journal(error),
         ProposalError::Io(_)
         | ProposalError::Journal(_)
         | ProposalError::Damaged { .. }
