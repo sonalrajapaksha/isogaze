@@ -2,6 +2,7 @@ use crate::{CaseError, DISK_BYTES, MeshRegion, RegionKind, RegionName, geometry:
 use isogaze_core::project::sha256_bytes;
 use std::{collections::BTreeMap, fmt::Write, fs, io::Read, ops::Range, path::Path, str::FromStr};
 
+mod decompose;
 mod dual;
 
 const FILES: [&str; 6] = [

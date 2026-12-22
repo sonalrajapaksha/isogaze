@@ -34,7 +34,7 @@ for field in p U; do
         fi
     done < patches
 done
-foamToVTK -ascii -latestTime -poly-decomp -no-point-data -fields '(p U)'
+foamToVTK -ascii -latestTime -no-boundary -no-point-data -fields '(p U)'
 for grid in VTK/*/internal.vtu; do
     sed -i '/<FieldData>/,/<\/FieldData>/d' "$grid"
 done
@@ -320,8 +320,15 @@ pub(crate) fn read(
             candidates.len()
         )));
     };
-    let dataset = read_vtu_ascii(output, generation)
-        .map_err(|error| SolveError::Failed(error.to_string()))?;
+    let dataset = match &setup.mesh {
+        FlowMesh::External(mesh) if mesh.has_polyhedra() => mesh.decomposed_dataset(
+            generation,
+            &fs::read_to_string(output)?,
+            &[("p", 1), ("U", 3)],
+        )?,
+        _ => read_vtu_ascii(output, generation)
+            .map_err(|error| SolveError::Failed(error.to_string()))?,
+    };
     let mut patches = Vec::new();
     for name in setup.patches.iter().map(|patch| &patch.name) {
         let pressure = metric(log, &format!("areaAverage({name}) of p = "));
