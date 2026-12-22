@@ -10,7 +10,7 @@ Stage 1 uses an illustrative elbow flow model. The three studies are native 1280
 | 02 Bench console | A reference instrument's time controls and readouts are grouped along a shared horizontal datum, with maximum scene width above. | Pipeline rows spend vertical scene space and compete with transport. At narrow widths the console loses hierarchy. Keep its broad horizontal control grouping. |
 | 03 Retractable rail | The largest exposed canvas makes a useful inspection mode. | A floating probe can cover data, the complete reading wraps at the tested rail width, and hidden Pipeline increases the number of steps for an expert. Use the pane menu and docking affordances for optional inspection layouts. |
 
-The final light and dark captures cover 1280 × 800 and 720 × 640 logical points. Each surface has `-{light,dark}-{default,compact}.png` images in `design-screenshots/`. The grid overlay is the report with guides over its real table bounds. Retina files are twice the logical dimensions. The compact target follows the desktop layout test.
+The final light and dark captures cover 1280 × 800 and 720 × 640 logical points. Each surface has `-{light,dark}-{default,compact}.png` images in `design-screenshots/`. The grid overlay is the report with guides over its actual column edges, decimal anchors and row centerlines. The default scene fills approximately 69% of the window, using the canvas bounds inside the 248-point bay, command bar and console. The preview also asserts a 65% floor for the default composition. Retina files are twice the logical dimensions. The compact target follows the desktop layout test.
 
 ## Layout by surface
 
@@ -21,7 +21,7 @@ The final light and dark captures cover 1280 × 800 and 720 × 640 logical point
 | `pipeline` | Searchable filter controls above the outline. Draft next to affected node, displayed revision next to Preview and Run Exact. | Full-width dock tab. Order and remove controls stay with the selected graph row. |
 | `inspector` | Parameters and Data & Probe share pane. Select a node to set parameter scope. Keep measures and provenance in aligned sections. | Full-width tab, fields continue vertically. Evidence, inputs, units and commits share the vertical scroll path. |
 | `plot` | Time series uses the available width, with precision samples directly beneath chart and aggregate values near them. | Shorter chart keeps sample selection visible. Axis labels and exact rows retain units. |
-| `analysis` | Operators first, then committed outputs, project persistence and exact export groups. | The same top-to-bottom order in one vertical scroll area. Export fields wrap into labeled rows. |
+| `analysis` | Operators and execution in the left column, project persistence and exact export in the right column, with committed-output evidence on the workflow side. | The same top-to-bottom order in one vertical scroll area. Export fields wrap into labeled rows. |
 | `tasks` | Drawer opens above the persistent job strip without covering the viewport. Stage, quality, revision, time and diagnostics remain legible. | Rows wrap by job. Show/Hide and Cancel stay reachable with drawer open. |
 | `commands` | Centered picker, query at top, shortcut text aligned with each result. | Same hierarchy and a single vertical result list. Cmd/Ctrl+K and Escape retain the existing focus return behavior. |
 | `open` | Centered source picker with path, reader detection, Open and OS Picker, then recent/missing paths. | Path wraps to a dedicated line when necessary. Recent and missing paths can scroll in the dialog. |
