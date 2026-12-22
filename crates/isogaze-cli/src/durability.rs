@@ -133,6 +133,13 @@ fn recover_cmd(args: &[String]) -> Result<(), CliError> {
             "reason": tail.reason,
         })
     });
+    let conflict = report.journal.manifest_conflict.as_ref().map(|c| {
+        json!({
+            "disk_sha256": c.disk_sha256,
+            "expected_base_sha256": c.expected_base_sha256,
+            "journal_latest_sha256": c.journal_latest_sha256,
+        })
+    });
     println!(
         "{}",
         json!({
@@ -142,6 +149,7 @@ fn recover_cmd(args: &[String]) -> Result<(), CliError> {
             "discarded_tail": discarded,
             "journal_truncated": report.journal.journal_truncated,
             "manifest_restored": report.journal.manifest_restored,
+            "manifest_conflict": conflict,
             "stage_store_recovered": report.stage_store_recovered,
             "intact_stages": report.intact_stages,
             "recovered_containers": report.recovered_containers,

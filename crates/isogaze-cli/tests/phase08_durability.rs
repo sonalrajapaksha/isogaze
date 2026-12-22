@@ -145,23 +145,23 @@ fn journal_checkpoint_replay_undo_and_corruption_recovery() {
     fs::write(&external_file, "external-data").unwrap();
 
     let e1 = append_edit(&manifest, &project, "initial commit").unwrap();
-    assert_eq!(e1.sequence, 1);
+    assert_eq!(e1.sequence, 2);
 
     project.name = "iteration-2".to_string();
     let cp = checkpoint_atomic(&manifest, &project).unwrap();
-    assert_eq!(cp.sequence, 2);
+    assert_eq!(cp.sequence, 3);
     assert!(cp.prior_snapshot_saved);
 
     let mut project3 = project.clone();
     project3.name = "iteration-3".to_string();
     let e3 = append_edit(&manifest, &project3, "rename to iteration-3").unwrap();
-    assert_eq!(e3.sequence, 3);
+    assert_eq!(e3.sequence, 4);
 
     let mut jfile = OpenOptions::new()
         .append(true)
         .open(journal_path_for(&manifest))
         .unwrap();
-    jfile.write_all(b"{\"sequence\":4,\"partial").unwrap();
+    jfile.write_all(b"{\"sequence\":5,\"partial").unwrap();
     drop(jfile);
 
     let safe = Command::new(isogaze_bin())
@@ -171,9 +171,9 @@ fn journal_checkpoint_replay_undo_and_corruption_recovery() {
         .unwrap();
     assert!(safe.status.success());
     let safe_json: Value = serde_json::from_slice(&safe.stdout).unwrap();
-    assert_eq!(safe_json["journal"]["latest_sequence"], 3);
+    assert_eq!(safe_json["journal"]["latest_sequence"], 4);
     assert_eq!(safe_json["journal"]["uncheckpointed_count"], 1);
-    assert_eq!(safe_json["journal"]["discarded_tail"]["line_number"], 4);
+    assert_eq!(safe_json["journal"]["discarded_tail"]["line_number"], 5);
 
     let recover = Command::new(isogaze_bin())
         .args(["project", "recover"])
@@ -184,12 +184,12 @@ fn journal_checkpoint_replay_undo_and_corruption_recovery() {
     let rec_json: Value = serde_json::from_slice(&recover.stdout).unwrap();
     assert_eq!(rec_json["journal_truncated"], true);
     assert_eq!(rec_json["manifest_restored"], true);
-    assert_eq!(rec_json["discarded_tail"]["line_number"], 4);
+    assert_eq!(rec_json["discarded_tail"]["line_number"], 5);
 
     let restored = PreviewProject::load_safe(&manifest).unwrap().project;
     assert_eq!(restored.name, "iteration-3");
 
-    let undone = replay_to_sequence(&manifest, 1).unwrap();
+    let undone = replay_to_sequence(&manifest, 2).unwrap();
     assert_eq!(undone.name, "cube");
     assert_eq!(fs::read_to_string(&external_file).unwrap(), "external-data");
 
@@ -202,11 +202,11 @@ fn journal_checkpoint_replay_undo_and_corruption_recovery() {
         .lines()
         .map(str::to_owned)
         .collect();
-    lines[1] = lines[1].replacen("iteration-2", "corrupted-2", 1);
+    lines[2] = lines[2].replacen("iteration-2", "corrupted-2", 1);
     fs::write(&jpath, format!("{}\n", lines.join("\n"))).unwrap();
     assert!(matches!(
         replay_journal(&manifest),
-        Err(JournalError::CorruptEntry { line_number: 2, .. })
+        Err(JournalError::CorruptEntry { line_number: 3, .. })
     ));
     assert_eq!(
         restore_prior_snapshot(&manifest).unwrap().name,
@@ -671,6 +671,27 @@ fn real_sigkill_during_mesh_and_solve_cleans_containers_and_continues() {
         solve_container.starts_with("isogaze-solve-"),
         "{solve_container}"
     );
+    let active_json: Value = serde_json::from_slice(
+        &fs::read(dir.path().join("project.json.stages/active-staging.json")).unwrap(),
+    )
+    .unwrap();
+    let run_dir = active_json["run_dir"].as_str().unwrap();
+    let solver_log = std::env::temp_dir()
+        .join(run_dir)
+        .join(&solve_container)
+        .join("solver.log");
+    let progress_deadline = Instant::now() + Duration::from_secs(30);
+    let mut saw_progress = false;
+    while Instant::now() < progress_deadline {
+        if let Ok(text) = fs::read_to_string(&solver_log)
+            && text.contains("Time = 5")
+        {
+            saw_progress = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(saw_progress, "solver did not report Time = 5 before kill");
     sigkill(&mut solve_child);
 
     let verify_after_solve_kill = Command::new(isogaze_bin())
