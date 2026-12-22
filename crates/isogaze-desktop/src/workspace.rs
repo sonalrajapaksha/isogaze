@@ -19,6 +19,7 @@ pub enum DockPane {
     Analysis,
     VerificationReport,
     IterationComparison,
+    AgentReview,
 }
 
 impl DockPane {
@@ -34,6 +35,7 @@ impl DockPane {
             Self::Analysis => "isogaze.panel.analysis",
             Self::VerificationReport => "isogaze.panel.verification_report",
             Self::IterationComparison => "isogaze.panel.iteration_comparison",
+            Self::AgentReview => "isogaze.panel.agent_review",
         }
     }
 
@@ -48,6 +50,7 @@ impl DockPane {
             Self::Analysis => "Analysis (03C)",
             Self::VerificationReport => "Verification Report",
             Self::IterationComparison => "Iteration Compare",
+            Self::AgentReview => "Agent & Proposals",
         }
     }
 }
@@ -99,6 +102,7 @@ pub fn build_dock_state(preset: LayoutPreset) -> DockState<DockPane> {
                 vec![
                     DockPane::VerificationReport,
                     DockPane::IterationComparison,
+                    DockPane::AgentReview,
                     DockPane::Inspector,
                     DockPane::Analysis,
                 ],
@@ -123,6 +127,7 @@ pub fn build_dock_state(preset: LayoutPreset) -> DockState<DockPane> {
                 vec![
                     DockPane::VerificationReport,
                     DockPane::IterationComparison,
+                    DockPane::AgentReview,
                     DockPane::Inspector,
                     DockPane::Analysis,
                 ],
@@ -136,6 +141,7 @@ pub fn build_dock_state(preset: LayoutPreset) -> DockState<DockPane> {
             DockPane::PipelineStatus,
             DockPane::VerificationReport,
             DockPane::IterationComparison,
+            DockPane::AgentReview,
             DockPane::Inspector,
             DockPane::Plot,
             DockPane::Analysis,
@@ -203,6 +209,7 @@ pub enum PaletteCommand {
     FocusPipelineStatus,
     FocusVerificationReport,
     FocusIterationComparison,
+    FocusAgentReview,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -400,6 +407,12 @@ pub const COMMAND_PALETTE_ENTRIES: &[CommandPaletteEntry] = &[
         shortcut: "",
         keywords: "compare iteration diff baseline candidate",
     },
+    CommandPaletteEntry {
+        command: PaletteCommand::FocusAgentReview,
+        label: "Show Agent Activity & Proposal Review Panel",
+        shortcut: "",
+        keywords: "agent activity proposal approve reject journal",
+    },
 ];
 
 /// Filters [`COMMAND_PALETTE_ENTRIES`] by case-insensitive substring match.
@@ -430,7 +443,7 @@ mod tests {
             LayoutPreset::CompactConstrained,
         ] {
             let ds = build_dock_state(preset);
-            assert_eq!(ds.iter_all_tabs().count(), 9);
+            assert_eq!(ds.iter_all_tabs().count(), 10);
         }
     }
 

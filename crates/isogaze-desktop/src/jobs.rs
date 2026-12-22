@@ -39,14 +39,15 @@ use isogaze_core::{
 };
 
 use isogaze_pipeline::{
-    CaseDocument, MeshJob, PipelineDocument, StageInspectionState, StageStoreSnapshot,
-    inspect_stage_store,
+    AgentJournal, CaseDocument, JournalTail, MeshJob, PipelineDocument, Proposal, ProposalStore,
+    StageInspectionState, StageStoreSnapshot, inspect_stage_store,
 };
 use isogaze_verify::{ReportError, VerificationReport};
 
 use crate::comparison_panel::{ComparisonSlot, InputParam, InputValue, IterationSnapshot};
 use crate::hooks::ExportRequest;
 use crate::native_open::{SourceKind, classify_source_path};
+use crate::proposal_review_panel::ProposalView;
 use crate::render::RenderQuality;
 use crate::workflow_bridge::{from_core_quality, run_export_bundle};
 
@@ -178,6 +179,19 @@ pub enum JobEvent {
         slot: ComparisonSlot,
         iteration: Box<IterationSnapshot>,
     },
+    ProposalsAndJournalLoaded {
+        job_id: u64,
+        project_path: PathBuf,
+        proposals: Vec<ProposalView>,
+        unreadable_proposals: Vec<String>,
+        journal: JournalTail,
+    },
+    ProposalDecided {
+        job_id: u64,
+        project_path: PathBuf,
+        message: String,
+        is_error: bool,
+    },
     Cancelled {
         job_id: u64,
         revision: u64,
@@ -234,6 +248,20 @@ enum WorkerCommand {
         job_id: u64,
         slot: ComparisonSlot,
         project_path: PathBuf,
+        cancellation: CancellationToken,
+    },
+    LoadProposalsAndJournal {
+        job_id: u64,
+        project_path: PathBuf,
+        cancellation: CancellationToken,
+    },
+    DecideProposal {
+        job_id: u64,
+        project_path: PathBuf,
+        proposal: Box<Proposal>,
+        approve: bool,
+        engineer: String,
+        reason: Option<String>,
         cancellation: CancellationToken,
     },
 }
@@ -602,6 +630,83 @@ impl JobManager {
         Ok(job_id)
     }
 
+    pub fn submit_load_proposals_and_journal(
+        &mut self,
+        project_path: PathBuf,
+    ) -> Result<u64, String> {
+        let job_id = self.next_job_id;
+        self.next_job_id += 1;
+        let cancellation = CancellationToken::default();
+        let label = format!(
+            "Proposals {}",
+            project_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("project")
+        );
+        let cmd = WorkerCommand::LoadProposalsAndJournal {
+            job_id,
+            project_path,
+            cancellation: cancellation.clone(),
+        };
+        self.submitter.try_submit(cmd).map_err(|e| e.to_string())?;
+        self.active_cancellation = Some((job_id, cancellation));
+        self.push_record(JobRecord {
+            id: job_id,
+            label,
+            revision: self.authoritative_revision(),
+            quality: RenderQuality::Exact,
+            state: JobState::Queued,
+            queued_at: Instant::now(),
+            started_at: None,
+            finished_at: None,
+            queue_delay_ms: None,
+            elapsed_ms: None,
+            bytes_decoded: None,
+        });
+        Ok(job_id)
+    }
+
+    pub fn submit_decide_proposal(
+        &mut self,
+        project_path: PathBuf,
+        proposal: Proposal,
+        approve: bool,
+        engineer: String,
+        reason: Option<String>,
+    ) -> Result<u64, String> {
+        let job_id = self.next_job_id;
+        self.next_job_id += 1;
+        let cancellation = CancellationToken::default();
+        let action_label = if approve { "Approve" } else { "Reject" };
+        let label = format!("{action_label} {}", proposal.id);
+        let cmd = WorkerCommand::DecideProposal {
+            job_id,
+            project_path,
+            proposal: Box::new(proposal),
+            approve,
+            engineer,
+            reason,
+            cancellation: cancellation.clone(),
+        };
+        self.submitter.try_submit(cmd).map_err(|e| e.to_string())?;
+        self.active_cancellation = Some((job_id, cancellation));
+        self.push_record(JobRecord {
+            id: job_id,
+            label,
+            revision: self.authoritative_revision(),
+            quality: RenderQuality::Exact,
+            state: JobState::Queued,
+            queued_at: Instant::now(),
+            started_at: None,
+            finished_at: None,
+            queue_delay_ms: None,
+            elapsed_ms: None,
+            bytes_decoded: None,
+        });
+        Ok(job_id)
+    }
+
     /// Requests cancellation of the currently active job, acknowledging immediately.
     pub fn request_cancel(&mut self) -> bool {
         let _ = self.sink.cancel_active();
@@ -660,7 +765,9 @@ impl JobManager {
                     self.finish_record(*job_id, JobState::Completed, Some(bytes));
                 }
                 JobEvent::PipelineProjectInspected { job_id, .. }
-                | JobEvent::ComparisonIterationLoaded { job_id, .. } => {
+                | JobEvent::ComparisonIterationLoaded { job_id, .. }
+                | JobEvent::ProposalsAndJournalLoaded { job_id, .. }
+                | JobEvent::ProposalDecided { job_id, .. } => {
                     self.finish_record(*job_id, JobState::Completed, None);
                 }
                 JobEvent::Cancelled { job_id, .. } => {
@@ -1372,7 +1479,138 @@ fn handle_command(
                 }
             }
         }
+        WorkerCommand::LoadProposalsAndJournal {
+            job_id,
+            project_path,
+            cancellation,
+        } => {
+            if cancellation.is_cancelled() {
+                let _ = event_tx.send(JobEvent::Cancelled {
+                    job_id,
+                    revision: 0,
+                });
+                return;
+            }
+            let _ = event_tx.send(JobEvent::Stage {
+                job_id,
+                stage: JobStage::Reading,
+            });
+            match load_proposals_and_journal_off_ui(&project_path) {
+                Ok((proposals, unreadable_proposals, journal)) => {
+                    let _ = event_tx.send(JobEvent::ProposalsAndJournalLoaded {
+                        job_id,
+                        project_path,
+                        proposals,
+                        unreadable_proposals,
+                        journal,
+                    });
+                }
+                Err(error) => {
+                    let _ = event_tx.send(JobEvent::Failed {
+                        job_id,
+                        revision: 0,
+                        error,
+                    });
+                }
+            }
+        }
+        WorkerCommand::DecideProposal {
+            job_id,
+            project_path,
+            proposal,
+            approve,
+            engineer,
+            reason,
+            cancellation,
+        } => {
+            if cancellation.is_cancelled() {
+                let _ = event_tx.send(JobEvent::Cancelled {
+                    job_id,
+                    revision: 0,
+                });
+                return;
+            }
+            let _ = event_tx.send(JobEvent::Stage {
+                job_id,
+                stage: JobStage::Computing,
+            });
+            let (message, is_error) = match decide_proposal_off_ui(
+                &project_path,
+                &proposal,
+                approve,
+                &engineer,
+                reason.as_deref(),
+            ) {
+                Ok(msg) => (msg, false),
+                Err(err) => (err, true),
+            };
+            let _ = event_tx.send(JobEvent::ProposalDecided {
+                job_id,
+                project_path,
+                message,
+                is_error,
+            });
+        }
     }
+}
+
+fn load_proposals_and_journal_off_ui(
+    project_path: &std::path::Path,
+) -> Result<(Vec<ProposalView>, Vec<String>, JournalTail), String> {
+    let canonical = project_path
+        .canonicalize()
+        .map_err(|e| format!("Failed to locate {}: {e}", project_path.display()))?;
+    let store = ProposalStore::new(&canonical).map_err(|e| e.to_string())?;
+    let list = store.list().map_err(|e| e.to_string())?;
+    let proposals = list
+        .proposals
+        .into_iter()
+        .map(|proposal| {
+            let staleness = store.staleness(&proposal);
+            ProposalView {
+                proposal,
+                staleness,
+            }
+        })
+        .collect();
+    let unreadable = list.unreadable.into_iter().map(|e| e.to_string()).collect();
+    let journal = AgentJournal::read_tail(&canonical, 100).map_err(|e| e.to_string())?;
+    Ok((proposals, unreadable, journal))
+}
+
+fn decide_proposal_off_ui(
+    project_path: &std::path::Path,
+    proposal: &Proposal,
+    approve: bool,
+    engineer: &str,
+    reason: Option<&str>,
+) -> Result<String, String> {
+    let canonical = project_path
+        .canonicalize()
+        .map_err(|e| format!("Failed to locate {}: {e}", project_path.display()))?;
+    let store = ProposalStore::new(&canonical).map_err(|e| e.to_string())?;
+    let decided = if approve {
+        store.approve(proposal, engineer, reason)
+    } else {
+        store.reject(
+            &proposal.id,
+            engineer,
+            reason.unwrap_or("Rejected by engineer"),
+        )
+    }
+    .map_err(|e| e.to_string())?;
+    let state_label = match decided.proposal.status {
+        isogaze_pipeline::ProposalState::Approved { .. } => {
+            "approved (not yet applied; run `isogaze run` to apply)"
+        }
+        isogaze_pipeline::ProposalState::Rejected { .. } => "rejected",
+        _ => decided.proposal.status.name(),
+    };
+    let mut msg = format!("Proposal {} {state_label}", decided.proposal.id);
+    if !decided.warnings.is_empty() {
+        msg.push_str(&format!(" ({})", decided.warnings.join("; ")));
+    }
+    Ok(msg)
 }
 
 fn inspect_pipeline_project_off_ui(

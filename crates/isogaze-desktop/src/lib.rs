@@ -14,6 +14,7 @@ pub mod multiblock_browser;
 pub mod native_open;
 pub mod outline;
 pub mod pipeline_status_panel;
+pub mod proposal_review_panel;
 pub mod render;
 pub mod time;
 pub mod verification_panel;

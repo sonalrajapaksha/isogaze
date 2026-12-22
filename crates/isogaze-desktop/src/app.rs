@@ -34,6 +34,7 @@ use crate::native_open::{
 };
 use crate::outline::{FILTER_CATALOG, NodeStatus, PipelineOutline, node_summary, search_filters};
 use crate::pipeline_status_panel::{PipelineStatusAction, PipelineStatusState};
+use crate::proposal_review_panel::{ProposalReviewAction, ProposalReviewState};
 use crate::render::{
     Camera, CameraMode, ColorMap, Framebuffer, PickResult, RenderQuality, RenderSnapshot,
     RepresentationMode, VectorDisplay, dataset_bounds, default_field_choice, field_stats,
@@ -190,6 +191,7 @@ pub struct DesktopApp {
     pipeline_status: PipelineStatusState,
     verification_panel: VerificationPanelState,
     comparison_panel: ComparisonPanelState,
+    proposal_review: ProposalReviewState,
     current_iteration: Option<IterationSnapshot>,
 
     time: TimeController,
@@ -322,6 +324,7 @@ impl DesktopApp {
             pipeline_status: PipelineStatusState::default(),
             verification_panel: VerificationPanelState::default(),
             comparison_panel: ComparisonPanelState::default(),
+            proposal_review: ProposalReviewState::default(),
             current_iteration: None,
 
             time: TimeController::default(),
@@ -455,8 +458,10 @@ impl DesktopApp {
         self.open_path_input = path.display().to_string();
         self.pipeline_status.set_loading(path.clone());
         self.verification_panel.set_loading(path.clone());
+        self.proposal_review.set_loading(path.clone());
         match self.jobs.submit_inspect_pipeline_project(path.clone()) {
             Ok(_) => {
+                let _ = self.jobs.submit_load_proposals_and_journal(path.clone());
                 self.status_banner =
                     Some((format!("Inspecting project {}...", path.display()), false));
             }
@@ -464,6 +469,7 @@ impl DesktopApp {
                 self.pipeline_status.apply_error(err.clone());
                 self.verification_panel
                     .apply_report(path, Err(err.clone()), false);
+                self.proposal_review.apply_load_error(err.clone());
                 self.status_banner = Some((format!("Failed to queue inspect job: {err}"), true));
             }
         }
@@ -791,6 +797,32 @@ impl DesktopApp {
                     slot, iteration, ..
                 } => {
                     self.comparison_panel.apply_iteration(slot, *iteration);
+                }
+                JobEvent::ProposalsAndJournalLoaded {
+                    project_path,
+                    proposals,
+                    unreadable_proposals,
+                    journal,
+                    ..
+                } => {
+                    self.proposal_review.apply_loaded(
+                        project_path,
+                        proposals,
+                        unreadable_proposals,
+                        journal,
+                    );
+                }
+                JobEvent::ProposalDecided {
+                    project_path,
+                    message,
+                    is_error,
+                    ..
+                } => {
+                    self.proposal_review
+                        .apply_decision_result(message.clone(), is_error);
+                    self.status_banner = Some((message, is_error));
+                    self.proposal_review.set_loading(project_path.clone());
+                    let _ = self.jobs.submit_load_proposals_and_journal(project_path);
                 }
                 JobEvent::GraphCommitted {
                     graph,
@@ -1552,6 +1584,9 @@ impl DesktopApp {
             }
             PaletteCommand::FocusIterationComparison => {
                 self.focus_dock_pane(DockPane::IterationComparison);
+            }
+            PaletteCommand::FocusAgentReview => {
+                self.focus_dock_pane(DockPane::AgentReview);
             }
         }
     }
@@ -2703,6 +2738,7 @@ struct PendingUiActions {
     pipeline_action: Option<PipelineStatusAction>,
     verification_action: Option<VerificationPanelAction>,
     comparison_action: Option<ComparisonPanelAction>,
+    proposal_action: Option<ProposalReviewAction>,
 }
 
 struct DesktopTabViewer<'a> {
@@ -2717,6 +2753,7 @@ struct DesktopTabViewer<'a> {
     pipeline_status: &'a mut PipelineStatusState,
     verification_panel: &'a mut VerificationPanelState,
     comparison_panel: &'a mut ComparisonPanelState,
+    proposal_review: &'a mut ProposalReviewState,
     source_path: Option<&'a PathBuf>,
     source_kind: Option<SourceKind>,
     opened_source: Option<&'a Arc<OpenedSource>>,
@@ -2785,6 +2822,12 @@ impl TabViewer for DesktopTabViewer<'_> {
                 let act = self.comparison_panel.ui(ui, &ctx);
                 if act != ComparisonPanelAction::None {
                     self.actions.comparison_action = Some(act);
+                }
+            }
+            DockPane::AgentReview => {
+                let act = self.proposal_review.ui(ui, &ctx);
+                if act != ProposalReviewAction::None {
+                    self.actions.proposal_action = Some(act);
                 }
             }
         }
@@ -3610,6 +3653,7 @@ impl eframe::App for DesktopApp {
                 pipeline_status: &mut self.pipeline_status,
                 verification_panel: &mut self.verification_panel,
                 comparison_panel: &mut self.comparison_panel,
+                proposal_review: &mut self.proposal_review,
                 source_path: self.source_path.as_ref(),
                 source_kind: self.source_kind,
                 opened_source: self.opened_source.as_ref(),
@@ -3694,6 +3738,49 @@ impl eframe::App for DesktopApp {
                 }
                 ComparisonPanelAction::LoadProjectFile(slot, path) => {
                     self.load_comparison_iteration(slot, path);
+                }
+            }
+        }
+        if let Some(prop_action) = actions.proposal_action {
+            match prop_action {
+                ProposalReviewAction::None => {}
+                ProposalReviewAction::Refresh(path) => {
+                    self.proposal_review.set_loading(path.clone());
+                    let _ = self.jobs.submit_load_proposals_and_journal(path);
+                }
+                ProposalReviewAction::Approve {
+                    project_path,
+                    proposal,
+                    engineer,
+                    reason,
+                } => {
+                    self.proposal_review.decision_in_flight = true;
+                    if let Err(err) = self.jobs.submit_decide_proposal(
+                        project_path,
+                        proposal,
+                        true,
+                        engineer,
+                        reason,
+                    ) {
+                        self.proposal_review.apply_decision_result(err, true);
+                    }
+                }
+                ProposalReviewAction::Reject {
+                    project_path,
+                    proposal,
+                    engineer,
+                    reason,
+                } => {
+                    self.proposal_review.decision_in_flight = true;
+                    if let Err(err) = self.jobs.submit_decide_proposal(
+                        project_path,
+                        proposal,
+                        false,
+                        engineer,
+                        reason,
+                    ) {
+                        self.proposal_review.apply_decision_result(err, true);
+                    }
                 }
             }
         }
@@ -4574,12 +4661,19 @@ mod tests {
             Err("No report".to_string()),
             false,
         );
+        app.proposal_review.apply_loaded(
+            PathBuf::from("project.json"),
+            Vec::new(),
+            Vec::new(),
+            isogaze_pipeline::JournalTail::default(),
+        );
 
         let mut labels: Vec<String> = Vec::new();
         for pane in [
             DockPane::PipelineStatus,
             DockPane::VerificationReport,
             DockPane::IterationComparison,
+            DockPane::AgentReview,
         ] {
             app.focus_dock_pane(pane);
             let output = run_headless_pass(&ctx, |ui| {
@@ -4593,6 +4687,9 @@ mod tests {
                     }
                     DockPane::IterationComparison => {
                         let _ = app.comparison_panel.ui(ui, &c);
+                    }
+                    DockPane::AgentReview => {
+                        let _ = app.proposal_review.ui(ui, &c);
                     }
                     _ => {}
                 }
@@ -4627,6 +4724,12 @@ mod tests {
         assert!(
             labels.iter().any(|l| l == "Iteration B project path"),
             "missing comparison B input AccessKit label in {labels:?}"
+        );
+        assert!(
+            labels
+                .iter()
+                .any(|l| l == "Refresh proposals and agent journal"),
+            "missing agent review refresh AccessKit label in {labels:?}"
         );
     }
 
@@ -4667,6 +4770,106 @@ mod tests {
         assert!(app.verification_panel.report.is_none());
         assert!(app.verification_panel.error.is_some());
         assert!(app.current_iteration.as_ref().is_some_and(|it| it.stale));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn phase08_proposal_review_loads_approves_and_handles_stale_off_ui_thread() {
+        let dir = std::env::temp_dir().join(format!(
+            "isogaze-desktop-phase08-proposals-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let phase07 = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase07/mesh")
+            .canonicalize()
+            .unwrap();
+        let cube = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase-02/f-cube.vtu")
+            .canonicalize()
+            .unwrap();
+        std::fs::copy(&cube, dir.join("cube.vtu")).unwrap();
+        std::fs::copy(phase07.join("cantilever.step"), dir.join("cantilever.step")).unwrap();
+        std::fs::copy(phase07.join("cantilever.json"), dir.join("mesh.json")).unwrap();
+        let case_doc = isogaze_pipeline::CaseDocument::template(
+            isogaze_pipeline::Template::LinearStaticCantilever,
+        );
+        std::fs::write(
+            dir.join("case.json"),
+            serde_json::to_vec_pretty(&case_doc).unwrap(),
+        )
+        .unwrap();
+
+        let proj_path = dir.join("project.json");
+        let mut project = isogaze_core::workflow::default_project_for_source(
+            &isogaze_core::workflow::open_source(&dir.join("cube.vtu")).unwrap(),
+            &proj_path,
+        )
+        .unwrap();
+        project
+            .extensions
+            .insert(
+                "pipeline",
+                &serde_json::to_string(&serde_json::json!({
+                    "version": 1,
+                    "mesh": "mesh.json",
+                    "case": "case.json",
+                    "wall_time_s": 120
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        project.save_atomic(&proj_path).unwrap();
+
+        let store = isogaze_pipeline::ProposalStore::new(&proj_path).unwrap();
+        let draft = isogaze_pipeline::ProposalDraft {
+            changes: vec![isogaze_pipeline::ChangeRequest {
+                document: isogaze_pipeline::DesignDocument::Mesh,
+                parameter: "maximum_size_m".into(),
+                old: isogaze_pipeline::ParameterValue::Number(serde_json::Number::from_f64(0.02).unwrap()),
+                new: isogaze_pipeline::ParameterValue::Number(serde_json::Number::from_f64(0.015).unwrap()),
+            }],
+            rationale: "Refine cantilever mesh\nfor accuracy".into(),
+        };
+        let p1 = store
+            .submit(draft, isogaze_pipeline::Submitter::new("claude-test", 1))
+            .unwrap();
+
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".to_string(),
+            false,
+        );
+        app.open_path(proj_path.clone(), Duration::ZERO);
+        wait_desktop_idle(&mut app, 15);
+
+        assert_eq!(app.proposal_review.proposals.len(), 1);
+        assert_eq!(app.proposal_review.proposals[0].proposal.id, p1.id);
+        assert!(!app.proposal_review.proposals[0].staleness.is_stale());
+
+        app.jobs
+            .submit_decide_proposal(
+                proj_path.clone(),
+                p1.clone(),
+                true,
+                "ada".into(),
+                Some("Looks good".into()),
+            )
+            .unwrap();
+        wait_desktop_idle(&mut app, 15);
+        assert!(
+            matches!(
+                app.proposal_review.proposals[0].proposal.status,
+                isogaze_pipeline::ProposalState::Approved { .. }
+            ),
+            "expected Approved (not Applied) state"
+        );
+        assert!(!app.proposal_review.journal.entries.is_empty());
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

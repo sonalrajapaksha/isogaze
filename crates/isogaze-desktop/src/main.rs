@@ -32,6 +32,7 @@ fn main() -> eframe::Result {
                 "pipeline-status" => Some(DockPane::PipelineStatus),
                 "verification-report" => Some(DockPane::VerificationReport),
                 "iteration-comparison" => Some(DockPane::IterationComparison),
+                "agent-review" => Some(DockPane::AgentReview),
                 "pipeline" => Some(DockPane::Pipeline),
                 "catalog" => Some(DockPane::Catalog),
                 "viewport" => Some(DockPane::Viewport),
