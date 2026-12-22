@@ -28,13 +28,14 @@ time {
 }
 latest=$(foamListTimes -latestTime)
 for field in p U; do
+    sed -n '/^boundaryField/,$p' "$latest/$field" > "/tmp/$field"
     while read -r patch; do
-        if condition=$(foamDictionary "$latest/$field" -entry "boundaryField.$patch.type" -value); then
+        if condition=$(foamDictionary "/tmp/$field" -entry "boundaryField.$patch.type" -value); then
             printf 'isogaze_patch_condition %s %s %s\n' "$patch" "$field" "$condition"
         fi
     done < patches
 done
-foamToVTK -ascii -latestTime -no-point-data -fields '(p U)'
+foamToVTK -ascii -latestTime -no-boundary -no-point-data -fields '(p U)'
 for grid in VTK/*/internal.vtu; do
     sed -i '/<FieldData>/,/<\/FieldData>/d' "$grid"
 done

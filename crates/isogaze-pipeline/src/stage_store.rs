@@ -52,7 +52,7 @@ impl StageName {
         match self {
             Self::Geometry => 1,
             Self::Mesh => 1,
-            Self::Case => 1,
+            Self::Case => 2,
             Self::Solve => 1,
             Self::Verify => 1,
         }

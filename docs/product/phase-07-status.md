@@ -235,6 +235,63 @@ Overhead is the wall time of the `isogaze run` process minus the mesher and solv
 - **Machine.** Apple M2, 8 GB, macOS 26.2, Docker 29.8.0 with 4 processors and 3 GB, release build. The shared lock was held, but other programs kept the load average between 8 and 17. The pipe solver itself varied from 9.2 to 24.2 s. The effect of this load on the overhead was not isolated.
 - **Container cost.** Creating, starting and removing a container that only runs `true` took a median of about 0.55 s for gmsh, 0.55 s for CalculiX and 0.33 s for OpenFOAM. That is about 0.9 to 1.1 s of each full run.
 
+#### Where the overhead goes
+
+A temporary build recorded the wall time, CPU time and hashed bytes of each step, and the start and end of each step inside the containers. The values are medians of full runs before any change: four for the default pipe, five for the cantilever and two for each other size. Load averages were 7 to 27, and other sizes ran 10 solver iterations.
+
+| Step, in ms | Cantilever | Pipe 9,959 cells | Pipe 22,329 | Pipe 42,483 | Pipe 80,285 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Inspect two images | 121 | 95 | 127 | 107 | 91 |
+| Create two containers | 130 | 105 | 146 | 99 | 81 |
+| Start and stop them | 411 | 282 | 464 | 298 | 230 |
+| Remove them | 108 | 86 | 116 | 137 | 102 |
+| Load the solver environment and check its version | 157 | 149 | 149 | 99 | 66 |
+| Copy the solver input in the container | 32 | 18 | 27 | 26 | 31 |
+| Read patch types from the result | None | 78 | 113 | 183 | 430 |
+| Convert the result to VTU | None | 122 | 187 | 315 | 691 |
+| Hash the stored stages | 9 | 22 | 60 | 92 | 149 |
+| Read the gmsh mesh | 4 | 21 | 41 | 76 | 114 |
+| Prepare the case, including its mesh digest | 5 | 14 | 30 | 57 | 84 |
+| Read the result | 6 | 8 | 21 | 34 | 75 |
+| Save stage records and the project | 53 | 59 | 66 | 55 | 60 |
+| Whole overhead | 1,226 | 1,189 | 2,156 | 1,810 | 2,495 |
+
+The first four rows do not depend on the mesh. The host reads, hashes and writes most data at 80,285 cells, where the stored stages hold 27 MB.
+
+#### Waste removed
+
+- The run script started `foamDictionary` six times, and each start parsed a whole field file to read one patch type. It now passes only the `boundaryField` block. In one container with 80,285 cells this took about 37 ms instead of 250 ms, with identical output.
+- `foamToVTK` wrote boundary files that nothing reads. It now skips them. `internal.vtu` is byte for byte the same.
+- A full run saved the stage record 11 times, and 4 of those saves repeated the record already on disk. It now saves 7 times. Each save is still synced and atomic.
+
+The checks and evidence in the reports were identical before and after for all five meshes.
+
+#### Before and after
+
+The two release builds ran in turn on the same machine, so both met the same load. All runs are full runs.
+
+| Mesh | Runs of each | Load average | Before, median | After, median | Before within target | After within target |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cantilever | 5 | 5 | 1.39 s | 1.18 s | 5 | 4 |
+| Pipe, 9,959 cells | 4 | 5 to 6 | 2.31 s | 2.18 s | 1 | 2 |
+| Pipe, 22,329 cells | 5 | 4 to 5 | 1.74 s | 1.54 s | 4 | 5 |
+| Pipe, 42,483 cells | 4 | 5 to 6 | 1.67 s | 1.62 s | 4 | 4 |
+| Pipe, 80,285 cells | 5 | 5 to 9 | 3.10 s | 3.41 s | 0 | 0 |
+
+The spread between runs is larger than the time saved. One pipe size ranged from 1.1 to 3.7 s. At 80,285 cells the total did not improve in this sample, although reading the patch types fell from 430 to 57 ms in the recorded steps. These runs therefore show less work, and do not show that the target is met.
+
+The pipe runs used 10 or 20 iterations, so the 2 s limit applied to them. With 200 iterations, one run at 80,285 cells had 3.0 s of overhead against a limit of 10.3 s, at a load average of 32.
+
+`measure_b15.py` also ran during load averages from 5 to 37. Before the change, 5 of 6 pipe runs and 4 of 6 cantilever runs that started a container met the target. After it, 4 of 6 pipe runs did. The cantilever run after the change did not get the lock and has no result.
+
+#### What sets the floor
+
+Inspecting, creating, starting and removing a container that only runs `true` took 0.46 s for gmsh, 0.38 s for OpenFOAM and 0.40 s for CalculiX, at a load average of 32 to 36. A full run needs two containers, so Docker alone sets a floor of about 0.85 s. The OpenFOAM environment adds about 0.07 s, and the conversion to ASCII VTU adds about 0.4 s at 80,285 cells.
+
+The largest remaining host cost that grows with the mesh is hashing, at about 180 MB/s and 45 MB for a full run at 80,285 cells. A digest that uses the processor instructions would need a new dependency. Rewriting the existing code gained only 15%, so it is unchanged.
+
+**The final B15 result is still open.** It needs a quiet machine and the merged default meshes.
+
 Run the measurement again with `cargo build --release -p isogaze --locked` and `python3 tools/measure_b15.py target/release/isogaze`. It exits with 1 when a run misses the target. Repeat it on an idle machine and when the default meshes are final.
 
 ### Review fixes
@@ -260,7 +317,7 @@ An independent review of Phase 07 found ten defects. Nine are fixed here. The te
 
 ### Limits and open points
 
-- B15 misses its overhead target, and needs a rerun when the default meshes are final.
+- B15 has no final result. It needs a rerun on a quiet machine when the default meshes are final.
 - An agent with a shell under the engineer's account can record an override. [Trust limits](../security/threat-model.md#mesh-quality-overrides)
 - The stage store keeps one result per stage and holds no history.
 - `isogaze run` has no MCP tool and shows no live progress.

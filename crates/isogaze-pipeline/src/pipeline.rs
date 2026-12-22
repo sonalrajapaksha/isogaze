@@ -320,6 +320,7 @@ struct StageRunner<'a> {
     previous: Option<GraphRevision>,
     declared: Vec<Stage>,
     completed: Vec<StageRecord>,
+    saved: Option<Vec<StageRecord>>,
     runs: Vec<StageRun>,
 }
 
@@ -333,6 +334,7 @@ impl<'a> StageRunner<'a> {
             stored,
             declared: Vec::new(),
             completed: Vec::new(),
+            saved: None,
             runs: Vec::new(),
         })
     }
@@ -386,7 +388,7 @@ impl<'a> StageRunner<'a> {
             None => {
                 self.stored.truncate(self.completed.len());
                 self.previous = declared(&self.stored)?;
-                self.store.save(&self.completed)?;
+                self.save()?;
                 let staged = self.store.staging()?;
                 let value = make(staged.path())?;
                 if self.token.is_cancelled() {
@@ -397,7 +399,7 @@ impl<'a> StageRunner<'a> {
         };
         self.completed.push(record);
         if !is_reused {
-            self.store.save(&self.completed)?;
+            self.save()?;
         }
         self.runs.push(StageRun {
             stage,
@@ -405,6 +407,14 @@ impl<'a> StageRunner<'a> {
             wall_ms: started.elapsed().as_millis() as u64,
         });
         Ok(value)
+    }
+
+    fn save(&mut self) -> Result<(), SolveError> {
+        if self.saved.as_ref() != Some(&self.completed) {
+            self.store.save(&self.completed)?;
+            self.saved = Some(self.completed.clone());
+        }
+        Ok(())
     }
 }
 
