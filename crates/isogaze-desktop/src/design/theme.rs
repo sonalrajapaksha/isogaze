@@ -144,7 +144,7 @@ impl Theme {
                     text_color: Some(color.ink),
                     corner_radius: Metrics::CORNER,
                 },
-                slider_handle_shape: egui::style::HandleShape::Rect { aspect_ratio: 0.62 },
+                handle_shape: egui::style::HandleShape::Rect { aspect_ratio: 0.62 },
                 selection: egui::style::Selection {
                     bg_fill: color.selected,
                     stroke: Stroke::new(Metrics::FOCUS, color.accent),

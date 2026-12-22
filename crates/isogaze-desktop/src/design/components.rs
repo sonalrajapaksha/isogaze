@@ -164,6 +164,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn controls_keep_native_names_and_disabled_semantics() {
+        let ctx = egui::Context::default();
+        let theme = super::super::Theme::Light;
+        theme.install(&ctx, &super::super::FontSet::default());
+        ctx.enable_accesskit();
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for (label, state) in [
+                ("Run Exact", ControlState::Ready),
+                ("Refresh report", ControlState::Loading),
+                ("Approve Proposal", ControlState::Disabled),
+            ] {
+                let response = Control { label, state }.show(ui, theme.palette());
+                assert_eq!(response.enabled(), state == ControlState::Ready);
+                assert!(response.rect.height() >= Metrics::CONTROL);
+            }
+        });
+        let update = output
+            .platform_output
+            .accesskit_update
+            .expect("native semantics emitted");
+        for label in ["Run Exact", "Refresh report · Working", "Approve Proposal"] {
+            let node = update
+                .nodes
+                .iter()
+                .find_map(|(_, node)| (node.label() == Some(label)).then_some(node));
+            assert!(node.is_some(), "missing control: {label}");
+        }
+    }
+
+    #[test]
     fn only_current_evidence_can_show_a_plain_verdict() {
         for verdict in [Verdict::Pass, Verdict::Fail, Verdict::Inconclusive] {
             for (currency, expected) in [
