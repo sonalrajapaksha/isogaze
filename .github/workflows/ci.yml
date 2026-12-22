@@ -62,7 +62,7 @@ jobs:
         run: |
           live=true
           if [[ -n "$BASE" ]] && files=$(git diff --name-only --no-renames "$BASE$COMPARISON$GITHUB_SHA"); then
-            if ! grep -qE '^(crates/isogaze-(pipeline|verify)/|fixtures/|\.github/workflows/)' <<< "$files"; then
+            if ! grep -qE '^(crates/isogaze-(cli|core|pipeline|test-support|verify)/|fixtures/|\.github/workflows/|Cargo\.(lock|toml)$|rust-toolchain\.toml$)' <<< "$files"; then
               live=false
             fi
           fi
@@ -115,6 +115,9 @@ jobs:
           docker pull --quiet --platform linux/amd64 dolfinx/dev-env@sha256:26cba2e85b7899e2938ff67fcc725a61a1c08ecb7d64455a223ea002f8de4436
       - name: Test the connectors
         run: cargo test -p isogaze-pipeline --locked --no-fail-fast --lib --test connectors --test external_mesh
+      - name: Test held-out parts against theory
+        if: ${{ !cancelled() && steps.images.outcome == 'success' }}
+        run: cargo test -p isogaze-pipeline --locked --no-fail-fast --test held_out
       - name: Test the pipeline commands and tools
         if: ${{ !cancelled() && steps.images.outcome == 'success' }}
         run: cargo test -p isogaze --locked --no-fail-fast --test phase07_mesh --test phase07_pipeline --test phase07_agent

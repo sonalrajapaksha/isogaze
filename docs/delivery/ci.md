@@ -12,7 +12,9 @@ The Rust matrix checks formatting, Clippy, locked tests, and a locked build on m
 
 The job **Live external tools on Linux x86-64** pulls the pinned OpenFOAM, CalculiX and gmsh images by digest and runs the Docker tests with `ISOGAZE_REQUIRE_TEST_TOOLS=1`, so a missing image fails the job. The digests in the workflow must match the ones in the source. The tests never pull, so a digest that differs also fails.
 
-It runs only when a change touches `crates/isogaze-pipeline`, `crates/isogaze-verify`, `fixtures` or `.github/workflows`, or when the workflow is started by hand. If the changed files cannot be determined, it runs. **CI result** accepts a skipped live job only when no such file changed. A change to only the CLI, agent or core crates does not start it, although some live tests are in the CLI crate. Start the workflow by hand for those.
+It runs only when a change touches the core, pipeline, verify, CLI or test support crate, `fixtures`, `.github/workflows`, `Cargo.lock`, the root `Cargo.toml` or `rust-toolchain.toml`, or when the workflow is started by hand. If the changed files cannot be determined, it runs. **CI result** accepts a skipped live job only when no such file changed. A change to only the agent crate does not start it, although some live tests use that crate. Start the workflow by hand for those.
+
+The live tests, including the held-out parts, took about 6 minutes in total on an Apple M2. A runner that is four times slower would need about 24 minutes. With an assumed 8 minutes for the images and 6 for the build, the job needs about 38 of its 45 minutes. This is an estimate, because no run on the runner has been recorded. Check the time of the first run.
 
 The job leaves out the B09 timing tests and the tests that need VTK. The VTK tests still skip in CI.
 
