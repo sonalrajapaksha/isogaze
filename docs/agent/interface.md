@@ -147,7 +147,8 @@ The call returns a job handle. `job_status` can include the latest typed solver 
 completed job result and artifact. It stores the report in the active
 project, which must be within a writable root. `verify_report` reads the
 latest solver report when the project has one, until a later `verify_run`
-stores a newer report. The project summary exposes
+stores a newer report. After an `isogaze run` that did not finish,
+`verify_report` returns `InvalidInput`. The project summary exposes
 its verdict as `latest_solve_verification_verdict`.
 
 A confined OpenFOAM read fails when VTK reports a file that it could not

@@ -23,9 +23,11 @@ Case documents carry their own version, separate from the manifest schema. Reade
 | `solve/` | Solution with fields, evidence, log and provenance |
 | `verify/` | Verification report |
 
-The store holds one result per stage. Going back to an earlier parameter value runs the stage again. Each stage is written to a temporary directory and moved into place, and the record is replaced atomically. One run at a time holds the lock. A directory with that name that is not a stage store is left unchanged.
+The store holds one result per stage. Going back to an earlier parameter value runs the stage again. Each stage is written to a temporary directory and moved into place, and the record is replaced atomically. One run at a time holds the lock. A directory with that name that is not a stage store is left unchanged. A first run that stops before it writes `record.json` leaves only the lock and temporary `staged-` entries, and the next run recovers that directory.
 
 The digests detect damage. They do not prove who wrote a file, because anyone who can edit the store can also edit the record. The MCP tools refuse to write there. The store can be deleted at any time, and the next run rebuilds it. The manifest keeps the latest report under `latest_solve_verification`.
+
+After `isogaze run` takes the lock, it replaces that report with an `unfinished-run` mark before it does anything else. Only a run that produces a report replaces the mark, so a refused, failed, cancelled or killed run never leaves an old pass as the current report. While the mark is there, `isogaze verify project.json` exits with 2 and `verify_report` returns `InvalidInput`. Neither falls back to the older `verification_report`. An unchanged run restores its report from the store.
 
 Mesh quality overrides are not part of the project. They live in the engineer's own state directory, so a copied project does not carry them. [Overrides](../pipeline/connectors.md#accept-a-mesh-that-fails-its-limits)
 

@@ -147,8 +147,11 @@ impl Project {
     fn run(&self, label: &str, reran: &[&str], launched: &[&str]) -> Value {
         let (output, launches) = self.attempt();
         let message = String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success(), "{label}: {message}");
-        let summary: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let summary: Value = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|error| panic!("{label}: {error}: {message}"));
+        let failed = summary["result"]["verification_verdict"] == "fail";
+        let expected = if failed { 7 } else { 0 };
+        assert_eq!(output.status.code(), Some(expected), "{label}: {message}");
         let stages = summary["stages"].as_array().unwrap();
         let names: Vec<_> = stages
             .iter()
@@ -167,6 +170,17 @@ impl Project {
         assert_eq!(ran, reran, "{label}");
         assert_eq!(launches, launched, "{label}");
         summary
+    }
+
+    fn assert_no_current_report(&self) {
+        let output = self
+            .command()
+            .arg("verify")
+            .arg(self.manifest())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "");
     }
 
     fn accept_mesh(&self, answer: impl FnOnce(&str) -> String) -> (bool, String) {
@@ -300,6 +314,7 @@ fn a_change_reruns_only_the_stages_it_can_affect() {
         assert_eq!(output.status.code(), Some(5));
         assert!(String::from_utf8_lossy(&output.stderr).contains("deliberate failure"));
         assert_eq!(launches, [CALCULIX]);
+        project.assert_no_current_report();
         assert!(
             !fs::read_to_string(project.stage("record.json"))
                 .unwrap()
@@ -356,6 +371,7 @@ fn a_poor_mesh_stops_before_solve_until_an_engineer_accepts_it() {
         assert_eq!(output.status.code(), Some(7), "{message}");
         assert!(message.contains("fails its quality limits"), "{message}");
         assert_eq!(launches, launched);
+        project.assert_no_current_report();
         assert!(!project.stage("solve").exists());
         message
     };
@@ -479,4 +495,55 @@ fn a_solve_past_its_wall_time_says_so() {
     for seconds in ["0", "3601", "soon"] {
         assert_eq!(solve(seconds).status.code(), Some(2));
     }
+}
+
+#[test]
+fn a_solve_that_fails_verification_prints_its_summary_and_exits_7() {
+    let _containers = CONTAINERS.lock().unwrap_or_else(|error| error.into_inner());
+    if !tools_available(Solver::Calculix) {
+        return;
+    }
+    let project = Project::new("cantilever", Template::LinearCantilever.document());
+    let mut case: Value =
+        serde_json::from_slice(&fs::read(fixtures().join("phase06/cantilever.json")).unwrap())
+            .unwrap();
+    for (tolerance, code, verdict) in [(0.03, 0, "pass"), (1e-6, 7, "fail")] {
+        case["reference_relative_tolerance"] = json!(tolerance);
+        fs::write(project.path("beam.json"), case.to_string()).unwrap();
+        let result = project.path(&format!("{verdict}.json"));
+        let output = project
+            .command()
+            .arg("solve")
+            .arg(project.path("beam.json"))
+            .arg("--out")
+            .arg(&result)
+            .arg("--project")
+            .arg(project.manifest())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(code));
+        let summary: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(summary["verification_verdict"], verdict);
+        assert!(result.is_file());
+        let manifest: Value =
+            serde_json::from_slice(&fs::read(project.manifest()).unwrap()).unwrap();
+        assert_eq!(manifest["latest_solve_verification"]["verdict"], verdict);
+    }
+}
+
+#[test]
+fn a_run_recovers_from_an_interrupted_first_run() {
+    let project = Project::new("cantilever", Template::LinearCantilever.document());
+    fs::create_dir(project.stage("")).unwrap();
+    fs::write(project.stage("lock"), "").unwrap();
+    fs::create_dir(project.stage("staged-geometry")).unwrap();
+    fs::write(project.path("fail"), "").unwrap();
+    let mut command = project.command();
+    command.env("PATH", project.path("no-tools"));
+    let output = command.arg("run").arg(project.manifest()).output().unwrap();
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert!(!message.contains("not a stage store"), "{message}");
+    assert!(project.stage("record.json").is_file());
+    assert!(!project.stage("staged-geometry").exists());
+    assert!(project.stage("geometry").is_dir());
 }

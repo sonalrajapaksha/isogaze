@@ -105,12 +105,15 @@ pub fn cli_with(args: &[&str], configure: impl FnOnce(&mut Command)) -> Value {
         .env("ISOGAZE_WORKER_MEMORY_BYTES", TEST_ADAPTER_MEMORY_BYTES);
     configure(&mut command);
     let output = command.output().unwrap();
-    assert!(
-        output.status.success(),
+    let summary: Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
+    let failed = summary["verification_verdict"] == "fail";
+    assert_eq!(
+        output.status.code(),
+        Some(if failed { 7 } else { 0 }),
         "{args:?}: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    serde_json::from_slice(&output.stdout).unwrap()
+    summary
 }
 
 pub struct Client {

@@ -98,7 +98,7 @@ MCP `case_write` does the same for an agent.
 
 ### Solve one case
 
-`isogaze solve case.json --mesh polyMesh --out result.json` solves a version 2 case on an exported mesh. MCP `solve_run` takes the same mesh as `mesh`. A version 1 case takes no mesh. The command verifies the solution after the solver has stopped.
+`isogaze solve case.json --mesh polyMesh --out result.json` solves a version 2 case on an exported mesh. MCP `solve_run` takes the same mesh as `mesh`. A version 1 case takes no mesh. The command verifies the solution after the solver has stopped. It exits with 7 when the verdict is `fail`, after it has printed the summary and written the result and report. A `warn` verdict exits with 0.
 
 A version 2 mesh must meet the limits of the [mesh quality check](../science/verification.md#mesh-quality) before a solver starts. The command exits with 7 when it does not, and names each failed value and its limit. A version 1 case builds its own mesh and has no such gate, but its report still contains the check.
 
@@ -177,11 +177,11 @@ A request is limited to 16 KiB, a STEP file to 16 MiB, a `.geo` file to 1 MiB an
 
 `mesh` is a [mesh request](#mesh-request) and `case` a version 2 case. Both paths are relative and stay below the project directory. The solver of the mesh request must match the case. `wall_time_s` is optional and applies to the mesher and the solver separately.
 
-The command stores the report in the project, and `isogaze verify project.json` prints it. The JSON summary lists each stage with `reused` and its time, the mesher and solver time, and the overhead that remains.
+The command stores the report in the project, and `isogaze verify project.json` prints it. The JSON summary lists each stage with `reused` and its time, the mesher and solver time, and the overhead that remains. The command exits with 7 when the verdict is `fail`, after it has printed the summary and stored the report. A `warn` verdict exits with 0. A run that does not finish leaves [no current report](../projects/persistence.md#stage-store).
 
 ### Accept a mesh that fails its limits
 
-`isogaze run` stops before `Solve` with exit code 7 when the mesh fails a quality limit. An engineer who has reviewed the mesh can record an override:
+`isogaze run` stops before `Solve` with exit code 7 when the mesh fails a quality limit. In that case it prints no summary. An engineer who has reviewed the mesh can record an override:
 
 ```sh
 isogaze accept-mesh project.json --engineer "Name" --reason "Why this mesh is acceptable"
@@ -189,7 +189,7 @@ isogaze accept-mesh project.json --engineer "Name" --reason "Why this mesh is ac
 
 The command shows the mesh digest and the failed values, and asks for the first 12 characters of the digest. It refuses to run without an interactive terminal, and refuses a mesh that meets its limits. The record holds the name, reason, UTC time, failed values and full mesh digest. It is written to `mesh-overrides/<digest>.json` under `~/.isogaze`, or under `ISOGAZE_STATE_DIR` when that is set.
 
-An override covers one mesh. A mesh with another digest or other failed values needs its own. The report shows the record under `mesh_quality_override` and in its limitations. The mesh quality check still reads `fail`, and so does the report. Delete the file to withdraw an override.
+An override covers one mesh. A mesh with another digest or other failed values needs its own. The report shows the record under `mesh_quality_override` and in its limitations. The mesh quality check still reads `fail`, and so does the report, so the run still exits with 7. Delete the file to withdraw an override.
 
 Only `isogaze run` reads overrides. `isogaze solve` and the MCP tools never do. [Trust limits](../security/threat-model.md#mesh-quality-overrides)
 

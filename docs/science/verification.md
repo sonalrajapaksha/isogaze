@@ -329,11 +329,16 @@ treated as current. `isogaze verify` and `verify_report` refuse them, name the
 missing file and ask for a new solve. The project summary leaves out their
 verdict.
 
+`isogaze solve` and `isogaze run` print their summary and store the report
+before they exit. They exit with 7 when the verdict is `fail`, and with 0 for
+`pass` and `warn`.
+
 `isogaze solve` prints an attached verification report and verdict. Its
 optional `--out` artifact carries both, and `isogaze verify` reads the
 report from that artifact. With `--project`, the CLI stores the latest
 solver report in the manifest. MCP `solve_run` stores it in the active
 project as `latest_solve_verification`. The project report readers return
 the stored solver report when present. A later `verify_run` clears it, so
-the readers return the most recently stored report. The manual `verification_report`
+the readers return the most recently stored report. A pipeline run that does
+not finish leaves [no current report](../projects/persistence.md#stage-store). The manual `verification_report`
 extension remains bound to the active VTU source fingerprint.

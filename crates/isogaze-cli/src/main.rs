@@ -395,7 +395,7 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
 
 fn verify(args: &[String]) -> Result<(), CliError> {
     use isogaze_core::project::LoadedProject;
-    use isogaze_verify::{Verdict, VerificationReport, VerificationRequest};
+    use isogaze_verify::{VerificationReport, VerificationRequest};
 
     let (input, destination) = match args {
         [input] => (input, None),
@@ -449,7 +449,11 @@ fn verify(args: &[String]) -> Result<(), CliError> {
         serde_json::to_string_pretty(&report)
             .map_err(|error| CliError::invalid(error.to_string()))?
     );
-    if report.verdict == Verdict::Fail {
+    require_verified(&report)
+}
+
+fn require_verified(report: &isogaze_verify::VerificationReport) -> Result<(), CliError> {
+    if report.verdict == isogaze_verify::Verdict::Fail {
         return Err(CliError {
             code: EXIT_VERIFICATION_FAILED,
             message: "Verification failed".into(),
@@ -566,7 +570,7 @@ fn solve(args: &[String]) -> Result<(), CliError> {
             .map_err(|error| CliError::invalid(error.to_string()))?;
     }
     println!("{}", serde_json::json!(result.summary(destination)));
-    Ok(())
+    require_verified(&result.verification_report)
 }
 
 fn parse_wall_time(seconds: &str) -> Result<isogaze_pipeline::WallTime, CliError> {

@@ -1,4 +1,4 @@
-use crate::{CliError, EXIT_RUNTIME_IO, USAGE, product_budgets};
+use crate::{CliError, EXIT_RUNTIME_IO, USAGE, product_budgets, require_verified};
 use isogaze_agent::AgentScope;
 use isogaze_core::{
     graph::CancellationToken,
@@ -8,6 +8,7 @@ use isogaze_core::{
 use isogaze_pipeline::{
     DISK_BYTES, Docker, MEMORY_BYTES, OverrideStore, Pipeline, PipelineDocument, StageStore,
 };
+use isogaze_verify::VerificationReport;
 use std::{
     env,
     io::{BufRead, IsTerminal, Write},
@@ -20,26 +21,52 @@ const STATE_VARIABLE: &str = "ISOGAZE_STATE_DIR";
 const CONFIRMATION_CHARACTERS: usize = 12;
 const STORED_STAGES: u64 = 4;
 
-struct Project {
+struct Entry {
     loaded: LoadedProject,
-    pipeline: Pipeline,
-    overrides: OverrideStore,
-    stages: PathBuf,
+    document: PipelineDocument,
 }
 
-impl Project {
-    fn open(path: &str) -> Result<Self, CliError> {
+struct Project {
+    pipeline: Pipeline,
+    overrides: OverrideStore,
+}
+
+impl Entry {
+    fn read(path: &str) -> Result<Self, CliError> {
         let path = Path::new(path).canonicalize().map_err(runtime)?;
         let loaded = PreviewProject::load_safe(&path).map_err(CliError::from_project)?;
-        let directory = path.parent().unwrap_or(Path::new("/"));
-        let extension = |name| loaded.project.extensions.get(name);
-        let document: PipelineDocument = extension(PIPELINE_EXTENSION)
+        let document = loaded
+            .project
+            .extensions
+            .get(PIPELINE_EXTENSION)
             .ok_or_else(|| CliError::invalid("the project has no pipeline entry"))
             .and_then(|json| {
                 serde_json::from_str(&json)
                     .map_err(|error| CliError::invalid(format!("pipeline: {error}")))
             })?;
-        let agent_writable = extension(SCOPE_EXTENSION)
+        Ok(Self { loaded, document })
+    }
+
+    fn store(&self) -> Result<StageStore, CliError> {
+        StageStore::open(&StageStore::path_for(&self.loaded.project_path))
+            .map_err(CliError::from_case)
+    }
+
+    fn mark_unfinished(&self) -> Result<(), CliError> {
+        VerificationReport::mark_unfinished_run(
+            self.loaded.project.clone(),
+            &self.loaded.project_path,
+        )
+        .map_err(|error| CliError::invalid(error.to_string()))
+    }
+
+    fn open(&self) -> Result<Project, CliError> {
+        let directory = self.loaded.project_path.parent().unwrap_or(Path::new("/"));
+        let agent_writable = self
+            .loaded
+            .project
+            .extensions
+            .get(SCOPE_EXTENSION)
             .map(|json| serde_json::from_str::<AgentScope>(&json))
             .transpose()
             .map_err(|error| CliError::invalid(format!("agent_scope: {error}")))?
@@ -48,19 +75,13 @@ impl Project {
             .into_iter()
             .map(|root| directory.join(root))
             .collect();
-        Ok(Self {
-            pipeline: Pipeline::new(&document, directory).map_err(CliError::from_case)?,
+        Ok(Project {
+            pipeline: Pipeline::new(&self.document, directory).map_err(CliError::from_case)?,
             overrides: OverrideStore::new(
                 state_directory()?.join("mesh-overrides"),
                 agent_writable,
             ),
-            stages: StageStore::path_for(&path),
-            loaded,
         })
-    }
-
-    fn store(&self) -> Result<StageStore, CliError> {
-        StageStore::open(&self.stages).map_err(CliError::from_case)
     }
 }
 
@@ -70,6 +91,9 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
         [path, flag, output] if flag == "--out" => (path, Some(PathBuf::from(output))),
         _ => return Err(CliError::invalid(USAGE)),
     };
+    let entry = Entry::read(path)?;
+    let store = entry.store()?;
+    entry.mark_unfinished()?;
     if let Some(output) = &output
         && output.symlink_metadata().is_ok()
     {
@@ -78,7 +102,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
             output.display()
         )));
     }
-    let project = Project::open(path)?;
+    let project = entry.open()?;
     let budgets = product_budgets()?;
     let _lease = budgets
         .reserve(
@@ -90,7 +114,6 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
             "pipeline tools and stored stages",
         )
         .map_err(CliError::from_admission)?;
-    let store = project.store()?;
     let token = CancellationToken::default();
     let run = project
         .pipeline
@@ -108,9 +131,9 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
             .map_err(CliError::from_case)?;
     }
     let latest =
-        PreviewProject::load_safe(&project.loaded.project_path).map_err(CliError::from_project)?;
-    run.result
-        .verification_report
+        PreviewProject::load_safe(&entry.loaded.project_path).map_err(CliError::from_project)?;
+    let verification_report = run.result.verification_report.clone();
+    verification_report
         .store_solver_project(latest.project, &latest.project_path)
         .map_err(|error| CliError::invalid(error.to_string()))?;
     println!(
@@ -126,7 +149,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
             "result": run.result.summary(output),
         })
     );
-    Ok(())
+    require_verified(&verification_report)
 }
 
 pub(crate) fn accept_mesh(args: &[String]) -> Result<(), CliError> {
@@ -142,10 +165,11 @@ pub(crate) fn accept_mesh(args: &[String]) -> Result<(), CliError> {
             "a mesh quality override needs an engineer at an interactive terminal",
         ));
     }
-    let project = Project::open(path)?;
+    let entry = Entry::read(path)?;
+    let project = entry.open()?;
     let refused = project
         .pipeline
-        .refused_mesh(&project.store()?, &CancellationToken::default())
+        .refused_mesh(&entry.store()?, &CancellationToken::default())
         .map_err(CliError::from_case)?
         .ok_or_else(|| {
             CliError::invalid("the stored mesh meets its quality limits and needs no override")

@@ -561,3 +561,104 @@ fn a_cancelled_mesh_leaves_no_container_and_no_output() {
         assert!(!project.root.join(left).exists(), "{left}");
     }
 }
+
+fn passing_report(project: &Project) -> Value {
+    let corpus = fs::read_to_string(fixtures().join("phase-06/verification.jsonl")).unwrap();
+    let clean: Value = serde_json::from_str(corpus.lines().next().unwrap()).unwrap();
+    let request = project.root.join("request.json");
+    let source = isogaze_core::project::sha256_file(&project.source).unwrap();
+    fs::write(
+        &request,
+        json!({
+            "result":{"id":"pipe","source_sha256":source,"source_generation":1},
+            "provenance":{"case_id":"pipe","solver_version":"2412"},
+            "inputs":clean["inputs"],
+            "thresholds":{
+                "kind":"simple-foam-laminar-duct",
+                "convergence":{
+                    "initial_residual_max":{"p":1e-5,"Ux":1e-5},
+                    "monitor_relative_span_max":{"volume_flow":0.001},
+                    "monitor_window":3,
+                },
+                "mesh":{
+                    "minimum_volume_m3":0.0,"maximum_non_orthogonality_deg":65.0,
+                    "maximum_skewness":4.0,"maximum_aspect_ratio":10.0,
+                },
+                "conservation":{
+                    "declared_inflow_kg_s":std::f64::consts::FRAC_PI_8,"relative":1e-6,
+                },
+                "bounds":{
+                    "absolute_pressure_max_pa":200000.0,"temperature_max_k":null,
+                    "velocity_max_m_s":null,
+                },
+                "reference":{"absolute":1e-12,"relative":0.01},
+            },
+        })
+        .to_string(),
+    )
+    .unwrap();
+    cli(&["verify", request.to_str().unwrap()])
+}
+
+#[test]
+fn a_run_that_does_not_finish_leaves_no_current_pass() {
+    let project = Project::new();
+    mesh_source(&project, "cantilever", 0.02);
+    let passing = passing_report(&project);
+    assert_eq!(passing["verdict"], "pass");
+    let case = project.root.join("case.json");
+    let template = isogaze_pipeline::Template::LinearCantilever.document();
+    fs::write(project.root.join("existing.json"), "").unwrap();
+    let mut client = Client::open(&project);
+    let manifest = project.manifest.to_str().unwrap();
+    let verify = || {
+        Command::new(env!("CARGO_BIN_EXE_isogaze"))
+            .args(["verify", manifest])
+            .output()
+            .unwrap()
+    };
+    for (label, force, options, code) in [
+        ("missing tools", "-50.0", vec![], 5),
+        ("refused case", "0.0", vec![], 2),
+        ("refused output", "-50.0", vec!["--out", "existing.json"], 2),
+    ] {
+        fs::write(&case, template).unwrap();
+        let mut document: Value =
+            serde_json::from_slice(&fs::read(&project.manifest).unwrap()).unwrap();
+        document["pipeline"] =
+            json!({"version":1,"mesh":"cantilever-request.json","case":"case.json"});
+        document["verification_report"] = passing.clone();
+        document["latest_solve_verification"] = passing.clone();
+        fs::write(&project.manifest, document.to_string()).unwrap();
+        assert!(verify().status.success());
+        assert_eq!(client.tool("verify_report", json!({}))["verdict"], "pass");
+
+        fs::write(&case, template.replace("-100.0", force)).unwrap();
+        let run = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+            .current_dir(&project.root)
+            .args(["run", manifest])
+            .args(options)
+            .env("PATH", project.root.join("no-tools"))
+            .env(
+                "ISOGAZE_MEMORY_BUDGET_BYTES",
+                SOLVER_TEST_MEMORY_BUDGET_BYTES,
+            )
+            .output()
+            .unwrap();
+        let message = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(run.status.code(), Some(code), "{label}: {message}");
+
+        let verified = verify();
+        assert_eq!(verified.status.code(), Some(2), "{label}");
+        assert_eq!(String::from_utf8_lossy(&verified.stdout), "", "{label}");
+        assert!(String::from_utf8_lossy(&verified.stderr).contains("did not finish"));
+        let read = client.request("tools/call", json!({"name":"verify_report","arguments":{}}));
+        assert_eq!(read["isError"], true, "{label}: {read}");
+        assert_eq!(read["structuredContent"]["code"], "InvalidInput", "{read}");
+        let summary = client.tool("project_read", json!({}));
+        assert!(
+            summary.get("latest_solve_verification_verdict").is_none(),
+            "{label}: {summary}"
+        );
+    }
+}

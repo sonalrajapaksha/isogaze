@@ -35,12 +35,15 @@ PROBLEMS = {
 }
 
 
+VERIFICATION_FAILED = 7
+
+
 def isogaze(binary, *arguments):
     environment = dict(os.environ, ISOGAZE_MEMORY_BUDGET_BYTES="1073741824")
     result = subprocess.run(
         [binary, *map(str, arguments)], capture_output=True, text=True, env=environment
     )
-    if result.returncode:
+    if result.returncode not in (0, VERIFICATION_FAILED):
         sys.exit(f"{' '.join(map(str, arguments))}: {result.stderr.strip()}")
     return result.stdout
 

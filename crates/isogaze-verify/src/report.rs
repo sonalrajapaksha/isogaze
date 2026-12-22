@@ -19,6 +19,7 @@ use crate::{
 
 const REPORT_VERSION: u32 = 1;
 const CALCULIX_FORCE_TABLE: &str = "beam.dat";
+const UNFINISHED_RUN: &str = "unfinished-run";
 const MESH_QUALITY_CHECKS: [&str; 2] = ["cfd.mesh-quality", "fea.mesh-quality"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -123,6 +124,10 @@ pub enum ReportError {
     KindMismatch,
     #[error("Verification requires a result ID, source digest, case ID and solver version")]
     InvalidIdentity,
+    #[error(
+        "The last pipeline run did not finish, so the project has no current report. Run the pipeline again"
+    )]
+    UnfinishedRun,
     #[error("The report does not match the project's current result source")]
     SourceMismatch,
     #[error(
@@ -304,10 +309,25 @@ impl VerificationReport {
             .extensions
             .get(SOLVER_EXTENSION)
             .ok_or(ReportError::MissingReport)?;
+        let stored: Value = serde_json::from_str(&json)?;
+        if stored == UNFINISHED_RUN {
+            return Err(ReportError::UnfinishedRun);
+        }
         let report =
-            serde_json::from_str::<Option<Self>>(&json)?.ok_or(ReportError::MissingReport)?;
+            serde_json::from_value::<Option<Self>>(stored)?.ok_or(ReportError::MissingReport)?;
         report.validate_solver_report()?;
         Ok(report)
+    }
+
+    pub fn mark_unfinished_run(
+        mut project: PreviewProject,
+        path: &Path,
+    ) -> Result<(), ReportError> {
+        project
+            .extensions
+            .insert(SOLVER_EXTENSION, &serde_json::to_string(UNFINISHED_RUN)?)?;
+        project.save_atomic(path)?;
+        Ok(())
     }
 
     pub fn store_solver_project(
