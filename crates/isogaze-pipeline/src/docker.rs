@@ -1,10 +1,11 @@
 use crate::{
     Case, DISK_BYTES, MEMORY_BYTES, PreparedCase, Progress, ProgressParser, Provenance, SolveError,
-    SolveLimits, SolveResult, Solver, calculix, openfoam, prepared::Setup, verification,
+    SolveLimits, SolveResult, Solver, calculix, openfoam,
+    prepared::Setup,
+    verification::{self, ResultSources},
 };
 use isogaze_core::{
     graph::{CancellationToken, StageOperation},
-    project::sha256_file,
     resources::{ContainmentPolicy, MeasuredOutcome, SupervisedOutcome, supervise_process_with_io},
 };
 use std::{
@@ -192,11 +193,14 @@ impl Docker {
             container_peak_bytes,
         } = run;
         let generation = stage.content_signature().max(1);
-        let (dataset, evidence, source_digest) = match &case.setup {
-            Setup::Flow(setup) => openfoam::read(setup, &work, &log, generation)?,
+        let (dataset, evidence, sources) = match &case.setup {
+            Setup::Flow(setup) => {
+                let (dataset, evidence, digest) = openfoam::read(setup, &work, &log, generation)?;
+                (dataset, evidence, ResultSources::single(digest))
+            }
             Setup::Solid(setup) => {
                 let (dataset, evidence) = calculix::read(setup, &work, &log, generation)?;
-                (dataset, evidence, sha256_file(work.join("beam.frd"))?)
+                (dataset, evidence, ResultSources::calculix(&work)?)
             }
         };
         let mut parser = ProgressParser::default();
@@ -215,8 +219,9 @@ impl Docker {
                 )?,
             ),
         };
+        let supporting_sha256 = sources.supporting_sha256().clone();
         let verification_report =
-            verification::report(case, thresholds, inputs, source_digest, generation)?;
+            verification::report(case, thresholds, inputs, sources, generation)?;
         if cancellation.is_cancelled() {
             return Err(SolveError::Cancelled);
         }
@@ -237,6 +242,7 @@ impl Docker {
                 wall_time_limit_ms: limits.wall_time.as_millis(),
                 case: case.document.clone(),
                 mesh_sha256: case.mesh_sha256.clone(),
+                supporting_sha256,
                 exit_code,
                 solver_wall_ms,
                 connector_wall_ms: started.elapsed().as_millis().saturating_sub(solver_wall_ms),

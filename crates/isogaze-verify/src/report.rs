@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 use isogaze_core::project::{
     LoadedProject, PreviewProject, ProjectError, SOLVE_VERIFICATION_EXTENSION as SOLVER_EXTENSION,
@@ -18,12 +18,15 @@ use crate::{
 };
 
 const REPORT_VERSION: u32 = 1;
+const CALCULIX_FORCE_TABLE: &str = "beam.dat";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ResultIdentity {
     pub id: String,
     pub source_sha256: String,
     pub source_generation: u64,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub supporting_sha256: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -109,6 +112,10 @@ pub enum ReportError {
     InvalidIdentity,
     #[error("The report does not match the project's current result source")]
     SourceMismatch,
+    #[error(
+        "The stored solver report does not record the SHA-256 of {0}, so its evidence cannot be identified. Solve the case again"
+    )]
+    MissingSourceDigest(&'static str),
     #[error("The project has no verification report")]
     MissingReport,
     #[error("The verification report has an unsupported version or an inconsistent verdict")]
@@ -123,11 +130,11 @@ impl VerificationRequest {
     pub fn run(&self) -> Result<VerificationReport, ReportError> {
         let identity = &self.result;
         if identity.id.trim().is_empty()
+            || !is_sha256(&identity.source_sha256)
             || !identity
-                .source_sha256
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit())
-            || identity.source_sha256.len() != 64
+                .supporting_sha256
+                .values()
+                .all(|digest| is_sha256(digest))
             || self.provenance.case_id.trim().is_empty()
             || self.provenance.solver_version.trim().is_empty()
         {
@@ -261,7 +268,7 @@ impl VerificationReport {
             .ok_or(ReportError::MissingReport)?;
         let report =
             serde_json::from_str::<Option<Self>>(&json)?.ok_or(ReportError::MissingReport)?;
-        report.validate()?;
+        report.validate_solver_report()?;
         Ok(report)
     }
 
@@ -270,7 +277,7 @@ impl VerificationReport {
         mut project: PreviewProject,
         path: &Path,
     ) -> Result<(), ReportError> {
-        self.validate()?;
+        self.validate_solver_report()?;
         project
             .extensions
             .insert(SOLVER_EXTENSION, &serde_json::to_string(self)?)?;
@@ -288,6 +295,20 @@ impl VerificationReport {
         Ok(())
     }
 
+    pub fn validate_solver_report(&self) -> Result<(), ReportError> {
+        self.validate()?;
+        if self.kind == ResultKind::CalculixLinearCantilever
+            && !self
+                .result
+                .supporting_sha256
+                .get(CALCULIX_FORCE_TABLE)
+                .is_some_and(|digest| is_sha256(digest))
+        {
+            return Err(ReportError::MissingSourceDigest(CALCULIX_FORCE_TABLE));
+        }
+        Ok(())
+    }
+
     fn validate_for_project(&self, loaded: &LoadedProject) -> Result<(), ReportError> {
         self.validate()?;
         if !loaded.source_fingerprint_matches
@@ -297,6 +318,10 @@ impl VerificationReport {
         }
         Ok(())
     }
+}
+
+fn is_sha256(digest: &str) -> bool {
+    digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 fn record<T: Serialize>(

@@ -418,7 +418,7 @@ fn verify(args: &[String]) -> Result<(), CliError> {
             serde_json::from_value(value["verification_report"].clone())
                 .map_err(|error| CliError::invalid(error.to_string()))?;
         report
-            .validate()
+            .validate_solver_report()
             .map_err(|error| CliError::invalid(error.to_string()))?;
         report
     } else if destination.is_none() {

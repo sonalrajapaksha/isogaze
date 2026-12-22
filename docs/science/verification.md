@@ -274,8 +274,16 @@ exemption revisited. A full 3D pipe has no wedge patch, so all four equations
 are judged and its fluxes cover the whole cross section. CalculiX supplies nodal displacements, stresses and support
 reactions, and the exact applied loads, constraint sets and mesh geometry
 from the generated case. The report identity uses the SHA-256 of the raw
-VTU or FRD produced by the connector. It does not cover `beam.dat`, the source
-of the equilibrium residual.
+VTU or FRD produced by the connector as `source_sha256`. For CalculiX it also
+covers `beam.dat`, the source of the equilibrium residual. Its digest is in
+`supporting_sha256` in the report identity and in the result provenance, and
+the result `id` is derived from both digests. A change to either file changes
+the identity.
+
+CalculiX solver reports stored before this digest was recorded are not
+treated as current. `isogaze verify` and `verify_report` refuse them, name the
+missing file and ask for a new solve. The project summary leaves out their
+verdict.
 
 `isogaze solve` prints an attached verification report and verdict. Its
 optional `--out` artifact carries both, and `isogaze verify` reads the

@@ -38,6 +38,7 @@ pub use mesh_quality::MeshQuality;
 pub use prepared::PreparedCase;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     fs::File,
     io::{self, Write},
     path::Path,
@@ -323,6 +324,8 @@ pub struct Provenance {
     pub case: CaseDocument,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mesh_sha256: Option<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub supporting_sha256: BTreeMap<String, String>,
     pub exit_code: i32,
     pub solver_wall_ms: u128,
     pub connector_wall_ms: u128,

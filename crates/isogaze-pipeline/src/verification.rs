@@ -1,10 +1,11 @@
-use isogaze_core::project::sha256_bytes;
+use isogaze_core::project::{sha256_bytes, sha256_file};
 use isogaze_verify::{
     BalanceTolerance, CfdBounds, CfdConvergence, CfdMeshLimits, CfdThresholds, FeaBounds,
     FeaConvergence, FeaMeshLimits, FeaThresholds, ReferenceTolerance, ResultIdentity,
     SolverProvenance, VerificationInputs, VerificationReport, VerificationRequest,
     VerificationThresholds,
 };
+use std::{collections::BTreeMap, path::Path};
 
 use crate::{PreparedCase, SolveError, prepared::Setup, solid::Elements};
 
@@ -63,6 +64,51 @@ pub(crate) fn thresholds(case: &PreparedCase) -> VerificationThresholds {
     }
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct ResultSources {
+    primary_sha256: String,
+    supporting_sha256: BTreeMap<String, String>,
+}
+
+impl ResultSources {
+    pub(crate) fn single(primary_sha256: String) -> Self {
+        Self {
+            primary_sha256,
+            supporting_sha256: BTreeMap::new(),
+        }
+    }
+
+    pub(crate) fn calculix(work: &Path) -> Result<Self, SolveError> {
+        Ok(Self {
+            primary_sha256: sha256_file(work.join("beam.frd"))?,
+            supporting_sha256: [("beam.dat".into(), sha256_file(work.join("beam.dat"))?)].into(),
+        })
+    }
+
+    pub(crate) fn supporting_sha256(&self) -> &BTreeMap<String, String> {
+        &self.supporting_sha256
+    }
+
+    pub(crate) fn identity(self, source_generation: u64) -> ResultIdentity {
+        let id = if self.supporting_sha256.is_empty() {
+            self.primary_sha256.clone()
+        } else {
+            let files: String = self
+                .supporting_sha256
+                .iter()
+                .map(|(name, digest)| format!("{name} {digest}\n"))
+                .collect();
+            sha256_bytes(format!("{}\n{files}", self.primary_sha256).as_bytes())
+        };
+        ResultIdentity {
+            id,
+            source_sha256: self.primary_sha256,
+            source_generation,
+            supporting_sha256: self.supporting_sha256,
+        }
+    }
+}
+
 fn element_limits(elements: &Elements) -> FeaMeshLimits {
     FeaMeshLimits {
         minimum_scaled_jacobian: 0.2,
@@ -78,17 +124,13 @@ pub(crate) fn report(
     case: &PreparedCase,
     thresholds: VerificationThresholds,
     inputs: VerificationInputs,
-    source_sha256: String,
+    sources: ResultSources,
     generation: u64,
 ) -> Result<VerificationReport, SolveError> {
     let case_bytes = serde_json::to_vec(case.document())
         .map_err(|error| SolveError::Failed(error.to_string()))?;
     VerificationRequest {
-        result: ResultIdentity {
-            id: source_sha256.clone(),
-            source_sha256,
-            source_generation: generation,
-        },
+        result: sources.identity(generation),
         provenance: SolverProvenance {
             case_id: sha256_bytes(&case_bytes),
             solver_version: case.solver().version().into(),
@@ -126,6 +168,27 @@ mod tests {
             &element_limits(elements),
         )
         .verdict
+    }
+
+    #[test]
+    fn calculix_identity_covers_the_printed_forces() {
+        let work = tempfile::tempdir().unwrap();
+        let identity = |frd: &str, dat: &str| {
+            std::fs::write(work.path().join("beam.frd"), frd).unwrap();
+            std::fs::write(work.path().join("beam.dat"), dat).unwrap();
+            ResultSources::calculix(work.path()).unwrap().identity(1)
+        };
+        let original = identity("fields", "forces");
+        assert_eq!(identity("fields", "forces"), original);
+
+        let changed = identity("fields", "other forces");
+        assert_ne!(changed.id, original.id);
+        assert_ne!(changed.supporting_sha256, original.supporting_sha256);
+        assert_eq!(changed.source_sha256, original.source_sha256);
+        assert_ne!(identity("other fields", "forces").id, original.id);
+
+        std::fs::remove_file(work.path().join("beam.dat")).unwrap();
+        assert!(ResultSources::calculix(work.path()).is_err());
     }
 
     #[test]

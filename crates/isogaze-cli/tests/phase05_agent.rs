@@ -1339,7 +1339,51 @@ fn solver_results_match_cli_and_mcp() {
         );
         assert!(artifact["dataset"]["fields"].as_array().unwrap().len() >= 2);
         assert!(!artifact["log"].as_str().unwrap().is_empty());
+        if solver == Solver::Calculix {
+            let digest = &report["result"]["supporting_sha256"]["beam.dat"];
+            assert!(digest.is_string());
+            assert_eq!(
+                &artifact["provenance"]["supporting_sha256"]["beam.dat"],
+                digest
+            );
+            refuse_report_without_force_digest(&project, &mut client, artifact);
+        }
     }
+}
+
+fn refuse_report_without_force_digest(project: &Project, client: &mut Client, mut artifact: Value) {
+    let strip = |report: &mut Value| {
+        report["result"]
+            .as_object_mut()
+            .unwrap()
+            .remove("supporting_sha256")
+            .unwrap();
+    };
+    strip(&mut artifact["verification_report"]);
+    let old_artifact = project.root.join("old-artifact.json");
+    fs::write(&old_artifact, artifact.to_string()).unwrap();
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(&project.manifest).unwrap()).unwrap();
+    strip(&mut manifest["latest_solve_verification"]);
+    fs::write(&project.manifest, manifest.to_string()).unwrap();
+
+    for file in [&old_artifact, &project.manifest] {
+        let output = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+            .arg("verify")
+            .arg(file)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("SHA-256 of beam.dat"));
+    }
+    let refused = client.request(
+        "tools/call",
+        json!({"name":"verify_report", "arguments":{}}),
+    );
+    assert_eq!(refused["isError"], true);
+    assert_eq!(refused["structuredContent"]["code"], "InvalidInput");
+    let summary = client.tool("project_read", json!({}));
+    assert!(summary.get("latest_solve_verification_verdict").is_none());
 }
 
 #[test]

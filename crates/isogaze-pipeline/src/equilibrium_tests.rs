@@ -184,7 +184,7 @@ fn verdicts(case: &PreparedCase, forces: &[Vector]) -> (Verdict, Verdict, f64) {
         case,
         verification::thresholds(case),
         VerificationInputs::CalculixLinearCantilever(inputs),
-        "0".repeat(64),
+        verification::ResultSources::single("0".repeat(64)),
         1,
     )
     .unwrap();

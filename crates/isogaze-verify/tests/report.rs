@@ -1,9 +1,9 @@
 mod support;
 
 use isogaze_verify::{
-    BalanceTolerance, CfdBounds, CfdConvergence, CfdMeshLimits, CfdThresholds, ReferenceTolerance,
-    ResultIdentity, SolverProvenance, Verdict, VerificationInputs, VerificationRequest,
-    VerificationThresholds,
+    BalanceTolerance, CfdBounds, CfdConvergence, CfdMeshLimits, CfdThresholds, FeaBounds,
+    FeaConvergence, FeaMeshLimits, FeaThresholds, ReferenceTolerance, ReportError, ResultIdentity,
+    SolverProvenance, Verdict, VerificationInputs, VerificationRequest, VerificationThresholds,
 };
 
 #[test]
@@ -13,6 +13,7 @@ fn report_records_all_checks_and_preserves_failed_verdict() {
             id: "pipe-001".into(),
             source_sha256: "a".repeat(64),
             source_generation: 3,
+            supporting_sha256: Default::default(),
         },
         provenance: SolverProvenance {
             case_id: "pipe".into(),
@@ -64,4 +65,60 @@ fn report_records_all_checks_and_preserves_failed_verdict() {
     );
     request.inputs = VerificationInputs::CalculixLinearCantilever(support::fea());
     assert!(request.run().is_err());
+}
+
+#[test]
+fn solver_report_without_the_force_table_digest_is_refused() {
+    let mut request = VerificationRequest {
+        result: ResultIdentity {
+            id: "beam-001".into(),
+            source_sha256: "a".repeat(64),
+            source_generation: 1,
+            supporting_sha256: Default::default(),
+        },
+        provenance: SolverProvenance {
+            case_id: "beam".into(),
+            solver_version: "2.23".into(),
+        },
+        inputs: VerificationInputs::CalculixLinearCantilever(support::fea()),
+        thresholds: VerificationThresholds::CalculixLinearCantilever(FeaThresholds {
+            convergence: FeaConvergence {
+                residual_force_max_n: 0.001,
+            },
+            mesh: FeaMeshLimits {
+                minimum_scaled_jacobian: 0.2,
+                maximum_aspect_ratio: 20.0,
+                maximum_distortion: 0.5,
+            },
+            conservation: BalanceTolerance {
+                absolute: 1e-4,
+                relative: 1e-4,
+            },
+            bounds: FeaBounds {
+                maximum_displacement_ratio: 0.01,
+            },
+            reference: ReferenceTolerance {
+                absolute: 1e-12,
+                relative: 0.03,
+            },
+        }),
+    };
+    let older = request.run().unwrap();
+    older.validate().unwrap();
+    assert!(matches!(
+        older.validate_solver_report(),
+        Err(ReportError::MissingSourceDigest("beam.dat"))
+    ));
+
+    request
+        .result
+        .supporting_sha256
+        .insert("beam.dat".into(), "b".repeat(64));
+    request.run().unwrap().validate_solver_report().unwrap();
+
+    request
+        .result
+        .supporting_sha256
+        .insert("beam.dat".into(), "not a digest".into());
+    assert!(matches!(request.run(), Err(ReportError::InvalidIdentity)));
 }
