@@ -38,3 +38,9 @@ This command returned exit 0 with empty output on the merge. There is no file di
 ```sh
 git diff --exit-code 45d0a08 HEAD -- crates/isogaze-core crates/isogaze-agent crates/isogaze-verify crates/isogaze-pipeline
 ```
+
+## Checks
+
+The full CLI run on the first integration passed 117 tests, including concurrent desktop and CLI saves, process interruption, and both external-agent study fixtures. Host and Windows-target Clippy passed with warnings denied. The native smoke passed keyboard focus, exact workflow, cancellation, safe save and reopen, and exact exports. Formatting and specifications passed.
+
+The final full desktop suite will run after the authorized follow-up merge. Runner sources and the first integration logs are in the handoff under `reviews/proposal-session-merge/`.
