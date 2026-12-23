@@ -332,3 +332,98 @@ fn joined_filters_match_serial_for_gradient_streamlines_and_contour_of_slice() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn interrupted_workers_retry_once_and_publish_only_complete_runs() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempdir().unwrap();
+    let root = directory.path();
+    let input = root.join("surface.vtu");
+    let output = root.join("result.vtu");
+    let picture = root.join("result.png");
+    let launcher = root.join("launch");
+    let attempts = root.join("attempts");
+    let plan = root.join("plan.json");
+    write_dataset(
+        &input,
+        Format::Vtu,
+        &patch(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            vec![1, 2, 3],
+            vec![0, 1, 2],
+        ),
+    )
+    .unwrap();
+
+    fs::write(
+        &launcher,
+        r#"#!/bin/sh
+mode="$1"
+attempts="$2"
+program="$3"
+request="$(cat)"
+case "$request" in
+    *'"operation":"raster"'*) stage=raster ;;
+    *) stage=filter ;;
+esac
+first=false
+if [ ! -s "$attempts" ]; then first=true; fi
+printf '%s\n' "$stage" >> "$attempts"
+case "$mode:$stage:$first" in
+    first:filter:true|always:filter:*|picture:raster:*) exit 75 ;;
+esac
+printf '%s\n' "$request" | "$program" partition-worker
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
+
+    for (mode, expected, success) in [
+        ("first", "filter\nfilter\n", true),
+        ("always", "filter\nfilter\n", false),
+        ("picture", "filter\nraster\nraster\n", false),
+    ] {
+        fs::write(&attempts, []).unwrap();
+        fs::write(&output, b"prior bytes").unwrap();
+        let picture_request =
+            (mode == "picture").then(|| json!({"path":picture,"width":64,"height":64}));
+        fs::write(&plan, serde_json::to_vec(&json!({
+            "version":1,"output":output,"picture":picture_request,
+            "partitions":[{
+                "source":input, "ssh":{
+                    "command":[launcher.to_str().unwrap(), mode, attempts.to_str().unwrap(), env!("CARGO_BIN_EXE_isogaze")],
+                    "host":"local-test", "executable":"isogaze"
+                }
+            }]
+        })).unwrap()).unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+            .arg("partition")
+            .arg(&plan)
+            .output()
+            .unwrap();
+        assert_eq!(
+            result.status.success(),
+            success,
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(fs::read_to_string(&attempts).unwrap(), expected);
+        if success {
+            assert_eq!(
+                read_mesh(&output, Format::Vtu, 1)
+                    .unwrap()
+                    .cells
+                    .types
+                    .len(),
+                1
+            );
+        } else {
+            assert!(String::from_utf8_lossy(&result.stderr).contains("failed after one restart"));
+            assert!(result.stdout.is_empty());
+            assert_eq!(fs::read(&output).unwrap(), b"prior bytes");
+            assert!(!picture.exists());
+        }
+    }
+}

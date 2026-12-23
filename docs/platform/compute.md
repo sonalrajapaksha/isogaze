@@ -54,3 +54,8 @@ Add `"ssh":{"command":["ssh","-o","BatchMode=yes"],"host":"engineer@worker1","ex
 to an entry to run it on a nominated host. Use the source path as seen by
 that host and the same Isogaze protocol version on all workers.
 Several real computers were not tested.
+
+A disconnected worker is restarted once with the same request. A second
+interruption identifies the failing partition and ends the run. A worker
+that responds with a dataset or filter error ends the run immediately.
+Mesh and picture outputs are published after all partition work completes.

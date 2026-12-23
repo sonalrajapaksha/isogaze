@@ -260,7 +260,45 @@ pub(super) fn worker() -> Result<(), CliError> {
     write(&mut io::stdout().lock(), &reply)
 }
 
+enum WorkerFailure {
+    Interrupted(CliError),
+    Refused(CliError),
+}
+
 fn process(part: &Partition, work: Work) -> Result<Reply, CliError> {
+    let request = Message {
+        version: VERSION,
+        work,
+    };
+    let endpoint = part.ssh.as_ref().map_or("local", |ssh| ssh.host.as_str());
+    match attempt(part, &request) {
+        Ok(reply) => Ok(reply),
+        Err(WorkerFailure::Refused(failure)) => Err(error(format!(
+            "partition {} on {endpoint} refused the request: {}",
+            part.source.display(),
+            failure.message
+        ))),
+        Err(WorkerFailure::Interrupted(first)) => match attempt(part, &request) {
+            Ok(reply) => Ok(reply),
+            Err(second) => {
+                let failure = match second {
+                    WorkerFailure::Interrupted(failure) | WorkerFailure::Refused(failure) => {
+                        failure
+                    }
+                };
+                Err(error(format!(
+                    "partition {} on {endpoint} failed after one restart: {} (first attempt: {})",
+                    part.source.display(),
+                    failure.message,
+                    first.message
+                )))
+            }
+        },
+    }
+}
+
+fn attempt(part: &Partition, request: &Message) -> Result<Reply, WorkerFailure> {
+    let interrupted = |error_value: io::Error| WorkerFailure::Interrupted(error(error_value));
     let mut command = if let Some(ssh) = &part.ssh {
         let mut command = Command::new(&ssh.command[0]);
         command
@@ -270,45 +308,41 @@ fn process(part: &Partition, work: Work) -> Result<Reply, CliError> {
             .arg(&ssh.executable);
         command
     } else {
-        Command::new(std::env::current_exe().map_err(error)?)
+        Command::new(std::env::current_exe().map_err(interrupted)?)
     };
     let mut child = command
         .arg("partition-worker")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
-        .map_err(error)?;
+        .map_err(interrupted)?;
     let outcome = (|| {
         let mut stdin = child
             .stdin
             .take()
             .ok_or_else(|| error("worker stdin unavailable"))?;
-        write(
-            &mut stdin,
-            &Message {
-                version: VERSION,
-                work,
-            },
-        )?;
+        write(&mut stdin, request)?;
         drop(stdin);
         let stdout = child
             .stdout
             .take()
             .ok_or_else(|| error("worker stdout unavailable"))?;
-        let reply: Reply = read(io::BufReader::new(stdout))?;
-        if let Reply::Failed { error: message } = reply {
-            return Err(error(message));
-        }
-        Ok(reply)
+        read::<Reply>(io::BufReader::new(stdout))
     })();
     if outcome.is_err() {
         let _ = child.kill();
     }
-    let status = child.wait().map_err(error)?;
+    let status = child.wait().map_err(interrupted)?;
     match outcome {
+        Ok(Reply::Failed { error: failure }) => Err(WorkerFailure::Refused(error(failure))),
         Ok(reply) if status.success() => Ok(reply),
-        Ok(_) => Err(error(format!("partition worker ended with {status}"))),
-        Err(error) => Err(error),
+        Ok(_) => Err(WorkerFailure::Interrupted(error(format!(
+            "partition worker ended with {status}"
+        )))),
+        Err(problem) => Err(WorkerFailure::Interrupted(error(format!(
+            "partition worker ended with {status}: {}",
+            problem.message
+        )))),
     }
 }
 
@@ -361,7 +395,7 @@ fn surface_piece(surface: &Dataset, start: usize, end: usize) -> Result<Dataset,
     .map_err(error)
 }
 
-fn picture(data: &Dataset, spec: &Picture, partitions: &[Partition]) -> Result<(), CliError> {
+fn picture(data: &Dataset, spec: &Picture, partitions: &[Partition]) -> Result<Vec<u8>, CliError> {
     dims(spec.width, spec.height)?;
     let (_, surface) = extract_surface(data).map_err(error)?;
     if surface
@@ -419,15 +453,7 @@ fn picture(data: &Dataset, spec: &Picture, partitions: &[Partition]) -> Result<(
             }
         }
     }
-    script::write_picture(
-        &spec.path,
-        &rgb,
-        spec.width as u32,
-        spec.height as u32,
-        data,
-        Path::new(""),
-        1,
-    )
+    Ok(rgb)
 }
 
 fn safe_ssh(ssh: &Ssh) -> bool {
@@ -512,13 +538,26 @@ pub(super) fn run(path: &Path) -> Result<(), CliError> {
             Ok(json!({"name": field.name, "association": field.association, "value": value}))
         })
         .collect::<Result<Vec<_>, CliError>>()?;
+    let picture = plan
+        .picture
+        .as_ref()
+        .map(|spec| picture(&result, spec, &plan.partitions))
+        .transpose()?;
     if let Some(output) = plan.output {
         let format =
             Format::detect(&output).ok_or_else(|| error("unknown partition result format"))?;
         write_dataset(&output, format, &result).map_err(error)?;
     }
-    if let Some(spec) = plan.picture {
-        picture(&result, &spec, &plan.partitions)?;
+    if let (Some(spec), Some(rgb)) = (plan.picture, picture) {
+        script::write_picture(
+            &spec.path,
+            &rgb,
+            spec.width as u32,
+            spec.height as u32,
+            &result,
+            Path::new(""),
+            1,
+        )?;
     }
     println!(
         "{}",
