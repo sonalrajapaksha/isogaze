@@ -8,6 +8,7 @@ use crate::project_persistence::{
     WaitingAutosave,
 };
 use crate::quit;
+use crate::session::SessionId;
 use isogaze_core::project::ManifestExtensions;
 
 const AUTOSAVE_AFTER: Duration = Duration::from_secs(15);
@@ -54,7 +55,12 @@ struct PendingSave {
 struct PendingAutosave {
     job_id: u64,
     view: PreviewProject,
-    discard_for: Option<Leaving>,
+    discard_for: Option<Discard>,
+}
+
+struct Discard {
+    view: Option<PreviewProject>,
+    then: Leaving,
 }
 
 #[derive(Default)]
@@ -74,14 +80,14 @@ pub(super) struct ProjectSession {
     recovering: BTreeMap<u64, PathBuf>,
     baseline: Option<PreviewProject>,
     discarded: Option<PreviewProject>,
-    undo_due: bool,
+    undo_due: Option<SessionId>,
     baseline_due: bool,
     restored: bool,
     save: Option<PendingSave>,
     autosave: Option<PendingAutosave>,
     autosaved: Option<PreviewProject>,
     refused_autosaves: u32,
-    discard: Option<(u64, Leaving)>,
+    discard: Option<(u64, Discard)>,
     changed_since: Option<Instant>,
     next_autosave: Option<Instant>,
     next_check: Option<Instant>,
@@ -356,22 +362,31 @@ impl DesktopApp {
                     self.stay(Some(leaving));
                 }
             },
-            UnsavedChoice::Discard => self.discard_and_leave(leaving),
+            UnsavedChoice::Discard => self.discard_and_leave(Discard {
+                view: self.view(),
+                then: leaving,
+            }),
         }
     }
 
-    fn leave_discarded(&mut self, leaving: Leaving) {
-        self.session.discarded = self.view();
-        self.session.undo_due = true;
-        self.leave(leaving);
+    fn leave_discarded(&mut self, discard: Discard) {
+        if self.view() != discard.view && self.has_unsaved_work() {
+            self.session.question.get_or_insert(discard.then);
+            return;
+        }
+        self.session.discarded = discard.view;
+        self.session.undo_due = Some(self.jobs.session());
+        self.leave(discard.then);
     }
 
     pub(super) fn undo_discarded(&mut self) {
-        if !self.session.undo_due || self.session.may_close || self.another_open_is_pending() {
+        if self.session.may_close || self.another_open_is_pending() {
             return;
         }
-        self.session.undo_due = false;
-        if self.session.discarded != self.view() {
+        let Some(session) = self.session.undo_due.take() else {
+            return;
+        };
+        if session != self.jobs.session() || self.session.discarded != self.view() {
             return;
         }
         if self.session.restored {
@@ -413,12 +428,9 @@ impl DesktopApp {
         save.into_iter()
             .chain(self.pending_decisions.keys())
             .chain(self.session.recovering.keys())
-            .map(|job_id| {
-                self.jobs
-                    .label(*job_id)
-                    .unwrap_or("Earlier work")
-                    .to_owned()
-            })
+            .copied()
+            .chain(self.jobs.active_exports())
+            .map(|job_id| self.jobs.label(job_id).unwrap_or("Earlier work").to_owned())
             .collect()
     }
 
@@ -447,6 +459,10 @@ impl DesktopApp {
     }
 
     pub(super) fn fail_job(&mut self, job_id: u64, error: &str) -> bool {
+        if self.jobs.is_export(job_id) {
+            self.session.closing = false;
+            return false;
+        }
         let failed = || AutosaveRefusal::Failed(error.to_owned());
         let is = |job: Option<u64>| job == Some(job_id);
         let checked = [&self.session.viewed, &self.session.reviewed]
@@ -496,21 +512,21 @@ impl DesktopApp {
         }
     }
 
-    fn discard_and_leave(&mut self, leaving: Leaving) {
+    fn discard_and_leave(&mut self, discard: Discard) {
         if let Some(autosave) = &mut self.session.autosave {
-            autosave.discard_for = Some(leaving);
+            autosave.discard_for = Some(discard);
             return;
         }
         let Some((file, autosave)) = self.session.file.clone().zip(self.session.own_autosave)
         else {
-            self.leave_discarded(leaving);
+            self.leave_discarded(discard);
             return;
         };
         match self.jobs.submit_delete_autosave(file.path, autosave) {
-            Ok(job_id) => self.session.discard = Some((job_id, leaving)),
+            Ok(job_id) => self.session.discard = Some((job_id, discard)),
             Err(error) => {
                 self.report_autosave_problem(&AutosaveRefusal::Failed(error));
-                self.leave_discarded(leaving);
+                self.leave_discarded(discard);
             }
         }
     }
@@ -524,10 +540,10 @@ impl DesktopApp {
             Err(refusal) => self.report_autosave_problem(&refusal),
             Ok(()) => self.check_health(),
         }
-        if let Some((_, leaving)) = self.session.discard.take_if(|(job, _)| *job == job_id) {
+        if let Some((_, discard)) = self.session.discard.take_if(|(job, _)| *job == job_id) {
             self.session.own_autosave = None;
             self.session.autosaved = None;
-            self.leave_discarded(leaving);
+            self.leave_discarded(discard);
         }
     }
 
@@ -604,8 +620,8 @@ impl DesktopApp {
                 self.check_health();
             }
         }
-        if let Some(leaving) = autosave.discard_for {
-            self.discard_and_leave(leaving);
+        if let Some(discard) = autosave.discard_for {
+            self.discard_and_leave(discard);
         }
     }
 
@@ -1308,6 +1324,10 @@ mod tests {
             settle(&mut app);
             assert_eq!(app.source_path.as_ref() == Some(&other), !keep);
             assert_eq!(app.session.file.is_some(), keep);
+            assert_eq!(
+                app.workflow_project.as_ref().unwrap().source_sha256,
+                app.opened_source.as_ref().unwrap().sha256()
+            );
         }
         assert_eq!(folder.stored().name, "saved");
     }
@@ -1635,5 +1655,190 @@ mod tests {
         settle(&mut app);
         assert!(loads(&app) > before);
         assert_eq!(app.active_review_project, Some(folder.manifest()));
+    }
+
+    fn long_job(app: &mut DesktopApp, time: Duration) {
+        app.jobs
+            .submit_project_task("Long job".into(), move |job_id| {
+                std::thread::sleep(time);
+                JobEvent::Cancelled {
+                    job_id,
+                    revision: 0,
+                }
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn a_dataset_opened_after_discard_takes_nothing_from_the_project_before() {
+        for (case, edited_while_it_loads, as_project) in [
+            ("first", false, false),
+            ("loading", true, false),
+            ("project", false, true),
+            ("project-loading", true, true),
+        ] {
+            let folder = Folder::new(&format!("discard-{case}"));
+            folder.save("saved");
+            let other = second_dataset(&folder);
+            let source = isogaze_core::workflow::open_source(&other).unwrap();
+            let manifest = folder.0.join("other.json");
+            let mut expected = default_project_for_source(&source, &manifest).unwrap();
+            if as_project {
+                expected.name = "other project".into();
+                expected.save_atomic(&manifest).unwrap();
+            }
+            let mut app = opened(&folder);
+            if !edited_while_it_loads {
+                edit(&mut app, "unwanted");
+            }
+            app.request_open(if as_project { manifest } else { other.clone() });
+            if edited_while_it_loads {
+                edit(&mut app, "unwanted");
+                settle(&mut app);
+            }
+            app.answer(UnsavedChoice::Discard);
+            settle(&mut app);
+            let shown = app.workflow_project.clone().unwrap();
+            assert_eq!(shown.source_sha256, source.sha256(), "{case}");
+            assert_eq!(shown.name, expected.name, "{case}");
+            assert!(!app.has_unsaved_work(), "{case}");
+
+            let target = folder.0.join("saved-again.json");
+            app.save_project_to(target.clone(), None, None);
+            settle(&mut app);
+            let stored = std::fs::read_to_string(&target).unwrap();
+            let stored = PreviewProject::from_json(&stored).unwrap();
+            assert_eq!(stored.source_path, "other.vtu", "{case}");
+            assert_eq!(stored.name, expected.name, "{case}");
+            assert_eq!(stored.contour, expected.contour, "{case}");
+        }
+    }
+
+    #[test]
+    fn a_result_of_another_dataset_is_not_shown() {
+        let folder = Folder::new("foreign-result");
+        folder.save("saved");
+        let other = second_dataset(&folder);
+        let mut app = opened(&folder);
+        let first = app.workflow_project.clone().unwrap();
+        let source = app.opened_source.clone().unwrap();
+        app.request_open(other);
+        settle(&mut app);
+        let second = app.workflow_project.clone().unwrap();
+        assert_ne!(first.source_sha256, second.source_sha256);
+        app.jobs
+            .submit_workflow_run("Wrong dataset", first, source, None, Duration::ZERO)
+            .unwrap();
+        settle(&mut app);
+        assert_eq!(app.workflow_project, Some(second));
+    }
+
+    #[test]
+    fn work_done_after_discard_was_pressed_is_asked_about() {
+        for autosave_is_running in [false, true] {
+            let folder = Folder::new(&format!("edit-after-discard-{autosave_is_running}"));
+            folder.save("saved");
+            let other = second_dataset(&folder);
+            let mut app = opened(&folder);
+            edit(&mut app, "unwanted");
+            if autosave_is_running {
+                long_job(&mut app, Duration::from_millis(300));
+                let start = Instant::now();
+                app.session.next_check = None;
+                app.tick_autosave(start);
+                app.tick_autosave(start + AUTOSAVE_AFTER + CHECK_EVERY);
+                assert!(app.session.autosave.is_some());
+            } else {
+                autosave(&mut app);
+                assert!(app.session.own_autosave.is_some());
+            }
+            app.request_open(other.clone());
+            long_job(&mut app, Duration::from_millis(300));
+            app.answer(UnsavedChoice::Discard);
+            app.poll_job_events();
+            edit(&mut app, "precious");
+            settle(&mut app);
+            assert_eq!(shown_name(&app), "precious");
+            assert!(app.has_unsaved_work());
+            assert_eq!(app.session.question, Some(Leaving::Open(other.clone())));
+
+            app.answer(UnsavedChoice::Save);
+            settle(&mut app);
+            assert_eq!(folder.stored().name, "precious");
+            assert_eq!(app.source_path, Some(other));
+        }
+    }
+
+    #[test]
+    fn closing_waits_for_an_export_and_stays_when_it_fails() {
+        let folder = Folder::new("close-export");
+        folder.save("saved");
+        let mut app = opened(&folder);
+        let export = |app: &mut DesktopApp, target: PathBuf| {
+            let request = ExportRequest {
+                history_csv: None,
+                slice_csv: Some(target),
+                history_svg: None,
+                history_png: None,
+                figure_spec: FigureSpec::default_history("p"),
+                overwrite: OverwritePolicy::FailIfExists,
+            };
+            app.run_exact_export(request, Duration::from_millis(100), "Exact Export".into());
+            app.request(Leaving::Close);
+            assert!(!app.session.may_close);
+            assert!(app.has_work_at_risk());
+            assert!(offers(app, NoticeAction::CloseNow));
+            settle(app);
+        };
+        export(&mut app, folder.manifest());
+        assert!(!app.session.may_close);
+        assert!(!offers(&app, NoticeAction::CloseNow));
+        let target = folder.0.join("slice.csv");
+        export(&mut app, target.clone());
+        assert!(app.session.may_close);
+        assert!(target.exists());
+    }
+
+    #[test]
+    fn a_refresh_keeps_the_confirmation_of_an_unchanged_proposal() {
+        let proposal = crate::app::tests::pending_proposal();
+        let loaded = |rationale: &str, inputs_changed: bool| {
+            let mut proposal = proposal.clone();
+            proposal.rationale = rationale.into();
+            let staleness = isogaze_pipeline::Staleness {
+                project: inputs_changed,
+                ..Default::default()
+            };
+            crate::project_review::LoadedProposals {
+                path: "/p/project.json".into(),
+                proposals: vec![crate::proposal_review_panel::ProposalView {
+                    proposal,
+                    staleness,
+                }],
+                ..Default::default()
+            }
+        };
+        for (rationale, inputs_changed, kept) in [
+            ("same", false, true),
+            ("other", false, false),
+            ("same", true, false),
+        ] {
+            let mut panel = crate::proposal_review_panel::ProposalReviewState::default();
+            let first = loaded("same", false);
+            let target = (
+                first.path.clone(),
+                first.proposals[0].proposal.clone(),
+                false,
+            );
+            panel.apply_loaded(first);
+            panel.confirm_approve = true;
+            panel.confirmed_target = Some(target);
+            panel.set_loading("/p/project.json".into());
+            panel.apply_loaded(loaded(rationale, inputs_changed));
+            assert_eq!(panel.confirm_approve, kept, "{rationale} {inputs_changed}");
+            assert_eq!(panel.confirmed_target.is_some(), kept);
+            panel.set_loading("/other/project.json".into());
+            assert!(!panel.confirm_approve && panel.confirmed_target.is_none());
+        }
     }
 }

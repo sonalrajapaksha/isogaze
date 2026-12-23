@@ -5004,7 +5004,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    fn pending_proposal() -> isogaze_pipeline::Proposal {
+    pub(super) fn pending_proposal() -> isogaze_pipeline::Proposal {
         isogaze_pipeline::Proposal {
             id: "p-0001".parse().unwrap(),
             project: isogaze_pipeline::ProjectRevision {

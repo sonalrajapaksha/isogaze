@@ -7,6 +7,7 @@
 //! - Immediate cancel acknowledgement (`CancelRequested`) independent of worker drain.
 //! - Prior committed output and export destinations preserved unchanged on cancel or failure.
 
+use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -299,6 +300,7 @@ pub struct JobManager {
     submitter: isogaze_core::graph::JobSubmitter<(SessionId, WorkerCommand)>,
     event_rx: Receiver<FromSession<JobEvent>>,
     sessions: Sessions,
+    exports: BTreeSet<u64>,
     sink: Arc<PublicationSink<GraphOutputs>>,
     workflow_sink: Arc<PublicationSink<WorkflowOutputs>>,
     active_cancellation: Option<(u64, CancellationToken)>,
@@ -338,6 +340,7 @@ impl JobManager {
             submitter,
             event_rx,
             sessions: Sessions::default(),
+            exports: BTreeSet::new(),
             sink,
             workflow_sink,
             active_cancellation: None,
@@ -406,6 +409,21 @@ impl JobManager {
             .iter()
             .find(|record| record.id == job_id)
             .map(|record| record.label.as_str())
+    }
+
+    pub fn session(&self) -> SessionId {
+        self.sessions.current()
+    }
+
+    pub fn is_export(&self, job_id: u64) -> bool {
+        self.exports.contains(&job_id)
+    }
+
+    pub fn active_exports(&self) -> impl Iterator<Item = u64> {
+        self.exports
+            .iter()
+            .copied()
+            .filter(|job_id| self.is_active(*job_id))
     }
 
     pub fn is_active(&self, job_id: u64) -> bool {
@@ -598,6 +616,7 @@ impl JobManager {
             artificial_delay,
         };
         self.submit(cmd).map_err(|e| e.to_string())?;
+        self.exports.insert(job_id);
         self.active_cancellation = Some((job_id, cancellation));
         self.push_record(JobRecord {
             id: job_id,
@@ -957,8 +976,8 @@ struct SessionEvents<'a> {
 }
 
 impl SessionEvents<'_> {
-    fn send(&self, event: JobEvent) -> Result<(), mpsc::SendError<FromSession<JobEvent>>> {
-        self.sender.send(FromSession::new(self.session, event))
+    fn send(&self, event: JobEvent) {
+        let _ = self.sender.send(FromSession::new(self.session, event));
     }
 }
 
@@ -980,7 +999,7 @@ fn worker_loop(
                     handle_command(command, &events, &sink, &workflow_sink);
                 }));
                 if let Err(panic) = finished {
-                    let _ = events.send(JobEvent::Failed {
+                    events.send(JobEvent::Failed {
                         job_id,
                         revision,
                         error: format!(
@@ -1012,13 +1031,13 @@ fn handle_command(
             budgets,
         } => {
             if cancellation.is_cancelled() {
-                let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                event_tx.send(JobEvent::Cancelled { job_id, revision });
                 return;
             }
             let budgets = match budgets {
                 Ok(budgets) => budgets,
                 Err(error) => {
-                    let _ = event_tx.send(JobEvent::Failed {
+                    event_tx.send(JobEvent::Failed {
                         job_id,
                         revision,
                         error: format!("refused: resource budgets are unavailable: {error}"),
@@ -1029,7 +1048,7 @@ fn handle_command(
             let kind = match classify_source_path(&path) {
                 Ok(kind) => kind,
                 Err(err) => {
-                    let _ = event_tx.send(JobEvent::Failed {
+                    event_tx.send(JobEvent::Failed {
                         job_id,
                         revision,
                         error: err,
@@ -1037,12 +1056,12 @@ fn handle_command(
                     return;
                 }
             };
-            let _ = event_tx.send(JobEvent::Stage {
+            event_tx.send(JobEvent::Stage {
                 job_id,
                 stage: JobStage::Indexing,
             });
             if !sleep_cancellable(artificial_delay / 2, &cancellation) {
-                let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                event_tx.send(JobEvent::Cancelled { job_id, revision });
                 return;
             }
 
@@ -1055,7 +1074,7 @@ fn handle_command(
                     let admission = match admitted {
                         Ok(admission) => admission,
                         Err(error) => {
-                            let _ = event_tx.send(JobEvent::Failed {
+                            event_tx.send(JobEvent::Failed {
                                 job_id,
                                 revision,
                                 error: error.to_string(),
@@ -1072,14 +1091,14 @@ fn handle_command(
                     };
                     match catalog_res {
                         Ok(catalog) => {
-                            let _ = event_tx.send(JobEvent::CatalogDiscovered {
+                            event_tx.send(JobEvent::CatalogDiscovered {
                                 job_id,
                                 path: path.clone(),
                                 catalog,
                             });
                         }
                         Err(error) => {
-                            let _ = event_tx.send(JobEvent::Failed {
+                            event_tx.send(JobEvent::Failed {
                                 job_id,
                                 revision,
                                 error,
@@ -1088,12 +1107,12 @@ fn handle_command(
                         }
                     }
 
-                    let _ = event_tx.send(JobEvent::Stage {
+                    event_tx.send(JobEvent::Stage {
                         job_id,
                         stage: JobStage::Decoding,
                     });
                     if !sleep_cancellable(artificial_delay / 2, &cancellation) {
-                        let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                        event_tx.send(JobEvent::Cancelled { job_id, revision });
                         return;
                     }
 
@@ -1101,7 +1120,7 @@ fn handle_command(
                     match open_source(&path) {
                         Ok(opened) => {
                             if cancellation.is_cancelled() {
-                                let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                                event_tx.send(JobEvent::Cancelled { job_id, revision });
                                 return;
                             }
                             let dataset = opened
@@ -1117,7 +1136,7 @@ fn handle_command(
                                 &opened,
                                 path.with_file_name("isogaze-desktop-preview.isogaze.json"),
                             );
-                            let _ = event_tx.send(JobEvent::SourceLoaded {
+                            event_tx.send(JobEvent::SourceLoaded {
                                 job_id,
                                 path,
                                 kind,
@@ -1130,7 +1149,7 @@ fn handle_command(
                             });
                         }
                         Err(err) => {
-                            let _ = event_tx.send(JobEvent::Failed {
+                            event_tx.send(JobEvent::Failed {
                                 job_id,
                                 revision,
                                 error: err.to_string(),
@@ -1143,11 +1162,11 @@ fn handle_command(
                         match MultiblockCatalog::open_with_persistent_index(&path, &cancellation) {
                             Ok((cat, _)) => cat,
                             Err(MultiblockError::Cancelled) => {
-                                let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                                event_tx.send(JobEvent::Cancelled { job_id, revision });
                                 return;
                             }
                             Err(err) => {
-                                let _ = event_tx.send(JobEvent::Failed {
+                                event_tx.send(JobEvent::Failed {
                                     job_id,
                                     revision,
                                     error: err.to_string(),
@@ -1156,19 +1175,19 @@ fn handle_command(
                             }
                         };
                     let Some(first) = catalog.block(0) else {
-                        let _ = event_tx.send(JobEvent::Failed {
+                        event_tx.send(JobEvent::Failed {
                             job_id,
                             revision,
                             error: "multiblock manifest contains no dataset leaves".to_string(),
                         });
                         return;
                     };
-                    let _ = event_tx.send(JobEvent::Stage {
+                    event_tx.send(JobEvent::Stage {
                         job_id,
                         stage: JobStage::Decoding,
                     });
                     if !sleep_cancellable(artificial_delay / 2, &cancellation) {
-                        let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                        event_tx.send(JobEvent::Cancelled { job_id, revision });
                         return;
                     }
                     let leaf_bytes = std::fs::metadata(path.with_file_name(&first.file))
@@ -1184,7 +1203,7 @@ fn handle_command(
                     ) {
                         Ok(admission) => admission,
                         Err(error) => {
-                            let _ = event_tx.send(JobEvent::Failed {
+                            event_tx.send(JobEvent::Failed {
                                 job_id,
                                 revision,
                                 error: error.to_string(),
@@ -1202,7 +1221,7 @@ fn handle_command(
                                 },
                                 &path.display().to_string(),
                             ) {
-                                let _ = event_tx.send(JobEvent::Failed {
+                                event_tx.send(JobEvent::Failed {
                                     job_id,
                                     revision,
                                     error: error.to_string(),
@@ -1210,12 +1229,12 @@ fn handle_command(
                                 return;
                             }
                             let vtu_catalog = catalog_from_dataset(&dataset);
-                            let _ = event_tx.send(JobEvent::CatalogDiscovered {
+                            event_tx.send(JobEvent::CatalogDiscovered {
                                 job_id,
                                 path: path.clone(),
                                 catalog: vtu_catalog,
                             });
-                            let _ = event_tx.send(JobEvent::SourceLoaded {
+                            event_tx.send(JobEvent::SourceLoaded {
                                 job_id,
                                 path,
                                 kind,
@@ -1228,10 +1247,10 @@ fn handle_command(
                             });
                         }
                         Err(MultiblockError::Cancelled) => {
-                            let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                            event_tx.send(JobEvent::Cancelled { job_id, revision });
                         }
                         Err(err) => {
-                            let _ = event_tx.send(JobEvent::Failed {
+                            event_tx.send(JobEvent::Failed {
                                 job_id,
                                 revision,
                                 error: err.to_string(),
@@ -1241,7 +1260,7 @@ fn handle_command(
                 }
                 SourceKind::OpenFoam | SourceKind::VtkHdf | SourceKind::Exodus => {
                     let Some(format) = AdapterFormat::detect_from_path(&path) else {
-                        let _ = event_tx.send(JobEvent::Failed {
+                        event_tx.send(JobEvent::Failed {
                             job_id,
                             revision,
                             error: format!("cannot detect adapter format for {}", path.display()),
@@ -1251,7 +1270,7 @@ fn handle_command(
                     let config = match AdapterConfig::discover_default() {
                         Ok(cfg) => cfg,
                         Err(err) => {
-                            let _ = event_tx.send(JobEvent::Failed {
+                            event_tx.send(JobEvent::Failed {
                                 job_id,
                                 revision,
                                 error: err.to_string(),
@@ -1263,11 +1282,11 @@ fn handle_command(
                         match inspect_adapter(&config, format.as_str(), &path, &cancellation) {
                             Ok(cat) => cat,
                             Err(AdapterError::Resource(ResourceError::Cancelled)) => {
-                                let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                                event_tx.send(JobEvent::Cancelled { job_id, revision });
                                 return;
                             }
                             Err(err) => {
-                                let _ = event_tx.send(JobEvent::Failed {
+                                event_tx.send(JobEvent::Failed {
                                     job_id,
                                     revision,
                                     error: err.to_string(),
@@ -1275,12 +1294,12 @@ fn handle_command(
                                 return;
                             }
                         };
-                    let _ = event_tx.send(JobEvent::Stage {
+                    event_tx.send(JobEvent::Stage {
                         job_id,
                         stage: JobStage::Decoding,
                     });
                     if !sleep_cancellable(artificial_delay / 2, &cancellation) {
-                        let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                        event_tx.send(JobEvent::Cancelled { job_id, revision });
                         return;
                     }
                     let block = inspected.default_block.or_else(|| {
@@ -1316,7 +1335,7 @@ fn handle_command(
                             ) {
                                 Ok(render) => render,
                                 Err(error) => {
-                                    let _ = event_tx.send(JobEvent::Failed {
+                                    event_tx.send(JobEvent::Failed {
                                         job_id,
                                         revision,
                                         error: error.to_string(),
@@ -1325,14 +1344,14 @@ fn handle_command(
                                 }
                             };
                             let vtu_catalog = catalog_from_dataset(&result.dataset);
-                            let _ = event_tx.send(JobEvent::CatalogDiscovered {
+                            event_tx.send(JobEvent::CatalogDiscovered {
                                 job_id,
                                 path: path.clone(),
                                 catalog: vtu_catalog,
                             });
                             let bytes_read = result.output_bytes;
                             let dataset = Arc::new(result.dataset);
-                            let _ = event_tx.send(JobEvent::SourceLoaded {
+                            event_tx.send(JobEvent::SourceLoaded {
                                 job_id,
                                 path,
                                 kind,
@@ -1345,10 +1364,10 @@ fn handle_command(
                             });
                         }
                         Err(AdapterError::Resource(ResourceError::Cancelled)) => {
-                            let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                            event_tx.send(JobEvent::Cancelled { job_id, revision });
                         }
                         Err(err) => {
-                            let _ = event_tx.send(JobEvent::Failed {
+                            event_tx.send(JobEvent::Failed {
                                 job_id,
                                 revision,
                                 error: if matches!(
@@ -1378,21 +1397,21 @@ fn handle_command(
             artificial_delay,
         } => {
             let revision = graph.revision;
-            let _ = event_tx.send(JobEvent::Stage {
+            event_tx.send(JobEvent::Stage {
                 job_id,
                 stage: JobStage::Computing,
             });
             if !sleep_cancellable(artificial_delay, ticket.cancellation()) {
-                let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                event_tx.send(JobEvent::Cancelled { job_id, revision });
                 return;
             }
             match execute_ticket_and_publish(sink, &ticket, &graph, dataset) {
                 Ok(snapshot) => {
-                    let _ = event_tx.send(JobEvent::Stage {
+                    event_tx.send(JobEvent::Stage {
                         job_id,
                         stage: JobStage::Uploading,
                     });
-                    let _ = event_tx.send(JobEvent::GraphCommitted {
+                    event_tx.send(JobEvent::GraphCommitted {
                         job_id,
                         graph,
                         snapshot,
@@ -1403,10 +1422,10 @@ fn handle_command(
                 Err(
                     PublicationError::Cancelled { .. } | PublicationError::StaleRevision { .. },
                 ) => {
-                    let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                    event_tx.send(JobEvent::Cancelled { job_id, revision });
                 }
                 Err(err) => {
-                    let _ = event_tx.send(JobEvent::Failed {
+                    event_tx.send(JobEvent::Failed {
                         job_id,
                         revision,
                         error: err.to_string(),
@@ -1424,22 +1443,22 @@ fn handle_command(
         } => {
             let revision = ticket.revision();
             let quality = from_core_quality(project.quality);
-            let _ = event_tx.send(JobEvent::Stage {
+            event_tx.send(JobEvent::Stage {
                 job_id,
                 stage: JobStage::Computing,
             });
             if !sleep_cancellable(artificial_delay, ticket.cancellation()) {
-                let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                event_tx.send(JobEvent::Cancelled { job_id, revision });
                 return;
             }
             match execute_workflow(&project, &source, revision, ticket.cancellation()) {
                 Ok(outputs) => match workflow_sink.publish_ticket(&ticket, outputs) {
                     Ok(snapshot) => {
-                        let _ = event_tx.send(JobEvent::Stage {
+                        event_tx.send(JobEvent::Stage {
                             job_id,
                             stage: JobStage::Uploading,
                         });
-                        let _ = event_tx.send(JobEvent::WorkflowCommitted {
+                        event_tx.send(JobEvent::WorkflowCommitted {
                             job_id,
                             project,
                             snapshot,
@@ -1450,10 +1469,10 @@ fn handle_command(
                     Err(
                         PublicationError::Cancelled { .. } | PublicationError::StaleRevision { .. },
                     ) => {
-                        let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                        event_tx.send(JobEvent::Cancelled { job_id, revision });
                     }
                     Err(err) => {
-                        let _ = event_tx.send(JobEvent::Failed {
+                        event_tx.send(JobEvent::Failed {
                             job_id,
                             revision,
                             error: err.to_string(),
@@ -1461,10 +1480,10 @@ fn handle_command(
                     }
                 },
                 Err(WorkflowError::Cancelled) => {
-                    let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                    event_tx.send(JobEvent::Cancelled { job_id, revision });
                 }
                 Err(err) => {
-                    let _ = event_tx.send(JobEvent::Failed {
+                    event_tx.send(JobEvent::Failed {
                         job_id,
                         revision,
                         error: err.to_string(),
@@ -1482,12 +1501,12 @@ fn handle_command(
             cancellation,
             artificial_delay,
         } => {
-            let _ = event_tx.send(JobEvent::Stage {
+            event_tx.send(JobEvent::Stage {
                 job_id,
                 stage: JobStage::Exporting,
             });
             if !sleep_cancellable(artificial_delay, &cancellation) {
-                let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                event_tx.send(JobEvent::Cancelled { job_id, revision });
                 return;
             }
             for dest in [
@@ -1503,7 +1522,7 @@ fn handle_command(
                     && !parent.as_os_str().is_empty()
                     && let Err(err) = std::fs::create_dir_all(parent)
                 {
-                    let _ = event_tx.send(JobEvent::Failed {
+                    event_tx.send(JobEvent::Failed {
                         job_id,
                         revision,
                         error: err.to_string(),
@@ -1513,13 +1532,13 @@ fn handle_command(
             }
             match run_export_bundle(&outputs, &project, &source_sha256, &request, &cancellation) {
                 Ok(artifacts) => {
-                    let _ = event_tx.send(JobEvent::ExportCompleted { job_id, artifacts });
+                    event_tx.send(JobEvent::ExportCompleted { job_id, artifacts });
                 }
                 Err(ExportError::Cancelled) => {
-                    let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                    event_tx.send(JobEvent::Cancelled { job_id, revision });
                 }
                 Err(err) => {
-                    let _ = event_tx.send(JobEvent::Failed {
+                    event_tx.send(JobEvent::Failed {
                         job_id,
                         revision,
                         error: err.to_string(),
@@ -1528,11 +1547,11 @@ fn handle_command(
             }
         }
         WorkerCommand::Project { job_id, task } => {
-            let _ = event_tx.send(JobEvent::Stage {
+            event_tx.send(JobEvent::Stage {
                 job_id,
                 stage: JobStage::Reading,
             });
-            let _ = event_tx.send(task(job_id));
+            event_tx.send(task(job_id));
         }
     }
 }

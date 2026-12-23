@@ -123,7 +123,7 @@ A worker thread takes `ProjectLock`, writes through `ManifestUpdate` and release
 | Recovery stops part way | Says what is left and which steps are done |
 | An autosave from another session exists | Offers to open it as unsaved work or to delete it. Never overwrites it |
 | Unsaved work would be lost by opening, reopening, closing or quitting | Asks whether to save it, discard it or stay. Asks again if work was done while a dataset loaded |
-| The window is closed while a save, a decision or a recovery runs | Says what it waits for, then closes. Stays open if it fails. Offers to close without waiting |
+| The window is closed while a save, a decision, a recovery or an export runs | Says what it waits for, then closes. Stays open if it fails. Offers to close without waiting |
 | A job crashes | Reports it. The other jobs continue |
 | Another program keeps the autosave waiting | Says that the changes are not autosaved |
 | One project is viewed and another is reviewed | Shows the problems and the autosave of both, with their names |

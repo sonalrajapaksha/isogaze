@@ -113,7 +113,7 @@ pub fn closing_notice(jobs: &[String]) -> Notice {
     Notice::new(
         Path::new(""),
         format!(
-            "[CLOSING] Isogaze closes when this is finished: {}. If you close without waiting, a save can be lost, and an interrupted decision or recovery must be finished when you open the project again.",
+            "[CLOSING] Isogaze closes when this is finished: {}. If you close without waiting, a save or an export can be lost, and an interrupted decision or recovery must be finished when you open the project again.",
             clean(&jobs.join(", "))
         ),
         Tone::Caution,

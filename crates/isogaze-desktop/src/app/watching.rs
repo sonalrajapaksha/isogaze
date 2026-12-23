@@ -30,7 +30,7 @@ impl DesktopApp {
 
     fn check_recent_sources(&mut self) {
         if self.open_modal_open && !self.watching.recent_checked {
-            let paths = self.recent_sources.entries().iter().cloned().collect();
+            let paths = self.recent_sources.entries().to_vec();
             self.watching.recent_checked = self.jobs.submit_check_recent(paths).is_ok();
         } else if !self.open_modal_open {
             self.watching.recent_checked = false;
