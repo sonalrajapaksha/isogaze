@@ -3,13 +3,16 @@ use super::*;
 const MAX_PIXELS: usize = 4_000_000;
 const LEGACY_SIZE: [usize; 2] = [560, 400];
 const LARGE_SCENE: usize = 900_000;
-const MOTION_FRAME_LIMIT: Duration = Duration::from_millis(16);
-const SHARPEN_AFTER: Duration = Duration::from_millis(115);
+const MOTION_FRAME_LIMIT: Duration = Duration::from_millis(12);
+const SHARPEN_AFTER: Duration = Duration::from_millis(80);
 
 pub(super) struct ViewportRaster {
     pub(super) physical_size: [usize; 2],
     pub(super) last_motion: Option<Instant>,
-    full_draw_time: Duration,
+    last_draw_time: Duration,
+    motion_scale: f64,
+    last_draw_moving: bool,
+    last_target_size: [usize; 2],
     theme: Option<egui::Theme>,
 }
 
@@ -18,7 +21,10 @@ impl Default for ViewportRaster {
         Self {
             physical_size: LEGACY_SIZE,
             last_motion: None,
-            full_draw_time: Duration::ZERO,
+            last_draw_time: Duration::ZERO,
+            motion_scale: 1.0,
+            last_draw_moving: false,
+            last_target_size: LEGACY_SIZE,
             theme: None,
         }
     }
@@ -73,26 +79,35 @@ impl DesktopApp {
             .last_motion
             .map(|motion| SHARPEN_AFTER.saturating_sub(motion.elapsed()))
             .filter(|until| !until.is_zero());
-        let moving_preview = !pick
-            && raster.full_draw_time > MOTION_FRAME_LIMIT
-            && sharpening_due.is_some()
-            && full_size != LEGACY_SIZE;
-        let [width, height] = if moving_preview {
-            [full_size[0].div_ceil(2), full_size[1].div_ceil(2)]
-        } else {
-            full_size
-        };
+        let moving_preview = !pick && sharpening_due.is_some();
+        if !moving_preview {
+            raster.motion_scale = 1.0;
+        } else if !raster.last_draw_moving {
+            let baseline_pixels = LEGACY_SIZE[0] * LEGACY_SIZE[1];
+            raster.motion_scale = (baseline_pixels as f64 / (full_size[0] * full_size[1]) as f64)
+                .sqrt()
+                .min(1.0);
+        }
         if let Some(until) = sharpening_due.filter(|_| moving_preview) {
             ctx.request_repaint_after(until);
         }
         if !self.render_dirty
             && self.texture.is_some()
             && raster.theme == Some(theme)
-            && self.fb.width == width
-            && self.fb.height == height
+            && raster.last_target_size == full_size
+            && raster.last_draw_moving == moving_preview
         {
             return;
         }
+        if moving_preview && raster.last_draw_time > MOTION_FRAME_LIMIT {
+            let step = (MOTION_FRAME_LIMIT.as_secs_f64() / raster.last_draw_time.as_secs_f64())
+                .sqrt()
+                .clamp(0.5, 0.9);
+            let minimum_scale = (160.0 / full_size[0].max(full_size[1]) as f64).min(1.0);
+            raster.motion_scale = (raster.motion_scale * step).max(minimum_scale);
+        }
+        let [width, height] =
+            full_size.map(|side| ((side as f64 * raster.motion_scale).round() as usize).max(1));
         self.fb.resize(width, height);
         let palette = match theme {
             egui::Theme::Dark => crate::design::Theme::Dark.palette(),
@@ -106,6 +121,7 @@ impl DesktopApp {
             self.representation,
             &mut self.fb,
             [color.r(), color.g(), color.b()],
+            moving_preview,
         );
         let image = egui::ColorImage::from_rgb([width, height], &self.fb.rgb);
         match &mut self.texture {
@@ -118,9 +134,9 @@ impl DesktopApp {
                 ))
             }
         }
-        if !moving_preview {
-            raster.full_draw_time = started.elapsed();
-        }
+        raster.last_draw_time = started.elapsed();
+        raster.last_draw_moving = moving_preview;
+        raster.last_target_size = full_size;
         if self.smoke_mode {
             self.last_fb_hash = self.fb.fnv1a_hash();
         }
