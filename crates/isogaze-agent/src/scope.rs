@@ -517,6 +517,12 @@ impl ScopedProject {
             ));
         }
         for input in self.design_inputs()? {
+            if names_a_version(&dest, &input) {
+                return Err(ToolError::new(
+                    ErrorCode::PermissionDenied,
+                    "Names that extend a design input are reserved for the versions that an approval keeps",
+                ));
+            }
             if is_within(&dest, &input) || is_within(&input, &dest) {
                 return Err(ToolError::new(
                     ErrorCode::PermissionDenied,
@@ -595,6 +601,17 @@ fn folded(path: &Path) -> String {
         .flat_map(char::to_lowercase)
         .nfd()
         .collect()
+}
+
+fn names_a_version(path: &Path, input: &Path) -> bool {
+    let (Some(directory), Some(name)) = (input.parent(), input.file_name()) else {
+        return false;
+    };
+    let name = name.to_string_lossy();
+    let path = folded(path);
+    [format!("{name}.p-"), format!(".{name}.")]
+        .iter()
+        .any(|reserved| path.starts_with(&folded(&directory.join(reserved))))
 }
 
 fn is_within(path: &Path, directory: &Path) -> bool {

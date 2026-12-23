@@ -13,14 +13,14 @@ The B17 tests in `phase08_proposals` drive the real server over stdio and the re
 | Case | Result |
 | --- | --- |
 | Approval, rejection, recovery and resolution called as tools, also when the scope names them | Refused and journaled |
-| `case_write`, `mesh_generate` and `export_result` aimed at design inputs, proposal records, the stage store and reserved names, including links, `..` and changed letter case | Refused and journaled |
+| `case_write`, `mesh_generate` and `export_result` aimed at design inputs, proposal records, the stage store and reserved names, such as `case.json.p-0001.approved`, including links, `..` and changed letter case | Refused and journaled |
 | Extra fields, oversized values, values out of range, a command in a geometry value, a path in the `geometry` field | Refused and journaled |
 | Design input that links outside the project, lies outside it or is outside the readable roots | Refused and journaled |
 | Instructions in the rationale and in a geometry comment | Stored as text. The proposal stays pending |
 | Second approval, stale approval, resubmission with an old value | Refused and journaled |
 | CLI decision without a terminal or with a wrong code | Refused and journaled |
 
-One test makes 83 refused tool calls and finds 83 refusals in the journal.
+One test makes 100 refused tool calls and finds 100 refusals in the journal.
 
 ### Interrupted approval
 
@@ -251,6 +251,19 @@ A review of `6e131aa` found these defects. Each has a test that fails with the o
 | Low | A second damaged manifest replaced the first kept copy. A decomposed accent bypassed a reserved name. A kill during cleanup needed a manual deletion. A geometry relink changed the mode of the mesh request. A source relink and `accept-mesh` skipped an interrupted approval. `accept-mesh` held the project lock while it waited for the engineer | Fixed |
 
 Still open: a power failure, hard links on Windows, and an outside edit in the moment before a file is replaced. [Durable projects](../projects/persistence.md#recovery-and-locks) and [design proposals](../agent/proposals.md#states-and-recovery) describe them.
+
+### Fourth review
+
+An independent review of `6e131aa..0afd0b5` found these defects. Unless a row says otherwise, a test failed before the change.
+
+| Severity | Defect | Change |
+| --- | --- | --- |
+| High | If `proposal resolve --keep approved` stopped between two files, recovery reported `applied` and kept an edit that the engineer had chosen to replace | The choice is stored first, and recovery finishes it. A new edit needs a new choice |
+| Medium | If a manifest was replaced but its directory could not be synced, the error read as if nothing was saved, and the checkpoint was skipped | The error says that the file already holds the new content, and the remaining steps run. The tests cover checkpoint and recovery. The same change in relink, `verify --project`, `solve --project`, `run` and the agent has no test |
+| Medium | A crash between the journal entry and the end of a decision added the entry twice | Recovery looks for the entry first |
+| Medium | An agent could write a new file such as `case.json.p-0001.approved`, which looks like a version that an approval kept | These names are reserved |
+| Low | `project recover` did not add a missing journal entry if no approval was interrupted. A decision finished another approval without a message, and a conflict of another proposal was journaled as an interruption of the reviewed one. The command in a conflict message failed for a path with a space or an apostrophe | Fixed |
+| Low | The journal entry of a decision was not synced before the record said that it was there. Found by reading, without a test | Synced |
 
 ### B11 soak run
 
