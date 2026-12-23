@@ -2,6 +2,8 @@
 
 Start after the coordinator approves the finished panel branch for integration. The Stage 1 previews are the layout reference. The merged panel implementation defines behavior, job ownership, valid transitions and accessible names. Use the [screen and action inventory](screen-redesign.md) as the starting checklist and reconcile it with the finished merge before changing a production screen.
 
+[Merged behavior and shortcut baseline](stage-2-baseline.md)
+
 ## Order and files
 
 All desktop paths below are relative to `crates/isogaze-desktop/src/`.
