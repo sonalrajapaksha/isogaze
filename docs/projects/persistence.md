@@ -23,6 +23,7 @@ On Windows the check uses only the size and times. A program that replaces a fil
 | Path | Content |
 | --- | --- |
 | `record.json` | Signature and content digest of each completed stage |
+| `inputs.json` | SHA-256 of the mesh request and the case that the last completed run read, and of the `record.json` that it belongs to |
 | `geometry/` | Copy of the geometry that the mesher read |
 | `mesh/` | Mesh artifact and solver export |
 | `case/` | Generated solver input and run script |
@@ -35,13 +36,21 @@ The digests detect damage. They do not prove who wrote a file, because anyone wh
 
 After `isogaze run` takes the lock, it replaces that report with an `unfinished-run` mark before it does anything else. Only a run that produces a report replaces the mark, so a refused, failed, cancelled or killed run never leaves an old pass as the current report. While the mark is there, `isogaze verify project.json` exits with 2 and `verify_report` returns `InvalidInput`. Neither falls back to the older `verification_report`. An unchanged run restores its report from the store.
 
+### Moved inputs
+
+`isogaze project relink` keeps the stored stages only if the linked file has the same content as the file it replaces. If the old file is missing, Isogaze compares with the stage store: with the copy in `geometry/`, or with the SHA-256 in `inputs.json`.
+
+`inputs.json` counts only while `record.json` is the one it names, so a later partial run or a removed stage makes it invalid. A SHA-256 from before an approved proposal does not count either. A project from an older version has no `inputs.json` until its next completed run.
+
+Without a proven SHA-256, relink says so, does not link the file and exits with 6. With `--accept-changed` it links the file and removes the stages that the input affects.
+
 ## Proposal store
 
 `project.json.proposals` beside the manifest holds one record for each design proposal and its decision. `isogaze run`, `isogaze project recover`, a relink and the next decision finish an interrupted approval before they use the design. Keep the directory with the project, because it is the record of who approved each change. [Design proposals](../agent/proposals.md)
 
 ## Recovery and locks
 
-A command that writes the manifest takes the project lock, then the stage store lock, then the proposal store lock. It never waits for the first two. If another process holds one, the command is refused.
+A command that writes the manifest takes the project lock, then the stage store lock, then the proposal store lock. It never waits for the first two. If another process holds one, the command is refused. Only the agent tools `verify_run` and `solve_run` wait, for up to 3 seconds. [Agent interface](../agent/interface.md#phase-06-verification-tools)
 
 | File beside `project.json` | Content |
 | --- | --- |

@@ -189,6 +189,20 @@ impl Project {
         summary
     }
 
+    fn relink(&self, input: &str, target: &str, options: &[&str]) -> (Output, Value) {
+        let output = self
+            .command()
+            .args(["project", "relink"])
+            .arg(self.manifest())
+            .args(["--input", input, "--target"])
+            .arg(self.path(target))
+            .args(options)
+            .output()
+            .unwrap();
+        let linked = serde_json::from_slice(&output.stdout).unwrap_or_default();
+        (output, linked)
+    }
+
     fn assert_no_current_report(&self) {
         let output = self
             .command()
@@ -305,6 +319,50 @@ fn a_change_reruns_only_the_stages_it_can_affect() {
 
     fs::remove_dir_all(project.stage("")).unwrap();
     project.run("deleted store", &STAGES, &[GMSH, CALCULIX]);
+}
+
+#[test]
+fn a_moved_input_keeps_its_results_only_with_the_content_of_the_last_run() {
+    let _containers = CONTAINERS.lock().unwrap_or_else(|error| error.into_inner());
+    if !tools_available(Solver::Calculix) {
+        return;
+    }
+    let project = Project::new("cantilever", Template::LinearCantilever.document());
+    project.run("first run", &STAGES, &[GMSH, CALCULIX]);
+    for (input, from, to) in [
+        ("mesh", "mesh.json", "mesh-moved.json"),
+        ("case", "case.json", "case-moved.json"),
+    ] {
+        fs::rename(project.path(from), project.path(to)).unwrap();
+        let (output, linked) = project.relink(input, to, &[]);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(linked["content_changed"], false);
+        assert_eq!(linked["invalidated_stages"], json!([]));
+    }
+    project.run("moved inputs", &[], &[]);
+
+    let mut case = fs::read(project.path("case-moved.json")).unwrap();
+    case.push(b'\n');
+    fs::remove_file(project.path("case-moved.json")).unwrap();
+    fs::write(project.path("case-changed.json"), case).unwrap();
+    let (refused, _) = project.relink("case", "case-changed.json", &[]);
+    assert_eq!(refused.status.code(), Some(6), "{refused:?}");
+    let (accepted, linked) = project.relink("case", "case-changed.json", &["--accept-changed"]);
+    assert!(accepted.status.success(), "{accepted:?}");
+    assert_eq!(
+        linked["invalidated_stages"],
+        json!(["case", "solve", "verify"])
+    );
+
+    fs::rename(
+        project.path("mesh-moved.json"),
+        project.path("mesh-again.json"),
+    )
+    .unwrap();
+    let (unproven, _) = project.relink("mesh", "mesh-again.json", &[]);
+    assert_eq!(unproven.status.code(), Some(6), "{unproven:?}");
+    let message = String::from_utf8_lossy(&unproven.stderr);
+    assert!(message.contains("no proven SHA-256"), "{message}");
 }
 
 #[test]

@@ -285,10 +285,15 @@ pub struct MeshJob {
 
 impl MeshJob {
     pub fn read(path: &Path) -> Result<Self, SolveError> {
+        Self::read_hashed(path).map(|(job, _)| job)
+    }
+
+    pub(crate) fn read_hashed(path: &Path) -> Result<(Self, String), SolveError> {
         let bytes = read_bounded(path, MAX_REQUEST_BYTES)?;
         let request: MeshRequest = serde_json::from_slice(&bytes)
             .map_err(|error| SolveError::InvalidMesh(error.to_string()))?;
-        Self::new(request, parent_directory(path))
+        let job = Self::new(request, parent_directory(path))?;
+        Ok((job, sha256_bytes(&bytes)))
     }
 
     pub fn new(request: MeshRequest, geometry_root: &Path) -> Result<Self, SolveError> {

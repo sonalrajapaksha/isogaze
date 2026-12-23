@@ -1126,6 +1126,62 @@ fn a_geometry_from_before_an_approval_needs_a_decision_to_be_linked() {
     assert_eq!(design.project("relink", &relink).0, Some(6));
 }
 
+#[test]
+fn an_input_from_before_an_approval_needs_a_decision_to_be_linked() {
+    for (input, file, parameter, old, new) in [
+        ("mesh", "mesh.json", "/maximum_size_m", 0.0016, 0.0018),
+        ("case", "case.json", VELOCITY, 0.002, 0.001),
+    ] {
+        for approved in [false, true] {
+            let design = Design::pipe();
+            let stages = design.path("project.json.stages");
+            drop(StageStore::open(&stages).unwrap());
+            let digest = |path: PathBuf| isogaze_core::project::sha256_file(path).unwrap();
+            fs::write(
+                stages.join("inputs.json"),
+                json!({
+                    "version": 1,
+                    "record_sha256": digest(stages.join("record.json")),
+                    "mesh_request_sha256": digest(design.path("design/mesh.json")),
+                    "case_sha256": digest(design.path("design/case.json")),
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let current = design.path("design").join(file);
+            let copy = design.path("design").join(format!("copy-{file}"));
+            fs::copy(&current, &copy).unwrap();
+            if approved {
+                let id = submit(
+                    &mut solver_client(&design.project),
+                    proposal(vec![change(input, parameter, json!(old), json!(new))]),
+                );
+                let (decided, shown) = design.decide("approve", &id);
+                assert!(decided, "{shown}");
+            }
+            fs::remove_file(&current).unwrap();
+            let (_, opened) = design.project("safe-open", &[]);
+            let section = ["mesh_request", "case_document"][usize::from(input == "case")];
+            let candidates = opened[section]["candidates"].as_array().unwrap();
+            assert_eq!(
+                candidates
+                    .iter()
+                    .any(|candidate| candidate["fingerprint_matches"] == true),
+                !approved,
+                "{opened}"
+            );
+            let (code, linked) = design.project(
+                "relink",
+                &["--input", input, "--target", copy.to_str().unwrap()],
+            );
+            assert_eq!(code, Some(if approved { 6 } else { 0 }), "{input}");
+            if !approved {
+                assert_eq!(linked["content_changed"], false, "{linked}");
+            }
+        }
+    }
+}
+
 fn texts(design: &Design) -> [String; 3] {
     RESIZED.map(|name| fs::read_to_string(design.path(name)).unwrap())
 }

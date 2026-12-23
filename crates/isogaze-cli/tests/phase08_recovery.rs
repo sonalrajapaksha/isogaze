@@ -387,6 +387,49 @@ fn a_damaged_journal_does_not_hide_the_project() {
 }
 
 #[test]
+fn a_verification_tool_waits_for_a_short_lock_and_stores_its_report() {
+    let project = Project::new();
+    verification_input(&project);
+    let mut client = Client::open(&project);
+    let lock = ProjectLock::try_acquire(&project.manifest).unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        drop(lock);
+    });
+    let stored = client.request(
+        "tools/call",
+        json!({"name":"verify_run","arguments":{"path":"result.json"}}),
+    );
+    release.join().unwrap();
+    assert_eq!(stored["isError"], false, "{stored}");
+    let result = &stored["structuredContent"];
+    assert_eq!(result["complete"], true, "{stored}");
+    assert_eq!(client.tool("verify_report", json!({})), result["data"]);
+}
+
+#[test]
+fn a_cancelled_verification_stops_waiting_for_the_lock_and_returns_its_report() {
+    let project = Project::new();
+    verification_input(&project);
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(&project.manifest).unwrap()).unwrap();
+    manifest["agent_scope"]["budget"]["wall_time_ms"] = json!(500);
+    fs::write(&project.manifest, manifest.to_string()).unwrap();
+    let mut client = Client::open(&project);
+    let _lock = ProjectLock::try_acquire(&project.manifest).unwrap();
+    let started = std::time::Instant::now();
+    let unstored = client.request(
+        "tools/call",
+        json!({"name":"verify_run","arguments":{"path":"result.json"}}),
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    assert_eq!(
+        unstored["structuredContent"]["complete"], false,
+        "{unstored}"
+    );
+}
+
+#[test]
 fn a_verification_tool_takes_the_project_lock_and_keeps_the_previous_project() {
     let project = Project::new();
     verification_input(&project);
@@ -394,10 +437,20 @@ fn a_verification_tool_takes_the_project_lock_and_keeps_the_previous_project() {
     let mut client = Client::open(&project);
     let before = fs::read(&project.manifest).unwrap();
     let lock = ProjectLock::try_acquire(&project.manifest).unwrap();
-    let refused = client.request("tools/call", call);
-    assert_eq!(refused["isError"], true, "{refused}");
-    assert!(refused.to_string().contains("locked"), "{refused}");
+    let unstored = client.request("tools/call", call);
+    assert_eq!(unstored["isError"], false, "{unstored}");
+    let result = &unstored["structuredContent"];
+    assert_eq!(result["complete"], false, "{unstored}");
+    assert!(result["data"]["verdict"].is_string(), "{unstored}");
+    let warnings = result["warnings"].to_string();
+    assert!(
+        warnings.contains("not stored") && warnings.contains("locked"),
+        "{unstored}"
+    );
     assert_eq!(fs::read(&project.manifest).unwrap(), before);
+    let journal = fs::read_to_string(project.root.join("project.json.agent.jsonl")).unwrap();
+    let last: Value = serde_json::from_str(journal.lines().last().unwrap()).unwrap();
+    assert_eq!(last["summary"]["complete"], false, "{last}");
     drop(lock);
     let earlier = canonical(&project.manifest);
     client.tool("verify_run", json!({"path":"result.json"}));

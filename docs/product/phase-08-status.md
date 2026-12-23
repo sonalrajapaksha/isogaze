@@ -173,7 +173,7 @@ A worker thread takes `ProjectLock`, writes through `ManifestUpdate` and release
 | Kill MCP server (`SIGKILL`) during a solve job | Met | Sends `SIGKILL` to `isogaze agent serve` as `docker start` begins for `solve_run`; verifies no partial output, `project recover --staging-root` removes orphan container and staging dir, and manifest stays intact | `phase08_durability::real_sigkill_of_mcp_client_and_mcp_server_during_solve` |
 | Disk-full / write refusal | Partly met | `project checkpoint` under a 64 byte file size limit and in a read-only directory leaves the project unchanged and no temporary file. A journal that cannot be written stops `verify --project` before it changes the project. No test fills a real volume | `phase08_durability::disk_refusal_via_rlimit_fsize_and_readonly_dir_preserves_committed_project`, `phase08_recovery::a_failed_journal_write_is_reported` |
 | Truncated and corrupted journal | Met | A damaged final line is discarded and reported. A recovered edit does not return or block a later run. A damaged earlier line is refused with an instruction. Safe-open still shows the project | `journal::tests::corrupt_middle_entry_is_rejected_while_corrupt_final_entry_is_discarded`, `phase08_recovery::a_damaged_journal_does_not_hide_the_project`, `a_recovered_edit_does_not_come_back_after_the_engineer_undoes_it`, `a_failed_run_after_a_settled_edit_does_not_block_the_project` |
-| Concurrent writer | Met | A second writer is refused with exit 6, or with an error result from an MCP tool. The desktop says which process holds the lock and keeps the edit open | `phase08_recovery::a_project_lock_survives_other_attempts_and_inspections_in_its_process`, `a_verification_tool_takes_the_project_lock_and_keeps_the_previous_project`, `phase08_proposals::decisions_relinks_and_recoveries_are_refused_during_a_run`, `phase08_desktop::the_desktop_and_the_cli_never_overwrite_each_other_unseen` |
+| Concurrent writer | Met | A second writer is refused with exit 6, or with an error result from an MCP tool. `verify_run` waits up to 3 seconds, then returns its report marked as not stored. The desktop says which process holds the lock and keeps the edit open | `phase08_recovery::a_project_lock_survives_other_attempts_and_inspections_in_its_process`, `a_verification_tool_takes_the_project_lock_and_keeps_the_previous_project`, `phase08_proposals::decisions_relinks_and_recoveries_are_refused_during_a_run`, `phase08_desktop::the_desktop_and_the_cli_never_overwrite_each_other_unseen` |
 | Moved / changed input with selective stage invalidation | Met | Matching fingerprint invalidates 0 stages; changed `case` invalidates `case..verify` only; changed `geometry` invalidates all stages; refused without explicit `--accept-changed` | `phase08_durability::relink_requires_decision_on_content_change_and_invalidates_only_affected_stages` |
 | Malformed input and unsupported schema versions | Met | Typed error and exit code 3 on unsupported schema version | `project::tests::round_trips_valid_project_json_and_rejects_bad_schema_or_paths`, `phase08_durability::safe_open_runs_no_external_tools_and_keeps_readable_parts_usable` |
 | Isolated adapter failure | Pre-existing | Covered in Phase 04 | `phase04_adapter_supervisor`, `phase04_formats_cli` |
@@ -278,6 +278,15 @@ The check of the merged branch found these defects. A test failed before each ch
 | Low | If the journal could not be written while a stored decision was missing in it, the message said "nothing was decided" | The message names the proposal and its stored state |
 
 The agent export has the same change as the project run, without its own test.
+
+### Final code review
+
+The review of `main...7b97b40` found these defects in the agent and the pipeline. A test failed before each change.
+
+| Severity | Defect | Change |
+| --- | --- | --- |
+| Medium | `verify_run` lost a finished report if another program held the project lock at that moment | It waits up to 3 seconds, then returns the report marked as not stored |
+| Medium | A moved mesh request or case always counted as changed, and accepting it removed the stored solver results | A completed run records the SHA-256 of both files, and relink compares with it. Without a proven SHA-256 it still asks, and says why |
 
 ### B11 soak run
 

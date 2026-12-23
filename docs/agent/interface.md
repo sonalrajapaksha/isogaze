@@ -122,6 +122,13 @@ Tool receipts and decisions are journaled, including the report verdict in
 the successful decision. The returned report and project summary carry the
 failure label when verification fails.
 
+If another program holds the project lock, `verify_run` and `solve_run` wait up to
+3 seconds for it, and a cancellation ends the wait. If the project is still locked,
+`verify_run` returns the computed report with `complete: false` and a warning that
+the report was not stored. The project and `verify_report` keep the earlier state.
+Run `verify_run` again to store the report. A solver result keeps its report in the
+artifact, and the job result has a warning.
+
 ## Mesh and case jobs
 
 | Tool | Arguments | Writes |
