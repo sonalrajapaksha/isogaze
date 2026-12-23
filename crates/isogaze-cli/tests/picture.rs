@@ -160,3 +160,136 @@ fn impossible_requests_are_refused_in_plain_words() {
         assert!(!out.exists());
     }
 }
+
+const SMALL: [&str; 5] = ["--size", "60x40", "--processor", "--samples", "1"];
+
+fn with(options: &[&'static str]) -> Vec<&'static str> {
+    [&SMALL[..], options].concat()
+}
+
+fn quads(folder: &Path, extra: &str) -> PathBuf {
+    let path = folder.join("quad.vtu");
+    let text = format!(
+        r#"<VTKFile type="UnstructuredGrid" version="1.0" byte_order="LittleEndian"><UnstructuredGrid><Piece NumberOfPoints="4" NumberOfCells="1"><Points><DataArray type="Float64" NumberOfComponents="3" format="ascii">0 0 0 1 0 0 1 1 0 0 1 0</DataArray></Points><Cells><DataArray type="Int64" Name="connectivity" format="ascii">0 1 2 3</DataArray><DataArray type="Int64" Name="offsets" format="ascii">4</DataArray><DataArray type="UInt8" Name="types" format="ascii">9</DataArray></Cells><PointData>{extra}</PointData></Piece></UnstructuredGrid></VTKFile>"#
+    );
+    fs::write(&path, text).unwrap();
+    path
+}
+
+#[test]
+fn a_binary_vtu_is_drawn_like_the_same_ascii_file() {
+    let folder = tempfile::tempdir().unwrap();
+    let ascii = quads(
+        folder.path(),
+        r#"<DataArray type="UInt8" Name="level" format="ascii">1 2 3 4</DataArray>"#,
+    );
+    let binary = folder.path().join("binary.vtu");
+    fs::write(
+        &binary,
+        fs::read_to_string(&ascii).unwrap().replace(
+            r#"Name="level" format="ascii">1 2 3 4<"#,
+            r#"Name="level" format="binary">BAAAAAECAwQ=<"#,
+        ),
+    )
+    .unwrap();
+    let pictures = [&ascii, &binary].map(|source| {
+        let out = source.with_extension("png");
+        let written = isogaze("picture", source, &SMALL, &out);
+        assert!(written.status.success(), "{}", text(&written));
+        fs::read(out).unwrap()
+    });
+    assert_eq!(pictures[0], pictures[1]);
+    let written = isogaze(
+        "movie",
+        &binary,
+        &with(&["--orbit", "--frames", "2"]),
+        &folder.path().join("turn"),
+    );
+    assert!(written.status.success(), "{}", text(&written));
+}
+
+#[test]
+fn every_calculix_step_can_be_drawn() {
+    let folder = tempfile::tempdir().unwrap();
+    for name in ["tetra-ascii", "tetra-binary"] {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/frd")
+            .join(name)
+            .with_extension("frd");
+        let steps = folder.path().join(name);
+        let written = isogaze("movie", &source, &with(&["--time-steps"]), &steps);
+        assert!(written.status.success(), "{}", text(&written));
+        assert_eq!(steps.read_dir().unwrap().count(), 2);
+        let missing = isogaze(
+            "picture",
+            &source,
+            &with(&["--time", "12345"]),
+            &folder.path().join("none.png"),
+        );
+        assert!(!missing.status.success());
+        let listed = text(&missing);
+        let times = listed.split("The steps are ").nth(1).unwrap();
+        let last = times.trim().split(", ").nth(1).unwrap();
+        let mut options = SMALL.to_vec();
+        options.extend(["--time", last]);
+        let out = folder.path().join(format!("{name}.png"));
+        let written = isogaze("picture", &source, &options, &out);
+        assert!(written.status.success(), "{}", text(&written));
+    }
+}
+
+#[test]
+fn a_component_that_the_field_does_not_have_is_refused() {
+    let folder = tempfile::tempdir().unwrap();
+    let source = quads(
+        folder.path(),
+        r#"<DataArray type="Float64" Name="uv" NumberOfComponents="2" format="ascii">1 2 3 4 5 6 7 8</DataArray>"#,
+    );
+    let out = folder.path().join("z.png");
+    let options = with(&["--field", "uv", "--component", "z"]);
+    let refused = isogaze("picture", &source, &options, &out);
+    assert!(!refused.status.success() && !out.exists());
+    assert!(
+        text(&refused).contains("two components"),
+        "{}",
+        text(&refused)
+    );
+    let options = with(&["--field", "uv", "--component", "y"]);
+    let written = isogaze("picture", &source, &options, &out);
+    assert!(written.status.success(), "{}", text(&written));
+}
+
+#[test]
+fn a_range_with_the_minimum_above_the_maximum_is_refused() {
+    let folder = tempfile::tempdir().unwrap();
+    let out = folder.path().join("view.png");
+    let source = fixture("f-cube.vtu");
+    let refused = isogaze("picture", &source, &with(&["--range", "100,0"]), &out);
+    assert!(!refused.status.success() && !out.exists());
+    assert!(text(&refused).contains("--range"), "{}", text(&refused));
+    let written = isogaze("picture", &source, &with(&["--range", "0,100"]), &out);
+    assert!(written.status.success(), "{}", text(&written));
+}
+
+#[test]
+fn a_huge_frame_rate_gives_the_frame_rate_error() {
+    let folder = tempfile::tempdir().unwrap();
+    let options = with(&["--orbit", "--fps", "1000000000"]);
+    let out = folder.path().join("turn.gif");
+    let refused = isogaze("movie", &fixture("f-cube.vtu"), &options, &out);
+    assert!(
+        text(&refused).contains("1 to 60 frames"),
+        "{}",
+        text(&refused)
+    );
+}
+
+#[test]
+fn a_transparent_mp4_is_refused_before_anything_is_written() {
+    let folder = tempfile::tempdir().unwrap();
+    let options = with(&["--orbit", "--background", "transparent"]);
+    let out = folder.path().join("turn.mp4");
+    let refused = isogaze("movie", &fixture("f-cube.vtu"), &options, &out);
+    assert!(!refused.status.success() && !out.exists());
+    assert!(text(&refused).contains("transparent"), "{}", text(&refused));
+}

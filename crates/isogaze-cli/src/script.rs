@@ -13,7 +13,7 @@ use isogaze_core::{
     filters::{FIRST_FILTER_ID, FilterChain, SavedFilter},
     formats::{DECODE_RESERVATION, Format, is_extended_vtu, read_mesh, write_dataset},
     graph::{CancellationToken, GraphRevision, Node, NodeId, Operation},
-    project::PreviewProject,
+    project::{PreviewProject, sha256_file},
     resources::Resources,
     vtk_series::SourceGeneration,
     workflow::{open_source_admitted, run_project_file_admitted},
@@ -91,6 +91,7 @@ enum Request {
 struct Opened {
     data: Arc<Dataset>,
     path: PathBuf,
+    sha256: Option<String>,
     _admission: SourceAdmission,
 }
 
@@ -161,7 +162,12 @@ impl Session {
             Request::Hello => Ok(json!({"version": PROTOCOL, "max_array_values": MAX_VALUES})),
             Request::FilterSchema => Ok(isogaze_core::filters::operation_schema()),
             Request::Open { path, frame } => {
+                let hash = || path.is_file().then(|| sha256_file(&path)).transpose();
+                let sha256 = hash().map_err(issue)?;
                 let (data, admission) = open(&path, frame, &self.budgets, &self.cancellation)?;
+                if hash().map_err(issue)? != sha256 {
+                    return Err(issue("the source changed while it was read; open it again"));
+                }
                 self.generation = self
                     .generation
                     .checked_add(1)
@@ -171,6 +177,7 @@ impl Session {
                 self.opened = Some(Opened {
                     data,
                     path,
+                    sha256,
                     _admission: admission,
                 });
                 self.execution = None;
@@ -282,7 +289,10 @@ impl Session {
                     .map_err(CliError::from_admission)?;
                 picture(
                     dataset.clone(),
-                    &source.path,
+                    Origin {
+                        path: Some(&source.path),
+                        sha256: source.sha256.as_deref(),
+                    },
                     &path,
                     &request,
                     self.generation,
@@ -604,9 +614,15 @@ fn read_array(
     }
 }
 
+#[derive(Default)]
+pub(super) struct Origin<'a> {
+    path: Option<&'a Path>,
+    sha256: Option<&'a str>,
+}
+
 fn picture(
     dataset: Arc<Dataset>,
-    source: &Path,
+    source: Origin<'_>,
     path: &Path,
     request: &PictureRequest,
     generation: u64,
@@ -644,28 +660,44 @@ fn picture(
         .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
         .collect();
     let [width, height] = request.size.map(|side| side as u32);
-    write_picture(path, &rgb, width, height, &dataset, source, generation)
+    write_picture(
+        path,
+        &rgb,
+        [width, height],
+        &dataset,
+        source,
+        snapshot.active_field.as_ref(),
+        generation,
+    )
 }
 
 pub(super) fn write_picture(
     path: &Path,
     rgb: &[u8],
-    width: u32,
-    height: u32,
+    [width, height]: [u32; 2],
     dataset: &Dataset,
-    source: &Path,
+    source: Origin<'_>,
+    shown: Option<&(Association, String)>,
     generation: u64,
 ) -> Result<(), CliError> {
     let provenance = ExportProvenance {
         software_version: env!("CARGO_PKG_VERSION").into(),
         schema_version: dataset.schema_version,
-        source_path: source.display().to_string(),
-        source_sha256: String::new(),
+        source_path: source
+            .path
+            .map_or_else(String::new, |path| path.display().to_string()),
+        source_sha256: source.sha256.unwrap_or_default().to_owned(),
         revision: generation,
         graph_signature: 0,
-        field: String::new(),
-        association: "",
-        dtype: String::new(),
+        field: shown.map_or_else(String::new, |(_, name)| name.clone()),
+        association: match shown {
+            Some((Association::Point, _)) => "point",
+            Some((Association::Cell, _)) => "cell",
+            None => "",
+        },
+        dtype: shown
+            .and_then(|(association, name)| dataset.field(*association, name))
+            .map_or_else(String::new, |field| format!("{:?}", field.values.dtype())),
         precision: "f32 raster",
         backend: "software",
         requested_quality: "exact",

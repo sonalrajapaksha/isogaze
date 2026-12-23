@@ -5,14 +5,17 @@ use std::{
 
 use isogaze_core::{
     Association, Dataset,
-    admission::{ProductBudgets, SourceAdmission},
+    admission::{AdmissionError, ProductBudgets, SourceAdmission},
     export::OverwritePolicy,
-    formats::{DECODE_RESERVATION, Format},
+    formats::{DECODE_RESERVATION, Format, is_extended_vtu, read_frd_frames},
     graph::{CancellationToken, NodeId},
     project::PreviewProject,
     publication::GraphOutputs,
-    resources::Resources,
-    workflow::{OpenedSource, execute_workflow, open_source_admitted, run_project_file_admitted},
+    resources::{Lease, Resources},
+    workflow::{
+        OpenedSource, WorkflowError, execute_workflow, open_source_admitted,
+        run_project_file_admitted,
+    },
 };
 use isogaze_render::{
     Camera, CameraMode, ColorMap, ColorTransfer, DEFAULT_MOVIE_FPS, DEFAULT_MOVIE_SECONDS,
@@ -43,6 +46,8 @@ fn picture_error(error: PictureError) -> CliError {
         message: error.to_string(),
     }
 }
+
+type HeldSnapshot = (Arc<RenderSnapshot>, Option<Lease>);
 
 struct Loaded {
     frames: Vec<TimeStep>,
@@ -75,27 +80,46 @@ fn load(path: &str, budgets: &ProductBudgets) -> Result<Loaded, CliError> {
     let format =
         Format::detect(source).ok_or_else(|| CliError::invalid("unknown source extension"))?;
     if format.is_native_mesh() {
-        let admission = budgets
-            .admit_resources(
-                Resources {
-                    memory: DECODE_RESERVATION,
-                    ..Resources::default()
-                },
-                path,
-            )
-            .map_err(CliError::from_admission)?;
-        return Ok(Loaded {
-            frames: vec![(0.0, Arc::new(file_formats::read(source, format)?))],
-            chosen: 0,
-            outputs: None,
-            project: None,
-            _admission: vec![admission],
-        });
+        return load_mesh(source, format, budgets);
     }
-    let (source, admission) =
-        open_source_admitted(source, budgets).map_err(CliError::from_workflow)?;
+    let (source, admission) = match open_source_admitted(source, budgets) {
+        Err(WorkflowError::Admission(AdmissionError::Vtu(error)))
+            if format == Format::Vtu && is_extended_vtu(&error) =>
+        {
+            return load_mesh(source, format, budgets);
+        }
+        opened => opened.map_err(CliError::from_workflow)?,
+    };
     Ok(Loaded {
         frames: steps_of(&source),
+        chosen: 0,
+        outputs: None,
+        project: None,
+        _admission: vec![admission],
+    })
+}
+
+fn load_mesh(source: &Path, format: Format, budgets: &ProductBudgets) -> Result<Loaded, CliError> {
+    let admission = budgets
+        .admit_resources(
+            Resources {
+                memory: DECODE_RESERVATION,
+                ..Resources::default()
+            },
+            &source.display().to_string(),
+        )
+        .map_err(CliError::from_admission)?;
+    let frames = if format == Format::Frd {
+        read_frd_frames(source, 1)
+            .map_err(file_formats::format_error)?
+            .into_iter()
+            .map(|frame| (frame.time, frame.dataset))
+            .collect()
+    } else {
+        vec![(0.0, Arc::new(file_formats::read(source, format)?))]
+    };
+    Ok(Loaded {
+        frames,
         chosen: 0,
         outputs: None,
         project: None,
@@ -302,7 +326,13 @@ impl Options {
                 "--color-map" => options.colors.preset = color_map(value()?)?,
                 "--log-scale" => options.colors.log = true,
                 "--range" => {
-                    options.colors.custom_range = numbers(value()?, flag)?;
+                    let [low, high] = numbers(value()?, flag)?;
+                    if low > high {
+                        return Err(CliError::invalid(
+                            "--range needs the minimum first, and it cannot be above the maximum",
+                        ));
+                    }
+                    options.colors.custom_range = [low, high];
                     options.colors.range_mode = RangeMode::Custom;
                 }
                 "--background" => style.background = background(value()?)?,
@@ -394,9 +424,14 @@ impl Options {
                     .association
                     .is_none_or(|kind| kind == field.association)
         });
-        found
-            .map(|field| Some((field.association, field.name.clone())))
-            .ok_or_else(|| CliError::invalid(format!("the dataset has no field named '{name}'")))
+        let field = found
+            .ok_or_else(|| CliError::invalid(format!("the dataset has no field named '{name}'")))?;
+        if field.components > 1 && !self.component.fits(field.components) {
+            return Err(CliError::invalid(format!(
+                "the field '{name}' has only two components, so --component takes magnitude, x, or y"
+            )));
+        }
+        Ok(Some((field.association, field.name.clone())))
     }
 
     fn snapshot(
@@ -406,7 +441,7 @@ impl Options {
         colors: &ColorTransfer,
         budgets: &ProductBudgets,
         is_particle_shell: bool,
-    ) -> Result<Arc<RenderSnapshot>, CliError> {
+    ) -> Result<HeldSnapshot, CliError> {
         let shown = self.shown_field(dataset)?;
         if colors.log && !is_particle_shell {
             let range = shown
@@ -449,6 +484,7 @@ impl Options {
         if hides_model {
             snapshot = snapshot.with_model_outline(&mut outlines);
         }
+        let mut held = None;
         if let Some(samples) = self.volume {
             let (association, name) =
                 shown.ok_or_else(|| CliError::invalid("--volume needs a field to show"))?;
@@ -458,15 +494,17 @@ impl Options {
                 display: self.component,
                 samples,
             };
-            let _held = budgets
-                .reserve(
-                    Resources {
-                        memory: request.most_bytes(),
-                        ..Resources::default()
-                    },
-                    "the volume",
-                )
-                .map_err(CliError::from_admission)?;
+            held = Some(
+                budgets
+                    .reserve(
+                        Resources {
+                            memory: request.most_bytes(),
+                            ..Resources::default()
+                        },
+                        "the volume",
+                    )
+                    .map_err(CliError::from_admission)?,
+            );
             let grid = VolumeGrid::resample(dataset, &request, &CancellationToken::default())
                 .map_err(|error| CliError {
                     code: EXIT_UNSUPPORTED,
@@ -474,7 +512,7 @@ impl Options {
                 })?;
             snapshot = snapshot.with_volume(Arc::new(grid), &OpacityCurve::default());
         }
-        Ok(snapshot)
+        Ok((snapshot, held))
     }
 
     fn finish(&self, snapshot: Arc<RenderSnapshot>) -> Arc<RenderSnapshot> {
@@ -512,7 +550,7 @@ impl Options {
         &self,
         snapshot: &RenderSnapshot,
         budgets: &ProductBudgets,
-    ) -> Result<isogaze_core::resources::Lease, CliError> {
+    ) -> Result<Lease, CliError> {
         budgets
             .reserve(
                 Resources {
@@ -542,7 +580,7 @@ pub(super) fn picture(args: &[String]) -> Result<(), CliError> {
         loaded.choose(time)?;
     }
     let (time, dataset) = &loaded.frames[loaded.chosen];
-    let snapshot = options.snapshot(
+    let (snapshot, _volume) = options.snapshot(
         dataset,
         loaded.outputs.as_ref(),
         &options.colors,
@@ -636,9 +674,8 @@ pub(super) fn movie(args: &[String]) -> Result<(), CliError> {
                 "--time-steps shows each step once, so it takes no --frames",
             ));
         }
-        (_, frames) => {
-            frames.unwrap_or((DEFAULT_MOVIE_SECONDS * options.frames_per_second) as usize)
-        }
+        (_, frames) => frames
+            .unwrap_or(DEFAULT_MOVIE_SECONDS.saturating_mul(options.frames_per_second) as usize),
     };
     if matches!(motion, Motion::TimeSteps) && steps < 2 {
         return Err(CliError::invalid("the dataset has only one time step"));
@@ -683,7 +720,7 @@ pub(super) fn movie(args: &[String]) -> Result<(), CliError> {
     }
     let chosen = &loaded.frames[loaded.chosen].1;
     let mut outlines = OutlineCache::default();
-    let first = options.snapshot(
+    let (first, volume) = options.snapshot(
         chosen,
         loaded.outputs.as_ref(),
         &colors,
@@ -697,27 +734,33 @@ pub(super) fn movie(args: &[String]) -> Result<(), CliError> {
     };
     let camera = options.camera(&first, matches!(motion, Motion::Orbit))?;
     let _held = options.reserve(&first, &budgets)?;
-    let still = options.finish(Arc::clone(&first));
-    let mut shown = (loaded.chosen, first);
+    let still = (flow.is_none() && !shows_time).then(|| options.finish(Arc::clone(&first)));
+    let mut shown = Some((loaded.chosen, first, volume));
     let mut show_step = |step: usize| -> Result<Arc<RenderSnapshot>, String> {
-        if shown.0 != step {
-            let snapshot = loaded.outputs_at(step).and_then(|outputs| {
-                let snapshot = options.snapshot(
+        if shown.as_ref().is_none_or(|(at, _, _)| *at != step) {
+            shown = None;
+            let made = loaded.outputs_at(step).and_then(|outputs| {
+                let (snapshot, volume) = options.snapshot(
                     &loaded.frames[step].1,
                     outputs.as_ref(),
                     &colors,
                     &budgets,
                     flow.is_some(),
                 )?;
-                Ok(if flow.is_some() {
+                let snapshot = if flow.is_some() {
                     snapshot.particle_shell(&mut outlines)
                 } else {
                     snapshot
-                })
+                };
+                Ok((snapshot, volume))
             });
-            shown = (step, snapshot.map_err(|error| error.message)?);
+            let (snapshot, volume) = made.map_err(|error| error.message)?;
+            shown = Some((step, snapshot, volume));
         }
-        Ok(Arc::clone(&shown.1))
+        shown
+            .as_ref()
+            .map(|(_, snapshot, _)| Arc::clone(snapshot))
+            .ok_or_else(|| "the time step has no picture".to_owned())
     };
     let mut painter = options.painter();
     movie
@@ -735,11 +778,13 @@ pub(super) fn movie(args: &[String]) -> Result<(), CliError> {
                     let snapshot = show_step(step)?.with_particles(flow, time)?;
                     Ok((options.finish(snapshot), camera))
                 }
-                None if shows_time => Ok((options.finish(show_step(frame)?), camera)),
                 None => {
+                    let Some(still) = &still else {
+                        return Ok((options.finish(show_step(frame)?), camera));
+                    };
                     let mut camera = orbit(&camera, frame, frames);
-                    camera.center_picture(&still, options.request.size);
-                    Ok((Arc::clone(&still), camera))
+                    camera.center_picture(still, options.request.size);
+                    Ok((Arc::clone(still), camera))
                 }
             },
             |done| {
@@ -760,4 +805,35 @@ pub(super) fn movie(args: &[String]) -> Result<(), CliError> {
         })
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sampled_volume_stays_reserved_while_its_snapshot_lives() {
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu");
+        let budgets = ProductBudgets::with_limits(Resources {
+            memory: 1 << 30,
+            disk: 1 << 30,
+            shared: 1 << 30,
+        });
+        let args = [
+            fixture.display().to_string(),
+            "--volume".into(),
+            "24".into(),
+        ];
+        let options = Options::parse(&args, false).ok().unwrap();
+        let loaded = load(&options.source, &budgets).ok().unwrap();
+        let before = budgets.held().memory;
+        let shown = options
+            .snapshot(&loaded.frames[0].1, None, &options.colors, &budgets, false)
+            .ok()
+            .unwrap();
+        assert!(budgets.held().memory > before);
+        drop(shown);
+        assert_eq!(budgets.held().memory, before);
+    }
 }

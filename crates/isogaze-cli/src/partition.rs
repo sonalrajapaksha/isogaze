@@ -646,10 +646,10 @@ pub(super) fn run(path: &Path) -> Result<(), CliError> {
         script::write_picture(
             &spec.path,
             &rgb,
-            spec.width as u32,
-            spec.height as u32,
+            [spec.width as u32, spec.height as u32],
             &result,
-            Path::new(""),
+            script::Origin::default(),
+            None,
             1,
         )?;
     }

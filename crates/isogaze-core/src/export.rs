@@ -998,7 +998,15 @@ fn encode_png_with_labels(
         "Isogaze-Revision",
         &provenance.revision.to_string(),
     );
-    write_png_text(&mut out, "Isogaze-Source-SHA256", &provenance.source_sha256);
+    for (key, value) in [
+        ("Isogaze-Source-SHA256", provenance.source_sha256.as_str()),
+        ("Isogaze-Field", &provenance.field),
+        ("Isogaze-Association", provenance.association),
+    ] {
+        if !value.is_empty() {
+            write_png_text(&mut out, key, value);
+        }
+    }
 
     if let Some([title, x_label, y_label]) = labels {
         for (key, value) in [("Title", title), ("X axis", x_label), ("Y axis", y_label)] {
@@ -1031,8 +1039,15 @@ fn write_png_text(out: &mut Vec<u8>, keyword: &str, text: &str) {
     let mut payload = Vec::with_capacity(keyword.len() + 1 + text.len());
     payload.extend_from_slice(keyword.as_bytes());
     payload.push(0);
-    payload.extend_from_slice(text.as_bytes());
-    write_png_chunk(out, b"tEXt", &payload);
+    let text = text.replace('\0', "");
+    if text.is_ascii() {
+        payload.extend_from_slice(text.as_bytes());
+        write_png_chunk(out, b"tEXt", &payload);
+    } else {
+        payload.extend_from_slice(&[0; 4]);
+        payload.extend_from_slice(text.as_bytes());
+        write_png_chunk(out, b"iTXt", &payload);
+    }
 }
 
 fn write_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
