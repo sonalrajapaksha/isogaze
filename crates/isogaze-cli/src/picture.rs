@@ -19,7 +19,7 @@ use isogaze_render::{
     Lighting, Movie, MovieFormat, Opacities, OpacityCurve, OutlineCache, Painter, Particles,
     PictureError, PictureRequest, RangeMode, RenderQuality, RenderSnapshot, RepresentationMode,
     TimeStep, VectorDisplay, ViewStyle, VolumeGrid, VolumeRequest,
-    appearance::{DARK_VIEWPORT, LIGHT_VIEWPORT},
+    appearance::{DARK_VIEWPORT, LIGHT_GRAY_VIEWPORT, LIGHT_VIEWPORT},
     default_field_choice, find_ffmpeg, opacity_around_particles, orbit, step_at, whole_range,
     write_picture,
 };
@@ -188,7 +188,8 @@ fn share(raw: &str, flag: &str) -> Result<f32, CliError> {
 
 pub(super) fn background(raw: &str) -> Result<[u8; 4], CliError> {
     match raw {
-        "light" | "gray" => return Ok(LIGHT_VIEWPORT),
+        "light" => return Ok(LIGHT_VIEWPORT),
+        "gray" => return Ok(LIGHT_GRAY_VIEWPORT),
         "dark" => return Ok(DARK_VIEWPORT),
         "white" => return Ok([255; 4]),
         "black" => return Ok([0, 0, 0, 255]),

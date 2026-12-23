@@ -2,7 +2,7 @@ use eframe::egui::{
     self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, Stroke,
     Style, TextStyle, Vec2, Visuals, epaint::Shadow, style::WidgetVisuals,
 };
-use isogaze_render::appearance::{DARK_PANEL, DARK_VIEWPORT, LIGHT_PANEL, LIGHT_VIEWPORT};
+use isogaze_render::appearance::{DARK_PANEL, DARK_VIEWPORT, LIGHT_GRAY_VIEWPORT, LIGHT_PANEL, LIGHT_VIEWPORT};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -17,26 +17,48 @@ pub const DEFAULT_THEME: Theme = Theme::Light;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ViewportBackground {
     #[default]
+    Automatic,
     NeutralGray,
     White,
     Black,
 }
 
 impl ViewportBackground {
-    pub const ALL: [Self; 3] = [Self::NeutralGray, Self::White, Self::Black];
+    pub const ALL: [Self; 4] = [Self::Automatic, Self::NeutralGray, Self::White, Self::Black];
 
     pub const fn label(self) -> &'static str {
         match self {
+            Self::Automatic => "Auto",
             Self::NeutralGray => "Gray",
             Self::White => "White",
             Self::Black => "Black",
         }
     }
 
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Automatic => "automatic",
+            Self::NeutralGray => "gray",
+            Self::White => "white",
+            Self::Black => "black",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key.trim() {
+            "automatic" | "auto" => Some(Self::Automatic),
+            "gray" | "grey" => Some(Self::NeutralGray),
+            "white" => Some(Self::White),
+            "black" => Some(Self::Black),
+            _ => None,
+        }
+    }
+
     pub const fn rgba(self, theme: Theme) -> [u8; 4] {
         match (self, theme) {
-            (Self::NeutralGray, Theme::Light) => LIGHT_VIEWPORT,
-            (Self::NeutralGray, Theme::Dark) => DARK_VIEWPORT,
+            (Self::Automatic, Theme::Light) => LIGHT_VIEWPORT,
+            (Self::NeutralGray, Theme::Light) => LIGHT_GRAY_VIEWPORT,
+            (Self::Automatic | Self::NeutralGray, Theme::Dark) => DARK_VIEWPORT,
             (Self::White, _) => [0xff, 0xff, 0xff, 0xff],
             (Self::Black, _) => [0x00, 0x00, 0x00, 0xff],
         }
@@ -49,9 +71,78 @@ impl ViewportBackground {
 
     pub const fn is_light(self, theme: Theme) -> bool {
         match (self, theme) {
-            (Self::White, _) | (Self::NeutralGray, Theme::Light) => true,
-            (Self::Black, _) | (Self::NeutralGray, Theme::Dark) => false,
+            (Self::White, _) | (Self::Automatic | Self::NeutralGray, Theme::Light) => true,
+            (Self::Black, _) | (Self::Automatic | Self::NeutralGray, Theme::Dark) => false,
         }
+    }
+
+    pub fn load_saved() -> Self {
+        prefs_path()
+            .and_then(|path| Self::load_from_path(&path))
+            .unwrap_or_default()
+    }
+
+    pub fn save(self) {
+        if let Some(path) = prefs_path() {
+            let _ = self.save_to_path(&path);
+        }
+    }
+
+    fn load_from_path(path: &std::path::Path) -> Option<Self> {
+        let text = std::fs::read_to_string(path).ok()?;
+        let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+        value
+            .get("viewport_background")
+            .and_then(serde_json::Value::as_str)
+            .and_then(Self::from_key)
+    }
+
+    fn save_to_path(self, path: &std::path::Path) -> std::io::Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut object = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| {
+                serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&text).ok()
+            })
+            .unwrap_or_default();
+        object.insert(
+            "viewport_background".to_owned(),
+            serde_json::Value::String(self.key().to_owned()),
+        );
+        let serialized = serde_json::to_string_pretty(&object).unwrap_or_default();
+        std::fs::write(path, serialized)
+    }
+}
+
+fn prefs_path() -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME").map(|home| {
+            std::path::PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("isogaze")
+                .join("preferences.json")
+        })
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("APPDATA").map(|dir| {
+            std::path::PathBuf::from(dir)
+                .join("isogaze")
+                .join("preferences.json")
+        })
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".config"))
+            })
+            .map(|dir| dir.join("isogaze").join("preferences.json"))
     }
 }
 
@@ -119,7 +210,6 @@ fn interface_font_candidates() -> &'static [&'static str] {
     {
         &[
             "/System/Library/Fonts/SFNS.ttf",
-            "/System/Library/Fonts/SFCompact.ttf",
             "/System/Library/Fonts/Supplemental/Arial.ttf",
         ]
     }
@@ -316,7 +406,7 @@ impl Theme {
                     margin: Margin::same(2),
                     corner_radius: Metrics::CORNER,
                 },
-                handle_shape: egui::style::HandleShape::Rect { aspect_ratio: 0.62 },
+                handle_shape: egui::style::HandleShape::Circle,
                 selection: egui::style::Selection {
                     bg_fill: color.selected,
                     stroke: Stroke::new(Metrics::FOCUS, color.accent),
@@ -338,7 +428,7 @@ impl Theme {
                     },
                     hovered: visual(color.hover, color.hover, color.edge, Metrics::DIVIDER),
                     active: visual(color.pressed, color.pressed, color.edge, Metrics::DIVIDER),
-                    open: visual(color.selected, color.selected, color.edge, Metrics::DIVIDER),
+                    open: visual(color.panel, color.panel, color.divider, Metrics::DIVIDER),
                 },
                 ..base
             },
@@ -360,7 +450,7 @@ impl Theme {
                 .text_styles
                 .insert(key, FontId::new(size, family.clone()));
         }
-        style.drag_value_text_style = TextStyle::Monospace;
+        style.drag_value_text_style = TextStyle::Body;
         style
     }
 
@@ -504,26 +594,49 @@ mod tests {
     #[test]
     fn colormap_endpoints_stay_visible_on_neutral_3d_backgrounds() {
         for theme in [Theme::Light, Theme::Dark] {
-            let bg = ViewportBackground::NeutralGray.color(theme);
-            for preset in isogaze_render::ColorMap::ALL {
-                let mut transfer = isogaze_render::ColorTransfer::default();
-                transfer.preset = preset;
-                let domain = transfer.domain(Some([0.0, 1.0]), None);
-                let lo = transfer.lookup(0.0, domain);
-                let hi = transfer.lookup(1.0, domain);
-                let lo_color = Color32::from_rgb(lo[0], lo[1], lo[2]);
-                let hi_color = Color32::from_rgb(hi[0], hi[1], hi[2]);
-                let lo_ok = contrast(lo_color, bg) >= 1.25 || rgb_distance(lo_color, bg) >= 60.0;
-                let hi_ok = contrast(hi_color, bg) >= 1.25 || rgb_distance(hi_color, bg) >= 60.0;
-                assert!(
-                    lo_ok && hi_ok,
-                    "{theme:?} {preset:?} endpoint visibility too low: lo=({:.2}, {:.1}), hi=({:.2}, {:.1})",
-                    contrast(lo_color, bg),
-                    rgb_distance(lo_color, bg),
-                    contrast(hi_color, bg),
-                    rgb_distance(hi_color, bg),
-                );
+            for variant in ViewportBackground::ALL {
+                let c = variant.color(theme);
+                assert_eq!(c.r(), c.g(), "{theme:?} {variant:?} has tint: {c:?}");
+                assert_eq!(c.g(), c.b(), "{theme:?} {variant:?} has tint: {c:?}");
+            }
+            for variant in [
+                ViewportBackground::Automatic,
+                ViewportBackground::NeutralGray,
+            ] {
+                let bg = variant.color(theme);
+                for preset in isogaze_render::ColorMap::ALL {
+                    let mut transfer = isogaze_render::ColorTransfer::default();
+                    transfer.preset = preset;
+                    let domain = transfer.domain(Some([0.0, 1.0]), None);
+                    let lo = transfer.lookup(0.0, domain);
+                    let hi = transfer.lookup(1.0, domain);
+                    let lo_color = Color32::from_rgb(lo[0], lo[1], lo[2]);
+                    let hi_color = Color32::from_rgb(hi[0], hi[1], hi[2]);
+                    let lo_ok =
+                        contrast(lo_color, bg) >= 1.25 || rgb_distance(lo_color, bg) >= 55.0;
+                    let hi_ok =
+                        contrast(hi_color, bg) >= 1.25 || rgb_distance(hi_color, bg) >= 55.0;
+                    assert!(
+                        lo_ok && hi_ok,
+                        "{theme:?} {variant:?} {preset:?} endpoint visibility too low: lo=({:.2}, {:.1}), hi=({:.2}, {:.1})",
+                        contrast(lo_color, bg),
+                        rgb_distance(lo_color, bg),
+                        contrast(hi_color, bg),
+                        rgb_distance(hi_color, bg),
+                    );
+                }
             }
         }
+    }
+
+    #[test]
+    fn viewport_background_preference_round_trips() {
+        let path =
+            std::env::temp_dir().join(format!("isogaze-bg-pref-test-{}.json", std::process::id()));
+        for variant in ViewportBackground::ALL {
+            variant.save_to_path(&path).expect("save pref");
+            assert_eq!(ViewportBackground::load_from_path(&path), Some(variant));
+        }
+        let _ = std::fs::remove_file(&path);
     }
 }

@@ -255,7 +255,7 @@ impl Session {
                     size: [width as usize, height as usize],
                     style: ViewStyle {
                         background: super::picture::background(
-                            background.as_deref().unwrap_or("gray"),
+                            background.as_deref().unwrap_or("light"),
                         )?,
                         ..ViewStyle::default()
                     },

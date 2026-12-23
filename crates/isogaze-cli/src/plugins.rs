@@ -164,7 +164,13 @@ fn parameters(info: &Manifest, path: Option<&Path>) -> Result<BTreeMap<String, V
     Ok(values)
 }
 
-fn execute(name: &str, input: &Path, output: &Path, params: Option<&Path>) -> Result<(), CliError> {
+fn execute(
+    name: &str,
+    input: &Path,
+    output: &Path,
+    params: Option<&Path>,
+    token: CancellationToken,
+) -> Result<(), CliError> {
     let directory = directory(name)?;
     let enabled = read_regular(&directory.join("enabled"), 1024).map_err(invalid)?;
     if enabled.as_deref() != Some(digest(&directory)?.as_bytes()) {
@@ -213,17 +219,18 @@ fn execute(name: &str, input: &Path, output: &Path, params: Option<&Path>) -> Re
     writeln!(request_file).map_err(invalid)?;
     drop(request_file);
     let input_channel = File::open(request_path).map_err(invalid)?;
-    let token = CancellationToken::default();
-    let result = std::thread::scope(|scope| {
+    let (result, timed_out) = std::thread::scope(|scope| {
         let (stop, timer) = std::sync::mpsc::channel();
         let cancellation = token.clone();
-        scope.spawn(move || {
-            if timer
-                .recv_timeout(Duration::from_millis(info.timeout_ms))
-                .is_err()
-            {
+        let timeout = scope.spawn(move || {
+            let expired = matches!(
+                timer.recv_timeout(Duration::from_millis(info.timeout_ms)),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            );
+            if expired {
                 cancellation.cancel();
             }
+            expired
         });
         let result = supervise_filesystem_process_with_io(
             &program,
@@ -249,14 +256,17 @@ fn execute(name: &str, input: &Path, output: &Path, params: Option<&Path>) -> Re
             },
         );
         let _ = stop.send(());
-        result
-    })
-    .map_err(invalid)?;
+        (result, timeout.join().unwrap_or_default())
+    });
+    let result = result.map_err(invalid)?;
     if result.over_limit {
         return Err(invalid("plugin exceeded its memory limit"));
     }
-    if token.is_cancelled() {
+    if timed_out {
         return Err(invalid("plugin exceeded its time limit"));
+    }
+    if token.is_cancelled() {
+        return Err(invalid("plugin coordinator disconnected"));
     }
     if !result.status.is_some_and(|status| status.success()) {
         return Err(invalid("plugin failed inside filesystem confinement"));
@@ -284,17 +294,42 @@ pub(super) fn run(args: &[String]) -> Result<(), CliError> {
             }
             json!({"disabled": name})
         }
-        [command, name, source, output, rest @ ..] if command == "run" && rest.len() <= 1 => {
-            execute(
-                name,
-                Path::new(source),
-                Path::new(output),
-                rest.first().map(Path::new),
-            )?;
+        [command, _, _, output, rest @ ..] if command == "run" && rest.len() <= 1 => {
+            let mut child = std::process::Command::new(std::env::current_exe().map_err(invalid)?)
+                .arg("plugin-worker")
+                .args(&args[1..])
+                .stdin(Stdio::piped())
+                .spawn()
+                .map_err(invalid)?;
+            let lifeline = child.stdin.take();
+            let status = child.wait().map_err(invalid)?;
+            drop(lifeline);
+            if !status.success() {
+                return Err(invalid("plugin worker did not complete"));
+            }
             json!({"output": output})
         }
         _ => return Err(invalid(HELP)),
     };
     println!("{result}");
     Ok(())
+}
+
+pub(super) fn worker(args: &[String]) -> Result<(), CliError> {
+    let [name, source, output, rest @ ..] = args else {
+        return Err(invalid(HELP));
+    };
+    if rest.len() > 1 {
+        return Err(invalid(HELP));
+    }
+    let cancellation = CancellationToken::default();
+    let parent = cancellation.clone();
+    crate::parent_lifetime::on_input_end(move || parent.cancel());
+    execute(
+        name,
+        Path::new(source),
+        Path::new(output),
+        rest.first().map(Path::new),
+        cancellation,
+    )
 }

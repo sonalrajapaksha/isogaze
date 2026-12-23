@@ -1232,3 +1232,90 @@ fn mcp_cancel_meets_b09_solver_targets() {
     assert!(acknowledgement[18] <= Duration::from_millis(100));
     assert!(stop[19] <= Duration::from_secs(5));
 }
+
+#[test]
+fn automation_metadata_is_inert_and_plugin_controls_are_outside_agent_scope() {
+    let project = Project::new();
+    let registry = project.root.join("plugins");
+    let output_root = tempfile::tempdir().unwrap();
+    let destination = output_root.path().join("slice.csv");
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(&project.manifest).unwrap()).unwrap();
+    manifest["macro"] = json!({"version": 1, "steps": []});
+    manifest["script"] = json!({"file": "report.py", "output": destination});
+    manifest["plugin"] = json!({"name": "sample-reader", "enabled": true});
+    fs::write(&project.manifest, manifest.to_string()).unwrap();
+    let raw_script = project.root.join("report.py");
+    fs::write(
+        &raw_script,
+        format!(
+            "from pathlib import Path\nPath({:?}).touch()\n",
+            destination.to_string_lossy()
+        ),
+    )
+    .unwrap();
+    let raw_macro = project.root.join("recorded.json");
+    fs::write(&raw_macro, r#"{"version":1,"steps":[]}"#).unwrap();
+    for path in [raw_script, raw_macro] {
+        assert!(
+            !Command::new(env!("CARGO_BIN_EXE_isogaze"))
+                .env("ISOGAZE_PLUGIN_ROOT", &registry)
+                .arg("inspect")
+                .arg(path)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+
+    assert!(
+        Command::new(env!("CARGO_BIN_EXE_isogaze"))
+            .env("ISOGAZE_PLUGIN_ROOT", &registry)
+            .args(["project", "safe-open"])
+            .arg(&project.manifest)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+
+    let mut client = Client::open_with(&project, |command| {
+        command.env("ISOGAZE_PLUGIN_ROOT", &registry);
+    });
+    let tools = client.request("tools/list", json!({}));
+    assert!(tools["tools"].as_array().unwrap().iter().all(|tool| {
+        let name = tool["name"].as_str().unwrap();
+        !name.starts_with("plugin_") && !name.starts_with("macro_") && name != "run_script"
+    }));
+    for name in [
+        "plugin_install",
+        "plugin_enable",
+        "run_script",
+        "macro_replay",
+    ] {
+        client.id += 1;
+        let id = client.id;
+        client.send(json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":{}}}));
+        let reply = loop {
+            let reply = client
+                .responses
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap();
+            if reply["id"] == id {
+                break reply;
+            }
+        };
+        assert!(
+            reply["error"].is_object() || reply["result"]["isError"] == true,
+            "{reply}"
+        );
+    }
+    let job = client.tool(
+        "export_result",
+        json!({"destination":destination,"format":"slice_csv"}),
+    );
+    assert_eq!(client.complete(job)["error"]["code"], "PermissionDenied");
+    assert!(!destination.exists());
+    assert!(!registry.exists());
+}

@@ -1,12 +1,3 @@
-//! Camera-relative 3D pressure/velocity renderer, color mapping, glyph projection, and exact picking.
-//!
-//! Operates directly on immutable [`isogaze_core::Dataset`] snapshots and optional committed
-//! [`isogaze_core::publication::GraphOutputs`] overlays (slice/contour polygons).
-//! Coordinates are shifted by the dataset `f64` centroid before converting to `f32` so meshes
-//! located at extreme world coordinates (e.g. `1e7`) retain sub-millimeter precision.
-//! Quantitative picking reads the pixel's cell ID only and evaluates exact `f64` centroid and
-//! field values from the source [`Dataset`] (`docs/visualization/viewport.md`).
-
 use std::sync::Arc;
 
 mod bvh;
@@ -61,7 +52,6 @@ use isogaze_core::{
     Association, Dataset, Field, VtkDtype, execution::ExecutionOutput, publication::GraphOutputs,
 };
 
-/// Render resolution/quality state visibly distinguished in the viewport (`plans/03-preview.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RenderQuality {
     Exact,
@@ -77,7 +67,6 @@ impl RenderQuality {
     }
 }
 
-/// Camera projection mode (`docs/visualization/viewport.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CameraMode {
     Perspective,
@@ -93,7 +82,6 @@ impl CameraMode {
     }
 }
 
-/// Surface representation mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepresentationMode {
     Surface,
@@ -170,7 +158,6 @@ impl ViewStyle {
     }
 }
 
-/// How multi-component vector fields (such as `velocity`) map to scalar color values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VectorDisplay {
     Magnitude,
@@ -190,7 +177,6 @@ impl VectorDisplay {
     }
 }
 
-/// Interactive orbit/zoom camera centered on the snapshot's camera-relative origin.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Camera {
     pub yaw: f32,
@@ -240,7 +226,6 @@ impl Camera {
     }
 }
 
-/// Summary statistics for a scalar or vector-derived field range.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FieldStats {
     pub field_name: String,
@@ -255,7 +240,6 @@ pub struct FieldStats {
     pub is_constant: bool,
 }
 
-/// Axis-aligned bounding box and centroid computed in `f64`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DatasetBounds {
     pub min: [f64; 3],
@@ -275,7 +259,6 @@ pub fn thinnest_axis(bounds: &DatasetBounds) -> usize {
     })
 }
 
-/// Computes `f64` axis-aligned bounds and centroid of `dataset`.
 pub fn dataset_bounds(dataset: &Dataset) -> Option<DatasetBounds> {
     let first = *dataset.points.first()?;
     let mut min = first;
@@ -308,7 +291,6 @@ pub fn dataset_bounds(dataset: &Dataset) -> Option<DatasetBounds> {
     })
 }
 
-/// Computes finite/NaN/Inf counts and min/max for `field` under `vector_display`.
 pub fn field_stats(field: &Field, vector_display: VectorDisplay) -> FieldStats {
     let tuples = field
         .values
@@ -349,7 +331,6 @@ pub fn field_stats(field: &Field, vector_display: VectorDisplay) -> FieldStats {
     }
 }
 
-/// Evaluates a field tuple as a single scalar (`f64`) honoring `vector_display` for vectors.
 pub fn evaluate_tuple_scalar(
     field: &Field,
     tuple_idx: usize,
@@ -377,7 +358,6 @@ pub fn evaluate_tuple_scalar(
     }
 }
 
-/// Selects a default field favoring `pressure`, then `velocity`, then the first available field.
 pub fn default_field_choice(dataset: &Dataset) -> Option<(Association, String)> {
     for target in ["pressure", "p", "velocity", "U"] {
         if let Some(f) = dataset.field(Association::Point, target) {
@@ -437,7 +417,6 @@ pub struct RenderPoint {
     pub source_cell_id: u64,
 }
 
-/// Immutable camera-relative render snapshot tagged with revision, source generation, and quality.
 #[derive(Debug, Clone)]
 pub struct RenderSnapshot {
     pub project_revision: u64,
@@ -468,8 +447,6 @@ pub struct RenderSnapshot {
 }
 
 impl RenderSnapshot {
-    /// Builds a camera-relative render snapshot from a validated [`Dataset`] and optional
-    /// committed [`GraphOutputs`].
     #[allow(clippy::too_many_arguments)]
     pub fn build(
         dataset: Arc<Dataset>,
@@ -588,7 +565,6 @@ impl RenderSnapshot {
         }
         .build();
 
-        // Build 3D velocity/vector glyph arrows if requested and a 3-component vector field exists.
         let mut glyphs = Vec::new();
         if show_velocity_glyphs && let Some(vec_field) = select_vector_field(&dataset, field_ref) {
             let vec_stats = field_stats(vec_field, VectorDisplay::Magnitude);
@@ -633,7 +609,6 @@ impl RenderSnapshot {
             }
         }
 
-        // Overlay committed Slice and Contour polygons from GraphOutputs (supports multi-cell hex slices).
         let mut overlay_edges = Vec::new();
         if let Some(outs) = outputs {
             for output in outs.values() {

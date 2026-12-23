@@ -470,7 +470,7 @@ impl DesktopApp {
             flow_view: flow_view::FlowView::default(),
             steady_playback: steady_flow::SteadyPlayback::default(),
             representation: RepresentationMode::SurfaceWithEdges,
-            viewport_background: crate::design::ViewportBackground::NeutralGray,
+            viewport_background: crate::design::ViewportBackground::load_saved(),
             show_velocity_glyphs: false,
             cut_open: true,
             contours_inside: true,

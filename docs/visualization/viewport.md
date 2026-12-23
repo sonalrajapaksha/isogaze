@@ -24,13 +24,13 @@ The decision, its limits and measured frame times are in [ADR 0007](../architect
 
 ## Seeing inside
 
-**Appearance > See inside** sets the opacity of the whole picture, of the model surface and of each filter that is drawn as a layer. Surfaces that overlap are sorted for each pixel, up to 8 of them, and 4 while the camera moves. Layers behind these are left out, so a model with many see-through walls can look lighter in the depth than it is. At 0 % a surface is hidden. When the model surface is hidden, its outline stays.
+**View > Appearance > See inside** sets the opacity of the whole picture, of the model surface and of each filter that is drawn as a layer. Surfaces that overlap are sorted for each pixel, up to 8 of them, and 4 while the camera moves. Layers behind these are left out, so a model with many see-through walls can look lighter in the depth than it is. At 0 % a surface is hidden. When the model surface is hidden, its outline stays.
 
 **Show the field as a volume** draws the displayed field as a colored cloud. The app samples the field on a regular grid with 16 to 240 samples along the long side, and keeps a mask for places outside the mesh. Each solid cell is split into tetrahedra for this, and the field is linear in each of them. The view states the size of the grid with the word "approximate": details smaller than one grid step are lost, and thin walls can look thicker or thinner. Raise the number of samples to see whether the picture changes. The opacity points say how dense each part of the color range is. A mesh without solid cells is refused. The work runs in the background, can be cancelled, and reserves its memory first.
 
 ## Light and ray tracing
 
-**Appearance > Smooth shading** rounds the light over faces that meet at less than 35 degrees. Sharper edges stay sharp. It changes the light only, not the shape or the values. A model with more than 2 million triangles stays flat.
+**View > Appearance > Smooth shading** rounds the light over faces that meet at less than 35 degrees. Sharper edges stay sharp. It changes the light only, not the shape or the values. A model with more than 2 million triangles stays flat.
 
 **Darken corners** and **Soft shadows** make the shape easier to read. They make colors darker, so switch them off to compare a color with the legend. See-through surfaces neither cast nor receive shadows. The software path does not draw these two.
 

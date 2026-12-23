@@ -639,8 +639,6 @@ impl JobManager {
         Ok(job_id)
     }
 
-    /// Submits the unified shared-core [`PreviewProject`] workflow for background execution and
-    /// atomic [`PublicationSink<WorkflowRun>`] publication.
     pub fn submit_workflow_run(
         &mut self,
         label: impl Into<String>,

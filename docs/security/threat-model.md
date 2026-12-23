@@ -45,3 +45,19 @@ An agent proposes design changes, and only an engineer applies them. [What appro
 An agent with a shell under the engineer's account can bypass all of these. Run it under another account that cannot write to the project directory.
 
 Define data retention, enterprise audit access and privacy obligations before exposing hosted capabilities. Review distributor rights on optional adapters and fixture permissions before publication. Document incident reporting and readiness gates in [release engineering](../delivery/release.md).
+
+Collection readers cap each PVD or VTM XML record at 256 KiB before the
+parser can grow its buffer. This limit applies to a single tag or text
+record, so manifests may still contain many ordinary records. Native mesh
+readers reject oversized bodies and impossible sizes before decoding them.
+
+Opening a project can retain automation metadata for a later save. It
+does not invoke a user script, macro, or installed plugin. The agent cannot
+install or enable plugins, and its export destinations remain subject to
+the writable roots in the project scope.
+
+A local partition worker keeps a pipe to its coordinator. A closed pipe
+ends the worker. On Unix, closing the partition output channel also ends a
+worker that sends results through a transport. The explicit plugin command
+holds a control pipe to its supervisor. If the command exits, the supervisor
+cancels the plugin and terminates its process group.
