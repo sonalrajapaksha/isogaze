@@ -280,6 +280,7 @@ pub struct DesktopApp {
     camera: Camera,
     camera_undo: Vec<Camera>,
     active_field: Option<(Association, String)>,
+    pending_field: Option<(Association, String)>,
     vector_display: VectorDisplay,
     colormap: ColorTransfer,
     color_editor: color_controls::ColorEditor,
@@ -460,6 +461,7 @@ impl DesktopApp {
             camera: Camera::default(),
             camera_undo: Vec::new(),
             active_field: None,
+            pending_field: None,
             vector_display: VectorDisplay::Magnitude,
             colormap: ColorTransfer::default(),
             color_editor: color_controls::ColorEditor::default(),
@@ -955,11 +957,14 @@ impl DesktopApp {
                     }
 
                     self.view_committed();
+                    if let Some(field) = self.pending_field.take() {
+                        self.active_field = Some(field);
+                    }
                     self.rebuild_render_snapshot();
                     if (fits || !had_prior)
                         && let Some(snap) = &self.render_snapshot
                     {
-                        self.camera.reset_to_bounds(snap.radius);
+                        self.fit_camera_to_radius(snap.radius, false);
                     }
                     self.status_banner = Some((
                         format!(
@@ -1079,11 +1084,14 @@ impl DesktopApp {
                     }
                     if let Some(ds) = committed_ds {
                         self.replace_display_dataset(ds);
+                        if let Some(field) = self.pending_field.take() {
+                            self.active_field = Some(field);
+                        }
                         self.rebuild_render_snapshot();
                         if (fits || !had_prior)
                             && let Some(snap) = &self.render_snapshot
                         {
-                            self.camera.reset_to_bounds(snap.radius);
+                            self.fit_camera_to_radius(snap.radius, false);
                         }
                     }
                     self.record_macro_step();
@@ -1167,7 +1175,14 @@ impl DesktopApp {
         if std::mem::take(&mut self.fit_next_picture)
             && let Some(snapshot) = &self.render_snapshot
         {
-            self.camera.reset_to_bounds(snapshot.radius);
+            self.fit_camera_to_radius(snapshot.radius, false);
+        }
+    }
+
+    pub(super) fn fit_camera_to_radius(&mut self, radius: f32, force_margin: bool) {
+        self.camera.reset_to_bounds(radius);
+        if force_margin || self.time.frame_count() > 1 {
+            self.camera.distance = self.camera.distance.max(radius * 2.75);
         }
     }
 
@@ -1515,11 +1530,16 @@ impl DesktopApp {
             PaletteCommand::AddSurfaceFilter => self.add_default_filter("surface"),
             PaletteCommand::AddSliceFilter => self.add_default_filter("slice"),
             PaletteCommand::AddClipFilter => self.add_default_filter("clip"),
+            PaletteCommand::AddBoxClipFilter => self.add_default_filter("clip_box"),
+            PaletteCommand::AddSphereClipFilter => self.add_default_filter("clip_sphere"),
             PaletteCommand::AddContourFilter => self.add_default_filter("contour"),
             PaletteCommand::AddThresholdFilter => self.add_default_filter("threshold"),
             PaletteCommand::AddStreamlinesFilter => self.add_default_filter("streamlines"),
             PaletteCommand::AddCalculatorFilter => self.add_default_filter("calculator"),
             PaletteCommand::AddDerivativeFilter => self.add_default_filter("derivative"),
+            PaletteCommand::AddDivergenceFilter => self.add_default_filter("divergence"),
+            PaletteCommand::AddVorticityFilter => self.add_default_filter("vorticity"),
+            PaletteCommand::AddQCriterionFilter => self.add_default_filter("q_criterion"),
             PaletteCommand::AddCellToPointFilter => self.add_default_filter("cell_to_point"),
             PaletteCommand::AddPointToCellFilter => self.add_default_filter("point_to_cell"),
             PaletteCommand::AddIntegrateFilter => self.add_default_filter("integrate"),
@@ -1609,7 +1629,7 @@ impl DesktopApp {
             }
             PaletteCommand::ResetCamera => {
                 if let Some(snap) = &self.render_snapshot {
-                    self.camera.reset_to_bounds(snap.radius);
+                    self.fit_camera_to_radius(snap.radius, true);
                     self.render_dirty = true;
                 }
             }
@@ -2426,8 +2446,8 @@ struct DesktopTabViewer<'a> {
     vector_display: &'a mut VectorDisplay,
     colormap: &'a mut ColorTransfer,
     color_editor: &'a mut color_controls::ColorEditor,
-    inside: &'a inside::InsideView,
-    picture_view: &'a picture_view::PictureView,
+    inside: &'a mut inside::InsideView,
+    picture_view: &'a mut picture_view::PictureView,
     chart_panel: &'a mut charts::ChartPanel,
     flow_view: &'a mut flow_view::FlowView,
     steady_playback: &'a mut steady_flow::SteadyPlayback,
@@ -2613,8 +2633,8 @@ impl eframe::App for DesktopApp {
                 cut_open: &mut self.cut_open,
                 render_snapshot: self.render_snapshot.as_ref(),
                 texture: view_texture,
-                inside: &self.inside,
-                picture_view: &self.picture_view,
+                inside: &mut self.inside,
+                picture_view: &mut self.picture_view,
                 last_pick: &mut self.last_pick,
                 focus_marker: &mut self.focus_marker,
                 slice_drag: &mut self.slice_drag,
@@ -2651,6 +2671,16 @@ impl eframe::App for DesktopApp {
                         let folded_bay = self.review_sidebar_fraction.is_some();
                         if folded_bay {
                             dock_style.separator.extra = 20.0;
+                        }
+                        if self.layout_preset == LayoutPreset::Workstation {
+                            let avail_w = ui.available_width().max(1.0);
+                            let min_frac = (268.0 / avail_w).min(0.45);
+                            if let egui_dock::Node::Horizontal(split) =
+                                &mut self.dock_state[egui_dock::NodePath::MAIN_ROOT]
+                                && split.fraction < min_frac
+                            {
+                                split.fraction = min_frac;
+                            }
                         }
                         let dock_id = egui::Id::unique("egui_dock::DockArea");
                         DockArea::new(&mut self.dock_state)
@@ -2696,7 +2726,7 @@ impl eframe::App for DesktopApp {
         if actions.reset_camera
             && let Some(snap) = &self.render_snapshot
         {
-            self.camera.reset_to_bounds(snap.radius);
+            self.fit_camera_to_radius(snap.radius, true);
             self.render_dirty = true;
         }
         if let Some(world) = actions.focus_world_point {

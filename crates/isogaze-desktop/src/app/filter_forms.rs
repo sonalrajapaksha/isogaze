@@ -81,6 +81,16 @@ pub(super) fn default_filter(
             side: ClipSide::Inside,
             whole_cells: false,
         }),
+        "clip_box" => Operation::Clip(Clip {
+            shape: Frame::of(input).middle_box(),
+            side: ClipSide::Inside,
+            whole_cells: false,
+        }),
+        "clip_sphere" => Operation::Clip(Clip {
+            shape: Frame::of(input).middle_sphere(),
+            side: ClipSide::Inside,
+            whole_cells: false,
+        }),
         "calculator" => {
             let vector = first_field(input, Association::Point, 3);
             let number = first_field(input, Association::Point, 1);
@@ -97,18 +107,31 @@ pub(super) fn default_filter(
                 formula,
             })
         }
-        "derivative" => {
+        "derivative" | "divergence" | "vorticity" | "q_criterion" => {
+            let quantity = match id {
+                "divergence" => DerivativeKind::Divergence,
+                "vorticity" => DerivativeKind::Vorticity,
+                "q_criterion" => DerivativeKind::QCriterion,
+                _ => DerivativeKind::Gradient,
+            };
+            let counts: &[usize] = if quantity == DerivativeKind::Gradient {
+                &[3, 1]
+            } else {
+                &[3]
+            };
             let (association, field) = [Association::Point, Association::Cell]
                 .into_iter()
                 .flat_map(|association| {
-                    [3, 1].map(|count| (association, first_field(input, association, count)))
+                    counts
+                        .iter()
+                        .map(move |&count| (association, first_field(input, association, count)))
                 })
                 .find(|(_, name)| !name.is_empty())
                 .unwrap_or((Association::Point, String::new()));
             Operation::Derivative(Derivative {
                 field,
                 association,
-                quantity: DerivativeKind::Gradient,
+                quantity,
             })
         }
         "cell_to_point" => Operation::Convert {
@@ -255,10 +278,6 @@ pub(super) fn settings(ui: &mut egui::Ui, operation: &mut Operation, context: &F
                         && (field.components == 3 || (takes_numbers && field.components == 1))
                 },
             );
-            ui.weak(format!(
-                "The result is the field {}.",
-                derivative.output_name()
-            ));
         }
         Operation::Convert { to } => {
             choice(ui, "Put values on:", to, &PLACES);

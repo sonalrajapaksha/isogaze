@@ -273,6 +273,7 @@ impl DesktopApp {
     }
 }
 
+#[allow(dead_code)]
 impl DesktopApp {
     pub(super) fn ui_appearance(&mut self, ui: &mut egui::Ui) {
         settings_menu(ui, "Appearance", |ui| {

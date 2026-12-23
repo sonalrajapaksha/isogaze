@@ -66,6 +66,10 @@ impl InsideView {
             .map(|(_, volume)| (format!("{} (approximate)", volume.grid.label()), false))
     }
 
+    pub(super) fn set_show_volume(&mut self, shows: bool) {
+        self.show_volume(shows);
+    }
+
     fn show_volume(&mut self, shows: bool) {
         self.shows_volume = shows;
         if shows && self.opacities.source == 1.0 {

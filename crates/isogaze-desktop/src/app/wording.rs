@@ -6,6 +6,33 @@ use crate::render::field_unit;
 use crate::review_text;
 
 pub(crate) fn field_display_name(raw_name: &str) -> String {
+    if let Some(stem) = raw_name.strip_suffix("_vorticity") {
+        return match field_unit(stem) {
+            Some("m/s") => "Vorticity (1/s)".to_owned(),
+            _ => "Vorticity".to_owned(),
+        };
+    }
+    if let Some(stem) = raw_name.strip_suffix("_divergence") {
+        return match field_unit(stem) {
+            Some("m/s") => "Divergence (1/s)".to_owned(),
+            _ => "Divergence".to_owned(),
+        };
+    }
+    if let Some(stem) = raw_name.strip_suffix("_q_criterion") {
+        return match field_unit(stem) {
+            Some("m/s") => "Q-criterion (1/s²)".to_owned(),
+            _ => "Q-criterion".to_owned(),
+        };
+    }
+    if let Some(stem) = raw_name.strip_suffix("_gradient") {
+        let base_unit = field_unit(stem);
+        let base = review_text::readable_parameter(stem, base_unit);
+        return match base_unit {
+            Some("m/s") => format!("{base} gradient (1/s)"),
+            Some(u) => format!("{base} gradient ({u}/m)"),
+            None => format!("{base} gradient"),
+        };
+    }
     let unit = field_unit(raw_name);
     let base = match raw_name {
         "U" => "Velocity".to_owned(),
@@ -101,7 +128,7 @@ pub(crate) fn node_status_label(status: NodeStatus) -> &'static str {
     match status {
         NodeStatus::Committed => "Up to date",
         NodeStatus::Dirty | NodeStatus::Stale => "Needs to run",
-        NodeStatus::Running => "Running",
+        NodeStatus::Running => "Updating",
         NodeStatus::Failed => "Failed",
         NodeStatus::Skipped => "Skipped",
     }

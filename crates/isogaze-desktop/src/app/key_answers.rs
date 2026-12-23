@@ -152,17 +152,17 @@ pub(crate) fn summarize_dataset(
     let mut answers = Vec::new();
 
     if let Some(speed) = find_field(dataset, &["speed", "mag(u)"], Some(1))
-        .or_else(|| find_field(dataset, &["velocity", "u"], Some(3)))
+        .or_else(|| find_field(dataset, &["velocity"], Some(3)))
+        && let Some(unit) = field_unit(&speed.name)
         && let Some(ext) = field_extremes(dataset, speed, VectorDisplay::Magnitude)
     {
-        let unit = field_unit(&speed.name).or(Some("m/s"));
         answers.push(KeyAnswer {
             label: "Highest speed".to_owned(),
-            value_text: wording::format_with_unit(ext.max, unit),
+            value_text: wording::format_with_unit(ext.max, Some(unit)),
             exact_tooltip: format!(
                 "{}: {}{}",
                 wording::field_display_name(&speed.name),
-                wording::format_exact_with_unit(ext.max, unit),
+                wording::format_exact_with_unit(ext.max, Some(unit)),
                 coord_tooltip(ext.max_pos),
             ),
             location: ext.max_pos,
@@ -173,17 +173,16 @@ pub(crate) fn summarize_dataset(
     if let Some(balance) = boundary_flow {
         let pressure = (Association::Point, "pressure_pa".to_owned());
         let velocity = (Association::Point, "velocity_m_s".to_owned());
-        let row = |label: &str, value, unit, exact_tooltip, field_binding| KeyAnswer {
+        let row = |label: &str, value_text: String, exact_tooltip, field_binding| KeyAnswer {
             label: label.to_owned(),
-            value_text: wording::format_with_unit(value, Some(unit)),
+            value_text,
             exact_tooltip,
             location: None,
             field_binding,
         };
         answers.push(row(
             "Pressure drop",
-            balance.pressure_drop_pa,
-            "Pa",
+            wording::format_with_unit(balance.pressure_drop_pa, Some("Pa")),
             format!(
                 "Inlet {}: {} Pa (area-weighted mean)\nOutlet {}: {} Pa (area-weighted mean)",
                 balance.inlet.name,
@@ -193,49 +192,51 @@ pub(crate) fn summarize_dataset(
             ),
             pressure,
         ));
-        for (label, opening) in [
-            ("Inlet flow", &balance.inlet),
-            ("Outlet flow", &balance.outlet),
-        ] {
-            if let Some(flow) = opening.outward_flow_m3_s {
-                answers.push(row(
-                    label,
-                    flow,
-                    "m³/s",
-                    format!("{}: {flow} m³/s, positive outward", opening.name),
-                    velocity.clone(),
-                ));
-            }
-        }
-        if let Some(net) = balance.net_outward_flow_m3_s {
+        if let Some(inward) = balance.inlet.outward_flow_m3_s.map(|f| (-f).abs()) {
             answers.push(row(
-                "Net outward flow",
-                net,
-                "m³/s",
-                match balance.relative_imbalance {
-                    Some(relative) => format!(
-                        "Inlet and outlet sum: {net} m³/s\nRelative imbalance: {}%",
-                        100. * relative
-                    ),
-                    None => format!("Inlet and outlet sum: {net} m³/s"),
-                },
+                "Flow in",
+                wording::format_with_unit(inward, Some("m³/s")),
+                format!("Inlet {}: {inward} m³/s into domain", balance.inlet.name),
+                velocity.clone(),
+            ));
+        }
+        if let Some(outward) = balance.outlet.outward_flow_m3_s.map(f64::abs) {
+            answers.push(row(
+                "Flow out",
+                wording::format_with_unit(outward, Some("m³/s")),
+                format!(
+                    "Outlet {}: {outward} m³/s out of domain",
+                    balance.outlet.name
+                ),
+                velocity.clone(),
+            ));
+        }
+        if let Some(relative) = balance.relative_imbalance {
+            let pct = (relative * 100.0).abs();
+            let net_note = balance
+                .net_outward_flow_m3_s
+                .map_or_else(String::new, |net| format!("\nNet outward flow: {net} m³/s"));
+            answers.push(row(
+                "Balance",
+                format!("{}%", wording::format_number(pct)),
+                format!("Relative flow difference: {:.4}%{net_note}", pct),
                 velocity,
             ));
         }
-    } else if let Some(pressure) = find_field(dataset, &["pressure", "p"], Some(1))
+    } else if let Some(pressure) = find_field(dataset, &["pressure"], Some(1))
+        && let Some(unit) = field_unit(&pressure.name)
         && let Some(ext) = field_extremes(dataset, pressure, VectorDisplay::Magnitude)
     {
-        let unit = field_unit(&pressure.name);
         let drop = ext.max - ext.min;
         if drop > 0.0 {
             answers.push(KeyAnswer {
                 label: "Pressure range".to_owned(),
-                value_text: wording::format_with_unit(drop, unit),
+                value_text: wording::format_with_unit(drop, Some(unit)),
                 exact_tooltip: format!(
                     "Range: {} to {}\nSpread (max − min): {}{}",
-                    wording::format_exact_with_unit(ext.min, unit),
-                    wording::format_exact_with_unit(ext.max, unit),
-                    wording::format_exact_with_unit(drop, unit),
+                    wording::format_exact_with_unit(ext.min, Some(unit)),
+                    wording::format_exact_with_unit(ext.max, Some(unit)),
+                    wording::format_exact_with_unit(drop, Some(unit)),
                     coord_tooltip(ext.max_pos),
                 ),
                 location: ext.max_pos,
@@ -244,8 +245,8 @@ pub(crate) fn summarize_dataset(
         } else {
             answers.push(KeyAnswer {
                 label: "Pressure".to_owned(),
-                value_text: wording::format_with_unit(ext.max, unit),
-                exact_tooltip: wording::format_exact_with_unit(ext.max, unit),
+                value_text: wording::format_with_unit(ext.max, Some(unit)),
+                exact_tooltip: wording::format_exact_with_unit(ext.max, Some(unit)),
                 location: ext.max_pos,
                 field_binding: (pressure.association, pressure.name.clone()),
             });
@@ -253,16 +254,16 @@ pub(crate) fn summarize_dataset(
     }
 
     if let Some(stress) = find_field(dataset, &["von_mises", "stress"], None)
+        && let Some(unit) = field_unit(&stress.name)
         && let Some(ext) = field_extremes(dataset, stress, VectorDisplay::Magnitude)
     {
-        let unit = field_unit(&stress.name);
         answers.push(KeyAnswer {
             label: "Highest stress".to_owned(),
-            value_text: wording::format_with_unit(ext.max, unit),
+            value_text: wording::format_with_unit(ext.max, Some(unit)),
             exact_tooltip: format!(
                 "{}: {}{}",
                 wording::field_display_name(&stress.name),
-                wording::format_exact_with_unit(ext.max, unit),
+                wording::format_exact_with_unit(ext.max, Some(unit)),
                 coord_tooltip(ext.max_pos),
             ),
             location: ext.max_pos,
@@ -270,17 +271,17 @@ pub(crate) fn summarize_dataset(
         });
     }
 
-    if let Some(disp) = find_field(dataset, &["displacement", "disp"], None)
+    if let Some(disp) = find_field(dataset, &["displacement"], None)
+        && let Some(unit) = field_unit(&disp.name)
         && let Some(ext) = field_extremes(dataset, disp, VectorDisplay::Magnitude)
     {
-        let unit = field_unit(&disp.name);
         answers.push(KeyAnswer {
             label: "Max movement".to_owned(),
-            value_text: wording::format_with_unit(ext.max, unit),
+            value_text: wording::format_with_unit(ext.max, Some(unit)),
             exact_tooltip: format!(
                 "{}: {}{}",
                 wording::field_display_name(&disp.name),
-                wording::format_exact_with_unit(ext.max, unit),
+                wording::format_exact_with_unit(ext.max, Some(unit)),
                 coord_tooltip(ext.max_pos),
             ),
             location: ext.max_pos,
@@ -288,18 +289,23 @@ pub(crate) fn summarize_dataset(
         });
     }
 
-    if let Some(temp) = find_field(dataset, &["temperature", "temp", "t"], Some(1))
-        && (temp.name.len() != 1 || temp.name == "T")
+    if let Some(temp) = dataset.fields.iter().find(|f| {
+        let lower = f.name.to_ascii_lowercase();
+        f.components == 1
+            && (lower == "temperature"
+                || lower.starts_with("temperature_")
+                || lower.starts_with("temp_"))
+            && field_unit(&f.name).is_some()
+    }) && let Some(unit) = field_unit(&temp.name)
         && let Some(ext) = field_extremes(dataset, temp, VectorDisplay::Magnitude)
     {
-        let unit = field_unit(&temp.name);
         answers.push(KeyAnswer {
             label: "Peak temperature".to_owned(),
-            value_text: wording::format_with_unit(ext.max, unit),
+            value_text: wording::format_with_unit(ext.max, Some(unit)),
             exact_tooltip: format!(
                 "Range: {} to {}{}",
-                wording::format_exact_with_unit(ext.min, unit),
-                wording::format_exact_with_unit(ext.max, unit),
+                wording::format_exact_with_unit(ext.min, Some(unit)),
+                wording::format_exact_with_unit(ext.max, Some(unit)),
                 coord_tooltip(ext.max_pos),
             ),
             location: ext.max_pos,
@@ -310,16 +316,16 @@ pub(crate) fn summarize_dataset(
     if answers.is_empty()
         && let Some((assoc, name)) = active_field
         && let Some(field) = dataset.field(*assoc, name)
+        && let Some(unit) = field_unit(&field.name)
         && let Some(ext) = field_extremes(dataset, field, VectorDisplay::Magnitude)
     {
-        let unit = field_unit(&field.name);
         answers.push(KeyAnswer {
             label: format!("Highest {}", wording::field_display_name(&field.name)),
-            value_text: wording::format_with_unit(ext.max, unit),
+            value_text: wording::format_with_unit(ext.max, Some(unit)),
             exact_tooltip: format!(
                 "Min: {}\nMax: {}{}",
-                wording::format_exact_with_unit(ext.min, unit),
-                wording::format_exact_with_unit(ext.max, unit),
+                wording::format_exact_with_unit(ext.min, Some(unit)),
+                wording::format_exact_with_unit(ext.max, Some(unit)),
                 coord_tooltip(ext.max_pos),
             ),
             location: ext.max_pos,

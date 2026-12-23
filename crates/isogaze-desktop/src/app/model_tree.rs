@@ -336,6 +336,13 @@ impl DesktopTabViewer<'_> {
 
         if let Some(id) = to_select {
             self.outline.select_node(id);
+            if let Some(node) = self.outline.nodes().iter().find(|n| n.id == id)
+                && let Some(field) =
+                    super::filter_chain::produced_field(&node.operation, self.active_field.as_ref())
+            {
+                *self.active_field = Some(field);
+                self.actions.rebuild_snapshot = true;
+            }
         }
         if let Some((id, delta)) = to_reorder {
             let _ = self.outline.reorder_node(id, delta);
@@ -437,6 +444,10 @@ impl DesktopTabViewer<'_> {
                 emphasis_label(ui, "Color", Metrics::BODY);
                 ui.add_space(Metrics::UNIT);
                 self.ui_properties_color_section(ui, ctx);
+                ui.add_space(Metrics::GAP);
+                ui.collapsing("Appearance", |ui| {
+                    self.ui_properties_appearance(ui, selected_node.id, true);
+                });
             }
             Operation::Surface => {
                 ui.weak("Outer boundary faces of the solid model, with total area.");
@@ -716,7 +727,106 @@ impl DesktopTabViewer<'_> {
             ui.collapsing("Color", |ui| {
                 self.ui_properties_color_section(ui, ctx);
             });
+            ui.collapsing("Appearance", |ui| {
+                self.ui_properties_appearance(ui, selected_node.id, false);
+            });
         }
+    }
+
+    fn ui_properties_appearance(&mut self, ui: &mut egui::Ui, node_id: NodeId, is_source: bool) {
+        let palette = panel_palette(ui);
+        let mut rebuilds = false;
+        let mut dirty = false;
+
+        let share = if is_source {
+            &mut self.inside.opacities.source
+        } else {
+            self.inside.opacities.nodes.entry(node_id).or_insert(1.0)
+        };
+        let mut pct = *share * 100.0;
+        form_row(ui, "Opacity", |ui, field_w| {
+            ui.spacing_mut().slider_width = (field_w - 48.0).max(60.0);
+            let resp = ui.add(
+                egui::Slider::new(&mut pct, 0.0..=100.0)
+                    .suffix(" %")
+                    .max_decimals(0),
+            );
+            label_accesskit_node(ui.ctx(), resp.id, "Opacity");
+            if resp.changed() {
+                *share = pct / 100.0;
+                rebuilds = true;
+            }
+        });
+
+        if is_source {
+            let mut whole_pct = self.inside.whole * 100.0;
+            form_row(ui, "Overall", |ui, field_w| {
+                ui.spacing_mut().slider_width = (field_w - 48.0).max(60.0);
+                let resp = ui.add(
+                    egui::Slider::new(&mut whole_pct, 0.0..=100.0)
+                        .suffix(" %")
+                        .max_decimals(0),
+                );
+                label_accesskit_node(ui.ctx(), resp.id, "Overall opacity");
+                if resp.changed() {
+                    self.inside.whole = whole_pct / 100.0;
+                    dirty = true;
+                }
+            });
+
+            ui.scope(|ui| {
+                ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::new(1.0, palette.edge);
+                let mut shows = self.inside.shows_volume;
+                if ui.checkbox(&mut shows, "Show as volume").changed() {
+                    self.inside.set_show_volume(shows);
+                    rebuilds = true;
+                }
+            });
+            if self.inside.shows_volume {
+                let mut samples = self.inside.samples;
+                form_row(ui, "Samples", |ui, field_w| {
+                    editable_number_scope(ui, |ui| {
+                        let resp = ui.add_sized(
+                            [field_w, Metrics::CONTROL],
+                            egui::DragValue::new(&mut samples)
+                                .range(16..=crate::render::MOST_SAMPLES)
+                                .update_while_editing(false),
+                        );
+                        if samples != self.inside.samples && !resp.dragged() {
+                            self.inside.samples = samples;
+                            rebuilds = true;
+                        }
+                    });
+                });
+            }
+        }
+
+        ui.add_space(Metrics::UNIT);
+        ui.scope(|ui| {
+            ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::new(1.0, palette.edge);
+            if ui
+                .checkbox(&mut self.picture_view.is_smooth, "Smooth shading")
+                .on_hover_text("Rounds light across faces meeting under 35°; values do not change.")
+                .changed()
+            {
+                rebuilds = true;
+            }
+            let lighting = &mut self.picture_view.lighting;
+            dirty |= ui
+                .checkbox(&mut lighting.occlusion, "Darken corners")
+                .on_hover_text("Ambient occlusion for depth cues.")
+                .changed();
+            dirty |= ui.checkbox(&mut lighting.shadows, "Soft shadows").changed();
+            dirty |= ui
+                .checkbox(
+                    &mut self.picture_view.is_traced,
+                    "Ray trace when view rests",
+                )
+                .changed();
+        });
+
+        self.actions.rebuild_snapshot |= rebuilds;
+        self.actions.mark_render_dirty |= dirty;
     }
 
     fn ui_key_answers_block(&mut self, ui: &mut egui::Ui, palette: Palette) {

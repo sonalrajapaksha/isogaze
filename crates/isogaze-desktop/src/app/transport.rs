@@ -64,7 +64,10 @@ impl DesktopApp {
                         ui.colored_label(colors.accent, "Preview")
                             .on_hover_text(format!("Fast preview (sampling stride {stride})"));
                     }
-                    if self.is_view_stale() && self.active_dataset.is_some() {
+                    if !self.jobs.has_active_job()
+                        && self.is_view_stale()
+                        && self.active_dataset.is_some()
+                    {
                         ui.colored_label(colors.accent, "Needs to run");
                     }
                     if self.viewport_raster.software_reason.is_some() || !self.wgpu_available {

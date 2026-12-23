@@ -117,7 +117,49 @@ pub(super) fn nearest_dataset(
     source.cloned()
 }
 
+pub(super) fn produced_field(
+    op: &Operation,
+    current: Option<&(Association, String)>,
+) -> Option<(Association, String)> {
+    match op {
+        Operation::Derivative(deriv) => Some((deriv.association, deriv.output_name())),
+        Operation::Calculator(calc) if !calc.name.trim().is_empty() => {
+            Some((calc.association, calc.name.clone()))
+        }
+        Operation::Convert { to } => current.map(|(_, name)| (*to, name.clone())),
+        _ => None,
+    }
+}
+
+fn has_solid_cells(ds: &Dataset) -> bool {
+    ds.cells
+        .types
+        .iter()
+        .any(|kind| matches!(kind, 10 | 12..=14))
+}
+
 impl DesktopApp {
+    pub(super) fn nearest_solid_input(&self) -> Option<(Option<NodeId>, Arc<Dataset>)> {
+        let mut current = self.outline.input_for_new_filter();
+        for _ in 0..=self.outline.nodes().len() {
+            let Some(node_id) = current else { break };
+            if let Some(ds) = nearest_dataset(
+                &self.outline,
+                self.committed_outputs
+                    .as_ref()
+                    .map(|snapshot| snapshot.output.as_ref()),
+                self.active_dataset.as_ref(),
+                node_id,
+            ) && has_solid_cells(&ds)
+            {
+                return Some((Some(node_id), ds));
+            }
+            current = self.outline.input_of(node_id);
+        }
+        let ds = self.active_dataset.as_ref()?;
+        has_solid_cells(ds).then(|| (self.outline.source_node_id(), Arc::clone(ds)))
+    }
+
     pub(super) fn nearest_solid_velocity_input(&self) -> Option<(Option<NodeId>, Arc<Dataset>)> {
         let mut current = self.outline.input_for_new_filter();
         for _ in 0..=self.outline.nodes().len() {
@@ -163,6 +205,20 @@ impl DesktopApp {
         } else {
             id
         };
+        let needs_solid = matches!(
+            id,
+            "slice"
+                | "clip"
+                | "clip_box"
+                | "clip_sphere"
+                | "threshold"
+                | "warp"
+                | "warp_scalar"
+                | "derivative"
+                | "divergence"
+                | "vorticity"
+                | "q_criterion"
+        );
         let input = if id == "streamlines" {
             if let Some((parent, ds)) = self.nearest_solid_velocity_input() {
                 if let Some(parent_id) = parent {
@@ -171,6 +227,15 @@ impl DesktopApp {
                 Some(ds)
             } else {
                 None
+            }
+        } else if needs_solid {
+            if let Some((parent, ds)) = self.nearest_solid_input() {
+                if let Some(parent_id) = parent {
+                    self.outline.select_node(parent_id);
+                }
+                Some(ds)
+            } else {
+                self.active_dataset.clone()
             }
         } else {
             self.outline
@@ -194,8 +259,13 @@ impl DesktopApp {
             ));
             return;
         };
+        let next_field = produced_field(&operation, self.active_field.as_ref());
         match self.outline.add_filter(operation) {
             Ok(_) => {
+                if let Some(field) = next_field {
+                    self.pending_field = Some(field.clone());
+                    self.active_field = Some(field);
+                }
                 self.inspector_tab = InspectorTab::Parameters;
                 self.rebuild_render_snapshot();
                 if self.active_dataset.is_some() {
@@ -559,5 +629,239 @@ impl DesktopTabViewer<'_> {
                 is_error: true,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use isogaze_core::execution::{FilterResult, Filtered};
+    use isogaze_core::graph::{GraphRevision, Node};
+
+    fn hex_cube_dataset(cell_type: u8, connectivity: Vec<u64>) -> Dataset {
+        let points = vec![
+            [0.0_f64, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0],
+            [0.0, 1.0, 1.0],
+        ];
+        let velocity: Vec<f32> = points.iter().flat_map(|_| [1.0_f32, 0.2, 0.0]).collect();
+        let pressure: Vec<f32> = points.iter().map(|p| p[0] as f32).collect();
+        let offsets = vec![0_u64, connectivity.len() as u64];
+        Dataset {
+            schema_version: 1,
+            source_generation: 1,
+            points: points.into(),
+            cells: isogaze_core::CellBlock {
+                types: vec![cell_type].into(),
+                offsets: offsets.into(),
+                connectivity: connectivity.into(),
+            },
+            fields: vec![
+                isogaze_core::Field {
+                    name: "velocity_m_s".into(),
+                    association: Association::Point,
+                    components: 3,
+                    values: isogaze_core::NumericBuffer::F32(velocity.into()),
+                },
+                isogaze_core::Field {
+                    name: "pressure_pa".into(),
+                    association: Association::Point,
+                    components: 1,
+                    values: isogaze_core::NumericBuffer::F32(pressure.into()),
+                },
+            ]
+            .into(),
+        }
+    }
+
+    fn solid_flow_dataset() -> Arc<Dataset> {
+        Arc::new(hex_cube_dataset(12, vec![0, 1, 2, 3, 4, 5, 6, 7]))
+    }
+
+    fn surface_only_dataset() -> Dataset {
+        hex_cube_dataset(5, vec![0, 1, 2])
+    }
+
+    fn line_only_dataset() -> Dataset {
+        hex_cube_dataset(3, vec![0, 1])
+    }
+
+    fn app_with_solid_source() -> (DesktopApp, NodeId, Arc<Dataset>) {
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "test".into(),
+            false,
+        );
+        let ds = solid_flow_dataset();
+        let source = NodeId(1);
+        let graph = GraphRevision::build(
+            1,
+            vec![Node {
+                id: source,
+                inputs: vec![],
+                operation: Operation::Source { generation: 1 },
+            }],
+        )
+        .expect("graph");
+        app.active_dataset = Some(Arc::clone(&ds));
+        app.outline.restore(&graph, &FilterChain::default());
+        app.outline.select_node(source);
+        let mut outputs = GraphOutputs::new();
+        outputs.insert(source, ExecutionOutput::Source(Arc::clone(&ds)));
+        app.committed_outputs = Some(PublishedSnapshot {
+            revision: 1,
+            graph_signature: 1,
+            output: Arc::new(outputs),
+        });
+        (app, source, ds)
+    }
+
+    fn record_output(app: &mut DesktopApp, node_id: NodeId, output: ExecutionOutput) {
+        let mut outputs = app
+            .committed_outputs
+            .as_ref()
+            .map(|snap| (*snap.output).clone())
+            .unwrap_or_default();
+        outputs.insert(node_id, output);
+        app.committed_outputs = Some(PublishedSnapshot {
+            revision: 2,
+            graph_signature: 2,
+            output: Arc::new(outputs),
+        });
+    }
+
+    fn filtered_output(filter: &'static str, dataset: Dataset) -> ExecutionOutput {
+        ExecutionOutput::Filtered(Filtered::new((
+            FilterResult {
+                filter,
+                measures: vec![],
+            },
+            dataset,
+        )))
+    }
+
+    fn add_filter_without_job(app: &mut DesktopApp, id: &str) -> NodeId {
+        let id = if id == filter_forms::DEFORMED_SHAPE {
+            if let Some(source) = app.outline.source_node_id() {
+                app.outline.select_node(source);
+            }
+            "warp"
+        } else {
+            id
+        };
+        let needs_solid = matches!(
+            id,
+            "slice"
+                | "clip"
+                | "clip_box"
+                | "clip_sphere"
+                | "threshold"
+                | "warp"
+                | "warp_scalar"
+                | "derivative"
+                | "divergence"
+                | "vorticity"
+                | "q_criterion"
+        );
+        let input = if id == "streamlines" {
+            let (parent, ds) = app.nearest_solid_velocity_input().expect("solid velocity");
+            if let Some(parent_id) = parent {
+                app.outline.select_node(parent_id);
+            }
+            Some(ds)
+        } else if needs_solid {
+            let (parent, ds) = app.nearest_solid_input().expect("solid input");
+            if let Some(parent_id) = parent {
+                app.outline.select_node(parent_id);
+            }
+            Some(ds)
+        } else {
+            app.active_dataset.clone()
+        };
+        let op = default_operation(id, input.as_deref()).expect("operation");
+        let next_field = produced_field(&op, app.active_field.as_ref());
+        let added = app.outline.add_filter(op).expect("add filter");
+        if let Some(field) = next_field {
+            app.active_field = Some(field);
+        }
+        added
+    }
+
+    #[test]
+    fn filter_pairs_pick_nearest_solid_input_and_keep_streamlines_visible() {
+        let (mut app, source, ds) = app_with_solid_source();
+        let stream = add_filter_without_job(&mut app, "streamlines");
+        record_output(
+            &mut app,
+            stream,
+            filtered_output("streamlines", line_only_dataset()),
+        );
+        let clip_after_stream = add_filter_without_job(&mut app, "clip");
+        assert_eq!(app.outline.input_of(clip_after_stream), Some(source));
+        assert!(app.outline.is_visible(stream));
+        assert!(app.outline.is_visible(clip_after_stream));
+        assert!(!app.outline.is_visible(source));
+
+        let (mut app, source, _) = app_with_solid_source();
+        let slice = add_filter_without_job(&mut app, "slice");
+        record_output(
+            &mut app,
+            slice,
+            filtered_output("slice", surface_only_dataset()),
+        );
+        let clip_after_slice = add_filter_without_job(&mut app, "clip");
+        assert_eq!(app.outline.input_of(clip_after_slice), Some(source));
+
+        let (mut app, _source, _) = app_with_solid_source();
+        let clip = add_filter_without_job(&mut app, "clip");
+        record_output(&mut app, clip, filtered_output("clip", (*ds).clone()));
+        let stream_after_clip = add_filter_without_job(&mut app, "streamlines");
+        assert_eq!(app.outline.input_of(stream_after_clip), Some(clip));
+        app.outline.select_node(clip);
+        let slice_after_clip = add_filter_without_job(&mut app, "slice");
+        assert_eq!(app.outline.input_of(slice_after_clip), Some(clip));
+
+        let (mut app, _source, _) = app_with_solid_source();
+        let warp = add_filter_without_job(&mut app, filter_forms::DEFORMED_SHAPE);
+        record_output(&mut app, warp, filtered_output("warp", (*ds).clone()));
+        let clip_after_warp = add_filter_without_job(&mut app, "clip");
+        assert_eq!(app.outline.input_of(clip_after_warp), Some(warp));
+
+        let (mut app, source, _) = app_with_solid_source();
+        let contour = add_filter_without_job(&mut app, "contour");
+        record_output(
+            &mut app,
+            contour,
+            filtered_output("contour", surface_only_dataset()),
+        );
+        let clip_after_contour = add_filter_without_job(&mut app, "clip");
+        assert_eq!(app.outline.input_of(clip_after_contour), Some(source));
+    }
+
+    #[test]
+    fn new_field_filters_select_their_produced_field() {
+        let (mut app, _source, _ds) = app_with_solid_source();
+        let _vort = add_filter_without_job(&mut app, "vorticity");
+        assert_eq!(
+            app.active_field,
+            Some((Association::Point, "velocity_m_s_vorticity".into()))
+        );
+        let _div = add_filter_without_job(&mut app, "divergence");
+        assert_eq!(
+            app.active_field,
+            Some((Association::Point, "velocity_m_s_divergence".into()))
+        );
+        let _q = add_filter_without_job(&mut app, "q_criterion");
+        assert_eq!(
+            app.active_field,
+            Some((Association::Point, "velocity_m_s_q_criterion".into()))
+        );
     }
 }

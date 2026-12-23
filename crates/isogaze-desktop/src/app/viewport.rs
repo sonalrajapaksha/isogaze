@@ -319,32 +319,85 @@ impl DesktopTabViewer<'_> {
     }
 
     fn viewport_trust_state(&self) -> TrustState<'_> {
-        if self.showing_last_completed {
-            return TrustState::OutOfDate("last completed run");
+        trust_state_for_verification(self.showing_last_completed, &self.verification_panel.shown)
+    }
+}
+
+pub(super) fn trust_state_for_verification(
+    showing_last_completed: bool,
+    shown: &Option<crate::verification_panel::ShownReport>,
+) -> TrustState<'_> {
+    if showing_last_completed {
+        return TrustState::OutOfDate("last completed run");
+    }
+    let Some(shown) = shown else {
+        return TrustState::NotChecked("");
+    };
+    match (&shown.currency, &shown.report) {
+        (isogaze_pipeline::ResultCurrency::Current, Ok(report)) => match report.verdict {
+            isogaze_verify::Verdict::Pass => TrustState::CheckedCurrent,
+            isogaze_verify::Verdict::Fail => TrustState::Failed("verification failed"),
+            isogaze_verify::Verdict::Warn => TrustState::CheckedWithWarnings(""),
+            isogaze_verify::Verdict::NotApplicable => TrustState::NotChecked("no checks apply"),
+        },
+        (isogaze_pipeline::ResultCurrency::OutOfDate(reason), _) => {
+            TrustState::OutOfDate(reason.as_str())
         }
-        if self.is_stale {
-            return TrustState::OutOfDate("inputs changed");
+        (isogaze_pipeline::ResultCurrency::Unknown(reason), _) => {
+            TrustState::NotChecked(reason.as_str())
         }
-        let Some(shown) = &self.verification_panel.shown else {
-            return TrustState::NotChecked("");
-        };
-        match (&shown.currency, &shown.report) {
-            (isogaze_pipeline::ResultCurrency::Current, Ok(report)) => match report.verdict {
-                isogaze_verify::Verdict::Pass => TrustState::CheckedCurrent,
-                isogaze_verify::Verdict::Fail => TrustState::Failed("verification failed"),
-                isogaze_verify::Verdict::Warn => TrustState::CheckedWithWarnings(""),
-                isogaze_verify::Verdict::NotApplicable => TrustState::NotChecked("no checks apply"),
+        (isogaze_pipeline::ResultCurrency::NoPipeline, _) => TrustState::NotChecked("no pipeline"),
+        (_, Err(_)) => TrustState::NotChecked("report unreadable"),
+    }
+}
+
+#[cfg(test)]
+mod trust_tests {
+    use super::*;
+    use isogaze_verify::{Coverage, ResultIdentity, ResultKind, SolverProvenance};
+
+    fn sample_report(verdict: isogaze_verify::Verdict) -> isogaze_verify::VerificationReport {
+        isogaze_verify::VerificationReport {
+            schema_version: 1,
+            kind: ResultKind::SimpleFoamLaminarDuct,
+            result: ResultIdentity {
+                id: "test".into(),
+                source_sha256: "0".repeat(64),
+                source_generation: 1,
+                supporting_sha256: Default::default(),
             },
-            (isogaze_pipeline::ResultCurrency::OutOfDate(reason), _) => {
-                TrustState::OutOfDate(reason.as_str())
-            }
-            (isogaze_pipeline::ResultCurrency::Unknown(reason), _) => {
-                TrustState::NotChecked(reason.as_str())
-            }
-            (isogaze_pipeline::ResultCurrency::NoPipeline, _) => {
-                TrustState::NotChecked("no pipeline")
-            }
-            (_, Err(_)) => TrustState::NotChecked("report unreadable"),
+            provenance: SolverProvenance {
+                case_id: "demo".into(),
+                solver_version: "1".into(),
+            },
+            verdict,
+            checks: vec![],
+            coverage: Coverage {
+                not_applicable_checks: vec![],
+                limitations: vec![],
+            },
+            plots: vec![],
+            mesh_quality_override: None,
         }
+    }
+
+    #[test]
+    fn filter_edits_do_not_change_trust_state_but_a_changed_case_does() {
+        let current = Some(crate::verification_panel::ShownReport {
+            currency: isogaze_pipeline::ResultCurrency::Current,
+            report: Ok(sample_report(isogaze_verify::Verdict::Pass)),
+        });
+        assert_eq!(
+            trust_state_for_verification(false, &current),
+            TrustState::CheckedCurrent
+        );
+        let stale_case = Some(crate::verification_panel::ShownReport {
+            currency: isogaze_pipeline::ResultCurrency::OutOfDate("the inlet speed changed".into()),
+            report: Ok(sample_report(isogaze_verify::Verdict::Pass)),
+        });
+        assert_eq!(
+            trust_state_for_verification(false, &stale_case),
+            TrustState::OutOfDate("the inlet speed changed")
+        );
     }
 }

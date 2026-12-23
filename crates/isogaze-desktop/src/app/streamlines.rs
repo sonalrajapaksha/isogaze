@@ -22,26 +22,31 @@ pub(super) fn settings(
     seeds: &mut Seeds,
     options: &mut TraceOptions,
 ) {
-    egui::ComboBox::from_label("Trace velocity")
-        .selected_text(format!("{field} ({association:?})"))
-        .show_ui(ui, |ui| {
-            if let Some(mesh) = mesh {
-                for candidate in mesh.fields.iter().filter(|field| field.components == 3) {
-                    let selected =
-                        *association == candidate.association && *field == candidate.name;
-                    if ui
-                        .selectable_label(
-                            selected,
-                            format!("{} ({:?})", candidate.name, candidate.association),
-                        )
-                        .clicked()
-                    {
-                        *association = candidate.association;
-                        field.clone_from(&candidate.name);
+    super::model_tree::form_row(ui, "Velocity", |ui, field_w| {
+        let shown = super::wording::field_display_name(field);
+        egui::ComboBox::from_id_salt("streamlines_velocity_combo")
+            .width(field_w)
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
+                if let Some(mesh) = mesh {
+                    for candidate in mesh.fields.iter().filter(|field| field.components == 3) {
+                        let selected =
+                            *association == candidate.association && *field == candidate.name;
+                        if ui
+                            .selectable_label(
+                                selected,
+                                super::wording::field_display_name(&candidate.name),
+                            )
+                            .on_hover_text(super::wording::field_tooltip(candidate))
+                            .clicked()
+                        {
+                            *association = candidate.association;
+                            field.clone_from(&candidate.name);
+                        }
                     }
                 }
-            }
-        });
+            });
+    });
     let bounds = mesh.and_then(Dataset::bounds).unwrap_or([[0.0, 1.0]; 3]);
     let center = bounds.map(|[lo, hi]| lo.midpoint(hi));
     let sizes = bounds.map(|[lo, hi]| hi - lo);
@@ -63,41 +68,44 @@ pub(super) fn settings(
         Seeds::Plane { .. } => "Plane",
         Seeds::Sphere { .. } => "Sphere",
     };
-    egui::ComboBox::from_label("Seed geometry")
-        .selected_text(label(seeds))
-        .show_ui(ui, |ui| {
-            for geometry in [
-                Seeds::default(),
-                Seeds::Point(center),
-                Seeds::Line {
-                    start: a,
-                    end: b,
-                    samples: 16,
-                },
-                Seeds::Plane {
-                    origin,
-                    u: axis(long),
-                    v: axis(middle),
-                    samples: [12, 3],
-                },
-                Seeds::Sphere {
-                    center,
-                    radius: sizes[short].max(1e-9) * 0.25,
-                    samples: 24,
-                },
-            ] {
-                let selected = label(seeds) == label(&geometry);
-                if ui.selectable_label(selected, label(&geometry)).clicked() && !selected {
-                    *seeds = geometry;
+    super::model_tree::form_row(ui, "Start from", |ui, field_w| {
+        egui::ComboBox::from_id_salt("streamlines_seeds_combo")
+            .width(field_w)
+            .selected_text(label(seeds))
+            .show_ui(ui, |ui| {
+                for geometry in [
+                    Seeds::default(),
+                    Seeds::Point(center),
+                    Seeds::Line {
+                        start: a,
+                        end: b,
+                        samples: 16,
+                    },
+                    Seeds::Plane {
+                        origin,
+                        u: axis(long),
+                        v: axis(middle),
+                        samples: [12, 3],
+                    },
+                    Seeds::Sphere {
+                        center,
+                        radius: sizes[short].max(1e-9) * 0.25,
+                        samples: 24,
+                    },
+                ] {
+                    let selected = label(seeds) == label(&geometry);
+                    if ui.selectable_label(selected, label(&geometry)).clicked() && !selected {
+                        *seeds = geometry;
+                    }
                 }
-            }
-        });
+            });
+    });
     match seeds {
         Seeds::Inlet { samples } => {
             if let Some(label) = mesh.and_then(inlet_label) {
-                ui.label(format!("Inlet boundary: {label}"));
+                ui.weak(format!("Inlet boundary: {label}"));
                 let mut count = samples[0] * samples[1];
-                integer(ui, "Maximum inlet samples", &mut count, 1..=4096);
+                integer(ui, "Start points", &mut count, 1..=4096);
                 if count != samples[0] * samples[1] {
                     *samples = [count, 1];
                 }
@@ -139,17 +147,24 @@ pub(super) fn settings(
             integer(ui, "Sphere samples", samples, 1..=4096);
         }
     }
-    egui::ComboBox::from_label("Trace direction")
-        .selected_text(format!("{:?}", options.direction))
-        .show_ui(ui, |ui| {
-            for direction in [
-                TraceDirection::Both,
-                TraceDirection::Forward,
-                TraceDirection::Backward,
-            ] {
-                ui.selectable_value(&mut options.direction, direction, format!("{direction:?}"));
-            }
-        });
+    super::model_tree::form_row(ui, "Direction", |ui, field_w| {
+        egui::ComboBox::from_id_salt("streamlines_direction_combo")
+            .width(field_w)
+            .selected_text(format!("{:?}", options.direction))
+            .show_ui(ui, |ui| {
+                for direction in [
+                    TraceDirection::Both,
+                    TraceDirection::Forward,
+                    TraceDirection::Backward,
+                ] {
+                    ui.selectable_value(
+                        &mut options.direction,
+                        direction,
+                        format!("{direction:?}"),
+                    );
+                }
+            });
+    });
     ui.collapsing("Integration limits", |ui| {
         number(
             ui,
