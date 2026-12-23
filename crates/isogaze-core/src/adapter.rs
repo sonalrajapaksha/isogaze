@@ -273,6 +273,9 @@ fn compatibility_config(
         crate::formats::Format::Ensight
             | crate::formats::Format::Xdmf
             | crate::formats::Format::Fluent
+            | crate::formats::Format::Vtpd
+            | crate::formats::Format::Vtpc
+            | crate::formats::Format::Gltf
     ) {
         source
             .parent()
