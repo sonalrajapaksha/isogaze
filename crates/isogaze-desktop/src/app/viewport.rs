@@ -145,7 +145,9 @@ impl DesktopTabViewer<'_> {
                 "Preview"
             })
             .on_hover_text(format!("Sampling stride: {stride}"));
-            if self.is_stale {
+            if self.showing_last_completed {
+                ui.colored_label(palette.accent, "Last completed run");
+            } else if self.is_stale {
                 ui.colored_label(palette.accent, "VIEW OUT OF DATE")
                     .on_hover_text(format!(
                         "Showing committed rev {} (pending {} / draft)",

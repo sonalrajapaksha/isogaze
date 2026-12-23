@@ -604,6 +604,11 @@ impl DesktopApp {
             .pending_decisions
             .values()
             .any(|path| Some(path) == self.proposal_review.project_path.as_ref());
+        self.proposal_review.recovery_in_flight = self
+            .proposal_review
+            .project_path
+            .as_deref()
+            .is_some_and(|path| self.recovery_is_in_flight(path));
     }
 
     fn finish_decision(
@@ -698,7 +703,7 @@ impl DesktopApp {
             self.active_admission = Some(leaf.admission);
             self.workflow_project = None;
             self.committed_workflow = None;
-            self.active_dataset = Some(Arc::clone(&ds));
+            self.replace_display_dataset(Arc::clone(&ds));
             self.active_field = self
                 .active_field
                 .clone()
@@ -749,7 +754,7 @@ impl DesktopApp {
                     self.opened_source = opened_source.clone();
                     self.active_admission = admission;
                     self.recent_sources.push(path.clone());
-                    self.active_dataset = Some(dataset.clone());
+                    self.replace_display_dataset(dataset.clone());
                     self.active_field = self
                         .active_field
                         .clone()
@@ -851,7 +856,7 @@ impl DesktopApp {
                             self.outline.replace_draft_nodes(graph.nodes().to_vec());
                             self.outline.mark_committed(graph);
                         }
-                        self.active_dataset = Some(ds);
+                        self.replace_display_dataset(ds);
                     }
 
                     if let Some((fi, req_id)) = time_frame
@@ -973,7 +978,7 @@ impl DesktopApp {
                         }
                     }
                     if let Some(ds) = committed_ds {
-                        self.active_dataset = Some(ds);
+                        self.replace_display_dataset(ds);
                         self.rebuild_render_snapshot();
                         if !had_prior && let Some(snap) = &self.render_snapshot {
                             self.camera.reset_to_bounds(snap.radius);
@@ -1038,6 +1043,17 @@ impl DesktopApp {
         }
     }
 
+    fn replace_display_dataset(&mut self, dataset: Arc<Dataset>) {
+        if self
+            .active_dataset
+            .as_ref()
+            .is_none_or(|prior| !Arc::ptr_eq(prior, &dataset))
+        {
+            self.last_pick = None;
+        }
+        self.active_dataset = Some(dataset);
+    }
+
     fn seek_to_time_frame(
         &mut self,
         frame_idx: usize,
@@ -1052,7 +1068,7 @@ impl DesktopApp {
             return;
         };
         let ds = Arc::clone(&frame.dataset);
-        self.active_dataset = Some(ds);
+        self.replace_display_dataset(ds);
         self.run_pipeline_with_options(
             self.requested_quality,
             Some((frame_idx, req_id)),
@@ -2258,6 +2274,7 @@ struct DesktopTabViewer<'a> {
     committed_quality: RenderQuality,
     requested_quality: RenderQuality,
     is_stale: bool,
+    showing_last_completed: bool,
     camera: &'a mut Camera,
     active_field: &'a mut Option<(Association, String)>,
     vector_display: &'a mut VectorDisplay,
@@ -2416,6 +2433,13 @@ impl eframe::App for DesktopApp {
                     committed_quality: self.committed_quality,
                     requested_quality: self.requested_quality,
                     is_stale,
+                    showing_last_completed: self.committed_outputs.is_some()
+                        && self.status_banner.as_ref().is_some_and(|(message, error)| {
+                            *error
+                                && message.starts_with(
+                                    "Isogaze stopped this job because of an internal error:",
+                                )
+                        }),
                     camera: &mut self.camera,
                     active_field: &mut self.active_field,
                     vector_display: &mut self.vector_display,
@@ -4402,7 +4426,8 @@ mod tests {
                                 .unwrap()
                                 .nodes
                                 .iter()
-                                .any(|(_, node)| node.label() == Some("Maximum size")
+                                .any(|(_, node)| node.label()
+                                    == Some("Maximum size\nmesh · maximum_size_m")
                                     && node.description()
                                         == Some("Parameter: maximum_size_m · Doc: mesh"))
                         );
@@ -4750,6 +4775,277 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn approval_draws_distinct_named_inputs_and_documents_for_both_studies() {
+        use crate::project_persistence::tests::Folder;
+        use isogaze_pipeline::{DesignDocument, ProposalStore, ProposedChange};
+        use std::collections::BTreeSet;
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../studies");
+        for study in ["cantilever", "pipe"] {
+            let folder = Folder::new(study);
+            for entry in std::fs::read_dir(root.join(study)).unwrap() {
+                let entry = entry.unwrap();
+                std::fs::copy(entry.path(), folder.0.join(entry.file_name())).unwrap();
+            }
+            let mut project = folder.project(study);
+            project
+                .extensions
+                .insert(
+                    "pipeline",
+                    r#"{"version":1,"mesh":"mesh.json","case":"case.json","wall_time_s":120}"#,
+                )
+                .unwrap();
+            let path = folder.manifest();
+            project.save_atomic(&path).unwrap();
+            let store = ProposalStore::new(&path).unwrap();
+            let parameters = store.parameters().unwrap();
+            for document in [
+                DesignDocument::Geometry,
+                DesignDocument::Mesh,
+                DesignDocument::Case,
+            ] {
+                assert!(
+                    parameters.iter().any(|item| item.document == document),
+                    "{study}: {document}"
+                );
+            }
+            let mut proposal = pending_proposal();
+            proposal.changes = parameters
+                .into_iter()
+                .map(|item| ProposedChange {
+                    document: item.document,
+                    parameter: item.parameter,
+                    label: item.label,
+                    unit: item.unit,
+                    old: item.value,
+                    new: isogaze_pipeline::ParameterValue::Number(2.into()),
+                })
+                .collect();
+            if study == "pipe" {
+                let example = proposal
+                    .changes
+                    .iter()
+                    .find(|change| change.label.contains("mean_velocity"))
+                    .unwrap()
+                    .clone();
+                for name in ["inlet_hot", "inlet_cold"] {
+                    proposal.changes.push(ProposedChange {
+                        label: format!("boundaries.{name}.mean_velocity_m_s"),
+                        parameter: format!("/boundaries/{name}/mean_velocity_m_s"),
+                        ..example.clone()
+                    });
+                }
+            }
+
+            let mut panel = ProposalReviewState::default();
+            panel.apply_loaded(LoadedProposals {
+                path,
+                proposals: vec![crate::proposal_review_panel::ProposalView {
+                    proposal: proposal.clone(),
+                    staleness: isogaze_pipeline::Staleness::default(),
+                }],
+                ..Default::default()
+            });
+            for width in [720.0, 1280.0] {
+                let ctx = egui::Context::default();
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 8000.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        egui::CentralPanel::default().show(ui, |ui| {
+                            panel.ui(ui, &ctx);
+                        });
+                    },
+                );
+                output.textures_delta.clear();
+                let rects = collect_text_rects(&output.shapes);
+                let mut visible = BTreeSet::new();
+                for change in &proposal.changes {
+                    let identity = crate::review_text::parameter_identity(
+                        &change.document.to_string(),
+                        &change.label,
+                        change.unit.as_deref(),
+                    );
+                    let duplicate = proposal
+                        .changes
+                        .iter()
+                        .filter(|other| {
+                            other.document == change.document && other.label == change.label
+                        })
+                        .count()
+                        > 1;
+                    let expected = if duplicate {
+                        format!("{identity}\n{}", change.parameter)
+                    } else {
+                        identity
+                    };
+                    assert!(
+                        visible.insert(expected.clone()),
+                        "{study}/{width}: {expected}"
+                    );
+                    assert!(
+                        rects
+                            .iter()
+                            .any(|(text, rect)| text == &expected && rect.right() <= width),
+                        "{study}/{width}: {expected} missing or clipped"
+                    );
+                }
+                assert!(
+                    rects
+                        .iter()
+                        .any(|(text, _)| text == "Agent rationale · not checked")
+                );
+            }
+            panel.recovery_in_flight = true;
+            let text = drawn_text(|ui| {
+                let ctx = ui.ctx().clone();
+                panel.ui(ui, &ctx);
+            });
+            assert!(text.contains("Recovering project"));
+            assert!(text.contains("Wait for project recovery to finish."));
+        }
+    }
+
+    #[test]
+    fn dataset_replacement_withdraws_the_exact_pick() {
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".into(),
+            false,
+        );
+        let folder = crate::project_persistence::tests::Folder::new("pick");
+        app.open_path(folder.0.join("cube.vtu"), Duration::ZERO);
+        wait_desktop_idle(&mut app, 15);
+        let snapshot = app.render_snapshot.as_ref().unwrap();
+        let mut framebuffer = Framebuffer::new(320, 240);
+        crate::render::render_snapshot(
+            snapshot,
+            &app.camera,
+            RepresentationMode::Surface,
+            &mut framebuffer,
+        );
+        app.last_pick = framebuffer.pick(snapshot, 160, 120);
+        assert!(app.last_pick.is_some());
+        app.open_path(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-mesh.vtu"),
+            Duration::ZERO,
+        );
+        wait_desktop_idle(&mut app, 15);
+        assert!(app.last_pick.is_none());
+    }
+
+    #[test]
+    fn save_and_load_messages_are_visible_without_opening_tasks() {
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".into(),
+            false,
+        );
+        for (message, shown) in [
+            (
+                "Saved project to /work/design/cantilever/project.json",
+                "Saved project to …/cantilever/project.json",
+            ),
+            (
+                "Inspected project /work/design/pipe/project.json",
+                "Inspected project …/pipe/project.json",
+            ),
+            (
+                "Loading /work/design/pipe/frames.pvd...",
+                "Loading …/pipe/frames.pvd…",
+            ),
+            (
+                "The project is already being saved",
+                "The project is already being saved",
+            ),
+        ] {
+            app.status_banner = Some((message.into(), false));
+            app.tasks_drawer_open = false;
+            let text = drawn_text(|ui| app.show_time_and_tasks_bars(ui, false));
+            assert!(text.contains(shown), "{text}");
+            assert!(!text.contains("/work/design/"));
+        }
+    }
+
+    #[test]
+    fn evidence_and_comparison_show_distinct_measurements_limits_and_verdicts() {
+        let mut report = passing_report();
+        let outcome = &mut report.checks[0].outcome;
+        outcome.verdict = isogaze_verify::Verdict::Fail;
+        outcome.evidence = [
+            ("reaction.x", 0.0010000001),
+            ("applied_load.x", 0.001),
+            ("net_force.x", 0.002),
+        ]
+        .map(|(quantity, value)| isogaze_verify::Evidence {
+            quantity: quantity.into(),
+            unit: "N".into(),
+            value: Some(value),
+        })
+        .into();
+        let mut panel = VerificationPanelState::default();
+        panel.apply_report(
+            "/p/a.json".into(),
+            Ok(report.clone()),
+            isogaze_pipeline::ResultCurrency::Current,
+        );
+        let text = drawn_text(|ui| {
+            let ctx = ui.ctx().clone();
+            panel.ui(ui, &ctx);
+        });
+        for shown in [
+            "reaction.x",
+            "applied_load.x",
+            "net_force.x",
+            "0.0010000001",
+            "0.001",
+        ] {
+            assert!(text.lines().any(|line| line.ends_with(shown)), "{text}");
+        }
+        let mut verdict_only = report.clone();
+        verdict_only.checks[0].id = "fea.boundary-consistency".into();
+        verdict_only.checks[0].outcome.evidence.clear();
+        report.checks.push(verdict_only.checks.remove(0));
+        let mut older = report.clone();
+        older.checks[1].outcome.verdict = isogaze_verify::Verdict::Pass;
+        let mut comparison = ComparisonPanelState::default();
+        for (slot, value) in [
+            (ComparisonSlot::Baseline, older),
+            (ComparisonSlot::Candidate, report),
+        ] {
+            comparison.set_snapshot(
+                slot,
+                IterationSnapshot {
+                    project_path: PathBuf::from(slot.label()),
+                    inputs: Ok(Vec::new()),
+                    report: Ok(value),
+                    currency: isogaze_pipeline::ResultCurrency::Current,
+                },
+            );
+        }
+        let compared = drawn_text(|ui| {
+            let ctx = ui.ctx().clone();
+            comparison.ui(ui, &ctx);
+        });
+        for shown in ["reaction.x", "applied_load.x", "net_force.x"] {
+            assert!(compared.contains(shown), "{compared}");
+        }
+        assert!(
+            compared.contains("Verdict\nfea.boundary-consistency\nPASS\nFAIL"),
+            "{compared}"
+        );
     }
 
     #[test]

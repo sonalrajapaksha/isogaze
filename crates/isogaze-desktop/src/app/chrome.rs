@@ -315,12 +315,6 @@ impl DesktopApp {
                         if tasks.clicked() {
                             self.tasks_drawer_open = !self.tasks_drawer_open;
                         }
-                        if let Some((message, false)) = &self.status_banner
-                            && !self.jobs.has_active_job()
-                            && ui.available_width() >= 120.0
-                        {
-                            ui.weak("Ready").on_hover_text(message);
-                        }
                     });
                 });
             });

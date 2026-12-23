@@ -29,12 +29,26 @@ impl DesktopApp {
                         .strip_prefix('[')
                         .and_then(|text| text.split_once("] "))
                         .unwrap_or(("PROJECT NOTICE", &notice.text));
+                    let shortened = if heading == "NOT SAVED" {
+                        let full_path = clean(&notice.project.display().to_string());
+                        message.strip_prefix(&full_path).map(|reason| {
+                            format!(
+                                "{}{reason}",
+                                super::transport::short_project_path(&notice.project)
+                            )
+                        })
+                    } else {
+                        None
+                    };
                     ui.horizontal_wrapped(|ui| {
                         ui.colored_label(
                             notice.tone.color_for(ui),
                             egui::RichText::new(heading).monospace().strong(),
                         );
-                        ui.label(message);
+                        let response = ui.label(shortened.as_deref().unwrap_or(message));
+                        if shortened.is_some() {
+                            response.on_hover_text(message);
+                        }
                     });
                     ui.horizontal_wrapped(|ui| {
                         for action in &notice.actions {

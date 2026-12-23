@@ -12,8 +12,8 @@ use isogaze_verify::{Verdict, VerificationReport};
 
 use crate::project_review::ReviewedProject;
 use crate::review_text::{
-    Status, Tone, clean, compact_number, currency_notice, difference, number, readable_name,
-    readable_parameter, short_verdict, verdict_status, with_unit,
+    Status, Tone, clean, compact_number, currency_notice, difference, evidence_identity, number,
+    parameter_identity, readable_name, short_verdict, verdict_status, with_unit,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,7 +196,7 @@ fn input_row(old: &[&InputParam], new: &[&InputParam]) -> InputDiffRow {
         .and_then(|input| {
             let (document, key) = input.key.split_once('.')?;
             (input.label == format!("{document} {key}"))
-                .then(|| readable_parameter(key, Some(&input.unit)))
+                .then(|| parameter_identity(document, key, Some(&input.unit)))
         })
         .unwrap_or_else(|| label.clone());
     InputDiffRow {
@@ -761,16 +761,21 @@ fn draw_result_table(
         .iter()
         .map(|row| {
             let status = result_status(row.status);
-            let side = |metric: Option<&ResultMetric>, snapshot: &IterationSnapshot| {
+            let side = |metric: Option<&ResultMetric>,
+                        other: Option<&ResultMetric>,
+                        snapshot: &IterationSnapshot| {
                 let Some(metric) = metric else {
                     return ReviewCell::text("—");
                 };
                 let verdict = verdict_status(metric.verdict, &snapshot.currency);
-                ReviewCell::text(
-                    metric
-                        .value
-                        .map_or_else(|| "—".into(), |value| compact_number(value, &[])),
-                )
+                let counterpart = other
+                    .filter(|other| other.unit == metric.unit)
+                    .and_then(|other| other.value);
+                let limits = counterpart.as_slice();
+                ReviewCell::text(metric.value.map_or_else(
+                    || short_verdict(metric.verdict, &snapshot.currency),
+                    |value| compact_number(value, limits),
+                ))
                 .detail(format!(
                     "{} · {}",
                     metric.value.map_or_else(
@@ -795,12 +800,17 @@ fn draw_result_table(
                     .map_or_else(String::new, |value| clean(&value.unit)),
             };
             [
-                ReviewCell::text(readable_name(&row.quantity)).semantic(format!(
+                ReviewCell::text(format!(
+                    "{}\n{}",
+                    evidence_identity(&row.quantity),
+                    clean(&row.definition_id)
+                ))
+                .semantic(format!(
                     "Result {} · {}, status {:?}",
                     row.definition_id, row.quantity, row.status
                 )),
-                side(row.old.as_ref(), a),
-                side(row.new.as_ref(), b),
+                side(row.old.as_ref(), row.new.as_ref(), a),
+                side(row.new.as_ref(), row.old.as_ref(), b),
                 ReviewCell::text(row.delta.map_or_else(|| "—".into(), difference)),
                 ReviewCell::text(unit),
                 ReviewCell::text(short_status(&status))

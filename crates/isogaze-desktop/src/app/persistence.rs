@@ -423,6 +423,13 @@ impl DesktopApp {
         );
     }
 
+    pub(super) fn recovery_is_in_flight(&self, path: &Path) -> bool {
+        self.session
+            .recovering
+            .values()
+            .any(|recovering| recovering == path)
+    }
+
     fn protected_jobs(&self) -> Vec<String> {
         let save = self.session.save.as_ref().map(|save| &save.job_id);
         save.into_iter()

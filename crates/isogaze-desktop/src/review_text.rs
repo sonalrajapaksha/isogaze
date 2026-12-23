@@ -149,11 +149,34 @@ pub fn readable_name(key: &str) -> String {
 
 pub fn readable_parameter(key: &str, unit: Option<&str>) -> String {
     let clean_key = clean(key);
-    let key = unit
-        .filter(|unit| !unit.is_empty())
+    let suffix = unit.filter(|unit| !unit.is_empty()).map(|unit| {
+        unit.to_ascii_lowercase()
+            .replace('/', "_")
+            .replace('²', "2")
+            .replace('³', "3")
+    });
+    let key = suffix
+        .as_deref()
         .and_then(|unit| clean_key.strip_suffix(&format!("_{unit}")))
         .unwrap_or(&clean_key);
     readable_name(key)
+}
+
+pub fn parameter_identity(document: &str, key: &str, unit: Option<&str>) -> String {
+    format!(
+        "{}\n{} · {}",
+        readable_parameter(key, unit),
+        clean(document),
+        clean(key)
+    )
+}
+
+pub fn evidence_identity(key: &str) -> String {
+    if key.contains('.') {
+        format!("{} · {}", readable_name(key), clean(key))
+    } else {
+        readable_name(key)
+    }
 }
 
 pub fn compact_number(value: f64, limits: &[f64]) -> String {

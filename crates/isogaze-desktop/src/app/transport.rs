@@ -8,10 +8,11 @@ use crate::design::{
 impl DesktopApp {
     pub(super) fn show_time_and_tasks_bars(&mut self, ui: &mut egui::Ui, time_visible: bool) {
         let colors = panel_palette(ui);
-        if self.tasks_drawer_open
-            || self.jobs.has_active_job()
-            || self.status_banner.as_ref().is_some_and(|(_, error)| *error)
-        {
+        let show_status = self
+            .status_banner
+            .as_ref()
+            .is_some_and(|(message, error)| *error || !message.starts_with("Committed "));
+        if self.tasks_drawer_open || self.jobs.has_active_job() || show_status {
             egui::Panel::bottom("isogaze_tasks_strip")
                 .frame(egui::Frame::new().fill(colors.chassis).inner_margin(8))
                 .show(ui, |ui| {
@@ -31,7 +32,20 @@ impl DesktopApp {
                             }
                         }
                         if let Some((msg, is_err)) = &self.status_banner {
-                            ui.colored_label(if *is_err { colors.fault } else { colors.pass }, msg);
+                            let color = if *is_err {
+                                colors.fault
+                            } else {
+                                colors.secondary
+                            };
+                            let response = ui
+                                .add(
+                                    egui::Label::new(
+                                        egui::RichText::new(status_summary(msg)).color(color),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(msg);
+                            label_accesskit_node(ui.ctx(), response.id, msg);
                         }
                         if self.tasks_drawer_open {
                             emphasis_label(ui, "Tasks & Diagnostics", Metrics::SECTION);
@@ -337,5 +351,33 @@ impl DesktopApp {
         if ui_control(ui, &text, ControlKind::Quiet, true).clicked() {
             self.execute_palette_command(PaletteCommand::ToggleQualityMode, ui.ctx());
         }
+    }
+}
+
+pub(super) fn status_summary(message: &str) -> String {
+    if let Some(path) = message
+        .strip_prefix("Loading ")
+        .and_then(|path| path.strip_suffix("..."))
+    {
+        return format!("Loading {}…", short_project_path(Path::new(path)));
+    }
+    for prefix in ["Inspected project ", "Saved project to "] {
+        if let Some(path) = message.strip_prefix(prefix) {
+            return format!("{prefix}{}", short_project_path(Path::new(path)));
+        }
+    }
+    clean(message)
+}
+
+pub(super) fn short_project_path(path: &Path) -> String {
+    let name = path.file_name().and_then(|name| name.to_str());
+    let parent = path
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str());
+    match (parent, name) {
+        (Some(parent), Some(name)) => format!("…/{}/{}", clean(parent), clean(name)),
+        (None, Some(name)) => clean(name),
+        _ => clean(&path.display().to_string()),
     }
 }

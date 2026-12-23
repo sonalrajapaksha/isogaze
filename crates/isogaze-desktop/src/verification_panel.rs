@@ -11,8 +11,8 @@ use isogaze_verify::{Evidence, ReportCheck, ResultKind, VerificationReport};
 use serde_json::Value;
 
 use crate::review_text::{
-    Tone, clean, compact_number, currency_notice, json_text, number, readable_name, short_verdict,
-    verdict_status, with_unit,
+    Tone, clean, compact_number, currency_notice, evidence_identity, json_text, number,
+    readable_name, short_verdict, verdict_status, with_unit,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -202,7 +202,12 @@ fn draw_report(
                             format!("{count} measured")
                         },
                         if limits.len() == 1 {
-                            limits[0].chars().take(40).collect()
+                            let limit = &limits[0];
+                            let mut label: String = limit.chars().take(40).collect();
+                            if label.len() < limit.len() {
+                                label.push('…');
+                            }
+                            label
                         } else {
                             format!("{} limits", limits.len())
                         },
@@ -462,15 +467,28 @@ fn numeric_limits(thresholds: &Value) -> Vec<f64> {
 
 fn draw_check_evidence(ui: &mut egui::Ui, check: &ReportCheck) {
     ui.strong(format!("{} · evidence", readable_name(&check.id)));
-    let limits = numeric_limits(&check.thresholds);
+    let thresholds = numeric_limits(&check.thresholds);
     let rows: Vec<_> = check
         .outcome
         .evidence
         .iter()
         .map(|item| {
+            let limits: Vec<_> = thresholds
+                .iter()
+                .copied()
+                .chain(
+                    check
+                        .outcome
+                        .evidence
+                        .iter()
+                        .filter(|other| other.unit == item.unit)
+                        .filter_map(|other| other.value)
+                        .filter(|other| Some(*other) != item.value),
+                )
+                .collect();
             let full = item.value.map_or_else(|| "Unavailable".into(), number);
             [
-                ReviewCell::text(readable_name(&item.quantity)).detail(clean(&item.quantity)),
+                ReviewCell::text(evidence_identity(&item.quantity)).detail(clean(&item.quantity)),
                 ReviewCell::text(
                     item.value
                         .map_or_else(|| "—".into(), |value| compact_number(value, &limits)),

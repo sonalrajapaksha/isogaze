@@ -9,7 +9,7 @@ use crate::design::{
 use isogaze_pipeline::{JournalTail, Proposal, ProposalId, ProposalState, Staleness};
 
 use crate::project_review::{EngineerDecision, LoadedProposals};
-use crate::review_text::{Status, Tone, clean, readable_parameter};
+use crate::review_text::{Status, Tone, clean, parameter_identity};
 
 const RATIONALE_PREVIEW: usize = 400;
 const MAX_JOURNAL_ROWS: usize = 100;
@@ -46,6 +46,7 @@ pub struct ProposalReviewState {
     pub show_full_rationale: bool,
     pub loading: bool,
     pub decision_in_flight: bool,
+    pub recovery_in_flight: bool,
     pub error: Option<String>,
     pub decision_banner: Option<(String, bool)>,
 }
@@ -303,7 +304,8 @@ impl ProposalReviewState {
             Some(preview) if !self.show_full_rationale => preview.clone(),
             _ => clean(&p.rationale),
         };
-        ui.label(format!("Agent rationale: {rationale}"));
+        ui.strong("Agent rationale · not checked");
+        ui.label(rationale);
         if preview.is_some() {
             let toggle_label = if self.show_full_rationale {
                 "Collapse rationale"
@@ -356,11 +358,13 @@ impl ProposalReviewState {
             );
         }
 
+        let waiting = self.decision_in_flight || self.recovery_in_flight;
         ui.horizontal_wrapped(|ui| {
             let lbl =
                 crate::design::field_label(ui, "Engineer:", egui::vec2(88.0, Metrics::CONTROL));
             let eng_edit = ui
-                .add(
+                .add_enabled(
+                    !waiting,
                     egui::TextEdit::singleline(&mut self.engineer_input)
                         .desired_width(140.0)
                         .hint_text("engineer name"),
@@ -373,7 +377,8 @@ impl ProposalReviewState {
         ui.horizontal_wrapped(|ui| {
             let lbl = crate::design::field_label(ui, "Reason:", egui::vec2(88.0, Metrics::CONTROL));
             let rsn_edit = ui
-                .add(
+                .add_enabled(
+                    !waiting,
                     egui::TextEdit::singleline(&mut self.decision_reason_input)
                         .desired_width(220.0)
                         .hint_text("reason (required to reject)"),
@@ -397,7 +402,10 @@ impl ProposalReviewState {
                 "[WORKING] Recording a decision...",
             );
         }
-        let may_decide = !self.loading && !self.decision_in_flight && !unreadable;
+        if self.recovery_in_flight {
+            ui.colored_label(Tone::Info.color_for(ui), "[WORKING] Recovering project…");
+        }
+        let may_decide = !self.loading && !waiting && !unreadable;
 
         let expected_target = (project_path.to_path_buf(), p.clone(), is_stale);
         let mut checked =
@@ -430,6 +438,8 @@ impl ProposalReviewState {
 
         let general_block = if self.loading {
             Some("Wait for proposal loading.")
+        } else if self.recovery_in_flight {
+            Some("Wait for project recovery to finish.")
         } else if self.decision_in_flight {
             Some("Wait for the current decision to finish.")
         } else if unreadable {
@@ -571,18 +581,33 @@ pub fn proposal_state(status: &ProposalState) -> Status {
 
 fn render_changes(ui: &mut egui::Ui, proposal: &Proposal) {
     emphasis_label(ui, "Proposed changes", Metrics::SECTION);
-    let rows: Vec<_> = proposal
+    let identities: Vec<_> = proposal
         .changes
         .iter()
         .map(|change| {
+            parameter_identity(
+                &change.document.to_string(),
+                &change.label,
+                change.unit.as_deref(),
+            )
+        })
+        .collect();
+    let rows: Vec<_> = proposal
+        .changes
+        .iter()
+        .zip(&identities)
+        .map(|(change, identity)| {
+            let label = if identities.iter().filter(|found| *found == identity).count() > 1 {
+                format!("{identity}\n{}", clean(&change.parameter))
+            } else {
+                identity.clone()
+            };
             [
-                ReviewCell::text(readable_parameter(&change.label, change.unit.as_deref())).detail(
-                    format!(
-                        "Parameter: {} · Doc: {}",
-                        clean(&change.label),
-                        change.document
-                    ),
-                ),
+                ReviewCell::text(label).detail(format!(
+                    "Parameter: {} · Doc: {}",
+                    clean(&change.label),
+                    change.document
+                )),
                 ReviewCell::text(clean(&change.old.to_string())),
                 ReviewCell::text(clean(&change.new.to_string())).emphasis(),
                 ReviewCell::text(change.unit.as_deref().map_or_else(|| "—".into(), clean)),
