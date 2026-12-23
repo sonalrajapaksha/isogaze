@@ -97,6 +97,7 @@ pub(crate) fn node_status_label(status: NodeStatus) -> &'static str {
         NodeStatus::Dirty | NodeStatus::Stale => "Needs to run",
         NodeStatus::Running => "Running",
         NodeStatus::Failed => "Failed",
+        NodeStatus::Skipped => "Skipped",
     }
 }
 
@@ -196,14 +197,20 @@ pub(crate) fn clean_node_tooltip(node: &Node, dataset: Option<&Dataset>) -> Stri
             field,
             normal,
             offset,
-        } => format!(
-            "Slice on {} · normal [{}, {}, {}], offset {}",
-            field_display_name(field),
-            format_number(normal[0]),
-            format_number(normal[1]),
-            format_number(normal[2]),
-            format_with_unit(*offset, Some("m")),
-        ),
+        } => {
+            let label = if field.is_empty() {
+                "Slice plane".into()
+            } else {
+                format!("Slice on {}", field_display_name(field))
+            };
+            format!(
+                "{label} · normal [{}, {}, {}], offset {}",
+                format_number(normal[0]),
+                format_number(normal[1]),
+                format_number(normal[2]),
+                format_with_unit(*offset, Some("m")),
+            )
+        }
         Operation::Contour { field, value } => format!(
             "Contour on {} = {}",
             field_display_name(field),

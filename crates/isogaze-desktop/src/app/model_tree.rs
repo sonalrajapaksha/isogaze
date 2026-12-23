@@ -85,16 +85,27 @@ impl DesktopTabViewer<'_> {
                 }
                 for row in &outline_rows {
                     let is_selected = Some(row.node.id) == selected;
-                    let drawn = gives_dataset(&row.node.operation);
                     let status = self.outline.node_status(row.node.id);
+                    let failed = matches!(status, NodeStatus::Failed | NodeStatus::Skipped);
+                    let drawn = gives_dataset(&row.node.operation) && !failed;
                     let title = wording::clean_node_label(
                         &row.node,
                         &nodes_snapshot,
                         source_name.as_deref(),
                     );
-                    let tooltip = wording::clean_node_tooltip(
-                        &row.node,
-                        self.active_dataset.map(Arc::as_ref),
+                    let failure = self
+                        .committed_outputs
+                        .and_then(|snapshot| snapshot.output.get(&row.node.id))
+                        .and_then(ExecutionOutput::failure)
+                        .filter(|_| failed);
+                    let tooltip = failure.map_or_else(
+                        || {
+                            wording::clean_node_tooltip(
+                                &row.node,
+                                self.active_dataset.map(Arc::as_ref),
+                            )
+                        },
+                        |failure| failure.reason.clone(),
                     );
 
                     let row_h = 26.0;
@@ -188,7 +199,7 @@ impl DesktopTabViewer<'_> {
                     if let Some(badge) = status_text {
                         let badge_color = match status {
                             NodeStatus::Dirty | NodeStatus::Stale => palette.accent,
-                            NodeStatus::Running => palette.secondary,
+                            NodeStatus::Running | NodeStatus::Skipped => palette.secondary,
                             NodeStatus::Failed => palette.fault,
                             NodeStatus::Committed => palette.pass,
                         };
@@ -202,7 +213,9 @@ impl DesktopTabViewer<'_> {
                         );
                     }
 
-                    label_accesskit_node(&ctx, row_resp.id, &title);
+                    let label = status_text
+                        .map_or_else(|| title.clone(), |status| format!("{title}, {status}"));
+                    label_accesskit_node(&ctx, row_resp.id, &label);
                     if row_resp.on_hover_text(tooltip).clicked() && !eye_clicked {
                         to_select = Some(row.node.id);
                     }
