@@ -161,12 +161,21 @@ impl DesktopApp {
                     if state.has_series {
                         let displayed = state.displayed_time.unwrap_or(0.0);
                         let requested = state.requested_time.unwrap_or(displayed);
+                        let calculix = self.source_kind
+                            == Some(SourceKind::NativeMesh(isogaze_core::formats::Format::Frd));
                         ui.vertical(|ui| {
-                            ui.label(
-                                egui::RichText::new(format!("{displayed:.3} s"))
-                                    .monospace()
-                                    .size(22.0),
-                            );
+                            let shown_time = if calculix {
+                                format!("{displayed:.3}")
+                            } else {
+                                format!("{displayed:.3} s")
+                            };
+                            let label =
+                                ui.label(egui::RichText::new(shown_time).monospace().size(22.0));
+                            if calculix {
+                                label.on_hover_text(
+                                    "CalculiX step time. The result file does not specify units.",
+                                );
+                            }
                             let index = state.displayed_index.map_or(0, |number| number + 1);
                             ui.monospace(format!("Frame {index} / {}", state.frame_count));
                         });
@@ -250,6 +259,7 @@ impl DesktopApp {
                                 ui.ctx(),
                                 response.id,
                                 match self.time.seek_mode {
+                                    TimeSeekMode::Physical if calculix => "Seek CalculiX step time",
                                     TimeSeekMode::Physical => "Seek physical time",
                                     TimeSeekMode::Index => "Seek frame index",
                                 },

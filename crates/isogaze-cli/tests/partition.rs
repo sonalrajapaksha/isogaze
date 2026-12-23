@@ -200,9 +200,6 @@ fn neighbor_filters_are_refused_inside_partition_local_chains() {
         json!([{"id":7, "input":1, "kind":"slice", "field":"pressure", "normal":[0.,0.,1.], "offset":0.},
                {"id":8, "input":7, "kind":"contour", "field":"pressure", "value":1.}]),
     ] {
-        let available =
-            serde_json::from_value::<Vec<isogaze_core::filters::SavedFilter>>(filters.clone())
-                .is_ok();
         fs::write(
             &plan,
             serde_json::to_vec(&json!({
@@ -218,14 +215,7 @@ fn neighbor_filters_are_refused_inside_partition_local_chains() {
             .unwrap();
         assert!(!result.status.success());
         let message = String::from_utf8_lossy(&result.stderr);
-        assert!(
-            message.contains(if available {
-                "global_filters"
-            } else {
-                "unknown variant"
-            }),
-            "{message}"
-        );
+        assert!(message.contains("global_filters"), "{message}");
         assert!(result.stdout.is_empty());
     }
 }
@@ -310,11 +300,6 @@ fn joined_filters_match_serial_for_gradient_streamlines_and_contour_of_slice() {
         json!([{"id":7,"input":1,"kind":"slice","field":"pressure","normal":[1.,0.,0.],"offset":0.2},
                {"id":8,"input":7,"kind":"contour","field":"pressure","value":0.65}]),
     ] {
-        if serde_json::from_value::<Vec<isogaze_core::filters::SavedFilter>>(filters.clone())
-            .is_err()
-        {
-            continue;
-        }
         let evaluate = |paths: &[&Path], name: &str| {
             let output = root.join(format!("{name}.vtu"));
             let plan = root.join(format!("{name}.json"));

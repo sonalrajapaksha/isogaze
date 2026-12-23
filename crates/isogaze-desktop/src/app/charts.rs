@@ -655,7 +655,15 @@ fn draw(
         response.rect.max - egui::vec2(15.0, 45.0),
     );
     let palette = super::chrome::panel_palette(ui);
-    let font = egui::FontId::monospace(10.0);
+    painter.rect(
+        area,
+        crate::design::Metrics::CORNER,
+        palette.field,
+        egui::Stroke::new(1.0, palette.divider),
+        egui::StrokeKind::Outside,
+    );
+    let mut font = egui::TextStyle::Monospace.resolve(ui.style());
+    font.size = crate::design::Metrics::CAPTION;
     if response.dragged() {
         let delta = response.drag_delta();
         view.pan([
@@ -672,7 +680,7 @@ fn draw(
         painter.vline(x, area.y_range(), (1.0, palette.divider));
         painter.hline(area.x_range(), y, (1.0, palette.divider));
         painter.text(
-            egui::pos2(x, area.bottom() + 3.0),
+            egui::pos2(x, area.bottom() + 4.0),
             match tick {
                 0 => egui::Align2::LEFT_TOP,
                 4 => egui::Align2::RIGHT_TOP,
@@ -680,14 +688,14 @@ fn draw(
             },
             axis_number(axes[0].value(view.fraction(0, t))),
             font.clone(),
-            palette.ink,
+            palette.secondary,
         );
         painter.text(
-            egui::pos2(area.left() - 3.0, y),
+            egui::pos2(area.left() - 5.0, y),
             egui::Align2::RIGHT_CENTER,
             axis_number(axes[1].value(view.fraction(1, t))),
             font.clone(),
-            palette.ink,
+            palette.secondary,
         );
     }
     painter.text(

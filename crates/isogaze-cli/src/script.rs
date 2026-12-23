@@ -45,6 +45,7 @@ struct Message {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
     Hello,
+    FilterSchema,
     Open {
         path: PathBuf,
         #[serde(default)]
@@ -157,6 +158,7 @@ impl Session {
     fn dispatch(&mut self, request: Request) -> Result<Value, CliError> {
         match request {
             Request::Hello => Ok(json!({"version": PROTOCOL, "max_array_values": MAX_VALUES})),
+            Request::FilterSchema => Ok(isogaze_core::filters::operation_schema()),
             Request::Open { path, frame } => {
                 let (data, admission) = open(&path, frame, &self.budgets, &self.cancellation)?;
                 self.generation = self

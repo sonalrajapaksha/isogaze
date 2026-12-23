@@ -270,6 +270,7 @@ pub struct DesktopApp {
     flow_view: flow_view::FlowView,
     steady_playback: steady_flow::SteadyPlayback,
     representation: RepresentationMode,
+    viewport_background: crate::design::ViewportBackground,
     show_velocity_glyphs: bool,
     cut_open: bool,
     contours_inside: bool,
@@ -441,6 +442,7 @@ impl DesktopApp {
             flow_view: flow_view::FlowView::default(),
             steady_playback: steady_flow::SteadyPlayback::default(),
             representation: RepresentationMode::SurfaceWithEdges,
+            viewport_background: crate::design::ViewportBackground::NeutralGray,
             show_velocity_glyphs: false,
             cut_open: true,
             contours_inside: true,
@@ -2341,6 +2343,7 @@ struct PendingUiActions {
     camera_moving: bool,
     rebuild_snapshot: bool,
     mark_render_dirty: bool,
+    open_evidence: bool,
     hook_actions: Vec<HookAction>,
     pipeline_action: Option<PipelineStatusAction>,
     verification_action: Option<VerificationPanelAction>,
@@ -2386,6 +2389,7 @@ struct DesktopTabViewer<'a> {
     steady_playback: &'a mut steady_flow::SteadyPlayback,
     budgets: Result<Arc<isogaze_core::admission::ProductBudgets>, String>,
     representation: &'a mut RepresentationMode,
+    viewport_background: &'a mut crate::design::ViewportBackground,
     show_velocity_glyphs: &'a mut bool,
     cut_open: &'a mut bool,
     contours_inside: &'a mut bool,
@@ -2502,6 +2506,7 @@ impl eframe::App for DesktopApp {
 
         self.update_review_sidebar();
         self.show_top_bar(ui);
+        self.show_macro_panel(&ctx);
         self.show_notices(ui);
         let time_visible = self.dock_state.iter_all_nodes().any(|(_, node)| {
             node.get_leaf()
@@ -2561,6 +2566,7 @@ impl eframe::App for DesktopApp {
                     steady_playback: &mut self.steady_playback,
                     budgets: self.jobs.budgets_result(),
                     representation: &mut self.representation,
+                    viewport_background: &mut self.viewport_background,
                     show_velocity_glyphs: &mut self.show_velocity_glyphs,
                     cut_open: &mut self.cut_open,
                     contours_inside: &mut self.contours_inside,
@@ -2667,6 +2673,9 @@ impl eframe::App for DesktopApp {
             self.rebuild_render_snapshot();
         } else if actions.mark_render_dirty {
             self.render_dirty = true;
+        }
+        if actions.open_evidence {
+            self.focus_dock_pane(DockPane::VerificationReport);
         }
         if !actions.hook_actions.is_empty() {
             self.apply_hook_actions(actions.hook_actions);
