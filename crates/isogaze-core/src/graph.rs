@@ -7,12 +7,14 @@ use std::sync::{
     mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError},
 };
 
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NodeId(pub u64);
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Operation {
     Source {
         generation: u64,
@@ -67,12 +69,22 @@ pub enum PortType {
     Case,
     Solution,
     Report,
+    Filtered,
 }
 
 impl PortType {
+    pub fn satisfies(self, expected: Self) -> bool {
+        self == expected
+            || (expected == Self::Dataset
+                && matches!(
+                    self,
+                    Self::Surface | Self::Slice | Self::Contour | Self::Threshold | Self::Filtered
+                ))
+    }
+
     pub fn label(self) -> &'static str {
         match self {
-            Self::Dataset => "source",
+            Self::Dataset => "dataset",
             Self::Surface => "surface",
             Self::Slice => "slice",
             Self::Contour => "contour",
@@ -83,6 +95,7 @@ impl PortType {
             Self::Case => "case",
             Self::Solution => "solution",
             Self::Report => "report",
+            Self::Filtered => "filtered dataset",
         }
     }
 }
@@ -351,7 +364,7 @@ impl GraphRevision {
                         node: stage.id,
                         source_port: input.source,
                     })?;
-                if actual != input.port_type {
+                if !actual.satisfies(input.port_type) {
                     return Err(GraphError::PortTypeMismatch {
                         node: stage.id,
                         source_port: input.source,
@@ -597,6 +610,8 @@ pub enum GraphError {
     Cycle(NodeId),
     #[error("source node {0:?} has generation zero")]
     ZeroSourceGeneration(NodeId),
+    #[error("the filters that the project saved cannot be read: {0}")]
+    UnreadableFilters(String),
     #[error("node {0:?} has invalid operation parameters")]
     InvalidParameters(NodeId),
     #[error("node {node:?} has {actual} inputs; expected {expected}")]

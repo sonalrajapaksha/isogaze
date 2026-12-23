@@ -12,7 +12,8 @@ use crate::{
     Association, Dataset, FieldRange,
     admission::{AdmissionError, ProductBudgets, SourceAdmission},
     catalog::{FieldCatalogEntry, VtuCatalog, catalog_vtu_ascii},
-    execution::{ExecutionError, ExecutionOutput, execute_graph},
+    execution::{ExecutionError, ExecutionOutput, Filtered, execute_graph},
+    filters::FilterChain,
     graph::{CancellationToken, GraphError, GraphRevision, Node, NodeId, Operation},
     operators::{
         CellThreshold, ContourResult, OperatorError, ProbeResult, SliceResult, SurfaceResult,
@@ -23,7 +24,7 @@ use crate::{
         QualityMode, SliceSpec, SourceKind, ThresholdSpec, portable_relative_source_path,
         source_fingerprint,
     },
-    publication::{PublicationError, PublicationSink, PublishedSnapshot},
+    publication::{GraphOutputs, PublicationError, PublicationSink, PublishedSnapshot},
     vtk_series::{
         PointScalarHistory, PvdCatalog, ScalarHistorySample, SeriesError, TimeSeries,
         catalog_vtu_series, locate_series_frames, read_vtu_series,
@@ -140,12 +141,13 @@ pub struct WorkflowOutputs {
     pub display_field: String,
     pub display_association: Association,
     pub display_field_range: Option<FieldRange>,
-    pub surface: SurfaceResult,
-    pub slice: SliceResult,
-    pub contour: ContourResult,
-    pub threshold: CellThreshold,
+    pub surface: Filtered<SurfaceResult>,
+    pub slice: Filtered<SliceResult>,
+    pub contour: Filtered<ContourResult>,
+    pub threshold: Filtered<CellThreshold>,
     pub probe: ProbeResult,
     pub history: PointScalarHistory,
+    pub filters: GraphOutputs,
 }
 
 /// Typed errors returned by the Phase 03 workflow engine.
@@ -391,56 +393,55 @@ pub fn build_workflow_graph(
     source_generation: u64,
     revision: u64,
 ) -> Result<GraphRevision, GraphError> {
-    GraphRevision::build(
-        revision,
-        vec![
-            Node {
-                id: NodeId(1),
-                operation: Operation::Source {
-                    generation: source_generation,
-                },
-                inputs: vec![],
+    let mut nodes = vec![
+        Node {
+            id: NodeId(1),
+            operation: Operation::Source {
+                generation: source_generation,
             },
-            Node {
-                id: NodeId(2),
-                operation: Operation::Surface,
-                inputs: vec![NodeId(1)],
+            inputs: vec![],
+        },
+        Node {
+            id: NodeId(2),
+            operation: Operation::Surface,
+            inputs: vec![NodeId(1)],
+        },
+        Node {
+            id: NodeId(3),
+            operation: Operation::Slice {
+                field: project.slice.field.clone(),
+                normal: project.slice.normal,
+                offset: project.slice.offset,
             },
-            Node {
-                id: NodeId(3),
-                operation: Operation::Slice {
-                    field: project.slice.field.clone(),
-                    normal: project.slice.normal,
-                    offset: project.slice.offset,
-                },
-                inputs: vec![NodeId(1)],
+            inputs: vec![NodeId(1)],
+        },
+        Node {
+            id: NodeId(4),
+            operation: Operation::Contour {
+                field: project.contour.field.clone(),
+                value: project.contour.isovalue,
             },
-            Node {
-                id: NodeId(4),
-                operation: Operation::Contour {
-                    field: project.contour.field.clone(),
-                    value: project.contour.isovalue,
-                },
-                inputs: vec![NodeId(1)],
+            inputs: vec![NodeId(1)],
+        },
+        Node {
+            id: NodeId(5),
+            operation: Operation::Threshold {
+                field: project.threshold.field.clone(),
+                minimum: project.threshold.minimum,
+                maximum: project.threshold.maximum,
             },
-            Node {
-                id: NodeId(5),
-                operation: Operation::Threshold {
-                    field: project.threshold.field.clone(),
-                    minimum: project.threshold.minimum,
-                    maximum: project.threshold.maximum,
-                },
-                inputs: vec![NodeId(1)],
+            inputs: vec![NodeId(1)],
+        },
+        Node {
+            id: NodeId(6),
+            operation: Operation::Probe {
+                point: project.probe_point,
             },
-            Node {
-                id: NodeId(6),
-                operation: Operation::Probe {
-                    point: project.probe_point,
-                },
-                inputs: vec![NodeId(1)],
-            },
-        ],
-    )
+            inputs: vec![NodeId(1)],
+        },
+    ];
+    nodes.extend(FilterChain::of(project)?.graph_nodes());
+    GraphRevision::build(revision, nodes)
 }
 
 /// Executes a validated [`PreviewProject`] against an [`OpenedSource`] at `revision`, checking
@@ -490,6 +491,7 @@ pub fn execute_workflow(
     else {
         return Err(WorkflowError::UnexpectedOutputs);
     };
+    outputs.remove(&NodeId(1));
 
     if cancellation.is_cancelled() {
         return Err(WorkflowError::Cancelled);
@@ -547,6 +549,7 @@ pub fn execute_workflow(
         threshold,
         probe,
         history,
+        filters: outputs,
     })
 }
 

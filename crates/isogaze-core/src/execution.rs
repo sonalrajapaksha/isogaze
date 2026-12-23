@@ -5,10 +5,8 @@
 //!   that [`NodeId`] ordering matches dependency order.
 //! - Requires exactly one [`Operation::Source`] node whose `generation` matches the supplied
 //!   [`Dataset::source_generation`].
-//! - Requires every non-source operator to consume the source node directly; other port shapes
-//!   (for example, chaining a non-source operator onto a `Surface` or `Slice` output) are rejected
-//!   with [`ExecutionError::UnsupportedPortConnection`] rather than executing against fabricated
-//!   data.
+//! - Gives every operator the dataset of its input node. A node that yields no dataset, such as a
+//!   probe, is rejected as an input with [`ExecutionError::UnsupportedPortConnection`].
 //! - Applies each [`Operation`] to the corresponding analytic operator in [`crate::operators`].
 //! - Checks [`may_publish`] against `authoritative_revision` and `cancellation` both before
 //!   execution starts and immediately before returning outputs, and checks cancellation before
@@ -19,6 +17,8 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
+pub use crate::graph_memory::estimate_graph_peak_bytes;
+
 use crate::{
     Dataset,
     graph::{
@@ -27,21 +27,56 @@ use crate::{
     },
     operators::{
         CellThreshold, ContourResult, OperatorError, Plane, ProbeResult, SliceResult,
-        SurfaceResult, contour, contour_peak_bytes, extract_hex_surface, probe_hex, slice_hex,
-        threshold_cells,
+        SurfaceResult, contour_with_dataset, extract_surface, probe, slice, threshold_with_dataset,
     },
     resources::{Budget, Lease, ResourceError, Resources},
 };
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Filtered<T> {
+    pub result: T,
+    pub dataset: Arc<Dataset>,
+}
+
+impl<T> Filtered<T> {
+    fn new((result, dataset): (T, Dataset)) -> Self {
+        Self {
+            result,
+            dataset: Arc::new(dataset),
+        }
+    }
+}
+
+impl<T> std::ops::Deref for Filtered<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.result
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Measure {
+    pub name: String,
+    pub values: Vec<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FilterResult {
+    pub filter: &'static str,
+    pub measures: Vec<Measure>,
+}
 
 /// Typed output produced by one executed node in a [`GraphRevision`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExecutionOutput {
     Source(Arc<Dataset>),
-    Surface(SurfaceResult),
-    Slice(SliceResult),
-    Contour(ContourResult),
-    Threshold(CellThreshold),
+    Surface(Filtered<SurfaceResult>),
+    Slice(Filtered<SliceResult>),
+    Contour(Filtered<ContourResult>),
+    Threshold(Filtered<CellThreshold>),
     Probe(ProbeResult),
+    Filtered(Filtered<FilterResult>),
 }
 
 impl ExecutionOutput {
@@ -54,6 +89,19 @@ impl ExecutionOutput {
             Self::Contour(_) => "contour",
             Self::Threshold(_) => "threshold",
             Self::Probe(_) => "probe",
+            Self::Filtered(output) => output.filter,
+        }
+    }
+
+    pub fn dataset(&self) -> Option<&Arc<Dataset>> {
+        match self {
+            Self::Source(dataset) => Some(dataset),
+            Self::Surface(output) => Some(&output.dataset),
+            Self::Slice(output) => Some(&output.dataset),
+            Self::Contour(output) => Some(&output.dataset),
+            Self::Threshold(output) => Some(&output.dataset),
+            Self::Filtered(output) => Some(&output.dataset),
+            Self::Probe(_) => None,
         }
     }
 }
@@ -109,45 +157,6 @@ pub enum ExecutionError {
 pub struct AdmittedExecution {
     pub outputs: BTreeMap<NodeId, ExecutionOutput>,
     _lease: Lease,
-}
-
-pub fn estimate_graph_peak_bytes(graph: &GraphRevision, source: &Dataset) -> u64 {
-    let points_bytes = (source.points.len() as u64).saturating_mul(24);
-    let cells_bytes = (source.cells.types.len() as u64)
-        .saturating_add((source.cells.offsets.len() as u64).saturating_mul(8))
-        .saturating_add((source.cells.connectivity.len() as u64).saturating_mul(8));
-    let fields_bytes: u64 = source
-        .fields
-        .iter()
-        .map(|f| (f.values.len() as u64).saturating_mul(8))
-        .fold(0u64, u64::saturating_add);
-    let source_bytes = points_bytes
-        .saturating_add(cells_bytes)
-        .saturating_add(fields_bytes)
-        .max(4096);
-    let operator_nodes = graph
-        .stages()
-        .iter()
-        .filter(|stage| {
-            !matches!(
-                stage.operation,
-                StageOperation::Analysis(Operation::Source { .. })
-            )
-        })
-        .count() as u64;
-    let contour_bytes = graph
-        .stages()
-        .iter()
-        .map(|stage| match &stage.operation {
-            StageOperation::Analysis(Operation::Contour { field, value }) => {
-                contour_peak_bytes(source, field, *value)
-            }
-            _ => 0,
-        })
-        .fold(0, u64::saturating_add);
-    source_bytes
-        .saturating_add(operator_nodes.saturating_mul(source_bytes / 2 + 4096))
-        .saturating_add(contour_bytes)
 }
 
 pub fn execute_graph_admitted(
@@ -215,7 +224,7 @@ where
         other => ExecutionError::Graph(other),
     })?;
 
-    let mut outputs = BTreeMap::new();
+    let mut outputs: BTreeMap<NodeId, ExecutionOutput> = BTreeMap::new();
     for stage in graph.ordered_stages() {
         if cancellation.is_cancelled() {
             return Err(ExecutionError::Cancelled);
@@ -226,7 +235,13 @@ where
                 kind: stage.operation.kind(),
             });
         };
-        let output = execute_analysis(stage.id, operation, &source)?;
+        let input = stage
+            .inputs
+            .first()
+            .and_then(|input| outputs.get(&input.source.stage))
+            .and_then(ExecutionOutput::dataset)
+            .unwrap_or(&source);
+        let output = execute_analysis(stage.id, operation, input)?;
         outputs.insert(stage.id, output);
         on_node_executed(stage.id);
     }
@@ -297,49 +312,35 @@ fn execute_analysis(
     operation: &Operation,
     dataset: &Arc<Dataset>,
 ) -> Result<ExecutionOutput, ExecutionError> {
-    match operation {
+    let output = match operation {
         Operation::Source { .. } => Ok(ExecutionOutput::Source(Arc::clone(dataset))),
         Operation::Surface => {
-            let result = extract_hex_surface(dataset)
-                .map_err(|source| ExecutionError::Operator { node, source })?;
-            Ok(ExecutionOutput::Surface(result))
+            extract_surface(dataset).map(|output| ExecutionOutput::Surface(Filtered::new(output)))
         }
         Operation::Slice {
             normal,
             offset,
             field,
-        } => {
-            let result = slice_hex(
-                dataset,
-                Plane {
-                    normal: *normal,
-                    offset: *offset,
-                },
-                field,
-            )
-            .map_err(|source| ExecutionError::Operator { node, source })?;
-            Ok(ExecutionOutput::Slice(result))
-        }
-        Operation::Contour { field, value } => {
-            let result = contour(dataset, field, *value)
-                .map_err(|source| ExecutionError::Operator { node, source })?;
-            Ok(ExecutionOutput::Contour(result))
-        }
+        } => slice(
+            dataset,
+            Plane {
+                normal: *normal,
+                offset: *offset,
+            },
+            field,
+        )
+        .map(|output| ExecutionOutput::Slice(Filtered::new(output))),
+        Operation::Contour { field, value } => contour_with_dataset(dataset, field, *value)
+            .map(|output| ExecutionOutput::Contour(Filtered::new(output))),
         Operation::Threshold {
             field,
             minimum,
             maximum,
-        } => {
-            let result = threshold_cells(dataset, field, *minimum, *maximum)
-                .map_err(|source| ExecutionError::Operator { node, source })?;
-            Ok(ExecutionOutput::Threshold(result))
-        }
-        Operation::Probe { point } => {
-            let result = probe_hex(dataset, *point)
-                .map_err(|source| ExecutionError::Operator { node, source })?;
-            Ok(ExecutionOutput::Probe(result))
-        }
-    }
+        } => threshold_with_dataset(dataset, field, *minimum, *maximum)
+            .map(|output| ExecutionOutput::Threshold(Filtered::new(output))),
+        Operation::Probe { point } => probe(dataset, *point).map(ExecutionOutput::Probe),
+    };
+    output.map_err(|source| ExecutionError::Operator { node, source })
 }
 
 #[cfg(test)]
@@ -672,20 +673,20 @@ mod tests {
     fn rejects_invalid_operator_input_edge_with_typed_error() {
         let dataset = f_cube(4);
 
-        // Deliberately reverse NodeIds on a 3-node chain: Source(30) -> Surface(20) -> Probe(10).
+        // Deliberately reverse NodeIds on a 3-node chain: Source(30) -> Probe(20) -> Surface(10).
         let chained_graph = GraphRevision::build(
             7,
             vec![
                 Node {
                     id: NodeId(10),
-                    operation: Operation::Probe {
-                        point: [0.5, 0.5, 0.5],
-                    },
+                    operation: Operation::Surface,
                     inputs: vec![NodeId(20)],
                 },
                 Node {
                     id: NodeId(20),
-                    operation: Operation::Surface,
+                    operation: Operation::Probe {
+                        point: [0.5, 0.5, 0.5],
+                    },
                     inputs: vec![NodeId(30)],
                 },
                 Node {
@@ -711,8 +712,8 @@ mod tests {
             Err(ExecutionError::UnsupportedPortConnection {
                 node: NodeId(10),
                 input: NodeId(20),
-                expected: "source",
-                actual: "surface",
+                expected: "dataset",
+                actual: "probe",
             })
         );
         assert!(executed.is_empty());
