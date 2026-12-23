@@ -42,6 +42,15 @@ pub(crate) fn editable_number_scope<R>(
     })
 }
 
+fn settings_input<'a>(
+    _input: Option<NodeId>,
+    _outputs: Option<&'a GraphOutputs>,
+    shown: Option<&'a Dataset>,
+    source: Option<&'a Arc<Dataset>>,
+) -> Option<&'a Dataset> {
+    shown.or(source.map(Arc::as_ref))
+}
+
 impl DesktopTabViewer<'_> {
     pub(super) fn ui_model_tree_and_properties(&mut self, ui: &mut egui::Ui) {
         let palette = panel_palette(ui);
@@ -1180,4 +1189,28 @@ fn ui_scalar_field_picker(
                 });
         }
     });
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+
+    #[test]
+    fn review_23_a_hidden_calculator_still_supplies_its_field_to_its_filters() {
+        let mut app = crate::app::inside::tests::opened("f-cube.vtu");
+        let source = app.active_dataset.clone().unwrap();
+        app.add_default_filter("calculator");
+        crate::app::tests::wait_desktop_idle(&mut app, 10);
+        let calculator = app.outline.selected_node().unwrap();
+        let outputs = &app.committed_outputs.as_ref().unwrap().output;
+        let input = settings_input(
+            Some(calculator),
+            Some(outputs),
+            Some(&source),
+            Some(&source),
+        )
+        .unwrap();
+        assert!(source.field(Association::Point, "result").is_none());
+        assert!(input.field(Association::Point, "result").is_some());
+    }
 }

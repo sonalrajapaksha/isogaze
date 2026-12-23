@@ -144,6 +144,20 @@ fn coord_tooltip(pos: Option<[f64; 3]>) -> String {
     }
 }
 
+#[derive(Default)]
+pub(super) struct AnswersCache;
+
+impl AnswersCache {
+    pub(super) fn answers(
+        &mut self,
+        dataset: &std::sync::Arc<Dataset>,
+        field: Option<&(Association, String)>,
+        boundary: Option<&isogaze_core::flow::BoundaryFlow>,
+    ) -> std::sync::Arc<[KeyAnswer]> {
+        summarize_dataset(dataset, field, boundary).into()
+    }
+}
+
 pub(crate) fn summarize_dataset(
     dataset: &Dataset,
     active_field: Option<&(Association, String)>,
@@ -399,5 +413,117 @@ impl super::DesktopApp {
         };
         self.camera.distance = self.camera.distance.max(snapshot.radius * 2.2);
         self.render_dirty = true;
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+    use crate::app::{inside::tests::opened, tests::wait_desktop_idle};
+
+    #[test]
+    fn review_5_a_marker_clears_when_the_displayed_dataset_changes() {
+        let mut app = opened("f-cube.vtu");
+        app.focus_marker = Some(FocusMarker {
+            position: [0.0; 3],
+            label: "Highest stress: 170 MPa".into(),
+        });
+        let mut next = app.active_dataset.as_ref().unwrap().as_ref().clone();
+        next.source_generation += 1;
+        app.replace_display_dataset(std::sync::Arc::new(next));
+        assert!(app.focus_marker.is_none());
+    }
+
+    #[test]
+    fn review_20_undo_prefers_the_newer_filter_edit_over_old_camera_focus() {
+        let mut app = opened("f-cube.vtu");
+        app.camera.yaw = 0.0;
+        app.focus_camera_on_point([0.0, 0.5, 0.5]);
+        assert!(!app.camera_undo.is_empty());
+        app.camera.orbit(0.12, 0.06);
+        let camera = app.camera;
+        app.add_default_filter("clip");
+        wait_desktop_idle(&mut app, 10);
+        assert_eq!(app.outline.nodes().len(), 2);
+        app.perform_undo();
+        wait_desktop_idle(&mut app, 10);
+        assert_eq!(app.outline.nodes().len(), 1);
+        assert_eq!(app.camera, camera);
+    }
+
+    #[test]
+    fn review_21_reversed_boundaries_keep_their_flow_direction() {
+        let app = opened("f-cube.vtu");
+        let opening = |name: &str, flow| isogaze_core::flow::FlowOpening {
+            name: name.into(),
+            area_m2: 1.0,
+            mean_pressure_pa: 1.0,
+            outward_flow_m3_s: Some(flow),
+        };
+        let balance =
+            isogaze_core::flow::boundary_flow(opening("inlet", 0.01), opening("outlet", -0.01))
+                .unwrap();
+        let answers =
+            summarize_dataset(app.active_dataset.as_deref().unwrap(), None, Some(&balance));
+        let inlet = answers
+            .iter()
+            .find(|answer| answer.label == "Flow in")
+            .unwrap();
+        let outlet = answers
+            .iter()
+            .find(|answer| answer.label == "Flow out")
+            .unwrap();
+        assert_eq!(inlet.value_text, "-0.01 m³/s");
+        assert_eq!(outlet.value_text, "-0.01 m³/s");
+        assert!(inlet.exact_tooltip.contains("out of domain"));
+        assert!(outlet.exact_tooltip.contains("into domain"));
+    }
+
+    #[test]
+    fn review_22_shear_and_hydrostatic_tensors_are_not_labeled_as_scalar_stress() {
+        let app = opened("f-cube.vtu");
+        for stress in [
+            [0., 0., 0., 100e6, 0., 0.],
+            [100e6, 100e6, 100e6, 0., 0., 0.],
+        ] {
+            let mut mesh = app.active_dataset.as_ref().unwrap().as_ref().clone();
+            let mut fields = mesh.fields.to_vec();
+            fields.push(Field {
+                name: "stress_pa".into(),
+                association: Association::Point,
+                components: 6,
+                values: isogaze_core::NumericBuffer::F64(stress.repeat(mesh.points.len()).into()),
+            });
+            mesh.fields = fields.into();
+            let answers = summarize_dataset(&mesh, None, None);
+            assert!(
+                answers
+                    .iter()
+                    .all(|answer| answer.label != "Highest stress")
+            );
+        }
+    }
+
+    #[test]
+    fn review_25_repaints_reuse_answers_until_the_dataset_field_or_boundary_changes() {
+        let app = opened("f-cube.vtu");
+        let mesh = app.active_dataset.as_ref().unwrap();
+        let mut cache = AnswersCache::default();
+        let first = cache.answers(mesh, None, None);
+        assert!(std::sync::Arc::ptr_eq(
+            &first,
+            &cache.answers(mesh, None, None)
+        ));
+        let next = std::sync::Arc::new(mesh.as_ref().clone());
+        assert!(!std::sync::Arc::ptr_eq(
+            &first,
+            &cache.answers(&next, None, None)
+        ));
+        let field = (Association::Point, "pressure".to_owned());
+        let old = cache.answers(&next, None, None);
+        assert!(!std::sync::Arc::ptr_eq(
+            &old,
+            &cache.answers(&next, Some(&field), None)
+        ));
     }
 }

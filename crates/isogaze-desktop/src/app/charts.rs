@@ -974,3 +974,23 @@ fn axis_number(value: f64) -> String {
 fn color([r, g, b]: [u8; 3]) -> egui::Color32 {
     egui::Color32::from_rgb(r, g, b)
 }
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+    use crate::app::inside::tests::opened;
+
+    #[test]
+    fn review_6_same_path_and_same_generation_do_not_keep_old_chart_markers_or_samples() {
+        let app = opened("f-cube.vtu");
+        let first = app.active_dataset.as_ref().unwrap();
+        let next = Arc::new(first.as_ref().clone());
+        let path = PathBuf::from("solution.json");
+        let mut panel = ChartPanel::default();
+        assert!(panel.reset_source(Some(&path), first, None));
+        panel.marker = Some([0.5; 3]);
+        assert!(!panel.reset_source(Some(&path), first, None));
+        panel.reset_source(Some(&path), &next, None);
+        assert!(panel.marker(Some(&path)).is_none());
+    }
+}

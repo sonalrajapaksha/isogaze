@@ -314,6 +314,26 @@ impl DesktopTabViewer<'_> {
     }
 }
 
+pub(super) fn verification_for_view<'a>(
+    panel: &'a crate::verification_panel::VerificationPanelState,
+    _project: Option<&Path>,
+) -> Option<&'a crate::verification_panel::ShownReport> {
+    panel.shown.as_ref()
+}
+
+pub(super) fn project_on_texture(
+    camera: &Camera,
+    snapshot: &RenderSnapshot,
+    _texture_size: [usize; 2],
+    rect: egui::Rect,
+) -> impl Fn([f64; 3]) -> Option<egui::Pos2> {
+    let project = crate::render::world_projection(camera, snapshot, [rect.width(), rect.height()]);
+    move |world| {
+        let [x, y] = project(world)?;
+        Some(rect.min + egui::vec2(x, y))
+    }
+}
+
 pub(super) fn trust_state_for_verification(
     showing_last_completed: bool,
     shown: &Option<crate::verification_panel::ShownReport>,
@@ -370,6 +390,36 @@ mod trust_tests {
             plots: vec![],
             mesh_quality_override: None,
         }
+    }
+
+    #[test]
+    fn review_4_an_unrelated_result_does_not_inherit_a_passing_report() {
+        let mut panel = crate::verification_panel::VerificationPanelState::default();
+        let project = PathBuf::from("checked.json");
+        panel.apply_report(
+            project.clone(),
+            Ok(sample_report(isogaze_verify::Verdict::Pass)),
+            isogaze_pipeline::ResultCurrency::Current,
+        );
+        assert!(verification_for_view(&panel, Some(&project)).is_some());
+        assert!(verification_for_view(&panel, None).is_none());
+        assert!(verification_for_view(&panel, Some(Path::new("unrelated.json"))).is_none());
+    }
+
+    #[test]
+    fn review_28_overlays_follow_the_stretched_software_texture() {
+        let app = crate::app::inside::tests::opened("f-cube.vtu");
+        let snapshot = app.render_snapshot.as_ref().unwrap();
+        let rect = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(1600.0, 700.0));
+        let point = [0.1, 0.75, 0.8];
+        let [x, y] =
+            crate::render::world_projection(&app.camera, snapshot, [560., 400.])(point).unwrap();
+        let expected = rect.min + egui::vec2(x * rect.width() / 560.0, y * rect.height() / 400.0);
+        let projected = project_on_texture(&app.camera, snapshot, [560, 400], rect)(point).unwrap();
+        assert!(
+            projected.distance(expected) < 0.001,
+            "{projected:?} versus {expected:?}"
+        );
     }
 
     #[test]
