@@ -1,4 +1,5 @@
 mod durability;
+mod file_formats;
 mod pipeline;
 mod proposal;
 
@@ -26,6 +27,7 @@ use isogaze_core::{
         ExportArtifact, ExportError, FigureSpec, OverwritePolicy, export_history_csv,
         export_history_png, export_history_svg, export_slice_csv,
     },
+    formats::{Format, supported_extensions},
     graph::CancellationToken,
     operators::OperatorError,
     project::{PreviewProject, ProjectError, QualityMode, SourceKind, json_escape},
@@ -53,7 +55,7 @@ const EXIT_RUNTIME_IO: u8 = 5;
 const EXIT_REFUSED: u8 = 6;
 const EXIT_VERIFICATION_FAILED: u8 = 7;
 
-const USAGE: &str = "usage: isogaze project <safe-open|recover|checkpoint|autosave|relink> <project.json> [options] | verify <result-or-project> [--project <manifest>] | run <project.json> [--out <result.json>] | accept-mesh <project.json> --engineer <name> --reason <text> | proposal list <project.json> | proposal show <project.json> <id> | proposal approve <project.json> <id> --engineer <name> [--reason <text>] | proposal reject <project.json> <id> --engineer <name> --reason <text> | proposal resolve <project.json> <id> --keep <current|approved> --engineer <name> --reason <text> | solve <case.json> [--mesh <polyMesh|mesh.inp>] [--wall-time <seconds>] [--out <result.json>] [--project <manifest>] | mesh <request.json> [--wall-time <seconds>] [--out <mesh.json>] [--export <new-directory>] [--wall <region>]... | case write <case.json> [--mesh <polyMesh|mesh.inp>] --out <directory> | case template <laminar-pipe|linear-cantilever> | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
+const USAGE: &str = "usage: isogaze project <safe-open|recover|checkpoint|autosave|relink> <project.json> [options] | verify <result-or-project> [--project <manifest>] | run <project.json> [--out <result.json>] | accept-mesh <project.json> --engineer <name> --reason <text> | proposal list <project.json> | proposal show <project.json> <id> | proposal approve <project.json> <id> --engineer <name> [--reason <text>] | proposal reject <project.json> <id> --engineer <name> --reason <text> | proposal resolve <project.json> <id> --keep <current|approved> --engineer <name> --reason <text> | solve <case.json> [--mesh <polyMesh|mesh.inp>] [--wall-time <seconds>] [--out <result.json>] [--project <manifest>] | mesh <request.json> [--wall-time <seconds>] [--out <mesh.json>] [--export <new-directory>] [--wall <region>]... | case write <case.json> [--mesh <polyMesh|mesh.inp>] --out <directory> | case template <laminar-pipe|linear-cantilever> | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | formats | convert <source> <destination> | inspect <dataset> [--format <fmt>] | validate <dataset> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
 
 #[derive(Debug)]
 struct CliError {
@@ -409,6 +411,8 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
         "mesh" => mesh(rest),
         "case" => case(rest),
         "demo" if rest.is_empty() => demo(),
+        "formats" if rest.is_empty() => file_formats::list(),
+        "convert" if rest.len() == 2 => file_formats::convert(&rest[0], &rest[1]),
         "inspect" if !rest.is_empty() => inspect(rest),
         "validate" if !rest.is_empty() => validate(rest),
         "recipe" if rest.len() == 1 => recipe(&rest[0]),
@@ -903,10 +907,14 @@ fn inspect(args: &[String]) -> Result<(), CliError> {
     if let Some(fmt) = AdapterFormat::detect_from_path(path_ref) {
         return inspect_via_adapter(path_ref, fmt);
     }
+    if let Some(format) = Format::detect(path_ref).filter(|format| format.is_native_mesh()) {
+        return file_formats::report(path, format, false, None);
+    }
     Err(CliError {
         code: EXIT_UNSUPPORTED,
         message: format!(
-            "unsupported source format for '{path}'; supported formats are .vtu, .pvd, .vtm, .foam, .vtkhdf, and .e/.exo/.ex2"
+            "unsupported source format for '{path}'. Supported formats: {}",
+            supported_extensions()
         ),
     })
 }
@@ -1143,10 +1151,19 @@ fn validate(args: &[String]) -> Result<(), CliError> {
     if let Some(fmt) = AdapterFormat::detect_from_path(path_ref) {
         return validate_via_adapter(path_ref, fmt, block, object_kind, time, projection);
     }
+    if let Some(format) = Format::detect(path_ref).filter(|format| format.is_native_mesh()) {
+        if block.is_some() || object_kind.is_some() || time.is_some() {
+            return Err(CliError::invalid(
+                "block, object and time selection are unsupported for this mesh",
+            ));
+        }
+        return file_formats::report(path, format, true, projection.as_deref());
+    }
     Err(CliError {
         code: EXIT_UNSUPPORTED,
         message: format!(
-            "unsupported source format for '{path}'; supported formats are .vtu, .pvd, .vtm, .foam, .vtkhdf, and .e/.exo/.ex2"
+            "unsupported source format for '{path}'. Supported formats: {}",
+            supported_extensions()
         ),
     })
 }

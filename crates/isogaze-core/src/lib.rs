@@ -13,6 +13,7 @@ pub mod execution;
 pub mod export;
 pub mod flow;
 pub mod footprint;
+pub mod formats;
 pub mod gpu;
 pub mod graph;
 pub mod journal;
