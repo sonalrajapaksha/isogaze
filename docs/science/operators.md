@@ -80,3 +80,37 @@ physical position and interpolate those vectors in time. Both frames must
 contain a sample between frame times. Particle positions are unavailable
 when the particle leaves the mesh before the observation time. A streakline
 samples particles released from the same seed at successive times.
+
+## Clipping, field maths and bent shapes
+
+These filters accept lines, triangles, quads, tetrahedra, hexahedra, wedges and pyramids. `crates/isogaze-core/tests/shape_and_field_filters.rs` compares them with exact answers on straight and skewed solid meshes with sizes of 1e-6 and 1e3.
+
+| Filter | Method | Exact for | Limits |
+| --- | --- | --- | --- |
+| `clip` | Splits each cut cell into tetrahedra and then into closed pieces. Both sides share the points on the cut. A box is six plane cuts. | A plane and a box, on cells with flat faces | The sphere cuts the edges exactly and is flat between them. Its volume error falls with the square of the cell size. |
+| `calculator` | Evaluates a checked formula for each point or cell | Double precision | A result that is not finite is kept and counted in `values that are not finite`. |
+| `derivative` on points | Mean of the gradients that the cells give at the point | Linear fields | At the tip of a pyramid, the gradient comes from half its height, because the shape functions have none at the tip. |
+| `derivative` on cells | Weighted least squares over the cells that share a point | Linear fields | A mesh one cell thick gives no derivative across it. The filter counts those cells and uses zero in that direction. |
+| `convert` to cells | Average over the volume, area or length of the cell | The integral of the field | |
+| `convert` to points | Mean of the cells around the point | Constant fields | It smooths the field and does not keep the integral. |
+| `integrate` | Gauss quadrature on each cell of the highest dimension | Linear fields | The flow through a surface needs faces that agree on a side. Otherwise the filter reports the edges where they turn over and gives no flow. |
+| `warp` | Moves each point by the scale factor times the field | Every field | The cells are not checked for overlap after a large shift. |
+
+`derivative` gives the gradient as nine components, with the derivatives of the first vector component first. The divergence, vorticity and Q-criterion follow from it. Q is `-0.5` times the sum of `dUi/dxj * dUj/dxi`.
+
+### Formulas
+
+A formula uses field names, numbers and the position `x`, `y`, `z` or `coords`. For cells, the position is the center of the cell. Put a name that has spaces or other signs in quotation marks: `"wall shear" * 2`. Fields of the other association are not available. Convert them first.
+
+| Part | Meaning |
+| --- | --- |
+| `+ - * / ^` | `^` is right associative and binds more tightly than a minus sign: `-2^2` is -4 |
+| `< <= > >= == !=`, `&&`, `\|\|`, `!` | Give 1 for true and 0 for false |
+| `sqrt abs exp ln log10 sin cos tan asin acos atan sinh cosh tanh floor ceil round sign` | Functions of one number. Angles are in radians |
+| `min max atan2 pow` | Functions of two numbers |
+| `if(condition, a, b)` | `a` where the condition is not zero |
+| `vec(a, b, c)`, `dot`, `cross`, `mag`, `unit` | Vectors |
+| `U.x`, `U.0` | One component. A field with other than one or three components needs a number |
+| `pi`, `e` | Constants |
+
+The parser refuses more than 4096 characters and deep nesting. A formula cannot read files, run programs or loop.

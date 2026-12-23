@@ -1,5 +1,6 @@
 use eframe::egui;
 use isogaze_core::graph::{NodeId, Operation};
+use isogaze_core::operators::ClipShape;
 
 use super::wording;
 use crate::design::Palette;
@@ -8,17 +9,22 @@ use crate::render::{Camera, RenderSnapshot, world_projection};
 
 #[derive(Default)]
 pub(crate) struct SliceDragState {
-    dragging: Option<ActiveSliceDrag>,
+    dragging: Option<ActivePlaneDrag>,
 }
 
-struct ActiveSliceDrag {
+enum PlaneTarget {
+    Slice { field: String },
+    ClipPlane,
+}
+
+struct ActivePlaneDrag {
     node_id: NodeId,
     start_pointer: egui::Pos2,
     start_offset: f64,
     pixels_per_meter: f64,
     screen_dir: egui::Vec2,
     normal: [f64; 3],
-    field: String,
+    target: PlaneTarget,
     dirty_preview: bool,
 }
 
@@ -46,22 +52,42 @@ impl SliceDragState {
             self.dragging = None;
             return SliceHandleEvent::None;
         };
-        let Operation::Slice {
-            ref field,
-            normal,
-            offset,
-        } = selected.operation
-        else {
-            self.dragging = None;
-            return SliceHandleEvent::None;
+        let (normal, offset, target) = match &selected.operation {
+            Operation::Slice {
+                field,
+                normal,
+                offset,
+            } => (
+                *normal,
+                *offset,
+                PlaneTarget::Slice {
+                    field: field.clone(),
+                },
+            ),
+            Operation::Clip(clip) => match clip.shape {
+                ClipShape::Plane { normal, offset } => (normal, offset, PlaneTarget::ClipPlane),
+                _ => {
+                    self.dragging = None;
+                    return SliceHandleEvent::None;
+                }
+            },
+            _ => {
+                self.dragging = None;
+                return SliceHandleEvent::None;
+            }
         };
 
-        let norm_len = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+        let norm_len =
+            (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
         if !norm_len.is_finite() || norm_len <= 1e-12 {
             self.dragging = None;
             return SliceHandleEvent::None;
         }
-        let unit_n = [normal[0] / norm_len, normal[1] / norm_len, normal[2] / norm_len];
+        let unit_n = [
+            normal[0] / norm_len,
+            normal[1] / norm_len,
+            normal[2] / norm_len,
+        ];
 
         let bounds = isogaze_render::dataset_bounds(&snapshot.dataset);
         let centroid = bounds.map_or([0.0; 3], |b| b.centroid);
@@ -107,17 +133,19 @@ impl SliceDragState {
         let hovered = pointer_pos
             .is_some_and(|p| p.distance(handle_pos) <= 14.0 || p.distance(center_pos) <= 10.0);
 
-        if self.dragging.is_none() && hovered && primary_pressed
+        if self.dragging.is_none()
+            && hovered
+            && primary_pressed
             && let Some(pos) = pointer_pos
         {
-            self.dragging = Some(ActiveSliceDrag {
+            self.dragging = Some(ActivePlaneDrag {
                 node_id: selected.id,
                 start_pointer: pos,
                 start_offset: offset,
                 pixels_per_meter,
                 screen_dir,
                 normal: unit_n,
-                field: field.clone(),
+                target,
                 dirty_preview: false,
             });
         }
@@ -133,11 +161,23 @@ impl SliceDragState {
                     let new_offset = drag.start_offset + along_px / drag.pixels_per_meter;
                     if (new_offset - offset).abs() > 1e-9 {
                         let mut updated = selected.clone();
-                        updated.operation = Operation::Slice {
-                            field: drag.field.clone(),
-                            normal: drag.normal,
-                            offset: new_offset,
-                        };
+                        match &drag.target {
+                            PlaneTarget::Slice { field } => {
+                                updated.operation = Operation::Slice {
+                                    field: field.clone(),
+                                    normal: drag.normal,
+                                    offset: new_offset,
+                                };
+                            }
+                            PlaneTarget::ClipPlane => {
+                                if let Operation::Clip(clip) = &mut updated.operation {
+                                    clip.shape = ClipShape::Plane {
+                                        normal: drag.normal,
+                                        offset: new_offset,
+                                    };
+                                }
+                            }
+                        }
                         let _ = outline.update_node(updated);
                         drag.dirty_preview = true;
                         event = SliceHandleEvent::DraggingPreview;
@@ -153,26 +193,28 @@ impl SliceDragState {
         }
 
         let active = self.dragging.is_some() || hovered;
-        let stroke_color = if active {
-            palette.accent
-        } else {
-            palette.ink
-        };
+        let stroke_color = if active { palette.accent } else { palette.ink };
         painter.line_segment([center_pos, handle_pos], (2.0, stroke_color));
         painter.circle_filled(center_pos, 4.0, stroke_color);
         painter.circle_filled(handle_pos, if active { 7.5 } else { 6.0 }, palette.field);
-        painter.circle_stroke(handle_pos, if active { 7.5 } else { 6.0 }, (2.0, stroke_color));
+        painter.circle_stroke(
+            handle_pos,
+            if active { 7.5 } else { 6.0 },
+            (2.0, stroke_color),
+        );
 
         let label = wording::format_with_unit(offset, Some("m"));
         let font = egui::TextStyle::Monospace.resolve(ui.style());
         let galley = painter.layout_no_wrap(label, font, palette.ink);
         let pill_pos = handle_pos + egui::vec2(10.0, -galley.size().y * 0.5 - 3.0);
-        let pill_rect = egui::Rect::from_min_size(
-            pill_pos,
-            galley.size() + egui::vec2(10.0, 6.0),
-        );
+        let pill_rect = egui::Rect::from_min_size(pill_pos, galley.size() + egui::vec2(10.0, 6.0));
         painter.rect_filled(pill_rect, 3.0, palette.panel);
-        painter.rect_stroke(pill_rect, 3.0, (1.0, stroke_color), egui::StrokeKind::Inside);
+        painter.rect_stroke(
+            pill_rect,
+            3.0,
+            (1.0, stroke_color),
+            egui::StrokeKind::Inside,
+        );
         painter.galley(pill_pos + egui::vec2(5.0, 3.0), galley, palette.ink);
 
         event

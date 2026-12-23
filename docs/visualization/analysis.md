@@ -48,3 +48,13 @@ For animation frames, `SteadyParticleTrack::geometry_at` takes signed
 integration time and `trace_geometry_at` takes physical series time.
 Both return ordinary VTK vertex or polyline datasets that can be attached
 to a render snapshot with `with_temporal_flow`.
+
+Use **Zoom in**, **Zoom out**, the four **Pan** buttons, and **Reset chart
+view** to navigate a chart. Drag the plot to pan with a pointer. The chart
+retains the full data for export while you navigate. Focus the buttons with
+Tab and activate them with Enter or Space. The previous and next sample
+buttons provide the same value readout as pointer inspection. Choose
+**Mark chart sample in 3D** for a spatial point or **Seek to chart sample**
+for a history. A pick in the viewport highlights the spatially nearest
+plotted sample when the chart contains positions. For a history with equal
+positions, the displayed physical time breaks the tie.

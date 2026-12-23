@@ -4,7 +4,9 @@ use super::chrome::{panel_palette, ui_control};
 use super::work_areas::{WorkArea, chart_split_open, toggle_chart_split};
 use super::wording;
 use super::*;
-use crate::design::{Control, ControlKind, ControlState, display_shortcut};
+use crate::design::{
+    Control, ControlKind, ControlState, Icon, display_shortcut, icon_button, icon_label_button,
+};
 
 impl DesktopApp {
     pub(super) fn show_single_toolbar(&mut self, ui: &mut egui::Ui) {
@@ -54,20 +56,30 @@ impl DesktopApp {
                         ui.menu_button("Macros", |ui| self.show_macros(ui));
                     });
 
-                    if ui_control(ui, "Undo", ControlKind::Quiet, self.outline.can_undo())
-                        .on_hover_text(display_shortcut(&ctx, "Ctrl/Cmd+Z"))
+                    let undo_tip = format!("Undo ({})", display_shortcut(&ctx, "Ctrl/Cmd+Z"));
+                    if ui
+                        .add_enabled_ui(self.outline.can_undo(), |ui| {
+                            icon_button(ui, Icon::Undo, &undo_tip, colors, false)
+                        })
+                        .inner
                         .clicked()
                     {
                         self.outline.undo();
                         self.rebuild_render_snapshot();
                     }
-                    if !compact
-                        && ui_control(ui, "Redo", ControlKind::Quiet, self.outline.can_redo())
-                            .on_hover_text(display_shortcut(&ctx, "Ctrl/Cmd+Shift+Z"))
+                    if !compact {
+                        let redo_tip =
+                            format!("Redo ({})", display_shortcut(&ctx, "Ctrl/Cmd+Shift+Z"));
+                        if ui
+                            .add_enabled_ui(self.outline.can_redo(), |ui| {
+                                icon_button(ui, Icon::Redo, &redo_tip, colors, false)
+                            })
+                            .inner
                             .clicked()
-                    {
-                        self.outline.redo();
-                        self.rebuild_render_snapshot();
+                        {
+                            self.outline.redo();
+                            self.rebuild_render_snapshot();
+                        }
                     }
 
                     ui.separator();
@@ -203,14 +215,27 @@ impl DesktopApp {
         ctx: &egui::Context,
         compact: bool,
     ) {
+        let colors = panel_palette(ui);
         let ready = self.active_dataset.is_some();
+        let ready_state = if ready {
+            ControlState::Ready
+        } else {
+            ControlState::Disabled
+        };
         ui.separator();
 
-        if ui_control(ui, "Slice", ControlKind::Quiet, ready)
+        if icon_label_button(ui, Icon::Slice, "Slice", colors, ControlKind::Quiet, ready_state)
             .on_hover_text("Cut through the middle of the model")
             .clicked()
         {
             self.add_default_filter("slice");
+        }
+        if !compact
+            && icon_label_button(ui, Icon::Clip, "Clip", colors, ControlKind::Quiet, ready_state)
+                .on_hover_text("Clip the model by a plane, box, or sphere")
+                .clicked()
+        {
+            self.add_default_filter("clip");
         }
 
         let selected = self.outline.selected_node_ref();
@@ -235,9 +260,20 @@ impl DesktopApp {
             });
 
         if !compact
-            && ui_control(ui, "Streamlines", ControlKind::Quiet, can_trace)
-                .on_hover_text("Trace flow streamlines from the inlet")
-                .clicked()
+            && icon_label_button(
+                ui,
+                Icon::Streamlines,
+                "Streamlines",
+                colors,
+                ControlKind::Quiet,
+                if can_trace {
+                    ControlState::Ready
+                } else {
+                    ControlState::Disabled
+                },
+            )
+            .on_hover_text("Trace flow streamlines from the inlet")
+            .clicked()
         {
             if !rerun {
                 self.add_default_filter("streamlines");
@@ -249,6 +285,30 @@ impl DesktopApp {
                     "Run Streamlines".into(),
                 );
             }
+        }
+
+        let bends = self
+            .active_dataset
+            .as_ref()
+            .is_some_and(|mesh| super::filter_forms::displacement_field(mesh).is_some())
+            && !self
+                .outline
+                .nodes()
+                .iter()
+                .any(|node| matches!(node.operation, Operation::Warp(_)));
+        if bends
+            && icon_label_button(
+                ui,
+                Icon::Warp,
+                "Deformed",
+                colors,
+                ControlKind::Quiet,
+                ControlState::Ready,
+            )
+            .on_hover_text("Show the deformed shape with the original outline")
+            .clicked()
+        {
+            self.add_default_filter(super::filter_forms::DEFORMED_SHAPE);
         }
 
         ui.menu_button("Filters", |ui| {

@@ -102,9 +102,15 @@ pub(crate) fn node_kind_key(op: &Operation) -> &'static str {
         Operation::Source { .. } => "source",
         Operation::Surface => "surface",
         Operation::Slice { .. } => "slice",
+        Operation::Clip(_) => "clip",
         Operation::Contour { .. } => "contour",
         Operation::Threshold { .. } => "threshold",
         Operation::Streamlines { .. } => "streamlines",
+        Operation::Calculator(_) => "calculator",
+        Operation::Derivative(_) => "derivative",
+        Operation::Convert { .. } => "convert",
+        Operation::Integrate => "integrate",
+        Operation::Warp(_) => "warp",
         Operation::Probe { .. } => "probe",
     }
 }
@@ -139,9 +145,32 @@ pub(crate) fn clean_node_label(
             .map_or_else(|| "Model".to_owned(), str::to_owned),
         Operation::Surface => numbered("Surface", false),
         Operation::Slice { .. } => numbered("Slice", true),
+        Operation::Clip(_) => numbered("Clip", true),
         Operation::Contour { .. } => numbered("Contour", true),
         Operation::Threshold { .. } => numbered("Threshold", true),
         Operation::Streamlines { .. } => numbered("Streamlines", false),
+        Operation::Calculator(calc) => {
+            if calc.name.trim().is_empty() {
+                numbered("Calculator", true)
+            } else {
+                calc.name.clone()
+            }
+        }
+        Operation::Derivative(deriv) => {
+            let kind = match deriv.quantity {
+                isogaze_core::operators::DerivativeKind::Gradient => "Gradient",
+                isogaze_core::operators::DerivativeKind::Divergence => "Divergence",
+                isogaze_core::operators::DerivativeKind::Vorticity => "Vorticity",
+                isogaze_core::operators::DerivativeKind::QCriterion => "Q-criterion",
+            };
+            numbered(kind, false)
+        }
+        Operation::Convert { to } => match to {
+            Association::Point => numbered("Cells to Points", false),
+            Association::Cell => numbered("Points to Cells", false),
+        },
+        Operation::Integrate => numbered("Integrate", false),
+        Operation::Warp(_) => numbered("Deformed shape", false),
         Operation::Probe { .. } => numbered("Probe", true),
     }
 }
@@ -193,6 +222,19 @@ pub(crate) fn clean_node_tooltip(node: &Node, dataset: Option<&Dataset>) -> Stri
         Operation::Streamlines { field, .. } => {
             format!("Streamlines traced along {}", field_display_name(field))
         }
+        Operation::Clip(_) => "Clip model by plane, box, or sphere".to_owned(),
+        Operation::Calculator(calc) => format!("Compute {} = {}", calc.name, calc.formula),
+        Operation::Derivative(deriv) => format!(
+            "Derivative of {} → {}",
+            field_display_name(&deriv.field),
+            deriv.output_name()
+        ),
+        Operation::Convert { to } => match to {
+            Association::Point => "Average cell values onto points".to_owned(),
+            Association::Cell => "Average point values onto cells".to_owned(),
+        },
+        Operation::Integrate => "Integrate fields over volume, area, or length".to_owned(),
+        Operation::Warp(_) => "Warp geometry by vector or scalar field".to_owned(),
         Operation::Probe { point } => format!(
             "Point probe at ({}, {}, {}) m",
             format_number(point[0]),

@@ -4,35 +4,13 @@ use isogaze_core::graph::{Node, NodeId, Operation};
 use super::chrome::{panel_palette, ui_control};
 use super::{key_answers, wording};
 use super::*;
-use crate::design::{Calibration, Control, ControlKind, ControlState, Metrics, Palette, emphasis_label};
+use crate::design::{
+    Calibration, Control, ControlKind, ControlState, Icon, Metrics, Palette, emphasis_label,
+    paint_icon,
+};
 use crate::render::field_unit;
 
 const DRAG_STEPS: f64 = 200.0;
-
-fn paint_eye_icon(painter: &egui::Painter, center: egui::Pos2, visible: bool, color: egui::Color32) {
-    let stroke = egui::Stroke::new(1.4, color);
-    let rx = 6.0;
-    let ry = 3.6;
-    let mut upper = Vec::with_capacity(9);
-    let mut lower = Vec::with_capacity(9);
-    for i in 0..=8 {
-        let t = i as f32 / 8.0;
-        let x = center.x - rx + 2.0 * rx * t;
-        let arch = (std::f32::consts::PI * t).sin() * ry;
-        upper.push(egui::pos2(x, center.y - arch));
-        lower.push(egui::pos2(x, center.y + arch));
-    }
-    painter.add(egui::Shape::line(upper, stroke));
-    painter.add(egui::Shape::line(lower, stroke));
-    if visible {
-        painter.circle_filled(center, 1.8, color);
-    } else {
-        painter.line_segment(
-            [center + egui::vec2(-5.5, 4.5), center + egui::vec2(5.5, -4.5)],
-            stroke,
-        );
-    }
-}
 
 impl DesktopTabViewer<'_> {
     pub(super) fn ui_model_tree_and_properties(&mut self, ui: &mut egui::Ui) {
@@ -164,7 +142,16 @@ impl DesktopTabViewer<'_> {
                         } else {
                             palette.secondary
                         };
-                        paint_eye_icon(ui.painter(), eye_rect.center(), row.visible, eye_color);
+                        paint_icon(
+                            ui.painter(),
+                            egui::Rect::from_center_size(eye_rect.center(), egui::vec2(14.0, 14.0)),
+                            if row.visible {
+                                Icon::EyeOpen
+                            } else {
+                                Icon::EyeClosed
+                            },
+                            eye_color,
+                        );
                         let eye_label = if row.visible {
                             format!("Hide {title}")
                         } else {
@@ -494,10 +481,49 @@ impl DesktopTabViewer<'_> {
                     *point = pick.world_centroid_f64;
                 }
             }
+            other => {
+                let input = edited
+                    .inputs
+                    .first()
+                    .and_then(|id| {
+                        self.committed_outputs
+                            .and_then(|snapshot| snapshot.output.get(id))
+                            .and_then(ExecutionOutput::dataset)
+                            .map(Arc::as_ref)
+                    })
+                    .or(self.active_dataset.map(Arc::as_ref));
+                super::filter_forms::settings(
+                    ui,
+                    other,
+                    &super::filter_forms::FormContext { input },
+                );
+                if matches!(
+                    other,
+                    Operation::Clip(isogaze_core::operators::Clip {
+                        shape: isogaze_core::operators::ClipShape::Plane { .. },
+                        ..
+                    })
+                ) {
+                    ui.weak("Drag the arrow handle in the 3D view to slide the clip plane.");
+                }
+            }
         }
 
         if edited != selected_node {
             let _ = self.outline.update_node(edited);
+        }
+
+        if let Some(snapshot) = self.committed_outputs {
+            if let Some(warning) = super::filter_forms::results_of_a_bent_shape(
+                self.outline,
+                &snapshot.output,
+                &selected_node,
+            ) {
+                ui.colored_label(palette.accent, warning);
+            }
+            if let Some(output) = snapshot.output.get(&selected_node.id) {
+                super::filter_forms::results(ui, output);
+            }
         }
 
         if !is_source {

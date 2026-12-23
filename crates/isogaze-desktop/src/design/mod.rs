@@ -1,5 +1,6 @@
 mod calibration;
 mod components;
+mod icons;
 mod shortcut;
 mod table;
 mod theme;
@@ -8,7 +9,8 @@ pub use components::{
     Control, ControlKind, ControlPhase, ControlState, Notice, ResultCurrency, Verdict,
     checking_notice, focus_ring, measurement, section, time_index, time_slider,
 };
-pub use theme::{DEFAULT_THEME, FontSet, Metrics, Palette, Theme};
+pub use icons::{Icon, icon_button, icon_label_button, paint_icon};
+pub use theme::{DEFAULT_THEME, FontSet, Metrics, Palette, Theme, ViewportBackground};
 
 pub use calibration::Calibration;
 pub use table::{

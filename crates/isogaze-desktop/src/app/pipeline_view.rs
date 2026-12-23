@@ -127,7 +127,6 @@ impl DesktopTabViewer<'_> {
                 .map(|node| node.id)
                 .collect();
             let is_source = row.node.inputs.is_empty();
-            ui.separator();
             ui.horizontal_wrapped(|ui| {
                 let label = if row.visible { "Hide" } else { "Show" };
                 if ui_control(ui, label, ControlKind::Quiet, drawn)

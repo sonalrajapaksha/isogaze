@@ -60,6 +60,7 @@ mod color_controls;
 mod color_swatch;
 mod dialogs;
 mod filter_chain;
+mod filter_forms;
 mod flow_view;
 mod inspector;
 mod key_answers;
@@ -285,6 +286,7 @@ pub struct DesktopApp {
     contours_inside: bool,
     streamlines_inside: bool,
     outline_cache: OutlineCache,
+    undeformed: Vec<(Arc<Dataset>, Arc<Dataset>)>,
     fit_next_picture: bool,
     shown_run: Option<shown_run::ShownRun>,
     opening_run: Option<shown_run::OpeningRun>,
@@ -458,6 +460,7 @@ impl DesktopApp {
             contours_inside: true,
             streamlines_inside: true,
             outline_cache: OutlineCache::default(),
+            undeformed: Vec::new(),
             fit_next_picture: false,
             shown_run: None,
             opening_run: None,
@@ -1192,6 +1195,7 @@ impl DesktopApp {
         };
         let snap = snap.show_streamlines(&cuts, &mut self.outline_cache, self.streamlines_inside);
         let snap = filter_chain::with_layers(snap, layers);
+        let snap = filter_chain::with_outlines(snap, self.undeformed_outlines());
         let source_generation = snap.source_generation;
         let snap = if let Some(geometry) = self.flow_view.displayed_geometry(
             self.time.display_state().displayed_time,
@@ -1494,8 +1498,17 @@ impl DesktopApp {
             PaletteCommand::ExportExact => self.trigger_exact_export(),
             PaletteCommand::AddSurfaceFilter => self.add_default_filter("surface"),
             PaletteCommand::AddSliceFilter => self.add_default_filter("slice"),
+            PaletteCommand::AddClipFilter => self.add_default_filter("clip"),
             PaletteCommand::AddContourFilter => self.add_default_filter("contour"),
             PaletteCommand::AddThresholdFilter => self.add_default_filter("threshold"),
+            PaletteCommand::AddStreamlinesFilter => self.add_default_filter("streamlines"),
+            PaletteCommand::AddCalculatorFilter => self.add_default_filter("calculator"),
+            PaletteCommand::AddDerivativeFilter => self.add_default_filter("derivative"),
+            PaletteCommand::AddCellToPointFilter => self.add_default_filter("cell_to_point"),
+            PaletteCommand::AddPointToCellFilter => self.add_default_filter("point_to_cell"),
+            PaletteCommand::AddIntegrateFilter => self.add_default_filter("integrate"),
+            PaletteCommand::AddWarpVectorFilter => self.add_default_filter("warp"),
+            PaletteCommand::AddWarpScalarFilter => self.add_default_filter("warp_scalar"),
             PaletteCommand::AddProbeFilter => self.add_default_filter("probe"),
             PaletteCommand::RunExactGraph => self.run_pipeline_with_options(
                 RenderQuality::Exact,
@@ -1925,6 +1938,48 @@ impl DesktopApp {
                     self.catalog.selected_ids().len()
                 ));
 
+                let Some(channel_path) = channel_pvd.as_deref() else {
+                    self.fail_smoke(
+                        ctx,
+                        "the bundled OpenFOAM channel fixture is missing".into(),
+                    );
+                    return;
+                };
+                let already_loaded = self.source_path.as_deref().is_some_and(|source| {
+                    std::fs::canonicalize(source)
+                        .ok()
+                        .zip(std::fs::canonicalize(channel_path).ok())
+                        .is_some_and(|(source, channel)| source == channel)
+                });
+                if !already_loaded {
+                    self.smoke_log.push(format!(
+                        "step2_reference_fixture: {}",
+                        file_label(channel_path)
+                    ));
+                    self.take_baseline();
+                    self.open_path(channel_path.to_path_buf(), Duration::ZERO);
+                }
+                self.smoke_step = 25;
+                self.smoke_step_started = Instant::now();
+            }
+            25 if !self.jobs.has_active_job() && !self.another_open_is_pending() => {
+                let reference_loaded = self
+                    .source_path
+                    .as_deref()
+                    .zip(channel_pvd.as_deref())
+                    .is_some_and(|(source, channel)| {
+                        std::fs::canonicalize(source)
+                            .ok()
+                            .zip(std::fs::canonicalize(channel).ok())
+                            .is_some_and(|(source, channel)| source == channel)
+                    });
+                if !reference_loaded {
+                    self.fail_smoke(
+                        ctx,
+                        "the bundled OpenFOAM channel fixture could not be opened".into(),
+                    );
+                    return;
+                }
                 if let Some(mut proj) = self.workflow_project.clone() {
                     proj.selected_frame_index = 2;
                     proj.selected_time = Some(0.75);
@@ -1947,7 +2002,8 @@ impl DesktopApp {
                     );
                     self.smoke_step = 3;
                 } else {
-                    self.smoke_step = 9;
+                    self.fail_smoke(ctx, "the OpenFOAM channel workflow is unavailable".into());
+                    return;
                 }
                 self.smoke_step_started = Instant::now();
             }

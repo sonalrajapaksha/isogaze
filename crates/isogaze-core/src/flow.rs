@@ -1,5 +1,6 @@
 mod geometry;
 mod graph;
+mod inlet;
 mod integrator;
 mod locator;
 mod steady;
@@ -14,6 +15,7 @@ use crate::{
 };
 pub use geometry::{TraceDisplay, trace_geometry_at};
 pub(crate) use graph::{execute_streamlines, streamline_peak_bytes};
+pub use inlet::{inlet_label, inlet_point_mask};
 use integrator::integrate;
 pub use locator::{CellLocator, CellSample, Point};
 use locator::{add, norm, scale, sub};
@@ -198,6 +200,8 @@ pub enum FlowError {
     InvalidSeeds,
     #[error("the average flow direction is undefined; supply a point, line, plane or sphere")]
     InvalidInlet,
+    #[error("inlet patch {0} does not identify boundary faces in the input mesh")]
+    InvalidInletPatch(String),
     #[error("flow tracing was cancelled")]
     Cancelled,
     #[error("flow frames need strictly increasing, finite times and at least two frames")]
@@ -369,7 +373,14 @@ fn seed_points(
                 })
                 .collect()
         }
-        Seeds::Inlet { samples } => velocity.inlet(samples, cancelled)?,
+        Seeds::Inlet { samples } => match inlet::labelled_seeds(
+            velocity.locator.mesh(),
+            samples[0] * samples[1],
+            cancelled,
+        )? {
+            Some(points) => points,
+            None => velocity.inlet(samples, cancelled)?,
+        },
     };
     if points.iter().flatten().all(|x| x.is_finite()) {
         Ok(points)
