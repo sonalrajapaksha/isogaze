@@ -3,20 +3,35 @@ use std::path::PathBuf;
 
 use isogaze_desktop::{CoreWorkflowHooks, DesktopConfig, run_desktop, workspace::DockPane};
 
+fn parse_initial_source(args: &[String]) -> Option<PathBuf> {
+    if let Some(pair) = args.windows(2).find(|w| w[0] == "--open") {
+        return Some(PathBuf::from(&pair[1]));
+    }
+    let mut skip_next = false;
+    for arg in args.iter().skip(1) {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if matches!(
+            arg.as_str(),
+            "--open" | "--compare-a" | "--compare-b" | "--panel" | "--size" | "--theme"
+        ) {
+            skip_next = true;
+            continue;
+        }
+        if !arg.starts_with("--") {
+            return Some(PathBuf::from(arg));
+        }
+    }
+    None
+}
+
 fn main() -> eframe::Result {
     let args: Vec<String> = env::args().collect();
     let smoke_mode = args.iter().any(|a| a == "--smoke");
     let audit_events = args.iter().any(|a| a == "--audit-events");
-    let initial_source = args
-        .windows(2)
-        .find(|w| w[0] == "--open")
-        .map(|w| PathBuf::from(&w[1]))
-        .or_else(|| {
-            args.iter()
-                .skip(1)
-                .find(|a| !a.starts_with("--"))
-                .map(PathBuf::from)
-        });
+    let initial_source = parse_initial_source(&args);
     let compare_a = args
         .windows(2)
         .find(|w| w[0] == "--compare-a")
@@ -71,4 +86,43 @@ fn main() -> eframe::Result {
     };
 
     run_desktop(config, Box::new(CoreWorkflowHooks::default()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flag_values_are_not_treated_as_initial_source() {
+        let to_vec = |items: &[&str]| items.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            parse_initial_source(&to_vec(&[
+                "isogaze-desktop",
+                "--theme",
+                "dark",
+                "--size",
+                "1280x800"
+            ])),
+            None
+        );
+        assert_eq!(
+            parse_initial_source(&to_vec(&[
+                "isogaze-desktop",
+                "--theme",
+                "dark",
+                "model.vtu"
+            ])),
+            Some(PathBuf::from("model.vtu"))
+        );
+        assert_eq!(
+            parse_initial_source(&to_vec(&[
+                "isogaze-desktop",
+                "--theme",
+                "dark",
+                "--open",
+                "case.json"
+            ])),
+            Some(PathBuf::from("case.json"))
+        );
+    }
 }
