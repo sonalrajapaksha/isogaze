@@ -49,11 +49,11 @@ A face between two cells that has the chosen value at every corner counts once. 
 Choose a preset from the color-map menu. Color settings control the scale,
 range, reversal, discrete steps, and colors for missing, below-range and
 above-range values. Data range includes all tuples in the displayed dataset.
-Visible data uses the full mesh in an exact view, including the retained side
-and matching cut samples when a slice opens the model. A decimated preview
-labels the visible range as sampled. All time
-steps combines the finite bounds of the selected field and component across
-loaded frames. Custom range uses the entered bounds. A logarithmic scale
+**Retained mesh** uses the full primary shown mesh after active cuts,
+including available cut-face samples. Hidden nodes are excluded. Occluded
+mesh samples contribute, so orbiting keeps the same range. A decimated
+preview labels the range as sampled. All time steps combines the finite bounds
+of the selected field and component across loaded frames. Custom range uses the entered bounds. A logarithmic scale
 requires strictly positive bounds and data; otherwise the legend reports the
 refusal and shows the linear scale in use.
 
@@ -66,7 +66,7 @@ view and stay local to it.
 
 ## Following the flow
 
-Click **Streamlines** in the viewport to trace an inlet grid in both
+Click **Streamlines** in the viewport to trace from the inlet in both
 directions. The filter prefers `velocity_m_s`, then `velocity` or `U`,
 then the first three-component field. The Inspector lets you choose a
 different velocity field, seed geometry, direction, and integration limits.
@@ -76,3 +76,10 @@ output lists why the traces stopped.
 By default, the viewport shows streamlines through the model outline.
 Use **View > See streamlines inside** to restore the solid skin. Choose a
 color field in the viewport to color lines by that field.
+
+A flow result that contains its named inlet or has a matching staged
+project mesh seeds from the centers of the faces carrying that inlet,
+shifted slightly into the adjacent solids. The Inspector shows the
+boundary label. Without that geometry, the Inspector says that the
+seed grid starts just inside the upstream side of the solid bounds on the
+dominant mean-flow axis.

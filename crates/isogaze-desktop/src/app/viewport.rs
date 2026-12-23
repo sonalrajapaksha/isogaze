@@ -10,6 +10,7 @@ impl DesktopTabViewer<'_> {
             .map(|snapshot| &snapshot.dataset)
             .or(self.active_dataset);
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
             if let Some(ds) = shown {
                 let current_label = self
                     .active_field
@@ -191,8 +192,11 @@ impl DesktopTabViewer<'_> {
             }
             match self.software_reason {
                 None if self.wgpu_available => {
-                    ui.weak("Graphics card")
-                        .on_hover_text(self.wgpu_adapter_summary);
+                    ui.add(
+                        egui::Label::new(egui::RichText::new("Graphics card").weak())
+                            .wrap_mode(egui::TextWrapMode::Extend),
+                    )
+                    .on_hover_text(self.wgpu_adapter_summary);
                 }
                 reason => {
                     ui.colored_label(palette.accent, "Drawn by the processor")

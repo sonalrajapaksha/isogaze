@@ -207,6 +207,9 @@ impl DesktopTabViewer<'_> {
                     .labelled_by(label.id)
                     .on_hover_text("Use zero steps for a continuous scale");
             });
+            if self.colormap.range_mode == RangeMode::Visible {
+                ui.weak("Primary visible mesh, after cuts. Hidden nodes are excluded. Occluded mesh samples contribute.");
+            }
             if self.colormap.range_mode == RangeMode::Custom {
                 ui.horizontal_wrapped(|ui| {
                     let mut submit = false;
