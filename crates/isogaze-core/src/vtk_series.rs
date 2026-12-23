@@ -45,7 +45,7 @@ use crate::{Association, Dataset, VtkDtype};
 #[derive(Debug, Clone, PartialEq)]
 pub struct Frame {
     pub time: f64,
-    pub dataset: Dataset,
+    pub dataset: Arc<Dataset>,
 }
 
 /// Ordered sequence of validated temporal frames sharing a compatible topology and field schema.
@@ -379,7 +379,7 @@ impl TimeSeries {
         validate_frames(&frames)?;
         let topology = frames[0].dataset.cells.clone();
         for frame in frames.iter_mut().skip(1) {
-            frame.dataset.cells = topology.clone();
+            Arc::make_mut(&mut frame.dataset).cells = topology.clone();
         }
         Ok(Self { frames })
     }
@@ -670,7 +670,7 @@ fn read_selected_vtu_frame_inner(
         frame_index,
         frame: Frame {
             time: entry.time,
-            dataset,
+            dataset: dataset.into(),
         },
         manifest_bytes_read,
         frame_bytes_read,
@@ -848,7 +848,7 @@ pub fn read_vtu_series_with_base_generation(
         })?;
         frames.push(Frame {
             time: entry.time,
-            dataset,
+            dataset: dataset.into(),
         });
     }
 
@@ -1727,11 +1727,11 @@ mod tests {
         let moving_series = TimeSeries::new(vec![
             Frame {
                 time: 0.0,
-                dataset: base.clone(),
+                dataset: base.clone().into(),
             },
             Frame {
                 time: 1.0,
-                dataset: moved,
+                dataset: moved.into(),
             },
         ])
         .expect("moving geometry with unchanged topology and schema should be allowed");
@@ -1763,11 +1763,11 @@ mod tests {
             TimeSeries::new(vec![
                 Frame {
                     time: 0.0,
-                    dataset: base.clone(),
+                    dataset: base.clone().into(),
                 },
                 Frame {
                     time: 1.0,
-                    dataset: wrong_dtype,
+                    dataset: wrong_dtype.into(),
                 },
             ]),
             Err(SeriesError::FieldSchemaMismatch { frame_index: 1, .. })
@@ -1785,11 +1785,11 @@ mod tests {
             TimeSeries::new(vec![
                 Frame {
                     time: 0.0,
-                    dataset: base.clone(),
+                    dataset: base.clone().into(),
                 },
                 Frame {
                     time: 1.0,
-                    dataset: fewer_fields,
+                    dataset: fewer_fields.into(),
                 },
             ]),
             Err(SeriesError::FieldSchemaMismatch { frame_index: 1, .. })
@@ -1812,11 +1812,11 @@ mod tests {
             TimeSeries::new(vec![
                 Frame {
                     time: 0.0,
-                    dataset: base.clone(),
+                    dataset: base.clone().into(),
                 },
                 Frame {
                     time: 1.0,
-                    dataset: wrong_topo,
+                    dataset: wrong_topo.into(),
                 },
             ]),
             Err(SeriesError::TopologyMismatch { frame_index: 1, .. })
@@ -1843,11 +1843,11 @@ mod tests {
             TimeSeries::new(vec![
                 Frame {
                     time: 0.0,
-                    dataset: base,
+                    dataset: base.into(),
                 },
                 Frame {
                     time: 1.0,
-                    dataset: tetra,
+                    dataset: tetra.into(),
                 },
             ]),
             Err(SeriesError::PointCountMismatch {
@@ -1918,7 +1918,7 @@ mod tests {
         .unwrap();
         let tetra_series = TimeSeries::new(vec![Frame {
             time: 0.0,
-            dataset: tetra,
+            dataset: tetra.into(),
         }])
         .unwrap();
         assert!(matches!(

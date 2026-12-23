@@ -279,15 +279,15 @@ mod tests {
         let frames = vec![
             Frame {
                 time: 0.0,
-                dataset: unit_cube_pressure(1).unwrap(),
+                dataset: unit_cube_pressure(1).unwrap().into(),
             },
             Frame {
                 time: 0.5,
-                dataset: unit_cube_pressure(2).unwrap(),
+                dataset: unit_cube_pressure(2).unwrap().into(),
             },
             Frame {
                 time: 2.0,
-                dataset: unit_cube_pressure(3).unwrap(),
+                dataset: unit_cube_pressure(3).unwrap().into(),
             },
         ];
         Arc::new(TimeSeries::new(frames).unwrap())

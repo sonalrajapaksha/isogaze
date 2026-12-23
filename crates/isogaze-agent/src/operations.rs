@@ -344,7 +344,10 @@ pub(crate) fn operator(
             let lease = budget.admit_pvd_frame(path).map_err(ToolError::admission)?;
             let selected =
                 read_selected_vtu_frame_projected(path, 0, 1, None).map_err(ToolError::series)?;
-            (selected.frame.dataset, lease)
+            (
+                std::sync::Arc::unwrap_or_clone(selected.frame.dataset),
+                lease,
+            )
         }
         _ => {
             let format = AdapterFormat::detect_from_path(path).ok_or_else(|| {

@@ -113,7 +113,7 @@ impl OpenedSource {
             Self::Static { dataset, .. } => (frame_index == 0).then(|| Arc::clone(dataset)),
             Self::Series { series, .. } => series
                 .frame_at(frame_index)
-                .map(|frame| Arc::new(frame.dataset.clone())),
+                .map(|frame| Arc::clone(&frame.dataset)),
         }
     }
 

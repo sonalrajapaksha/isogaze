@@ -1021,7 +1021,7 @@ impl DesktopApp {
         let Some(frame) = series.frames.get(frame_idx) else {
             return;
         };
-        let ds = Arc::new(frame.dataset.clone());
+        let ds = Arc::clone(&frame.dataset);
         self.active_dataset = Some(ds);
         self.run_pipeline_with_options(
             self.requested_quality,
