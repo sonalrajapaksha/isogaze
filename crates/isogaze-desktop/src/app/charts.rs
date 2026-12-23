@@ -1,4 +1,7 @@
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::{
+    Weak,
+    mpsc::{self, Receiver, TryRecvError},
+};
 
 use isogaze_core::{
     admission::ProductBudgets,
@@ -54,6 +57,8 @@ impl ChartTools {
 
 struct ChartResult {
     chart: Chart,
+    source_path: PathBuf,
+    source_sha256: String,
     _lease: Lease,
 }
 
@@ -79,6 +84,7 @@ pub(super) struct ChartPanel {
     title: String,
     export_path: String,
     source_path: Option<PathBuf>,
+    source_dataset: Option<Weak<Dataset>>,
     marker: Option<[f64; 3]>,
     result: Option<Arc<ChartResult>>,
     pending: Option<ChartJob>,
@@ -103,6 +109,7 @@ impl Default for ChartPanel {
             title: String::new(),
             export_path: String::new(),
             source_path: None,
+            source_dataset: None,
             marker: None,
             result: None,
             pending: None,
@@ -124,10 +131,19 @@ impl Drop for ChartPanel {
 }
 
 impl ChartPanel {
-    pub(super) fn marker(&self, source: Option<&PathBuf>) -> Option<[f64; 3]> {
-        (self.source_path.as_ref() == source)
-            .then_some(self.marker)
-            .flatten()
+    pub(super) fn marker(
+        &self,
+        source: Option<&PathBuf>,
+        dataset: Option<&Arc<Dataset>>,
+    ) -> Option<[f64; 3]> {
+        let dataset = dataset?;
+        (self.source_path.as_ref() == source
+            && self
+                .source_dataset
+                .as_ref()
+                .is_some_and(|source| source.ptr_eq(&Arc::downgrade(dataset))))
+        .then_some(self.marker)
+        .flatten()
     }
 
     fn kind(&self) -> ChartKind {
@@ -150,12 +166,20 @@ impl ChartPanel {
     fn reset_source(
         &mut self,
         source: Option<&PathBuf>,
-        mesh: &Dataset,
+        mesh: &Arc<Dataset>,
         active: Option<&(Association, String)>,
     ) -> bool {
-        if self.source_path.as_ref() == source && self.x.is_some() {
+        let identity = Arc::downgrade(mesh);
+        let same_path = self.source_path.as_ref() == source;
+        if same_path
+            && self
+                .source_dataset
+                .as_ref()
+                .is_some_and(|source| source.ptr_eq(&identity))
+        {
             return false;
         }
+        let initialized = self.source_dataset.replace(identity).is_some();
         if let Some((cancel, _)) = self.pending.take() {
             cancel.cancel();
         }
@@ -164,6 +188,20 @@ impl ChartPanel {
         self.marker = None;
         self.chart_view = ChartView::default();
         self.message.clear();
+        if same_path && initialized {
+            self.message = "The displayed data changed. Plot the chart again to use it.".into();
+            let present = |field: &ChartField| mesh.field(field.association, &field.name).is_some();
+            self.fields.retain(present);
+            if !self.x.as_ref().is_some_and(present) {
+                self.x = self.fields.first().cloned();
+            }
+            if self.cell.is_some_and(|cell| cell >= mesh.cells.types.len()) {
+                self.cell = None;
+            }
+            if !self.fields.is_empty() {
+                return false;
+            }
+        }
         self.cell = None;
         self.kind = Kind::Line;
         self.fields.clear();
@@ -199,10 +237,12 @@ impl ChartPanel {
         &mut self,
         mesh: Arc<Dataset>,
         time: Option<Arc<TimeSeries>>,
+        source_sha256: String,
         budget: Result<Arc<ProductBudgets>, String>,
         ctx: egui::Context,
     ) {
         let kind = self.kind();
+        let source_path = self.source_path.clone().unwrap_or_default();
         let x = self.x.clone();
         let fields = self.fields.clone();
         let count = match kind {
@@ -265,6 +305,8 @@ impl ChartPanel {
                 .map_err(|e| e.to_string())?;
                 Ok(Arc::new(ChartResult {
                     chart,
+                    source_path,
+                    source_sha256,
                     _lease: lease,
                 }))
             })();
@@ -311,10 +353,6 @@ impl ChartPanel {
         let result = Arc::clone(result);
         let chart = &result.chart;
         let path = PathBuf::from(self.export_path.trim()).with_extension(format.extension());
-        let source_path = context.source_path.cloned().unwrap_or_default();
-        let source_sha256 = context
-            .opened_source
-            .map_or(String::new(), |source| source.sha256().to_owned());
         let budget = context.budgets.clone();
         let title = if self.title.is_empty() {
             chart.title.clone()
@@ -355,8 +393,8 @@ impl ChartPanel {
                         chart,
                         spec: &spec,
                         log_axes,
-                        source_path: &source_path,
-                        source_sha256: &source_sha256,
+                        source_path: &result.source_path,
+                        source_sha256: &result.source_sha256,
                     },
                     format,
                     path,
@@ -381,6 +419,8 @@ impl DesktopTabViewer<'_> {
             panel.plot(
                 Arc::clone(mesh),
                 self.time_series.cloned(),
+                self.opened_source
+                    .map_or(String::new(), |source| source.sha256().to_owned()),
                 self.budgets.clone(),
                 ui.ctx().clone(),
             );
@@ -714,6 +754,9 @@ impl ChartPanel {
             self.plot(
                 Arc::clone(mesh),
                 context.time_series.cloned(),
+                context
+                    .opened_source
+                    .map_or(String::new(), |source| source.sha256().to_owned()),
                 context.budgets.clone(),
                 ui.ctx().clone(),
             );
@@ -973,4 +1016,43 @@ fn axis_number(value: f64) -> String {
 
 fn color([r, g, b]: [u8; 3]) -> egui::Color32 {
     egui::Color32::from_rgb(r, g, b)
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+    use crate::app::inside::tests::opened;
+
+    #[test]
+    fn review_6_same_path_and_same_generation_do_not_keep_old_chart_markers_or_samples() {
+        let app = opened("f-cube.vtu");
+        let first = app.active_dataset.as_ref().unwrap();
+        let next = Arc::new(first.as_ref().clone());
+        let path = PathBuf::from("solution.json");
+        let mut panel = ChartPanel::default();
+        assert!(panel.reset_source(Some(&path), first, None));
+        panel.plot(
+            Arc::clone(first),
+            None,
+            "hash-at-plot-time".into(),
+            app.jobs.budgets_result(),
+            egui::Context::default(),
+        );
+        let (_, receiver) = panel.pending.take().unwrap();
+        panel.result = Some(
+            receiver
+                .recv_timeout(Duration::from_secs(3))
+                .unwrap()
+                .unwrap(),
+        );
+        let result = panel.result.as_ref().unwrap();
+        assert_eq!(result.source_path, path);
+        assert_eq!(result.source_sha256, "hash-at-plot-time");
+        panel.marker = Some([0.5; 3]);
+        assert!(!panel.reset_source(Some(&path), first, None));
+        panel.reset_source(Some(&path), &next, None);
+        assert!(panel.marker(Some(&path), Some(&next)).is_none());
+        assert!(panel.message.contains("data changed"));
+        assert!(panel.result.is_none());
+    }
 }

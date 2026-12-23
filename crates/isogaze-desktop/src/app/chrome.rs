@@ -182,9 +182,8 @@ impl DesktopApp {
                     emphasis_label(ui, "Isogaze", 20.0);
                     ui.separator();
                     let title = if self.project_name == "Isogaze Preview" {
-                        self.active_review_project
+                        self.source_path
                             .as_deref()
-                            .or(self.source_path.as_deref())
                             .and_then(Path::file_name)
                             .map_or_else(|| "No project".into(), |name| name.to_string_lossy())
                     } else {
@@ -258,8 +257,7 @@ impl DesktopApp {
                         if ui_control(ui, "Redo", ControlKind::Quiet, self.outline.can_redo())
                             .clicked()
                         {
-                            self.outline.redo();
-                            self.rebuild_render_snapshot();
+                            self.perform_redo();
                         }
                         ui.separator();
                         ui.strong("Add Filter");
@@ -288,8 +286,7 @@ impl DesktopApp {
                     .on_hover_text(display_shortcut(&ctx, "Ctrl/Cmd+Z"))
                     .clicked()
                     {
-                        self.outline.undo();
-                        self.rebuild_render_snapshot();
+                        self.perform_undo();
                     }
                     let save_unavailable = self.save_unavailable_reason();
                     if icon_label_button(

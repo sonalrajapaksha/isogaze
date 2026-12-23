@@ -59,6 +59,16 @@ impl SceneLook {
         else {
             return None;
         };
+        let display = if self
+            .field
+            .as_ref()
+            .and_then(|(association, name)| mesh.field(*association, name))
+            .is_some_and(|field| field.components > 3)
+        {
+            VectorDisplay::Magnitude
+        } else {
+            self.display
+        };
         let mut snapshot = RenderSnapshot::build_in_frame(
             dataset_bounds(source),
             mesh,
@@ -66,7 +76,7 @@ impl SceneLook {
             self.revision,
             self.quality,
             self.field.clone(),
-            self.display,
+            display,
             self.colors.clone(),
             self.shows_glyphs,
         )
@@ -110,7 +120,8 @@ impl SceneLook {
             cancellation,
         )
         .map_err(|error| error.to_string())?;
-        let chosen = filter_chain::chosen_layers(&self.outline, source, Some(&outputs));
+        let chosen =
+            filter_chain::chosen_layers(&self.outline, source, Some(&outputs), self.field.as_ref());
         let mut outlines = OutlineCache::default();
         let mut snapshot = self
             .build(source, chosen, None, &mut outlines)

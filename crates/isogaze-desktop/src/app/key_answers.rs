@@ -1,7 +1,9 @@
-use isogaze_core::{Association, Dataset, Field};
+use std::sync::{Arc, Weak};
+
+use isogaze_core::{Association, Dataset, Field, flow::BoundaryFlow};
 
 use super::wording;
-use crate::render::{VectorDisplay, field_unit};
+use crate::render::{Camera, VectorDisplay, field_unit};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct KeyAnswer {
@@ -144,6 +146,41 @@ fn coord_tooltip(pos: Option<[f64; 3]>) -> String {
     }
 }
 
+#[derive(Default)]
+pub(super) struct AnswersCache {
+    dataset: Weak<Dataset>,
+    field: Option<(Association, String)>,
+    boundary: Option<BoundaryFlow>,
+    answers: Arc<[KeyAnswer]>,
+}
+
+impl AnswersCache {
+    pub(super) fn answers(
+        &mut self,
+        dataset: &Arc<Dataset>,
+        field: Option<&(Association, String)>,
+        boundary: Option<&BoundaryFlow>,
+    ) -> Arc<[KeyAnswer]> {
+        let identity = Arc::downgrade(dataset);
+        if !self.dataset.ptr_eq(&identity)
+            || self.field.as_ref() != field
+            || self.boundary.as_ref() != boundary
+        {
+            self.answers = summarize_dataset(dataset, field, boundary).into();
+            self.dataset = identity;
+            self.field = field.cloned();
+            self.boundary = boundary.cloned();
+        }
+        Arc::clone(&self.answers)
+    }
+}
+
+pub(super) struct CameraChange {
+    before: Camera,
+    after: Camera,
+    filter_edit: u64,
+}
+
 pub(crate) fn summarize_dataset(
     dataset: &Dataset,
     active_field: Option<&(Association, String)>,
@@ -192,24 +229,37 @@ pub(crate) fn summarize_dataset(
             ),
             pressure,
         ));
-        if let Some(inward) = balance.inlet.outward_flow_m3_s.map(|f| (-f).abs()) {
-            answers.push(row(
-                "Flow in",
-                wording::format_with_unit(inward, Some("m³/s")),
-                format!("Inlet {}: {inward} m³/s into domain", balance.inlet.name),
-                velocity.clone(),
-            ));
-        }
-        if let Some(outward) = balance.outlet.outward_flow_m3_s.map(f64::abs) {
-            answers.push(row(
-                "Flow out",
-                wording::format_with_unit(outward, Some("m³/s")),
-                format!(
-                    "Outlet {}: {outward} m³/s out of domain",
-                    balance.outlet.name
-                ),
-                velocity.clone(),
-            ));
+        for (opening, inlet, label) in [
+            (&balance.inlet, true, "Flow in"),
+            (&balance.outlet, false, "Flow out"),
+        ] {
+            if let Some(outward) = opening.outward_flow_m3_s {
+                let signed = if inlet { -outward } else { outward };
+                let direction = if outward < 0.0 {
+                    "into domain"
+                } else if outward > 0.0 {
+                    "out of domain"
+                } else {
+                    ""
+                };
+                let position = if inlet { "Inlet" } else { "Outlet" };
+                let tooltip = format!(
+                    "{position} {}: {}",
+                    opening.name,
+                    wording::format_exact_with_unit(outward.abs(), Some("m³/s"))
+                );
+                let tooltip = if direction.is_empty() {
+                    tooltip
+                } else {
+                    format!("{tooltip} {direction}")
+                };
+                answers.push(row(
+                    label,
+                    wording::format_with_unit(signed, Some("m³/s")),
+                    tooltip,
+                    velocity.clone(),
+                ));
+            }
         }
         if let Some(relative) = balance.relative_imbalance {
             let pct = (relative * 100.0).abs();
@@ -253,7 +303,7 @@ pub(crate) fn summarize_dataset(
         }
     }
 
-    if let Some(stress) = find_field(dataset, &["von_mises", "stress"], None)
+    if let Some(stress) = find_field(dataset, &["von_mises", "stress"], Some(1))
         && let Some(unit) = field_unit(&stress.name)
         && let Some(ext) = field_extremes(dataset, stress, VectorDisplay::Magnitude)
     {
@@ -337,18 +387,30 @@ pub(crate) fn summarize_dataset(
 }
 
 impl super::DesktopApp {
+    fn recent_camera_change(&self, change: &CameraChange) -> bool {
+        change.filter_edit == self.outline.edit_epoch() && change.after == self.camera
+    }
+
     pub(super) fn can_undo(&self) -> bool {
-        self.outline.can_undo() || !self.camera_undo.is_empty()
+        self.outline.can_undo()
+            || self
+                .camera_undo
+                .last()
+                .is_some_and(|change| self.recent_camera_change(change))
     }
 
     pub(super) fn perform_undo(&mut self) {
-        if let Some(previous) = self.camera_undo.pop() {
-            self.camera = previous;
-            self.render_dirty = true;
-            return;
+        if let Some(change) = self.camera_undo.pop() {
+            if self.recent_camera_change(&change) {
+                self.camera = change.before;
+                self.render_dirty = true;
+                return;
+            }
+            self.camera_undo.clear();
         }
-        self.outline.undo();
-        self.rebuild_render_snapshot();
+        if self.outline.undo() {
+            self.refresh_filter_history();
+        }
     }
 
     pub(super) fn focus_camera_on_point(&mut self, world: [f64; 3]) {
@@ -374,10 +436,12 @@ impl super::DesktopApp {
             self.camera.pitch.sin(),
         ];
         let facing = (rel[0] * eye_dir[0] + rel[1] * eye_dir[1] + rel[2] * eye_dir[2]) / dist;
-        let size = [
-            self.viewport_raster.physical_size[0].max(1) as f32,
-            self.viewport_raster.physical_size[1].max(1) as f32,
-        ];
+        let size = self
+            .picture_view
+            .shown()
+            .or(self.viewport_raster.shown)
+            .map_or(self.viewport_raster.physical_size, |texture| texture.size)
+            .map(|side| side.max(1) as f32);
         let projected = crate::render::world_projection(&self.camera, snapshot, size)(world);
         let in_frame = projected.is_some_and(|[x, y]| {
             x >= size[0] * 0.08 && x <= size[0] * 0.92 && y >= size[1] * 0.08 && y <= size[1] * 0.92
@@ -385,10 +449,14 @@ impl super::DesktopApp {
         if facing >= 0.25 && in_frame {
             return;
         }
-        self.camera_undo.push(self.camera);
-        if self.camera_undo.len() > 16 {
-            self.camera_undo.remove(0);
+        if self
+            .camera_undo
+            .last()
+            .is_some_and(|change| !self.recent_camera_change(change))
+        {
+            self.camera_undo.clear();
         }
+        let before = self.camera;
         self.camera.yaw = rel[1].atan2(rel[0]);
         let raw_pitch = rel[2].atan2(horiz.max(1e-6)).clamp(-1.2, 1.2);
         self.camera.pitch = if raw_pitch.abs() < 0.28 {
@@ -397,6 +465,140 @@ impl super::DesktopApp {
             raw_pitch
         };
         self.camera.distance = self.camera.distance.max(snapshot.radius * 2.2);
+        self.camera_undo.push(CameraChange {
+            before,
+            after: self.camera,
+            filter_edit: self.outline.edit_epoch(),
+        });
+        if self.camera_undo.len() > 16 {
+            self.camera_undo.remove(0);
+        }
         self.render_dirty = true;
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+    use crate::app::{inside::tests::opened, tests::wait_desktop_idle};
+
+    #[test]
+    fn review_5_a_marker_clears_when_the_displayed_dataset_changes() {
+        let mut app = opened("f-cube.vtu");
+        app.focus_marker = Some(FocusMarker {
+            position: [0.0; 3],
+            label: "Highest stress: 170 MPa".into(),
+        });
+        let mut next = app.active_dataset.as_ref().unwrap().as_ref().clone();
+        next.source_generation += 1;
+        app.replace_display_dataset(std::sync::Arc::new(next));
+        assert!(app.focus_marker.is_none());
+    }
+
+    #[test]
+    fn review_20_undo_prefers_the_newer_filter_edit_over_old_camera_focus() {
+        let mut app = opened("f-cube.vtu");
+        app.camera.yaw = 0.0;
+        app.focus_camera_on_point([0.0, 0.5, 0.5]);
+        assert!(!app.camera_undo.is_empty());
+        app.camera.orbit(0.12, 0.06);
+        let camera = app.camera;
+        app.add_default_filter("clip");
+        wait_desktop_idle(&mut app, 10);
+        assert_eq!(app.outline.nodes().len(), 2);
+        app.perform_undo();
+        wait_desktop_idle(&mut app, 10);
+        assert_eq!(app.outline.nodes().len(), 1);
+        assert_eq!(app.camera, camera);
+    }
+
+    #[test]
+    fn review_21_reversed_boundaries_keep_their_flow_direction() {
+        let app = opened("f-cube.vtu");
+        let opening = |name: &str, flow| isogaze_core::flow::FlowOpening {
+            name: name.into(),
+            area_m2: 1.0,
+            mean_pressure_pa: 1.0,
+            outward_flow_m3_s: Some(flow),
+        };
+        let balance =
+            isogaze_core::flow::boundary_flow(opening("inlet", 0.01), opening("outlet", -0.01))
+                .unwrap();
+        let answers =
+            summarize_dataset(app.active_dataset.as_deref().unwrap(), None, Some(&balance));
+        let inlet = answers
+            .iter()
+            .find(|answer| answer.label == "Flow in")
+            .unwrap();
+        let outlet = answers
+            .iter()
+            .find(|answer| answer.label == "Flow out")
+            .unwrap();
+        assert_eq!(inlet.value_text, "-0.01 m³/s");
+        assert_eq!(outlet.value_text, "-0.01 m³/s");
+        assert!(inlet.exact_tooltip.contains("out of domain"));
+        assert!(outlet.exact_tooltip.contains("into domain"));
+    }
+
+    #[test]
+    fn review_22_shear_and_hydrostatic_tensors_are_not_labeled_as_scalar_stress() {
+        let app = opened("f-cube.vtu");
+        for stress in [
+            [0., 0., 0., 100e6, 0., 0.],
+            [100e6, 100e6, 100e6, 0., 0., 0.],
+        ] {
+            let mut mesh = app.active_dataset.as_ref().unwrap().as_ref().clone();
+            let mut fields = mesh.fields.to_vec();
+            fields.push(Field {
+                name: "stress_pa".into(),
+                association: Association::Point,
+                components: 6,
+                values: isogaze_core::NumericBuffer::F64(stress.repeat(mesh.points.len()).into()),
+            });
+            mesh.fields = fields.into();
+            let answers = summarize_dataset(&mesh, None, None);
+            assert!(
+                answers
+                    .iter()
+                    .all(|answer| answer.label != "Highest stress")
+            );
+        }
+    }
+
+    #[test]
+    fn review_25_repaints_reuse_answers_until_the_dataset_field_or_boundary_changes() {
+        let app = opened("f-cube.vtu");
+        let mesh = app.active_dataset.as_ref().unwrap();
+        let mut cache = AnswersCache::default();
+        let first = cache.answers(mesh, None, None);
+        assert!(std::sync::Arc::ptr_eq(
+            &first,
+            &cache.answers(mesh, None, None)
+        ));
+        let next = std::sync::Arc::new(mesh.as_ref().clone());
+        assert!(!std::sync::Arc::ptr_eq(
+            &first,
+            &cache.answers(&next, None, None)
+        ));
+        let field = (Association::Point, "pressure".to_owned());
+        let old = cache.answers(&next, None, None);
+        assert!(!std::sync::Arc::ptr_eq(
+            &old,
+            &cache.answers(&next, Some(&field), None)
+        ));
+        let opening = |name: &str, flow| isogaze_core::flow::FlowOpening {
+            name: name.into(),
+            area_m2: 1.0,
+            mean_pressure_pa: 1.0,
+            outward_flow_m3_s: Some(flow),
+        };
+        let balance =
+            isogaze_core::flow::boundary_flow(opening("inlet", -0.01), opening("outlet", 0.01))
+                .unwrap();
+        let old = cache.answers(&next, Some(&field), None);
+        assert!(!Arc::ptr_eq(
+            &old,
+            &cache.answers(&next, Some(&field), Some(&balance))
+        ));
     }
 }

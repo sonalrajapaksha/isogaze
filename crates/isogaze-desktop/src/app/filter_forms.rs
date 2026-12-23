@@ -114,19 +114,20 @@ pub(super) fn default_filter(
                 "q_criterion" => DerivativeKind::QCriterion,
                 _ => DerivativeKind::Gradient,
             };
-            let counts: &[usize] = if quantity == DerivativeKind::Gradient {
-                &[3, 1]
-            } else {
-                &[3]
-            };
-            let (association, field) = [Association::Point, Association::Cell]
-                .into_iter()
-                .flat_map(|association| {
-                    counts
-                        .iter()
-                        .map(move |&count| (association, first_field(input, association, count)))
+            let (association, field) = input
+                .and_then(streamlines::velocity_field)
+                .or_else(|| {
+                    (quantity == DerivativeKind::Gradient)
+                        .then(|| {
+                            [Association::Point, Association::Cell]
+                                .into_iter()
+                                .map(|association| {
+                                    (association, first_field(input, association, 1))
+                                })
+                                .find(|(_, name)| !name.is_empty())
+                        })
+                        .flatten()
                 })
-                .find(|(_, name)| !name.is_empty())
                 .unwrap_or((Association::Point, String::new()));
             Operation::Derivative(Derivative {
                 field,
@@ -264,19 +265,45 @@ pub(super) fn settings(ui: &mut egui::Ui, operation: &mut Operation, context: &F
         Operation::Clip(clip) => clip_settings(ui, clip, &Frame::of(context.input)),
         Operation::Calculator(calculator) => calculator_settings(ui, calculator, context.input),
         Operation::Derivative(derivative) => {
+            let previous = derivative.clone();
             choice(ui, "Quantity:", &mut derivative.quantity, &DERIVATIVES);
             choice(ui, "Values on:", &mut derivative.association, &PLACES);
-            let association = derivative.association;
             let takes_numbers = derivative.quantity == DerivativeKind::Gradient;
+            let valid_components = |field: &isogaze_core::Field| {
+                field.components == 3 || (takes_numbers && field.components == 1)
+            };
+            let quantity_changed = previous.quantity != derivative.quantity;
+            if (quantity_changed || previous.association != derivative.association)
+                && let Some(mesh) = context.input
+                && !mesh
+                    .field(derivative.association, &derivative.field)
+                    .is_some_and(valid_components)
+            {
+                let replacement = mesh
+                    .fields
+                    .iter()
+                    .find(|field| {
+                        field.association == derivative.association && valid_components(field)
+                    })
+                    .or_else(|| {
+                        quantity_changed
+                            .then(|| mesh.fields.iter().find(|field| valid_components(field)))
+                            .flatten()
+                    });
+                if let Some(field) = replacement {
+                    derivative.association = field.association;
+                    derivative.field.clone_from(&field.name);
+                } else {
+                    derivative.field.clear();
+                }
+            }
+            let association = derivative.association;
             field_choice(
                 ui,
                 "Field:",
                 &mut derivative.field,
                 context.input,
-                |field| {
-                    field.association == association
-                        && (field.components == 3 || (takes_numbers && field.components == 1))
-                },
+                |field| field.association == association && valid_components(field),
             );
         }
         Operation::Convert { to } => {
@@ -475,32 +502,89 @@ pub(super) fn results(ui: &mut egui::Ui, output: &ExecutionOutput) {
     }
     ui.separator();
     crate::design::emphasis_label(ui, "Result", Metrics::SECTION);
-    egui::Grid::new("filter_results")
-        .num_columns(2)
-        .spacing([Metrics::GAP * 2.0, Metrics::GAP])
-        .show(ui, |ui| {
-            for measure in &filtered.measures {
-                let unit = measure_unit(&measure.name);
-                ui.label(sentence(&measure.name));
-                let shown: Vec<String> = measure.values.iter().copied().map(short).collect();
-                let exact: Vec<String> = measure
-                    .values
-                    .iter()
-                    .map(|value| crate::review_text::number(*value))
-                    .collect();
-                let display = match unit {
-                    Some("×") => format!("{}×", shown.join(", ")),
-                    Some(u) => format!("{} {u}", shown.join(", ")),
-                    None => shown.join(", "),
-                };
-                let tip = match unit {
-                    Some(u) => format!("Full value: {} {u}", exact.join(", ")),
-                    None => format!("Full value: {}", exact.join(", ")),
-                };
-                ui.monospace(display).on_hover_text(tip);
-                ui.end_row();
-            }
-        });
+    for measure in &filtered.measures {
+        let unit = measure_unit(&measure.name);
+        let shown: Vec<String> = measure
+            .values
+            .iter()
+            .copied()
+            .map(short)
+            .map(|text| group_digits(&text))
+            .collect();
+        let exact: Vec<String> = measure
+            .values
+            .iter()
+            .map(|value| crate::review_text::number(*value))
+            .collect();
+        let display = match unit {
+            Some("×") => format!("{}×", shown.join(", ")),
+            Some(u) => format!("{} {u}", shown.join(", ")),
+            None => shown.join(", "),
+        };
+        let tip = match unit {
+            Some(u) => format!("Full value: {} {u}", exact.join(", ")),
+            None => format!("Full value: {}", exact.join(", ")),
+        };
+        let label = sentence(&measure.name);
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), Metrics::CONTROL - 4.0),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                let job = tabular_value(ui, &display);
+                ui.add(egui::Label::new(job).truncate()).on_hover_text(tip);
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(&label).weak()).truncate())
+                        .on_hover_text(label.as_str());
+                });
+            },
+        );
+    }
+}
+
+fn tabular_value(ui: &egui::Ui, text: &str) -> egui::text::LayoutJob {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let widths = ui.fonts_mut(|fonts| {
+        std::array::from_fn::<_, 10, _>(|i| fonts.glyph_width(&font, char::from(b'0' + i as u8)))
+    });
+    let advance = widths.iter().copied().fold(0.0_f32, f32::max);
+    let mut job = egui::text::LayoutJob::default();
+    let format = egui::TextFormat {
+        font_id: font,
+        color: crate::design::Palette::for_ui(ui).ink,
+        ..Default::default()
+    };
+    let mut trailing = 0.0;
+    for letter in text.chars() {
+        let padding = letter
+            .to_digit(10)
+            .map_or(0.0, |i| (advance - widths[i as usize]) * 0.5);
+        job.append(
+            letter.encode_utf8(&mut [0; 4]),
+            trailing + padding,
+            format.clone(),
+        );
+        trailing = padding;
+    }
+    job
+}
+
+fn group_digits(text: &str) -> String {
+    let (sign, digits) = text
+        .strip_prefix('-')
+        .map_or(("", text), |digits| ("-", digits));
+    let end = digits.find(['.', 'e']).unwrap_or(digits.len());
+    if end <= 3 || !digits[..end].bytes().all(|digit| digit.is_ascii_digit()) {
+        return text.to_owned();
+    }
+    let mut grouped = sign.to_owned();
+    for (index, digit) in digits[..end].char_indices() {
+        if index > 0 && (end - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    grouped.push_str(&digits[end..]);
+    grouped
 }
 
 fn measure_unit(name: &str) -> Option<&'static str> {
@@ -682,6 +766,14 @@ mod tests {
             connectivity: connectivity.into(),
         };
         Dataset::new(1, points, cells, fields).unwrap()
+    }
+
+    #[test]
+    fn result_numbers_keep_precision_and_group_thousands() {
+        assert_eq!(group_digits(&short(44208.0)), "44,208");
+        assert_eq!(group_digits(&short(1.547e-5)), "1.547e-5");
+        assert_eq!(group_digits("-12345.625"), "-12,345.625");
+        assert_eq!(group_digits("4321000"), "4,321,000");
     }
 
     #[test]

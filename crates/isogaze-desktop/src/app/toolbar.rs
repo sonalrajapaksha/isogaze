@@ -6,7 +6,7 @@ use super::work_areas::{WorkArea, chart_split_open, toggle_chart_split};
 use super::*;
 use crate::design::{
     Control, ControlKind, ControlState, Icon, ViewportBackground, display_shortcut, icon_button,
-    icon_label_button, quiet_menu_button,
+    icon_label_button, menu_item, quiet_menu_button,
 };
 
 impl DesktopApp {
@@ -14,7 +14,7 @@ impl DesktopApp {
         let ctx = ui.ctx().clone();
         let colors = panel_palette(ui);
         let avail_w = ui.available_width();
-        let active_is_vector = self
+        let wide_field_controls = self
             .render_snapshot
             .as_ref()
             .map(|s| s.dataset.as_ref())
@@ -25,7 +25,7 @@ impl DesktopApp {
                     .and_then(|(a, n)| ds.field(*a, n))
                     .is_some_and(|f| f.components > 1)
             });
-        let compact = avail_w < if active_is_vector { 1380.0 } else { 1160.0 };
+        let compact = avail_w < if wide_field_controls { 1380.0 } else { 1160.0 };
 
         egui::Panel::top("isogaze_top_bar")
             .frame(
@@ -38,12 +38,13 @@ impl DesktopApp {
                     ui.spacing_mut().item_spacing.x = 6.0;
 
                     quiet_menu_button(ui, "File", |ui| {
-                        let shortcut = display_shortcut(&ctx, "Ctrl/Cmd+O");
-                        if ui.button(format!("Open… ({shortcut})")).clicked() {
+                        ui.set_width(236.0);
+                        let open = display_shortcut(&ctx, "Ctrl/Cmd+O");
+                        if menu_item(ui, "Open…", &open, true, None).clicked() {
                             self.open_open_modal(&ctx);
                             ui.close();
                         }
-                        if ui.button("Open with OS Picker…").clicked() {
+                        if menu_item(ui, "Open with OS Picker…", "", true, None).clicked() {
                             self.trigger_native_open();
                             ui.close();
                         }
@@ -53,7 +54,7 @@ impl DesktopApp {
                             ("Reopen", self.hook_caps.project_save_reopen),
                             ("Export…", self.hook_caps.exact_export),
                         ] {
-                            if ui_control(ui, label, ControlKind::Quiet, enabled)
+                            if menu_item(ui, label, "", enabled, None)
                                 .on_disabled_hover_text("Unavailable for this workflow")
                                 .clicked()
                             {
@@ -65,17 +66,19 @@ impl DesktopApp {
                             }
                         }
                         ui.separator();
-                        if ui
-                            .add_enabled(
-                                self.render_snapshot.is_some(),
-                                egui::Button::new("Save picture or video…"),
-                            )
-                            .clicked()
+                        if menu_item(
+                            ui,
+                            "Save picture or video…",
+                            "",
+                            self.render_snapshot.is_some(),
+                            None,
+                        )
+                        .clicked()
                         {
                             self.picture_export.is_open = true;
                             ui.close();
                         }
-                        if ui.button("Macros…").clicked() {
+                        if menu_item(ui, "Macros…", "", true, None).clicked() {
                             self.toggle_macros();
                             ui.close();
                         }
@@ -91,7 +94,7 @@ impl DesktopApp {
                     {
                         self.perform_undo();
                     }
-                    if !compact {
+                    if !compact || avail_w >= 1000.0 {
                         let redo_tip =
                             format!("Redo ({})", display_shortcut(&ctx, "Ctrl/Cmd+Shift+Z"));
                         if ui
@@ -101,8 +104,7 @@ impl DesktopApp {
                             .inner
                             .clicked()
                         {
-                            self.outline.redo();
-                            self.rebuild_render_snapshot();
+                            self.perform_redo();
                         }
                     }
 
@@ -336,13 +338,19 @@ impl DesktopApp {
         }
 
         quiet_menu_button(ui, "Filters", |ui| {
+            ui.set_width(174.0);
+            let mut group = None;
             for spec in FILTER_CATALOG {
+                if group.is_some_and(|previous| previous != spec.group) {
+                    ui.separator();
+                }
+                group = Some(spec.group);
                 let enabled = if spec.id == "streamlines" {
                     can_trace
                 } else {
                     ready
                 };
-                if ui_control(ui, spec.label, ControlKind::Quiet, enabled)
+                if menu_item(ui, spec.label, "", enabled, None)
                     .on_hover_text(spec.notes)
                     .clicked()
                 {
@@ -397,7 +405,7 @@ impl DesktopApp {
                 .active_field
                 .as_ref()
                 .and_then(|(a, n)| ds.field(*a, n))
-                .is_some_and(|f| f.components > 1);
+                .is_some_and(|f| f.components == 3);
             if active_is_vector {
                 let mut changed = false;
                 let short_comp = match self.vector_display {
@@ -460,7 +468,8 @@ impl DesktopApp {
         }
 
         quiet_menu_button(ui, "View", |ui| {
-            if ui.button("Fit view [R]").clicked() {
+            ui.set_width(244.0);
+            if menu_item(ui, "Fit view", "R", true, None).clicked() {
                 if let Some(snap) = &self.render_snapshot {
                     self.fit_camera_to_radius(snap.radius, true);
                     self.render_dirty = true;
@@ -473,7 +482,7 @@ impl DesktopApp {
                 ("Top (+Z)", 0.0_f32, 1.44_f32),
                 ("Isometric", 0.65_f32, 0.50_f32),
             ] {
-                if ui.button(label).clicked() {
+                if menu_item(ui, label, "", true, None).clicked() {
                     self.camera.yaw = yaw;
                     self.camera.pitch = pitch;
                     self.render_dirty = true;
@@ -481,9 +490,14 @@ impl DesktopApp {
                 }
             }
             ui.separator();
-            if ui
-                .button(format!("Projection: {} [C]", self.camera.mode.label()))
-                .clicked()
+            if menu_item(
+                ui,
+                format!("Projection: {}", self.camera.mode.label()),
+                "C",
+                true,
+                None,
+            )
+            .clicked()
             {
                 self.camera.mode = match self.camera.mode {
                     CameraMode::Perspective => CameraMode::Orthographic,
@@ -492,47 +506,44 @@ impl DesktopApp {
                 self.render_dirty = true;
                 ui.close();
             }
-            if ui.button("Pick center [P]").clicked() {
+            if menu_item(ui, "Pick center", "P", true, None).clicked() {
                 self.pick_viewport(ctx, [0.5, 0.5]);
                 ui.close();
             }
             ui.separator();
             ui.weak("Background");
-            ui.horizontal(|ui| {
-                for bg in ViewportBackground::ALL {
-                    let selected = self.viewport_background == bg;
-                    let resp = ui.selectable_label(selected, bg.label());
-                    label_accesskit_node(ctx, resp.id, &format!("3D background: {}", bg.label()));
-                    if resp.clicked() {
-                        self.viewport_background = bg;
-                        bg.save();
-                        self.render_dirty = true;
-                    }
+            for bg in ViewportBackground::ALL {
+                let selected = self.viewport_background == bg;
+                let resp = menu_item(ui, bg.label(), "", true, Some(selected));
+                label_accesskit_node(ctx, resp.id, &format!("3D background: {}", bg.label()));
+                if resp.clicked() {
+                    self.viewport_background = bg;
+                    bg.save();
+                    self.render_dirty = true;
                 }
-            });
+            }
             ui.separator();
             let mut rebuild = false;
-            rebuild |= ui
-                .checkbox(&mut self.show_velocity_glyphs, "Velocity glyphs [G]")
-                .changed();
-            rebuild |= ui
-                .checkbox(&mut self.cut_open, "Cut open at slices")
-                .changed();
-            rebuild |= ui
-                .checkbox(&mut self.contours_inside, "See contours inside")
-                .changed();
-            rebuild |= ui
-                .checkbox(&mut self.streamlines_inside, "See streamlines inside")
-                .changed();
+            for (label, shortcut, value) in [
+                ("Velocity glyphs", "G", &mut self.show_velocity_glyphs),
+                ("Cut open at slices", "", &mut self.cut_open),
+                ("See contours inside", "", &mut self.contours_inside),
+                ("See streamlines inside", "", &mut self.streamlines_inside),
+            ] {
+                if menu_item(ui, label, shortcut, true, Some(*value)).clicked() {
+                    *value = !*value;
+                    rebuild = true;
+                }
+            }
             if rebuild {
                 self.rebuild_render_snapshot();
             }
             ui.separator();
             let quality_label = match self.committed_quality {
-                RenderQuality::Exact => "Switch to preview quality [M]",
-                RenderQuality::Preview => "Switch to full quality [M]",
+                RenderQuality::Exact => "Switch to preview quality",
+                RenderQuality::Preview => "Switch to full quality",
             };
-            if ui.button(quality_label).clicked() {
+            if menu_item(ui, quality_label, "M", true, None).clicked() {
                 self.execute_palette_command(PaletteCommand::ToggleQualityMode, ctx);
                 ui.close();
             }

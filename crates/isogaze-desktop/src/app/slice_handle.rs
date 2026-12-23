@@ -5,7 +5,7 @@ use isogaze_core::operators::ClipShape;
 use super::wording;
 use crate::design::Palette;
 use crate::outline::PipelineOutline;
-use crate::render::{Camera, RenderSnapshot, world_projection};
+use crate::render::RenderSnapshot;
 
 #[derive(Default)]
 pub(crate) struct SliceDragState {
@@ -43,8 +43,8 @@ impl SliceDragState {
         &mut self,
         ui: &egui::Ui,
         rect: egui::Rect,
-        camera: Camera,
         snapshot: &RenderSnapshot,
+        project: impl Fn([f64; 3]) -> Option<egui::Pos2>,
         outline: &mut PipelineOutline,
         palette: Palette,
     ) -> SliceHandleEvent {
@@ -105,12 +105,9 @@ impl SliceDragState {
             plane_center[2] + unit_n[2] * step,
         ];
 
-        let project = world_projection(&camera, snapshot, [rect.width(), rect.height()]);
-        let (Some([cx, cy]), Some([tx, ty])) = (project(plane_center), project(tip_world)) else {
+        let (Some(center_pos), Some(tip_pos)) = (project(plane_center), project(tip_world)) else {
             return SliceHandleEvent::None;
         };
-        let center_pos = rect.min + egui::vec2(cx, cy);
-        let tip_pos = rect.min + egui::vec2(tx, ty);
         let delta = tip_pos - center_pos;
         let pixel_len = delta.length();
         let screen_dir = if pixel_len > 1.0 {

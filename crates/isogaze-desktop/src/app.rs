@@ -279,7 +279,7 @@ pub struct DesktopApp {
     bundled_fixtures: Vec<PathBuf>,
 
     camera: Camera,
-    camera_undo: Vec<Camera>,
+    camera_undo: Vec<key_answers::CameraChange>,
     active_field: Option<(Association, String)>,
     pending_field: Option<(Association, String)>,
     vector_display: VectorDisplay,
@@ -312,6 +312,7 @@ pub struct DesktopApp {
     viewport_raster: viewport_raster::ViewportRaster,
     last_pick: Option<PickResult>,
     focus_marker: Option<key_answers::FocusMarker>,
+    key_answers_cache: key_answers::AnswersCache,
     slice_drag: slice_handle::SliceDragState,
     wgpu_adapter_summary: String,
     wgpu_available: bool,
@@ -493,6 +494,7 @@ impl DesktopApp {
             viewport_raster: viewport_raster::ViewportRaster::default(),
             last_pick: None,
             focus_marker: None,
+            key_answers_cache: key_answers::AnswersCache::default(),
             slice_drag: slice_handle::SliceDragState::default(),
             wgpu_adapter_summary,
             wgpu_available,
@@ -878,6 +880,7 @@ impl DesktopApp {
                     }
                     self.outline
                         .sync_source_generation(dataset.source_generation);
+                    self.outline.clear_edit_history();
 
                     if self.resume_macro_source(
                         &path,
@@ -1168,10 +1171,12 @@ impl DesktopApp {
                 return;
             }
         };
+        let revision = graph.revision;
         if let Err(err) = self
             .jobs
             .submit_graph_run(label, graph, dataset, quality, time_frame, delay)
         {
+            self.outline.mark_failed(revision, err.to_string());
             self.status_banner = Some((format!("Failed to queue graph job: {err}"), true));
             self.show_model_without_filters();
         }
@@ -1203,6 +1208,8 @@ impl DesktopApp {
             .is_none_or(|prior| !Arc::ptr_eq(prior, &dataset))
         {
             self.last_pick = None;
+            self.focus_marker = None;
+            self.camera_undo.clear();
         }
         self.active_dataset = Some(dataset);
     }
@@ -1239,7 +1246,12 @@ impl DesktopApp {
             .as_ref()
             .map(|committed| Arc::clone(&committed.output));
         let mut look = self.scene_look();
-        let shown = filter_chain::chosen_layers(&look.outline, &source, outputs.as_deref());
+        let shown = filter_chain::chosen_layers(
+            &look.outline,
+            &source,
+            outputs.as_deref(),
+            look.field.as_ref(),
+        );
         if let Some(mesh) = &shown.shown {
             look.colors = self.resolved_color_transfer(mesh);
         }
@@ -1254,6 +1266,13 @@ impl DesktopApp {
         let snap = filter_chain::with_outlines(snap, self.undeformed_outlines());
         let snap = self.show_inside(snap);
         let snap = self.picture_view.finish(snap);
+        if self
+            .render_snapshot
+            .as_ref()
+            .is_some_and(|prior| !Arc::ptr_eq(&prior.dataset, &snap.dataset))
+        {
+            self.focus_marker = None;
+        }
         self.active_field = snap.active_field.clone();
         self.render_snapshot = Some(snap);
         self.last_pick = None;
@@ -1605,8 +1624,7 @@ impl DesktopApp {
                 self.perform_undo();
             }
             PaletteCommand::RedoGraph => {
-                self.outline.redo();
-                self.rebuild_render_snapshot();
+                self.perform_redo();
             }
             PaletteCommand::CycleActiveField => self.cycle_active_field(),
             PaletteCommand::ToggleVelocityGlyphs => {
@@ -2418,6 +2436,7 @@ impl DesktopApp {
 struct PendingUiActions {
     add_filter: Option<&'static str>,
     run_quality: Option<RenderQuality>,
+    derivative_field: Option<(Association, String)>,
     open_modal: bool,
     cancel_job: bool,
     reset_camera: bool,
@@ -2447,6 +2466,7 @@ struct DesktopTabViewer<'a> {
     area_state: &'a mut work_areas::AreaState,
     pipeline_status: &'a mut PipelineStatusState,
     verification_panel: &'a mut VerificationPanelState,
+    shown_project: Option<&'a Path>,
     comparison_panel: &'a mut ComparisonPanelState,
     proposal_review: &'a mut ProposalReviewState,
     source_path: Option<&'a PathBuf>,
@@ -2481,6 +2501,7 @@ struct DesktopTabViewer<'a> {
     texture: Option<viewport_raster::ViewTexture>,
     last_pick: &'a mut Option<PickResult>,
     focus_marker: &'a mut Option<key_answers::FocusMarker>,
+    key_answers_cache: &'a mut key_answers::AnswersCache,
     slice_drag: &'a mut slice_handle::SliceDragState,
     wgpu_adapter_summary: &'a str,
     a11y: &'a mut A11yAudit,
@@ -2620,6 +2641,7 @@ impl eframe::App for DesktopApp {
                 area_state: &mut self.area_state,
                 pipeline_status: &mut self.pipeline_status,
                 verification_panel: &mut self.verification_panel,
+                shown_project: self.shown_run.as_ref().map(shown_run::ShownRun::project),
                 comparison_panel: &mut self.comparison_panel,
                 proposal_review: &mut self.proposal_review,
                 source_path: self.source_path.as_ref(),
@@ -2660,6 +2682,7 @@ impl eframe::App for DesktopApp {
                 picture_view: &mut self.picture_view,
                 last_pick: &mut self.last_pick,
                 focus_marker: &mut self.focus_marker,
+                key_answers_cache: &mut self.key_answers_cache,
                 slice_drag: &mut self.slice_drag,
                 wgpu_adapter_summary: &self.wgpu_adapter_summary,
                 a11y: &mut self.a11y,
@@ -2735,7 +2758,9 @@ impl eframe::App for DesktopApp {
         if let Some(id) = actions.add_filter {
             self.add_default_filter(id);
         }
-        if let Some(quality) = actions.run_quality {
+        if let Some(field) = actions.derivative_field {
+            self.run_filter_edit(Some(field));
+        } else if let Some(quality) = actions.run_quality {
             self.run_pipeline_with_options(
                 quality,
                 None,

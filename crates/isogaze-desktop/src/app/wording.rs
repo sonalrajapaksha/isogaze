@@ -26,7 +26,11 @@ pub(crate) fn field_display_name(raw_name: &str) -> String {
     }
     if let Some(stem) = raw_name.strip_suffix("_gradient") {
         let base_unit = field_unit(stem);
-        let base = review_text::readable_parameter(stem, base_unit);
+        let base = if stem == "U" {
+            "Velocity".into()
+        } else {
+            review_text::readable_parameter(stem, base_unit)
+        };
         return match base_unit {
             Some("m/s") => format!("{base} gradient (1/s)"),
             Some(u) => format!("{base} gradient ({u}/m)"),
@@ -58,10 +62,11 @@ pub(crate) fn field_tooltip(field: &Field) -> String {
         Association::Point => "Point field",
         Association::Cell => "Cell field",
     };
-    let kind = if field.components == 1 {
-        "scalar".to_owned()
-    } else {
-        format!("{}-component vector", field.components)
+    let kind = match field.components {
+        1 => "scalar".to_owned(),
+        3 => "three-component vector".to_owned(),
+        9 if field.name.ends_with("_gradient") => "3 × 3 tensor".to_owned(),
+        count => format!("{count}-component field"),
     };
     format!(
         "{} · {association}, {kind}",
