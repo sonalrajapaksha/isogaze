@@ -75,6 +75,16 @@ impl<'a> TemporalFlow<'a> {
         Ok(add(first, scale(sub(last, first), fraction)))
     }
 
+    pub fn seeds_at(
+        &self,
+        seeds: Seeds,
+        time: f64,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Vec<Point>, FlowError> {
+        let (frame, _) = self.bracket(time)?;
+        seed_points(seeds, &self.velocities[frame], &cancelled)
+    }
+
     pub fn pathlines(
         &self,
         seeds: Seeds,

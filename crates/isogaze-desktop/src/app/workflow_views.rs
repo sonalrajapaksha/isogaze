@@ -2,6 +2,7 @@ use super::*;
 
 impl DesktopTabViewer<'_> {
     pub(super) fn ui_plot(&mut self, ui: &mut egui::Ui) {
+        self.ui_field_charts(ui);
         let hook_ctx = HookContext {
             source_path: self.source_path,
             opened_source: self.opened_source,

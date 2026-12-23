@@ -152,6 +152,24 @@ impl DesktopTabViewer<'_> {
                     ui.add(egui::DragValue::new(maximum).speed(0.5));
                 });
             }
+            Operation::Streamlines {
+                field,
+                association,
+                seeds,
+                options,
+            } => {
+                let mesh = edited
+                    .inputs
+                    .first()
+                    .and_then(|id| {
+                        self.committed_outputs
+                            .and_then(|snapshot| snapshot.output.get(id))
+                            .and_then(ExecutionOutput::dataset)
+                            .map(Arc::as_ref)
+                    })
+                    .or(self.active_dataset.map(Arc::as_ref));
+                super::streamlines::settings(ui, mesh, association, field, seeds, options);
+            }
             Operation::Probe { point } => {
                 ui.horizontal_wrapped(|ui| {
                     ui.label("XYZ:");

@@ -54,15 +54,18 @@ use crate::workspace::{
 
 mod arrivals;
 mod catalog_view;
+mod charts;
 mod chrome;
 mod color_controls;
 mod dialogs;
 mod filter_chain;
+mod flow_view;
 mod inspector;
 mod persistence;
 mod pipeline_view;
 mod project_notices;
 mod shown_run;
+mod streamlines;
 mod transport;
 mod viewport;
 mod viewport_raster;
@@ -259,10 +262,13 @@ pub struct DesktopApp {
     vector_display: VectorDisplay,
     colormap: ColorTransfer,
     color_editor: color_controls::ColorEditor,
+    chart_panel: charts::ChartPanel,
+    flow_view: flow_view::FlowView,
     representation: RepresentationMode,
     show_velocity_glyphs: bool,
     cut_open: bool,
     contours_inside: bool,
+    streamlines_inside: bool,
     outline_cache: OutlineCache,
     fit_next_picture: bool,
     shown_run: Option<shown_run::ShownRun>,
@@ -424,10 +430,13 @@ impl DesktopApp {
             vector_display: VectorDisplay::Magnitude,
             colormap: ColorTransfer::default(),
             color_editor: color_controls::ColorEditor::default(),
+            chart_panel: charts::ChartPanel::default(),
+            flow_view: flow_view::FlowView::default(),
             representation: RepresentationMode::SurfaceWithEdges,
             show_velocity_glyphs: false,
             cut_open: true,
             contours_inside: true,
+            streamlines_inside: true,
             outline_cache: OutlineCache::default(),
             fit_next_picture: false,
             shown_run: None,
@@ -1147,7 +1156,26 @@ impl DesktopApp {
         } else {
             snap
         };
+        let snap = snap.show_streamlines(&cuts, &mut self.outline_cache, self.streamlines_inside);
         let snap = filter_chain::with_layers(snap, layers);
+        let source_generation = snap.source_generation;
+        let snap = if let Some(geometry) = self.flow_view.displayed_geometry(
+            self.time.display_state().displayed_time,
+            self.time.series(),
+            source_generation,
+        ) {
+            let cut_open = self.cut_open
+                && cuts.values().any(
+                    |output| matches!(output, ExecutionOutput::Slice(slice) if !slice.is_empty()),
+                );
+            snap.with_temporal_flow(
+                Arc::new(geometry),
+                &mut self.outline_cache,
+                self.streamlines_inside && !cut_open,
+            )
+        } else {
+            snap
+        };
         self.active_field = snap.active_field.clone();
         self.render_snapshot = Some(snap);
         self.last_pick = None;
@@ -2289,10 +2317,14 @@ struct DesktopTabViewer<'a> {
     vector_display: &'a mut VectorDisplay,
     colormap: &'a mut ColorTransfer,
     color_editor: &'a mut color_controls::ColorEditor,
+    chart_panel: &'a mut charts::ChartPanel,
+    flow_view: &'a mut flow_view::FlowView,
+    budgets: Result<Arc<isogaze_core::admission::ProductBudgets>, String>,
     representation: &'a mut RepresentationMode,
     show_velocity_glyphs: &'a mut bool,
     cut_open: &'a mut bool,
     contours_inside: &'a mut bool,
+    streamlines_inside: &'a mut bool,
     render_snapshot: Option<&'a Arc<RenderSnapshot>>,
     texture: Option<viewport_raster::ViewTexture>,
     software_reason: Option<&'a str>,
@@ -2391,6 +2423,7 @@ impl eframe::App for DesktopApp {
         self.handle_dropped_files(&ctx);
         self.poll_native_open();
         self.poll_job_events();
+        self.poll_color_range(&ctx);
         self.tick_autosave(now);
         self.watch_projects(&ctx);
         self.guard_close(&ctx);
@@ -2458,10 +2491,14 @@ impl eframe::App for DesktopApp {
                     vector_display: &mut self.vector_display,
                     colormap: &mut self.colormap,
                     color_editor: &mut self.color_editor,
+                    chart_panel: &mut self.chart_panel,
+                    flow_view: &mut self.flow_view,
+                    budgets: self.jobs.budgets_result(),
                     representation: &mut self.representation,
                     show_velocity_glyphs: &mut self.show_velocity_glyphs,
                     cut_open: &mut self.cut_open,
                     contours_inside: &mut self.contours_inside,
+                    streamlines_inside: &mut self.streamlines_inside,
                     render_snapshot: self.render_snapshot.as_ref(),
                     texture: self.viewport_raster.shown,
                     software_reason: self.viewport_raster.software_reason.as_deref(),

@@ -69,6 +69,7 @@ impl DesktopTabViewer<'_> {
             }
 
             self.ui_color_controls(ui, ctx);
+            self.ui_temporal_flow(ui);
 
             let rep_resp = egui::ComboBox::from_id_salt("rep_combo")
                 .selected_text(self.representation.label())
@@ -96,6 +97,18 @@ impl DesktopTabViewer<'_> {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 if ui_control(ui, "Slice", ControlKind::Key, true).clicked() {
                     self.actions.add_filter = Some("slice");
+                }
+                let can_trace = self.active_dataset.is_some_and(|mesh| {
+                    super::streamlines::velocity_field(mesh).is_some()
+                        && mesh
+                            .cells
+                            .types
+                            .iter()
+                            .any(|kind| matches!(kind, 10 | 12..=14))
+                });
+                if ui_control(ui, "Streamlines", ControlKind::Key, can_trace).clicked() {
+                    self.actions.add_filter = Some("streamlines");
+                    self.actions.run_quality = Some(RenderQuality::Exact);
                 }
                 if ui_control(ui, "Reset [R]", ControlKind::Key, true).clicked() {
                     self.actions.reset_camera = true;
@@ -135,6 +148,12 @@ impl DesktopTabViewer<'_> {
                     self.actions.rebuild_snapshot = true;
                 }
 
+                if ui
+                    .checkbox(self.streamlines_inside, "See streamlines inside")
+                    .changed()
+                {
+                    self.actions.rebuild_snapshot = true;
+                }
                 if ui.button("Cancel [X]").clicked() {
                     self.actions.cancel_job = true;
                 }
@@ -268,6 +287,18 @@ impl DesktopTabViewer<'_> {
                         .unwrap_or(f32::NAN),
                 )
                 .paint(&painter, axis, palette, &[&labels[0], &labels[1]], font);
+            }
+            if let Some(world) = self.chart_panel.marker(self.source_path)
+                && let Some(snapshot) = self.render_snapshot
+                && let Some([x, y]) = crate::render::world_projection(
+                    self.camera,
+                    snapshot,
+                    [resp.rect.width(), resp.rect.height()],
+                )(world)
+            {
+                let position = resp.rect.min + egui::vec2(x, y);
+                ui.painter_at(resp.rect)
+                    .circle_stroke(position, 7.0, (2.0, palette.accent));
             }
             let [width, height] = tex.size;
             if width >= 80 && height >= 80 {

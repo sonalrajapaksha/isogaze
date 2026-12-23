@@ -45,6 +45,14 @@ pub struct FilterSpec {
 
 pub const FILTER_CATALOG: &[FilterSpec] = &[
     FilterSpec {
+        id: "streamlines",
+        label: "Streamlines",
+        synonyms: "flow velocity trace inlet path",
+        allowed_input: "three-component point or cell velocity on solid cells",
+        cost_class: "High",
+        notes: "Trace flow in both directions from point, line, plane, sphere or inlet seeds.",
+    },
+    FilterSpec {
         id: "surface",
         label: "Extract Surface",
         synonyms: "boundary shell faces exterior",
@@ -720,6 +728,9 @@ pub fn node_summary(node: &Node) -> String {
             "#{} Threshold '{}' [{:.2}, {:.2}]",
             node.id.0, field, minimum, maximum
         ),
+        Operation::Streamlines { field, .. } => {
+            format!("#{} Streamlines '{}'", node.id.0, field)
+        }
         Operation::Probe { point } => format!(
             "#{} Probe [{:.2}, {:.2}, {:.2}]",
             node.id.0, point[0], point[1], point[2]

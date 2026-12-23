@@ -10,7 +10,7 @@ use isogaze_core::{
 use std::sync::Arc;
 
 const CREASE_DEGREES: f64 = 30.0;
-const MODEL_OUTLINE: [u8; 3] = [128, 132, 138];
+pub(super) const MODEL_OUTLINE: [u8; 3] = [128, 132, 138];
 
 #[derive(Default)]
 pub struct OutlineCache {
@@ -19,7 +19,7 @@ pub struct OutlineCache {
 }
 
 impl OutlineCache {
-    fn of(&mut self, dataset: &Dataset) -> &[[u64; 2]] {
+    pub(super) fn of(&mut self, dataset: &Dataset) -> &[[u64; 2]] {
         let is_known = self
             .mesh
             .as_ref()

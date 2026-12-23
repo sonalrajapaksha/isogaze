@@ -123,6 +123,23 @@ impl Projection {
     }
 }
 
+pub fn world_projection(
+    camera: &Camera,
+    snapshot: &crate::RenderSnapshot,
+    size: [f32; 2],
+) -> impl Fn([f64; 3]) -> Option<[f32; 2]> {
+    let picture = size.map(|side| side.round().max(1.0) as usize);
+    let projection = Projection::new(camera, snapshot.radius, picture);
+    let origin = snapshot.origin_f64;
+    move |point| {
+        let [x, y, _] = projection.pixel(std::array::from_fn(|i| (point[i] - origin[i]) as f32))?;
+        Some([
+            x * size[0] / picture[0] as f32,
+            y * size[1] / picture[1] as f32,
+        ])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

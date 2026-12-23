@@ -8,6 +8,7 @@ pub mod adapter;
 pub mod admission;
 pub mod autosave;
 pub mod catalog;
+pub mod chart;
 pub mod confinement;
 pub mod execution;
 pub mod export;
@@ -40,7 +41,18 @@ pub mod workflow;
 
 pub const SCHEMA_VERSION: u32 = 1;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    schemars::JsonSchema,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum Association {
     Point,
     Cell,

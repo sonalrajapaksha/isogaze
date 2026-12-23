@@ -308,6 +308,7 @@ fn a_project_keeps_its_filter_chain_and_an_older_project_still_opens() {
                 value: 0.1 + 135.0,
             },
         }],
+        inputs: [(4, 3)].into(),
         hidden: vec![4],
         removed: vec![5],
     };

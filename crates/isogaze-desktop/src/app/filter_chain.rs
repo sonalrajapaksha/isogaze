@@ -78,6 +78,15 @@ pub(super) fn default_operation(id: &str, input: Option<&Dataset>) -> Option<Ope
                 .and_then(dataset_bounds)
                 .map_or([0.5; 3], |bounds| bounds.centroid),
         },
+        "streamlines" => {
+            let (association, field) = input.and_then(streamlines::velocity_field)?;
+            Operation::Streamlines {
+                field,
+                association,
+                seeds: Default::default(),
+                options: Default::default(),
+            }
+        }
         _ => return None,
     })
 }
@@ -110,6 +119,10 @@ impl DesktopApp {
             .and_then(|node| self.dataset_of(node))
             .or_else(|| self.active_dataset.clone());
         let Some(operation) = default_operation(id, input.as_deref()) else {
+            self.status_banner = Some((
+                "Open a solid dataset with a three-component velocity field.".into(),
+                true,
+            ));
             return;
         };
         match self.outline.add_filter(operation) {
@@ -250,8 +263,9 @@ impl DesktopApp {
         };
         for (id, dataset) in visible.into_iter().skip(1) {
             match committed.output.get(&id) {
-                Some(output @ (ExecutionOutput::Slice(_) | ExecutionOutput::Contour(_)))
-                    if self.outline.input_of(id) == Some(base) =>
+                Some(output)
+                    if belongs_to_the_main_picture(output)
+                        && self.outline.input_of(id) == Some(base) =>
                 {
                     picture.cuts.insert(id, output.clone());
                 }
@@ -267,6 +281,14 @@ pub(super) struct Picture {
     pub(super) shown: Option<Arc<Dataset>>,
     pub(super) cuts: GraphOutputs,
     pub(super) layers: Vec<Arc<Dataset>>,
+}
+
+fn belongs_to_the_main_picture(output: &ExecutionOutput) -> bool {
+    match output {
+        ExecutionOutput::Slice(_) | ExecutionOutput::Contour(_) => true,
+        ExecutionOutput::Filtered(filtered) => filtered.filter == "streamlines",
+        _ => false,
+    }
 }
 
 fn without_cells(dataset: &Dataset) -> Dataset {
