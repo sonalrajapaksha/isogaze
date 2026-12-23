@@ -10,6 +10,12 @@ On safe-open, validate source/graph descriptors without launching scripts, plugi
 
 Case documents carry their own version, separate from the manifest schema. Readers accept versions 1 and 2 and refuse others by name. A solve artifact stores the exact case document of either version under `provenance.case`. For a version 2 case it also stores `provenance.mesh_sha256`, the digest of the source mesh, because the document names regions without identifying the mesh. A version 1 artifact has no such field. [Case document](../pipeline/connectors.md#case-document)
 
+## Dataset hash
+
+The SHA-256 of an open dataset belongs to the values that were read. Isogaze compares the size, times and identity of each file before and after it hashes and reads the dataset. For a `.pvd` collection this covers the collection and every frame. If a file changed, Isogaze reads again, three times at most, and then refuses with a message that names the dataset. A project run and an export report the hash of the dataset that they read.
+
+On Windows the check uses only the size and times. A program that replaces a file and keeps all of these is not detected there.
+
 ## Stage store
 
 `isogaze run project.json` keeps the output of each stage in `project.json.stages` beside the manifest.

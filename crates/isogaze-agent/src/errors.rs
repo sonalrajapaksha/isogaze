@@ -291,6 +291,7 @@ impl ToolError {
             error => Self::new(
                 match error {
                     WorkflowError::Cancelled => ErrorCode::Cancelled,
+                    WorkflowError::SourceChanged { .. } => ErrorCode::SourceChanged,
                     WorkflowError::UnsupportedSourceExtension { .. } => ErrorCode::Unsupported,
                     WorkflowError::UnexpectedOutputs | WorkflowError::Publication(_) => {
                         ErrorCode::ToolFailed
