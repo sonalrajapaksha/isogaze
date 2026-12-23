@@ -1685,7 +1685,11 @@ impl DesktopApp {
             }
         }
         if let Some(f) = zoom_factor {
-            self.camera.zoom(f);
+            let radius = self
+                .render_snapshot
+                .as_ref()
+                .map_or(1.0, |snap| snap.radius);
+            self.camera.zoom(f, radius);
             self.viewport_raster.last_motion = Some(Instant::now());
             self.render_dirty = true;
             if self.audit_events {
