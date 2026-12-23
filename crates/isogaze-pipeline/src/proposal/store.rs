@@ -409,7 +409,11 @@ impl ProposalStore {
                 continue;
             }
             let mut audit = Audit::open(&self.manifest, ProposalAction::Recover, &proposal.id)
-                .map_err(ProposalError::Journal)?;
+                .map_err(|source| ProposalError::DecisionNotJournaled {
+                    id: proposal.id.clone(),
+                    state: proposal.status.name(),
+                    source,
+                })?;
             if approved {
                 finished.push(self.finish(record, &mut audit)?);
             } else {

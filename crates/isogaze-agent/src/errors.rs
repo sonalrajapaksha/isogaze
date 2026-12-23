@@ -85,6 +85,7 @@ impl ToolError {
             | ProposalError::Abandoned { .. }
             | ProposalError::Damaged { .. }
             | ProposalError::Journal(_)
+            | ProposalError::DecisionNotJournaled { .. }
             | ProposalError::Locked(_)
             | ProposalError::ProjectJournal(_) => ErrorCode::ToolFailed,
         };

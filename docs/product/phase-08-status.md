@@ -275,6 +275,7 @@ The check of the merged branch found these defects. A test failed before each ch
 | Medium | If a dataset was replaced while it was opened, the recorded SHA-256 could belong to other values. A collection of several files had the same defect, and so did the hash in a project run | The files are compared before and after the read. Isogaze reads again, or refuses |
 | Low | A value picked while a new time step was computed stayed on the new picture | A new picture clears the value |
 | Low | A relink finished an interrupted approval without a message | It reports the approval, also if the relink is refused |
+| Low | If the journal could not be written while a stored decision was missing in it, the message said "nothing was decided" | The message names the proposal and its stored state |
 
 The agent export has the same change as the project run, without its own test.
 
