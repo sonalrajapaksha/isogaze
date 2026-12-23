@@ -726,7 +726,14 @@ fn evaluate(term: &Term, place: &impl Place) -> Value {
             Value::Number(value) => Value::Number(-value),
             Value::Vector(value) => Value::Vector(value.map(|part| -part)),
         },
-        Term::Not(term) => Value::Number(truth(number(term) == 0.0)),
+        Term::Not(term) => {
+            let value = number(term);
+            Value::Number(if value.is_nan() {
+                f64::NAN
+            } else {
+                truth(value == 0.0)
+            })
+        }
         Term::Binary(operator, terms) => {
             let [left, right] = [&terms[0], &terms[1]].map(|term| evaluate(term, place));
             join(*operator, left, right)
@@ -767,7 +774,12 @@ fn evaluate(term: &Term, place: &impl Place) -> Value {
         }
         Term::If(terms) => {
             let condition = number(&terms[0]);
-            evaluate(&terms[if condition != 0.0 { 1 } else { 2 }], place)
+            let chosen = evaluate(&terms[if condition != 0.0 { 1 } else { 2 }], place);
+            match chosen {
+                Value::Number(_) if condition.is_nan() => Value::Number(f64::NAN),
+                Value::Vector(_) if condition.is_nan() => Value::Vector([f64::NAN; 3]),
+                chosen => chosen,
+            }
         }
         Term::Vector(terms) => Value::Vector([&terms[0], &terms[1], &terms[2]].map(number)),
         Term::Dot(terms) => Value::Number(dot(vector(&terms[0]), vector(&terms[1]))),
@@ -895,6 +907,28 @@ mod tests {
             Value::Vector([9.5, 1.0, 12.0])
         );
         assert_eq!(value("if(0, U, coords)"), Value::Vector([1.0, 2.0, 3.0]));
+    }
+
+    #[test]
+    fn a_condition_that_is_not_a_number_gives_no_number() {
+        for text in [
+            "if(sqrt(-1), 1, 2)",
+            "if(sqrt(-1) > 0, 1, 2)",
+            "if(!(sqrt(-1) > 0), 1, 2)",
+            "!sqrt(-1)",
+            "!(0 / 0 == 1)",
+        ] {
+            let Value::Number(found) = value(text) else {
+                panic!("{text} is not a number");
+            };
+            assert!(found.is_nan(), "{text}: {found}");
+        }
+        let Value::Vector(found) = value("if(sqrt(-1), U, coords)") else {
+            panic!("the shape of the branches was lost");
+        };
+        assert!(found.iter().all(|part| part.is_nan()));
+        assert_eq!(value("!0"), Value::Number(1.0));
+        assert_eq!(value("!2"), Value::Number(0.0));
     }
 
     #[test]

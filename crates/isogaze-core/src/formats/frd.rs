@@ -236,6 +236,7 @@ fn real(value: &str) -> Result<f64, FormatError> {
 }
 
 struct Step {
+    mode: Option<u32>,
     increment: u32,
     step: u32,
     time: f64,
@@ -383,6 +384,7 @@ pub(super) fn parse_frames(bytes: &[u8], generation: u64) -> Result<Vec<FrdFrame
     let mut nodes = false;
     let mut cells = false;
     let mut identity = None;
+    let mut mode = None;
     let mut scalar_count = 0;
     loop {
         let row = input.line()?.trim();
@@ -415,17 +417,23 @@ pub(super) fn parse_frames(bytes: &[u8], generation: u64) -> Result<Vec<FrdFrame
                 let step: u32 = parse(columns.next().ok_or(INVALID)?)?;
                 identity = Some((step, increment));
             }
+            Some("1PMODE") if cells => {
+                mode = Some(parse(columns.next().ok_or(INVALID)?)?);
+            }
             Some("100CL" | "100C") if cells => {
                 let number: u32 = parse(columns.next().ok_or(INVALID)?)?;
                 let time = real(columns.next().ok_or(INVALID)?)?;
                 let (step, increment) = identity.take().unwrap_or((number, 0));
+                let mode = mode.take();
                 if !steps.last().is_some_and(|last| {
-                    (last.step, last.increment) == (step, increment) && last.time == time
+                    (last.step, last.increment, last.mode) == (step, increment, mode)
+                        && last.time == time
                 }) {
                     if steps.len() == MAX_FRAMES {
                         return Err(FormatError::Limit);
                     }
                     steps.push(Step {
+                        mode,
                         step,
                         increment,
                         time,
@@ -441,7 +449,10 @@ pub(super) fn parse_frames(bytes: &[u8], generation: u64) -> Result<Vec<FrdFrame
                 )?;
             }
             Some("9999") if identity.is_none() => break,
-            Some(record) if record.starts_with("1U") || record == "1C" => {}
+            Some(record)
+                if record.starts_with("1U")
+                    || record == "1C"
+                    || (record.starts_with("1P") && record != "1PSTEP") => {}
             None => {}
             _ => return Err(INVALID),
         }

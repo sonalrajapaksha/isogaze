@@ -23,6 +23,7 @@ use thiserror::Error;
 use crate::{
     Association, SCHEMA_VERSION,
     graph::CancellationToken,
+    operators::SliceResult,
     project::{PreviewProject, QualityMode, sha256_bytes, sha256_file},
     workflow::WorkflowOutputs,
 };
@@ -208,20 +209,22 @@ pub fn export_slice_csv(
     cancellation: &CancellationToken,
 ) -> Result<ExportArtifact, ExportError> {
     ensure_exact(outputs)?;
-    if outputs.slice.polygons.is_empty() {
-        return Err(ExportError::EmptyData { kind: "slice" });
-    }
-    let bytes = render_slice_csv(outputs);
+    let slice = outputs
+        .slice
+        .as_ref()
+        .filter(|slice| !slice.polygons.is_empty())
+        .ok_or(ExportError::EmptyData { kind: "slice" })?;
+    let bytes = render_slice_csv(slice);
     let provenance = build_provenance(
         outputs,
         project,
         source_sha256,
-        &outputs.slice.field_name,
-        outputs.slice.source_association,
-        format!("{:?}", outputs.slice.source_dtype),
+        &slice.field_name,
+        slice.source_association,
+        format!("{:?}", slice.source_dtype),
         None,
         None,
-        outputs.slice.points.len(),
+        slice.points.len(),
     );
     stage_verify_and_commit(
         dest.as_ref(),
@@ -545,20 +548,20 @@ fn render_history_csv(outputs: &WorkflowOutputs) -> Vec<u8> {
     csv.into_bytes()
 }
 
-fn render_slice_csv(outputs: &WorkflowOutputs) -> Vec<u8> {
+fn render_slice_csv(slice: &SliceResult) -> Vec<u8> {
     let mut csv =
         String::from("polygon_index,cell_index,vertex_index,x,y,z,value,field,association,dtype\n");
-    let field = csv_escape(&outputs.slice.field_name);
-    let (assoc, dtype) = if outputs.slice.field_name.is_empty() {
+    let field = csv_escape(&slice.field_name);
+    let (assoc, dtype) = if slice.field_name.is_empty() {
         ("", String::new())
     } else {
-        let assoc = match outputs.slice.source_association {
+        let assoc = match slice.source_association {
             Association::Point => "point",
             Association::Cell => "cell",
         };
-        (assoc, format!("{:?}", outputs.slice.source_dtype))
+        (assoc, format!("{:?}", slice.source_dtype))
     };
-    for (poly_idx, poly) in outputs.slice.polygons.iter().enumerate() {
+    for (poly_idx, poly) in slice.polygons.iter().enumerate() {
         for (v_idx, pt) in poly.points.iter().enumerate() {
             let value = poly
                 .values

@@ -328,8 +328,9 @@ impl DesktopHooks for CoreWorkflowHooks {
             );
         }
 
-        if let Some(snap) = ctx.workflow_outputs {
-            let slice = &snap.output.slice;
+        if let Some(snap) = ctx.workflow_outputs
+            && let Some(slice) = &snap.output.slice
+        {
             let range = slice.value_range();
             let mean = slice.area_weighted_mean();
             ui.separator();
@@ -513,31 +514,39 @@ impl DesktopHooks for CoreWorkflowHooks {
                         "Committed Workflow Outputs (rev {})",
                         snap.revision
                     ));
-                    ui.monospace(format!(
-                        "Surface: {} faces, area={:.6}",
-                        o.surface.faces.len(),
-                        o.surface.total_area
-                    ));
-                    ui.monospace(format!(
-                        "Slice '{}': {} polys, area={:.6}, mean={:?}",
-                        o.slice.field_name,
-                        o.slice.polygons.len(),
-                        o.slice.area,
-                        o.slice.area_weighted_mean()
-                    ));
-                    ui.monospace(format!(
-                        "Contour '{}'={:.3}: {} polys, area={:.6}",
-                        o.contour.field_name,
-                        o.contour.isovalue,
-                        o.contour.polygons.len(),
-                        o.contour.area
-                    ));
-                    ui.monospace(format!(
-                        "Threshold '{}': {} cells (skipped_nan={})",
-                        o.threshold.field_name,
-                        o.threshold.selected_cell_indices.len(),
-                        o.threshold.skipped_non_finite
-                    ));
+                    if let Some(surface) = &o.surface {
+                        ui.monospace(format!(
+                            "Surface: {} faces, area={:.6}",
+                            surface.faces.len(),
+                            surface.total_area
+                        ));
+                    }
+                    if let Some(slice) = &o.slice {
+                        ui.monospace(format!(
+                            "Slice '{}': {} polys, area={:.6}, mean={:?}",
+                            slice.field_name,
+                            slice.polygons.len(),
+                            slice.area,
+                            slice.area_weighted_mean()
+                        ));
+                    }
+                    if let Some(contour) = &o.contour {
+                        ui.monospace(format!(
+                            "Contour '{}'={:.3}: {} polys, area={:.6}",
+                            contour.field_name,
+                            contour.isovalue,
+                            contour.polygons.len(),
+                            contour.area
+                        ));
+                    }
+                    if let Some(threshold) = &o.threshold {
+                        ui.monospace(format!(
+                            "Threshold '{}': {} cells (skipped_nan={})",
+                            threshold.field_name,
+                            threshold.selected_cell_indices.len(),
+                            threshold.skipped_non_finite
+                        ));
+                    }
                     ui.monospace(format!(
                         "History '{}': {} samples, sample_mean={:?}, time_mean={:?}",
                         o.history.field_name,
@@ -846,11 +855,29 @@ mod tests {
 
         let token = CancellationToken::default();
         let exact_out = execute_workflow(&loaded.project, &source, 1, &token).unwrap();
-        assert!((exact_out.surface.total_area - 18.0).abs() < 1e-12);
-        assert!((exact_out.slice.area - 4.0).abs() < 1e-12);
-        assert!((exact_out.slice.area_weighted_mean().unwrap() - 128.0).abs() < 1e-12);
-        assert!((exact_out.contour.area - 1.0).abs() < 1e-12);
-        assert_eq!(exact_out.threshold.selected_cell_indices.len(), 8);
+        assert!((exact_out.surface.as_ref().unwrap().total_area - 18.0).abs() < 1e-12);
+        assert!((exact_out.slice.as_ref().unwrap().area - 4.0).abs() < 1e-12);
+        assert!(
+            (exact_out
+                .slice
+                .as_ref()
+                .unwrap()
+                .area_weighted_mean()
+                .unwrap()
+                - 128.0)
+                .abs()
+                < 1e-12
+        );
+        assert!((exact_out.contour.as_ref().unwrap().area - 1.0).abs() < 1e-12);
+        assert_eq!(
+            exact_out
+                .threshold
+                .as_ref()
+                .unwrap()
+                .selected_cell_indices
+                .len(),
+            8
+        );
         assert!((exact_out.history.time_weighted_mean().unwrap() - 121.75).abs() < 1e-12);
 
         // Exact export succeeds for Exact outputs and writes 4 verified artifacts.
