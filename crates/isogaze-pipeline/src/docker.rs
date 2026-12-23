@@ -6,7 +6,7 @@ use crate::{
 use isogaze_core::{
     graph::{CancellationToken, StageOperation},
     resources::{ContainmentPolicy, MeasuredOutcome, SupervisedOutcome, supervise_process_with_io},
-    sidecar::open_regular,
+    sidecar::{open_regular, read_regular},
 };
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
@@ -340,17 +340,18 @@ exit "$status""#,
             "Docker container creation",
         );
         if !matches!(&created, Ok((exit, _)) if successful(exit)) {
-            let mut remove = self.command(&config);
-            remove.args(["rm", "--force", name]);
-            let _ = bounded_command(
-                remove,
-                &CancellationToken::default(),
-                "Docker container removal",
-            );
-            let (_, detail) = created?;
-            return Err(SolveError::Failed(format!(
-                "container creation failed: {detail}"
-            )));
+            let removed = self.remove_container(&config, name);
+            let cause = match created {
+                Ok((_, detail)) => {
+                    SolveError::Failed(format!("container creation failed: {}", detail.trim()))
+                }
+                Err(error) => error,
+            };
+            let Err(left) = removed else {
+                return Err(cause);
+            };
+            job.staging.keep.store(true, Ordering::Relaxed);
+            return Err(SolveError::Failed(format!("{cause}. {left}")));
         }
 
         let mut attach = self.command(&config);
@@ -490,11 +491,17 @@ exit "$status""#,
             if !is_managed_staging_dir_name(&name) || !is_directory(&path)? {
                 continue;
             }
-            let lock_path = path.join(STAGING_LOCK_FILE);
-            if !is_file(&lock_path)? {
+            if !owns_staging(&path)? {
                 continue;
             }
-            let lock = open_regular(OpenOptions::new().read(true).write(true), &lock_path)?;
+            let lock = open_regular(
+                OpenOptions::new()
+                    .create(true)
+                    .truncate(false)
+                    .read(true)
+                    .write(true),
+                &path.join(STAGING_LOCK_FILE),
+            )?;
             match lock.try_lock() {
                 Ok(()) => {}
                 Err(TryLockError::WouldBlock) => {
@@ -532,6 +539,34 @@ fn has_type(path: &Path, expected: impl FnOnce(&fs::FileType) -> bool) -> io::Re
     }
 }
 
+fn owns_staging(path: &Path) -> io::Result<bool> {
+    let limit = STAGING_OWNER_MARKER.len() as u64;
+    match read_regular(&path.join(STAGING_OWNER_FILE), limit) {
+        Ok(Some(marker)) => Ok(marker == STAGING_OWNER_MARKER.as_bytes()),
+        Ok(None) => holds_only_its_lock(path),
+        Err(error) if error.kind() == io::ErrorKind::FileTooLarge => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+fn holds_only_its_lock(path: &Path) -> io::Result<bool> {
+    let mut locked = false;
+    for entry in fs::read_dir(path)? {
+        if entry?.file_name() != STAGING_LOCK_FILE {
+            return Ok(false);
+        }
+        locked = true;
+    }
+    Ok(locked)
+}
+
+fn remove_if_file(path: &Path) -> io::Result<()> {
+    if is_file(path)? {
+        fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
 fn remove_staging(path: &Path, lock: File) -> io::Result<()> {
     for name in ["input", "work", "docker"] {
         let child = path.join(name);
@@ -539,14 +574,10 @@ fn remove_staging(path: &Path, lock: File) -> io::Result<()> {
             fs::remove_dir_all(&child)?;
         }
     }
-    for name in ["solver.log", STAGING_OWNER_FILE] {
-        let child = path.join(name);
-        if is_file(&child)? {
-            fs::remove_file(&child)?;
-        }
-    }
+    remove_if_file(&path.join("solver.log"))?;
     drop(lock);
-    fs::remove_file(path.join(STAGING_LOCK_FILE))?;
+    remove_if_file(&path.join(STAGING_LOCK_FILE))?;
+    remove_if_file(&path.join(STAGING_OWNER_FILE))?;
     fs::remove_dir(path).map_err(|error| {
         io::Error::new(
             error.kind(),
@@ -568,13 +599,15 @@ pub(crate) fn is_managed_staging_dir_name(name: &str) -> bool {
 pub(crate) struct Staging {
     root: tempfile::TempDir,
     keep: AtomicBool,
-    _lock: File,
+    lock: Option<File>,
 }
 
 impl Drop for Staging {
     fn drop(&mut self) {
         if self.keep.load(Ordering::Relaxed) {
             self.root.disable_cleanup(true);
+        } else if let Some(lock) = self.lock.take() {
+            let _ = remove_staging(self.root.path(), lock);
         }
     }
 }
@@ -605,7 +638,7 @@ impl Staging {
         Ok(Self {
             root: tempdir,
             keep: AtomicBool::new(false),
-            _lock: lock,
+            lock: Some(lock),
         })
     }
 

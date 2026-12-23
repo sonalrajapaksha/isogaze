@@ -186,6 +186,8 @@ pub fn safe_open_pipeline_project(
             "found {} abandoned container staging directory(ies) from an interrupted run",
             abandoned_containers.len()
         ));
+    } else if let Some(description) = StageStore::describe_active_run(&store_path) {
+        warnings.push(description);
     }
     let mut interrupted_approvals = Vec::new();
     match ProposalStore::new(project_path).and_then(|proposals| proposals.list()) {

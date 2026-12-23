@@ -110,12 +110,7 @@ fn in_run_directory<T>(
         .prefix(RUN_DIR_PREFIX)
         .tempdir_in(env::temp_dir())?;
     fs::write(staging.path().join(RUN_OWNER_FILE), RUN_OWNER_MARKER)?;
-    let name = staging
-        .path()
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| SolveError::Failed("invalid run staging directory".into()))?;
-    store.set_active_run_dir(name)?;
+    store.set_active_run_dir(staging.path())?;
     let directory = staging.keep();
     let result = work(&directory);
     let _ = store.release_run_dir(&directory);
