@@ -55,8 +55,8 @@ impl DesktopTabViewer<'_> {
                 self.slice_drag.interact_and_paint(
                     ui,
                     resp.rect,
-                    *self.camera,
                     snapshot,
+                    project_on_texture(self.camera, snapshot, tex.size, resp.rect),
                     self.outline,
                     palette,
                 )
@@ -182,13 +182,9 @@ impl DesktopTabViewer<'_> {
 
             if let Some(marker) = self.focus_marker.as_ref()
                 && let Some(snapshot) = self.render_snapshot
-                && let Some([x, y]) = crate::render::world_projection(
-                    self.camera,
-                    snapshot,
-                    [resp.rect.width(), resp.rect.height()],
-                )(marker.position)
+                && let Some(position) =
+                    project_on_texture(self.camera, snapshot, tex.size, resp.rect)(marker.position)
             {
-                let position = resp.rect.min + egui::vec2(x, y);
                 let painter = ui.painter_at(resp.rect);
                 painter.circle_stroke(position, 8.0, (2.0, palette.accent));
                 painter.circle_filled(position, 2.5, palette.accent);
@@ -200,23 +196,34 @@ impl DesktopTabViewer<'_> {
                 painter.rect_filled(pill, 3.0, palette.panel);
                 painter.rect_stroke(pill, 3.0, (1.0, palette.accent), egui::StrokeKind::Inside);
                 painter.galley(pill_min + egui::vec2(5.0, 3.0), galley, palette.ink);
+                let dismiss = ui.interact(
+                    pill,
+                    ui.scope_id().with("dismiss key result marker"),
+                    egui::Sense::click(),
+                );
+                label_accesskit_node(ctx, dismiss.id, "Dismiss key result marker");
+                if dismiss.on_hover_text("Dismiss key result marker").clicked() {
+                    *self.focus_marker = None;
+                }
             }
 
-            if let Some(world) = self.chart_panel.marker(self.source_path)
+            if let Some(world) = self
+                .chart_panel
+                .marker(self.source_path, self.active_dataset)
                 && let Some(snapshot) = self.render_snapshot
-                && let Some([x, y]) = crate::render::world_projection(
-                    self.camera,
-                    snapshot,
-                    [resp.rect.width(), resp.rect.height()],
-                )(world)
+                && let Some(position) =
+                    project_on_texture(self.camera, snapshot, tex.size, resp.rect)(world)
             {
-                let position = resp.rect.min + egui::vec2(x, y);
                 let painter = ui.painter_at(resp.rect);
                 painter.circle_stroke(position, 7.0, (5.0, palette.panel));
                 painter.circle_stroke(position, 7.0, (2.0, palette.ink));
             }
             if let Some(snapshot) = self.render_snapshot {
-                self.paint_steady_particles(ui, resp.rect, snapshot);
+                self.paint_steady_particles(
+                    ui,
+                    resp.rect,
+                    project_on_texture(self.camera, snapshot, tex.size, resp.rect),
+                );
             }
             let [width, height] = tex.size;
             if width >= 80 && height >= 80 {
@@ -310,33 +317,41 @@ impl DesktopTabViewer<'_> {
     }
 
     fn viewport_trust_state(&self) -> TrustState<'_> {
-        trust_state_for_verification(self.showing_last_completed, &self.verification_panel.shown)
+        trust_state_for_verification(
+            self.showing_last_completed,
+            verification_for_view(self.verification_panel, self.shown_project),
+        )
     }
 }
 
 pub(super) fn verification_for_view<'a>(
     panel: &'a crate::verification_panel::VerificationPanelState,
-    _project: Option<&Path>,
+    project: Option<&Path>,
 ) -> Option<&'a crate::verification_panel::ShownReport> {
-    panel.shown.as_ref()
+    let project = project?;
+    (panel.project_path.as_deref() == Some(project))
+        .then_some(panel.shown.as_ref())
+        .flatten()
 }
 
 pub(super) fn project_on_texture(
     camera: &Camera,
     snapshot: &RenderSnapshot,
-    _texture_size: [usize; 2],
+    texture_size: [usize; 2],
     rect: egui::Rect,
 ) -> impl Fn([f64; 3]) -> Option<egui::Pos2> {
-    let project = crate::render::world_projection(camera, snapshot, [rect.width(), rect.height()]);
+    let size = texture_size.map(|side| side.max(1) as f32);
+    let project = crate::render::world_projection(camera, snapshot, size);
+    let scale = egui::vec2(rect.width() / size[0], rect.height() / size[1]);
     move |world| {
         let [x, y] = project(world)?;
-        Some(rect.min + egui::vec2(x, y))
+        Some(rect.min + egui::vec2(x * scale.x, y * scale.y))
     }
 }
 
 pub(super) fn trust_state_for_verification(
     showing_last_completed: bool,
-    shown: &Option<crate::verification_panel::ShownReport>,
+    shown: Option<&crate::verification_panel::ShownReport>,
 ) -> TrustState<'_> {
     if showing_last_completed {
         return TrustState::OutOfDate("last completed run");
@@ -429,7 +444,7 @@ mod trust_tests {
             report: Ok(sample_report(isogaze_verify::Verdict::Pass)),
         });
         assert_eq!(
-            trust_state_for_verification(false, &current),
+            trust_state_for_verification(false, current.as_ref()),
             TrustState::CheckedCurrent
         );
         let stale_case = Some(crate::verification_panel::ShownReport {
@@ -437,7 +452,7 @@ mod trust_tests {
             report: Ok(sample_report(isogaze_verify::Verdict::Pass)),
         });
         assert_eq!(
-            trust_state_for_verification(false, &stale_case),
+            trust_state_for_verification(false, stale_case.as_ref()),
             TrustState::OutOfDate("the inlet speed changed")
         );
     }

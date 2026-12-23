@@ -6,6 +6,12 @@ pub(super) struct ShownRun {
     signature: String,
 }
 
+impl ShownRun {
+    pub(super) fn project(&self) -> &Path {
+        &self.project
+    }
+}
+
 pub(super) struct OpeningRun {
     run: ShownRun,
     keeps_view: bool,

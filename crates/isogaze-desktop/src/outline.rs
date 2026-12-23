@@ -286,6 +286,7 @@ pub struct PipelineOutline {
     selected_node: Option<NodeId>,
     hidden: BTreeSet<NodeId>,
     undo_stack: Vec<Draft>,
+    edit_epoch: u64,
     redo_stack: Vec<Draft>,
     node_statuses: BTreeMap<NodeId, NodeStatus>,
     last_validation_error: Option<String>,
@@ -308,6 +309,7 @@ impl PipelineOutline {
             selected_node: None,
             hidden: BTreeSet::new(),
             undo_stack: Vec::new(),
+            edit_epoch: 0,
             redo_stack: Vec::new(),
             node_statuses: BTreeMap::new(),
             last_validation_error: None,
@@ -407,6 +409,10 @@ impl PipelineOutline {
 
     pub fn last_validation_error(&self) -> Option<&str> {
         self.last_validation_error.as_deref()
+    }
+
+    pub(crate) fn edit_epoch(&self) -> u64 {
+        self.edit_epoch
     }
 
     pub fn can_undo(&self) -> bool {
@@ -698,6 +704,7 @@ impl PipelineOutline {
 
     /// Removes all downstream filter nodes while preserving monotonic revision numbering.
     pub fn clear_filters(&mut self) {
+        self.edit_epoch += 1;
         self.draft_nodes
             .retain(|n| matches!(n.operation, Operation::Source { .. }));
         self.hidden.clear();
@@ -810,6 +817,7 @@ impl PipelineOutline {
     }
 
     fn push_undo(&mut self) {
+        self.edit_epoch += 1;
         self.undo_stack.push(self.draft());
         if self.undo_stack.len() > 64 {
             self.undo_stack.remove(0);
@@ -818,6 +826,7 @@ impl PipelineOutline {
     }
 
     fn restore_draft(&mut self, draft: Draft) {
+        self.edit_epoch += 1;
         self.draft_nodes = draft.nodes;
         self.hidden = draft.hidden;
         self.selected_node = draft.selected;

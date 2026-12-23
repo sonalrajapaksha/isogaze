@@ -182,9 +182,8 @@ impl DesktopApp {
                     emphasis_label(ui, "Isogaze", 20.0);
                     ui.separator();
                     let title = if self.project_name == "Isogaze Preview" {
-                        self.active_review_project
+                        self.source_path
                             .as_deref()
-                            .or(self.source_path.as_deref())
                             .and_then(Path::file_name)
                             .map_or_else(|| "No project".into(), |name| name.to_string_lossy())
                     } else {
