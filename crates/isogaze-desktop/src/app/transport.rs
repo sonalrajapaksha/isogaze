@@ -2,7 +2,7 @@ use super::chrome::{panel_palette, ui_control};
 use super::*;
 use crate::design::{
     Calibration, CellKind, Column, ControlKind, Icon, Metrics, ReviewCell, emphasis_label,
-    icon_button, review_table, time_slider,
+    icon_button, quiet_menu_button, review_table, time_slider,
 };
 
 impl DesktopApp {
@@ -383,7 +383,7 @@ impl DesktopApp {
                         {
                             self.seek_to_time_frame(index, time, request, Duration::ZERO);
                         }
-                        ui.menu_button("Time settings", |ui| {
+                        quiet_menu_button(ui, "Time", |ui| {
                             ui.checkbox(&mut self.time.looping, "Loop");
                             ui.horizontal(|ui| {
                                 ui.selectable_value(

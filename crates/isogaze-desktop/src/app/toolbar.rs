@@ -454,8 +454,9 @@ impl DesktopApp {
             self.render_dirty = true;
         }
 
-        self.ui_appearance(ui);
         quiet_menu_button(ui, "View", |ui| {
+            self.ui_appearance(ui);
+            ui.separator();
             if ui.button("Fit view [R]").clicked() {
                 if let Some(snap) = &self.render_snapshot {
                     self.camera.reset_to_bounds(snap.radius);
