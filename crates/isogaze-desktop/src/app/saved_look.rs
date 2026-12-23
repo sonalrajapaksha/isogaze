@@ -108,7 +108,7 @@ impl DesktopApp {
             smooth: self.picture_view.is_smooth,
             occlusion: self.picture_view.lighting.occlusion,
             shadows: self.picture_view.lighting.shadows,
-            camera: (self.shown_run.is_some() && !self.camera_is_not_fitted_yet())
+            camera: (self.stores_camera() && !self.camera_is_not_fitted_yet())
                 .then(|| self.camera.into()),
         };
         let json = serde_json::to_string(&look).map_err(|error| error.to_string())?;
@@ -175,8 +175,15 @@ impl DesktopApp {
         }
     }
 
-    pub(super) fn has_saved_camera(&self) -> bool {
+    fn stores_camera(&self) -> bool {
         self.shown_run.is_some()
+            || self.workflow_project.as_ref().is_some_and(|project| {
+                project.source_kind == isogaze_core::project::SourceKind::Imported
+            })
+    }
+
+    pub(super) fn has_saved_camera(&self) -> bool {
+        self.stores_camera()
             && self
                 .workflow_project
                 .as_ref()

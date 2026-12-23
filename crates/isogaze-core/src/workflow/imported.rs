@@ -1,0 +1,225 @@
+use super::*;
+use crate::{
+    adapter::{AdapterConfig, AdapterFormat, AdapterRequest, inspect_adapter, read_adapter},
+    admission::SourceEstimate,
+    formats::{DECODE_RESERVATION, Format, read_frd_frames, read_mesh},
+    project_source::{AdapterBlock, SourceSelection},
+    resources::Resources,
+    vtk_multiblock::MultiblockCatalog,
+    vtk_series::{Frame, SourceGeneration},
+};
+
+pub fn open_imported_source(
+    path: &Path,
+    selection: Option<&SourceSelection>,
+    budgets: &ProductBudgets,
+    cancellation: &CancellationToken,
+    generation: u64,
+) -> Result<(OpenedSource, SourceAdmission), WorkflowError> {
+    ProductBudgets::check_cancelled(cancellation)?;
+    let format = Format::detect(path).ok_or_else(|| unsupported(path))?;
+    let mut selection = match selection {
+        Some(selection) => selection.clone(),
+        None => match AdapterFormat::detect_from_path(path) {
+            Some(format) => {
+                let config = confined_config(format, path)?;
+                let catalog = inspect_adapter(&config, format.as_str(), path, cancellation)
+                    .map_err(failed)?;
+                let block = catalog
+                    .default_block
+                    .or_else(|| {
+                        matches!(
+                            format,
+                            AdapterFormat::OpenFoam | AdapterFormat::OpenFoamDecomposed
+                        )
+                        .then(|| "internalMesh".to_string())
+                    })
+                    .map(|name| AdapterBlock {
+                        index: catalog.blocks.iter().position(|entry| entry == &name),
+                        name,
+                    });
+                SourceSelection::Adapter {
+                    format: format.as_str().into(),
+                    block,
+                    time: catalog.times.first().copied(),
+                    decoded_sha256: None,
+                }
+            }
+            None if matches!(format, Format::Pvd | Format::Json | Format::Vtm) => {
+                return Err(unsupported(path));
+            }
+            None => SourceSelection::native(format),
+        },
+    };
+    selection.validate(path)?;
+    let before = selection.fingerprint(path)?;
+    let decode = |bytes| {
+        budgets.reserve(
+            Resources {
+                memory: bytes,
+                ..Resources::default()
+            },
+            &path.display().to_string(),
+        )
+    };
+    let (series, native_lease) = match &mut selection {
+        SourceSelection::Native { .. } => {
+            let lease = decode(DECODE_RESERVATION)?;
+            let frames = if format == Format::Frd {
+                read_frd_frames(path, generation)
+                    .map_err(failed)?
+                    .into_iter()
+                    .map(|frame| Frame {
+                        time: frame.time,
+                        dataset: frame.dataset,
+                    })
+                    .collect()
+            } else {
+                vec![Frame {
+                    time: 0.0,
+                    dataset: Arc::new(read_mesh(path, format, generation).map_err(failed)?),
+                }]
+            };
+            (TimeSeries { frames }, Some(lease))
+        }
+        SourceSelection::Multiblock { indices, name } => {
+            let catalog =
+                MultiblockCatalog::open_cancellable(path, cancellation).map_err(failed)?;
+            let entry = catalog
+                .lookup_block(indices)
+                .filter(|entry| entry.name == *name)
+                .ok_or_else(|| {
+                    failed("the selected multiblock name and index are no longer present")
+                })?;
+            let metadata = std::fs::metadata(path.with_file_name(&entry.file)).map_err(failed)?;
+            let lease = decode(
+                SourceEstimate {
+                    points: 0,
+                    cells: 0,
+                    file_bytes: metadata.len().saturating_mul(4),
+                }
+                .decode_memory(),
+            )?;
+            let dataset = catalog
+                .read_block_cancellable(indices, generation, None, cancellation)
+                .map_err(failed)?;
+            (
+                TimeSeries {
+                    frames: vec![Frame {
+                        time: 0.0,
+                        dataset: Arc::new(dataset),
+                    }],
+                },
+                Some(lease),
+            )
+        }
+        SourceSelection::Adapter {
+            format: saved_format,
+            block,
+            time,
+            decoded_sha256,
+        } => {
+            let actual = AdapterFormat::detect_from_path(path)
+                .filter(|format| format.as_str() == saved_format)
+                .ok_or_else(|| failed("the VTK reader for this source changed"))?;
+            let config = confined_config(actual, path)?;
+            let catalog =
+                inspect_adapter(&config, saved_format, path, cancellation).map_err(failed)?;
+            let default = catalog.default_block.as_deref().or_else(|| {
+                matches!(
+                    actual,
+                    AdapterFormat::OpenFoam | AdapterFormat::OpenFoamDecomposed
+                )
+                .then_some("internalMesh")
+            });
+            if let Some(block) = block {
+                let located = block.index.map_or_else(
+                    || default == Some(block.name.as_str()),
+                    |index| catalog.blocks.get(index) == Some(&block.name),
+                );
+                if !located {
+                    return Err(failed(
+                        "the selected VTK block name and index are no longer present",
+                    ));
+                }
+            } else if default.is_some() {
+                return Err(failed(
+                    "the saved project does not name the VTK block to open",
+                ));
+            }
+            if time.is_some_and(|time| !catalog.times.contains(&time))
+                || (time.is_none() && !catalog.times.is_empty())
+            {
+                return Err(failed("the selected VTK time step is no longer present"));
+            }
+            let request = AdapterRequest {
+                format: saved_format.clone(),
+                source: path.to_path_buf(),
+                block: block.as_ref().map(|block| block.name.clone()),
+                object_kind: None,
+                time: *time,
+                fields: None,
+                extent: None,
+            };
+            let authority = SourceGeneration::default();
+            let result = read_adapter(
+                &config,
+                &request,
+                budgets.budget(),
+                cancellation,
+                &authority,
+                authority.current(),
+            )
+            .map_err(failed)?;
+            *decoded_sha256 = Some(result.decoded_sha256);
+            (
+                TimeSeries {
+                    frames: vec![Frame {
+                        time: time.unwrap_or(0.0),
+                        dataset: Arc::new(result.dataset),
+                    }],
+                },
+                None,
+            )
+        }
+    };
+    ProductBudgets::check_cancelled(cancellation)?;
+    if before != selection.fingerprint(path)? {
+        return Err(WorkflowError::SourceChanged {
+            path: path.to_path_buf(),
+        });
+    }
+    let Some(first) = series.frames.first() else {
+        return Err(failed("the source has no frames"));
+    };
+    let mut estimate = SourceEstimate::from_dataset(&first.dataset);
+    for frame in &series.frames[1..] {
+        estimate.file_bytes = estimate
+            .file_bytes
+            .saturating_add(SourceEstimate::from_dataset(&frame.dataset).file_bytes);
+    }
+    drop(native_lease);
+    let admission = budgets.admit_estimate(estimate, 1, &path.display().to_string())?;
+    Ok((
+        OpenedSource::imported(path.to_path_buf(), before, selection, series)?,
+        admission,
+    ))
+}
+
+fn confined_config(format: AdapterFormat, path: &Path) -> Result<AdapterConfig, WorkflowError> {
+    let mut config = AdapterConfig::discover_default().map_err(failed)?;
+    if crate::confinement::FilesystemConfinement::available() {
+        config.readable_roots = Some(vec![format.source_root(path).map_err(failed)?]);
+    }
+    Ok(config)
+}
+
+fn unsupported(path: &Path) -> WorkflowError {
+    WorkflowError::UnsupportedSourceExtension {
+        path: path.to_path_buf(),
+    }
+}
+
+fn failed(error: impl std::fmt::Display) -> WorkflowError {
+    WorkflowError::Imported(error.to_string())
+}

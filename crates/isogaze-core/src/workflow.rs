@@ -8,6 +8,9 @@ use std::time::SystemTime;
 
 use thiserror::Error;
 
+mod imported;
+pub use imported::open_imported_source;
+
 use crate::{
     Association, Dataset, FieldRange, VtkDtype,
     admission::{AdmissionError, ProductBudgets, SourceAdmission},
@@ -24,6 +27,7 @@ use crate::{
         QualityMode, SliceSpec, SourceKind, ThresholdSpec, portable_relative_source_path,
         source_fingerprint,
     },
+    project_source::{IMPORTED_PROJECT_VERSION, SourceSelection},
     publication::{GraphOutputs, PublicationError, PublicationSink, PublishedSnapshot},
     vtk_series::{
         PointScalarHistory, PvdCatalog, ScalarHistorySample, SeriesError, TimeSeries,
@@ -48,45 +52,120 @@ pub enum OpenedSource {
         catalog: PvdCatalog,
         series: TimeSeries,
     },
+    Imported {
+        path: PathBuf,
+        sha256: String,
+        catalog: VtuCatalog,
+        series: TimeSeries,
+        selection: SourceSelection,
+    },
 }
 
 impl OpenedSource {
+    pub(crate) fn imported(
+        path: PathBuf,
+        sha256: String,
+        selection: SourceSelection,
+        series: TimeSeries,
+    ) -> Result<Self, WorkflowError> {
+        let dataset = series
+            .frames
+            .first()
+            .ok_or_else(|| WorkflowError::Imported("the source has no frames".into()))?;
+        let catalog = VtuCatalog::from_dataset(&dataset.dataset);
+        Ok(Self::Imported {
+            path,
+            sha256,
+            catalog,
+            series,
+            selection,
+        })
+    }
+
+    pub fn series(&self) -> Option<&TimeSeries> {
+        match self {
+            Self::Series { series, .. } => Some(series),
+            Self::Imported { series, .. } if series.len() > 1 => Some(series),
+            _ => None,
+        }
+    }
+
+    pub fn record_selection(&self, project: &mut PreviewProject) -> Result<(), ProjectError> {
+        if let Self::Imported { selection, .. } = self {
+            selection.set(&mut project.extensions)?;
+        }
+        Ok(())
+    }
+
+    pub fn verify_selection(&self, project: &PreviewProject) -> Result<(), ProjectError> {
+        let Self::Imported {
+            selection:
+                SourceSelection::Adapter {
+                    decoded_sha256: Some(observed),
+                    ..
+                },
+            path,
+            ..
+        } = self
+        else {
+            return Ok(());
+        };
+        if let Some(SourceSelection::Adapter {
+            decoded_sha256: Some(expected),
+            ..
+        }) = SourceSelection::from_project(project)?
+            && expected != *observed
+        {
+            return Err(ProjectError::SourceFingerprintMismatch {
+                path: path.clone(),
+                expected,
+                observed: observed.clone(),
+            });
+        }
+        Ok(())
+    }
+
     pub fn source_kind(&self) -> SourceKind {
         match self {
             Self::Static { .. } => SourceKind::Vtu,
             Self::Series { .. } => SourceKind::Pvd,
+            Self::Imported { .. } => SourceKind::Imported,
         }
     }
 
     pub fn path(&self) -> &Path {
         match self {
-            Self::Static { path, .. } | Self::Series { path, .. } => path,
+            Self::Static { path, .. } | Self::Series { path, .. } | Self::Imported { path, .. } => {
+                path
+            }
         }
     }
 
     pub fn sha256(&self) -> &str {
         match self {
-            Self::Static { sha256, .. } | Self::Series { sha256, .. } => sha256,
+            Self::Static { sha256, .. }
+            | Self::Series { sha256, .. }
+            | Self::Imported { sha256, .. } => sha256,
         }
     }
 
     pub fn frame_count(&self) -> usize {
         match self {
             Self::Static { .. } => 1,
-            Self::Series { series, .. } => series.len(),
+            Self::Series { series, .. } | Self::Imported { series, .. } => series.len(),
         }
     }
 
     pub fn times(&self) -> Vec<f64> {
         match self {
             Self::Static { .. } => vec![0.0],
-            Self::Series { series, .. } => series.times(),
+            Self::Series { series, .. } | Self::Imported { series, .. } => series.times(),
         }
     }
 
     pub fn vtu_catalog(&self) -> &VtuCatalog {
         match self {
-            Self::Static { catalog, .. } => catalog,
+            Self::Static { catalog, .. } | Self::Imported { catalog, .. } => catalog,
             Self::Series { catalog, .. } => &catalog.reference_frame,
         }
     }
@@ -107,14 +186,16 @@ impl OpenedSource {
     pub fn frame_time(&self, frame_index: usize) -> Option<f64> {
         match self {
             Self::Static { .. } => (frame_index == 0).then_some(0.0),
-            Self::Series { series, .. } => series.frame_at(frame_index).map(|frame| frame.time),
+            Self::Series { series, .. } | Self::Imported { series, .. } => {
+                series.frame_at(frame_index).map(|frame| frame.time)
+            }
         }
     }
 
     pub fn frame_dataset(&self, frame_index: usize) -> Option<Arc<Dataset>> {
         match self {
             Self::Static { dataset, .. } => (frame_index == 0).then(|| Arc::clone(dataset)),
-            Self::Series { series, .. } => series
+            Self::Series { series, .. } | Self::Imported { series, .. } => series
                 .frame_at(frame_index)
                 .map(|frame| Arc::clone(&frame.dataset)),
         }
@@ -123,7 +204,9 @@ impl OpenedSource {
     pub fn nearest_frame_index(&self, requested_time: f64) -> Option<usize> {
         match self {
             Self::Static { .. } => requested_time.is_finite().then_some(0),
-            Self::Series { series, .. } => series.frame_index_for_time(requested_time),
+            Self::Series { series, .. } | Self::Imported { series, .. } => {
+                series.frame_index_for_time(requested_time)
+            }
         }
     }
 }
@@ -173,6 +256,8 @@ impl WorkflowOutputs {
 /// Typed errors returned by the Phase 03 workflow engine.
 #[derive(Debug, Error)]
 pub enum WorkflowError {
+    #[error("{0}")]
+    Imported(String),
     #[error("unsupported source extension for '{path}'; expected .vtu or .pvd")]
     UnsupportedSourceExtension { path: PathBuf },
     #[error(transparent)]
@@ -253,6 +338,7 @@ fn file_versions(path: &Path, kind: SourceKind) -> Vec<Option<FileVersion>> {
     let frames = match kind {
         SourceKind::Vtu => Vec::new(),
         SourceKind::Pvd => locate_series_frames(path).unwrap_or_default(),
+        SourceKind::Imported => unreachable!(),
     };
     std::iter::once(source)
         .chain(
@@ -286,6 +372,7 @@ pub fn open_source(path: impl AsRef<Path>) -> Result<OpenedSource, WorkflowError
 fn read_source(path: &Path, kind: SourceKind) -> Result<OpenedSource, WorkflowError> {
     let sha256 = source_fingerprint(path)?;
     match kind {
+        SourceKind::Imported => unreachable!(),
         SourceKind::Vtu => {
             let catalog = catalog_vtu_ascii(path)?;
             let dataset = Arc::new(read_vtu_ascii(path, 1)?);
@@ -360,7 +447,7 @@ pub fn default_project_for_source(
         .unwrap_or("isogaze-preview")
         .to_string();
 
-    let project = PreviewProject {
+    let mut project = PreviewProject {
         extensions: Default::default(),
         schema_version: PROJECT_SCHEMA_VERSION,
         name,
@@ -389,6 +476,16 @@ pub fn default_project_for_source(
         probe_point: center,
         history_field: scalar_point,
     };
+    if let OpenedSource::Imported { selection, .. } = source {
+        project.schema_version = IMPORTED_PROJECT_VERSION;
+        selection.set(&mut project.extensions)?;
+        FilterChain {
+            removed: STANDARD_IDS.collect(),
+            hidden: Vec::new(),
+            ..Default::default()
+        }
+        .store(&mut project)?;
+    }
     project.validate()?;
     Ok(project)
 }
@@ -603,7 +700,7 @@ fn read_history(
     cancellation: &CancellationToken,
 ) -> Result<PointScalarHistory, WorkflowError> {
     Ok(match source {
-        OpenedSource::Series { series, .. } => series
+        OpenedSource::Series { series, .. } | OpenedSource::Imported { series, .. } => series
             .probe_point_scalar_history_cancellable(
                 &project.history_field,
                 project.probe_point,
@@ -661,15 +758,30 @@ pub fn open_source_admitted(
 ) -> Result<(OpenedSource, SourceAdmission), WorkflowError> {
     let path = path.as_ref();
     let admission = match SourceKind::from_path(path) {
-        Some(SourceKind::Vtu) => budgets.admit_vtu(path)?,
+        Some(SourceKind::Vtu) => match budgets.admit_vtu(path) {
+            Err(AdmissionError::Vtu(error)) if crate::formats::is_extended_vtu(&error) => {
+                return open_imported_source(path, None, budgets, &CancellationToken::default(), 1);
+            }
+            admission => admission?,
+        },
         Some(SourceKind::Pvd) => budgets.admit_pvd_series(path)?,
-        None => {
-            return Err(WorkflowError::UnsupportedSourceExtension {
-                path: path.to_path_buf(),
-            });
-        }
+        Some(SourceKind::Imported) => unreachable!(),
+        None => return open_imported_source(path, None, budgets, &CancellationToken::default(), 1),
     };
     Ok((open_source(path)?, admission))
+}
+
+pub fn open_loaded_source_admitted(
+    loaded: &LoadedProject,
+    budgets: &ProductBudgets,
+    cancellation: &CancellationToken,
+) -> Result<(OpenedSource, SourceAdmission), WorkflowError> {
+    let path = &loaded.resolved_source_path;
+    if let Some(selection) = SourceSelection::from_project(&loaded.project)? {
+        open_imported_source(path, Some(&selection), budgets, cancellation, 1)
+    } else {
+        open_source_admitted(path, budgets)
+    }
 }
 
 pub fn run_project_file_admitted(
@@ -694,10 +806,11 @@ pub fn run_project_file_admitted(
     if strict_fingerprint {
         loaded.verify_source_fingerprint()?;
     }
-    let (source, admission) = open_source_admitted(&loaded.resolved_source_path, budgets)?;
+    let (source, admission) = open_loaded_source_admitted(&loaded, budgets, cancellation)?;
     let loaded = loaded.with_opened_source(source.sha256());
     if strict_fingerprint {
         loaded.verify_source_fingerprint()?;
+        source.verify_selection(&loaded.project)?;
     }
     let outputs = execute_workflow(&loaded.project, &source, revision, cancellation)?;
     Ok((loaded, source, outputs, admission))
@@ -716,10 +829,19 @@ pub fn run_project_file(
     if strict_fingerprint {
         loaded.verify_source_fingerprint()?;
     }
-    let source = open_source(&loaded.resolved_source_path)?;
+    let budgets = (loaded.project.source_kind == SourceKind::Imported)
+        .then(|| ProductBudgets::detect(&std::env::temp_dir()))
+        .transpose()?;
+    let (source, _lease) = if let Some(budgets) = &budgets {
+        let (source, lease) = open_loaded_source_admitted(&loaded, budgets, cancellation)?;
+        (source, Some(lease))
+    } else {
+        (open_source(&loaded.resolved_source_path)?, None)
+    };
     let loaded = loaded.with_opened_source(source.sha256());
     if strict_fingerprint {
         loaded.verify_source_fingerprint()?;
+        source.verify_selection(&loaded.project)?;
     }
     let outputs = execute_workflow(&loaded.project, &source, revision, cancellation)?;
     Ok((loaded, source, outputs))
@@ -730,7 +852,7 @@ fn resolve_frame_index(
     source: &OpenedSource,
 ) -> Result<usize, WorkflowError> {
     if let Some(requested_time) = project.selected_time
-        && matches!(source, OpenedSource::Series { .. })
+        && source.series().is_some()
         && let Some(idx) = source.nearest_frame_index(requested_time)
     {
         return Ok(idx);
