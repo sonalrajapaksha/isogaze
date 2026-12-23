@@ -2,7 +2,9 @@ use eframe::egui::{
     self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, Stroke,
     Style, TextStyle, Vec2, Visuals, epaint::Shadow, style::WidgetVisuals,
 };
-use isogaze_render::appearance::{DARK_PANEL, DARK_VIEWPORT, LIGHT_GRAY_VIEWPORT, LIGHT_PANEL, LIGHT_VIEWPORT};
+use isogaze_render::appearance::{
+    DARK_PANEL, DARK_VIEWPORT, LIGHT_GRAY_VIEWPORT, LIGHT_PANEL, LIGHT_VIEWPORT,
+};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -49,14 +49,14 @@ and values. Legend, axes, volume notes, and preview notes can be hidden.
 | Time steps | Each time step once, with the filters of the project or of the desktop view. The color range covers all steps |
 | Moving particles | Particles without mass travel from the inlet. Color gives speed in m/s using the active map, on a fixed range across the animation. Trails fade with age. The defaults are 5 seconds and 30 frames per second. Steady flow repeats one period of staggered releases. A time series traces one release through the changing flow |
 
-A name that ends in `.gif` gives an animated GIF with at most 256 colors a frame. A name that ends in `.mp4` gives H.264 video. It needs `ffmpeg` on the computer and an even width and height. A name without an ending gives a folder with `frame_00001.png` and so on. When `ffmpeg` is missing or does not start, the command says so and writes nothing.
+A name that ends in `.gif` gives an animated GIF with at most 256 colors a frame. A name that ends in `.mp4` gives H.264 video with tagged BT.709 color. It needs `ffmpeg` on the computer and an even width and height. A name without an ending gives a folder with `frame_00001.png` and so on. When `ffmpeg` is missing or does not start, the command says so and writes nothing.
 
 An existing file is refused unless `--overwrite` or **Replace it if it exists** is given. The result is made beside the destination and moved when it is complete, so a cancelled or failed export leaves the old file. In a folder, only the frames with the same names are replaced. Frames from a longer earlier video stay.
 
 Limits:
 
 - The view centers each time step on its own mesh. A mesh that moves as a whole looks still.
-- The movie seeds a 6 × 6 inlet grid and skips nearly coincident particle
+- The movie seeds a 9 × 9 inlet grid and skips nearly coincident particle
   heads. The same integration sets the position of each head and its
   trailing path. Each particle has the same radius, scaled to the model.
 - Particle movies use a neutral shell with feature edges. An opaque solid

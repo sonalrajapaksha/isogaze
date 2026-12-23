@@ -928,8 +928,7 @@ impl DesktopApp {
                     // Mirror shared-core workflow outputs into GraphOutputs so 3D slice/contour
                     // overlays and Inspector reflect the exact committed workflow revision.
                     if let Some(ds) = wf_ds {
-                        let mirrored =
-                            filter_chain::mirrored_outputs(Arc::clone(&ds), &snapshot.output);
+                        let mirrored = snapshot.output.graph_outputs(Arc::clone(&ds));
                         self.committed_outputs = Some(PublishedSnapshot {
                             revision: snapshot.revision,
                             graph_signature: snapshot.graph_signature,

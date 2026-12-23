@@ -459,22 +459,6 @@ pub(super) fn with_layers(
     snapshot
 }
 
-pub(super) fn mirrored_outputs(dataset: Arc<Dataset>, outputs: &WorkflowOutputs) -> GraphOutputs {
-    let mut mirrored = outputs.filters.clone();
-    mirrored.extend([
-        (NodeId(1), ExecutionOutput::Source(dataset)),
-        (NodeId(2), ExecutionOutput::Surface(outputs.surface.clone())),
-        (NodeId(3), ExecutionOutput::Slice(outputs.slice.clone())),
-        (NodeId(4), ExecutionOutput::Contour(outputs.contour.clone())),
-        (
-            NodeId(5),
-            ExecutionOutput::Threshold(outputs.threshold.clone()),
-        ),
-        (NodeId(6), ExecutionOutput::Probe(outputs.probe.clone())),
-    ]);
-    mirrored
-}
-
 fn warped_inputs(outline: &PipelineOutline, outputs: &GraphOutputs) -> Vec<Arc<Dataset>> {
     outline
         .rows()

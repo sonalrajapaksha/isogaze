@@ -153,7 +153,18 @@ impl Encoder {
             .args(["-f", "rawvideo", "-pix_fmt", "rgb24"])
             .args(["-s", &format!("{width}x{height}")])
             .args(["-r", &movie.frames_per_second.to_string(), "-i", "pipe:0"])
-            .args(["-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p"])
+            .args(["-vf", "scale=out_color_matrix=bt709:out_range=tv"])
+            .args([
+                "-colorspace",
+                "bt709",
+                "-color_primaries",
+                "bt709",
+                "-color_trc",
+                "bt709",
+                "-color_range",
+                "tv",
+            ])
+            .args(["-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p"])
             .args(["-movflags", "+faststart", "-f", "mp4"])
             .arg(staging.0.join("movie.mp4"))
             .stdin(Stdio::piped())
@@ -438,6 +449,74 @@ mod tests {
         mp4.picture.size = [95, 64];
         assert!(matches!(write(&mp4, &running), Err(PictureError::OddSize)));
         assert!(names(folder.path()).is_empty());
+    }
+
+    #[test]
+    fn mp4_keeps_the_background_and_legend_colors() {
+        let ffmpeg = find_ffmpeg();
+        if !ffmpeg.is_file() {
+            return;
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("color.mp4");
+        let mut movie = movie(MovieFormat::Mp4, &path);
+        movie.ffmpeg = ffmpeg.clone();
+        let size = movie.picture.size;
+        let colors = crate::ColorTransfer::default();
+        let domain = colors.domain(Some([0.0, 1.0]), None);
+        let patches = [
+            [206, 206, 206],
+            [51, 51, 51],
+            [245, 245, 245],
+            colors.lookup(0.0, domain),
+            colors.lookup(0.47, domain),
+            colors.lookup(1.0, domain),
+        ];
+        let rgb = |x: usize| patches[x * patches.len() / size[0]];
+        let picture = Picture {
+            size,
+            rgba: (0..size[0] * size[1])
+                .flat_map(|index| {
+                    let [red, green, blue] = rgb(index % size[0]);
+                    [red, green, blue, 255]
+                })
+                .collect(),
+        };
+        let mut encoder = Encoder::start(&movie).unwrap();
+        encoder.add(&picture).unwrap();
+        std::fs::write(&path, encoder.finish().unwrap()).unwrap();
+        let output = Command::new(ffmpeg)
+            .args(["-v", "error", "-i"])
+            .arg(&path)
+            .args([
+                "-frames:v",
+                "1",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgb24",
+                "pipe:1",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout.len(), 3 * size[0] * size[1]);
+        for (index, original) in patches.into_iter().enumerate() {
+            let x = (2 * index + 1) * size[0] / (2 * patches.len());
+            let start = (size[1] / 2 * size[0] + x) * 3;
+            let decoded = &output.stdout[start..start + 3];
+            assert!(
+                decoded
+                    .iter()
+                    .zip(original)
+                    .all(|(&a, b)| a.abs_diff(b) <= 3),
+                "{decoded:?} {original:?}"
+            );
+        }
     }
 
     #[cfg(unix)]

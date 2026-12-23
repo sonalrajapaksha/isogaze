@@ -1,9 +1,9 @@
 use crate::{
-    Association, Camera, RenderSnapshot, ViewStyle,
+    Camera, RenderSnapshot, ViewStyle,
     appearance::{DARK_PANEL, LIGHT_PANEL},
     axis_markers, field_unit,
     painter::Picture,
-    text::{label_width, text_width},
+    text::label_width,
 };
 
 const LETTER: f32 = 14.0;
@@ -131,25 +131,17 @@ pub(crate) fn draw_legend(picture: &mut Picture, snapshot: &RenderSnapshot, styl
         return;
     };
     let domain = snapshot.color_domain;
-    let title = field_title(&stats.field_name);
-    let values = match stats.association {
-        Association::Point => "point values",
-        Association::Cell => "cell values",
-    };
-    let scale_type = if domain.log {
-        "Log scale"
-    } else {
-        "Linear scale"
-    };
-    let subtitle = format!("{scale_type}  ·  {values}");
+    let mut title = field_title(&stats.field_name);
+    if domain.log {
+        title.push_str("  ·  Log scale");
+    }
     let labels = [0.0, 0.5, 1.0].map(|share| number(domain.value(share)));
-    let label_widths: f32 = labels.iter().map(|label| text_width(label, caption)).sum();
+    let label_widths: f32 = labels.iter().map(|label| label_width(label, caption)).sum();
     let bar = label_width(&title, letter)
-        .max(label_width(&subtitle, caption))
         .max(label_widths + 2.0 * caption)
         .max(204.0 * scale);
     let pad = 10.0 * scale;
-    let size = [bar + 2.0 * pad, 4.15 * letter + 2.0 * pad];
+    let size = [bar + 2.0 * pad, 3.2 * letter + 2.0 * pad];
     let corner = [width - size[0] - margin, height - size[1] - margin];
     let radius = 4.0 * scale;
     rounded_panel(picture, corner, size, radius, colors.divider);
@@ -163,13 +155,7 @@ pub(crate) fn draw_legend(picture: &mut Picture, snapshot: &RenderSnapshot, styl
     let left = corner[0] + pad;
     let top = corner[1] + pad;
     picture.write_label(&title, letter, [left, top + letter], colors.ink);
-    picture.write_label(
-        &subtitle,
-        caption,
-        [left, top + 2.0 * letter],
-        colors.secondary,
-    );
-    let bar_top = top + 2.45 * letter;
+    let bar_top = top + 1.5 * letter;
     for step in 0..BAR_STEPS {
         let share = step as f64 / (BAR_STEPS - 1) as f64;
         let color = snapshot.scalar_color(domain.value(share));
@@ -182,8 +168,8 @@ pub(crate) fn draw_legend(picture: &mut Picture, snapshot: &RenderSnapshot, styl
         );
     }
     for (share, label) in [0.0, 0.5, 1.0].into_iter().zip(&labels) {
-        let at = left + share * (bar - text_width(label, caption));
-        picture.write(label, caption, [at, top + 4.03 * letter], colors.ink);
+        let at = left + share * (bar - label_width(label, caption));
+        picture.write_label(label, caption, [at, top + 3.08 * letter], colors.ink);
     }
 }
 

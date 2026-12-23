@@ -59,10 +59,15 @@ fn load(path: &str, budgets: &ProductBudgets) -> Result<Loaded, CliError> {
         let (project, source, outputs, admission) =
             run_project_file_admitted(path, 1, true, &CancellationToken::default(), budgets)
                 .map_err(CliError::from_workflow)?;
+        let frames = steps_of(&source);
+        let dataset = frames
+            .get(outputs.frame_index)
+            .ok_or_else(|| CliError::invalid("the project has no selected frame"))?;
+        let graph = outputs.graph_outputs(Arc::clone(&dataset.1));
         return Ok(Loaded {
-            frames: steps_of(&source),
+            frames,
             chosen: outputs.frame_index,
-            outputs: Some(outputs.filters),
+            outputs: Some(graph),
             project: Some((project.project, source)),
             _admission: vec![admission],
         });
@@ -122,9 +127,11 @@ impl Loaded {
         let mut project = project.clone();
         project.selected_frame_index = step;
         project.selected_time = source.frame_time(step);
-        execute_workflow(&project, source, 1, &CancellationToken::default())
-            .map(|outputs| Some(outputs.filters))
-            .map_err(CliError::from_workflow)
+        let outputs = execute_workflow(&project, source, 1, &CancellationToken::default())
+            .map_err(CliError::from_workflow)?;
+        Ok(Some(
+            outputs.graph_outputs(Arc::clone(&self.frames[step].1)),
+        ))
     }
 }
 

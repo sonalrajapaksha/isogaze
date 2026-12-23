@@ -95,10 +95,6 @@ fn outline(text: &str, size: f32, at: [f32; 2], font: &[u8]) -> (Outline, f32) {
     (outline, x - at[0])
 }
 
-pub(crate) fn text_width(text: &str, size: f32) -> f32 {
-    outline(text, size, [0.0; 2], epaint_default_fonts::HACK_REGULAR).1
-}
-
 pub(crate) fn label_width(text: &str, size: f32) -> f32 {
     outline(text, size, [0.0; 2], epaint_default_fonts::UBUNTU_LIGHT).1
 }
@@ -231,7 +227,7 @@ mod tests {
         let (small, large) = (ink(40.0), ink(80.0));
         assert!(small > 100.0);
         assert!((large / small - 4.0).abs() < 0.05, "{small} {large}");
-        assert!((text_width("1234", 20.0) - 2.0 * text_width("12", 20.0)).abs() < 1e-3);
+        assert!((label_width("1234", 20.0) - label_width("12", 20.0) - label_width("34", 20.0)).abs() < 1e-3);
     }
 
     #[test]

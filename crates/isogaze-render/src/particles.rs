@@ -11,11 +11,11 @@ use isogaze_core::{
 };
 use std::sync::Arc;
 
-const SEEDS: usize = 6;
+const SEEDS: usize = 9;
 const RELEASES: usize = 3;
 const TRAIL: f64 = 0.065;
 const TRAIL_OPACITY: [f32; 6] = [0.70, 0.55, 0.40, 0.29, 0.17, 0.08];
-const HEAD_RADIUS: f64 = 0.0053;
+const HEAD_RADIUS: f64 = 0.0079;
 const RELEASE_OFFSET: f64 = 0.618_033_988_749_894_9;
 
 fn between(points: &[TracePoint], time: f64) -> Option<([f64; 3], f64)> {
@@ -287,7 +287,7 @@ impl Particles {
     ) -> (ParticleGeometry, [ParticleGeometry; TRAIL_OPACITY.len()]) {
         let mut heads = ParticleGeometry::default();
         let mut trails = std::array::from_fn(|_| ParticleGeometry::default());
-        let spacing_squared = (3.0 * radius * HEAD_RADIUS).powi(2);
+        let spacing_squared = (1.8 * radius * HEAD_RADIUS).powi(2);
         let width = TRAIL * (self.span[1] - self.span[0]) / trails.len() as f64;
         for (index, trace) in self.traces.iter().enumerate() {
             for now in self.release_times(time, index) {

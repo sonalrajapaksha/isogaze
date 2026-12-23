@@ -150,6 +150,24 @@ pub struct WorkflowOutputs {
     pub filters: GraphOutputs,
 }
 
+impl WorkflowOutputs {
+    pub fn graph_outputs(&self, dataset: Arc<Dataset>) -> GraphOutputs {
+        let mut graph = self.filters.clone();
+        graph.extend([
+            (NodeId(1), ExecutionOutput::Source(dataset)),
+            (NodeId(2), ExecutionOutput::Surface(self.surface.clone())),
+            (NodeId(3), ExecutionOutput::Slice(self.slice.clone())),
+            (NodeId(4), ExecutionOutput::Contour(self.contour.clone())),
+            (
+                NodeId(5),
+                ExecutionOutput::Threshold(self.threshold.clone()),
+            ),
+            (NodeId(6), ExecutionOutput::Probe(self.probe.clone())),
+        ]);
+        graph
+    }
+}
+
 /// Typed errors returned by the Phase 03 workflow engine.
 #[derive(Debug, Error)]
 pub enum WorkflowError {
