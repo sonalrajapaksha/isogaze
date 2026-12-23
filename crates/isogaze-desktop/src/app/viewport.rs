@@ -222,7 +222,7 @@ impl DesktopTabViewer<'_> {
                 .render_snapshot
                 .is_some_and(|snap| snap.visible_color_range_is_sampled())
             {
-                ui.label("Visible range (sampled preview)");
+                ui.label("Retained mesh range (sampled preview)");
             }
         });
         self.ui_color_settings(ui);
@@ -325,8 +325,9 @@ impl DesktopTabViewer<'_> {
                 )(world)
             {
                 let position = resp.rect.min + egui::vec2(x, y);
-                ui.painter_at(resp.rect)
-                    .circle_stroke(position, 7.0, (2.0, palette.accent));
+                let painter = ui.painter_at(resp.rect);
+                painter.circle_stroke(position, 7.0, (5.0, palette.panel));
+                painter.circle_stroke(position, 7.0, (2.0, palette.ink));
             }
             if let Some(snapshot) = self.render_snapshot {
                 self.paint_steady_particles(ui, resp.rect, snapshot);

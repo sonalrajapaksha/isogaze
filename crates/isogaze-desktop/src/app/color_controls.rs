@@ -208,7 +208,7 @@ impl DesktopTabViewer<'_> {
                     .on_hover_text("Use zero steps for a continuous scale");
             });
             if self.colormap.range_mode == RangeMode::Visible {
-                ui.weak("Primary visible mesh, after cuts. Hidden nodes are excluded. Occluded mesh samples contribute.");
+                ui.weak("Primary shown mesh, including occluded samples. Hidden nodes are excluded. Slice cutaways apply at full resolution.");
             }
             if self.colormap.range_mode == RangeMode::Custom {
                 ui.horizontal_wrapped(|ui| {
