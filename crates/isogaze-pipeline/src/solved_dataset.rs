@@ -16,6 +16,7 @@ const SHORTEST_VALUE: u64 = "0.0,".len() as u64;
 pub struct SolvedDataset {
     dataset: Dataset,
     solved: Option<SolvedCells>,
+    inlet: Option<InletPoints>,
 }
 
 #[derive(Debug, Clone)]
@@ -38,6 +39,7 @@ impl From<Dataset> for SolvedDataset {
         Self {
             dataset,
             solved: None,
+            inlet: None,
         }
     }
 }
@@ -54,12 +56,30 @@ impl SolvedDataset {
             mesh.decomposed_dataset(generation, &[("p", 1, &pressure), ("U", 3, &velocity)])?;
         Ok(Self {
             dataset,
+            inlet: None,
             solved: Some(SolvedCells {
                 mesh,
                 pressure,
                 velocity,
             }),
         })
+    }
+
+    pub(crate) fn with_inlet(mut self, label: &str, points: Vec<usize>) -> Self {
+        if let Some(field) = isogaze_core::flow::inlet_point_mask(label, self.points.len(), &points)
+        {
+            let mut fields = self.dataset.fields.to_vec();
+            fields.retain(|existing| {
+                existing.name != field.name || existing.association != field.association
+            });
+            fields.push(field);
+            self.dataset.fields = fields.into();
+            self.inlet = Some(InletPoints {
+                label: label.into(),
+                points,
+            });
+        }
+        self
     }
 
     pub(crate) fn matches(&self, mesh: &PolyMesh) -> bool {
@@ -125,6 +145,12 @@ impl Write for ByteCount {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct InletPoints {
+    label: String,
+    points: Vec<usize>,
+}
+
 #[derive(Serialize, Deserialize)]
 struct StoredDataset<'a> {
     schema_version: u32,
@@ -136,6 +162,8 @@ struct StoredDataset<'a> {
     solved_cells: Option<StoredSolvedCells<'a>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     fields: Vec<StoredField<'a>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    inlet: Option<Cow<'a, InletPoints>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -228,6 +256,11 @@ impl Serialize for SolvedDataset {
             points: points.into(),
             cells,
             solved_cells,
+            inlet: self
+                .solved
+                .as_ref()
+                .and(self.inlet.as_ref())
+                .map(Cow::Borrowed),
             fields,
         }
         .serialize(serializer)
@@ -284,6 +317,13 @@ impl<'de> Deserialize<'de> for SolvedDataset {
                         .collect()
                 };
                 Self::from_cells(mesh, stored.source_generation, read(cells.p), read(cells.u))
+                    .map(|dataset| match stored.inlet {
+                        Some(inlet) => {
+                            let inlet = inlet.into_owned();
+                            dataset.with_inlet(&inlet.label, inlet.points)
+                        }
+                        None => dataset,
+                    })
                     .map_err(D::Error::custom)
             }
             _ => Err(D::Error::custom(
@@ -330,6 +370,15 @@ mod tests {
         let read: SolvedDataset = serde_json::from_slice(&text).unwrap();
         assert_eq!(*read, *dataset);
         assert_eq!(serde_json::to_vec(&read).unwrap(), text);
+    }
+
+    #[test]
+    fn inlet_point_labels_survive_compact_solution_storage() {
+        let original = solved(&dual()).with_inlet("cold_feed", vec![0, 1, 2]);
+        let bytes = serde_json::to_vec(&original).unwrap();
+        let read: SolvedDataset = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(isogaze_core::flow::inlet_label(&read), Some("cold_feed"));
+        assert_eq!(*original, *read);
     }
 
     #[test]
