@@ -3,8 +3,17 @@ use isogaze_pipeline::FinishedSolution;
 
 pub(super) struct ShownRun {
     project: PathBuf,
-    solution: PathBuf,
-    signature: Option<String>,
+    signature: String,
+}
+
+pub(super) struct OpeningRun {
+    run: ShownRun,
+    keeps_view: bool,
+}
+
+pub(super) struct WaitingRun {
+    project: PathBuf,
+    finished: FinishedSolution,
 }
 
 impl DesktopApp {
@@ -14,12 +23,14 @@ impl DesktopApp {
         finished: Option<FinishedSolution>,
         open_in_viewer: bool,
     ) {
-        let shown = self
-            .shown_run
+        let latest = self
+            .opening_run
             .as_ref()
-            .filter(|shown| shown.project == project);
+            .map(|opening| &opening.run)
+            .or(self.shown_run.as_ref())
+            .filter(|run| run.project == project);
         let Some(finished) = finished else {
-            if shown.is_some() && !open_in_viewer {
+            if latest.is_some() && !open_in_viewer {
                 self.status_banner = Some((
                     "The project changed. The 3D view shows the result of the earlier run until a new run finishes"
                         .into(),
@@ -28,35 +39,49 @@ impl DesktopApp {
             }
             return;
         };
-        let is_newer = shown
-            .is_some_and(|shown| shown.signature.as_deref() != Some(finished.signature.as_str()));
-        let fills_empty_view = self.shown_run.is_none()
-            && self.active_dataset.is_none()
-            && !self.another_open_is_pending();
+        let is_newer = latest.is_some_and(|run| run.signature != finished.signature);
+        let fills_empty_view = latest.is_none() && self.active_dataset.is_none();
         if !(open_in_viewer || is_newer || fills_empty_view) {
             return;
         }
-        if self.load_source(finished.path.clone(), Duration::ZERO, None) {
-            self.keep_view = !open_in_viewer && self.source_path.as_ref() == Some(&finished.path);
-            self.shown_run = Some(ShownRun {
+        if !open_in_viewer && self.opening_run.is_none() && self.another_open_is_pending() {
+            self.waiting_run = Some(WaitingRun {
                 project: project.to_path_buf(),
-                solution: finished.path,
-                signature: Some(finished.signature),
+                finished,
+            });
+            return;
+        }
+        if open_in_viewer {
+            self.open_path_input = finished.path.display().to_string();
+        }
+        let keeps_view = !open_in_viewer
+            && self
+                .shown_run
+                .as_ref()
+                .is_some_and(|run| run.project == project);
+        if self.load_source(finished.path, Duration::ZERO, None) {
+            self.opening_run = Some(OpeningRun {
+                run: ShownRun {
+                    project: project.to_path_buf(),
+                    signature: finished.signature,
+                },
+                keeps_view,
             });
         }
     }
 
-    pub(super) fn forget_opening_run(&mut self) {
-        self.keep_view = false;
-        let source = self.source_path.as_ref();
-        self.shown_run = self
-            .shown_run
-            .take()
-            .filter(|shown| source == Some(&shown.solution))
-            .map(|shown| ShownRun {
-                signature: None,
-                ..shown
-            });
+    pub(super) fn show_opening_run(&mut self) {
+        self.waiting_run = None;
+        let opening = self.opening_run.take();
+        self.keep_view = opening.as_ref().is_some_and(|opening| opening.keeps_view);
+        self.shown_run = opening.map(|opening| opening.run);
+    }
+
+    pub(super) fn give_up_opening_run(&mut self) {
+        self.opening_run = None;
+        if let Some(waiting) = self.waiting_run.take() {
+            self.show_run(&waiting.project, Some(waiting.finished), false);
+        }
     }
 }
 
@@ -218,5 +243,78 @@ mod tests {
         app.show_run(&runs.project(), runs.finish(2.0), false);
         wait_desktop_idle(&mut app, 15);
         assert_eq!(shown_speed(&app), Some(2.0));
+    }
+
+    #[test]
+    fn a_new_run_shows_even_when_a_kept_filter_fails_on_it() {
+        let runs = Runs::new("failing-filter");
+        let mut app = started();
+        app.show_run(&runs.project(), runs.finish(1.0), true);
+        wait_desktop_idle(&mut app, 15);
+        app.add_default_filter("probe");
+        app.show_run(&runs.project(), runs.finish(2.0), false);
+        wait_desktop_idle(&mut app, 15);
+        assert!(app.status_banner.as_ref().unwrap().1);
+        assert_eq!(app.outline.nodes().len(), 2);
+        let picture = app.render_snapshot.as_ref().unwrap();
+        assert!(Arc::ptr_eq(
+            &picture.dataset,
+            app.active_dataset.as_ref().unwrap()
+        ));
+        assert_eq!(shown_speed(&app), Some(2.0));
+    }
+
+    #[test]
+    fn a_new_run_follows_after_another_file_could_not_be_opened() {
+        let runs = Runs::new("failed-open");
+        let mut app = started();
+        app.show_run(&runs.project(), runs.finish(1.0), true);
+        wait_desktop_idle(&mut app, 15);
+        let broken = runs.folder.join("broken.vtu");
+        std::fs::write(&broken, "broken").unwrap();
+        app.open_path(broken.clone(), Duration::ZERO);
+        wait_desktop_idle(&mut app, 15);
+        app.show_run(&runs.project(), runs.finish(2.0), false);
+        wait_desktop_idle(&mut app, 15);
+        assert_eq!(shown_speed(&app), Some(2.0));
+
+        app.open_path(broken, Duration::ZERO);
+        app.show_run(&runs.project(), runs.finish(3.0), false);
+        wait_desktop_idle(&mut app, 15);
+        assert_eq!(shown_speed(&app), Some(3.0));
+    }
+
+    #[test]
+    fn a_new_run_leaves_the_path_that_the_user_types() {
+        let runs = Runs::new("typed-path");
+        let mut app = started();
+        app.show_run(&runs.project(), runs.finish(1.0), true);
+        wait_desktop_idle(&mut app, 15);
+        app.open_path_input = "/half/a/pa".into();
+        app.show_run(&runs.project(), runs.finish(2.0), false);
+        wait_desktop_idle(&mut app, 15);
+        assert_eq!(shown_speed(&app), Some(2.0));
+        assert_eq!(app.open_path_input, "/half/a/pa");
+    }
+
+    #[test]
+    fn a_first_picture_is_fitted_when_two_runs_arrive_together() {
+        let runs = Runs::new("two-runs");
+        let mut app = started();
+        let cube =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu");
+        app.open_path(cube, Duration::ZERO);
+        wait_desktop_idle(&mut app, 15);
+        app.camera.distance = 900.0;
+        app.show_run(&runs.project(), runs.finish(1.0), true);
+        let start = Instant::now();
+        while app.shown_run.is_none() {
+            assert!(start.elapsed() < Duration::from_secs(15));
+            app.poll_job_events();
+        }
+        app.show_run(&runs.project(), runs.finish(2.0), false);
+        wait_desktop_idle(&mut app, 15);
+        assert_eq!(shown_speed(&app), Some(2.0));
+        assert!(app.camera.distance < 20.0);
     }
 }

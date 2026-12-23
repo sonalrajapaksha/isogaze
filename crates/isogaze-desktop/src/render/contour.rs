@@ -1,5 +1,5 @@
 use super::{
-    CONTOUR_OUTLINE, RenderSegment, RenderSnapshot, SLICE_OUTLINE, map_scalar_color,
+    CONTOUR_OUTLINE, RenderSegment, RenderSnapshot, SLICE_OUTLINE, is_solid, map_scalar_color,
     shaded_triangle,
 };
 use isogaze_core::{
@@ -13,7 +13,11 @@ const CREASE_DEGREES: f64 = 30.0;
 const MODEL_OUTLINE: [u8; 3] = [128, 132, 138];
 
 impl RenderSnapshot {
-    pub fn show_contours(self: Arc<Self>, outputs: &GraphOutputs) -> Arc<Self> {
+    pub fn show_contours(
+        self: Arc<Self>,
+        outputs: &GraphOutputs,
+        known_outline: Option<Arc<[[u64; 2]]>>,
+    ) -> Arc<Self> {
         let contours: Vec<_> = outputs
             .values()
             .filter_map(|output| match output {
@@ -21,36 +25,38 @@ impl RenderSnapshot {
                 _ => None,
             })
             .collect();
-        if contours.is_empty() || self.decimation_stride > 1 {
-            return self;
-        }
-        let mut snapshot = Arc::unwrap_or_clone(self);
-        let is_cut = outputs
+        let is_sliced = outputs
             .values()
-            .any(|output| matches!(output, ExecutionOutput::Slice(slice) if !slice.is_empty()))
-            && snapshot
+            .any(|output| matches!(output, ExecutionOutput::Slice(slice) if !slice.is_empty()));
+        let is_cut = is_sliced
+            && self
                 .overlay_edges
                 .iter()
                 .all(|segment| segment.color != SLICE_OUTLINE);
+        if contours.is_empty() || self.decimation_stride > 1 || (is_sliced && !is_cut) {
+            return self;
+        }
+        let mut snapshot = Arc::unwrap_or_clone(self);
         snapshot
             .overlay_edges
             .retain(|segment| segment.color != CONTOUR_OUTLINE);
         if !is_cut {
-            snapshot.triangles.clear();
-            snapshot.edges.clear();
-            let outline = model_outline(&snapshot.dataset, CREASE_DEGREES)
-                .into_iter()
-                .map(|edge| {
-                    let [a, b] = edge
-                        .map(|point| snapshot.relative(snapshot.dataset.points[point as usize]));
-                    RenderSegment {
-                        a,
-                        b,
-                        color: MODEL_OUTLINE,
-                    }
+            let types = &snapshot.dataset.cells.types;
+            snapshot
+                .triangles
+                .retain(|triangle| !is_solid(types[triangle.source_cell_id as usize]));
+            let outline = known_outline
+                .unwrap_or_else(|| model_outline(&snapshot.dataset, CREASE_DEGREES).into());
+            for edge in outline.iter() {
+                let [a, b] =
+                    edge.map(|point| snapshot.relative(snapshot.dataset.points[point as usize]));
+                snapshot.overlay_edges.push(RenderSegment {
+                    a,
+                    b,
+                    color: MODEL_OUTLINE,
                 });
-            let outline: Vec<_> = outline.collect();
-            snapshot.overlay_edges.extend(outline);
+            }
+            snapshot.outline = Some(outline);
         }
         snapshot.first_contour_triangle = snapshot.triangles.len();
         for contour in contours {
@@ -154,7 +160,7 @@ mod tests {
             false,
         )
         .cut_open(&outputs)
-        .show_contours(&outputs)
+        .show_contours(&outputs, None)
     }
 
     #[test]
@@ -192,5 +198,115 @@ mod tests {
         let (model, surface) = snapshot.triangles.split_at(snapshot.first_contour_triangle);
         assert!(highest(model) < 1e-4);
         assert!(highest(surface) > 0.1);
+    }
+
+    #[test]
+    fn shells_and_lines_stay_and_a_wireframe_keeps_its_mesh() {
+        let mut dataset = parse_vtu_ascii(F_CUBE, 1).unwrap();
+        dataset.cells.types = vec![12, 9, 3].into();
+        dataset.cells.offsets = vec![8, 12, 14].into();
+        let mut corners = dataset.cells.connectivity.to_vec();
+        corners.extend([0, 1, 6, 7, 0, 6]);
+        dataset.cells.connectivity = corners.into();
+        dataset.fields = dataset
+            .fields
+            .iter()
+            .filter(|field| field.association == isogaze_core::Association::Point)
+            .cloned()
+            .collect();
+        let outputs = GraphOutputs::from([(
+            NodeId(2),
+            ExecutionOutput::Contour(contour(&dataset, "pressure", 135.0).unwrap()),
+        )]);
+        let whole = RenderSnapshot::build(
+            Arc::new(dataset),
+            Some(&outputs),
+            1,
+            RenderQuality::Exact,
+            None,
+            VectorDisplay::Magnitude,
+            ColorMap::Viridis,
+            false,
+        );
+        let opened = Arc::clone(&whole).show_contours(&outputs, None);
+        assert_eq!(opened.first_contour_triangle, 2);
+        assert_eq!(opened.edges.len(), whole.edges.len());
+        assert_eq!(opened.edges.iter().filter(|edge| !edge.is_skin).count(), 5);
+    }
+
+    #[test]
+    fn a_whole_model_stays_whole_when_slices_do_not_cut_it() {
+        let dataset = Arc::new(parse_vtu_ascii(F_CUBE, 1).unwrap());
+        let plane = Plane {
+            normal: [0.0, 0.0, 1.0],
+            offset: 0.5,
+        };
+        let outputs = GraphOutputs::from([
+            (
+                NodeId(2),
+                ExecutionOutput::Contour(contour(&dataset, "pressure", 135.0).unwrap()),
+            ),
+            (
+                NodeId(3),
+                ExecutionOutput::Slice(slice_cells(&dataset, plane, "pressure").unwrap()),
+            ),
+        ]);
+        let whole = RenderSnapshot::build(
+            dataset,
+            Some(&outputs),
+            1,
+            RenderQuality::Exact,
+            None,
+            VectorDisplay::Magnitude,
+            ColorMap::Viridis,
+            false,
+        );
+        let shown = Arc::clone(&whole).show_contours(&outputs, None);
+        assert!(Arc::ptr_eq(&whole, &shown));
+    }
+
+    #[test]
+    fn the_far_side_of_a_small_outline_stays_behind_the_contour() {
+        let picture = |size: f64| {
+            let mut dataset = parse_vtu_ascii(F_CUBE, 1).unwrap();
+            dataset.points = dataset
+                .points
+                .iter()
+                .map(|point| point.map(|part| part * size))
+                .collect::<Vec<_>>()
+                .into();
+            let outputs = GraphOutputs::from([(
+                NodeId(2),
+                ExecutionOutput::Contour(contour(&dataset, "pressure", 135.0).unwrap()),
+            )]);
+            let snapshot = RenderSnapshot::build(
+                Arc::new(dataset),
+                Some(&outputs),
+                1,
+                RenderQuality::Exact,
+                None,
+                VectorDisplay::Magnitude,
+                ColorMap::Viridis,
+                false,
+            )
+            .show_contours(&outputs, None);
+            let mut camera = Camera::default();
+            camera.reset_to_bounds(snapshot.radius);
+            let mut picture = Framebuffer::new(160, 120);
+            render_snapshot(
+                &snapshot,
+                &camera,
+                RepresentationMode::Surface,
+                &mut picture,
+            );
+            picture.rgb
+        };
+        let (large, small) = (picture(1.0), picture(0.005));
+        let different = large
+            .chunks(3)
+            .zip(small.chunks(3))
+            .filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 8))
+            .count();
+        assert!(different < 40, "{different}");
     }
 }

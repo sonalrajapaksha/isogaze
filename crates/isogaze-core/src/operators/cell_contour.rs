@@ -3,6 +3,7 @@ use super::{
     finite_value, lerp3, lookup_scalar_point_field, norm, scale, sub,
 };
 use crate::Dataset;
+use std::collections::HashSet;
 
 #[derive(Clone, Copy)]
 struct Corner {
@@ -23,6 +24,7 @@ pub fn contour_cells(
     }
     let field = lookup_scalar_point_field(dataset, scalar_point_field)?;
     let mut polygons = Vec::new();
+    let mut shared_faces = HashSet::new();
     let mut range: Option<(f64, f64)> = None;
     for (cell_index, shape, ids) in solid_cells(&dataset.cells) {
         let corners = ids
@@ -41,11 +43,15 @@ pub fn contour_cells(
             let (low, high) = range.unwrap_or((corner.value, corner.value));
             range = Some((low.min(corner.value), high.max(corner.value)));
             above |= corner.value >= isovalue;
-            below |= corner.value < isovalue;
+            below |= corner.value <= isovalue;
         }
         if above && below {
             polygons.extend(
                 tetrahedra(&corners, shape.faces)
+                    .filter(|tetrahedron| {
+                        face_on_surface(tetrahedron, isovalue)
+                            .is_none_or(|face| shared_faces.insert(face))
+                    })
                     .filter_map(|tetrahedron| cross_section(cell_index, tetrahedron, isovalue)),
             );
         }
@@ -100,14 +106,27 @@ fn tetrahedra<'a>(
         })
 }
 
+fn face_on_surface(tetrahedron: &[Corner; 4], isovalue: f64) -> Option<[u64; 3]> {
+    let mut face = [0; 3];
+    let mut count = 0;
+    for corner in tetrahedron.iter().filter(|corner| corner.value == isovalue) {
+        *face.get_mut(count)? = corner.id;
+        count += 1;
+    }
+    face.sort_unstable();
+    (count == 3).then_some(face)
+}
+
 fn cross_section(
     cell_index: usize,
     tetrahedron: [Corner; 4],
     isovalue: f64,
 ) -> Option<ContourPolygon> {
-    let (above, below): (Vec<Corner>, Vec<Corner>) = tetrahedron
-        .into_iter()
-        .partition(|corner| corner.value >= isovalue);
+    let touches_from_above = face_on_surface(&tetrahedron, isovalue).is_some()
+        && tetrahedron.iter().any(|corner| corner.value > isovalue);
+    let (above, below): (Vec<Corner>, Vec<Corner>) = tetrahedron.into_iter().partition(|corner| {
+        corner.value > isovalue || (corner.value == isovalue && !touches_from_above)
+    });
     let mut points = match (above.as_slice(), below.as_slice()) {
         ([one], others) | (others, [one]) => others
             .iter()
@@ -263,8 +282,10 @@ mod tests {
         .unwrap()
     }
 
-    fn open_edges(contour: &ContourResult) -> Vec<[[f64; 3]; 2]> {
-        let mut edges: HashMap<[[u64; 3]; 2], (i32, [[f64; 3]; 2])> = HashMap::new();
+    type Edge = [[f64; 3]; 2];
+
+    fn open_edges(contour: &ContourResult) -> Vec<Edge> {
+        let mut edges: HashMap<[[u64; 3]; 2], (i32, Edge)> = HashMap::new();
         for polygon in &contour.polygons {
             let count = polygon.points.len();
             for index in 0..count {
@@ -317,7 +338,7 @@ mod tests {
             let error = |across| {
                 let mesh = grid(kind, across, 1.0, |point| norm(sub(point, [0.5; 3])));
                 let contour = contour_cells(&mesh, "f", radius).unwrap();
-                assert_eq!(open_edges(&contour), Vec::<[[f64; 3]; 2]>::new(), "{kind}");
+                assert_eq!(open_edges(&contour), Vec::<Edge>::new(), "{kind}");
                 (contour.area / exact - 1.0).abs()
             };
             let (coarse, fine) = (error(8), error(16));
@@ -364,5 +385,25 @@ mod tests {
             contour_cells(&mesh, "f", 0.5),
             Err(OperatorError::NoSolidCells)
         );
+    }
+
+    #[test]
+    fn a_ridge_or_a_valley_between_cells_counts_once() {
+        for kind in KINDS {
+            for sign in [-1.0, 1.0] {
+                let mesh = grid(kind, 4, 1.0, |point| sign * (point[0] - 0.5).abs());
+                let contour = contour_cells(&mesh, "f", 0.0).unwrap();
+                assert!(
+                    (contour.area - 1.0).abs() < 1e-12,
+                    "{kind} {}",
+                    contour.area
+                );
+            }
+            let mesh = grid(kind, 4, 1.0, |point| point[0]);
+            for side in [0.0, 0.25, 1.0] {
+                let contour = contour_cells(&mesh, "f", side).unwrap();
+                assert!((contour.area - 1.0).abs() < 1e-12, "{kind} {side}");
+            }
+        }
     }
 }

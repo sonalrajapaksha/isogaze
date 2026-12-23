@@ -20,8 +20,8 @@ A slice accepts tetrahedra, hexahedra, wedges and pyramids, also mixed in one me
 
 ## Surfaces of equal value
 
-**Contour** in the desktop starts at the middle of the range of the field. After **Run Exact**, the view draws the surface where the field has that value. It hides the skin of the model and keeps the outline: the edges where two boundary faces meet at more than 30 degrees. When a slice cuts the model open, the remaining part stays and the surface stands on the cut. **View > See contours inside** shows the whole model again, with the lines of the contour on it.
+**Contour** in the desktop starts at the middle of the range of the field. After **Run Exact**, the view draws the surface where the field has that value. It hides the skin of the solid cells and keeps the outline: the edges where two boundary faces meet at more than 30 degrees. Shells and lines stay visible, and **Wireframe** keeps the mesh lines. When a slice cuts the model open, the remaining part stays and the surface stands on the cut. With **Cut open at slices** off, the model stays whole and shows the lines of the slices and contours. **View > See contours inside** shows the whole model again, with the lines of the contour on it.
 
 A contour accepts the same cells as a slice. Box-shaped cells that are aligned with the axes, with a linear field, give one exact polygon for each cell. Other cells are split into tetrahedra, and the field is linear in each of them. The split starts at the lowest point number of the cell and of each face, so two cells always divide a shared face the same way and the surface has no gaps. The result is exact for a linear field. For a curved field, the error falls as the mesh becomes finer.
 
-A point with exactly the chosen value counts as above it. A value outside the range of the field gives an empty contour. A constant field is refused.
+A face between two cells that has the chosen value at every corner counts once. A value outside the range of the field gives an empty contour. A constant field is refused.

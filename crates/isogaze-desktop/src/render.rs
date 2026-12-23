@@ -319,6 +319,7 @@ pub struct RenderSegment {
 struct RenderEdge {
     vertices: [usize; 2],
     color: [u8; 3],
+    is_skin: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -344,6 +345,7 @@ pub struct RenderSnapshot {
     pub colormap: ColorMap,
     pub triangles: Vec<RenderTri>,
     first_contour_triangle: usize,
+    pub outline: Option<Arc<[[u64; 2]]>>,
     vertices: Vec<[f32; 3]>,
     edges: Vec<RenderEdge>,
     pub glyphs: Vec<RenderSegment>,
@@ -451,6 +453,7 @@ impl RenderSnapshot {
             };
 
             let vertex = |local_i: usize| position_index(verts[local_i]);
+            let first_edge = edges.len();
 
             match cell_type {
                 1 => {
@@ -466,6 +469,7 @@ impl RenderSnapshot {
                         edges.push(RenderEdge {
                             vertices: [vertex(seg), vertex(seg + 1)],
                             color,
+                            is_skin: false,
                         });
                     }
                 }
@@ -609,6 +613,9 @@ impl RenderSnapshot {
                 }
                 _ => {}
             }
+            for edge in &mut edges[first_edge..] {
+                edge.is_skin = is_solid(cell_type);
+            }
             for &pt_idx in verts {
                 points.push(RenderPoint {
                     vertex: position_index(pt_idx),
@@ -722,6 +729,7 @@ impl RenderSnapshot {
             vector_display,
             colormap,
             first_contour_triangle: triangles.len(),
+            outline: None,
             triangles,
             vertices: positions,
             edges,
@@ -772,6 +780,10 @@ fn read_vec3(field: &Field, tuple_idx: usize) -> Option<[f32; 3]> {
         return None;
     }
     Some([x as f32, y as f32, z as f32])
+}
+
+fn is_solid(cell_type: u8) -> bool {
+    matches!(cell_type, 10 | 12 | 13 | 14)
 }
 
 fn cell_display_scalar(
@@ -864,6 +876,7 @@ fn mesh_edge(vertices: [usize; 2]) -> RenderEdge {
     RenderEdge {
         vertices,
         color: [32, 38, 48],
+        is_skin: true,
     }
 }
 
@@ -1145,6 +1158,7 @@ pub(crate) fn render_on_background(
     let aspect = (w_f / h_f.max(1.0)).max(0.1);
     let ortho_scale = cam.distance * (0.5 * cam.fov_y_rad).tan();
     let near = (cam.distance * 0.05).min(0.05);
+    let overlay_scale = (cam.distance * 0.5).min(1.0);
     let least_edge_offset = (cam.distance * 0.0001).min(0.0001);
 
     let project = |p: [f32; 3]| -> Option<[f32; 3]> {
@@ -1262,7 +1276,13 @@ pub(crate) fn render_on_background(
         } else {
             None
         };
-        for seg in &snapshot.edges {
+        let hides_skin =
+            snapshot.outline.is_some() && representation == RepresentationMode::SurfaceWithEdges;
+        for seg in snapshot
+            .edges
+            .iter()
+            .filter(|edge| !(hides_skin && edge.is_skin))
+        {
             if let [Some(a), Some(b)] = seg.vertices.map(|vertex| fb.projected[vertex]) {
                 let screen_span = (a[0] - b[0]).abs().max((a[1] - b[1]).abs());
                 if moving
@@ -1288,14 +1308,14 @@ pub(crate) fn render_on_background(
 
     for glyph in &snapshot.glyphs {
         if let (Some(a), Some(b)) = (project(glyph.a), project(glyph.b)) {
-            draw_line(fb, a, b, glyph.color, -0.02);
+            draw_line(fb, a, b, glyph.color, -0.02 * overlay_scale);
             draw_point_marker(fb, b, [255, 160, 48]);
         }
     }
 
     for seg in &snapshot.overlay_edges {
         if let (Some(a), Some(b)) = (project(seg.a), project(seg.b)) {
-            draw_line(fb, a, b, seg.color, -0.03);
+            draw_line(fb, a, b, seg.color, -0.03 * overlay_scale);
         }
     }
 

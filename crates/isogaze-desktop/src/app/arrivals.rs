@@ -180,10 +180,8 @@ impl DesktopApp {
         }
         match self.jobs.submit_open_source(path.clone(), delay) {
             Ok(_) => {
-                self.open_path_input = path.display().to_string();
                 self.viewer_job_id = None;
-                self.shown_run = None;
-                self.keep_view = false;
+                self.opening_run = None;
                 self.session.arrived = None;
                 self.session.opening = project;
                 self.status_banner = Some((format!("Loading {}...", path.display()), false));
@@ -198,9 +196,9 @@ impl DesktopApp {
 
     pub(super) fn give_up_opening(&mut self) {
         self.jobs.give_up_opening();
-        self.forget_opening_run();
         self.session.arrived = None;
         self.session.opening = None;
+        self.give_up_opening_run();
     }
 
     pub(super) fn another_open_is_pending(&self) -> bool {
@@ -226,6 +224,7 @@ impl DesktopApp {
             return;
         };
         self.jobs.show_opening();
+        self.show_opening_run();
         if let Some(OpeningProject { project, .. }) = &self.session.opening {
             self.project_name = project.name.clone();
             self.active_field = Some((project.display_association, project.display_field.clone()));

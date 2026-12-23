@@ -250,6 +250,8 @@ pub struct DesktopApp {
     contours_inside: bool,
     fit_next_picture: bool,
     shown_run: Option<shown_run::ShownRun>,
+    opening_run: Option<shown_run::OpeningRun>,
+    waiting_run: Option<shown_run::WaitingRun>,
     keep_view: bool,
     render_snapshot: Option<Arc<RenderSnapshot>>,
     render_dirty: bool,
@@ -404,6 +406,8 @@ impl DesktopApp {
             contours_inside: true,
             fit_next_picture: false,
             shown_run: None,
+            opening_run: None,
+            waiting_run: None,
             keep_view: false,
             render_snapshot: None,
             render_dirty: true,
@@ -491,6 +495,7 @@ impl DesktopApp {
             self.open_pipeline_project(path);
             return;
         }
+        self.open_path_input = path.display().to_string();
         self.load_source(path, delay, None);
     }
 
@@ -554,6 +559,7 @@ impl DesktopApp {
         }
         if open_in_viewer && !has_pipeline {
             let loaded = project.loaded;
+            self.open_path_input = loaded.resolved_source_path.display().to_string();
             self.load_source(
                 loaded.resolved_source_path,
                 Duration::ZERO,
@@ -762,8 +768,9 @@ impl DesktopApp {
                     self.active_admission = admission;
                     self.recent_sources.push(path.clone());
                     self.replace_display_dataset(dataset.clone());
+                    self.committed_outputs = None;
                     let keeps_view = std::mem::take(&mut self.keep_view);
-                    self.fit_next_picture = !keeps_view;
+                    self.fit_next_picture |= !keeps_view;
                     self.active_field = self
                         .active_field
                         .clone()
@@ -1014,12 +1021,14 @@ impl DesktopApp {
                         ),
                         false,
                     ));
+                    self.show_model_without_filters();
                 }
                 JobEvent::Failed {
                     revision, error, ..
                 } => {
                     self.outline.mark_failed(revision, error.clone());
                     self.status_banner = Some((error, true));
+                    self.show_model_without_filters();
                 }
             }
         }
@@ -1047,6 +1056,7 @@ impl DesktopApp {
             Ok(g) => g,
             Err(err) => {
                 self.status_banner = Some((format!("Graph validation failed: {err}"), true));
+                self.show_model_without_filters();
                 return;
             }
         };
@@ -1055,6 +1065,19 @@ impl DesktopApp {
             .submit_graph_run(label, graph, dataset, quality, time_frame, delay)
         {
             self.status_banner = Some((format!("Failed to queue graph job: {err}"), true));
+            self.show_model_without_filters();
+        }
+    }
+
+    fn show_model_without_filters(&mut self) {
+        if self.committed_outputs.is_some() || self.active_dataset.is_none() {
+            return;
+        }
+        self.rebuild_render_snapshot();
+        if std::mem::take(&mut self.fit_next_picture)
+            && let Some(snapshot) = &self.render_snapshot
+        {
+            self.camera.reset_to_bounds(snapshot.radius);
         }
     }
 
@@ -1098,6 +1121,11 @@ impl DesktopApp {
         };
         let rev = self.committed_outputs.as_ref().map_or(0, |s| s.revision);
         let outs = self.committed_outputs.as_ref().map(|s| s.output.as_ref());
+        let known_outline = self
+            .render_snapshot
+            .as_ref()
+            .filter(|shown| Arc::ptr_eq(&shown.dataset, &ds))
+            .and_then(|shown| shown.outline.clone());
         let snap = RenderSnapshot::build(
             ds,
             outs,
@@ -1113,7 +1141,7 @@ impl DesktopApp {
             _ => snap,
         };
         let snap = match outs {
-            Some(outputs) if self.contours_inside => snap.show_contours(outputs),
+            Some(outputs) if self.contours_inside => snap.show_contours(outputs, known_outline),
             _ => snap,
         };
         self.active_field = snap.active_field.clone();

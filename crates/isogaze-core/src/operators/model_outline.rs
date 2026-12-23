@@ -2,12 +2,17 @@ use super::{add, cell_shape::solid_cells, cross, dot, norm, scale, sub};
 use crate::Dataset;
 use std::collections::HashMap;
 
+const NO_POINT: u64 = u64::MAX;
+
 pub fn model_outline(dataset: &Dataset, crease_degrees: f64) -> Vec<[u64; 2]> {
-    let mut faces: HashMap<Vec<u64>, Option<Vec<u64>>> = HashMap::new();
+    let mut faces: HashMap<[u64; 4], Option<[u64; 4]>> = HashMap::new();
     for (_, shape, corners) in solid_cells(&dataset.cells) {
         for face in shape.faces {
-            let ids: Vec<u64> = face.iter().map(|&corner| corners[corner]).collect();
-            let mut key = ids.clone();
+            let mut ids = [NO_POINT; 4];
+            for (id, &corner) in ids.iter_mut().zip(*face) {
+                *id = corners[corner];
+            }
+            let mut key = ids;
             key.sort_unstable();
             faces
                 .entry(key)
@@ -18,6 +23,7 @@ pub fn model_outline(dataset: &Dataset, crease_degrees: f64) -> Vec<[u64; 2]> {
     let mut creases: HashMap<[u64; 2], (bool, [f64; 3])> = HashMap::new();
     let least_cosine = crease_degrees.to_radians().cos();
     for face in faces.into_values().flatten() {
+        let face = &face[..face.iter().take_while(|&&id| id != NO_POINT).count()];
         let corner = |index: usize| dataset.points[face[index] as usize];
         let area = (2..face.len()).fold([0.0; 3], |sum, last| {
             add(
