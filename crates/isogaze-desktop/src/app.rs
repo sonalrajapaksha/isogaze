@@ -487,7 +487,6 @@ impl DesktopApp {
             Err(error) => self.proposal_review.apply_load_error(error),
         }
         self.reload_comparison_slots(&path);
-        self.session.health = None;
         self.check_health();
     }
 
@@ -1235,7 +1234,7 @@ impl DesktopApp {
             return;
         }
         match self.save_target() {
-            Some(path) => self.save_project_to(path, false, None),
+            Some(path) => self.save_project_to(path, None, None),
             None => {
                 self.status_banner = Some((
                     "Enter a project file in the Analysis panel, then save".into(),
@@ -1368,7 +1367,7 @@ impl DesktopApp {
                 HookAction::RunExactExport(request) => {
                     self.run_exact_export(request, Duration::ZERO, "Exact Export".to_string());
                 }
-                HookAction::SaveProjectTo(path) => self.save_project_to(path, false, None),
+                HookAction::SaveProjectTo(path) => self.save_project_to(path, None, None),
                 HookAction::ReopenProjectFrom(path) => self.request_open(path),
                 HookAction::SelectField { association, name } => {
                     self.active_field = Some((association, name));
@@ -2483,7 +2482,7 @@ impl DesktopApp {
                     let proj_file = tmp.join("channel-smoke.isogaze.json");
                     self.smoke_temp_dir = Some(tmp);
 
-                    self.save_project_to(proj_file.clone(), false, None);
+                    self.save_project_to(proj_file.clone(), None, None);
                     self.smoke_saving = Some(proj_file);
                     self.smoke_step = 55;
                     self.smoke_step_started = Instant::now();

@@ -1,5 +1,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use std::path::{Path, PathBuf};
+
 use crate::project_persistence::{ProjectHealth, SaveError};
 use crate::review_text::{Tone, clean};
 
@@ -38,14 +40,16 @@ impl NoticeAction {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
+    pub project: PathBuf,
     pub text: String,
     pub tone: Tone,
     pub actions: Vec<NoticeAction>,
 }
 
 impl Notice {
-    fn new(text: String, tone: Tone, actions: &[NoticeAction]) -> Self {
+    fn new(project: &Path, text: String, tone: Tone, actions: &[NoticeAction]) -> Self {
         Self {
+            project: project.to_path_buf(),
             text,
             tone,
             actions: actions.to_vec(),
@@ -53,13 +57,16 @@ impl Notice {
     }
 }
 
-pub fn health_notices(health: &ProjectHealth) -> Vec<Notice> {
+pub fn health_notices(health: &ProjectHealth, name: Option<&str>) -> Vec<Notice> {
+    let project = health.path.as_path();
+    let name = name.map_or_else(String::new, |name| format!("{}: ", clean(name)));
     let mut notices = Vec::new();
     if let Some(pid) = health.locked {
         let writer = pid.map_or_else(String::new, |pid| format!(" (process {pid})"));
         notices.push(Notice::new(
+            project,
             format!(
-                "[LOCKED] Another program{writer} is writing to this project. You can look at it, but saving and decisions wait until it finishes."
+                "[LOCKED] {name}Another program{writer} is writing to this project. You can look at it, but saving and decisions wait until it finishes."
             ),
             Tone::Caution,
             &[NoticeAction::CheckAgain],
@@ -67,8 +74,9 @@ pub fn health_notices(health: &ProjectHealth) -> Vec<Notice> {
     }
     if !health.recoverable.is_empty() {
         notices.push(Notice::new(
+            project,
             format!(
-                "[NEEDS RECOVERY] {}.",
+                "[NEEDS RECOVERY] {name}{}.",
                 clean(&health.recoverable.join(". "))
             ),
             Tone::Bad,
@@ -77,8 +85,9 @@ pub fn health_notices(health: &ProjectHealth) -> Vec<Notice> {
     }
     if let Some(autosave) = &health.autosave {
         notices.push(Notice::new(
+            project,
             format!(
-                "[AUTOSAVE] Unsaved work from {} is available. The saved project does not contain it.",
+                "[AUTOSAVE] {name}Unsaved work from {} is available. The saved project does not contain it.",
                 age(autosave.saved_at_ms)
             ),
             Tone::Info,
@@ -87,7 +96,8 @@ pub fn health_notices(health: &ProjectHealth) -> Vec<Notice> {
     }
     for problem in &health.problems {
         notices.push(Notice::new(
-            format!("[PROBLEM] {}", clean(problem)),
+            project,
+            format!("[PROBLEM] {name}{}", clean(problem)),
             Tone::Bad,
             &[NoticeAction::CheckAgain],
         ));
@@ -95,18 +105,20 @@ pub fn health_notices(health: &ProjectHealth) -> Vec<Notice> {
     notices
 }
 
-pub fn save_notice(path: &str, error: &SaveError) -> Notice {
+pub fn save_notice(project: &Path, error: &SaveError) -> Notice {
     let actions: &[NoticeAction] = match error {
         SaveError::Locked { .. } | SaveError::Other(_) => {
             &[NoticeAction::SaveAgain, NoticeAction::CloseSaveProblem]
         }
         SaveError::NeedsRecovery { .. } => &[NoticeAction::Recover, NoticeAction::CloseSaveProblem],
-        SaveError::ChangedOnDisk => &[
+        SaveError::ChangedOnDisk { .. } => &[
             NoticeAction::ReplaceStored,
             NoticeAction::OpenStored,
             NoticeAction::CloseSaveProblem,
         ],
-        SaveError::AlreadyExists => &[NoticeAction::ReplaceStored, NoticeAction::CloseSaveProblem],
+        SaveError::AlreadyExists { .. } => {
+            &[NoticeAction::ReplaceStored, NoticeAction::CloseSaveProblem]
+        }
     };
     let kept = if actions.contains(&NoticeAction::ReplaceStored) {
         ". If you replace the file, its current version is kept beside it with .prev.json at the end of its name"
@@ -114,9 +126,10 @@ pub fn save_notice(path: &str, error: &SaveError) -> Notice {
         ""
     };
     Notice::new(
+        project,
         format!(
             "[NOT SAVED] {}: {}{kept}.",
-            clean(path),
+            clean(&project.display().to_string()),
             clean(&error.to_string())
         ),
         Tone::Bad,
@@ -149,7 +162,12 @@ mod tests {
             problems: vec!["the journal is unreadable".into()],
             ..Default::default()
         };
-        let notices = health_notices(&health);
+        let notices = health_notices(&health, Some("b.json"));
+        assert!(
+            notices
+                .iter()
+                .all(|notice| notice.text.contains("b.json: "))
+        );
         assert!(notices[0].text.contains("process 42"));
         assert_eq!(notices[1].actions, [NoticeAction::Recover]);
         assert!(notices[1].text.contains("p-0001"));
@@ -159,15 +177,20 @@ mod tests {
             SaveError::NeedsRecovery {
                 reason: "reason".into(),
             },
-            SaveError::ChangedOnDisk,
-            SaveError::AlreadyExists,
+            SaveError::ChangedOnDisk {
+                found: String::new(),
+            },
+            SaveError::AlreadyExists {
+                found: String::new(),
+                has_pipeline: true,
+            },
             SaveError::Other("disk full".into()),
         ] {
-            let notice = save_notice("project.json", &error);
+            let notice = save_notice(Path::new("project.json"), &error);
             assert!(notice.text.contains("othing was saved"), "{}", notice.text);
             assert!(notice.actions.len() > 1);
         }
-        assert!(health_notices(&ProjectHealth::default()).is_empty());
+        assert!(health_notices(&ProjectHealth::default(), None).is_empty());
     }
 
     #[test]

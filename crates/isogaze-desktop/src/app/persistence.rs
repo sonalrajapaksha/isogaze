@@ -1,4 +1,5 @@
 use super::*;
+use crate::comparison_panel::shown_paths;
 use crate::notices::{Notice, NoticeAction, health_notices, save_notice};
 use crate::project_persistence::{
     AutosaveRefusal, Draft, ProjectFile, ProjectHealth, SaveError, SaveRequest, SavedProject,
@@ -33,6 +34,13 @@ impl Leaving {
     }
 }
 
+#[derive(Default)]
+struct ProjectCheck {
+    path: Option<PathBuf>,
+    job: Option<u64>,
+    health: Option<ProjectHealth>,
+}
+
 struct PendingSave {
     job_id: u64,
     path: PathBuf,
@@ -53,7 +61,8 @@ pub(super) struct ProjectSession {
     pub(super) arrived: Option<JobEvent>,
     pub(super) released: Option<JobEvent>,
     pub(super) edited_before_commit: bool,
-    pub(super) health: Option<ProjectHealth>,
+    viewed: ProjectCheck,
+    reviewed: ProjectCheck,
     pub(super) question: Option<Leaving>,
     pub(super) save_problem: Option<(PathBuf, SaveError)>,
     pub(super) own_autosave: Option<u64>,
@@ -63,7 +72,6 @@ pub(super) struct ProjectSession {
     undo_due: bool,
     baseline_due: bool,
     restored: bool,
-    health_job: Option<u64>,
     save: Option<PendingSave>,
     autosave: Option<PendingAutosave>,
     autosaved: Option<PreviewProject>,
@@ -77,8 +85,7 @@ impl ProjectSession {
     pub(super) fn next(&mut self) -> Self {
         Self {
             baseline_due: true,
-            health: self.health.take(),
-            health_job: self.health_job,
+            reviewed: std::mem::take(&mut self.reviewed),
             save: self.save.take(),
             may_close: self.may_close,
             ..Default::default()
@@ -224,7 +231,12 @@ impl DesktopApp {
             .or_else(|| self.hooks.default_project_path())
     }
 
-    pub(super) fn save_project_to(&mut self, path: PathBuf, replace: bool, then: Option<Leaving>) {
+    pub(super) fn save_project_to(
+        &mut self,
+        path: PathBuf,
+        replace: Option<String>,
+        then: Option<Leaving>,
+    ) {
         if self.session.save.is_some() {
             self.status_banner = Some(("The project is already being saved".into(), false));
             return;
@@ -323,7 +335,7 @@ impl DesktopApp {
         match choice {
             UnsavedChoice::Cancel => self.stay(Some(leaving)),
             UnsavedChoice::Save => match self.save_target() {
-                Some(path) => self.save_project_to(path, false, Some(leaving)),
+                Some(path) => self.save_project_to(path, None, Some(leaving)),
                 None => {
                     self.status_banner = Some((
                         "Enter a project file in the Analysis panel, then save".into(),
@@ -501,35 +513,63 @@ impl DesktopApp {
     }
 
     pub(super) fn check_health(&mut self) {
-        let path = self
+        let viewed = self.session.file.as_ref().map(|file| file.path.clone());
+        let reviewed = self
             .active_review_project
             .clone()
-            .or_else(|| self.session.file.as_ref().map(|file| file.path.clone()));
-        let Some(path) = path else { return };
-        match self.jobs.submit_inspect_health(path) {
-            Ok(job_id) => self.session.health_job = Some(job_id),
-            Err(error) => self.status_banner = Some((error, true)),
+            .filter(|path| Some(path) != viewed.as_ref());
+        let earlier = std::mem::take(&mut self.session.viewed);
+        self.session.viewed = self.start_check(viewed, earlier);
+        let earlier = std::mem::take(&mut self.session.reviewed);
+        self.session.reviewed = self.start_check(reviewed, earlier);
+    }
+
+    fn start_check(&mut self, path: Option<PathBuf>, earlier: ProjectCheck) -> ProjectCheck {
+        let Some(path) = path else {
+            return ProjectCheck::default();
+        };
+        let health = earlier.health.filter(|health| health.path == path);
+        let job = match self.jobs.submit_inspect_health(path.clone()) {
+            Ok(job_id) => Some(job_id),
+            Err(error) => {
+                self.status_banner = Some((error, true));
+                None
+            }
+        };
+        ProjectCheck {
+            path: Some(path),
+            job,
+            health,
+        }
+    }
+
+    pub(super) fn check_viewed_health(&mut self) {
+        let path = self.session.file.as_ref().map(|file| &file.path);
+        if path.is_some() && path != self.session.reviewed.path.as_ref() {
+            self.check_health();
         }
     }
 
     pub(super) fn apply_health(&mut self, job_id: u64, health: ProjectHealth) {
-        if self.session.health_job == Some(job_id) {
-            self.session.health_job = None;
-            self.session.health = Some(health);
+        for check in [&mut self.session.viewed, &mut self.session.reviewed] {
+            if check.job == Some(job_id) {
+                check.job = None;
+                check.health = Some(health);
+                return;
+            }
         }
     }
 
-    fn recover_project(&mut self) {
-        let path = match &self.session.save_problem {
-            Some((path, SaveError::NeedsRecovery { .. })) => path.clone(),
-            _ => match &self.session.health {
-                Some(health) => health.path.clone(),
-                None => return,
-            },
-        };
-        if let Err(error) = self.jobs.submit_recover_project(path) {
-            self.status_banner = Some((error, true));
+    fn shown_health(&self) -> Vec<&ProjectHealth> {
+        let mut shown: Vec<&ProjectHealth> = Vec::new();
+        for check in [&self.session.viewed, &self.session.reviewed] {
+            if let Some(health) = &check.health
+                && shown.iter().all(|earlier| earlier.path != health.path)
+            {
+                shown.push(health);
+            }
         }
+        shown
     }
 
     pub(super) fn finish_recovery(&mut self, path: PathBuf, result: Result<String, String>) {
@@ -570,30 +610,42 @@ impl DesktopApp {
     pub(super) fn notices(&self) -> Vec<Notice> {
         let mut notices = Vec::new();
         if let Some((path, error)) = &self.session.save_problem {
-            notices.push(save_notice(&path.display().to_string(), error));
+            notices.push(save_notice(path, error));
         }
-        if let Some(health) = &self.session.health {
+        let shown = self.shown_health();
+        let names = match shown[..] {
+            [viewed, reviewed] => shown_paths(Some(&viewed.path), Some(&reviewed.path)).to_vec(),
+            _ => Vec::new(),
+        };
+        for (index, health) in shown.into_iter().enumerate() {
             let mut health = health.clone();
             health.autosave = health
                 .autosave
                 .filter(|found| Some(found.saved_at_ms) != self.session.own_autosave);
-            notices.extend(health_notices(&health));
+            notices.extend(health_notices(
+                &health,
+                names.get(index).map(String::as_str),
+            ));
         }
         notices
     }
 
-    pub(super) fn follow_notice(&mut self, action: NoticeAction) {
+    pub(super) fn follow_notice(&mut self, project: &Path, action: NoticeAction) {
         let autosave = self
-            .session
-            .health
-            .as_ref()
+            .shown_health()
+            .into_iter()
+            .find(|health| health.path == project)
             .and_then(|health| health.autosave.clone());
         match action {
             NoticeAction::CheckAgain => match self.active_review_project.clone() {
-                Some(path) => self.review_project(path),
-                None => self.check_health(),
+                Some(path) if path == project => self.review_project(path),
+                _ => self.check_health(),
             },
-            NoticeAction::Recover => self.recover_project(),
+            NoticeAction::Recover => {
+                if let Err(error) = self.jobs.submit_recover_project(project.to_path_buf()) {
+                    self.status_banner = Some((error, true));
+                }
+            }
             NoticeAction::OpenAutosave => {
                 if let Some(autosave) = autosave {
                     self.request(Leaving::OpenAutosave(Box::new(autosave)));
@@ -608,10 +660,18 @@ impl DesktopApp {
                     self.status_banner = Some((error, true));
                 }
             }
-            NoticeAction::SaveAgain | NoticeAction::ReplaceStored => {
+            NoticeAction::SaveAgain => {
                 if let Some((path, _)) = self.session.save_problem.take() {
-                    let replace = action == NoticeAction::ReplaceStored;
-                    self.save_project_to(path, replace, None);
+                    self.save_project_to(path, None, None);
+                }
+            }
+            NoticeAction::ReplaceStored => {
+                if let Some((
+                    path,
+                    SaveError::ChangedOnDisk { found } | SaveError::AlreadyExists { found, .. },
+                )) = self.session.save_problem.take()
+                {
+                    self.save_project_to(path, Some(found), None);
                 }
             }
             NoticeAction::OpenStored => {
@@ -657,7 +717,7 @@ impl DesktopApp {
                 ui.horizontal_wrapped(|ui| {
                     for action in &notice.actions {
                         if ui.button(action.label()).clicked() {
-                            chosen = Some(*action);
+                            chosen = Some((notice.project.clone(), *action));
                         }
                     }
                 });
@@ -678,8 +738,8 @@ impl DesktopApp {
                 }
             }
         });
-        if let Some(action) = chosen {
-            self.follow_notice(action);
+        if let Some((project, action)) = chosen {
+            self.follow_notice(&project, action);
         }
         if let Some(index) = dismissed {
             self.messages.remove(index);
@@ -769,10 +829,24 @@ mod tests {
     }
 
     fn autosave(app: &mut DesktopApp) {
+        app.session.next_check = None;
+        app.session.next_autosave = None;
         let start = Instant::now();
         app.tick_autosave(start);
         app.tick_autosave(start + AUTOSAVE_AFTER + CHECK_EVERY);
         settle(app);
+    }
+
+    fn follow(app: &mut DesktopApp, action: NoticeAction) {
+        let notice = app
+            .notices()
+            .into_iter()
+            .find(|notice| notice.actions.contains(&action));
+        let project = notice.map_or_else(
+            || app.session.file.as_ref().unwrap().path.clone(),
+            |notice| notice.project,
+        );
+        app.follow_notice(&project, action);
     }
 
     fn offers(app: &DesktopApp, action: NoticeAction) -> bool {
@@ -903,7 +977,7 @@ mod tests {
         assert!(app.has_unsaved_work());
         assert!(offers(&app, NoticeAction::SaveAgain));
         drop(lock);
-        app.follow_notice(NoticeAction::SaveAgain);
+        follow(&mut app, NoticeAction::SaveAgain);
         settle(&mut app);
         assert_eq!(folder.stored().name, "edited");
         assert!(app.notices().is_empty(), "{:?}", app.notices());
@@ -951,7 +1025,7 @@ mod tests {
         edit(&mut app, "mine");
         autosave(&mut app);
         assert!(offers(&app, NoticeAction::OpenAutosave));
-        app.follow_notice(NoticeAction::OpenAutosave);
+        follow(&mut app, NoticeAction::OpenAutosave);
         assert!(app.session.question.is_some());
         app.answer(UnsavedChoice::Discard);
         settle(&mut app);
@@ -975,7 +1049,7 @@ mod tests {
             path: folder.manifest(),
             draft: folder.draft("theirs"),
             opened: Some(file),
-            replace: false,
+            replace: None,
         })
         .unwrap();
         app.trigger_save_project();
@@ -983,7 +1057,7 @@ mod tests {
         assert_eq!(folder.stored().name, "theirs");
         assert_eq!(shown_name(&app), "mine");
         assert!(offers(&app, NoticeAction::OpenStored));
-        app.follow_notice(NoticeAction::ReplaceStored);
+        follow(&mut app, NoticeAction::ReplaceStored);
         settle(&mut app);
         assert_eq!(folder.stored().name, "mine");
     }
@@ -998,7 +1072,7 @@ mod tests {
         app.trigger_save_project();
         settle(&mut app);
         assert!(offers(&app, NoticeAction::Recover));
-        app.follow_notice(NoticeAction::Recover);
+        follow(&mut app, NoticeAction::Recover);
         settle(&mut app);
         assert_eq!(folder.stored().name, "pending");
         assert_eq!(shown_name(&app), "mine");
@@ -1015,7 +1089,7 @@ mod tests {
         std::fs::write(store.join("active-staging.json"), "damaged").unwrap();
         let mut app = opened(&folder);
         assert!(offers(&app, NoticeAction::Recover));
-        app.follow_notice(NoticeAction::Recover);
+        follow(&mut app, NoticeAction::Recover);
         settle(&mut app);
         let [message] = &app.messages[..] else {
             panic!("{:?}", app.messages)
@@ -1161,7 +1235,7 @@ mod tests {
         let next = Folder::new("late-recovery-next");
         next.save("next");
         let mut app = opened(&folder);
-        app.follow_notice(NoticeAction::Recover);
+        follow(&mut app, NoticeAction::Recover);
         app.request_open(next.manifest());
         settle(&mut app);
         assert_eq!(app.session.file.as_ref().unwrap().path, next.manifest());
@@ -1214,5 +1288,58 @@ mod tests {
         let runs = app.jobs.records().iter();
         assert_eq!(runs.filter(|run| run.label.starts_with("Undo")).count(), 1);
         edit(&mut app, "unwanted");
+    }
+
+    #[test]
+    fn a_replacement_covers_only_the_version_that_was_refused() {
+        let folder = Folder::new("replace-version");
+        folder.save("saved");
+        let mut app = opened(&folder);
+        edit(&mut app, "mine");
+        folder
+            .project("theirs-1")
+            .save_atomic(folder.manifest())
+            .unwrap();
+        app.trigger_save_project();
+        settle(&mut app);
+        folder
+            .project("theirs-2")
+            .save_atomic(folder.manifest())
+            .unwrap();
+        follow(&mut app, NoticeAction::ReplaceStored);
+        settle(&mut app);
+        assert_eq!(folder.stored().name, "theirs-2");
+        assert!(offers(&app, NoticeAction::ReplaceStored));
+        follow(&mut app, NoticeAction::ReplaceStored);
+        settle(&mut app);
+        assert_eq!(folder.stored().name, "mine");
+    }
+
+    #[test]
+    fn the_autosave_of_the_viewed_project_stays_offered_beside_a_review() {
+        let folder = Folder::new("autosave-beside-review");
+        let file = folder.save("saved");
+        autosave_project(&file, folder.draft("rescued"), None).unwrap();
+        let review = Folder::new("autosave-beside-review-pipeline");
+        let mut project = review.project("reviewed");
+        project
+            .extensions
+            .insert(
+                "pipeline",
+                r#"{"mesh":"mesh.json","case":"case.json","wall_time_s":10}"#,
+            )
+            .unwrap();
+        project.save_atomic(review.manifest()).unwrap();
+        let mut app = opened(&folder);
+        app.request_open(review.manifest());
+        settle(&mut app);
+        edit(&mut app, "mine");
+        autosave(&mut app);
+        assert!(offers(&app, NoticeAction::OpenAutosave));
+        follow(&mut app, NoticeAction::DeleteAutosave);
+        settle(&mut app);
+        autosave(&mut app);
+        assert!(!offers(&app, NoticeAction::OpenAutosave));
+        assert!(autosave_path_for(&folder.manifest()).exists());
     }
 }

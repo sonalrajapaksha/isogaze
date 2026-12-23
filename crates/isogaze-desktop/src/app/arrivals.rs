@@ -181,6 +181,7 @@ impl DesktopApp {
         });
         self.workflow_project = reopened.clone().or(default_project.map(|project| *project));
         self.take_baseline();
+        self.check_viewed_health();
         reopened
     }
 }

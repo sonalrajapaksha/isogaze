@@ -117,7 +117,7 @@ fn desktop_save(
         path: opened.path.clone(),
         draft,
         opened: Some(opened),
-        replace: false,
+        replace: None,
     })
     .unwrap();
     match finished(jobs) {
@@ -161,7 +161,7 @@ fn the_desktop_and_the_cli_never_overwrite_each_other_unseen() {
                     from_desktop.push((name, reviewed.digest));
                     std::thread::sleep(Duration::from_millis(10));
                 }
-                Err(SaveError::Locked { .. } | SaveError::ChangedOnDisk) => refused += 1,
+                Err(SaveError::Locked { .. } | SaveError::ChangedOnDisk { .. }) => refused += 1,
                 Err(error) => panic!("{error}"),
             }
         }

@@ -27,9 +27,16 @@ pub enum SaveError {
     #[error(
         "Another program changed this project file after you opened it, so nothing was saved. Your changes are still open here"
     )]
-    ChangedOnDisk,
-    #[error("A different project file already exists there, so nothing was saved")]
-    AlreadyExists,
+    ChangedOnDisk { found: String },
+    #[error(
+        "A different project file already exists there, so nothing was saved{}",
+        if *.has_pipeline {
+            ". It has a pipeline that your version does not have"
+        } else {
+            ""
+        }
+    )]
+    AlreadyExists { found: String, has_pipeline: bool },
     #[error("Nothing was saved: {0}. Your changes are still open here")]
     Other(String),
 }
@@ -92,7 +99,7 @@ pub struct SaveRequest {
     pub path: PathBuf,
     pub draft: Draft,
     pub opened: Option<ProjectFile>,
-    pub replace: bool,
+    pub replace: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -100,6 +107,17 @@ pub struct SavedProject {
     pub file: ProjectFile,
     pub project: PreviewProject,
     pub warning: Option<String>,
+}
+
+fn has_pipeline(project: &PreviewProject) -> bool {
+    project.extensions.get("pipeline").is_some()
+}
+
+fn stores_a_pipeline(stored: &[u8]) -> bool {
+    std::str::from_utf8(stored)
+        .ok()
+        .and_then(|stored| PreviewProject::from_json(stored).ok())
+        .is_some_and(|project| has_pipeline(&project))
 }
 
 pub fn save_project(request: SaveRequest) -> Result<SavedProject, SaveError> {
@@ -115,18 +133,25 @@ pub fn save_project(request: SaveRequest) -> Result<SavedProject, SaveError> {
         Ok(stored) => {
             let digest = sha256_bytes(&stored);
             let unchanged = opened.as_ref().is_some_and(|file| file.digest == digest);
-            replaced = Some(digest);
-            if !unchanged && !request.replace {
+            let agreed = request.replace.as_ref() == Some(&digest);
+            replaced = Some(digest.clone());
+            if !unchanged && !agreed {
                 return Err(match opened {
-                    Some(_) => SaveError::ChangedOnDisk,
-                    None => SaveError::AlreadyExists,
+                    Some(_) => SaveError::ChangedOnDisk { found: digest },
+                    None => SaveError::AlreadyExists {
+                        found: digest,
+                        has_pipeline: !has_pipeline(&project) && stores_a_pipeline(&stored),
+                    },
                 });
             }
             if opened.is_some() {
                 let stored = String::from_utf8(stored).map_err(other)?;
                 project.extensions = PreviewProject::from_json(&stored)
-                    .map_err(|error| SaveError::NeedsRecovery {
-                        reason: format!("the project file is damaged: {error}"),
+                    .map_err(|error| match error {
+                        ProjectError::UnsupportedSchemaVersion { .. } => other(error),
+                        error => SaveError::NeedsRecovery {
+                            reason: format!("the project file is damaged: {error}"),
+                        },
                     })?
                     .extensions;
             }
@@ -471,7 +496,7 @@ pub(crate) mod tests {
                 path: self.manifest(),
                 draft: self.draft(name),
                 opened,
-                replace: false,
+                replace: None,
             }
         }
 
@@ -514,17 +539,23 @@ pub(crate) mod tests {
         theirs.extensions.insert("note", "\"new\"").unwrap();
         theirs.save_atomic(folder.manifest()).unwrap();
 
+        let found = sha256_bytes(&fs::read(folder.manifest()).unwrap());
         let mut request = folder.request("mine", Some(opened));
         assert_eq!(
             save_project(request.clone()).unwrap_err(),
-            SaveError::ChangedOnDisk
+            SaveError::ChangedOnDisk {
+                found: found.clone()
+            }
         );
         assert_eq!(folder.stored().name, "theirs");
         assert_eq!(
             save_project(folder.request("other", None)).unwrap_err(),
-            SaveError::AlreadyExists
+            SaveError::AlreadyExists {
+                found: found.clone(),
+                has_pipeline: false
+            }
         );
-        request.replace = true;
+        request.replace = Some(found);
         save_project(request).unwrap();
         assert_eq!(folder.stored().name, "mine");
         assert_eq!(
@@ -680,5 +711,32 @@ pub(crate) mod tests {
         assert_eq!((health.autosave, health.problems.len()), (None, 1));
         assert!(autosave_project(&file, folder.draft("mine"), None).is_err());
         assert_eq!(fs::read_to_string(path).unwrap(), "not an autosave");
+    }
+
+    #[test]
+    fn a_replacement_warns_about_a_pipeline_and_a_newer_project_is_not_called_damaged() {
+        let folder = Folder::new("replace-pipeline");
+        let mut theirs = folder.project("theirs");
+        theirs
+            .extensions
+            .insert("pipeline", r#"{"mesh":"mesh.json","case":"case.json"}"#)
+            .unwrap();
+        theirs.save_atomic(folder.manifest()).unwrap();
+        let error = save_project(folder.request("mine", None)).unwrap_err();
+        assert!(error.to_string().contains("pipeline"), "{error}");
+
+        let file = ProjectFile {
+            path: folder.manifest(),
+            digest: "before".into(),
+        };
+        let mut newer: serde_json::Value =
+            serde_json::from_slice(&fs::read(folder.manifest()).unwrap()).unwrap();
+        newer["schema_version"] = 999.into();
+        fs::write(folder.manifest(), newer.to_string()).unwrap();
+        let mut request = folder.request("mine", Some(file));
+        request.replace = Some(sha256_bytes(&fs::read(folder.manifest()).unwrap()));
+        let error = save_project(request).unwrap_err();
+        assert!(matches!(error, SaveError::Other(_)), "{error}");
+        assert!(!error.to_string().contains("damaged"), "{error}");
     }
 }
