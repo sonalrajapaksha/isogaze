@@ -4849,13 +4849,13 @@ mod tests {
                 }],
                 ..Default::default()
             });
-            for width in [720.0, 1280.0] {
+            for (width, height) in [(720.0, 640.0), (1280.0, 800.0)] {
                 let ctx = egui::Context::default();
                 let mut output = ctx.run_ui(
                     egui::RawInput {
                         screen_rect: Some(egui::Rect::from_min_size(
                             egui::Pos2::ZERO,
-                            egui::vec2(width, 8000.0),
+                            egui::vec2(width, height),
                         )),
                         ..Default::default()
                     },
@@ -4892,10 +4892,17 @@ mod tests {
                         "{study}/{width}: {expected}"
                     );
                     assert!(
-                        rects
-                            .iter()
-                            .any(|(text, rect)| text == &expected && rect.right() <= width),
-                        "{study}/{width}: {expected} missing or clipped"
+                        output.shapes.iter().any(|shape| {
+                            if let egui::Shape::Text(text) = &shape.shape {
+                                let bounds = text.visual_bounding_rect();
+                                text.galley.text() == expected
+                                    && bounds.left() >= shape.clip_rect.left() - 0.5
+                                    && bounds.right() <= shape.clip_rect.right() + 0.5
+                            } else {
+                                false
+                            }
+                        }),
+                        "{study}/{width}×{height}: {expected} missing or clipped"
                     );
                 }
                 assert!(

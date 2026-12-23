@@ -47,6 +47,9 @@ impl DesktopApp {
                         );
                         let response = ui.label(shortened.as_deref().unwrap_or(message));
                         if shortened.is_some() {
+                            ctx.accesskit_node_builder(response.id, |node| {
+                                node.set_description(message);
+                            });
                             response.on_hover_text(message);
                         }
                     });
