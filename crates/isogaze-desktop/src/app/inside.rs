@@ -210,7 +210,11 @@ impl DesktopApp {
         }
         let mut rebuilds = percent(ui, "Model surface", &mut self.inside.opacities.source);
         if let Some(outputs) = &self.committed_outputs {
+            let listed = self.outline.nodes();
             for (&node, output) in outputs.output.iter() {
+                if !listed.iter().any(|kept| kept.id == node) {
+                    continue;
+                }
                 let is_layer = !matches!(output, ExecutionOutput::Source(_))
                     && output.kind() != "streamlines"
                     && output.dataset().is_some();

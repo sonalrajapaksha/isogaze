@@ -1,11 +1,17 @@
 use super::*;
 use crate::render::{Opacities, OpacityCurve, OutlineCache, VolumeGrid, VolumeRequest};
-use isogaze_core::graph::CancellationToken;
+use crate::render::{TimeStep, whole_range};
+use isogaze_core::{
+    admission::ProductBudgets,
+    execution::{AdmittedExecution, estimate_graph_peak_bytes, execute_graph_partial_admitted},
+    graph::CancellationToken,
+};
 
 #[derive(Clone)]
 pub(super) struct SceneLook {
     pub(super) outline: PipelineOutline,
     pub(super) colors: ColorTransfer,
+    committed: Option<Vec<Node>>,
     revision: u64,
     quality: RenderQuality,
     pub(super) field: Option<(Association, String)>,
@@ -18,10 +24,21 @@ pub(super) struct SceneLook {
     volume: Option<(usize, OpacityCurve)>,
 }
 
+#[derive(Clone, PartialEq)]
+pub(super) struct FiltersShown {
+    nodes: Vec<Node>,
+    visible: Vec<NodeId>,
+}
+
 impl DesktopApp {
     pub(super) fn scene_look(&self) -> SceneLook {
         SceneLook {
             outline: self.outline.clone(),
+            committed: self
+                .committed_outputs
+                .as_ref()
+                .and_then(|_| self.outline.committed_revision())
+                .map(|graph| graph.nodes().to_vec()),
             colors: self.colormap.clone(),
             revision: self
                 .committed_outputs
@@ -93,30 +110,99 @@ impl SceneLook {
         Some(snapshot)
     }
 
-    pub(super) fn build_step(
+    pub(super) fn filters_shown(&self) -> FiltersShown {
+        FiltersShown {
+            nodes: self
+                .committed
+                .iter()
+                .flatten()
+                .filter(|node| !matches!(node.operation, Operation::Source { .. }))
+                .cloned()
+                .collect(),
+            visible: self
+                .outline
+                .rows()
+                .iter()
+                .filter(|row| row.visible)
+                .map(|row| row.node.id)
+                .collect(),
+        }
+    }
+
+    fn run_step(
         &self,
         source: &Arc<Dataset>,
+        budgets: &ProductBudgets,
         cancellation: &CancellationToken,
-    ) -> Result<Arc<RenderSnapshot>, String> {
-        let mut outline = self.outline.clone();
-        outline.sync_source_generation(source.source_generation);
-        let graph = outline
-            .build_next_revision_after(self.revision)
+    ) -> Result<Option<AdmittedExecution>, String> {
+        let Some(mut nodes) = self.committed.clone() else {
+            return Ok(None);
+        };
+        for node in &mut nodes {
+            if let Operation::Source { generation } = &mut node.operation {
+                *generation = source.source_generation;
+            }
+        }
+        let graph = isogaze_core::graph::GraphRevision::build(self.revision, nodes)
             .map_err(|error| error.to_string())?;
-        let outputs = isogaze_core::execution::execute_graph(
+        execute_graph_partial_admitted(
             &graph,
             Arc::clone(source),
             graph.revision,
             cancellation,
+            budgets.budget(),
+            estimate_graph_peak_bytes(&graph, source),
         )
-        .map_err(|error| error.to_string())?;
-        let chosen = filter_chain::chosen_layers(&self.outline, source, Some(&outputs));
+        .map(Some)
+        .map_err(|error| error.to_string())
+    }
+
+    pub(super) fn whole_range(
+        &self,
+        steps: &[TimeStep],
+        association: Association,
+        name: &str,
+        budgets: &ProductBudgets,
+        cancellation: &CancellationToken,
+    ) -> Result<Option<[f64; 2]>, String> {
+        let mut range: Option<[f64; 2]> = None;
+        for (index, (time, source)) in steps.iter().enumerate() {
+            if cancellation.is_cancelled() {
+                return Err("The color range was stopped".into());
+            }
+            let run = self.run_step(source, budgets, cancellation)?;
+            let outputs = run.as_ref().map(|run| &run.outputs);
+            let chosen = filter_chain::chosen_layers(&self.outline, source, outputs);
+            let Some(mesh) = chosen.shown else { continue };
+            if index == 0 && Arc::ptr_eq(&mesh, source) {
+                return Ok(whole_range(steps, association, name, self.display));
+            }
+            let step = whole_range(&[(*time, mesh)], association, name, self.display);
+            range = match (range, step) {
+                (Some([low, high]), Some([least, most])) => Some([low.min(least), high.max(most)]),
+                (known, step) => known.or(step),
+            };
+        }
+        Ok(range)
+    }
+
+    pub(super) fn build_step(
+        &self,
+        source: &Arc<Dataset>,
+        budgets: &ProductBudgets,
+        cancellation: &CancellationToken,
+    ) -> Result<Arc<RenderSnapshot>, String> {
+        let run = self.run_step(source, budgets, cancellation)?;
+        let outputs = run.as_ref().map(|run| &run.outputs);
+        let chosen = filter_chain::chosen_layers(&self.outline, source, outputs);
         let mut outlines = OutlineCache::default();
         let mut snapshot = self
             .build(source, chosen, None, &mut outlines)
             .ok_or("There is nothing to show at this time step")?;
-        let before = filter_chain::outlines_before_warp(&self.outline, &outputs);
-        snapshot = filter_chain::with_outlines(snapshot, before);
+        if let Some(outputs) = outputs {
+            let before = filter_chain::outlines_before_warp(&self.outline, outputs);
+            snapshot = filter_chain::with_outlines(snapshot, before);
+        }
         if self.opacities.source == 0.0 {
             snapshot = snapshot.with_model_outline(&mut outlines);
         }

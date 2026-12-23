@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::{DesktopApp, Node, NodeId, Operation, Path, PathBuf, RenderQuality, egui};
 
 const MAX_STEPS: usize = 128;
+const MAX_FILTERS: usize = 64;
 const MAX_BYTES: u64 = 256 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -40,6 +41,7 @@ pub(super) struct MacroState {
     replay: VecDeque<Step>,
     awaiting_source: Option<Step>,
     awaiting_graph: bool,
+    stopped: Option<String>,
     macro_path: String,
     python_path: String,
 }
@@ -119,6 +121,7 @@ impl DesktopApp {
             self.macro_state.recording = !self.macro_state.recording;
             if self.macro_state.recording {
                 self.macro_state.steps.clear();
+                self.macro_state.stopped = None;
                 self.record_macro_step();
             }
         }
@@ -131,6 +134,9 @@ impl DesktopApp {
             1 => "1 recorded step".into(),
             _ => format!("{count} recorded steps"),
         });
+        if let Some(reason) = &self.macro_state.stopped {
+            ui.colored_label(crate::design::Palette::for_ui(ui).fault, reason);
+        }
         ui.add_space(8.0);
         let macro_file = ui.label("Macro file");
         ui.add(
@@ -198,15 +204,18 @@ impl DesktopApp {
     }
 
     pub(super) fn record_macro_step(&mut self) {
-        if !self.macro_state.recording || self.macro_state.steps.len() >= MAX_STEPS {
+        if !self.macro_state.recording {
             return;
         }
-        let Some(source) = self
-            .source_path
-            .as_ref()
-            .filter(|path| supports_source(path))
-            .and_then(|path| path.canonicalize().ok())
-        else {
+        let Some(path) = &self.source_path else {
+            return;
+        };
+        if !supports_source(path) {
+            self.stop_recording("a macro cannot open this type of file");
+            return;
+        }
+        let Ok(source) = path.canonicalize() else {
+            self.stop_recording("the dataset file was not found");
             return;
         };
         let Some(graph) = self.outline.committed_revision() else {
@@ -220,11 +229,28 @@ impl DesktopApp {
         let Some(step) = step(source, frame, graph.nodes(), |id| {
             self.outline.is_visible(id)
         }) else {
+            self.stop_recording("a filter without exactly one input cannot be recorded");
             return;
         };
-        if step.filters.len() <= 64 && self.macro_state.steps.last() != Some(&step) {
+        if self.macro_state.steps.last() == Some(&step) {
+            return;
+        }
+        if step.filters.len() > MAX_FILTERS {
+            self.stop_recording(&format!("a step can hold at most {MAX_FILTERS} filters"));
+        } else if self.macro_state.steps.len() >= MAX_STEPS {
+            self.stop_recording(&format!("a macro can hold at most {MAX_STEPS} steps"));
+        } else {
             self.macro_state.steps.push(step);
         }
+    }
+
+    fn stop_recording(&mut self, reason: &str) {
+        self.macro_state.recording = false;
+        let message = format!(
+            "Recording stopped: {reason}. The last step and later steps are not in the macro."
+        );
+        self.macro_state.stopped = Some(message.clone());
+        self.macro_message(Err(message), "");
     }
 
     fn next_macro_step(&mut self) {
@@ -368,7 +394,7 @@ fn read_macro(path: &Path) -> Result<Macro, String> {
     for step in &document.steps {
         if !step.source.is_absolute()
             || !supports_source(&step.source)
-            || step.filters.len() > 64
+            || step.filters.len() > MAX_FILTERS
             || step.filters.iter().any(|filter| {
                 filter.id < FIRST_FILTER_ID || matches!(filter.operation, Operation::Source { .. })
             })
@@ -511,5 +537,54 @@ mod tests {
             .field(isogaze_core::Association::Point, "NDTEMP")
             .unwrap();
         assert_eq!(field.values.value_f64(3), Some(35.0));
+    }
+
+    fn recording_app() -> DesktopApp {
+        let mut app = crate::app::inside::tests::opened("f-cube.vtu");
+        app.macro_state.recording = true;
+        app
+    }
+
+    fn commit(app: &mut DesktopApp, label: &str) {
+        app.run_pipeline_with_options(
+            RenderQuality::Exact,
+            None,
+            std::time::Duration::ZERO,
+            label.into(),
+        );
+        crate::app::tests::wait_desktop_idle(app, 20);
+    }
+
+    #[test]
+    fn a_full_macro_stops_the_recording_and_says_so() {
+        let mut app = recording_app();
+        app.record_macro_step();
+        let first = app.macro_state.steps[0].clone();
+        for frame in 1..MAX_STEPS {
+            app.macro_state.steps.push(Step {
+                frame,
+                ..first.clone()
+            });
+        }
+        app.outline.add_filter(Operation::Surface).unwrap();
+        commit(&mut app, "one more");
+        assert!(!app.macro_state.recording);
+        assert_eq!(app.macro_state.steps.len(), MAX_STEPS);
+        let (message, is_error) = app.status_banner.clone().unwrap();
+        assert!(is_error && message.contains("128 steps"), "{message}");
+    }
+
+    #[test]
+    fn a_step_with_too_many_filters_stops_the_recording_and_says_so() {
+        let mut app = recording_app();
+        app.outline.clear_filters();
+        for _ in 0..65 {
+            app.outline.select_node(NodeId(1));
+            app.outline.add_filter(Operation::Surface).unwrap();
+        }
+        commit(&mut app, "too many");
+        assert!(!app.macro_state.recording);
+        let (message, is_error) = app.status_banner.clone().unwrap();
+        assert!(is_error && message.contains("64 filters"), "{message}");
     }
 }

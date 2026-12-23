@@ -100,6 +100,9 @@ fn tuple_scalar(field: &Field, index: usize, display: VectorDisplay) -> Option<f
     if c == 1 {
         return at(0);
     }
+    if !display.fits(c) {
+        return None;
+    }
     match display {
         VectorDisplay::Magnitude => {
             let mut sq = 0.0;
@@ -110,8 +113,8 @@ fn tuple_scalar(field: &Field, index: usize, display: VectorDisplay) -> Option<f
             Some(sq.sqrt())
         }
         VectorDisplay::X => at(0),
-        VectorDisplay::Y => at(1.min(c - 1)),
-        VectorDisplay::Z => at(2.min(c - 1)),
+        VectorDisplay::Y => at(1),
+        VectorDisplay::Z => at(2),
     }
 }
 

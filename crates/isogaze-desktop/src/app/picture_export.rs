@@ -4,9 +4,9 @@ use crate::jobs::JobEvent;
 use crate::render::{
     DEFAULT_MOVIE_FPS, DEFAULT_MOVIE_SECONDS, Lighting, Movie, MovieFormat, OutlineCache, Painter,
     Particles, PictureRequest, RangeMode, TimeStep, default_field_choice, find_ffmpeg,
-    opacity_around_particles, orbit, step_at, whole_range, write_picture,
+    opacity_around_particles, orbit, step_at, write_picture,
 };
-use isogaze_core::{graph::CancellationToken, resources::Resources};
+use isogaze_core::{admission::ProductBudgets, graph::CancellationToken, resources::Resources};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const SIZES: [(&str, [usize; 2]); 4] = [
@@ -128,6 +128,7 @@ struct MovieJob {
     frames_per_second: u32,
     destination: PathBuf,
     overwrite: OverwritePolicy,
+    budgets: Arc<ProductBudgets>,
 }
 
 impl MovieJob {
@@ -170,8 +171,13 @@ impl MovieJob {
                 .or_else(|| default_field_choice(&self.steps[0].1))
         {
             self.look.colors.range_mode = RangeMode::AllTime;
-            self.look.colors.all_time_range =
-                whole_range(&self.steps, association, &name, self.look.display);
+            self.look.colors.all_time_range = self.look.whole_range(
+                &self.steps,
+                association,
+                &name,
+                &self.budgets,
+                cancellation,
+            )?;
         }
         let movie = Movie {
             frames: self.frames,
@@ -206,7 +212,9 @@ impl MovieJob {
             {
                 return Ok(Arc::clone(snapshot));
             }
-            let snapshot = self.look.build_step(&self.steps[step].1, cancellation)?;
+            let snapshot =
+                self.look
+                    .build_step(&self.steps[step].1, &self.budgets, cancellation)?;
             let snapshot = if flow.is_some() {
                 snapshot.particle_shell(&mut outlines)
             } else {
@@ -242,7 +250,7 @@ impl MovieJob {
 }
 
 impl DesktopApp {
-    fn time_steps(&self) -> Vec<TimeStep> {
+    pub(super) fn time_steps(&self) -> Vec<TimeStep> {
         match self.time.series() {
             Some(series) => series
                 .frames
@@ -304,7 +312,9 @@ impl DesktopApp {
         let mut camera = self.camera;
         camera.frame_picture(&snapshot, size, export.subject == Subject::Orbit);
         let frames = export.frames(steps.len());
+        let budgets = self.jobs.budgets_result()?;
         let job = MovieJob {
+            budgets: Arc::clone(&budgets),
             subject: export.subject,
             look: self.scene_look(),
             is_smooth: self.picture_view.is_smooth,
@@ -327,9 +337,7 @@ impl DesktopApp {
             request,
         };
         let memory = job.request.most_bytes(&job.snapshot) + job.look.volume_bytes();
-        let lease = self
-            .jobs
-            .budgets_result()?
+        let lease = budgets
             .reserve(
                 Resources {
                     memory,
@@ -625,6 +633,7 @@ impl PictureExport {
 mod tests {
     use super::*;
     use crate::app::{inside::tests::opened, tests::wait_desktop_idle};
+    use crate::render::whole_range;
 
     fn asked(app: &mut DesktopApp, subject: Subject, kind: FileKind, path: &Path) {
         app.picture_export = PictureExport {
@@ -699,5 +708,103 @@ mod tests {
             export.follow_ending();
             assert!(export.path.ends_with(name), "{}", export.path);
         }
+    }
+
+    fn series_app() -> DesktopApp {
+        opened("time-series/f-time.pvd")
+    }
+
+    #[test]
+    fn a_filter_field_has_one_range_for_all_time_steps() {
+        use isogaze_core::operators::Calculator;
+        let mut app = series_app();
+        app.outline
+            .add_filter(Operation::Calculator(Calculator {
+                name: "twice".into(),
+                association: Association::Point,
+                formula: "pressure * 2".into(),
+            }))
+            .unwrap();
+        app.run_pipeline_with_options(RenderQuality::Exact, None, Duration::ZERO, "run".into());
+        wait_desktop_idle(&mut app, 20);
+        app.active_field = Some((Association::Point, "twice".into()));
+        app.rebuild_render_snapshot();
+        let source = whole_range(
+            &app.time_steps(),
+            Association::Point,
+            "pressure",
+            VectorDisplay::Magnitude,
+        )
+        .unwrap();
+        let expected = Some(source.map(|bound| 2.0 * bound));
+        app.colormap.range_mode = RangeMode::AllTime;
+        app.rebuild_render_snapshot();
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        let context = egui::Context::default();
+        let shown = |app: &DesktopApp| {
+            app.render_snapshot
+                .as_ref()
+                .unwrap()
+                .color_transfer
+                .all_time_range
+        };
+        while shown(&app).is_none() && std::time::Instant::now() < end {
+            app.poll_color_range(&context);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(shown(&app), expected);
+    }
+
+    #[test]
+    fn a_step_shows_the_last_run_and_keeps_what_works() {
+        let mut app = series_app();
+        app.outline.clear_filters();
+        let slice = app
+            .outline
+            .add_filter(Operation::Slice {
+                field: "pressure".into(),
+                normal: [0.0, 0.0, 1.0],
+                offset: 0.5,
+            })
+            .unwrap();
+        app.outline.select_node(NodeId(1));
+        let broken = app
+            .outline
+            .add_filter(Operation::Contour {
+                field: "missing".into(),
+                value: 1.0,
+            })
+            .unwrap();
+        app.run_pipeline_with_options(RenderQuality::Exact, None, Duration::ZERO, "run".into());
+        wait_desktop_idle(&mut app, 20);
+        let outputs = &app.committed_outputs.as_ref().unwrap().output;
+        assert!(outputs[&slice].dataset().is_some());
+        assert!(outputs[&broken].failure().is_some());
+        let steps = app.time_steps();
+        let running = CancellationToken::default();
+        let build = |app: &DesktopApp| {
+            app.scene_look()
+                .build_step(&steps[1].1, &app.jobs.budgets_result().unwrap(), &running)
+                .unwrap()
+                .triangles
+                .iter()
+                .map(|triangle| triangle.color)
+                .collect::<Vec<_>>()
+        };
+        let before = build(&app);
+        let mut edited = app
+            .outline
+            .nodes()
+            .iter()
+            .find(|node| node.id == slice)
+            .unwrap()
+            .clone();
+        edited.operation = Operation::Slice {
+            field: "pressure".into(),
+            normal: [0.0, 0.0, 1.0],
+            offset: 0.1,
+        };
+        app.outline.update_node(edited).unwrap();
+        assert_eq!(build(&app), before);
     }
 }

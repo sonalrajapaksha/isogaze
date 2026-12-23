@@ -394,11 +394,12 @@ impl DesktopApp {
                 self.rebuild_render_snapshot();
             }
 
-            let active_is_vector = self
+            let components = self
                 .active_field
                 .as_ref()
                 .and_then(|(a, n)| ds.field(*a, n))
-                .is_some_and(|f| f.components > 1);
+                .map_or(1, |f| f.components);
+            let active_is_vector = components > 1;
             if active_is_vector {
                 let mut changed = false;
                 let short_comp = match self.vector_display {
@@ -416,7 +417,10 @@ impl DesktopApp {
                             VectorDisplay::X,
                             VectorDisplay::Y,
                             VectorDisplay::Z,
-                        ] {
+                        ]
+                        .into_iter()
+                        .filter(|mode| mode.fits(components))
+                        {
                             if ui
                                 .selectable_value(&mut self.vector_display, mode, mode.label())
                                 .changed()

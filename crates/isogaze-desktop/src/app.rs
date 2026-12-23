@@ -280,7 +280,7 @@ pub struct DesktopApp {
     camera: Camera,
     camera_undo: Vec<Camera>,
     active_field: Option<(Association, String)>,
-    pending_field: Option<(Association, String)>,
+    pending_field: Option<filter_chain::PendingField>,
     vector_display: VectorDisplay,
     colormap: ColorTransfer,
     color_editor: color_controls::ColorEditor,
@@ -809,6 +809,8 @@ impl DesktopApp {
                 .unwrap_or_else(|| "multiblock leaf".to_string());
             self.catalog.set_from_dataset(&label, &ds, None);
             self.outline = PipelineOutline::new();
+            self.pending_field = None;
+            self.forget_filter_opacities();
             self.outline.sync_source_generation(ds.source_generation);
             self.run_pipeline_with_options(
                 self.requested_quality,
@@ -870,8 +872,10 @@ impl DesktopApp {
                         self.time.clear_series();
                         self.catalog.set_from_dataset(&label, &dataset, None);
                     }
+                    self.pending_field = None;
                     if !keeps_view {
                         self.outline = PipelineOutline::new();
+                        self.forget_filter_opacities();
                     }
                     self.outline
                         .sync_source_generation(dataset.source_generation);
@@ -956,9 +960,7 @@ impl DesktopApp {
                     }
 
                     self.view_committed();
-                    if let Some(field) = self.pending_field.take() {
-                        self.active_field = Some(field);
-                    }
+                    self.show_pending_field();
                     self.rebuild_render_snapshot();
                     if (fits || !had_prior)
                         && let Some(snap) = &self.render_snapshot
@@ -1083,9 +1085,7 @@ impl DesktopApp {
                     }
                     if let Some(ds) = committed_ds {
                         self.replace_display_dataset(ds);
-                        if let Some(field) = self.pending_field.take() {
-                            self.active_field = Some(field);
-                        }
+                        self.show_pending_field();
                         self.rebuild_render_snapshot();
                         if (fits || !had_prior)
                             && let Some(snap) = &self.render_snapshot
@@ -1093,7 +1093,6 @@ impl DesktopApp {
                             self.fit_camera_to_radius(snap.radius, false);
                         }
                     }
-                    self.record_macro_step();
                     self.advance_macro();
                     self.view_committed();
                     self.status_banner = Some((
@@ -1106,6 +1105,7 @@ impl DesktopApp {
                         },
                         failures != 0,
                     ));
+                    self.record_macro_step();
                 }
                 JobEvent::Cancelled { revision, .. } => {
                     self.macro_state.stop_replay();
@@ -1167,6 +1167,9 @@ impl DesktopApp {
     }
 
     fn show_model_without_filters(&mut self) {
+        if !self.jobs.has_active_job() {
+            self.pending_field = None;
+        }
         if self.committed_outputs.is_some() || self.active_dataset.is_none() {
             return;
         }
@@ -1227,10 +1230,22 @@ impl DesktopApp {
             .committed_outputs
             .as_ref()
             .map(|committed| Arc::clone(&committed.output));
+        self.keep_listed_opacities();
         let mut look = self.scene_look();
         let shown = filter_chain::chosen_layers(&look.outline, &source, outputs.as_deref());
         if let Some(mesh) = &shown.shown {
-            look.colors = self.resolved_color_transfer(mesh);
+            let lacks_component = self
+                .active_field
+                .as_ref()
+                .and_then(|(association, name)| mesh.field(*association, name))
+                .is_some_and(|field| {
+                    field.components > 1 && !self.vector_display.fits(field.components)
+                });
+            if lacks_component {
+                self.vector_display = VectorDisplay::Magnitude;
+                look.display = self.vector_display;
+            }
+            look.colors = self.resolved_color_transfer(mesh, &look);
         }
         let flow = self.flow_view.displayed_geometry(
             self.time.display_state().displayed_time,

@@ -1,6 +1,9 @@
 use std::io::{Read, Write};
 
-use super::*;
+use super::{
+    scene::{FiltersShown, SceneLook},
+    *,
+};
 use crate::render::{ColorMap, ColorStop, RangeMode, default_field_choice};
 
 type Range = Option<[f64; 2]>;
@@ -22,8 +25,9 @@ struct AllTimeRange {
     association: Association,
     name: String,
     display: VectorDisplay,
+    filters: FiltersShown,
     result: Range,
-    pending: Option<std::sync::mpsc::Receiver<Range>>,
+    pending: Option<std::sync::mpsc::Receiver<Result<Range, String>>>,
     cancel: isogaze_core::graph::CancellationToken,
 }
 
@@ -34,7 +38,11 @@ impl Drop for AllTimeRange {
 }
 
 impl DesktopApp {
-    pub(super) fn resolved_color_transfer(&mut self, mesh: &Dataset) -> ColorTransfer {
+    pub(super) fn resolved_color_transfer(
+        &mut self,
+        mesh: &Dataset,
+        look: &SceneLook,
+    ) -> ColorTransfer {
         let mut transfer = self.colormap.clone().with_visible_cut(self.cut_open);
         if transfer.range_mode != RangeMode::AllTime {
             self.color_editor.all_time = None;
@@ -54,12 +62,14 @@ impl DesktopApp {
             return transfer;
         };
         let display = self.vector_display;
+        let filters = look.filters_shown();
         let series_key = Arc::downgrade(series);
         if let Some(cache) = &self.color_editor.all_time
             && std::sync::Weak::ptr_eq(&cache.series, &series_key)
             && cache.association == association
             && cache.name == name
             && cache.display == display
+            && cache.filters == filters
         {
             transfer.all_time_range = cache.result;
             return transfer;
@@ -68,17 +78,13 @@ impl DesktopApp {
         let cancel = isogaze_core::graph::CancellationToken::default();
         let token = cancel.clone();
         let field = name.clone();
-        let series = Arc::clone(series);
+        let steps = self.time_steps();
+        let budgets = self.jobs.budgets_result();
+        let look = look.clone();
         std::thread::spawn(move || {
-            let range = series
-                .frames
-                .iter()
-                .take_while(|_| !token.is_cancelled())
-                .filter_map(|frame| frame.dataset.field(association, &field))
-                .map(|field| field_stats(field, display))
-                .filter(|stats| stats.finite_count > 0)
-                .map(|stats| [stats.min, stats.max])
-                .reduce(|[lo, hi], [min, max]| [lo.min(min), hi.max(max)]);
+            let range = budgets.and_then(|budgets| {
+                look.whole_range(&steps, association, &field, &budgets, &token)
+            });
             let _ = sender.send(range);
         });
         self.color_editor.all_time = Some(AllTimeRange {
@@ -86,6 +92,7 @@ impl DesktopApp {
             association,
             name,
             display,
+            filters,
             result: None,
             pending: Some(receiver),
             cancel,
@@ -100,8 +107,16 @@ impl DesktopApp {
         let Some(job) = &cache.pending else { return };
         match job.try_recv() {
             Ok(range) => {
-                cache.result = range;
                 cache.pending = None;
+                match range {
+                    Ok(range) => cache.result = range,
+                    Err(error) => {
+                        self.status_banner = Some((
+                            format!("The color range for all time steps was not found: {error}"),
+                            true,
+                        ));
+                    }
+                }
                 self.rebuild_render_snapshot();
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {

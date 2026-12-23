@@ -138,7 +138,41 @@ fn has_solid_cells(ds: &Dataset) -> bool {
         .any(|kind| matches!(kind, 10 | 12..=14))
 }
 
+pub(super) struct PendingField {
+    made: (Association, String),
+    shown_meanwhile: Option<(Association, String)>,
+}
+
 impl DesktopApp {
+    pub(super) fn show_pending_field(&mut self) {
+        let Some(pending) = self.pending_field.take() else {
+            return;
+        };
+        let (association, name) = &pending.made;
+        let was_made = self.committed_outputs.as_ref().is_some_and(|committed| {
+            committed
+                .output
+                .values()
+                .filter_map(ExecutionOutput::dataset)
+                .any(|dataset| dataset.field(*association, name).is_some())
+        });
+        if was_made && self.active_field == pending.shown_meanwhile {
+            self.active_field = Some(pending.made);
+        }
+    }
+
+    pub(super) fn forget_filter_opacities(&mut self) {
+        self.inside.opacities.nodes.clear();
+    }
+
+    pub(super) fn keep_listed_opacities(&mut self) {
+        let listed = self.outline.nodes();
+        self.inside
+            .opacities
+            .nodes
+            .retain(|id, _| listed.iter().any(|node| node.id == *id));
+    }
+
     pub(super) fn nearest_solid_input(&self) -> Option<(Option<NodeId>, Arc<Dataset>)> {
         let mut current = self.outline.input_for_new_filter();
         for _ in 0..=self.outline.nodes().len() {
@@ -262,12 +296,15 @@ impl DesktopApp {
         let next_field = produced_field(&operation, self.active_field.as_ref());
         match self.outline.add_filter(operation) {
             Ok(_) => {
-                if let Some(field) = next_field {
-                    self.pending_field = Some(field.clone());
-                    self.active_field = Some(field);
+                if let Some(field) = &next_field {
+                    self.active_field = Some(field.clone());
                 }
                 self.inspector_tab = InspectorTab::Parameters;
                 self.rebuild_render_snapshot();
+                self.pending_field = next_field.map(|made| PendingField {
+                    made,
+                    shown_meanwhile: self.active_field.clone(),
+                });
                 if self.active_dataset.is_some() {
                     self.run_pipeline_with_options(
                         RenderQuality::Exact,
@@ -497,6 +534,7 @@ pub(super) fn with_layers(
     let mut colors = snapshot.color_transfer.clone();
     colors.range_mode = RangeMode::Custom;
     colors.custom_range = snapshot.color_domain.range;
+    colors.log = snapshot.color_domain.log;
     let radius = f64::from(snapshot.radius);
     for (node, dataset) in layers {
         let opacity = opacities.nodes.get(&node).copied().unwrap_or(1.0);
@@ -847,5 +885,147 @@ mod tests {
             app.active_field,
             Some((Association::Point, "velocity_m_s_q_criterion".into()))
         );
+    }
+
+    #[test]
+    fn extra_layers_use_the_scale_that_the_model_could_use() {
+        let mut app = crate::app::inside::tests::opened("f-cube.vtu");
+        let dataset = app.active_dataset.clone().unwrap();
+        app.active_field = Some((Association::Point, "speed".into()));
+        let values = |from: f64| {
+            let count = dataset.points.len();
+            let mut copy = (*dataset).clone();
+            let mut fields = copy.fields.to_vec();
+            fields.push(isogaze_core::Field {
+                name: "speed".into(),
+                association: Association::Point,
+                components: 1,
+                values: isogaze_core::NumericBuffer::F64(
+                    (0..count).map(|index| from + index as f64).collect(),
+                ),
+            });
+            copy.fields = fields.into();
+            Arc::new(copy)
+        };
+        let mut colors = ColorTransfer::default();
+        colors.range_mode = RangeMode::Custom;
+        colors.custom_range = [1.0, 100.0];
+        let mut build = |log: bool| {
+            colors.log = log;
+            let snapshot = RenderSnapshot::build(
+                values(0.0),
+                None,
+                1,
+                RenderQuality::Exact,
+                app.active_field.clone(),
+                VectorDisplay::Magnitude,
+                colors.clone(),
+                false,
+            );
+            assert!(!snapshot.color_domain.log);
+            let layers = vec![(NodeId(9), values(2.0))];
+            let snapshot = with_layers(snapshot, layers, &crate::render::Opacities::default());
+            snapshot
+                .triangles
+                .iter()
+                .map(|triangle| triangle.color)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(build(true), build(false));
+    }
+
+    #[test]
+    fn a_component_that_the_new_field_lacks_falls_back_to_the_magnitude() {
+        let mut app = crate::app::inside::tests::opened("f-cube.vtu");
+        let mut dataset = (**app.active_dataset.as_ref().unwrap()).clone();
+        let mut fields = dataset.fields.to_vec();
+        fields.push(isogaze_core::Field {
+            name: "uv".into(),
+            association: Association::Point,
+            components: 2,
+            values: isogaze_core::NumericBuffer::F64(vec![3.0; 2 * dataset.points.len()].into()),
+        });
+        dataset.fields = fields.into();
+        app.active_dataset = Some(Arc::new(dataset));
+        app.committed_outputs = None;
+        app.active_field = Some((Association::Point, "uv".into()));
+        app.vector_display = VectorDisplay::Z;
+        app.rebuild_render_snapshot();
+        assert_eq!(app.vector_display, VectorDisplay::Magnitude);
+        let snapshot = app.render_snapshot.as_ref().unwrap();
+        let expected = 18.0_f64.sqrt();
+        assert!((snapshot.color_domain.range[0] - expected).abs() < 1e-12);
+    }
+
+    fn open_and_discard(app: &mut DesktopApp, fixture: &str) {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase-02")
+            .join(fixture);
+        assert!(app.load_source(path, Duration::ZERO, None));
+        crate::app::tests::wait_desktop_idle(app, 20);
+        if app.session.question.is_some() {
+            app.answer(UnsavedChoice::Discard);
+            app.poll_job_events();
+            crate::app::tests::wait_desktop_idle(app, 20);
+        }
+    }
+
+    #[test]
+    fn filter_opacities_end_with_their_filter_and_with_their_file() {
+        use crate::app::{inside::tests::opened, tests::wait_desktop_idle};
+        let mut app = opened("f-cube.vtu");
+        app.add_default_filter("slice");
+        wait_desktop_idle(&mut app, 20);
+        let slice = app.outline.selected_node().unwrap();
+        app.inside.opacities.nodes.insert(slice, 0.0);
+        app.rebuild_render_snapshot();
+        assert_eq!(app.inside.opacities.nodes.get(&slice), Some(&0.0));
+        open_and_discard(&mut app, "f-mesh.vtu");
+        assert!(app.inside.opacities.nodes.is_empty());
+        app.add_default_filter("slice");
+        wait_desktop_idle(&mut app, 20);
+        let slice = app.outline.selected_node().unwrap();
+        app.inside.opacities.nodes.insert(slice, 0.0);
+        app.outline.remove_node(slice).unwrap();
+        app.rebuild_render_snapshot();
+        assert!(app.inside.opacities.nodes.is_empty());
+    }
+
+    #[test]
+    fn a_field_waiting_for_a_stopped_run_does_not_replace_the_users_choice() {
+        use crate::app::{inside::tests::opened, tests::wait_desktop_idle};
+        let chosen = Some((Association::Point, "grad_pressure".to_owned()));
+        for ends in ["cancel", "pick", "load"] {
+            let mut app = opened("f-cube.vtu");
+            app.add_default_filter("vorticity");
+            assert!(app.pending_field.is_some(), "{ends}");
+            match ends {
+                "cancel" => {
+                    assert!(app.jobs.request_cancel());
+                    wait_desktop_idle(&mut app, 20);
+                }
+                "load" => {
+                    open_and_discard(&mut app, "f-cube.vtu");
+                    assert!(app.pending_field.is_none());
+                }
+                _ => {}
+            }
+            app.active_field.clone_from(&chosen);
+            app.rebuild_render_snapshot();
+            wait_desktop_idle(&mut app, 20);
+            app.run_pipeline_with_options(
+                RenderQuality::Exact,
+                None,
+                Duration::ZERO,
+                "again".into(),
+            );
+            wait_desktop_idle(&mut app, 20);
+            assert_eq!(app.active_field, chosen, "{ends}");
+        }
+        let mut app = opened("f-cube.vtu");
+        app.add_default_filter("derivative");
+        wait_desktop_idle(&mut app, 20);
+        let made = app.active_field.clone().unwrap().1;
+        assert!(made.contains("gradient"), "{made}");
     }
 }
