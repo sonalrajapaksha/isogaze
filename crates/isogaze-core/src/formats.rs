@@ -5,7 +5,7 @@ mod writer;
 mod xml;
 mod xml_payload;
 
-use std::fs::File;
+use std::fs::OpenOptions;
 use std::io::{self, Read};
 use std::path::Path;
 
@@ -207,7 +207,15 @@ pub fn read_mesh(path: &Path, format: Format, generation: u64) -> Result<Dataset
 }
 
 fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, FormatError> {
-    let metadata = std::fs::metadata(path)?;
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
     if !metadata.is_file() {
         return Err(FormatError::Malformed("expected a regular input file"));
     }
@@ -215,9 +223,7 @@ fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, FormatError> {
         return Err(FormatError::Limit);
     }
     let mut bytes = Vec::new();
-    File::open(path)?
-        .take(limit as u64 + 1)
-        .read_to_end(&mut bytes)?;
+    file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
     if bytes.len() > limit {
         return Err(FormatError::Limit);
     }
@@ -234,6 +240,7 @@ pub fn read_mesh_bytes(
     }
     let mesh = match format {
         Format::Stl => mesh::stl(bytes)?,
+        Format::Ply => mesh::ply(bytes)?,
         Format::Vtk => legacy::parse(bytes)?,
         Format::Vtu | Format::Vtp | Format::Vti | Format::Vtr | Format::Vts => {
             xml::parse(bytes, format)?
@@ -244,7 +251,6 @@ pub fn read_mesh_bytes(
             match format {
                 Format::Obj => mesh::obj(input)?,
                 Format::Off => mesh::off(input)?,
-                Format::Ply => mesh::ply(input)?,
                 Format::Csv => mesh::table(input, ',')?,
                 Format::Tsv => mesh::table(input, '\t')?,
                 Format::Msh => mesh::gmsh(input)?,

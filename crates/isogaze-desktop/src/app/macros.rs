@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, VecDeque};
-use std::io::Read;
 
 use isogaze_core::{
     filters::{FIRST_FILTER_ID, FilterChain, SavedFilter},
     formats::Format,
     graph::GraphRevision,
-    sidecar::write_atomic,
+    project::PreviewProject,
+    sidecar::{read_regular, write_atomic},
 };
 use serde::{Deserialize, Serialize};
 
@@ -166,7 +166,7 @@ impl DesktopApp {
         let Some(step) = step(source, graph.nodes()) else {
             return;
         };
-        if self.macro_state.steps.last() != Some(&step) {
+        if step.filters.len() <= 64 && self.macro_state.steps.last() != Some(&step) {
             self.macro_state.steps.push(step);
         }
     }
@@ -185,12 +185,17 @@ impl DesktopApp {
         }
     }
 
-    pub(super) fn resume_macro_source(&mut self, path: &Path, generation: u64) -> bool {
+    pub(super) fn resume_macro_source(
+        &mut self,
+        path: &Path,
+        generation: u64,
+        default_project: &mut Option<Box<PreviewProject>>,
+    ) -> bool {
         let Some(step) = self.macro_state.awaiting_source.take() else {
             return false;
         };
         if path.canonicalize().ok().as_ref() == Some(&step.source) {
-            self.source_loaded(None);
+            self.source_loaded(default_project.take());
             self.apply_macro_step(step, generation);
             return true;
         }
@@ -266,13 +271,9 @@ fn nodes(filters: Vec<SavedFilter>, generation: u64) -> Vec<Node> {
 }
 
 fn read_macro(path: &Path) -> Result<Macro, String> {
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .and_then(|file| file.take(MAX_BYTES + 1).read_to_end(&mut bytes))
-        .map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err("Macro file exceeds 256 KiB".into());
-    }
+    let bytes = read_regular(path, MAX_BYTES)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "Macro file was not found".to_string())?;
     let document: Macro = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     if document.version != 1 || document.steps.is_empty() || document.steps.len() > MAX_STEPS {
         return Err("Unsupported macro version or step count".into());
@@ -296,10 +297,15 @@ fn read_macro(path: &Path) -> Result<Macro, String> {
 
 fn python(document: &Macro) -> Result<String, String> {
     let text = serde_json::to_string_pretty(document).map_err(|e| e.to_string())?;
-    let literal = serde_json::to_string(&text).map_err(|e| e.to_string())?;
-    Ok(format!(
-        "import json\nfrom isogaze import Session, replay_macro\n\nmacro = json.loads({literal})\nwith Session() as session:\n    replay_macro(session, macro)\n"
-    ))
+    let mut script = String::from(
+        "import json\nfrom isogaze import Session, replay_macro\n\nmacro = json.loads(\n",
+    );
+    for line in text.lines() {
+        let literal = serde_json::to_string(line).map_err(|error| error.to_string())?;
+        script.push_str(&format!("    {literal}\n"));
+    }
+    script.push_str(")\nwith Session() as session:\n    replay_macro(session, macro)\n");
+    Ok(script)
 }
 
 fn save(path: &str, bytes: &[u8]) -> Result<(), String> {
@@ -337,5 +343,46 @@ mod tests {
         };
         assert!(python(&document).unwrap().contains("replay_macro"));
         assert!(!supports_source(Path::new("project.json")));
+    }
+    #[test]
+    fn desktop_records_and_replays_a_committed_filter_graph() {
+        use crate::app::{DesktopConfig, tests::wait_desktop_idle};
+        use std::time::Duration;
+
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".into(),
+            false,
+        );
+        let source =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu");
+        app.open_path(source, Duration::ZERO);
+        wait_desktop_idle(&mut app, 10);
+        app.macro_state.recording = true;
+        app.outline.clear_filters();
+        app.outline.add_filter(Operation::Surface).unwrap();
+        app.run_pipeline_with_options(RenderQuality::Exact, None, Duration::ZERO, "Record".into());
+        wait_desktop_idle(&mut app, 10);
+        app.macro_state.recording = false;
+        assert_eq!(app.macro_state.steps.len(), 1);
+        assert_eq!(
+            app.macro_state.steps[0].filters[0].operation,
+            Operation::Surface
+        );
+        app.outline.clear_filters();
+        app.macro_state.replay = app.macro_state.steps.clone().into();
+        app.next_macro_step();
+        wait_desktop_idle(&mut app, 10);
+        assert!(!app.macro_state.replaying());
+        let output = app
+            .committed_outputs
+            .as_ref()
+            .unwrap()
+            .output
+            .get(&NodeId(FIRST_FILTER_ID))
+            .unwrap();
+        assert_eq!(output.dataset().unwrap().cells.types.len(), 6);
     }
 }

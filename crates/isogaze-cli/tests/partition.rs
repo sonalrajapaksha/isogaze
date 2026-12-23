@@ -152,3 +152,40 @@ fn conflicting_shared_coordinates_are_refused() {
         Err(isogaze_core::partition::PartitionError::SharedPointConflict(1))
     ));
 }
+
+#[test]
+fn the_shared_face_of_two_owned_tetrahedra_is_internal() {
+    for scale in [1e-6, 1e3] {
+        let make = |height: f64, indices: Vec<u64>, fourth_id| {
+            Dataset::new(
+                1,
+                vec![
+                    [0., 0., 0.],
+                    [scale, 0., 0.],
+                    [0., scale, 0.],
+                    [0., 0., height],
+                ],
+                CellBlock {
+                    types: vec![10].into(),
+                    offsets: vec![4].into(),
+                    connectivity: indices.into(),
+                },
+                vec![Field {
+                    name: "global_point_id".into(),
+                    association: Association::Point,
+                    components: 1,
+                    values: NumericBuffer::U64(vec![1, 2, 3, fourth_id].into()),
+                }],
+            )
+            .unwrap()
+        };
+        let upper = make(scale, vec![0, 1, 2, 3], 4);
+        let lower = make(-scale, vec![0, 2, 1, 3], 5);
+        let joined = isogaze_core::partition::join(&[upper, lower], 1).unwrap();
+        assert_eq!(joined.points.len(), 5);
+        let (report, surface) = isogaze_core::operators::extract_surface(&joined).unwrap();
+        assert_eq!(surface.cells.types.len(), 6);
+        let expected = (2.0 + 3.0_f64.sqrt()) * scale * scale;
+        assert!((report.total_area - expected).abs() <= expected * 1e-14);
+    }
+}

@@ -44,7 +44,7 @@ Use `isogaze convert INPUT OUTPUT` to write a dataset by file extension.
 | .json | Isogaze project and solver result open | |
 | .stl | ASCII single solid and little-endian binary triangles | ASCII triangles |
 | .obj | XYZ vertices, triangles, quads, polylines and point cells. Texture coordinates, normals, groups and materials are discarded. External material files are never opened. | |
-| .ply | ASCII 1.0 XYZ vertices with optional triangle or quad faces | ASCII geometry |
+| .ply | ASCII and binary 1.0 XYZ vertices with optional triangle or quad faces | ASCII geometry |
 | .off | Plain ASCII XYZ geometry with triangle or quad faces | |
 | .csv, .tsv | Unquoted numeric columns with case-insensitive X, Y and Z headers. Other columns become scalar point fields. | CSV XYZ coordinates |
 | .msh | Gmsh ASCII 2.2 and 4.1 explicit linear elements. Entity tags and result fields are discarded. | |
