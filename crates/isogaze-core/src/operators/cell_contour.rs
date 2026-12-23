@@ -5,6 +5,12 @@ use super::{
 use crate::Dataset;
 use std::collections::HashSet;
 
+const POINTS_PER_PIECE: usize = 4;
+const VEC_GROWTH: usize = 2;
+const PEAK_BYTES_PER_PIECE: u64 = (VEC_GROWTH
+    * (size_of::<ContourPolygon>() + 2 * POINTS_PER_PIECE * size_of::<[f64; 3]>()))
+    as u64;
+
 #[derive(Clone, Copy)]
 struct Corner {
     id: u64,
@@ -46,14 +52,16 @@ pub fn contour_cells(
             below |= corner.value <= isovalue;
         }
         if above && below {
-            polygons.extend(
-                tetrahedra(&corners, shape.faces)
-                    .filter(|tetrahedron| {
-                        face_on_surface(tetrahedron, isovalue)
-                            .is_none_or(|face| shared_faces.insert(face))
-                    })
-                    .filter_map(|tetrahedron| cross_section(cell_index, tetrahedron, isovalue)),
-            );
+            for tetrahedron in tetrahedra(&corners, shape.faces) {
+                let face = face_on_surface(&tetrahedron, isovalue);
+                if face.is_some_and(|face| shared_faces.contains(&face)) {
+                    continue;
+                }
+                if let Some(polygon) = cross_section(cell_index, tetrahedron, isovalue) {
+                    polygons.push(polygon);
+                    shared_faces.extend(face);
+                }
+            }
         }
     }
     let (low, high) = range.ok_or(OperatorError::NoSolidCells)?;
@@ -81,6 +89,36 @@ pub fn contour_cells(
         area: polygons.iter().map(|polygon| polygon.area).sum(),
         polygons,
     })
+}
+
+pub(crate) fn contour_peak_bytes(
+    dataset: &Dataset,
+    scalar_point_field: &str,
+    isovalue: f64,
+) -> u64 {
+    let Ok(field) = lookup_scalar_point_field(dataset, scalar_point_field) else {
+        return 0;
+    };
+    let pieces: u64 = solid_cells(&dataset.cells)
+        .filter(|(_, _, ids)| {
+            let reaches = |side: f64| {
+                ids.iter().any(|&id| {
+                    field
+                        .values
+                        .value_f64(id as usize)
+                        .is_some_and(|value| (value - isovalue) * side >= 0.0)
+                })
+            };
+            reaches(1.0) && reaches(-1.0)
+        })
+        .map(|(_, _, ids)| match ids.len() {
+            4 => 1,
+            5 => 2,
+            6 => 3,
+            _ => 6,
+        })
+        .sum();
+    pieces.saturating_mul(PEAK_BYTES_PER_PIECE)
 }
 
 fn tetrahedra<'a>(
@@ -137,7 +175,13 @@ fn cross_section(
             .to_vec(),
         _ => return None,
     };
-    let gradient = gradient(&tetrahedron)?;
+    let mean = |corners: &[Corner]| {
+        let sum = corners
+            .iter()
+            .fold([0.0; 3], |sum, corner| add(sum, corner.position));
+        scale(sum, 1.0 / corners.len() as f64)
+    };
+    let upward = sub(mean(&above), mean(&below));
     let mut doubled_area = (2..points.len()).fold([0.0; 3], |sum, last| {
         add(
             sum,
@@ -147,7 +191,7 @@ fn cross_section(
             ),
         )
     });
-    if dot(doubled_area, gradient) < 0.0 {
+    if dot(doubled_area, upward) < 0.0 {
         points.reverse();
         doubled_area = scale(doubled_area, -1.0);
     }
@@ -156,7 +200,7 @@ fn cross_section(
         cell_index,
         points,
         area: 0.5 * length,
-        gradient,
+        gradient: gradient(&tetrahedron).unwrap_or_default(),
         unit_normal: scale(doubled_area, 1.0 / length),
     })
 }
@@ -404,6 +448,53 @@ mod tests {
                 let contour = contour_cells(&mesh, "f", side).unwrap();
                 assert!((contour.area - 1.0).abs() < 1e-12, "{kind} {side}");
             }
+        }
+    }
+
+    #[test]
+    fn a_flat_tetrahedron_joins_neighbours_with_different_diagonals() {
+        let mut mesh = grid(10, 1, 1.0, |_| 0.0);
+        mesh.points = vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ]
+        .into();
+        mesh.cells = CellBlock {
+            types: vec![10].into(),
+            offsets: vec![4].into(),
+            connectivity: vec![0, 1, 2, 3].into(),
+        };
+        mesh.fields = vec![Field {
+            name: "f".into(),
+            association: Association::Point,
+            components: 1,
+            values: NumericBuffer::F64(vec![1.0, -1.0, 1.0, -1.0].into()),
+        }]
+        .into();
+        let contour = contour_cells(&mesh, "f", 0.0).unwrap();
+        assert!((contour.area - 0.5).abs() < 1e-12);
+        assert_eq!(contour.polygons[0].gradient, [0.0; 3]);
+    }
+
+    #[test]
+    fn the_memory_estimate_covers_a_field_that_crosses_every_cell() {
+        for kind in KINDS {
+            let mesh = grid(kind, 6, 1.0, |[x, y, z]| {
+                (((x + y + z) * 6.0).round() as i64 % 2) as f64
+            });
+            let contour = contour_cells(&mesh, "f", 0.5).unwrap();
+            let held: usize = contour.points.capacity() * size_of::<[f64; 3]>()
+                + contour.polygons.capacity() * size_of::<ContourPolygon>()
+                + contour
+                    .polygons
+                    .iter()
+                    .map(|polygon| polygon.points.capacity() * size_of::<[f64; 3]>())
+                    .sum::<usize>();
+            let estimate = contour_peak_bytes(&mesh, "f", 0.5);
+            assert!(held as u64 <= estimate, "{kind}: {held} {estimate}");
+            assert_eq!(contour_peak_bytes(&mesh, "f", 9.0), 0);
         }
     }
 }

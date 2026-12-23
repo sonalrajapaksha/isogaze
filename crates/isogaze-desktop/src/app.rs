@@ -36,9 +36,9 @@ use crate::project_persistence::ProjectFile;
 use crate::project_review::{EngineerDecision, ReviewedProject};
 use crate::proposal_review_panel::{ProposalReviewAction, ProposalReviewState};
 use crate::render::{
-    Camera, CameraMode, ColorMap, Framebuffer, PickResult, RenderQuality, RenderSnapshot,
-    RepresentationMode, VectorDisplay, dataset_bounds, default_field_choice, field_stats,
-    map_scalar_color, render_on_background, thinnest_axis,
+    Camera, CameraMode, ColorMap, Framebuffer, OutlineCache, PickResult, RenderQuality,
+    RenderSnapshot, RepresentationMode, VectorDisplay, dataset_bounds, default_field_choice,
+    field_stats, map_scalar_color, render_on_background, thinnest_axis,
 };
 use crate::review_text::{Tone, clean};
 use crate::time::{TimeController, TimeInterpolationMode, TimeSeekMode};
@@ -248,6 +248,7 @@ pub struct DesktopApp {
     show_velocity_glyphs: bool,
     cut_open: bool,
     contours_inside: bool,
+    outline_cache: OutlineCache,
     fit_next_picture: bool,
     shown_run: Option<shown_run::ShownRun>,
     opening_run: Option<shown_run::OpeningRun>,
@@ -404,6 +405,7 @@ impl DesktopApp {
             show_velocity_glyphs: false,
             cut_open: true,
             contours_inside: true,
+            outline_cache: OutlineCache::default(),
             fit_next_picture: false,
             shown_run: None,
             opening_run: None,
@@ -510,6 +512,7 @@ impl DesktopApp {
     }
 
     fn review_project(&mut self, path: PathBuf) {
+        self.waiting_run = None;
         self.active_review_project = Some(path.clone());
         self.pipeline_status.set_loading(path.clone());
         self.verification_panel.set_loading(path.clone());
@@ -769,6 +772,7 @@ impl DesktopApp {
                     self.recent_sources.push(path.clone());
                     self.replace_display_dataset(dataset.clone());
                     self.committed_outputs = None;
+                    self.outline_cache = OutlineCache::default();
                     let keeps_view = std::mem::take(&mut self.keep_view);
                     self.fit_next_picture |= !keeps_view;
                     self.active_field = self
@@ -1121,11 +1125,6 @@ impl DesktopApp {
         };
         let rev = self.committed_outputs.as_ref().map_or(0, |s| s.revision);
         let outs = self.committed_outputs.as_ref().map(|s| s.output.as_ref());
-        let known_outline = self
-            .render_snapshot
-            .as_ref()
-            .filter(|shown| Arc::ptr_eq(&shown.dataset, &ds))
-            .and_then(|shown| shown.outline.clone());
         let snap = RenderSnapshot::build(
             ds,
             outs,
@@ -1141,7 +1140,9 @@ impl DesktopApp {
             _ => snap,
         };
         let snap = match outs {
-            Some(outputs) if self.contours_inside => snap.show_contours(outputs, known_outline),
+            Some(outputs) if self.contours_inside => {
+                snap.show_contours(outputs, &mut self.outline_cache)
+            }
             _ => snap,
         };
         self.active_field = snap.active_field.clone();

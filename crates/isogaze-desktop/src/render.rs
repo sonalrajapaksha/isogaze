@@ -12,6 +12,8 @@ use std::{collections::HashMap, sync::Arc};
 mod contour;
 mod cut;
 
+pub use contour::OutlineCache;
+
 use isogaze_core::{
     Association, Dataset, Field, VtkDtype, execution::ExecutionOutput, publication::GraphOutputs,
 };
@@ -345,7 +347,7 @@ pub struct RenderSnapshot {
     pub colormap: ColorMap,
     pub triangles: Vec<RenderTri>,
     first_contour_triangle: usize,
-    pub outline: Option<Arc<[[u64; 2]]>>,
+    hides_skin: bool,
     vertices: Vec<[f32; 3]>,
     edges: Vec<RenderEdge>,
     pub glyphs: Vec<RenderSegment>,
@@ -729,7 +731,7 @@ impl RenderSnapshot {
             vector_display,
             colormap,
             first_contour_triangle: triangles.len(),
-            outline: None,
+            hides_skin: false,
             triangles,
             vertices: positions,
             edges,
@@ -1277,7 +1279,7 @@ pub(crate) fn render_on_background(
             None
         };
         let hides_skin =
-            snapshot.outline.is_some() && representation == RepresentationMode::SurfaceWithEdges;
+            snapshot.hides_skin && representation == RepresentationMode::SurfaceWithEdges;
         for seg in snapshot
             .edges
             .iter()

@@ -27,7 +27,8 @@ use crate::{
     },
     operators::{
         CellThreshold, ContourResult, OperatorError, Plane, ProbeResult, SliceResult,
-        SurfaceResult, contour, extract_hex_surface, probe_hex, slice_hex, threshold_cells,
+        SurfaceResult, contour, contour_peak_bytes, extract_hex_surface, probe_hex, slice_hex,
+        threshold_cells,
     },
     resources::{Budget, Lease, ResourceError, Resources},
 };
@@ -134,7 +135,19 @@ pub fn estimate_graph_peak_bytes(graph: &GraphRevision, source: &Dataset) -> u64
             )
         })
         .count() as u64;
-    source_bytes.saturating_add(operator_nodes.saturating_mul(source_bytes / 2 + 4096))
+    let contour_bytes = graph
+        .stages()
+        .iter()
+        .map(|stage| match &stage.operation {
+            StageOperation::Analysis(Operation::Contour { field, value }) => {
+                contour_peak_bytes(source, field, *value)
+            }
+            _ => 0,
+        })
+        .fold(0, u64::saturating_add);
+    source_bytes
+        .saturating_add(operator_nodes.saturating_mul(source_bytes / 2 + 4096))
+        .saturating_add(contour_bytes)
 }
 
 pub fn execute_graph_admitted(

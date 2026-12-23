@@ -46,6 +46,7 @@ mod cell_slice;
 mod model_outline;
 
 pub use cell_contour::contour_cells;
+pub(crate) use cell_contour::contour_peak_bytes;
 pub use cell_slice::slice_cells;
 pub use model_outline::model_outline;
 

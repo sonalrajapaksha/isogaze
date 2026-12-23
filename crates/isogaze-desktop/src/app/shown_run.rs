@@ -29,6 +29,7 @@ impl DesktopApp {
             .map(|opening| &opening.run)
             .or(self.shown_run.as_ref())
             .filter(|run| run.project == project);
+        self.waiting_run = None;
         let Some(finished) = finished else {
             if latest.is_some() && !open_in_viewer {
                 self.status_banner = Some((
@@ -282,6 +283,21 @@ mod tests {
         app.show_run(&runs.project(), runs.finish(3.0), false);
         wait_desktop_idle(&mut app, 15);
         assert_eq!(shown_speed(&app), Some(3.0));
+    }
+
+    #[test]
+    fn a_waiting_run_that_became_outdated_is_not_shown() {
+        let runs = Runs::new("outdated-waiting");
+        let mut app = started();
+        app.show_run(&runs.project(), runs.finish(1.0), true);
+        wait_desktop_idle(&mut app, 15);
+        let broken = runs.folder.join("broken.vtu");
+        std::fs::write(&broken, "broken").unwrap();
+        app.open_path(broken, Duration::ZERO);
+        app.show_run(&runs.project(), runs.finish(2.0), false);
+        app.show_run(&runs.project(), None, false);
+        wait_desktop_idle(&mut app, 15);
+        assert_eq!(shown_speed(&app), Some(1.0));
     }
 
     #[test]

@@ -3,6 +3,7 @@ use super::{
     shaded_triangle,
 };
 use isogaze_core::{
+    CellBlock, Dataset,
     execution::ExecutionOutput,
     operators::{ContourResult, model_outline},
     publication::GraphOutputs,
@@ -12,11 +13,31 @@ use std::sync::Arc;
 const CREASE_DEGREES: f64 = 30.0;
 const MODEL_OUTLINE: [u8; 3] = [128, 132, 138];
 
+#[derive(Default)]
+pub struct OutlineCache {
+    mesh: Option<(Arc<[[f64; 3]]>, CellBlock)>,
+    edges: Vec<[u64; 2]>,
+}
+
+impl OutlineCache {
+    fn of(&mut self, dataset: &Dataset) -> &[[u64; 2]] {
+        let is_known = self
+            .mesh
+            .as_ref()
+            .is_some_and(|(points, cells)| *points == dataset.points && *cells == dataset.cells);
+        if !is_known {
+            self.edges = model_outline(dataset, CREASE_DEGREES);
+            self.mesh = Some((Arc::clone(&dataset.points), dataset.cells.clone()));
+        }
+        &self.edges
+    }
+}
+
 impl RenderSnapshot {
     pub fn show_contours(
         self: Arc<Self>,
         outputs: &GraphOutputs,
-        known_outline: Option<Arc<[[u64; 2]]>>,
+        outlines: &mut OutlineCache,
     ) -> Arc<Self> {
         let contours: Vec<_> = outputs
             .values()
@@ -45,9 +66,7 @@ impl RenderSnapshot {
             snapshot
                 .triangles
                 .retain(|triangle| !is_solid(types[triangle.source_cell_id as usize]));
-            let outline = known_outline
-                .unwrap_or_else(|| model_outline(&snapshot.dataset, CREASE_DEGREES).into());
-            for edge in outline.iter() {
+            for edge in outlines.of(&snapshot.dataset) {
                 let [a, b] =
                     edge.map(|point| snapshot.relative(snapshot.dataset.points[point as usize]));
                 snapshot.overlay_edges.push(RenderSegment {
@@ -56,7 +75,7 @@ impl RenderSnapshot {
                     color: MODEL_OUTLINE,
                 });
             }
-            snapshot.outline = Some(outline);
+            snapshot.hides_skin = true;
         }
         snapshot.first_contour_triangle = snapshot.triangles.len();
         for contour in contours {
@@ -160,7 +179,7 @@ mod tests {
             false,
         )
         .cut_open(&outputs)
-        .show_contours(&outputs, None)
+        .show_contours(&outputs, &mut OutlineCache::default())
     }
 
     #[test]
@@ -228,7 +247,7 @@ mod tests {
             ColorMap::Viridis,
             false,
         );
-        let opened = Arc::clone(&whole).show_contours(&outputs, None);
+        let opened = Arc::clone(&whole).show_contours(&outputs, &mut OutlineCache::default());
         assert_eq!(opened.first_contour_triangle, 2);
         assert_eq!(opened.edges.len(), whole.edges.len());
         assert_eq!(opened.edges.iter().filter(|edge| !edge.is_skin).count(), 5);
@@ -261,7 +280,7 @@ mod tests {
             ColorMap::Viridis,
             false,
         );
-        let shown = Arc::clone(&whole).show_contours(&outputs, None);
+        let shown = Arc::clone(&whole).show_contours(&outputs, &mut OutlineCache::default());
         assert!(Arc::ptr_eq(&whole, &shown));
     }
 
@@ -289,7 +308,7 @@ mod tests {
                 ColorMap::Viridis,
                 false,
             )
-            .show_contours(&outputs, None);
+            .show_contours(&outputs, &mut OutlineCache::default());
             let mut camera = Camera::default();
             camera.reset_to_bounds(snapshot.radius);
             let mut picture = Framebuffer::new(160, 120);
