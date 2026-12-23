@@ -634,8 +634,20 @@ pub(crate) fn inlet_vertices(
         .collect();
     source.sort_unstable();
     source.dedup();
-    let exact_prefix = dataset.points.starts_with(mesh.points());
-    if exact_prefix {
+    let span = dataset
+        .bounds()
+        .map(|bounds| bounds.map(|[lo, hi]| hi - lo))
+        .unwrap_or_default();
+    let epsilon = span[0].hypot(span[1]).hypot(span[2]) * 1e-6;
+    let same_position =
+        |a: &[f64; 3], b: &[f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() <= epsilon);
+    if dataset.points.len() >= mesh.points().len()
+        && mesh
+            .points()
+            .iter()
+            .zip(dataset.points.iter())
+            .all(|(a, b)| same_position(a, b))
+    {
         return source;
     }
     let mut coordinates: Vec<_> = source
@@ -643,34 +655,24 @@ pub(crate) fn inlet_vertices(
         .map(|index| mesh.points()[index])
         .collect();
     coordinates.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]));
-    let span = dataset
-        .bounds()
-        .map(|bounds| bounds.map(|[lo, hi]| hi - lo))
-        .unwrap_or_default();
-    let epsilon = span[0].hypot(span[1]).hypot(span[2]) * 1e-8;
-    let matched: Vec<_> = dataset
-        .points
-        .iter()
-        .enumerate()
-        .filter_map(|(index, point)| {
-            let first = coordinates.partition_point(|other| other[0] < point[0] - epsilon);
-            coordinates[first..]
-                .iter()
-                .take_while(|other| other[0] <= point[0] + epsilon)
-                .any(|other| {
-                    other
-                        .iter()
-                        .zip(point)
-                        .all(|(a, b)| (a - b).abs() <= epsilon)
-                })
-                .then_some(index)
-        })
-        .collect();
-    if matched.len() == coordinates.len() {
-        matched
-    } else {
-        Vec::new()
+    let mut matched = vec![None; coordinates.len()];
+    for (index, point) in dataset.points.iter().enumerate() {
+        let first = coordinates.partition_point(|other| other[0] < point[0] - epsilon);
+        let mut candidates = coordinates[first..]
+            .iter()
+            .enumerate()
+            .take_while(|(_, other)| other[0] <= point[0] + epsilon)
+            .filter(|(_, other)| same_position(other, point));
+        if let Some((offset, _)) = candidates.next()
+            && (candidates.next().is_some() || matched[first + offset].replace(index).is_some())
+        {
+            return Vec::new();
+        }
     }
+    matched
+        .into_iter()
+        .collect::<Option<_>>()
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

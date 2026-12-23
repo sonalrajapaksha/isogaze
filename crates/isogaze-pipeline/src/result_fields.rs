@@ -396,6 +396,18 @@ mod project_inlet_tests {
             return;
         };
         let dataset = read_solver_result(Path::new(&path)).unwrap();
-        assert_eq!(isogaze_core::flow::inlet_label(&dataset), Some("inlet"));
+        use isogaze_core::flow::{Seeds, TraceOptions, inlet_label, streamlines};
+        assert_eq!(inlet_label(&dataset), Some("inlet"));
+        let (lines, traces) = streamlines(
+            &dataset,
+            Association::Point,
+            "velocity_m_s",
+            Seeds::default(),
+            TraceOptions::default(),
+            || false,
+        )
+        .unwrap();
+        assert!(!lines.points.is_empty());
+        assert!(traces.iter().all(|trace| trace.seed[0] < 0.001));
     }
 }
