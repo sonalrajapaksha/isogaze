@@ -172,7 +172,7 @@ impl DesktopTabViewer<'_> {
                 ));
                 if let Some(name) = &p.field_name {
                     ui.strong(format!(
-                        "{name} · {:?} · No unit in file",
+                        "{name} · {:?} values, unit unknown",
                         p.field_association
                     ));
                     if let Some(value) = p.field_value_f64 {

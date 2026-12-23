@@ -209,7 +209,7 @@ impl DesktopTabViewer<'_> {
                 painter.text(
                     origin + egui::vec2(10.0, 19.0),
                     egui::Align2::LEFT_TOP,
-                    format!("{:?} · No unit in file", stats.association),
+                    format!("{:?} values, unit unknown", stats.association),
                     font.clone(),
                     palette.secondary,
                 );
@@ -240,10 +240,7 @@ impl DesktopTabViewer<'_> {
                     egui::pos2(left, origin.y + 47.0),
                     egui::vec2(width, 24.0),
                 );
-                let labels = [
-                    crate::review_text::number(stats.min),
-                    crate::review_text::number(stats.max),
-                ];
+                let labels = crate::review_text::range_labels(stats.min, stats.max);
                 Calibration::new(
                     1,
                     10,
@@ -296,7 +293,8 @@ impl DesktopTabViewer<'_> {
                 let scroll_y = ctx.input(|i| i.smooth_scroll_delta.y);
                 if scroll_y.abs() > 0.1 {
                     let factor = if scroll_y > 0.0 { 0.92 } else { 1.08 };
-                    self.camera.zoom(factor);
+                    let radius = self.render_snapshot.map_or(1.0, |snap| snap.radius);
+                    self.camera.zoom(factor, radius);
                     self.actions.camera_moving = true;
                     self.actions.mark_render_dirty = true;
                 }

@@ -197,6 +197,31 @@ pub fn compact_number(value: f64, limits: &[f64]) -> String {
     number(value)
 }
 
+pub fn range_labels(min: f64, max: f64) -> [String; 2] {
+    if !min.is_finite() || !max.is_finite() {
+        return [number(min), number(max)];
+    }
+    let scientific = [min, max]
+        .iter()
+        .any(|value| *value != 0.0 && !(1e-3..1e4).contains(&value.abs()));
+    let round = |value: f64, precision: usize| {
+        format!("{value:.precision$e}")
+            .parse::<f64>()
+            .unwrap_or(value)
+    };
+    let precision = (3..6)
+        .find(|precision| min == max || round(min, *precision) < round(max, *precision))
+        .unwrap_or(6);
+    [min, max].map(|value| {
+        let value = round(value, precision);
+        if scientific && value != 0.0 {
+            format!("{value:e}")
+        } else {
+            value.to_string()
+        }
+    })
+}
+
 pub fn short_verdict(verdict: Verdict, currency: &ResultCurrency) -> String {
     let word = match verdict {
         Verdict::Pass => "pass",
@@ -328,5 +353,27 @@ mod tests {
         }
         assert_eq!(difference(0.015 - 0.02), "-0.005");
         assert_eq!(difference(3e10), "+3e10");
+    }
+
+    #[test]
+    fn range_labels_are_short_and_share_one_notation() {
+        assert_eq!(
+            range_labels(2.4768533591139e-4, 0.003969619982227531),
+            ["2.477e-4", "3.97e-3"]
+        );
+        assert_eq!(range_labels(0.0, 0.0626), ["0", "0.0626"]);
+        assert_eq!(range_labels(100.0, 170.26), ["100", "170.3"]);
+        assert_eq!(range_labels(100.001, 100.002), ["100.001", "100.002"]);
+        for [min, max] in [
+            [-1.234567891e-300, 9.87654321e-300],
+            [-123456.789012, 987654.321098],
+            [1.00000001, 1.00000002],
+        ] {
+            let labels = range_labels(min, max);
+            assert!(
+                labels.iter().map(String::len).sum::<usize>() <= 26,
+                "{labels:?}"
+            );
+        }
     }
 }

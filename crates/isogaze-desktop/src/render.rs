@@ -131,14 +131,16 @@ impl Camera {
         self.pitch = (self.pitch + d_pitch).clamp(-1.45, 1.45);
     }
 
-    pub fn zoom(&mut self, factor: f32) {
-        self.distance = (self.distance * factor).clamp(0.35, 50.0);
+    pub fn zoom(&mut self, factor: f32, radius: f32) {
+        let nearest = (radius * 0.4).min(0.35);
+        let farthest = (radius * 25.0).max(50.0);
+        self.distance = (self.distance * factor).clamp(nearest, farthest);
     }
 
     pub fn reset_to_bounds(&mut self, radius: f32) {
         self.yaw = 0.65;
         self.pitch = 0.50;
-        self.distance = (radius * 2.4).max(1.2);
+        self.distance = radius * 2.4;
     }
 }
 
@@ -185,7 +187,12 @@ pub fn dataset_bounds(dataset: &Dataset) -> Option<DatasetBounds> {
     let dx = (max[0] - min[0]) as f32;
     let dy = (max[1] - min[1]) as f32;
     let dz = (max[2] - min[2]) as f32;
-    let radius = (0.5 * (dx * dx + dy * dy + dz * dz).sqrt()).max(0.25);
+    let half_diagonal = 0.5 * dx.hypot(dy).hypot(dz);
+    let radius = if half_diagonal > 0.0 {
+        half_diagonal
+    } else {
+        0.25
+    };
     Some(DatasetBounds {
         min,
         max,
@@ -1114,14 +1121,16 @@ pub(crate) fn render_on_background(
     let h_f = fb.height as f32;
     let f = 1.0 / (0.5 * cam.fov_y_rad).tan();
     let aspect = (w_f / h_f.max(1.0)).max(0.1);
-    let ortho_scale = (cam.distance * (0.5 * cam.fov_y_rad).tan()).max(0.1);
+    let ortho_scale = cam.distance * (0.5 * cam.fov_y_rad).tan();
+    let near = (cam.distance * 0.05).min(0.05);
+    let least_edge_offset = (cam.distance * 0.0001).min(0.0001);
 
     let project = |p: [f32; 3]| -> Option<[f32; 3]> {
         let rel = sub3(p, eye);
         let cx = dot3(rel, right);
         let cy = dot3(rel, up);
         let cz = dot3(rel, forward);
-        if cz <= 0.05 {
+        if cz <= near {
             return None;
         }
         let (ndc_x, ndc_y) = match cam.mode {
@@ -1236,7 +1245,8 @@ pub(crate) fn render_on_background(
                 {
                     continue;
                 }
-                let face_offset = ((a[2] - b[2]).abs() / screen_span.max(1.0) * 0.75).max(0.0001);
+                let face_offset =
+                    ((a[2] - b[2]).abs() / screen_span.max(1.0) * 0.75).max(least_edge_offset);
                 draw_line(fb, a, b, wire_override.unwrap_or(seg.color), -face_offset);
             }
         }
@@ -1629,5 +1639,50 @@ mod tests {
         assert!((pick.world_centroid_f64[0] - (offset + 0.5)).abs() < 1e-9);
         assert!((pick.world_centroid_f64[1] - (offset + 0.5)).abs() < 1e-9);
         assert!((pick.field_value_f64.unwrap() - 135.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_model_fills_the_view_at_any_size() {
+        let covered = |scale: f64, mode: CameraMode| {
+            let mut dataset = parse_vtu_ascii(F_CUBE, 1).unwrap();
+            dataset.points = dataset
+                .points
+                .iter()
+                .map(|point| point.map(|coordinate| coordinate * scale))
+                .collect();
+            let snapshot = RenderSnapshot::build(
+                Arc::new(dataset),
+                None,
+                1,
+                RenderQuality::Exact,
+                Some((Association::Point, "pressure".into())),
+                VectorDisplay::Magnitude,
+                ColorMap::Viridis,
+                false,
+            );
+            let mut camera = Camera {
+                mode,
+                ..Camera::default()
+            };
+            camera.reset_to_bounds(snapshot.radius);
+            let mut pixels = Framebuffer::new(320, 240);
+            render_snapshot(
+                &snapshot,
+                &camera,
+                RepresentationMode::SurfaceWithEdges,
+                &mut pixels,
+            );
+            let fitted = camera.distance;
+            camera.zoom(0.5, snapshot.radius);
+            assert!(camera.distance < fitted);
+            pixels.rasterized_pixels as f64
+        };
+        for mode in [CameraMode::Perspective, CameraMode::Orthographic] {
+            let unit = covered(1.0, mode);
+            assert!(unit > 5_000.0);
+            for scale in [0.001, 0.05, 1_000.0] {
+                assert!((covered(scale, mode) / unit - 1.0).abs() < 0.02, "{scale}");
+            }
+        }
     }
 }
