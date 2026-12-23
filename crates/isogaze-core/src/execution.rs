@@ -5,8 +5,6 @@
 //!   that [`NodeId`] ordering matches dependency order.
 //! - Requires exactly one [`Operation::Source`] node whose `generation` matches the supplied
 //!   [`Dataset::source_generation`].
-//! - Gives every operator the dataset of its input node. A node that yields no dataset, such as a
-//!   probe, is rejected as an input with [`ExecutionError::UnsupportedPortConnection`].
 //! - Applies each [`Operation`] to the corresponding analytic operator in [`crate::operators`].
 //! - Checks [`may_publish`] against `authoritative_revision` and `cancellation` both before
 //!   execution starts and immediately before returning outputs, and checks cancellation before
@@ -854,7 +852,6 @@ mod tests {
     fn rejects_invalid_operator_input_edge_with_typed_error() {
         let dataset = f_cube(4);
 
-        // Deliberately reverse NodeIds on a 3-node chain: Source(30) -> Probe(20) -> Surface(10).
         let chained_graph = GraphRevision::build(
             7,
             vec![
