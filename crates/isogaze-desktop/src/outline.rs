@@ -352,6 +352,10 @@ impl PipelineOutline {
     /// Replaces all draft nodes (used when a `03C` project hook restores a saved pipeline).
     pub fn replace_draft_nodes(&mut self, nodes: Vec<Node>) {
         self.push_undo();
+        self.install_draft_nodes(nodes);
+    }
+
+    fn install_draft_nodes(&mut self, nodes: Vec<Node>) {
         let max_id = nodes.iter().map(|n| n.id.0).max().unwrap_or(1);
         self.next_node_id = max_id.saturating_add(1).max(FIRST_FILTER_ID);
         self.draft_nodes = nodes;
@@ -413,6 +417,12 @@ impl PipelineOutline {
 
     pub(crate) fn edit_epoch(&self) -> u64 {
         self.edit_epoch
+    }
+
+    pub(crate) fn clear_edit_history(&mut self) {
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.edit_epoch += 1;
     }
 
     pub fn can_undo(&self) -> bool {
@@ -590,7 +600,7 @@ impl PipelineOutline {
             .collect();
         let listed = GraphRevision::build(graph.revision, listed).unwrap_or_else(|_| graph.clone());
         let selected = self.selected_node;
-        self.replace_draft_nodes(listed.nodes().to_vec());
+        self.install_draft_nodes(listed.nodes().to_vec());
         self.hidden = chain.hidden.iter().copied().map(NodeId).collect();
         if let Some(id) = selected {
             self.select_node(id);

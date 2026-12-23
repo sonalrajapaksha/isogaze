@@ -877,6 +877,7 @@ impl DesktopApp {
                     }
                     self.outline
                         .sync_source_generation(dataset.source_generation);
+                    self.outline.clear_edit_history();
 
                     if self.resume_macro_source(
                         &path,
