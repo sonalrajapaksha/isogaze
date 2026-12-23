@@ -153,6 +153,30 @@ impl Clip {
 
     pub fn apply(&self, dataset: &Dataset, stop: &CancellationToken) -> FilterOutput {
         self.validate()?;
+        let output = match self.shape {
+            ClipShape::Plane { normal, offset } if self.whole_cells => {
+                keep_whole_plane_cells(dataset, normal, offset, self.side, stop)?
+            }
+            _ => self.clipped_dataset(dataset, stop)?,
+        };
+        let mut measures = vec![measure("cells", [output.cells.types.len() as f64])];
+        for (name, size) in ["length", "area", "volume"].into_iter().zip(sizes(&output)) {
+            if size > 0.0 {
+                measures.push(measure(name, [size]));
+            }
+        }
+        let result = FilterResult {
+            filter: "clip",
+            measures,
+        };
+        Ok((result, output))
+    }
+
+    fn clipped_dataset(
+        &self,
+        dataset: &Dataset,
+        stop: &CancellationToken,
+    ) -> Result<Dataset, OperatorError> {
         let single = match self.side {
             ClipSide::Inside => Keep::Below,
             ClipSide::Outside => Keep::Above,
@@ -171,25 +195,14 @@ impl Clip {
             }
             ClipShape::Box { low, high } => self.cut_with_box(dataset, low, high, stop)?,
         };
-        let output = if self.whole_cells {
+        if self.whole_cells {
             let mut cells = pieces.parents;
             cells.sort_unstable();
             cells.dedup();
-            extract_cells(dataset, &cells)?
+            extract_cells(dataset, &cells)
         } else {
-            pieces.dataset
-        };
-        let mut measures = vec![measure("cells", [output.cells.types.len() as f64])];
-        for (name, size) in ["length", "area", "volume"].into_iter().zip(sizes(&output)) {
-            if size > 0.0 {
-                measures.push(measure(name, [size]));
-            }
+            Ok(pieces.dataset)
         }
-        let result = FilterResult {
-            filter: "clip",
-            measures,
-        };
-        Ok((result, output))
     }
 
     fn cut_with_box(
@@ -262,6 +275,48 @@ struct Splitter<'a> {
     mesh: DerivedMesh,
     parents: Vec<usize>,
     above: Vec<bool>,
+}
+
+fn keep_whole_plane_cells(
+    dataset: &Dataset,
+    normal: [f64; 3],
+    offset: f64,
+    side: ClipSide,
+    stop: &CancellationToken,
+) -> Result<Dataset, OperatorError> {
+    let (unit, length) = validate_plane(Plane { normal, offset })?;
+    let level = Level::Flat {
+        unit,
+        offset: offset / length,
+    };
+    let distances: Vec<_> = dataset
+        .points
+        .iter()
+        .map(|&point| level.of(point))
+        .collect();
+    let mut kept = Vec::new();
+    for cell in 0..dataset.cells.types.len() {
+        keep_going(cell, stop)?;
+        let corners = cell_corners(&dataset.cells, cell);
+        let origin = dataset.points[corners[0] as usize];
+        let size = corners
+            .iter()
+            .flat_map(|&corner| sub(dataset.points[corner as usize], origin).map(f64::abs))
+            .fold(0.0, f64::max);
+        let tolerance = ON_THE_LEVEL * size;
+        let any_above = corners.iter().any(|&id| distances[id as usize] > tolerance);
+        let any_below = corners
+            .iter()
+            .any(|&id| distances[id as usize] < -tolerance);
+        let matches = match side {
+            ClipSide::Inside => any_below || !any_above,
+            ClipSide::Outside => any_above,
+        };
+        if matches {
+            kept.push(cell);
+        }
+    }
+    extract_cells(dataset, &kept)
 }
 
 fn split(

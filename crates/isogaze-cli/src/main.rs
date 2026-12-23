@@ -372,6 +372,7 @@ fn classify_operator(error: &OperatorError) -> u8 {
         OperatorError::UnsupportedCellCount { .. }
         | OperatorError::UnsupportedCellType { .. }
         | OperatorError::UnsupportedHexahedronShape { .. }
+        | OperatorError::CellContourField { .. }
         | OperatorError::UnsupportedNonLinearField { .. } => EXIT_UNSUPPORTED,
         _ => EXIT_INVALID_INPUT,
     }
@@ -1660,9 +1661,30 @@ fn execute_project(args: &[String]) -> Result<(), CliError> {
         token.cancel();
     }
     let budgets = product_budgets()?;
-    let (loaded, _source, outputs, _admission) =
-        run_project_file_admitted(project_path, revision, strict_fingerprint, &token, &budgets)
-            .map_err(CliError::from_workflow)?;
+    let (loaded, _source, outputs, _admission) = match run_project_file_admitted(
+        project_path,
+        revision,
+        strict_fingerprint,
+        &token,
+        &budgets,
+    ) {
+        Ok(run) => run,
+        Err(WorkflowError::PartialGraph(outputs)) => {
+            println!(
+                "{}",
+                serde_json::json!({
+                    "project": project_path,
+                    "revision": revision,
+                    "status": "partial",
+                    "filters": filters::graph_json(&outputs),
+                })
+            );
+            return Err(CliError::invalid(
+                "One or more workflow filters failed or were skipped",
+            ));
+        }
+        Err(error) => return Err(CliError::from_workflow(error)),
+    };
 
     println!(
         "{}",

@@ -186,12 +186,13 @@ impl RenderSnapshot {
                     (point[axis] - self.origin_f64[axis]) as f32
                 })
             }));
+            let value = if polygon.values.is_empty() {
+                f64::NAN
+            } else {
+                polygon.values.iter().sum::<f64>() / polygon.values.len() as f64
+            };
             let material = (
-                self.output_color(
-                    &slice.field_name,
-                    polygon.values.iter().sum::<f64>() / polygon.values.len() as f64,
-                    polygon.cell_index,
-                ),
+                self.output_color(&slice.field_name, value, polygon.cell_index),
                 polygon.cell_index as u64,
             );
             let corners = polygon.points.len() as u32;

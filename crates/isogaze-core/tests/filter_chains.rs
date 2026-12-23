@@ -323,3 +323,63 @@ fn a_project_keeps_its_filter_chain_and_an_older_project_still_opens() {
     let line = outputs.filters[&NodeId(7)].dataset().unwrap();
     assert!(length(line) > 0.5);
 }
+
+#[test]
+fn a_plane_alone_cuts_geometry_and_preserves_point_vectors_and_cell_fields() {
+    let operation: Operation =
+        serde_json::from_str(r#"{"kind":"slice","normal":[0.0,0.0,1.0],"offset":0.4}"#).unwrap();
+    for kind in KINDS {
+        let source = grid(kind, 3, 1.0, straight);
+        let outputs = run(source.clone(), vec![operation.clone()]).unwrap();
+        let ExecutionOutput::Slice(section) = &outputs[&NodeId(2)] else {
+            panic!("Expected a slice");
+        };
+        assert_close(section.area, 1.0, "slice area");
+        assert_eq!(section.area_weighted_mean(), None);
+        assert!(
+            section
+                .polygons
+                .iter()
+                .all(|polygon| polygon.values.is_empty())
+        );
+        assert_linear_fields(&section.dataset, 1.0);
+        let field = section.dataset.field(Association::Cell, "number").unwrap();
+        let original = source.field(Association::Cell, "number").unwrap();
+        assert_eq!(field.values.dtype(), original.values.dtype());
+        assert!(section.polygons.iter().all(|polygon| {
+            (0..field.tuple_count())
+                .any(|i| field.values.value_f64(i) == original.values.value_f64(polygon.cell_index))
+        }));
+        let empty_fields =
+            Dataset::new(1, source.points.to_vec(), source.cells, Vec::new()).unwrap();
+        let output = run(empty_fields, vec![operation.clone()]).unwrap();
+        assert_eq!(
+            output[&NodeId(2)].dataset().unwrap().cells,
+            section.dataset.cells
+        );
+    }
+}
+
+#[test]
+fn contouring_a_cell_field_requires_an_explicit_conversion() {
+    let error = run(
+        grid(12, 3, 1.0, straight),
+        vec![Operation::Contour {
+            field: "number".into(),
+            value: 1.5,
+        }],
+    )
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        ExecutionError::Operator {
+            source: OperatorError::CellContourField { .. },
+            ..
+        }
+    ));
+    assert!(
+        error
+            .to_string()
+            .contains("Convert Cell field 'number' to Point")
+    );
+}

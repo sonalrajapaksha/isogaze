@@ -240,6 +240,7 @@ impl ToolError {
             OperatorError::UnsupportedCellCount { .. }
             | OperatorError::UnsupportedCellType { .. }
             | OperatorError::UnsupportedHexahedronShape { .. }
+            | OperatorError::CellContourField { .. }
             | OperatorError::UnsupportedNonLinearField { .. } => ErrorCode::Unsupported,
             _ => ErrorCode::InvalidInput,
         };

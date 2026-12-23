@@ -55,7 +55,7 @@ pub(super) fn default_operation(id: &str, input: Option<&Dataset>) -> Option<Ope
         "slice" => {
             let (normal, offset) = input.map_or(([1.0, 0.0, 0.0], 0.5), cut_through_the_middle);
             Operation::Slice {
-                field: scalar(Association::Point).0,
+                field: String::new(),
                 normal,
                 offset,
             }
@@ -300,7 +300,11 @@ impl DesktopApp {
                 row.visible
                     && row.node.inputs.contains(&id)
                     && replaces_input(&row.node.operation)
-                    && !committed.output.contains_key(&row.node.id)
+                    && committed
+                        .output
+                        .get(&row.node.id)
+                        .and_then(ExecutionOutput::dataset)
+                        .is_none()
             })
         };
         let visible: Vec<(NodeId, Arc<Dataset>)> = rows

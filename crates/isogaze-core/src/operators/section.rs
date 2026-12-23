@@ -2,11 +2,11 @@ use super::{
     ContourResult, HexSlice, OperatorError, Plane, SliceResult,
     cell_contour::contour_cells_into,
     cell_slice::{plane_distances, slice_cells_into},
-    contour_hex_into,
+    contour_hex_into, contour_scalar_field,
     derived::{DerivedMesh, empty_like},
     finite_value,
     flat_section::{Dimension, dimension, flat_section},
-    lookup_scalar_point_field, slice_hex_into, validate_plane,
+    slice_hex_into, slice_scalar_field, validate_plane,
 };
 use crate::{Association, Dataset};
 
@@ -16,28 +16,18 @@ pub fn slice(
     scalar_point_field: &str,
 ) -> Result<(SliceResult, Dataset), OperatorError> {
     let (unit_normal, _) = validate_plane(plane)?;
-    let field = lookup_scalar_point_field(dataset, scalar_point_field)?;
-    let mut result = SliceResult {
-        plane,
-        unit_normal,
-        field_name: field.name.clone(),
-        source_association: field.association,
-        source_dtype: field.values.dtype(),
-        points: Vec::new(),
-        values: Vec::new(),
-        area: 0.0,
-        polygons: Vec::new(),
-    };
+    let field = slice_scalar_field(dataset, scalar_point_field)?;
+    let mut result = SliceResult::new(plane, unit_normal, field);
     let Some(cut) = dimension(dataset) else {
         return Ok((result, empty_like(dataset)?));
     };
     if cut == Dimension::Solids {
         let mut mesh = DerivedMesh::default();
-        let result = match slice_hex_into(dataset, plane, scalar_point_field, &mut mesh)? {
+        let result = match slice_hex_into(dataset, plane, field, &mut mesh)? {
             HexSlice::Sliced(result) => result,
             HexSlice::NeedsGeneralCells => {
                 mesh = DerivedMesh::default();
-                slice_cells_into(dataset, plane, scalar_point_field, &mut mesh)?
+                slice_cells_into(dataset, plane, field, &mut mesh)?
             }
         };
         return Ok((result, mesh.into_dataset(dataset)?));
@@ -65,7 +55,7 @@ pub fn contour_with_dataset(
             parameter: "isovalue",
         });
     }
-    let field = lookup_scalar_point_field(dataset, scalar_point_field)?;
+    let field = contour_scalar_field(dataset, scalar_point_field)?;
     let mut result = ContourResult {
         field_name: field.name.clone(),
         source_association: field.association,

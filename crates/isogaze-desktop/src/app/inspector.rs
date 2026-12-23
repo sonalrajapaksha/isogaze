@@ -77,14 +77,16 @@ impl DesktopTabViewer<'_> {
                 normal,
                 offset,
             } => {
-                ui.horizontal_wrapped(|ui| {
-                    let lbl = crate::design::field_label(
-                        ui,
-                        "Point scalar field:",
-                        egui::vec2(115.0, Metrics::CONTROL),
-                    );
-                    ui.text_edit_singleline(field).labelled_by(lbl.id);
-                });
+                if !field.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        let lbl = crate::design::field_label(
+                            ui,
+                            "Scalar summary field",
+                            egui::vec2(115.0, Metrics::CONTROL),
+                        );
+                        ui.text_edit_singleline(field).labelled_by(lbl.id);
+                    });
+                }
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Normal:");
                     ui.add(
@@ -334,6 +336,17 @@ impl DesktopTabViewer<'_> {
             ui.heading("Committed Graph Outputs");
             for (node_id, output) in snap.output.iter() {
                 match output {
+                    ExecutionOutput::Failed(failure) => {
+                        let status = if failure.upstream.is_some() {
+                            "Skipped"
+                        } else {
+                            "Failed"
+                        };
+                        ui.label(format!(
+                            "#{} {} ({status}): {}",
+                            node_id.0, failure.filter, failure.reason
+                        ));
+                    }
                     ExecutionOutput::Source(ds) => {
                         ui.label(format!(
                             "#{} Source: {} cells (Stored)",
