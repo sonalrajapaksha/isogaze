@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/isogaze-core", "crates/isogaze-cli", "crates/isogaze-desktop", "crates/isogaze-agent", "crates/isogaze-verify", "crates/isogaze-pipeline", "crates/isogaze-test-support"]
+members = ["crates/isogaze-core", "crates/isogaze-cli", "crates/isogaze-render", "crates/isogaze-desktop", "crates/isogaze-agent", "crates/isogaze-verify", "crates/isogaze-pipeline", "crates/isogaze-test-support"]
 
 [workspace.package]
 version = "0.1.0"

@@ -20,7 +20,7 @@ pub mod project_persistence;
 pub mod project_review;
 pub mod proposal_review_panel;
 pub mod quit;
-pub mod render;
+pub use isogaze_render as render;
 pub mod review_text;
 pub mod session;
 pub mod time;

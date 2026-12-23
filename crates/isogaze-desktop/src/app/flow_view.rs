@@ -243,11 +243,8 @@ impl DesktopTabViewer<'_> {
         let (Some(traces), Some(time)) = (&state.traces, self.time_display.displayed_time) else {
             return;
         };
-        let project = crate::render::world_projection(
-            self.camera,
-            snapshot.origin_f64,
-            [rect.width(), rect.height()],
-        );
+        let project =
+            crate::render::world_projection(self.camera, snapshot, [rect.width(), rect.height()]);
         let screen = |point| project(point).map(|[x, y]| rect.min + egui::vec2(x, y));
         let painter = ui.painter_at(rect);
         let palette = super::chrome::panel_palette(ui);

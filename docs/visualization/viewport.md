@@ -12,6 +12,14 @@ P0 offers surfaces, edges, wireframes, outlines, points, scalar coloring, glyphs
 
 Prove no stale snapshots on rapid edits, correct pick IDs at extreme coordinates, selection with culled/decimated blocks, and device-specific numerical/image and fallback cases. Use recorded drivers, tolerant golden tests and measured reference performance under B07 and B11.
 
+## How the view is drawn
+
+The crate `isogaze-render` draws the 3D view. It has no window, so the desktop and the command line use the same code. The graphics card draws through `wgpu`. When there is no usable graphics card, or when it stops, the processor draws the same picture and the view shows **Drawn by the processor** with the reason.
+
+A solid mesh is drawn as its outer faces only. A face that two cells share is never visible, so it is left out. The view sharpens for a moment after the camera stops, because it adds up 16 slightly shifted pictures to smooth the edges. A pick always uses one exact picture and gives the number of the source cell.
+
+`RenderSnapshot::with_layer` adds any `Dataset` to the picture with a `Style`: one color or a field, opacity, line width in pixels or tubes, and balls for single points. A pick tells which layer it hit. Layer 0 is the model.
+
 ## Cutting a model open
 
 **Slice** in the desktop cuts through the middle of the model, across its thinnest direction. The normal and offset can be changed in the Inspector. After **Run Exact**, the view hides the side that the normal points to and colors the cut with the displayed field. With several slices, only the part behind all of them stays. **View > Cut open at slices** shows the whole model again, with the outline of each slice on it. A preview shows the outlines only, because it draws a sample of the cells.

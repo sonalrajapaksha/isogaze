@@ -31,8 +31,7 @@ impl Drop for AllTimeRange {
 
 impl DesktopApp {
     pub(super) fn resolved_color_transfer(&mut self, mesh: &Dataset) -> ColorTransfer {
-        let mut transfer = self.colormap.clone();
-        transfer.visible_cut = self.cut_open;
+        let mut transfer = self.colormap.clone().with_visible_cut(self.cut_open);
         if transfer.range_mode != RangeMode::AllTime {
             self.color_editor.all_time = None;
             return transfer;

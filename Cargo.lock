@@ -1525,6 +1525,7 @@ dependencies = [
  "egui_dock",
  "isogaze-core",
  "isogaze-pipeline",
+ "isogaze-render",
  "isogaze-test-support",
  "isogaze-verify",
  "objc2 0.6.5",
@@ -1545,6 +1546,19 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "isogaze-render"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "isogaze-core",
+ "isogaze-test-support",
+ "pollster",
+ "serde_json",
+ "thiserror 2.0.21",
+ "wgpu",
 ]
 
 [[package]]

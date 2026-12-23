@@ -268,6 +268,11 @@ impl ColorDomain {
 }
 
 impl ColorTransfer {
+    pub fn with_visible_cut(mut self, cut_open: bool) -> Self {
+        self.visible_cut = cut_open;
+        self
+    }
+
     pub fn domain(&self, data: Option<[f64; 2]>, visible: Option<[f64; 2]>) -> ColorDomain {
         let requested = match self.range_mode {
             RangeMode::Data => data,
