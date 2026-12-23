@@ -175,6 +175,14 @@ impl VectorDisplay {
             Self::Z => "Component Z",
         }
     }
+
+    pub fn fits(self, components: usize) -> bool {
+        match self {
+            Self::Magnitude | Self::X => true,
+            Self::Y => components >= 2,
+            Self::Z => components >= 3,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -339,6 +347,9 @@ pub fn evaluate_tuple_scalar(
     let base = tuple_idx * field.components;
     if field.components == 1 {
         return field.values.value_f64(base).unwrap_or(f64::NAN);
+    }
+    if !vector_display.fits(field.components) {
+        return f64::NAN;
     }
     match vector_display {
         VectorDisplay::X => field.values.value_f64(base).unwrap_or(f64::NAN),

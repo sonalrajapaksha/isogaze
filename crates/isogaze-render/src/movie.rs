@@ -258,6 +258,9 @@ impl Movie<'_> {
         if self.format == MovieFormat::Mp4 && self.picture.size.iter().any(|side| side % 2 == 1) {
             return Err(PictureError::OddSize);
         }
+        if self.format == MovieFormat::Mp4 && self.picture.style.background[3] != u8::MAX {
+            return Err(PictureError::TransparentMp4);
+        }
         if self.overwrite == OverwritePolicy::Overwrite {
             return Ok(());
         }
@@ -556,5 +559,19 @@ mod tests {
         let bytes = std::fs::read(&path).unwrap();
         assert_eq!(bytes.len(), 8 + 4 * 96 * 64 * 3);
         assert_eq!(names(folder.path()), ["a.mp4", "broken", "copies"]);
+    }
+
+    #[test]
+    fn an_mp4_refuses_a_transparent_background_and_a_folder_accepts_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let mp4 = folder.path().join("turn.mp4");
+        let frames = folder.path().join("turn");
+        let mut refused = movie(MovieFormat::Mp4, &mp4);
+        refused.picture.style.background = [0; 4];
+        let error = refused.check().unwrap_err().to_string();
+        assert!(error.contains("transparent"), "{error}");
+        let mut accepted = movie(MovieFormat::Folder, &frames);
+        accepted.picture.style.background = [0; 4];
+        accepted.check().unwrap();
     }
 }

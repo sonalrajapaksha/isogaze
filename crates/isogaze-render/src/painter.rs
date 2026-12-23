@@ -39,6 +39,10 @@ pub enum PictureError {
     Ffmpeg { path: PathBuf, reason: String },
     #[error("an MP4 file needs an even width and height")]
     OddSize,
+    #[error(
+        "an MP4 file cannot have a transparent background. Choose a color, or write a folder of PNG files"
+    )]
+    TransparentMp4,
     #[error(transparent)]
     Export(#[from] ExportError),
 }
