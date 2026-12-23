@@ -2467,8 +2467,12 @@ impl eframe::App for DesktopApp {
                 } else {
                     crate::design::Theme::Light
                 };
+                let mut dock_style = theme.dock_style(ui.style());
+                if self.review_sidebar_fraction.is_some() {
+                    dock_style.separator.extra = 20.0;
+                }
                 DockArea::new(&mut self.dock_state)
-                    .style(theme.dock_style(ui.style()))
+                    .style(dock_style)
                     .show_inside(ui, &mut viewer);
             });
 

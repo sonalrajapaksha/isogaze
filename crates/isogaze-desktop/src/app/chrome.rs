@@ -61,6 +61,7 @@ impl DesktopApp {
     fn set_review_bay(&mut self, collapsed: bool) {
         if let Some(path) = self.workstation_bay() {
             self.dock_state[path].set_collapsed(collapsed);
+            self.dock_state[path].set_tab_bar_hidden(collapsed);
             let root = &mut self.dock_state[egui_dock::NodePath::MAIN_ROOT];
             root.set_collapsed_leaf_count(i32::from(collapsed));
             if let egui_dock::Node::Horizontal(split) = root {
@@ -101,7 +102,10 @@ impl DesktopApp {
             self.review_sidebar_auto = false;
         }
         if reviewing != self.review_sidebar_active {
-            if reviewing && !self.dock_state[path].is_collapsed() {
+            if reviewing
+                && !self.dock_state[path].is_collapsed()
+                && !self.dock_state[path].is_tab_bar_hidden()
+            {
                 self.set_review_bay(true);
                 self.review_sidebar_auto = true;
             } else if !reviewing && self.review_sidebar_auto {
