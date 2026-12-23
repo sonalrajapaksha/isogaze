@@ -18,3 +18,27 @@ All entries are targets. Before advertising a variant, record producer and forma
 | TIFF stacks / NRRD / NIfTI / DICOM / SEG-Y / LAS / LAZ / PDB | Outside initial release. | P1 selected non-clinical research formats, P2 validated volume, earth science and molecular packs. |
 
 For each promised writer test reimport into Isogaze and an independent compatible reader. For time formats test physical times, missing references, shared topology and field absence. A format with unsupported variants can still be offered with an exact capability list. Never infer support for an entire family from one fixture. See the committed [Phase 02 static fixtures](phase-02-fixtures.md), [Phase 02 time series](phase-02-time-series.md), and [Phase 03 OpenFOAM-derived VTK fixture](phase-03-openfoam-vtk.md) for current verified subsets and explicit rejections.
+
+## Formats available in this build
+
+Run `isogaze formats` for the registry used by the CLI and desktop open dialog.
+Use `isogaze convert INPUT OUTPUT` to write a dataset by file extension.
+
+| Extensions | Verified subset | Writer |
+| --- | --- | --- |
+| .vtu | Serial ASCII unstructured linear cells | ASCII VTU with typed point and cell fields |
+| .pvd, .vtm | Relative VTU time frames and multiblock leaves | |
+| .foam, .vtkhdf, .e, .exo, .ex2 | VTK adapter subsets in [the adapter evidence](phase-04-vtk-adapter.md) | |
+| .json | Isogaze project and solver result open | |
+| .stl | ASCII single solid and little-endian binary triangles | ASCII triangles |
+| .obj | XYZ vertices, triangles, quads, polylines and point cells. Texture coordinates, normals, groups and materials are discarded. External material files are never opened. | |
+| .ply | ASCII 1.0 XYZ vertices with optional triangle or quad faces | ASCII geometry |
+| .off | Plain ASCII XYZ geometry with triangle or quad faces | |
+| .csv, .tsv | Unquoted numeric columns with case-insensitive X, Y and Z headers. Other columns become scalar point fields. | CSV XYZ coordinates |
+| .msh | Gmsh ASCII 2.2 and 4.1 explicit linear elements. Entity tags and result fields are discarded. | |
+| .inp | Flat Abaqus or CalculiX meshes with explicit nodes and supported linear elements. Solver definitions and sets are discarded. | |
+
+The new native mesh readers allow up to 16 MiB per file, 500,000 points and
+2,000,000 connectivity indices. Point tables allow up to 64 columns and
+2,000,000 numeric values. STL retains three points per facet. Surface writers
+discard scientific arrays, and the CSV writer discards fields and topology.

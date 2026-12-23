@@ -46,3 +46,32 @@ requirement.
 | `surface_integral@1` | Positive face areas in m² and piecewise constant scalar face samples. For mass flow, provide density of outward mass flow in kg/(m²·s). | Sum of area times sample, in kg/s for mass flow. |
 | `patch_mass_balance@1` | Integrated patch mass flows in kg/s, positive outward. | Inward magnitude, outward magnitude, and signed net, all in kg/s. Net is reduced directly to preserve small imbalances. |
 | `sum_nodal_forces@1` | Nodal force contributions in newtons in one Cartesian frame. | Cartesian vector sum in newtons. |
+
+## Flow tracing
+
+The flow locator finds tetrahedra, hexahedra, wedges and pyramids with a
+bounding-volume hierarchy and inverts each candidate cell's reference
+coordinates. Point data uses the cell shape functions, including the
+collapsed bilinear base of a pyramid. Cell data is piecewise constant.
+Shared boundaries select the lowest source cell index.
+
+Streamlines use the embedded Dormand–Prince 4(5) pair. Its local position
+error tolerance is relative to the solid-domain diagonal and the step's
+displacement. Time and arc length limits apply independently in each travel
+direction. A trace approaching an exit ends at its last accepted sample.
+Close features below the step size and discontinuities in cell data can
+affect the result. The tests check fifth-order convergence in solid rotation
+and second-order spatial interpolation in sampled Poiseuille flow.
+
+The inlet option infers the dominant mean flow axis and places a grid of
+seeds just inside the upstream side of the solid bounds. Supply explicit
+point, line, plane or sphere seeds for other inlet geometry. Each output line
+copies the source cell fields at its seed and interpolates the source point
+fields along its path. It also carries signed integration time and speed as
+`trace_time_s` and `trace_speed_m_s`.
+
+For transient flow, sample the velocity in each bracketing frame at the same
+physical position and interpolate those vectors in time. Both frames must
+contain a sample between frame times. Particle positions are unavailable
+when the particle leaves the mesh before the observation time. A streakline
+samples particles released from the same seed at successive times.

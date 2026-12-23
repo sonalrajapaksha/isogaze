@@ -1,0 +1,109 @@
+use isogaze_core::formats::{Format, FormatError, read_mesh, read_mesh_bytes, write_dataset};
+use tempfile::tempdir;
+
+const MESHES: &[(Format, &str)] = &[
+    (Format::Obj, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf -3/1 -2/2 -1/3\n"),
+    (Format::Off, "OFF\n3 1 0\n0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n"),
+    (
+        Format::Ply,
+        "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n",
+    ),
+    (
+        Format::Stl,
+        "solid sample\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid sample\n",
+    ),
+    (
+        Format::Msh,
+        "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n3\n3 0 0 0\n8 1 0 0\n16 0 1 0\n$EndNodes\n$Elements\n1\n1 2 2 17 20 3 8 16\n$EndElements\n",
+    ),
+    (
+        Format::Msh,
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n$Nodes\n1 3 3 16\n2 1 0 3\n3\n8\n16\n0 0 0\n1 0 0\n0 1 0\n$EndNodes\n$Elements\n1 1 1 1\n2 1 2 1\n1 3 8 16\n$EndElements\n",
+    ),
+    (
+        Format::Inp,
+        "*Heading\nA triangle\n*Node\n3,0,0,0\n8,1,0,0\n16,0,1,0\n*Element, TYPE=S3\n1,3,8,16\n",
+    ),
+];
+
+#[test]
+fn generated_meshes_agree_on_triangle_geometry() {
+    for &(format, text) in MESHES {
+        let dataset = read_mesh_bytes(text.as_bytes(), format, 1).unwrap();
+        assert_eq!(
+            &*dataset.points,
+            &[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            "{format:?}"
+        );
+        assert_eq!(&*dataset.cells.types, &[5], "{format:?}");
+        assert_eq!(&*dataset.cells.connectivity, &[0, 1, 2], "{format:?}");
+    }
+}
+
+#[test]
+fn binary_stl_decodes_a_little_endian_facet_even_with_solid_header() {
+    let mut bytes = vec![0; 134];
+    bytes[..5].copy_from_slice(b"solid");
+    bytes[80..84].copy_from_slice(&1_u32.to_le_bytes());
+    bytes[108..112].copy_from_slice(&1_f32.to_le_bytes());
+    bytes[124..128].copy_from_slice(&1_f32.to_le_bytes());
+    let dataset = read_mesh_bytes(&bytes, Format::Stl, 7).unwrap();
+    assert_eq!(
+        &*dataset.points,
+        &[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]
+    );
+    assert_eq!(dataset.source_generation, 7);
+    assert!(read_mesh_bytes(&bytes[..133], Format::Stl, 1).is_err());
+}
+
+#[test]
+fn writers_reimport_geometry() {
+    let dataset = read_mesh_bytes(MESHES[0].1.as_bytes(), Format::Obj, 1).unwrap();
+    let directory = tempdir().unwrap();
+    for format in [Format::Stl, Format::Ply, Format::Vtu, Format::Csv] {
+        let path = directory.path().join(format!("out.{}", format.extension()));
+        write_dataset(&path, format, &dataset).unwrap();
+        let imported = match format {
+            Format::Vtu => isogaze_core::vtk_xml::read_vtu_ascii(&path, 1).unwrap(),
+            _ => read_mesh(&path, format, 1).unwrap(),
+        };
+        assert_eq!(imported.points, dataset.points);
+        if format != Format::Csv {
+            assert_eq!(imported.cells, dataset.cells);
+        }
+    }
+}
+
+#[test]
+fn damaged_inputs_never_panic_and_successful_reads_remain_valid() {
+    for (format, data) in MESHES.iter().copied().chain([
+        (Format::Csv, "z,y,x,p\n3,2,1,100\n"),
+        (Format::Tsv, "x\ty\tz\tp\n1\t2\t3\t100\n"),
+    ]) {
+        let originals = data.as_bytes();
+        for cut in 0..originals.len() {
+            let mut altered = originals.to_vec();
+            altered[cut] ^= 0xff;
+            for variant in [&originals[..cut], &altered] {
+                if let Ok(dataset) = read_mesh_bytes(variant, format, 1) {
+                    assert!(
+                        dataset
+                            .cells
+                            .connectivity
+                            .iter()
+                            .all(|&index| index < dataset.points.len() as u64)
+                    );
+                }
+            }
+        }
+    }
+    let malformed = "OFF\n18446744073709551615 0 0\n0 0 0";
+    assert!(matches!(
+        read_mesh_bytes(malformed.as_bytes(), Format::Off, 1),
+        Err(FormatError::Malformed(_))
+    ));
+    assert!(matches!(
+        read_mesh_bytes(b"*Include, INPUT=outside.inp", Format::Inp, 1),
+        Err(FormatError::Unsupported(_))
+    ));
+}

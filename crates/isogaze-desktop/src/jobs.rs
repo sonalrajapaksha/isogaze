@@ -25,6 +25,7 @@ use isogaze_core::{
     admission::{ProductBudgets, SourceAdmission, SourceEstimate},
     catalog::{FieldCatalogEntry, VtuCatalog, catalog_vtu_ascii},
     export::{ExportArtifact, ExportError},
+    formats::{DECODE_RESERVATION, read_mesh},
     graph::{CancellationToken, GraphRevision, SubmitError, bounded_job_queue},
     project::PreviewProject,
     publication::{
@@ -1265,13 +1266,17 @@ fn handle_command(
                         }
                     }
                 }
-                SourceKind::SolverResult => {
+                SourceKind::SolverResult | SourceKind::NativeMesh(_) => {
                     let bytes_read = std::fs::metadata(&path).map_or(0, |found| found.len());
                     let what = path.display().to_string();
+                    let memory = match kind {
+                        SourceKind::NativeMesh(_) => DECODE_RESERVATION,
+                        _ => bytes_read.saturating_mul(RESULT_MEMORY_PER_BYTE),
+                    };
                     let read = budgets
                         .reserve(
                             Resources {
-                                memory: bytes_read.saturating_mul(RESULT_MEMORY_PER_BYTE),
+                                memory,
                                 disk: 0,
                                 shared: 0,
                             },
@@ -1279,8 +1284,12 @@ fn handle_command(
                         )
                         .map_err(|error| error.to_string())
                         .and_then(|_reading| {
-                            let dataset =
-                                read_solver_result(&path).map_err(|error| error.to_string())?;
+                            let dataset = match kind {
+                                SourceKind::NativeMesh(format) => {
+                                    read_mesh(&path, format, 1).map_err(|error| error.to_string())
+                                }
+                                _ => read_solver_result(&path).map_err(|error| error.to_string()),
+                            }?;
                             let admission = budgets
                                 .admit_estimate(SourceEstimate::from_dataset(&dataset), 1, &what)
                                 .map_err(|error| error.to_string())?;
