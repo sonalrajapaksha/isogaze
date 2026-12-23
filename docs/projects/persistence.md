@@ -44,15 +44,23 @@ A command that writes the manifest takes the project lock, then the stage store 
 | `.journal.jsonl` | The last 32 versions of the manifest, each with a digest of the entry before it |
 | `.prev.json` | The manifest before the last change. A run that follows an unfinished run keeps the version from before the unfinished one |
 | `.autosave.json` | Unsaved work |
-| `.damaged.json` | An unreadable manifest that `isogaze project recover` replaced |
+| `.damaged.json` | An unreadable manifest that `isogaze project recover` replaced. A different one gets a new name, such as `.damaged-2.json` |
 
 MCP tools refuse to write to these names.
 
-If a command stops with "Run `isogaze project recover` first", the journal holds an edit that is not in the manifest, or ends in a partial entry. Recovery completes the edit or removes the partial entry. If the manifest was edited in between, recovery reports a conflict and changes nothing. `isogaze project checkpoint` then keeps the manifest as it is.
+A link to `project.json` leads to one project: Isogaze finds the real file first and uses the records beside it. The records themselves must be regular files. If a lock, a journal, an autosave, a kept manifest, a proposal record or a stage store record is a link, a hard link or another kind of file, the command stops, names it and leaves its target unchanged. On Windows a hard link is not detected.
 
-`isogaze project recover` also finishes an interrupted approval and removes the containers and temporary files of a killed run. If it cannot remove something, it keeps the record of it in `project.json.stages/active-staging.json`, names the file and says what to do. `isogaze project safe-open` shows all of this and changes nothing.
+If a command stops with "Run `isogaze project recover` first", the journal holds an edit that is not in the manifest, or ends in a partial entry. Recovery completes the edit or removes the partial entry, then adds a checkpoint, so the same edit cannot return later. If the manifest was edited in between, recovery reports the status `conflict`, leaves the manifest unchanged and exits with 6. `isogaze project checkpoint` then keeps the manifest as it is and drops the waiting edit.
 
-`isogaze agent serve` does not record its temporary directories. After a kill, run `isogaze project recover project.json --staging-root <directory>` with the directory that holds the `isogaze-solve-` or `isogaze-mesh-` directory.
+`isogaze project recover` also finishes an interrupted approval and removes the containers and temporary files of a killed run. If one of these steps fails, recovery still tries the others. It then prints what it did with the status `incomplete`, lists the errors under `failures` and exits with the code of the first one.
+
+`project.json.stages/active-staging.json` names the directory of a killed run until everything in it is removed. It also names the temporary directory that the run used. Isogaze only compares that path and never deletes through it. If the current temporary directory is another one, recovery stops and asks you to set `TMPDIR`.
+
+`isogaze project safe-open` changes nothing. It shows waiting edits, partial entries, unsaved work, interrupted approvals, unreadable proposal records and abandoned containers. If the manifest itself is unreadable, it says whether `isogaze project recover` can restore it.
+
+After a rename, Isogaze syncs the file and its directory. A power failure can still lose the last change if the disk ignores a sync, and on Windows, where the directory is not synced. A manifest that is older than the last checkpoint is not reported. No test cuts the power.
+
+`isogaze agent serve`, `isogaze solve` and `isogaze mesh` do not record their temporary directories. After a kill, run `isogaze project recover project.json --staging-root <directory>` with the directory that holds the `isogaze-solve-` or `isogaze-mesh-` directory.
 
 ## Mesh quality overrides
 
