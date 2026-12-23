@@ -1,4 +1,4 @@
-use crate::{CaseDocument, DISK_BYTES, Physics, Problem, SolveError, SolvedDataset};
+use crate::{CaseDocument, DISK_BYTES, Evidence, Physics, Problem, SolveError, SolvedDataset};
 use isogaze_core::{Association, Dataset, Field, NumericBuffer};
 use serde::Deserialize;
 use std::{fs::File, io::Read, path::Path};
@@ -11,6 +11,7 @@ const START: &str = "\"provenance\":{\"solver\":";
 struct StoredResult {
     provenance: StoredProvenance,
     dataset: SolvedDataset,
+    evidence: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -38,6 +39,18 @@ pub fn read_solver_result_cancellable(
     path: &Path,
     cancellation: &isogaze_core::graph::CancellationToken,
 ) -> Result<Dataset, SolveError> {
+    read_solver_view(path, cancellation).map(|view| view.dataset)
+}
+
+pub struct SolverView {
+    pub dataset: Dataset,
+    pub boundary_flow: Option<isogaze_core::flow::BoundaryFlow>,
+}
+
+pub fn read_solver_view(
+    path: &Path,
+    cancellation: &isogaze_core::graph::CancellationToken,
+) -> Result<SolverView, SolveError> {
     let mut bytes = Vec::new();
     File::open(path)?
         .take(DISK_BYTES + 1)
@@ -93,13 +106,21 @@ pub fn read_solver_result_cancellable(
             cancellation,
         ));
     }
-    Dataset::new(
+    let dataset = Dataset::new(
         SOURCE_GENERATION,
         solved.points.to_vec(),
         solved.cells.clone(),
         fields,
     )
-    .map_err(|error| SolveError::Failed(error.to_string()))
+    .map_err(|error| SolveError::Failed(error.to_string()))?;
+    let boundary_flow = stored
+        .evidence
+        .and_then(|evidence| serde_json::from_value::<Evidence>(evidence).ok())
+        .and_then(|evidence| crate::boundary_flow::for_result(&stored.provenance.case, &evidence));
+    Ok(SolverView {
+        dataset,
+        boundary_flow,
+    })
 }
 
 fn staged_inlet(

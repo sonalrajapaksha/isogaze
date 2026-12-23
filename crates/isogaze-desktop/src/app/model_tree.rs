@@ -608,7 +608,8 @@ impl DesktopTabViewer<'_> {
             ui.weak("Open a result to see key measurements.");
             return;
         };
-        let answers = key_answers::summarize_dataset(ds, self.active_field.as_ref());
+        let answers =
+            key_answers::summarize_dataset(ds, self.active_field.as_ref(), self.boundary_flow);
         if answers.is_empty() {
             return;
         }
