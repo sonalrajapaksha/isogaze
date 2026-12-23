@@ -1,7 +1,7 @@
 use super::{DesignDocument, ProposalId, Staleness};
 use crate::SolveError;
 use isogaze_core::{journal::JournalError, project::ProjectError, project_lock::ProjectLockError};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -42,7 +42,7 @@ pub enum ProposalError {
     Interrupted { id: ProposalId, cause: String },
     #[error(
         "the approval of proposal {id} was interrupted, and Isogaze cannot tell which version of the inputs you want: {inputs}. Nothing was overwritten. Beside each input, the names that end in .{id}.before, .{id}.approved and .{id}.edited hold its versions. To continue, run `isogaze proposal resolve {} {id} --keep current` or `--keep approved`, with --engineer and --reason",
-        project.display()
+        quoted(project)
     )]
     Conflict {
         id: ProposalId,
@@ -65,4 +65,8 @@ pub enum ProposalError {
     Project(#[from] ProjectError),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+}
+
+fn quoted(path: &Path) -> String {
+    format!("'{}'", path.display().to_string().replace('\'', "'\\''"))
 }

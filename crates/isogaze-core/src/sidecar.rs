@@ -5,9 +5,20 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
+use thiserror::Error;
 
 #[cfg(windows)]
 const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+#[derive(Debug, Error)]
+#[error(
+    "{} already holds the new content, but a later step failed, so a power failure could still bring the earlier state back: {source}",
+    path.display()
+)]
+struct Unsynced {
+    path: PathBuf,
+    source: io::Error,
+}
 
 static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
 
@@ -85,10 +96,7 @@ pub fn keep_copy(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
 }
 
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let parent = match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    };
+    let parent = directory_of(path);
     fs::create_dir_all(parent)?;
     let (temporary, mut file) = create_temporary(parent, path)?;
     let written = file
@@ -105,7 +113,30 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .inspect_err(|_| {
             let _ = fs::remove_file(&temporary);
         })?;
-    sync_directory(parent)
+    sync_replaced(path)
+}
+
+pub fn sync_replaced(path: &Path) -> io::Result<()> {
+    sync_directory(directory_of(path)).map_err(|source| {
+        io::Error::new(
+            source.kind(),
+            Unsynced {
+                path: path.to_path_buf(),
+                source,
+            },
+        )
+    })
+}
+
+pub fn was_replaced(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|inner| inner.is::<Unsynced>())
+}
+
+fn directory_of(path: &Path) -> &Path {
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    }
 }
 
 #[cfg(unix)]

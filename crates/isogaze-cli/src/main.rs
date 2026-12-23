@@ -167,7 +167,9 @@ impl CliError {
 
     fn from_project(error: ProjectError) -> Self {
         let code = match error {
-            ProjectError::Io { .. } | ProjectError::MissingSourceFile { .. } => EXIT_RUNTIME_IO,
+            ProjectError::Io { .. }
+            | ProjectError::ReplacedNotSynced(_)
+            | ProjectError::MissingSourceFile { .. } => EXIT_RUNTIME_IO,
             ProjectError::UnsupportedSchemaVersion { .. } => EXIT_UNSUPPORTED,
             ProjectError::Series(series) => return Self::from_series(series),
             _ => EXIT_INVALID_INPUT,
@@ -180,7 +182,9 @@ impl CliError {
 
     fn from_project_ref(error: &ProjectError) -> Self {
         let code = match error {
-            ProjectError::Io { .. } | ProjectError::MissingSourceFile { .. } => EXIT_RUNTIME_IO,
+            ProjectError::Io { .. }
+            | ProjectError::ReplacedNotSynced(_)
+            | ProjectError::MissingSourceFile { .. } => EXIT_RUNTIME_IO,
             ProjectError::UnsupportedSchemaVersion { .. } => EXIT_UNSUPPORTED,
             _ => EXIT_INVALID_INPUT,
         };
@@ -430,6 +434,7 @@ fn verify(args: &[String]) -> Result<(), CliError> {
     let value: serde_json::Value =
         serde_json::from_slice(&raw).map_err(|error| CliError::invalid(error.to_string()))?;
     let mut journaled = Ok(());
+    let mut unsynced = None;
     let report = if value.get("inputs").is_some() {
         let request: VerificationRequest =
             serde_json::from_value(value).map_err(|error| CliError::invalid(error.to_string()))?;
@@ -441,9 +446,7 @@ fn verify(args: &[String]) -> Result<(), CliError> {
             let lock = ProjectLock::try_acquire(&path).map_err(from_lock)?;
             let update = ManifestUpdate::begin(&lock).map_err(from_journal)?;
             let loaded = PreviewProject::load_safe(&path).map_err(CliError::from_project)?;
-            report
-                .store_project(loaded)
-                .map_err(|error| CliError::invalid(error.to_string()))?;
+            unsynced = unless_stored(report.store_project(loaded))?;
             journaled = update.commit().map(|_| ());
         }
         report
@@ -475,8 +478,22 @@ fn verify(args: &[String]) -> Result<(), CliError> {
         serde_json::to_string_pretty(&report)
             .map_err(|error| CliError::invalid(error.to_string()))?
     );
+    unsynced.map_or(Ok(()), Err)?;
     journaled.map_err(from_journal)?;
     require_verified(&report)
+}
+
+fn unless_stored(
+    stored: Result<(), isogaze_verify::ReportError>,
+) -> Result<Option<CliError>, CliError> {
+    match stored {
+        Ok(()) => Ok(None),
+        Err(error) if error.is_stored() => Ok(Some(CliError {
+            code: EXIT_RUNTIME_IO,
+            message: error.to_string(),
+        })),
+        Err(error) => Err(CliError::invalid(error.to_string())),
+    }
 }
 
 fn require_verified(report: &isogaze_verify::VerificationReport) -> Result<(), CliError> {
@@ -605,14 +622,17 @@ fn solve(args: &[String]) -> Result<(), CliError> {
     if let Some(path) = &destination {
         result.publish(path, &token).map_err(CliError::from_case)?;
     }
-    if let Some(loaded) = load_project()? {
-        result
-            .verification_report
-            .store_solver_project(loaded.project, &loaded.project_path)
-            .map_err(|error| CliError::invalid(error.to_string()))?;
-    }
+    let unsynced = match load_project()? {
+        Some(loaded) => unless_stored(
+            result
+                .verification_report
+                .store_solver_project(loaded.project, &loaded.project_path),
+        )?,
+        None => None,
+    };
     let journaled = update.map(ManifestUpdate::commit).transpose();
     println!("{}", serde_json::json!(result.summary(destination)));
+    unsynced.map_or(Ok(()), Err)?;
     journaled.map_err(from_journal)?;
     require_verified(&result.verification_report)
 }

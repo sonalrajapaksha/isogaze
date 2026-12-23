@@ -270,9 +270,9 @@ impl ToolError {
                     ProjectError::SourceFingerprintMismatch { .. } => ErrorCode::SourceChanged,
                     ProjectError::UnsupportedSchemaVersion { .. } => ErrorCode::Unsupported,
                     ProjectError::UnsafeSourcePath { .. } => ErrorCode::PermissionDenied,
-                    ProjectError::Io { .. } | ProjectError::MissingSourceFile { .. } => {
-                        ErrorCode::ToolFailed
-                    }
+                    ProjectError::Io { .. }
+                    | ProjectError::ReplacedNotSynced(_)
+                    | ProjectError::MissingSourceFile { .. } => ErrorCode::ToolFailed,
                     _ => ErrorCode::InvalidInput,
                 },
                 error.to_string(),

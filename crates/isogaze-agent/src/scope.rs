@@ -17,6 +17,7 @@ use isogaze_core::{
     resources::Resources,
 };
 use isogaze_pipeline::{PipelineDocument, ProposalStore, StageStore};
+use isogaze_verify::ReportError;
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
@@ -419,28 +420,27 @@ impl ScopedProject {
         &self,
         report: &isogaze_verify::VerificationReport,
     ) -> Result<(), ToolError> {
-        self.update("solve_run", |latest| {
-            report
-                .store_solver_project(latest.project, &latest.path)
-                .map_err(|error| ToolError::new(ErrorCode::ToolFailed, error.to_string()))
-        })
+        self.update(
+            "solve_run",
+            |error| ToolError::new(ErrorCode::ToolFailed, error.to_string()),
+            |latest| Ok(report.store_solver_project(latest.project, &latest.path)),
+        )
     }
 
     pub(crate) fn store_verification_report(
         &self,
         report: &isogaze_verify::VerificationReport,
     ) -> Result<(), ToolError> {
-        self.update("verify_run", |latest| {
-            report
-                .store_project(latest.verification_project()?)
-                .map_err(crate::verification::report_error)
+        self.update("verify_run", crate::verification::report_error, |latest| {
+            Ok(report.store_project(latest.verification_project()?))
         })
     }
 
     fn update(
         &self,
         tool: &str,
-        store: impl FnOnce(Self) -> Result<(), ToolError>,
+        refused: impl FnOnce(ReportError) -> ToolError,
+        store: impl FnOnce(Self) -> Result<Result<(), ReportError>, ToolError>,
     ) -> Result<(), ToolError> {
         let failed = |error: String| ToolError::new(ErrorCode::ToolFailed, error);
         let lock =
@@ -449,10 +449,16 @@ impl ScopedProject {
         let latest = Self::open(self.path.clone())?;
         latest.allow_tool(tool)?;
         latest.check_root(&latest.path, true)?;
-        store(latest)?;
-        update
+        let unsynced = match store(latest)? {
+            Err(error) if !error.is_stored() => return Err(refused(error)),
+            stored => stored.map_err(|error| error.to_string()),
+        };
+        let journaled = update
             .commit()
             .map(|_| ())
+            .map_err(|error| error.to_string());
+        unsynced
+            .and(journaled)
             .map_err(|error| failed(format!("The report was stored. {error}")))
     }
 
@@ -511,6 +517,12 @@ impl ScopedProject {
             ));
         }
         for input in self.design_inputs()? {
+            if names_a_version(&dest, &input) {
+                return Err(ToolError::new(
+                    ErrorCode::PermissionDenied,
+                    "Names that extend a design input are reserved for the versions that an approval keeps",
+                ));
+            }
             if is_within(&dest, &input) || is_within(&input, &dest) {
                 return Err(ToolError::new(
                     ErrorCode::PermissionDenied,
@@ -589,6 +601,17 @@ fn folded(path: &Path) -> String {
         .flat_map(char::to_lowercase)
         .nfd()
         .collect()
+}
+
+fn names_a_version(path: &Path, input: &Path) -> bool {
+    let (Some(directory), Some(name)) = (input.parent(), input.file_name()) else {
+        return false;
+    };
+    let name = name.to_string_lossy();
+    let path = folded(path);
+    [format!("{name}.p-"), format!(".{name}.")]
+        .iter()
+        .any(|reserved| path.starts_with(&folded(&directory.join(reserved))))
 }
 
 fn is_within(path: &Path, directory: &Path) -> bool {

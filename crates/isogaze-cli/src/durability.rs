@@ -383,7 +383,9 @@ pub(crate) fn from_journal(error: JournalError) -> CliError {
     let code = match error {
         JournalError::Io { .. } => EXIT_RUNTIME_IO,
         JournalError::PendingEdit | JournalError::UnrecoveredTail { .. } => EXIT_REFUSED,
-        JournalError::Project(ref p) => return CliError::from_project_ref(p),
+        JournalError::Project(ref p) | JournalError::ManifestNotSynced(ref p) => {
+            return CliError::from_project_ref(p);
+        }
         _ => EXIT_INVALID_INPUT,
     };
     CliError {

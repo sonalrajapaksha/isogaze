@@ -3,7 +3,7 @@ use crate::{
     durability::{from_journal, from_lock},
     product_budgets,
     proposal::proposal_error,
-    require_verified,
+    require_verified, unless_stored,
 };
 use isogaze_agent::AgentScope;
 use isogaze_core::{
@@ -58,7 +58,7 @@ impl Entry {
             .map_err(proposal_error)?;
         for decided in finished {
             eprintln!(
-                "Finished the interrupted approval of proposal {}: {}",
+                "Finished the interrupted decision on proposal {}: {}",
                 decided.proposal.id,
                 decided.proposal.status.name()
             );
@@ -147,9 +147,9 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
     let latest =
         PreviewProject::load_safe(&entry.loaded.project_path).map_err(CliError::from_project)?;
     let verification_report = run.result.verification_report.clone();
-    verification_report
-        .store_solver_project(latest.project, &latest.project_path)
-        .map_err(|error| CliError::invalid(error.to_string()))?;
+    let unsynced = unless_stored(
+        verification_report.store_solver_project(latest.project, &latest.project_path),
+    )?;
     let journaled = update.commit();
     println!(
         "{}",
@@ -164,6 +164,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
             "result": run.result.summary(output),
         })
     );
+    unsynced.map_or(Ok(()), Err)?;
     journaled.map_err(from_journal)?;
     require_verified(&verification_report)
 }

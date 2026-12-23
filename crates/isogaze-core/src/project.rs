@@ -9,7 +9,7 @@ use std::path::{Component, Path, PathBuf};
 use thiserror::Error;
 
 use crate::Association;
-use crate::sidecar::write_atomic;
+use crate::sidecar::{was_replaced, write_atomic};
 use crate::vtk_series::{SeriesError, catalog_vtu_series};
 
 /// Current Phase 03 minimal project manifest schema version.
@@ -160,6 +160,8 @@ pub enum ProjectError {
         #[source]
         source: std::io::Error,
     },
+    #[error("{0}")]
+    ReplacedNotSynced(std::io::Error),
     #[error("malformed project JSON at byte {offset}: {reason}")]
     JsonSyntax { offset: usize, reason: String },
     #[error("unsupported project schema version {actual}; expected {expected}")]
@@ -447,9 +449,15 @@ impl PreviewProject {
         let owned = self.to_core_json()?;
         let extensions = self.extensions_to_save(dest)?;
         let json = merge_manifest(JsonValue::Object(extensions), &owned)?;
-        write_atomic(dest, json.as_bytes()).map_err(|source| ProjectError::Io {
-            path: dest.to_path_buf(),
-            source,
+        write_atomic(dest, json.as_bytes()).map_err(|source| {
+            if was_replaced(&source) {
+                ProjectError::ReplacedNotSynced(source)
+            } else {
+                ProjectError::Io {
+                    path: dest.to_path_buf(),
+                    source,
+                }
+            }
         })
     }
 
