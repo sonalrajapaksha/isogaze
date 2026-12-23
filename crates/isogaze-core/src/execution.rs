@@ -21,6 +21,7 @@ pub use crate::graph_memory::estimate_graph_peak_bytes;
 
 use crate::{
     Dataset,
+    flow::{FlowError, execute_streamlines},
     graph::{
         CancellationToken, GraphError, GraphRevision, NodeId, Operation, StageKind, StageOperation,
         may_publish,
@@ -140,6 +141,12 @@ pub enum ExecutionError {
         #[source]
         source: OperatorError,
     },
+    #[error("flow tracing failed at node {node:?}: {source}")]
+    Flow {
+        node: NodeId,
+        #[source]
+        source: FlowError,
+    },
     #[error("graph execution cancelled")]
     Cancelled,
     #[error(
@@ -241,7 +248,7 @@ where
             .and_then(|input| outputs.get(&input.source.stage))
             .and_then(ExecutionOutput::dataset)
             .unwrap_or(&source);
-        let output = execute_analysis(stage.id, operation, input)?;
+        let output = execute_analysis(stage.id, operation, input, cancellation)?;
         outputs.insert(stage.id, output);
         on_node_executed(stage.id);
     }
@@ -311,6 +318,7 @@ fn execute_analysis(
     node: NodeId,
     operation: &Operation,
     dataset: &Arc<Dataset>,
+    cancellation: &CancellationToken,
 ) -> Result<ExecutionOutput, ExecutionError> {
     let output = match operation {
         Operation::Source { .. } => Ok(ExecutionOutput::Source(Arc::clone(dataset))),
@@ -339,6 +347,22 @@ fn execute_analysis(
         } => threshold_with_dataset(dataset, field, *minimum, *maximum)
             .map(|output| ExecutionOutput::Threshold(Filtered::new(output))),
         Operation::Probe { point } => probe(dataset, *point).map(ExecutionOutput::Probe),
+        Operation::Streamlines {
+            field,
+            association,
+            seeds,
+            options,
+        } => {
+            return execute_streamlines(
+                node,
+                dataset,
+                *association,
+                field,
+                *seeds,
+                *options,
+                cancellation,
+            );
+        }
     };
     output.map_err(|source| ExecutionError::Operator { node, source })
 }

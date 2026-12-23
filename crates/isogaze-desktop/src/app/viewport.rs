@@ -94,6 +94,18 @@ impl DesktopTabViewer<'_> {
                 if ui_control(ui, "Slice", ControlKind::Key, true).clicked() {
                     self.actions.add_filter = Some("slice");
                 }
+                let can_trace = self.active_dataset.is_some_and(|mesh| {
+                    super::streamlines::velocity_field(mesh).is_some()
+                        && mesh
+                            .cells
+                            .types
+                            .iter()
+                            .any(|kind| matches!(kind, 10 | 12..=14))
+                });
+                if ui_control(ui, "Streamlines", ControlKind::Key, can_trace).clicked() {
+                    self.actions.add_filter = Some("streamlines");
+                    self.actions.run_quality = Some(RenderQuality::Exact);
+                }
                 if ui_control(ui, "Reset [R]", ControlKind::Key, true).clicked() {
                     self.actions.reset_camera = true;
                 }
@@ -132,6 +144,12 @@ impl DesktopTabViewer<'_> {
                     self.actions.rebuild_snapshot = true;
                 }
 
+                if ui
+                    .checkbox(self.streamlines_inside, "See streamlines inside")
+                    .changed()
+                {
+                    self.actions.rebuild_snapshot = true;
+                }
                 if ui.button("Cancel [X]").clicked() {
                     self.actions.cancel_job = true;
                 }

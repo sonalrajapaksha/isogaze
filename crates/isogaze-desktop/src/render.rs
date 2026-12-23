@@ -13,6 +13,7 @@ mod colors;
 pub use colors::{ColorDomain, ColorMap, ColorStop, ColorTransfer, RangeMode, field_unit};
 mod contour;
 mod cut;
+mod streamlines;
 
 pub use contour::OutlineCache;
 

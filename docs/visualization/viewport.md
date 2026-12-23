@@ -43,3 +43,16 @@ settings, edit a preset's color points or share the map as versioned JSON
 through a file or the clipboard. JSON includes the stops, reversal, steps,
 and the three special colors. The plot range and scale belong to the data
 view and stay local to it.
+
+## Following the flow
+
+Click **Streamlines** in the viewport to trace an inlet grid in both
+directions. The filter prefers `velocity_m_s`, then `velocity` or `U`,
+then the first three-component field. The Inspector lets you choose a
+different velocity field, seed geometry, direction, and integration limits.
+The filter publishes polylines that can feed another filter. The committed
+output lists why the traces stopped.
+
+By default, the viewport shows streamlines through the model outline.
+Use **View > See streamlines inside** to restore the solid skin. Choose a
+color field in the viewport to color lines by that field.

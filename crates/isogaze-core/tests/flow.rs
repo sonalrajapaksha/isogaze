@@ -313,3 +313,88 @@ fn posts_demo_inlet_defaults() {
     );
     assert!(output.cells.types.len() >= 16 && output.points.len() >= 1000);
 }
+
+#[test]
+fn graph_chains_streamlines_and_preserves_cell_fields() {
+    use isogaze_core::{
+        execution::{estimate_graph_peak_bytes, execute_graph_admitted},
+        graph::{CancellationToken, GraphRevision, Node, NodeId, Operation},
+        resources::{Budget, Resources},
+    };
+    use std::sync::Arc;
+    let mesh = Arc::new(one_cell(
+        HEX.to_vec(),
+        12,
+        vec![
+            velocity(Association::Cell, [[1., 0., 0.]]),
+            Field {
+                name: "region".into(),
+                association: Association::Cell,
+                components: 1,
+                values: NumericBuffer::U8(vec![7].into()),
+            },
+        ],
+    ));
+    let threshold = || Operation::Threshold {
+        field: "region".into(),
+        minimum: 7.0,
+        maximum: 7.0,
+    };
+    let graph = GraphRevision::build(
+        1,
+        vec![
+            Node {
+                id: NodeId(1),
+                operation: Operation::Source { generation: 1 },
+                inputs: vec![],
+            },
+            Node {
+                id: NodeId(2),
+                operation: threshold(),
+                inputs: vec![NodeId(1)],
+            },
+            Node {
+                id: NodeId(3),
+                operation: Operation::Streamlines {
+                    field: "velocity_m_s".into(),
+                    association: Association::Cell,
+                    seeds: Seeds::Point([0.5; 3]),
+                    options: TraceOptions::default(),
+                },
+                inputs: vec![NodeId(2)],
+            },
+            Node {
+                id: NodeId(4),
+                operation: threshold(),
+                inputs: vec![NodeId(3)],
+            },
+        ],
+    )
+    .unwrap();
+    let estimate = estimate_graph_peak_bytes(&graph, &mesh);
+    let budget = Budget::new(Resources {
+        memory: estimate,
+        ..Default::default()
+    });
+    let output = execute_graph_admitted(
+        &graph,
+        mesh,
+        1,
+        &CancellationToken::default(),
+        &budget,
+        estimate,
+    )
+    .unwrap();
+    assert_eq!(output.outputs[&NodeId(3)].kind(), "streamlines");
+    let result = output.outputs[&NodeId(4)].dataset().unwrap();
+    assert_eq!(&*result.cells.types, &[4]);
+    assert_eq!(
+        result
+            .field(Association::Cell, "region")
+            .unwrap()
+            .values
+            .value_f64(0),
+        Some(7.0)
+    );
+    assert!(budget.used().memory > 0);
+}

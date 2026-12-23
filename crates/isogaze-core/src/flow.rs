@@ -1,23 +1,29 @@
+mod graph;
 mod integrator;
 mod locator;
 mod temporal;
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::{Association, CellBlock, DataError, Dataset, Field, NumericBuffer};
+pub(crate) use graph::{execute_streamlines, streamline_peak_bytes};
 use integrator::integrate;
 pub use locator::{CellLocator, CellSample, Point};
 use locator::{add, norm, scale, sub};
 pub use temporal::{FlowFrame, TemporalFlow};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TraceDirection {
     Forward,
     Backward,
     Both,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, JsonSchema, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TraceOptions {
     pub direction: TraceDirection,
     pub tolerance: f64,
@@ -43,7 +49,7 @@ impl Default for TraceOptions {
 }
 
 impl TraceOptions {
-    fn validate(self) -> Result<(), FlowError> {
+    pub(crate) fn validate(self) -> Result<(), FlowError> {
         if [
             self.tolerance,
             self.max_time,
@@ -63,7 +69,8 @@ impl TraceOptions {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, JsonSchema, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Seeds {
     Point(Point),
     Line {
@@ -85,6 +92,37 @@ pub enum Seeds {
     Inlet {
         samples: [usize; 2],
     },
+}
+
+impl Seeds {
+    fn count(self) -> usize {
+        match self {
+            Self::Point(_) => 1,
+            Self::Line { samples, .. } | Self::Sphere { samples, .. } => samples,
+            Self::Plane {
+                samples: [u, v], ..
+            }
+            | Self::Inlet { samples: [u, v] } => u.saturating_mul(v),
+        }
+    }
+
+    pub(crate) fn validate(self) -> Result<(), FlowError> {
+        let finite = |point: Point| point.iter().all(|value| value.is_finite());
+        let coordinates = match self {
+            Self::Point(point) => finite(point),
+            Self::Line { start, end, .. } => finite(start) && finite(end),
+            Self::Plane { origin, u, v, .. } => finite(origin) && finite(u) && finite(v),
+            Self::Sphere { center, radius, .. } => {
+                finite(center) && radius.is_finite() && radius > 0.0
+            }
+            Self::Inlet { .. } => true,
+        };
+        if coordinates && (1..=4096).contains(&self.count()) {
+            Ok(())
+        } else {
+            Err(FlowError::InvalidSeeds)
+        }
+    }
 }
 
 impl Default for Seeds {
@@ -142,7 +180,7 @@ impl Trace {
     }
 }
 
-#[derive(Debug, Error)]
+#[derive(Debug, Error, PartialEq)]
 pub enum FlowError {
     #[error("flow tracing needs tetrahedra, hexahedra, wedges or pyramids")]
     NoSolidCells,
@@ -275,17 +313,7 @@ fn seed_points(
     velocity: &Velocity<'_>,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Vec<Point>, FlowError> {
-    let count = match seeds {
-        Seeds::Point(_) => 1,
-        Seeds::Line { samples, .. } | Seeds::Sphere { samples, .. } => samples,
-        Seeds::Plane {
-            samples: [u, v], ..
-        }
-        | Seeds::Inlet { samples: [u, v] } => u.saturating_mul(v),
-    };
-    if !(1..=4096).contains(&count) {
-        return Err(FlowError::InvalidSeeds);
-    }
+    seeds.validate()?;
     let points = match seeds {
         Seeds::Point(point) => vec![point],
         Seeds::Line {
@@ -325,9 +353,6 @@ fn seed_points(
             radius,
             samples,
         } => {
-            if !radius.is_finite() || radius <= 0.0 {
-                return Err(FlowError::InvalidSeeds);
-            }
             let angle = std::f64::consts::PI * (3.0 - 5.0_f64.sqrt());
             (0..samples)
                 .map(|i| {

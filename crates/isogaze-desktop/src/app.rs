@@ -61,6 +61,7 @@ mod persistence;
 mod pipeline_view;
 mod project_notices;
 mod shown_run;
+mod streamlines;
 mod transport;
 mod viewport;
 mod viewport_raster;
@@ -254,6 +255,7 @@ pub struct DesktopApp {
     show_velocity_glyphs: bool,
     cut_open: bool,
     contours_inside: bool,
+    streamlines_inside: bool,
     outline_cache: OutlineCache,
     fit_next_picture: bool,
     shown_run: Option<shown_run::ShownRun>,
@@ -414,6 +416,7 @@ impl DesktopApp {
             show_velocity_glyphs: false,
             cut_open: true,
             contours_inside: true,
+            streamlines_inside: true,
             outline_cache: OutlineCache::default(),
             fit_next_picture: false,
             shown_run: None,
@@ -1155,6 +1158,12 @@ impl DesktopApp {
             }
             _ => snap,
         };
+        let snap = match outs {
+            Some(outputs) => {
+                snap.show_streamlines(outputs, &mut self.outline_cache, self.streamlines_inside)
+            }
+            None => snap,
+        };
         self.active_field = snap.active_field.clone();
         self.render_snapshot = Some(snap);
         self.last_pick = None;
@@ -1241,6 +1250,25 @@ impl DesktopApp {
                 maximum: 200.0,
             },
             "probe" => Operation::Probe { point: center },
+            "streamlines" => {
+                let Some((association, field)) = self
+                    .active_dataset
+                    .as_deref()
+                    .and_then(streamlines::velocity_field)
+                else {
+                    self.status_banner = Some((
+                        "Open a solid dataset with a three-component velocity field.".into(),
+                        true,
+                    ));
+                    return;
+                };
+                Operation::Streamlines {
+                    field,
+                    association,
+                    seeds: Default::default(),
+                    options: Default::default(),
+                }
+            }
             _ => return,
         };
         match self.outline.add_filter(op) {
@@ -2360,6 +2388,7 @@ struct DesktopTabViewer<'a> {
     show_velocity_glyphs: &'a mut bool,
     cut_open: &'a mut bool,
     contours_inside: &'a mut bool,
+    streamlines_inside: &'a mut bool,
     render_snapshot: Option<&'a Arc<RenderSnapshot>>,
     texture: Option<&'a egui::TextureHandle>,
     last_pick: &'a mut Option<PickResult>,
@@ -2532,6 +2561,7 @@ impl eframe::App for DesktopApp {
                     show_velocity_glyphs: &mut self.show_velocity_glyphs,
                     cut_open: &mut self.cut_open,
                     contours_inside: &mut self.contours_inside,
+                    streamlines_inside: &mut self.streamlines_inside,
                     render_snapshot: self.render_snapshot.as_ref(),
                     texture: self.texture.as_ref(),
                     last_pick: &mut self.last_pick,
