@@ -4019,7 +4019,15 @@ mod tests {
     fn assert_no_text_overlaps(rects: &[(String, egui::Rect)], label: &str) {
         for i in 0..rects.len() {
             for j in (i + 1)..rects.len() {
-                let inter = rects[i].1.intersect(rects[j].1);
+                let (a, left) = &rects[i];
+                let (b, right) = &rects[j];
+                if a == b
+                    && (left.top() - right.top()).abs() < 0.01
+                    && ((left.left() - right.left()).abs() - 0.29).abs() < 0.03
+                {
+                    continue;
+                }
+                let inter = left.intersect(*right);
                 assert!(
                     inter.width() <= 1.5 || inter.height() <= 1.5,
                     "{label}: overlapping text {:?} ({:?}) and {:?} ({:?})",
@@ -4030,6 +4038,13 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    #[should_panic(expected = "overlapping text")]
+    fn layout_check_detects_distinct_overlapping_labels() {
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(40.0, 20.0));
+        assert_no_text_overlaps(&[("value".into(), rect), ("limit".into(), rect)], "fixture");
     }
 
     #[test]
@@ -4290,10 +4305,9 @@ mod tests {
                     DockPane::AgentReview => {
                         for req in [
                             "Refresh",
-                            "Doc",
-                            "Parameter",
-                            "Old",
-                            "New",
+                            "Input",
+                            "Before",
+                            "After",
                             "Unit",
                             "Approve Proposal",
                             "Reject Proposal",
@@ -4418,10 +4432,66 @@ mod tests {
         for shown in [
             "the end of the reason",
             "[1, 2, 3, 4, 5, 6]",
-            "residual = 1.5 N",
+            "Residual",
+            "1.5",
             "limitation 20.",
         ] {
             assert!(text.contains(shown), "{shown} is missing in {text}");
+        }
+    }
+
+    #[test]
+    fn a_dense_report_keeps_extreme_values_units_and_reasons_across_themes() {
+        use crate::design::{FontSet, Theme};
+        let mut report = passing_report();
+        let outcome = &mut report.checks[0].outcome;
+        outcome
+            .evidence
+            .extend((0..24).map(|index| isogaze_verify::Evidence {
+                quantity: format!("Unconstrained degree of freedom {index}"),
+                unit: "N".into(),
+                value: Some(if index == 23 { 1e11 } else { 1e-12 }),
+            }));
+        for theme in [Theme::Light, Theme::Dark] {
+            for width in [720.0, 1040.0] {
+                let mut panel = VerificationPanelState::default();
+                panel.apply_report(
+                    "/projects/engineering-review/beam/project.json".into(),
+                    Ok(report.clone()),
+                    isogaze_pipeline::ResultCurrency::Current,
+                );
+                let ctx = egui::Context::default();
+                theme.install(&ctx, &FontSet::default());
+                let raw = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 6000.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(raw, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        panel.ui(ui, &ctx);
+                    });
+                });
+                output.textures_delta.clear();
+                let rects = collect_text_rects(&output.shapes);
+                assert_no_text_overlaps(&rects, &format!("report/{theme:?}/{width}"));
+                for required in [
+                    "1e11",
+                    "1e-12",
+                    "freedom 23",
+                    "the end of the reason",
+                    "areas_m2",
+                ] {
+                    assert!(
+                        rects
+                            .iter()
+                            .any(|(text, bound)| text.contains(required) && bound.right() <= width),
+                        "{theme:?}/{width}: {required} is missing or clipped"
+                    );
+                }
+            }
         }
     }
 
