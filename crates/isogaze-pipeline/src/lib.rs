@@ -72,7 +72,7 @@ pub use proposal::{
     design_inputs,
 };
 pub use quality::AdmittedCase;
-pub use result_fields::{is_solver_result, read_solver_result};
+pub use result_fields::{is_solver_result, read_solver_result, read_solver_result_cancellable};
 use serde::{Deserialize, Serialize};
 pub use solution::{Provenance, Solution, SolveResult, SolveSummary};
 pub use solved_dataset::SolvedDataset;

@@ -28,7 +28,8 @@ use crate::{
     },
     operators::{
         CellThreshold, ContourResult, OperatorError, Plane, ProbeResult, SliceResult,
-        SurfaceResult, contour_with_dataset, extract_surface, probe, slice, threshold_with_dataset,
+        SurfaceResult, contour_with_dataset, convert, extract_surface, integrate, probe, slice,
+        threshold_with_dataset,
     },
     resources::{Budget, Lease, ResourceError, Resources},
 };
@@ -314,6 +315,12 @@ fn validate_source(graph: &GraphRevision, source: &Dataset) -> Result<(), Execut
     Ok(())
 }
 
+fn filtered(
+    output: Result<(FilterResult, Dataset), OperatorError>,
+) -> Result<ExecutionOutput, OperatorError> {
+    output.map(|output| ExecutionOutput::Filtered(Filtered::new(output)))
+}
+
 fn execute_analysis(
     node: NodeId,
     operation: &Operation,
@@ -363,8 +370,17 @@ fn execute_analysis(
                 cancellation,
             );
         }
+        Operation::Clip(clip) => filtered(clip.apply(dataset, cancellation)),
+        Operation::Calculator(calculator) => filtered(calculator.apply(dataset, cancellation)),
+        Operation::Derivative(derivative) => filtered(derivative.apply(dataset, cancellation)),
+        Operation::Convert { to } => filtered(convert(dataset, *to, cancellation)),
+        Operation::Integrate => filtered(integrate(dataset, cancellation)),
+        Operation::Warp(warp) => filtered(warp.apply(dataset)),
     };
-    output.map_err(|source| ExecutionError::Operator { node, source })
+    output.map_err(|source| match source {
+        OperatorError::Cancelled => ExecutionError::Cancelled,
+        source => ExecutionError::Operator { node, source },
+    })
 }
 
 #[cfg(test)]

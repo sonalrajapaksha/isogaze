@@ -6,8 +6,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use isogaze_core::Association;
 use isogaze_core::filters::{FIRST_FILTER_ID, FilterChain, STANDARD_IDS, SavedFilter};
 use isogaze_core::graph::{GraphError, GraphRevision, Node, NodeId, Operation};
+use isogaze_core::operators::{ClipShape, ClipSide, WarpBy};
 use thiserror::Error;
 
 /// Execution state displayed beside each node in the compact pipeline outline.
@@ -63,7 +65,7 @@ pub const FILTER_CATALOG: &[FilterSpec] = &[
     FilterSpec {
         id: "slice",
         label: "Slice Plane",
-        synonyms: "cut cross-section plane clip",
+        synonyms: "cut cross-section plane",
         allowed_input: "a point field with one component",
         cost_class: "Medium",
         notes: "Cuts solids into polygons and surfaces into lines where dot(normal, x) = offset.",
@@ -91,6 +93,70 @@ pub const FILTER_CATALOG: &[FilterSpec] = &[
         allowed_input: "solid cells",
         cost_class: "Low",
         notes: "Interpolates the point fields at xyz and reads the fields of the cell.",
+    },
+    FilterSpec {
+        id: "clip",
+        label: "Clip",
+        synonyms: "cut remove half box sphere inside",
+        allowed_input: "lines, surfaces or solids",
+        cost_class: "Medium",
+        notes: "Keeps the part on one side of a plane, box or sphere, as closed solids or whole cells.",
+    },
+    FilterSpec {
+        id: "calculator",
+        label: "Calculator",
+        synonyms: "formula math expression compute",
+        allowed_input: "any field on points or cells",
+        cost_class: "Low",
+        notes: "Computes a new field from a typed formula.",
+    },
+    FilterSpec {
+        id: "derivative",
+        label: "Gradient and Vorticity",
+        synonyms: "derivative divergence curl q-criterion vortex",
+        allowed_input: "a field with one or three components",
+        cost_class: "Medium",
+        notes: "Derivatives of a field. Exact for a linear field.",
+    },
+    FilterSpec {
+        id: "integrate",
+        label: "Integrate",
+        synonyms: "integral average mean flow rate flux area volume length",
+        allowed_input: "lines, surfaces or solids",
+        cost_class: "Low",
+        notes: "Integrals, averages and the flow through a surface.",
+    },
+    FilterSpec {
+        id: "cell_to_point",
+        label: "Cell Data to Points",
+        synonyms: "convert smooth average",
+        allowed_input: "cell fields",
+        cost_class: "Low",
+        notes: "Gives each point the mean of the cells around it.",
+    },
+    FilterSpec {
+        id: "point_to_cell",
+        label: "Point Data to Cells",
+        synonyms: "convert average",
+        allowed_input: "point fields",
+        cost_class: "Low",
+        notes: "Gives each cell its average of the point fields.",
+    },
+    FilterSpec {
+        id: "warp",
+        label: "Deformed Shape",
+        synonyms: "warp vector displacement deformation bend",
+        allowed_input: "a point field with three components",
+        cost_class: "Low",
+        notes: "Moves the points along a vector field, with a scale factor.",
+    },
+    FilterSpec {
+        id: "warp_scalar",
+        label: "Warp by Scalar",
+        synonyms: "elevation height relief carpet",
+        allowed_input: "a point field with one component",
+        cost_class: "Low",
+        notes: "Moves the points in one direction by the value of a field.",
     },
 ];
 
@@ -140,7 +206,17 @@ pub struct OutlineRow {
 }
 
 pub fn replaces_input(operation: &Operation) -> bool {
-    matches!(operation, Operation::Surface | Operation::Threshold { .. })
+    matches!(
+        operation,
+        Operation::Surface
+            | Operation::Threshold { .. }
+            | Operation::Clip(_)
+            | Operation::Calculator(_)
+            | Operation::Derivative(_)
+            | Operation::Convert { .. }
+            | Operation::Integrate
+            | Operation::Warp(_)
+    )
 }
 
 pub fn gives_dataset(operation: &Operation) -> bool {
@@ -730,6 +806,34 @@ pub fn node_summary(node: &Node) -> String {
         ),
         Operation::Streamlines { field, .. } => {
             format!("#{} Streamlines '{}'", node.id.0, field)
+        }
+        Operation::Clip(clip) => {
+            let (shape, sides) = match clip.shape {
+                ClipShape::Plane { .. } => ("plane", ["behind", "in front of"]),
+                ClipShape::Box { .. } => ("box", ["inside", "outside"]),
+                ClipShape::Sphere { .. } => ("sphere", ["inside", "outside"]),
+            };
+            let side = sides[usize::from(clip.side == ClipSide::Outside)];
+            format!("#{} Clip {side} a {shape}", node.id.0)
+        }
+        Operation::Calculator(calculator) => {
+            format!("#{} Calculator '{}'", node.id.0, calculator.name)
+        }
+        Operation::Derivative(derivative) => {
+            format!("#{} Derivative '{}'", node.id.0, derivative.output_name())
+        }
+        Operation::Convert { to } => format!(
+            "#{} {}",
+            node.id.0,
+            match to {
+                Association::Point => "Cell data to points",
+                Association::Cell => "Point data to cells",
+            }
+        ),
+        Operation::Integrate => format!("#{} Integrate", node.id.0),
+        Operation::Warp(warp) => {
+            let (WarpBy::Vector { field } | WarpBy::Scalar { field, .. }) = &warp.by;
+            format!("#{} Deformed by '{field}'", node.id.0)
         }
         Operation::Probe { point } => format!(
             "#{} Probe [{:.2}, {:.2}, {:.2}]",

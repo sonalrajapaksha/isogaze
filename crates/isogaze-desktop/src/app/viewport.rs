@@ -13,6 +13,7 @@ impl DesktopTabViewer<'_> {
             .map(|snapshot| &snapshot.dataset)
             .or(self.active_dataset);
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
             if let Some(ds) = shown {
                 let current_label = self
                     .active_field
@@ -148,6 +149,28 @@ impl DesktopTabViewer<'_> {
                     }
                     self.actions.run_quality = Some(RenderQuality::Exact);
                 }
+                let bends = shown
+                    .is_some_and(|mesh| super::filter_forms::displacement_field(mesh).is_some())
+                    && !self
+                        .outline
+                        .nodes()
+                        .iter()
+                        .any(|node| matches!(node.operation, Operation::Warp(_)));
+                if bends
+                    && icon_label_button(
+                        ui,
+                        Icon::Warp,
+                        "Deformed shape",
+                        palette,
+                        ControlKind::Key,
+                        ControlState::Ready,
+                    )
+                    .on_hover_text("Show the bent shape, with the original outline")
+                    .clicked()
+                {
+                    self.actions.add_filter = Some(super::filter_forms::DEFORMED_SHAPE);
+                    self.actions.run_quality = Some(RenderQuality::Exact);
+                }
                 if icon_label_button(
                     ui,
                     Icon::FitView,
@@ -280,7 +303,7 @@ impl DesktopTabViewer<'_> {
                 .render_snapshot
                 .is_some_and(|snap| snap.visible_color_range_is_sampled())
             {
-                ui.label("Visible range (sampled preview)");
+                ui.label("Retained mesh range (sampled preview)");
             }
         });
         self.ui_color_settings(ui);
@@ -425,8 +448,9 @@ impl DesktopTabViewer<'_> {
                 )(world)
             {
                 let position = resp.rect.min + egui::vec2(x, y);
-                ui.painter_at(resp.rect)
-                    .circle_stroke(position, 7.0, (2.0, palette.accent));
+                let painter = ui.painter_at(resp.rect);
+                painter.circle_stroke(position, 7.0, (5.0, palette.panel));
+                painter.circle_stroke(position, 7.0, (2.0, palette.ink));
             }
             if let Some(snapshot) = self.render_snapshot {
                 self.paint_steady_particles(ui, resp.rect, snapshot);
@@ -466,6 +490,11 @@ impl DesktopTabViewer<'_> {
                 }
             }
             self.a11y.viewport_image_node = describe_accesskit_node(ctx, resp.id);
+            if let Some(note) = self.committed_outputs.and_then(|snapshot| {
+                super::filter_forms::exaggeration(self.outline, &snapshot.output)
+            }) {
+                super::filter_forms::picture_note(ui, resp.rect, &note, palette);
+            }
 
             if resp.dragged() {
                 let delta = resp.drag_delta();

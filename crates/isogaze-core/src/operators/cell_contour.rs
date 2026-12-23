@@ -63,7 +63,7 @@ pub(super) fn contour_cells_into(
             below |= corner.value <= isovalue;
         }
         if above && below {
-            for tetrahedron in tetrahedra(&corners, shape.faces) {
+            for tetrahedron in tetrahedra(&corners, |corner| corner.id, shape.faces) {
                 let face = face_on_surface(&tetrahedron, isovalue);
                 if face.is_some_and(|face| shared_faces.contains(&face)) {
                     continue;
@@ -133,23 +133,24 @@ pub(crate) fn tetrahedron_count(corners: usize) -> u64 {
     }
 }
 
-fn tetrahedra<'a>(
-    corners: &'a [Corner],
+pub(super) fn tetrahedra<'a, T: Copy>(
+    corners: &'a [T],
+    id: impl Fn(&T) -> u64 + Copy + 'a,
     faces: &'static [&'static [usize]],
-) -> impl Iterator<Item = [Corner; 4]> + 'a {
+) -> impl Iterator<Item = [T; 4]> + 'a {
     let apex = corners
         .iter()
         .copied()
-        .min_by_key(|corner| corner.id)
+        .min_by_key(|corner| id(corner))
         .expect("a solid cell has corners");
     faces
         .iter()
-        .filter(move |face| face.iter().all(|&index| corners[index].id != apex.id))
+        .filter(move |face| face.iter().all(|&index| id(&corners[index]) != id(&apex)))
         .flat_map(move |face| {
             let first = face
                 .iter()
                 .enumerate()
-                .min_by_key(|&(_, &index)| corners[index].id)
+                .min_by_key(|&(_, &index)| id(&corners[index]))
                 .map_or(0, |(position, _)| position);
             let around = move |step: usize| corners[face[(first + step) % face.len()]];
             (2..face.len()).map(move |last| [apex, around(0), around(last - 1), around(last)])
