@@ -209,7 +209,7 @@ impl Theme {
         dock.tab_bar.corner_radius = CornerRadius::ZERO;
         dock.tab_bar.height = Metrics::CONTROL;
         dock.tab_bar.hline_color = p.divider;
-        dock.tab_bar.show_scroll_bar_on_overflow = true;
+        dock.tab_bar.show_scroll_bar_on_overflow = false;
         dock.tab.hline_below_active_tab_name = true;
         dock.tab.spacing = 0.0;
         dock.buttons.close_tab_color = Color32::TRANSPARENT;

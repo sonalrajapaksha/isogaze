@@ -2328,7 +2328,7 @@ impl TabViewer for DesktopTabViewer<'_> {
         style.tab_body.inner_margin = egui::Margin {
             left: 2,
             right: 2,
-            top: 3,
+            top: 0,
             bottom: 0,
         };
         Some(style)
@@ -2468,12 +2468,16 @@ impl eframe::App for DesktopApp {
                     crate::design::Theme::Light
                 };
                 let mut dock_style = theme.dock_style(ui.style());
-                if self.review_sidebar_fraction.is_some() {
+                let folded_bay = self.review_sidebar_fraction.is_some();
+                if folded_bay {
                     dock_style.separator.extra = 20.0;
                 }
+                let tabs_height = dock_style.tab_bar.height;
                 DockArea::new(&mut self.dock_state)
                     .style(dock_style)
+                    .show_leaf_close_all_buttons(!folded_bay)
                     .show_inside(ui, &mut viewer);
+                self.reveal_active_dock_tabs(ui, tabs_height, !folded_bay);
             });
 
         self.show_modals(&ctx);
@@ -4266,7 +4270,7 @@ mod tests {
                             "Reload Report",
                             "Check",
                             "Verdict",
-                            "Value & Units",
+                            "Value",
                             "Limit",
                             "Reason",
                         ] {

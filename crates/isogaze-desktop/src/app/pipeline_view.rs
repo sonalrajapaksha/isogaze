@@ -65,25 +65,26 @@ impl DesktopTabViewer<'_> {
             ui.separator();
         }
         emphasis_label(ui, "Execution", Metrics::SECTION);
-        ui.menu_button("Add filter", |ui| {
-            let label = ui.label("Filter search:");
-            ui.text_edit_singleline(self.filter_search)
-                .labelled_by(label.id);
-            for spec in search_filters(self.filter_search) {
-                if ui_control(ui, &format!("+ {}", spec.label), ControlKind::Quiet, true)
-                    .on_hover_text(format!(
-                        "{}\nInput: {} | Cost: {}",
-                        spec.notes, spec.allowed_input, spec.cost_class
-                    ))
-                    .clicked()
-                {
-                    self.actions.add_filter = Some(spec.id);
-                    ui.close();
-                }
-            }
-        });
         let ready = self.active_dataset.is_some();
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.menu_button("Add filter", |ui| {
+                let label = ui.label("Filter search:");
+                ui.text_edit_singleline(self.filter_search)
+                    .labelled_by(label.id);
+                for spec in search_filters(self.filter_search) {
+                    if ui_control(ui, &format!("+ {}", spec.label), ControlKind::Quiet, true)
+                        .on_hover_text(format!(
+                            "{}\nInput: {} | Cost: {}",
+                            spec.notes, spec.allowed_input, spec.cost_class
+                        ))
+                        .clicked()
+                    {
+                        self.actions.add_filter = Some(spec.id);
+                        ui.close();
+                    }
+                }
+            });
             if ui_control(ui, "Preview", ControlKind::Quiet, ready).clicked() {
                 self.actions.run_quality = Some(RenderQuality::Preview);
             }

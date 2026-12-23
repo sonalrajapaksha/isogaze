@@ -116,6 +116,60 @@ impl DesktopApp {
         }
     }
 
+    pub(super) fn reveal_active_dock_tabs(
+        &mut self,
+        ui: &egui::Ui,
+        tab_height: f32,
+        close_all: bool,
+    ) {
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        for (path, node) in self.dock_state.iter_all_nodes_mut() {
+            let Some(leaf) = node.get_leaf_mut().filter(|leaf| !leaf.collapsed) else {
+                continue;
+            };
+            let Some(active) = leaf.tabs.get(leaf.active.0).copied() else {
+                continue;
+            };
+            let bar_width = leaf.rect.width() - if close_all { 48.0 } else { 24.0 };
+            if bar_width <= 0.0 {
+                continue;
+            }
+            let id = ui.scope_id().with(("dock_tab_reveal", path));
+            let current = (active, leaf.active.0, bar_width);
+            let reveal = ui.data_mut(|data| {
+                let changed = data.get_temp(id) != Some(current);
+                data.insert_temp(id, current);
+                changed
+            });
+            if !reveal {
+                continue;
+            }
+            let mut left = 0.0;
+            let mut right = 0.0;
+            for (index, pane) in leaf.tabs.iter().enumerate().take(leaf.active.0 + 1) {
+                let label_width = ui
+                    .painter()
+                    .layout_no_wrap(pane.title().to_owned(), font.clone(), egui::Color32::WHITE)
+                    .size()
+                    .x;
+                right += label_width + 16.0 + 24.0_f32.min(tab_height);
+                if index < leaf.active.0 {
+                    left = right;
+                }
+            }
+            let offset = -leaf.scroll;
+            let next = if left < offset || right - left > bar_width {
+                left
+            } else {
+                offset.max(right - bar_width)
+            };
+            if (offset - next).abs() > 0.5 {
+                leaf.scroll = -next;
+                ui.ctx().request_repaint();
+            }
+        }
+    }
+
     pub(super) fn show_top_bar(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let colors = panel_palette(ui);
