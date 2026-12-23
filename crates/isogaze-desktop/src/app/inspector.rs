@@ -220,6 +220,15 @@ impl DesktopTabViewer<'_> {
             .and_then(|snapshot| snapshot.output.get(&selected_node.id))
         {
             super::filter_forms::results(ui, output);
+            if let Some(note) = self.committed_outputs.and_then(|snapshot| {
+                super::filter_forms::results_of_a_bent_shape(
+                    self.outline,
+                    &snapshot.output,
+                    &selected_node,
+                )
+            }) {
+                ui.label(note);
+            }
         }
     }
 

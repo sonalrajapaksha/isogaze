@@ -372,6 +372,11 @@ impl DesktopTabViewer<'_> {
                 }
             }
             self.a11y.viewport_image_node = describe_accesskit_node(ctx, resp.id);
+            if let Some(note) = self.committed_outputs.and_then(|snapshot| {
+                super::filter_forms::exaggeration(self.outline, &snapshot.output)
+            }) {
+                super::filter_forms::picture_note(ui, resp.rect, &note, palette);
+            }
 
             if resp.dragged() {
                 let delta = resp.drag_delta();

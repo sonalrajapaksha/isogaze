@@ -42,7 +42,7 @@ A saved project keeps the added filters, their inputs and the hidden nodes. [Sto
 
 **Calculator** shows an error below the formula while you type, with the position of the first wrong character. **Integrate** lists its numbers in the Inspector under **Result**.
 
-When the model has a point field with three components and "displacement" or "deformation" in its name, the viewport shows the button **Deformed shape**. One click bends the model along that field and runs the filter. Gray lines show the original outline. The automatic scale makes the largest shift a tenth of the diagonal of the model, so the picture usually exaggerates the shift. **Result** in the Inspector lists the scale factor. Clear **Automatic scale** and enter 1 to see the true shape.
+When the model has a point field with three components and "displacement" or "deformation" in its name, the viewport shows the button **Deformed shape**. One click bends the model along that field and runs the filter. Gray lines show the original outline. The automatic scale makes the largest shift a tenth of the diagonal of the model, so the picture usually exaggerates the shift. The picture states the scale factor, also when a later filter uses the bent shape. The Inspector warns when sizes and integrals belong to a scaled shape. For real sizes, integrate before the warp. Clear **Automatic scale** and enter 1 to see the true shape.
 
 [Methods and limits](../science/operators.md#clipping-field-maths-and-bent-shapes)
 

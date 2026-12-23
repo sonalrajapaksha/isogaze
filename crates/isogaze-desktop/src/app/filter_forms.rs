@@ -354,7 +354,7 @@ fn calculator_settings(ui: &mut egui::Ui, calculator: &mut Calculator, input: Op
         }
     });
     if let Some(error) = input.and_then(|mesh| calculator.problem(mesh)) {
-        ui.colored_label(crate::design::Palette::for_ui(ui).fault, error);
+        ui.colored_label(crate::design::Palette::for_ui(ui).fault, sentence(&error));
     }
     ui.weak("x, y, z and coords are the position. Use mag, dot, cross, vec, sqrt, if and others.");
 }
@@ -396,17 +396,120 @@ pub(super) fn results(ui: &mut egui::Ui, output: &ExecutionOutput) {
     }
     ui.separator();
     crate::design::emphasis_label(ui, "Result", Metrics::SECTION);
-    for measure in &filtered.measures {
-        let values: Vec<String> = measure
-            .values
-            .iter()
-            .map(|value| crate::review_text::number(*value))
-            .collect();
-        ui.horizontal_wrapped(|ui| {
-            ui.label(&measure.name);
-            ui.monospace(values.join(", "));
+    egui::Grid::new("filter_results")
+        .num_columns(2)
+        .spacing([Metrics::GAP * 2.0, Metrics::GAP])
+        .show(ui, |ui| {
+            for measure in &filtered.measures {
+                ui.label(sentence(&measure.name));
+                let shown: Vec<String> = measure.values.iter().copied().map(short).collect();
+                let exact: Vec<String> = measure
+                    .values
+                    .iter()
+                    .map(|value| crate::review_text::number(*value))
+                    .collect();
+                ui.monospace(shown.join(", "))
+                    .on_hover_text(format!("Full value: {}", exact.join(", ")));
+                ui.end_row();
+            }
         });
+}
+
+fn sentence(name: &str) -> String {
+    let mut letters = name.chars();
+    letters
+        .next()
+        .map(|first| first.to_uppercase().chain(letters).collect())
+        .unwrap_or_default()
+}
+
+fn short(value: f64) -> String {
+    let size = value.abs();
+    if value == 0.0 || !value.is_finite() {
+        return value.to_string();
     }
+    if value.fract() == 0.0 && size < 1e6 {
+        return format!("{value:.0}");
+    }
+    let rounded: f64 = format!("{value:.3e}").parse().unwrap_or(value);
+    if (1e-4..1e6).contains(&size) {
+        rounded.to_string()
+    } else {
+        format!("{rounded:e}")
+    }
+}
+
+pub(super) fn picture_note(
+    ui: &mut egui::Ui,
+    picture: egui::Rect,
+    note: &str,
+    palette: crate::design::Palette,
+) {
+    let corner = picture.min + egui::Vec2::splat(Metrics::GAP);
+    let area = egui::Rect::from_min_max(corner, picture.max);
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(area)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    egui::Frame::new()
+        .fill(palette.panel)
+        .inner_margin(Metrics::UNIT)
+        .show(&mut child, |ui| {
+            ui.colored_label(palette.ink, note).on_hover_text(
+                "The shape is drawn with this scale factor. Choose 1 for the true shape.",
+            );
+        });
+}
+
+fn scale_of_the_shape(
+    outline: &PipelineOutline,
+    outputs: &GraphOutputs,
+    shown: NodeId,
+) -> Option<f64> {
+    let mut scale = None;
+    let mut next = Some(shown);
+    for _ in 0..=outline.nodes().len() {
+        let Some(id) = next else { break };
+        if let Some(ExecutionOutput::Filtered(filtered)) = outputs.get(&id)
+            && filtered.filter == "warp"
+            && let Some(measure) = filtered
+                .measures
+                .iter()
+                .find(|measure| measure.name == "scale factor")
+        {
+            scale = Some(scale.unwrap_or(1.0) * measure.values[0]);
+        }
+        next = outline.input_of(id);
+    }
+    scale
+}
+
+pub(super) fn exaggeration(outline: &PipelineOutline, outputs: &GraphOutputs) -> Option<String> {
+    outline
+        .rows()
+        .iter()
+        .filter(|row| row.visible)
+        .find_map(|row| scale_of_the_shape(outline, outputs, row.node.id))
+        .map(|scale| format!("Movement shown {}×", short(scale)))
+}
+
+pub(super) fn results_of_a_bent_shape(
+    outline: &PipelineOutline,
+    outputs: &GraphOutputs,
+    node: &Node,
+) -> Option<String> {
+    if matches!(node.operation, Operation::Warp(_)) {
+        return None;
+    }
+    scale_of_the_shape(outline, outputs, node.id)
+        .filter(|scale| *scale != 1.0)
+        .map(|scale| {
+            format!(
+                "The input shape has its movement scaled {}×. Sizes, integrals and derivatives are those of the scaled shape.",
+                short(scale)
+            )
+        })
 }
 
 #[cfg(test)]
@@ -501,6 +604,21 @@ mod tests {
                 )
                 .unwrap_or_else(|error| panic!("{} at {size}: {error}", spec.id));
             }
+        }
+    }
+
+    #[test]
+    fn results_have_sensible_digits() {
+        for (value, text) in [
+            (25.33395529627274, "25.33"),
+            (0.002022374841615668, "0.002022"),
+            (-120.00000000000003, "-120"),
+            (3.0, "3"),
+            (1.23456e-9, "1.235e-9"),
+            (1.2e8, "1.2e8"),
+            (0.0, "0"),
+        ] {
+            assert_eq!(short(value), text);
         }
     }
 
@@ -628,12 +746,22 @@ mod tests {
             .fold(0.0, f64::max);
         let diagonal = (100.0_f64 + 4.0 + 4.0).sqrt();
         assert!((largest - 0.1 * diagonal).abs() < 1e-9, "{largest}");
+        let outputs = &app.committed_outputs.as_ref().unwrap().output;
+        let note = exaggeration(&app.outline, outputs).unwrap();
+        assert_eq!(note, "Movement shown 1039×");
         let outlines = app.undeformed_outlines();
         assert_eq!(outlines.len(), 1);
         assert_eq!(outlines[0].cells.types.len(), 4 * (10 + 2 + 2));
         let again = app.undeformed_outlines();
         assert!(Arc::ptr_eq(&outlines[0], &again[0]));
         run(&mut app, "clip");
+        let outputs = &app.committed_outputs.as_ref().unwrap().output;
+        assert_eq!(
+            exaggeration(&app.outline, outputs).as_deref(),
+            Some("Movement shown 1039×")
+        );
+        let clip = app.outline.selected_node_ref().unwrap();
+        assert!(results_of_a_bent_shape(&app.outline, outputs, clip).is_some());
         assert!(app.undeformed_outlines().is_empty());
     }
 }
