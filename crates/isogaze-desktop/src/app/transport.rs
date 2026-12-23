@@ -45,7 +45,12 @@ impl DesktopApp {
                             )
                             .on_hover_text(msg);
                         label_accesskit_node(ui.ctx(), response.id, msg);
-                    } else if let Some(path) = self.source_path.as_deref() {
+                    } else if let Some(path) = self
+                        .shown_run
+                        .as_ref()
+                        .map(shown_run::ShownRun::project)
+                        .or(self.source_path.as_deref())
+                    {
                         ui.weak(short_project_path(path))
                             .on_hover_text(path.display().to_string());
                     } else {

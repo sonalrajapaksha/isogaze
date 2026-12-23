@@ -481,6 +481,7 @@ impl super::DesktopApp {
 mod review_tests {
     use super::*;
     use crate::app::{inside::tests::opened, tests::wait_desktop_idle};
+    use eframe::egui;
 
     #[test]
     fn review_5_a_marker_clears_when_the_displayed_dataset_changes() {
@@ -600,5 +601,35 @@ mod review_tests {
             &old,
             &cache.answers(&next, Some(&field), Some(&balance))
         ));
+    }
+
+    #[test]
+    fn key_results_describe_the_selected_model_while_a_filter_replaces_it_in_the_view() {
+        let mut app = opened("f-cube.vtu");
+        let model = Arc::clone(app.active_dataset.as_ref().unwrap());
+        app.add_default_filter("clip");
+        wait_desktop_idle(&mut app, 10);
+        assert!(!Arc::ptr_eq(
+            &app.render_snapshot.as_ref().unwrap().dataset,
+            &model
+        ));
+        let source = app.outline.source_node_id().unwrap();
+        app.outline.select_node(source);
+        let screen = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 800.0),
+            )),
+            ..Default::default()
+        };
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut output =
+            egui::Context::default().run_ui(screen, |ui| eframe::App::ui(&mut app, ui, &mut frame));
+        output.textures_delta.clear();
+        assert!(
+            app.key_answers_cache
+                .dataset
+                .ptr_eq(&Arc::downgrade(&model))
+        );
     }
 }
