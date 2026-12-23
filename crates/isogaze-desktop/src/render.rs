@@ -1084,6 +1084,7 @@ pub(crate) fn render_on_background(
     background: [u8; 3],
 ) {
     fb.clear(background);
+    let light_canvas = background.iter().all(|channel| *channel >= 128);
     if snapshot
         .triangles
         .len()
@@ -1198,7 +1199,11 @@ pub(crate) fn render_on_background(
         RepresentationMode::SurfaceWithEdges | RepresentationMode::Wireframe
     ) {
         let wire_override = if representation == RepresentationMode::Wireframe {
-            Some([180, 210, 240])
+            Some(if light_canvas {
+                [64, 73, 82]
+            } else {
+                [180, 210, 240]
+            })
         } else {
             None
         };
@@ -1232,7 +1237,12 @@ pub(crate) fn render_on_background(
         }
     }
 
-    draw_axes_triad(fb, right, up);
+    if fb.width >= 80 && fb.height >= 80 {
+        let (origin, axes) = axis_markers(cam, fb.width, fb.height, light_canvas);
+        for (end, color) in axes {
+            draw_line(fb, origin, end, color, -1000.0);
+        }
+    }
 }
 
 fn draw_line(fb: &mut Framebuffer, a: [f32; 3], b: [f32; 3], color: [u8; 3], z_bias: f32) {
@@ -1312,22 +1322,42 @@ fn draw_point_marker(fb: &mut Framebuffer, s: [f32; 3], color: [u8; 3]) {
     }
 }
 
-fn draw_axes_triad(fb: &mut Framebuffer, right: [f32; 3], up: [f32; 3]) {
-    if fb.width < 80 || fb.height < 80 {
-        return;
-    }
-    let origin = [36.0_f32, (fb.height - 36) as f32, 0.0];
-    let len = 24.0_f32;
-    let axes = [
-        ([1.0, 0.0, 0.0], [235, 85, 85]),
-        ([0.0, 1.0, 0.0], [95, 220, 110]),
-        ([0.0, 0.0, 1.0], [95, 155, 245]),
+pub(crate) fn axis_markers(
+    camera: &Camera,
+    width: usize,
+    height: usize,
+    light_canvas: bool,
+) -> ([f32; 3], [([f32; 3], [u8; 3]); 3]) {
+    let eye = [
+        camera.distance * camera.pitch.cos() * camera.yaw.cos(),
+        camera.distance * camera.pitch.cos() * camera.yaw.sin(),
+        camera.distance * camera.pitch.sin(),
     ];
-    for (axis, color) in axes {
-        let sx = origin[0] + dot3(axis, right) * len;
-        let sy = origin[1] - dot3(axis, up) * len;
-        draw_line(fb, origin, [sx, sy, 0.0], color, -1000.0);
-    }
+    let forward = norm3([-eye[0], -eye[1], -eye[2]]);
+    let right = norm3(cross3(forward, [0.0, 0.0, 1.0]));
+    let up = cross3(right, forward);
+    let scale = (width as f32 / 1000.0).clamp(1.0, 2.0);
+    let inset = (28.0 * scale) as usize;
+    let origin = [inset as f32, height.saturating_sub(inset) as f32, 0.0];
+    let len = 23.0 * scale;
+    let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let colors = if light_canvas {
+        [[148, 42, 39], [39, 104, 61], [34, 80, 149]]
+    } else {
+        [[235, 85, 85], [95, 220, 110], [95, 155, 245]]
+    };
+    let endpoints = std::array::from_fn(|index| {
+        let direction = axes[index];
+        (
+            [
+                origin[0] + dot3(direction, right) * len,
+                origin[1] - dot3(direction, up) * len,
+                0.0,
+            ],
+            colors[index],
+        )
+    });
+    (origin, endpoints)
 }
 
 fn sub3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
