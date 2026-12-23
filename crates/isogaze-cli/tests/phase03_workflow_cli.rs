@@ -281,5 +281,14 @@ fn execute_returns_successful_branches_and_a_nonzero_exit_for_a_failed_filter() 
     assert_eq!(node(8)["status"], "skipped");
     assert_eq!(node(8)["upstream"], 7);
     assert!(node(9)["area"].as_f64().unwrap() > 0.0);
+    let failed_vtu = Command::new(executable)
+        .arg("execute")
+        .arg(&project)
+        .args(["--node-vtu", "7"])
+        .output()
+        .unwrap();
+    assert_eq!(failed_vtu.status.code(), Some(2));
+    assert!(failed_vtu.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&failed_vtu.stderr).contains("absent"));
     fs::remove_dir_all(tmp).unwrap();
 }
