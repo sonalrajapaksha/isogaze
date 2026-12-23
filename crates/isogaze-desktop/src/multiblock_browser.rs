@@ -71,6 +71,7 @@ pub struct MultiblockBrowser {
     ready: Option<SelectedLeaf>,
     published_admission: Option<Arc<SourceAdmission>>,
     selected: Option<Vec<usize>>,
+    shown_label: Option<String>,
     sink: Arc<PublicationSink<OpenedSource>>,
     revision: u64,
     active: Option<CancellationToken>,
@@ -99,6 +100,7 @@ impl Default for MultiblockBrowser {
             ready: None,
             published_admission: None,
             selected: None,
+            shown_label: None,
             sink: Arc::new(PublicationSink::new()),
             revision: 0,
             active: None,
@@ -130,6 +132,27 @@ impl MultiblockBrowser {
         self.open_persistent();
     }
 
+    pub(crate) fn note_shown_leaf(&mut self, source: &OpenedSource) {
+        if let OpenedSource::Imported {
+            selection:
+                SourceSelection::Multiblock {
+                    indices,
+                    name,
+                    leaf_file,
+                },
+            ..
+        } = source
+        {
+            self.selected = Some(indices.clone());
+            let label = name
+                .as_deref()
+                .filter(|name| !name.is_empty())
+                .or(leaf_file.as_deref())
+                .unwrap_or("Unnamed block");
+            self.shown_label = Some(format!("{} {indices:?}", crate::review_text::clean(label)));
+        }
+    }
+
     pub fn open_path_unindexed(&mut self, path: PathBuf) {
         self.path = path.display().to_string();
         self.open_with_optional_index(None);
@@ -146,6 +169,7 @@ impl MultiblockBrowser {
         self.catalog_path = None;
         self.catalog = None;
         self.selected = None;
+        self.shown_label = None;
         self.sink = Arc::new(PublicationSink::new());
         self.published_admission = None;
         self.revision = 0;
@@ -344,7 +368,6 @@ impl MultiblockBrowser {
         self.revision = revision;
         self.active = Some(ticket.cancellation().clone());
         self.cancelling = false;
-        self.selected = Some(indices.clone());
         self.status = "Reading selected block…".into();
         let sink = Arc::clone(&self.sink);
         let tx = self.tx.clone();
@@ -355,10 +378,7 @@ impl MultiblockBrowser {
                 let entry = catalog
                     .lookup_block(&indices)
                     .ok_or_else(|| format!("The selected block {indices:?} is missing"))?;
-                let selection = SourceSelection::Multiblock {
-                    indices,
-                    name: entry.name,
-                };
+                let selection = SourceSelection::multiblock(entry);
                 let (source, admission) = open_imported_source(
                     &base,
                     Some(&selection),
@@ -411,7 +431,6 @@ impl MultiblockBrowser {
                     );
                     self.catalog_path = Some(path);
                     self.catalog = Some(catalog);
-                    self.selected = None;
                     self.sink = Arc::new(PublicationSink::new());
                     self.published_admission = None;
                     self.revision = 0;
@@ -572,6 +591,9 @@ impl MultiblockBrowser {
             });
         }
         ui.label(&self.status);
+        if let Some(label) = &self.shown_label {
+            ui.label(format!("The view and its saved project use only {label}."));
+        }
         if self.catalog.is_some() {
             let mut select = None;
             let mut toggle_expand: Option<(Vec<usize>, bool)> = None;

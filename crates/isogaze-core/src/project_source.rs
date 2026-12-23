@@ -8,9 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     adapter::AdapterFormat,
-    formats::Format,
+    formats::{Format, INPUT_LIMIT},
     project::{ManifestExtensions, PreviewProject, ProjectError, Sha256, SourceKind},
-    vtk_multiblock::MultiblockCatalog,
+    vtk_multiblock::{BlockEntry, MultiblockCatalog},
 };
 
 pub const IMPORTED_PROJECT_VERSION: u32 = 2;
@@ -35,6 +35,8 @@ pub enum SourceSelection {
     Multiblock {
         indices: Vec<usize>,
         name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        leaf_file: Option<String>,
     },
 }
 
@@ -50,6 +52,42 @@ impl SourceSelection {
         Self::Native {
             format: format.extension().into(),
         }
+    }
+
+    pub fn multiblock(block: BlockEntry) -> Self {
+        Self::Multiblock {
+            indices: block.indices,
+            name: block.name,
+            leaf_file: Some(block.file),
+        }
+    }
+
+    pub(crate) fn resolve_multiblock(&self, catalog: &MultiblockCatalog) -> io::Result<BlockEntry> {
+        let Self::Multiblock {
+            indices,
+            name,
+            leaf_file,
+        } = self
+        else {
+            return Err(io::Error::other("a multiblock selection is required"));
+        };
+        let matches = |block: &BlockEntry| {
+            block.name == *name && leaf_file.as_ref().is_none_or(|file| block.file == *file)
+        };
+        if let Some(block) = catalog.lookup_block(indices).filter(matches) {
+            return Ok(block);
+        }
+        if leaf_file.is_some() {
+            let mut matching = catalog.blocks().filter(matches);
+            if let Some(block) = matching.next()
+                && matching.next().is_none()
+            {
+                return Ok(block);
+            }
+        }
+        Err(io::Error::other(
+            "the recorded multiblock leaf is missing or ambiguous. Open the multiblock file and choose a block",
+        ))
     }
 
     pub fn from_project(project: &PreviewProject) -> Result<Option<Self>, ProjectError> {
@@ -102,12 +140,16 @@ impl SourceSelection {
             {
                 Ok(())
             }
-            Self::Multiblock { indices, name }
-                if detected == Some(Format::Vtm)
-                    && (1..=64).contains(&indices.len())
-                    && name
-                        .as_ref()
-                        .is_none_or(|name| name.is_empty() || good_name(name)) =>
+            Self::Multiblock {
+                indices,
+                name,
+                leaf_file,
+            } if detected == Some(Format::Vtm)
+                && (1..=64).contains(&indices.len())
+                && name
+                    .as_ref()
+                    .is_none_or(|name| name.is_empty() || good_name(name))
+                && leaf_file.as_deref().is_none_or(good_name) =>
             {
                 Ok(())
             }
@@ -139,16 +181,9 @@ impl SourceSelection {
         let path = path.canonicalize()?;
         match self {
             _ if self.is_openfoam() => case_inputs(&path),
-            Self::Multiblock { indices, name } => {
+            Self::Multiblock { .. } => {
                 let catalog = MultiblockCatalog::open(&path).map_err(io::Error::other)?;
-                let block = catalog
-                    .lookup_block(indices)
-                    .filter(|block| block.name == *name)
-                    .ok_or_else(|| {
-                        io::Error::other(
-                            "the selected multiblock name and index are no longer present",
-                        )
-                    })?;
+                let block = self.resolve_multiblock(&catalog)?;
                 let parent = path
                     .parent()
                     .ok_or_else(|| io::Error::other("multiblock has no containing directory"))?;
@@ -171,7 +206,10 @@ impl SourceSelection {
         let path = path.canonicalize()?;
         let mut hasher = Sha256::new();
         hasher.update(b"isogaze-import-v2\0");
-        let mut remaining = MAX_CASE_BYTES;
+        let mut remaining = match self {
+            Self::Native { .. } => INPUT_LIMIT as u64,
+            _ => MAX_CASE_BYTES,
+        };
         add_file(&mut hasher, &path, &mut remaining)?;
         for file in self.dependency_paths(&path)? {
             if self.is_openfoam() {
@@ -275,7 +313,7 @@ fn add_file(hasher: &mut Sha256, path: &Path, remaining: &mut u64) -> io::Result
     let len = metadata.len();
     *remaining = remaining
         .checked_sub(len)
-        .ok_or_else(|| io::Error::other("fingerprinted inputs exceed 4 GiB"))?;
+        .ok_or_else(|| io::Error::other("fingerprinted inputs exceed the reader's size limit"))?;
     hasher.update(&len.to_le_bytes());
     let mut file = input.take(len.saturating_add(1));
     let mut buffer = [0; 64 * 1024];

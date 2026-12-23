@@ -80,6 +80,7 @@ fn a_saved_vtm_leaf_is_named_by_its_index_and_includes_its_file_in_the_fingerpri
     let selection = SourceSelection::Multiblock {
         indices: vec![3, 5],
         name: Some("cube".into()),
+        leaf_file: Some("cube.vtu".into()),
     };
     let (opened, _) = open_imported_source(&mesh, Some(&selection), &budgets, &token, 1).unwrap();
     default_project_for_source(&opened, &manifest)
@@ -107,6 +108,69 @@ fn a_saved_vtm_leaf_is_named_by_its_index_and_includes_its_file_in_the_fingerpri
 }
 
 #[test]
+fn reordered_nested_vtm_keeps_the_selected_leaf_even_with_duplicate_names() {
+    let folder = tempdir().unwrap();
+    let manifest = folder.path().join("project.json");
+    let mesh = folder.path().join("collection.vtm");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02");
+    fs::copy(fixtures.join("f-cube.vtu"), folder.path().join("cube.vtu")).unwrap();
+    fs::copy(fixtures.join("f-mesh.vtu"), folder.path().join("mesh.vtu")).unwrap();
+    let write_collection = |left: &str, right: &str| {
+        fs::write(
+            &mesh,
+            format!(
+                r#"<VTKFile type="vtkMultiBlockDataSet"><vtkMultiBlockDataSet><Block index="3"><Block index="6"><DataSet index="1" name="shared" file="{left}"/><DataSet index="2" name="shared" file="{right}"/></Block></Block></vtkMultiBlockDataSet></VTKFile>"#
+            ),
+        )
+        .unwrap();
+    };
+    write_collection("cube.vtu", "mesh.vtu");
+    let token = CancellationToken::default();
+    let budgets = budgets();
+    let selection = SourceSelection::Multiblock {
+        indices: vec![3, 6, 2],
+        name: Some("shared".into()),
+        leaf_file: Some("mesh.vtu".into()),
+    };
+    let (opened, _) = open_imported_source(&mesh, Some(&selection), &budgets, &token, 1).unwrap();
+    let expected = opened.frame_dataset(0).unwrap();
+    assert!(expected.cells.types.len() > 1);
+    default_project_for_source(&opened, &manifest)
+        .unwrap()
+        .save_atomic(&manifest)
+        .unwrap();
+
+    write_collection("mesh.vtu", "cube.vtu");
+    assert!(matches!(
+        run_project_file_admitted(&manifest, 1, true, &token, &budgets),
+        Err(isogaze_core::workflow::WorkflowError::Project(
+            ProjectError::SourceFingerprintMismatch { .. }
+        ))
+    ));
+    let (loaded, source, _, _) =
+        run_project_file_admitted(&manifest, 1, false, &token, &budgets).unwrap();
+    assert!(!loaded.source_fingerprint_matches);
+    assert_eq!(source.frame_dataset(0).unwrap().cells, expected.cells);
+    assert_eq!(
+        SourceSelection::from_project(&default_project_for_source(&source, &manifest).unwrap())
+            .unwrap(),
+        Some(SourceSelection::Multiblock {
+            indices: vec![3, 6, 1],
+            name: Some("shared".into()),
+            leaf_file: Some("mesh.vtu".into()),
+        })
+    );
+
+    write_collection("cube.vtu", "cube.vtu");
+    assert!(
+        PreviewProject::load_safe(&manifest)
+            .unwrap_err()
+            .to_string()
+            .contains("leaf is missing or ambiguous")
+    );
+}
+
+#[test]
 fn a_project_cannot_substitute_an_adapter_reader_or_supply_adapter_options() {
     let folder = tempdir().unwrap();
     let mesh = folder.path().join("mesh.obj");
@@ -125,6 +189,20 @@ fn a_project_cannot_substitute_an_adapter_reader_or_supply_adapter_options() {
             .unwrap();
         assert!(project.save_atomic(&manifest).is_err());
     }
+}
+
+#[test]
+fn native_fingerprinting_uses_the_readers_size_limit() {
+    let folder = tempdir().unwrap();
+    let file = folder.path().join("huge.obj");
+    fs::File::create(&file)
+        .unwrap()
+        .set_len(isogaze_core::formats::INPUT_LIMIT as u64 + 1)
+        .unwrap();
+    let error = SourceSelection::native(isogaze_core::formats::Format::Obj)
+        .fingerprint(&file)
+        .unwrap_err();
+    assert!(error.to_string().contains("reader's size limit"));
 }
 
 #[test]

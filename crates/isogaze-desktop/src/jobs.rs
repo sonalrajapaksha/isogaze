@@ -1391,10 +1391,7 @@ fn handle_command(
                         event_tx.send(JobEvent::Cancelled { job_id, revision });
                         return;
                     }
-                    let selection = SourceSelection::Multiblock {
-                        indices: first.indices,
-                        name: first.name,
-                    };
+                    let selection = SourceSelection::multiblock(first);
                     load_imported(
                         event_tx,
                         (job_id, revision),
