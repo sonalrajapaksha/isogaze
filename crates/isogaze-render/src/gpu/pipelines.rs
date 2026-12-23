@@ -7,6 +7,14 @@ pub(super) struct Pipelines {
     pub(super) scene_layout: wgpu::BindGroupLayout,
     pub(super) layer_layout: wgpu::BindGroupLayout,
     pub(super) source_layout: wgpu::BindGroupLayout,
+    pub(super) volume_layout: wgpu::BindGroupLayout,
+    pub(super) between_layout: wgpu::BindGroupLayout,
+    pub(super) march_to_layer: wgpu::RenderPipeline,
+    pub(super) lights_layout: wgpu::BindGroupLayout,
+    pub(super) depths_layout: wgpu::BindGroupLayout,
+    pub(super) shade: wgpu::RenderPipeline,
+    pub(super) cast_shadows: wgpu::RenderPipeline,
+    pub(super) march_to_end: wgpu::RenderPipeline,
     pub(super) solid_triangles: wgpu::RenderPipeline,
     pub(super) solid_lines: wgpu::RenderPipeline,
     pub(super) solid_points: wgpu::RenderPipeline,
@@ -31,18 +39,14 @@ struct Recipe<'a> {
     shader: &'a wgpu::ShaderModule,
     vertex: &'a str,
     fragment: &'a str,
-    wanted: Option<f64>,
+    constant: Option<(&'static str, f64)>,
     formats: &'a [TextureFormat],
     blend: Option<BlendState>,
     depth: Option<CompareFunction>,
 }
 
 fn build(device: &wgpu::Device, recipe: Recipe<'_>) -> wgpu::RenderPipeline {
-    let constants: Vec<(&str, f64)> = recipe
-        .wanted
-        .map(|wanted| ("WANTED", wanted))
-        .into_iter()
-        .collect();
+    let constants: Vec<(&str, f64)> = recipe.constant.into_iter().collect();
     let targets: Vec<_> = recipe
         .formats
         .iter()
@@ -147,6 +151,7 @@ impl Pipelines {
                 stored,
                 stored,
                 stored,
+                stored,
             ],
         );
         let layer_layout = layout(
@@ -157,6 +162,38 @@ impl Pipelines {
                 picture(PLAIN),
                 picture(wgpu::TextureSampleType::Uint),
             ],
+        );
+        let volume_layout = layout(
+            device,
+            ShaderStages::FRAGMENT,
+            &[
+                buffer(wgpu::BufferBindingType::Uniform),
+                buffer(wgpu::BufferBindingType::Uniform),
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D3,
+                    multisampled: false,
+                },
+                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                picture(PLAIN),
+            ],
+        );
+        let between_layout = layout(
+            device,
+            ShaderStages::FRAGMENT,
+            &[
+                picture(wgpu::TextureSampleType::Depth),
+                picture(PLAIN),
+                picture(PLAIN),
+            ],
+        );
+        let uniform = buffer(wgpu::BufferBindingType::Uniform);
+        let lights_layout = layout(device, ShaderStages::FRAGMENT, &[uniform, uniform]);
+        let depth_picture = picture(wgpu::TextureSampleType::Depth);
+        let depths_layout = layout(
+            device,
+            ShaderStages::FRAGMENT,
+            &[depth_picture, depth_picture],
         );
         let source_layout = layout(device, ShaderStages::FRAGMENT, &[picture(PLAIN)]);
         let joined = |groups: &[Option<&wgpu::BindGroupLayout>]| {
@@ -169,7 +206,26 @@ impl Pipelines {
         let on_scene = joined(&[Some(&scene_layout)]);
         let on_layers = joined(&[Some(&scene_layout), Some(&layer_layout)]);
         let on_source = joined(&[Some(&source_layout)]);
-        let scene = device.create_shader_module(wgpu::include_wgsl!("scene.wgsl"));
+        let on_volume = joined(&[Some(&volume_layout), Some(&between_layout)]);
+        let shader = |label, source: &'static str| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            })
+        };
+        let on_depths = joined(&[Some(&lights_layout), Some(&depths_layout)]);
+        let shade = shader(
+            "shade",
+            concat!(include_str!("frame.wgsl"), include_str!("shade.wgsl")),
+        );
+        let scene = shader(
+            "scene",
+            concat!(include_str!("frame.wgsl"), include_str!("scene.wgsl")),
+        );
+        let volume = shader(
+            "volume",
+            concat!(include_str!("frame.wgsl"), include_str!("volume.wgsl")),
+        );
         let screen = device.create_shader_module(wgpu::include_wgsl!("screen.wgsl"));
         let solid = |vertex, fragment, compare| {
             build(
@@ -179,7 +235,7 @@ impl Pipelines {
                     shader: &scene,
                     vertex,
                     fragment,
-                    wanted: Some(SOLID),
+                    constant: Some(("WANTED", SOLID)),
                     formats: &[TextureFormat::Rgba8Unorm],
                     blend: None,
                     depth: Some(compare),
@@ -194,7 +250,7 @@ impl Pipelines {
                     shader: &scene,
                     vertex,
                     fragment,
-                    wanted: Some(SEE_THROUGH),
+                    constant: Some(("WANTED", SEE_THROUGH)),
                     formats: &[
                         TextureFormat::Rgba8Unorm,
                         TextureFormat::R32Float,
@@ -213,7 +269,7 @@ impl Pipelines {
                     shader: &scene,
                     vertex,
                     fragment: "picked",
-                    wanted: Some(ANY),
+                    constant: Some(("WANTED", ANY)),
                     formats: &[TextureFormat::R32Uint],
                     blend: None,
                     depth: Some(compare),
@@ -228,14 +284,61 @@ impl Pipelines {
                     shader: &screen,
                     vertex: "whole_screen",
                     fragment: "copy",
-                    wanted: None,
+                    constant: None,
                     formats: &[format],
                     blend,
                     depth: None,
                 },
             )
         };
+        let march = |to_layer: bool| {
+            build(
+                device,
+                Recipe {
+                    layout: &on_volume,
+                    shader: &volume,
+                    vertex: "whole_screen",
+                    fragment: "march",
+                    constant: Some(("TO_LAYER", f64::from(u8::from(to_layer)))),
+                    formats: &[TextureFormat::Rgba16Float],
+                    blend: Some(blend(BlendFactor::OneMinusDstAlpha, BlendFactor::One)),
+                    depth: None,
+                },
+            )
+        };
         Self {
+            march_to_layer: march(true),
+            march_to_end: march(false),
+            volume_layout,
+            shade: build(
+                device,
+                Recipe {
+                    layout: &on_depths,
+                    shader: &shade,
+                    vertex: "whole_screen",
+                    fragment: "shade",
+                    constant: None,
+                    formats: &[TextureFormat::Rgba8Unorm],
+                    blend: Some(blend(BlendFactor::Zero, BlendFactor::Src)),
+                    depth: None,
+                },
+            ),
+            cast_shadows: build(
+                device,
+                Recipe {
+                    layout: &on_scene,
+                    shader: &scene,
+                    vertex: "triangle_vertex",
+                    fragment: "depth_only",
+                    constant: Some(("WANTED", SOLID)),
+                    formats: &[],
+                    blend: None,
+                    depth: Some(CompareFunction::Greater),
+                },
+            ),
+            lights_layout,
+            depths_layout,
+            between_layout,
             solid_triangles: solid(
                 "triangle_vertex",
                 "solid_triangle",
@@ -255,7 +358,7 @@ impl Pipelines {
                     shader: &scene,
                     vertex: "axis_vertex",
                     fragment: "solid_plain",
-                    wanted: Some(SOLID),
+                    constant: Some(("WANTED", SOLID)),
                     formats: &[TextureFormat::Rgba8Unorm],
                     blend: None,
                     depth: None,

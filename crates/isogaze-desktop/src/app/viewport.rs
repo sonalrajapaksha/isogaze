@@ -192,6 +192,7 @@ impl DesktopTabViewer<'_> {
                     }
                 }
             }
+            self.ui_view_notes(ui, resp.rect);
 
             if let Some(marker) = self.focus_marker.as_ref()
                 && let Some(snapshot) = self.render_snapshot

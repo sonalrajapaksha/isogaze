@@ -7,6 +7,8 @@ use super::{
     contour::MODEL_OUTLINE, evaluate_tuple_scalar, is_solid,
 };
 
+pub(crate) const FLOW_COLOR: [u8; 3] = [238, 170, 44];
+
 impl RenderSnapshot {
     pub fn show_streamlines(
         self: Arc<Self>,
@@ -63,7 +65,7 @@ impl RenderSnapshot {
         if see_inside {
             snapshot.hide_flow_skin(outline);
         }
-        let mut style = crate::Style::solid([238, 170, 44]);
+        let mut style = crate::Style::solid(FLOW_COLOR);
         style.lines = crate::LineLook::Pixels(2.0);
         Arc::new(snapshot)
             .with_layer(geometry, style)

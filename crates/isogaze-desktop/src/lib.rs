@@ -25,6 +25,7 @@ pub mod review_text;
 pub mod session;
 pub mod time;
 pub mod verification_panel;
+pub mod view_jobs;
 pub mod watcher;
 pub mod workflow_bridge;
 pub mod workspace;

@@ -59,6 +59,7 @@ use crate::project_review::{
 };
 use crate::render::RenderQuality;
 use crate::session::{Arrival, FromSession, SessionId, Sessions};
+use crate::view_jobs::SampledVolume;
 use crate::workflow_bridge::{from_core_quality, run_export_bundle};
 
 const RESULT_MEMORY_PER_BYTE: u64 = 8;
@@ -230,6 +231,14 @@ pub enum JobEvent {
         project_path: PathBuf,
         result: Result<String, String>,
     },
+    PictureSaved {
+        job_id: u64,
+        result: Result<PathBuf, String>,
+    },
+    VolumeSampled {
+        job_id: u64,
+        result: Result<SampledVolume, String>,
+    },
     Cancelled {
         job_id: u64,
         revision: u64,
@@ -311,6 +320,8 @@ fn panic_text(panic: &(dyn std::any::Any + Send)) -> &str {
 
 type WorkflowRun = Result<Arc<WorkflowOutputs>, Arc<GraphOutputs>>;
 
+pub(crate) const CREASE_DEGREES: f64 = 30.0;
+
 fn undeformed_outlines<'a>(
     graph: &GraphRevision,
     token: &CancellationToken,
@@ -335,7 +346,7 @@ fn undeformed_outlines<'a>(
                 memory: (input.cells.types.len() as u64).saturating_mul(2048),
                 ..Resources::default()
             })
-            && let Ok(outline) = outline_dataset(input, 30.0)
+            && let Ok(outline) = outline_dataset(input, CREASE_DEGREES)
         {
             leases.push(lease);
             entry.insert(Arc::new(outline));
@@ -397,6 +408,7 @@ pub struct JobManager {
     sink: Arc<PublicationSink<GraphOutputs>>,
     workflow_sink: Arc<PublicationSink<WorkflowRun>>,
     active_cancellation: Option<(u64, CancellationToken)>,
+    view_cancellation: Option<(u64, CancellationToken)>,
     next_job_id: u64,
     next_workflow_revision: u64,
     records: Vec<JobRecord>,
@@ -437,6 +449,7 @@ impl JobManager {
             sink,
             workflow_sink,
             active_cancellation: None,
+            view_cancellation: None,
             next_job_id: 1,
             next_workflow_revision: 1,
             records: Vec::new(),
@@ -886,11 +899,19 @@ impl JobManager {
     }
 
     /// Requests cancellation of the currently active job, acknowledging immediately.
+    pub(crate) fn let_user_cancel(&mut self, job_id: u64, cancellation: CancellationToken) {
+        self.view_cancellation = Some((job_id, cancellation));
+    }
+
     pub fn request_cancel(&mut self) -> bool {
         let _ = self.sink.cancel_active();
         let _ = self.workflow_sink.cancel_active();
         let mut acked = false;
-        if let Some((job_id, token)) = &self.active_cancellation {
+        for (job_id, token) in self
+            .active_cancellation
+            .iter()
+            .chain(&self.view_cancellation)
+        {
             token.cancel();
             if let Some(rec) = self.records.iter_mut().find(|r| r.id == *job_id)
                 && rec.state.is_active()
@@ -971,6 +992,12 @@ impl JobManager {
             JobEvent::HealthInspected { job_id, .. }
             | JobEvent::RecentSourcesChecked { job_id, .. } => {
                 self.finish_record(*job_id, JobState::Completed, None);
+            }
+            JobEvent::PictureSaved { job_id, result } => {
+                self.finish_record(*job_id, outcome(result), None);
+            }
+            JobEvent::VolumeSampled { job_id, result } => {
+                self.finish_record(*job_id, outcome(result), None);
             }
             JobEvent::Cancelled { job_id, .. } => {
                 self.finish_record(*job_id, JobState::Cancelled, None);

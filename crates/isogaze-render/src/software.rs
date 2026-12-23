@@ -236,7 +236,7 @@ pub fn render_view(
     fb: &mut Framebuffer,
 ) {
     let projection = Projection::new(camera, snapshot.radius, [fb.width, fb.height]);
-    render_projected(snapshot, camera, &projection, style, fb);
+    render_projected(snapshot, camera, &projection, style, 0, fb);
 }
 
 pub(crate) fn render_projected(
@@ -244,6 +244,7 @@ pub(crate) fn render_projected(
     camera: &Camera,
     projection: &Projection,
     style: &ViewStyle,
+    sample: u32,
     fb: &mut Framebuffer,
 ) {
     fb.clear(style.background);
@@ -266,6 +267,7 @@ pub(crate) fn render_projected(
         width: fb.width,
         height: fb.height,
         culls_backs: style.moving && camera.distance > snapshot.radius,
+        march: march_steps(sample, style.moving),
     };
     let threads = if snapshot.triangles.len() >= TRIANGLES_FOR_THREADS {
         std::thread::available_parallelism().map_or(1, usize::from)
@@ -273,7 +275,7 @@ pub(crate) fn render_projected(
         1
     };
     let rows = fb.height.div_ceil(threads);
-    let has_layers = snapshot.has_see_through(style);
+    let has_surfaces = snapshot.has_see_through(style);
     let bands = fb
         .rgb
         .chunks_mut(rows * fb.width * 3)
@@ -290,8 +292,8 @@ pub(crate) fn render_projected(
         });
     let draw = |mut band: Band<'_>| {
         band.draw_solid(&scene);
-        if has_layers {
-            band.draw_layers(&scene);
+        if has_surfaces || snapshot.volume.is_some() {
+            band.draw_layers(&scene, has_surfaces);
         }
     };
     if threads == 1 {
@@ -307,6 +309,44 @@ pub(crate) fn render_projected(
     fb.rasterized_pixels = fb.depth.iter().filter(|depth| depth.is_finite()).count();
 }
 
+pub(crate) fn render_lines(
+    snapshot: &RenderSnapshot,
+    projection: &Projection,
+    style: &ViewStyle,
+    fb: &mut Framebuffer,
+) {
+    fb.clear([0; 4]);
+    let projected: Vec<_> = snapshot
+        .vertices
+        .iter()
+        .map(|&vertex| projection.pixel(vertex))
+        .collect();
+    let scene = Scene {
+        snapshot,
+        projection,
+        style,
+        projected: &projected,
+        width: fb.width,
+        height: fb.height,
+        culls_backs: false,
+        march: march_steps(0, false),
+    };
+    let rows = 0..fb.height;
+    let mut put = |pixel: usize, fragment: Fragment| {
+        let nearest = &mut fb.depth[pixel];
+        if fragment.depth <= *nearest {
+            *nearest = fragment.depth;
+            fb.rgb[pixel * 3..pixel * 3 + 3].copy_from_slice(&fragment.color);
+            fb.alpha[pixel] = (fragment.opacity * 255.0).round() as u8;
+        }
+    };
+    for solid in [false, true] {
+        scene.draw_edges(&rows, solid, &mut put);
+        scene.draw_points(&rows, solid, &mut put);
+    }
+    scene.draw_overlays(&rows, &mut put);
+}
+
 struct Scene<'a> {
     snapshot: &'a RenderSnapshot,
     projection: &'a Projection,
@@ -315,6 +355,7 @@ struct Scene<'a> {
     width: usize,
     height: usize,
     culls_backs: bool,
+    march: (f32, f32),
 }
 
 #[derive(Clone, Copy)]
@@ -365,14 +406,15 @@ impl Band<'_> {
         });
     }
 
-    fn draw_layers(&mut self, scene: &Scene<'_>) {
+    fn draw_layers(&mut self, scene: &Scene<'_>, has_surfaces: bool) {
         let pixels = self.depth.len();
         let pickable = scene.snapshot.primitive_count() as u32;
         let mut behind = vec![(f32::NEG_INFINITY, 0_u32); pixels];
         let mut found = vec![NO_LAYER; pixels];
         let mut front = vec![[0.0_f32; 4]; pixels];
         let mut picked = vec![false; pixels];
-        for _ in 0..PEELED_LAYERS {
+        let layers = if has_surfaces { PEELED_LAYERS } else { 0 };
+        for _ in 0..layers {
             found.fill(NO_LAYER);
             scene.draw(self.rows.clone(), false, |pixel, fragment| {
                 let key = (fragment.depth, fragment.order);
@@ -391,6 +433,10 @@ impl Band<'_> {
             });
             let mut any = false;
             for (pixel, layer) in found.iter().enumerate() {
+                let start = behind[pixel].0;
+                if start != f32::INFINITY {
+                    self.march(scene, pixel, [start, layer.depth], &mut front[pixel]);
+                }
                 if layer.order == NO_PICK {
                     behind[pixel] = (f32::INFINITY, NO_PICK);
                     continue;
@@ -407,8 +453,21 @@ impl Band<'_> {
                 break;
             }
         }
-        for (pixel, front) in front.iter().enumerate() {
+        for (pixel, front) in front.iter_mut().enumerate() {
+            let start = behind[pixel].0;
+            if start != f32::INFINITY {
+                self.march(scene, pixel, [start, f32::INFINITY], front);
+            }
             self.put_in_front(pixel, *front);
+        }
+    }
+
+    fn march(&self, scene: &Scene<'_>, pixel: usize, [from, to]: [f32; 2], front: &mut [f32; 4]) {
+        if let Some(volume) = &scene.snapshot.volume {
+            let x = (pixel % scene.width) as f32 + 0.5;
+            let y = (self.rows.start + pixel / scene.width) as f32 + 0.5;
+            let reach = [from.max(scene.projection.near), to.min(self.depth[pixel])];
+            volume.march(scene.projection.ray(x, y), reach, scene.march, front);
         }
     }
 
@@ -424,6 +483,15 @@ impl Band<'_> {
         }
         self.alpha[pixel] = (alpha * 255.0).round() as u8;
     }
+}
+
+pub(crate) fn march_steps(sample: u32, moving: bool) -> (f32, f32) {
+    let offset = if sample == 0 {
+        0.5
+    } else {
+        crate::gpu::radical_inverse(sample, 5)
+    };
+    (if moving { 2.0 } else { 1.0 }, offset)
 }
 
 pub(crate) fn blend_under(front: &mut [f32; 4], color: [u8; 3], opacity: f32) {
@@ -508,7 +576,8 @@ impl Scene<'_> {
                 continue;
             }
             let inverse = 1.0 / area;
-            let color = shade(triangle.color, triangle.normal);
+            let flat_color = shade(triangle.color, triangle.normal);
+            let is_smooth = self.snapshot.smooth_normals.is_some();
             for y in top..bottom {
                 let py = y as f32 + 0.5;
                 for x in left..=right {
@@ -519,10 +588,17 @@ impl Scene<'_> {
                         edge(a, b, px, py) * inverse,
                     ];
                     if weights.iter().all(|&weight| weight >= 0.0) {
+                        let depths = [a[2], b[2], c[2]];
+                        let color = if is_smooth {
+                            let weights = self.projection.surface_weights(weights, depths);
+                            shade(triangle.color, self.snapshot.normal_at(order, weights))
+                        } else {
+                            flat_color
+                        };
                         put(
                             (y - rows.start) * self.width + x,
                             Fragment {
-                                depth: self.projection.weighted_depth(weights, [a[2], b[2], c[2]]),
+                                depth: self.projection.weighted_depth(weights, depths),
                                 color,
                                 opacity,
                                 order: order as u32,
