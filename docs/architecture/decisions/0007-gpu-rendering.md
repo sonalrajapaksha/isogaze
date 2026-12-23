@@ -42,9 +42,9 @@ All were already in `Cargo.lock`. `isogaze-render` now names them directly.
 | `png` | MIT or Apache-2.0 | Picture files |
 | `weezl` | MIT or Apache-2.0 | LZW compression for GIF |
 | `skrifa` | MIT or Apache-2.0 | Outlines of letters in exported pictures |
-| `epaint_default_fonts` | See the note | The Hack font that the desktop already carries |
+| `epaint_default_fonts` | MIT or Apache-2.0, fonts under OFL-1.1 and Ubuntu-font-1.0 | The Hack font that the desktop already carries |
 
-The font crate is under MIT or Apache-2.0, and its fonts are under the SIL Open Font License and the Ubuntu Font License. Hack itself is under MIT and the Bitstream Vera license.
+Pictures use only the Hack font from that crate. Hack is under MIT and the Bitstream Vera license.
 
 `ffmpeg` is not a dependency. MP4 export runs the program when the user has installed it. It is a separate process that receives pixels and is neither linked nor bundled.
 
