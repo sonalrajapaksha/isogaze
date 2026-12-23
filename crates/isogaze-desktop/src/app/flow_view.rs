@@ -16,6 +16,26 @@ struct Traces {
     _lease: Lease,
 }
 
+pub(super) struct ShownFlow {
+    traces: Arc<Traces>,
+    generation: u64,
+    time: f64,
+    mode: TraceDisplay,
+}
+
+impl ShownFlow {
+    pub(super) fn geometry(&self) -> Option<Dataset> {
+        let geometry = trace_geometry_at(
+            self.generation,
+            &self.traces.by_release,
+            self.time,
+            self.mode,
+        )
+        .ok()?;
+        (!geometry.cells.types.is_empty()).then_some(geometry)
+    }
+}
+
 type TraceJob = (CancellationToken, Receiver<Result<Traces, String>>);
 
 #[derive(Default)]
@@ -24,7 +44,7 @@ pub(super) struct FlowView {
     series: Weak<TimeSeries>,
     velocity: Option<(Association, String)>,
     job: Option<TraceJob>,
-    traces: Option<Traces>,
+    traces: Option<Arc<Traces>>,
     message: String,
 }
 
@@ -41,32 +61,30 @@ impl FlowView {
         }
     }
 
-    pub(super) fn displayed_geometry(
+    pub(super) fn shown_flow(
         &self,
         time: Option<f64>,
         series: Option<&Arc<TimeSeries>>,
         generation: u64,
-    ) -> Option<Dataset> {
+    ) -> Option<ShownFlow> {
         let time = time?;
         let series = series?;
         if !Weak::ptr_eq(&self.series, &Arc::downgrade(series)) {
             return None;
         }
-        let geometry = trace_geometry_at(
+        Some(ShownFlow {
+            traces: Arc::clone(self.traces.as_ref()?),
             generation,
-            &self.traces.as_ref()?.by_release,
             time,
-            self.mode,
-        )
-        .ok()?;
-        (!geometry.cells.types.is_empty()).then_some(geometry)
+            mode: self.mode,
+        })
     }
 
     fn poll(&mut self) -> bool {
         if let Some((_, receiver)) = &self.job {
             match receiver.try_recv() {
                 Ok(Ok(traces)) => {
-                    self.traces = Some(traces);
+                    self.traces = Some(Arc::new(traces));
                     self.job = None;
                     return true;
                 }

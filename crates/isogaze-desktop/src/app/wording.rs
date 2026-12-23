@@ -48,7 +48,7 @@ pub(crate) fn field_display_name(raw_name: &str) -> String {
         "TOSTRAIN" | "STRAIN" => "Strain".to_owned(),
         "FORC" => "Force".to_owned(),
         "PEEQ" => "Plastic strain".to_owned(),
-        "MISES" | "Mises" => "Von Mises stress".to_owned(),
+        "MISES" | "Mises" | "von_mises_pa" | "von_mises" => "Von Mises stress".to_owned(),
         _ => review_text::readable_parameter(raw_name, unit),
     };
     match unit {
@@ -312,6 +312,7 @@ mod tests {
         assert_eq!(field_display_name("velocity_m_s"), "Velocity (m/s)");
         assert_eq!(field_display_name("speed_m_s"), "Speed (m/s)");
         assert_eq!(field_display_name("pressure_pa"), "Pressure (Pa)");
+        assert_eq!(field_display_name("von_mises_pa"), "Von Mises stress (Pa)");
         assert_eq!(field_display_name("U"), "Velocity");
         assert_eq!(field_display_name("p"), "Pressure");
     }

@@ -35,6 +35,7 @@ impl DesktopApp {
                                 .on_hover_text("Cancel [X]")
                                 .clicked()
                             {
+                                self.picture_work.cancel();
                                 self.jobs.request_cancel();
                             }
                         } else {

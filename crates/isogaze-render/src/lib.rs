@@ -15,6 +15,7 @@ mod outer_faces;
 mod painter;
 mod particles;
 mod projection;
+mod simpler;
 mod smooth;
 mod software;
 mod streamlines;
@@ -49,7 +50,8 @@ pub use traced::{StillPicture, TracedModel};
 pub use volume::{MOST_SAMPLES, OpacityCurve, Volume, VolumeError, VolumeGrid, VolumeRequest};
 
 use isogaze_core::{
-    Association, Dataset, Field, VtkDtype, execution::ExecutionOutput, publication::GraphOutputs,
+    Association, Dataset, Field, VtkDtype, execution::ExecutionOutput, graph::CancellationToken,
+    publication::GraphOutputs,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -454,6 +456,8 @@ pub struct RenderSnapshot {
     pub opacities: Opacities,
     pub volume: Option<Arc<Volume>>,
     pub(crate) smooth_normals: Option<Arc<Vec<[u32; 3]>>>,
+    is_simpler: bool,
+    simpler: Option<Arc<RenderSnapshot>>,
     pub estimated_bytes: usize,
 }
 
@@ -495,6 +499,47 @@ impl RenderSnapshot {
         color_transfer: impl Into<ColorTransfer>,
         show_velocity_glyphs: bool,
     ) -> Arc<Self> {
+        SnapshotRequest {
+            frame,
+            dataset,
+            outputs,
+            project_revision,
+            quality,
+            active_field,
+            vector_display,
+            color_transfer: color_transfer.into(),
+            show_velocity_glyphs,
+        }
+        .build(&CancellationToken::default())
+        .expect("a build that nobody can cancel ends with a snapshot")
+    }
+}
+
+pub struct SnapshotRequest<'a> {
+    pub frame: Option<DatasetBounds>,
+    pub dataset: Arc<Dataset>,
+    pub outputs: Option<&'a GraphOutputs>,
+    pub project_revision: u64,
+    pub quality: RenderQuality,
+    pub active_field: Option<(Association, String)>,
+    pub vector_display: VectorDisplay,
+    pub color_transfer: ColorTransfer,
+    pub show_velocity_glyphs: bool,
+}
+
+impl SnapshotRequest<'_> {
+    pub fn build(self, cancellation: &CancellationToken) -> Option<Arc<RenderSnapshot>> {
+        let Self {
+            frame,
+            dataset,
+            outputs,
+            project_revision,
+            quality,
+            active_field,
+            vector_display,
+            color_transfer,
+            show_velocity_glyphs,
+        } = self;
         let bounds = frame.unwrap_or(DatasetBounds {
             min: [0.0; 3],
             max: [0.0; 3],
@@ -523,7 +568,6 @@ impl RenderSnapshot {
             .as_ref()
             .and_then(|(assoc, name)| dataset.field(*assoc, name));
         let stats = field_ref.map(|f| field_stats(f, vector_display));
-        let color_transfer = color_transfer.into();
         let data_range = stats
             .as_ref()
             .filter(|stats| stats.finite_count > 0)
@@ -573,8 +617,12 @@ impl RenderSnapshot {
             opacity: u8::MAX,
             line_width: ONE_PIXEL,
             layer: 0,
+            cancellation: Some(cancellation),
         }
         .build();
+        if cancellation.is_cancelled() {
+            return None;
+        }
 
         let mut glyphs = Vec::new();
         if show_velocity_glyphs && let Some(vec_field) = select_vector_field(&dataset, field_ref) {
@@ -665,13 +713,7 @@ impl RenderSnapshot {
             edges,
             points,
         } = mesh;
-        let estimated_bytes = triangles.len() * std::mem::size_of::<RenderTri>()
-            + positions.len() * std::mem::size_of::<[f32; 3]>()
-            + edges.len() * std::mem::size_of::<RenderEdge>()
-            + (glyphs.len() + overlay_edges.len()) * std::mem::size_of::<RenderSegment>()
-            + points.len() * std::mem::size_of::<RenderPoint>();
-
-        Arc::new(Self {
+        let mut snapshot = RenderSnapshot {
             project_revision,
             source_generation: dataset.source_generation,
             quality,
@@ -696,8 +738,12 @@ impl RenderSnapshot {
             opacities: Opacities::default(),
             volume: None,
             smooth_normals: None,
-            estimated_bytes,
-        })
+            is_simpler: false,
+            simpler: None,
+            estimated_bytes: 0,
+        };
+        snapshot.count_bytes();
+        Some(Arc::new(snapshot))
     }
 }
 
@@ -734,7 +780,10 @@ impl RenderSnapshot {
         match representation {
             RepresentationMode::Points => false,
             RepresentationMode::Surface => kind == EdgeKind::Line,
-            RepresentationMode::SurfaceWithEdges => !(self.hides_skin && kind == EdgeKind::Skin),
+            RepresentationMode::SurfaceWithEdges => {
+                kind == EdgeKind::Line
+                    || !(self.is_simpler || self.hides_skin && kind == EdgeKind::Skin)
+            }
             RepresentationMode::Wireframe => true,
         }
     }

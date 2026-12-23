@@ -729,6 +729,7 @@ mod tests {
         wait_desktop_idle(&mut app, 20);
         app.active_field = Some((Association::Point, "twice".into()));
         app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
         let source = whole_range(
             &app.time_steps(),
             Association::Point,
@@ -739,6 +740,7 @@ mod tests {
         let expected = Some(source.map(|bound| 2.0 * bound));
         app.colormap.range_mode = RangeMode::AllTime;
         app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
         let end = std::time::Instant::now() + Duration::from_secs(10);
         let context = egui::Context::default();
         let shown = |app: &DesktopApp| {
@@ -750,6 +752,7 @@ mod tests {
         };
         while shown(&app).is_none() && std::time::Instant::now() < end {
             app.poll_color_range(&context);
+            app.receive_picture();
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(shown(&app), expected);

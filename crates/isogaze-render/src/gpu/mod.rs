@@ -1,3 +1,4 @@
+mod loader;
 mod pipelines;
 mod scene;
 mod volume;
@@ -8,8 +9,10 @@ use crate::{
     traced::{LIGHT_SPREAD, lean},
 };
 use bytemuck::{Pod, Zeroable};
+use isogaze_core::graph::CancellationToken;
+pub use loader::{LoadedPicture, SceneLoader, TurningCost};
 use pipelines::Pipelines;
-use scene::GpuScene;
+use scene::{GpuScene, Loading, SceneBuffers};
 use std::sync::{
     Arc, Weak,
     atomic::{AtomicBool, Ordering},
@@ -31,6 +34,8 @@ pub enum GpuError {
     TooLarge { bytes: u64, most: u64 },
     #[error("the graphics card stopped: {0}")]
     Device(String),
+    #[error("the upload to the graphics card was stopped")]
+    Stopped,
 }
 
 #[repr(C)]
@@ -185,12 +190,13 @@ struct Targets {
 pub struct GpuRenderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    pipelines: Pipelines,
+    pipelines: Arc<Pipelines>,
     frame: wgpu::Buffer,
     light: wgpu::Buffer,
     lights: wgpu::BindGroup,
     shadow: Option<wgpu::TextureView>,
-    scene: Option<(Weak<RenderSnapshot>, GpuScene)>,
+    scenes: Vec<(Weak<RenderSnapshot>, GpuScene)>,
+    current: usize,
     targets: Option<Targets>,
     is_lost: Arc<AtomicBool>,
 }
@@ -253,7 +259,16 @@ impl GpuRenderer {
         let is_lost = Arc::new(AtomicBool::new(false));
         let lost = Arc::clone(&is_lost);
         device.set_device_lost_callback(move |_, _| lost.store(true, Ordering::Release));
-        let pipelines = guarded(&device, || Ok(Pipelines::new(&device)))?;
+        let pipelines = Arc::new(guarded(&device, || Ok(Pipelines::new(&device)))?);
+        Ok(Self::with_pipelines(device, queue, pipelines, is_lost))
+    }
+
+    fn with_pipelines(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        pipelines: Arc<Pipelines>,
+        is_lost: Arc<AtomicBool>,
+    ) -> Self {
         let frame = scene::frame_buffer::<Frame>(&device);
         let light = scene::frame_buffer::<Frame>(&device);
         let lights = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -264,7 +279,7 @@ impl GpuRenderer {
                 resource: buffer.as_entire_binding(),
             }),
         });
-        Ok(Self {
+        Self {
             device,
             queue,
             pipelines,
@@ -272,10 +287,11 @@ impl GpuRenderer {
             light,
             lights,
             shadow: None,
-            scene: None,
+            scenes: Vec::new(),
+            current: 0,
             targets: None,
             is_lost,
-        })
+        }
     }
 
     pub fn is_lost(&self) -> bool {
@@ -291,7 +307,7 @@ impl GpuRenderer {
     }
 
     pub fn scene_bytes(&self) -> u64 {
-        self.scene.as_ref().map_or(0, |(_, scene)| scene.bytes)
+        self.scenes.iter().map(|(_, scene)| scene.bytes).sum()
     }
 
     pub fn has_size(&self, size: [usize; 2]) -> bool {
@@ -393,7 +409,7 @@ impl GpuRenderer {
             pass.set_pipeline(&self.pipelines.pick_triangles);
             pass.draw(first_vertex(scene, style)..scene.triangles * 3, 0..1);
             pass.set_pipeline(&self.pipelines.pick_points);
-            pass.draw(0..scene.points * 6, 0..1);
+            pass.draw(0..scene.shown_points(style) * 6, 0..1);
         }
         let bytes = self.read_texture(encoder, &order, [1, 1])?;
         let primitive = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
@@ -424,32 +440,51 @@ impl GpuRenderer {
     }
 
     fn current_scene(&self) -> Result<&GpuScene, GpuError> {
-        self.scene
-            .as_ref()
+        self.scenes
+            .get(self.current)
             .map(|(_, scene)| scene)
             .ok_or_else(|| GpuError::Device("the model is not on the graphics card".into()))
     }
 
     fn upload(&mut self, snapshot: &Arc<RenderSnapshot>) -> Result<(), GpuError> {
-        let is_current = self
-            .scene
-            .as_ref()
-            .is_some_and(|(known, _)| std::ptr::eq(known.as_ptr(), Arc::as_ptr(snapshot)));
-        if is_current {
+        let known = self
+            .scenes
+            .iter()
+            .position(|(known, _)| std::ptr::eq(known.as_ptr(), Arc::as_ptr(snapshot)));
+        if let Some(index) = known {
+            self.current = index;
             return Ok(());
         }
-        self.scene = None;
+        self.scenes.clear();
+        let buffers = guarded(&self.device, || {
+            Loading {
+                device: &self.device,
+                queue: &self.queue,
+                cancellation: &CancellationToken::default(),
+            }
+            .scene(snapshot)
+        })?;
+        self.add_scene(snapshot, buffers)
+    }
+
+    fn add_scene(
+        &mut self,
+        snapshot: &Arc<RenderSnapshot>,
+        buffers: SceneBuffers,
+    ) -> Result<(), GpuError> {
         let scene = guarded(&self.device, || {
-            GpuScene::upload(
+            GpuScene::new(
                 (&self.device, &self.queue),
                 (&self.pipelines.scene_layout, &self.pipelines.volume_layout),
                 [&self.frame, &self.light],
                 wgpu::BufferSize::new(size_of::<Frame>() as u64)
                     .ok_or_else(|| GpuError::Device("the frame has no size".into()))?,
                 snapshot,
+                buffers,
             )
         })?;
-        self.scene = Some((Arc::downgrade(snapshot), scene));
+        self.current = self.scenes.len();
+        self.scenes.push((Arc::downgrade(snapshot), scene));
         Ok(())
     }
 
@@ -582,7 +617,8 @@ impl GpuRenderer {
     }
 
     fn draw_sample(&self, style: &ViewStyle, sample: u32, has_surfaces: bool, shows_axes: bool) {
-        let (Some(targets), Some((_, scene))) = (&self.targets, &self.scene) else {
+        let (Some(targets), Some((_, scene))) = (&self.targets, self.scenes.get(self.current))
+        else {
             return;
         };
         let mut encoder = self.device.create_command_encoder(&Default::default());
@@ -605,9 +641,9 @@ impl GpuRenderer {
             );
             pass.set_bind_group(0, &scene.group, &[]);
             pass.set_pipeline(&self.pipelines.solid_lines);
-            pass.draw(0..scene.lines * 6, 0..1);
+            pass.draw(0..scene.shown_lines(style) * 6, 0..1);
             pass.set_pipeline(&self.pipelines.solid_points);
-            pass.draw(0..scene.points * 6, 0..1);
+            pass.draw(0..scene.shown_points(style) * 6, 0..1);
         }
         if (has_surfaces || scene.volume.is_some())
             && let Some(layers) = &targets.layers
@@ -778,9 +814,9 @@ impl GpuRenderer {
                 pass.set_pipeline(&self.pipelines.peel_triangles);
                 pass.draw(first_vertex(scene, style)..scene.triangles * 3, 0..1);
                 pass.set_pipeline(&self.pipelines.peel_points);
-                pass.draw(0..scene.points * 6, 0..1);
+                pass.draw(0..scene.shown_points(style) * 6, 0..1);
                 pass.set_pipeline(&self.pipelines.peel_lines);
-                pass.draw(0..scene.lines * 6, 0..1);
+                pass.draw(0..scene.shown_lines(style) * 6, 0..1);
             }
             march(encoder, last, &self.pipelines.march_to_layer);
             let mut pass = begin(encoder, &[(&layers.front, wgpu::LoadOp::Load)], None);

@@ -138,6 +138,7 @@ impl RenderSnapshot {
             opacity,
             line_width,
             layer,
+            cancellation: None,
         };
         let mut mesh = request.build();
         if let LineLook::Tubes { radius } = style.lines {
@@ -174,11 +175,7 @@ impl RenderSnapshot {
                 vertex: point.vertex + first,
                 ..point
             }));
-        self.estimated_bytes = self.triangles.len() * size_of::<RenderTri>()
-            + self.vertices.len() * size_of::<[f32; 3]>()
-            + self.edges.len() * size_of::<crate::RenderEdge>()
-            + (self.glyphs.len() + self.overlay_edges.len()) * size_of::<crate::RenderSegment>()
-            + self.points.len() * size_of::<crate::RenderPoint>();
+        self.count_bytes();
     }
 }
 
