@@ -709,6 +709,43 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_project_holds_the_displayed_time() {
+        let folder = Folder::new("app-time");
+        let series =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/time-series");
+        for entry in std::fs::read_dir(series).unwrap() {
+            let entry = entry.unwrap();
+            std::fs::copy(entry.path(), folder.0.join(entry.file_name())).unwrap();
+        }
+        let source = isogaze_core::workflow::open_source(folder.0.join("f-time.pvd")).unwrap();
+        let project = default_project_for_source(&source, folder.manifest()).unwrap();
+        project.save_atomic(folder.manifest()).unwrap();
+        let mut app = opened(&folder);
+        let before = app.time.display_state().displayed_index;
+
+        let frame = app.time.request_index(2).map(|(index, _, id)| (index, id));
+        app.run_pipeline_with_options(app.requested_quality, frame, Duration::ZERO, "Step".into());
+        settle(&mut app);
+        let shown = app.time.display_state();
+        assert_ne!(shown.displayed_index, before);
+        assert!(app.has_unsaved_work());
+        app.trigger_save_project();
+        settle(&mut app);
+        assert!(!app.has_unsaved_work());
+        assert_eq!(folder.stored().selected_time, shown.displayed_time);
+        assert_eq!(
+            Some(folder.stored().selected_frame_index),
+            shown.displayed_index
+        );
+
+        let reopened = opened(&folder);
+        assert_eq!(
+            reopened.time.display_state().displayed_time,
+            shown.displayed_time
+        );
+    }
+
+    #[test]
     fn an_edit_made_while_a_save_runs_stays_unsaved() {
         let folder = Folder::new("app-edit-during-save");
         folder.save("saved");

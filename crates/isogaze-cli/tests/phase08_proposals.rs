@@ -4,7 +4,10 @@ mod mcp;
 mod terminal;
 
 use isogaze_core::{journal::append_relink, project::PreviewProject};
-use isogaze_desktop::project_persistence::{inspect_health, recover_project};
+use isogaze_desktop::{
+    project_persistence::{inspect_health, recover_project},
+    project_review::{EngineerDecision, decide_proposal},
+};
 use isogaze_pipeline::{
     Docker, ProposalError, ProposalStore, SolveError, Solver, StageStore, Template,
 };
@@ -797,6 +800,85 @@ impl Killed {
         command.args(REJECT);
         command
     }
+}
+
+#[test]
+fn the_desktop_names_the_command_that_settles_a_conflict() {
+    for (keep, state) in [("current", "abandoned"), ("approved", "applied")] {
+        let killed = Killed::put_back(3..4, 2);
+        let manifest = &killed.design.project.manifest;
+        let found = texts(&killed.design);
+        let shown = recover_project(manifest).unwrap_err();
+        assert!(shown.contains("not complete"), "{shown}");
+        assert!(texts(&killed.design) == found);
+
+        let health = inspect_health(manifest);
+        assert!(health.recoverable.is_empty(), "{health:?}");
+        let [problem] = &health.problems[..] else {
+            panic!("{health:?}")
+        };
+        assert!(problem.contains("--keep approved"), "{problem}");
+        let start = problem.find("isogaze proposal resolve").unwrap();
+        let end = problem[start..].find(". To write").unwrap();
+        let named = problem[start..start + end]
+            .replacen("isogaze", env!("CARGO_BIN_EXE_isogaze"), 1)
+            .replace("--keep current", &format!("--keep {keep}"));
+        let mut shell = Command::new("/bin/sh");
+        shell
+            .args(["-c", &named])
+            .env("ISOGAZE_STATE_DIR", killed.design.path("engineer-state"));
+        let (resolved, shown) = terminal::converse(&mut shell, terminal::requested_code);
+        assert!(resolved, "{shown}");
+        assert_eq!(killed.design.state(&killed.resize), state);
+        let health = inspect_health(manifest);
+        assert!(health.problems.is_empty(), "{health:?}");
+        assert!(health.recoverable.is_empty(), "{health:?}");
+    }
+}
+
+#[test]
+fn an_unreadable_record_blocks_decisions_and_recovery_in_the_desktop() {
+    let killed = Killed::approval_with(1..3);
+    let design = &killed.design;
+    let manifest = &design.project.manifest;
+    let other = ProposalStore::new(manifest)
+        .unwrap()
+        .read(&killed.other.parse().unwrap())
+        .unwrap();
+    let record = design.path(&format!("project.json.proposals/{}.json", killed.resize));
+    let stored = fs::read(&record).unwrap();
+    fs::write(&record, "damaged").unwrap();
+    let before = texts(design);
+    let health = inspect_health(manifest);
+    assert!(
+        health
+            .problems
+            .iter()
+            .any(|text| text.contains(&killed.resize)),
+        "{health:?}"
+    );
+    for decision in [
+        EngineerDecision::Approve { reason: None },
+        EngineerDecision::Reject {
+            reason: "Not needed".into(),
+        },
+    ] {
+        let refused = decide_proposal(manifest, &other, "A. Engineer", &decision).unwrap_err();
+        assert!(
+            refused.contains("not a readable proposal record"),
+            "{refused}"
+        );
+    }
+    let refused = recover_project(manifest).unwrap_err();
+    assert!(
+        refused.contains("not a readable proposal record"),
+        "{refused}"
+    );
+    assert_eq!(design.state(&killed.other), "pending");
+    assert!(texts(design) == before);
+    fs::write(&record, stored).unwrap();
+    recover_project(manifest).unwrap();
+    killed.require_settled("applied", &killed.after);
 }
 
 #[test]

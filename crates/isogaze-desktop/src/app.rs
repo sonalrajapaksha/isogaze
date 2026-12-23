@@ -5051,6 +5051,95 @@ mod tests {
     }
 
     #[test]
+    fn the_keyboard_moves_between_several_proposals() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let ids = ["p-0001", "p-0002", "p-0003"];
+        let mut panel = ProposalReviewState::default();
+        panel.apply_loaded(LoadedProposals {
+            path: "/p/project.json".into(),
+            proposals: ids
+                .map(|id| crate::proposal_review_panel::ProposalView {
+                    proposal: isogaze_pipeline::Proposal {
+                        id: id.parse().unwrap(),
+                        rationale: format!("rationale of {id}"),
+                        ..pending_proposal()
+                    },
+                    staleness: isogaze_pipeline::Staleness::default(),
+                })
+                .to_vec(),
+            ..Default::default()
+        });
+        panel.engineer_input = "ada".into();
+        let frame = |panel: &mut ProposalReviewState, pressed: Option<(egui::Key, bool)>| {
+            let mut raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(720.0, 2000.0),
+                )),
+                ..Default::default()
+            };
+            raw.events
+                .extend(pressed.map(|(key, backwards)| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: if backwards {
+                        egui::Modifiers::SHIFT
+                    } else {
+                        egui::Modifiers::NONE
+                    },
+                }));
+            let mut output = ctx.run_ui(raw, |ui| {
+                let ctx = ui.ctx().clone();
+                let action = panel.ui(ui, &ctx);
+                assert_eq!(action, ProposalReviewAction::None);
+            });
+            output.textures_delta.clear();
+            let update = output.platform_output.accesskit_update.unwrap();
+            let focused = update
+                .nodes
+                .iter()
+                .find(|(id, _)| *id == update.focus)
+                .and_then(|(_, node)| node.label())
+                .unwrap_or_default()
+                .to_owned();
+            let text: String = collect_text_rects(&output.shapes)
+                .into_iter()
+                .map(|(text, _)| text + "\n")
+                .collect();
+            (focused, text)
+        };
+        frame(&mut panel, None);
+        for (target, backwards, key) in [
+            ("p-0002", false, egui::Key::Space),
+            ("p-0003", false, egui::Key::Enter),
+            ("p-0002", true, egui::Key::Enter),
+            ("p-0001", true, egui::Key::Space),
+        ] {
+            panel.confirm_approve = true;
+            panel.confirmed_target = Some(("/p/project.json".into(), pending_proposal(), false));
+            panel.decision_reason_input = "reason for another proposal".into();
+            let steps = (0..30).position(|_| {
+                frame(&mut panel, Some((egui::Key::Tab, backwards)));
+                let (focused, _) = frame(&mut panel, None);
+                focused.starts_with(&format!("Proposal {target}"))
+            });
+            assert!(steps.is_some(), "the keyboard never reached {target}");
+            frame(&mut panel, Some((key, false)));
+            let (_, text) = frame(&mut panel, None);
+            assert_eq!(panel.selected_proposal_id, Some(target.parse().unwrap()));
+            for id in ids {
+                let shown = text.contains(&format!("rationale of {id}"));
+                assert_eq!(shown, id == target, "{text}");
+            }
+            assert!(!panel.confirm_approve && panel.confirmed_target.is_none());
+            assert!(panel.decision_reason_input.is_empty());
+        }
+    }
+
+    #[test]
     fn phase08_review_item10_keyboard_tab_and_space_drive_proposal_review() {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
@@ -5526,6 +5615,125 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn beam_report() -> isogaze_verify::VerificationReport {
+        let checks = [
+            (
+                "fea.convergence",
+                r#"{"residual_to_load_max":0.00001}"#,
+                "solver_converged:1 allowed_residual_norm:N equilibrium_residual_norm:N maximum_nodal_residual:N output_rounding_norm:N free_degrees_of_freedom:1",
+            ),
+            (
+                "fea.mesh-quality",
+                r#"{"maximum_aspect_ratio":20,"maximum_distortion":0.75,"minimum_scaled_jacobian":0.2}"#,
+                "minimum_scaled_jacobian:1 maximum_aspect_ratio:1 maximum_distortion:1",
+            ),
+            (
+                "fea.force-balance",
+                r#"{"relative":0.000101}"#,
+                "net_force_norm:N allowed_net_force_norm:N reaction.x:N applied_load.x:N net_force.x:N reaction.y:N applied_load.y:N net_force.y:N reaction.z:N applied_load.z:N net_force.z:N",
+            ),
+            (
+                "fea.physical-bounds",
+                r#"{"maximum_displacement_ratio":0.01}"#,
+                "maximum_displacement:m displacement_to_length:1 maximum_absolute_stress_component:Pa",
+            ),
+        ]
+        .map(|(id, thresholds, evidence)| isogaze_verify::ReportCheck {
+            id: id.into(),
+            version: 3,
+            method: "method".into(),
+            thresholds: serde_json::from_str(thresholds).unwrap(),
+            outcome: isogaze_verify::CheckOutcome {
+                verdict: isogaze_verify::Verdict::Pass,
+                reason: "The solver completed and the equilibrium residual computed by Isogaze is within the declared tolerance limit.".into(),
+                evidence: evidence
+                    .split(' ')
+                    .map(|item| item.split_once(':').unwrap())
+                    .map(|(quantity, unit)| isogaze_verify::Evidence {
+                        quantity: quantity.into(),
+                        unit: unit.into(),
+                        value: Some(-0.0001390625),
+                    })
+                    .collect(),
+            },
+        });
+        isogaze_verify::VerificationReport {
+            schema_version: 1,
+            kind: isogaze_verify::ResultKind::CalculixLinearCantilever,
+            result: isogaze_verify::ResultIdentity {
+                id: "result".into(),
+                source_sha256: "0".repeat(64),
+                source_generation: 1,
+                supporting_sha256: Default::default(),
+            },
+            provenance: isogaze_verify::SolverProvenance {
+                case_id: "46d7914cfca74f8d".repeat(4),
+                solver_version: "2.23".into(),
+            },
+            verdict: isogaze_verify::Verdict::Pass,
+            checks: checks.to_vec(),
+            coverage: isogaze_verify::Coverage {
+                not_applicable_checks: vec![],
+                limitations: vec!["Physical validation is outside coverage.".into()],
+            },
+            plots: vec![],
+            mesh_quality_override: None,
+        }
+    }
+
+    #[test]
+    fn a_whole_beam_report_has_no_overlapping_or_cut_text() {
+        let mut panel = VerificationPanelState::default();
+        panel.apply_report(
+            "/p/project.json".into(),
+            Ok(beam_report()),
+            isogaze_pipeline::ResultCurrency::Current,
+        );
+        let mut overlapping = Vec::new();
+        let mut cut = Vec::new();
+        for width in [420.0, 560.0, 720.0, 1100.0] {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 6000.0));
+            let ctx = egui::Context::default();
+            let mut texts = Vec::new();
+            for _ in 0..3 {
+                let raw = egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(raw, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let ctx = ui.ctx().clone();
+                        let _ = panel.ui(ui, &ctx);
+                    });
+                });
+                output.textures_delta.clear();
+                texts = collect_text_rects(&output.shapes);
+            }
+            for (index, (text, rect)) in texts.iter().enumerate() {
+                if rect.max.x > screen.max.x {
+                    cut.push(format!("{width}: {text}"));
+                }
+                for (other, found) in &texts[index + 1..] {
+                    let shared = rect.intersect(*found);
+                    if shared.width() > 1.5 && shared.height() > 1.5 {
+                        overlapping.push(format!("{width}: {text} / {other}"));
+                    }
+                }
+            }
+            let reasons = texts
+                .iter()
+                .filter(|(text, _)| text.contains("within the declared tolerance limit"))
+                .count();
+            if reasons != 4 {
+                cut.push(format!("{width}: {reasons} of 4 reasons are visible"));
+            }
+        }
+        assert!(
+            overlapping.is_empty() && cut.is_empty(),
+            "overlapping: {overlapping:#?}\ncut: {cut:#?}"
+        );
     }
 
     fn drawn_text(draw: impl FnMut(&mut egui::Ui)) -> String {
