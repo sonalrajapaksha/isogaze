@@ -59,8 +59,9 @@ A face between two cells that has the chosen value at every corner counts once. 
 Choose a preset from the color-map menu. Color settings control the scale,
 range, reversal, discrete steps, and colors for missing, below-range and
 above-range values. Data range includes all tuples in the displayed dataset.
-Visible data uses the tuples represented by the render sample, including the
-retained side and matching cut samples when a slice opens the model. All time
+Visible data uses the full mesh in an exact view, including the retained side
+and matching cut samples when a slice opens the model. A decimated preview
+labels the visible range as sampled. All time
 steps combines the finite bounds of the selected field and component across
 loaded frames. Custom range uses the entered bounds. A logarithmic scale
 requires strictly positive bounds and data; otherwise the legend reports the

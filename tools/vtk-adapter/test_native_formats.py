@@ -150,6 +150,7 @@ class NativeFormats(unittest.TestCase):
                 ("stl", vtk.vtkSTLWriter, vtk.vtkSTLReader, False),
                 ("stl", vtk.vtkSTLWriter, vtk.vtkSTLReader, True),
                 ("ply", vtk.vtkPLYWriter, vtk.vtkPLYReader, False),
+                ("ply", vtk.vtkPLYWriter, vtk.vtkPLYReader, True),
                 ("obj", vtk.vtkOBJWriter, None, False),
             ):
                 with self.subTest(extension=extension, binary=binary):
@@ -177,13 +178,17 @@ class NativeFormats(unittest.TestCase):
                         self.assertEqual(result.GetNumberOfPoints(), 3)
                         self.assertEqual(result.GetNumberOfCells(), 1)
                         self.assertEqual(result.GetBounds(), (0, 1, 0, 1, 0, 0))
-            vtu = tmp / "output.vtu"
-            run("convert", tmp / "input.obj", vtu)
-            reader = vtk.vtkXMLUnstructuredGridReader()
-            reader.SetFileName(str(vtu))
-            reader.Update()
-            self.assertEqual(reader.GetOutput().GetCellType(0), 5)
-            self.assertEqual(reader.GetOutput().GetBounds(), (0, 1, 0, 1, 0, 0))
+            for extension, factory in (
+                ("vtu", vtk.vtkXMLUnstructuredGridReader),
+                ("vtp", vtk.vtkXMLPolyDataReader),
+            ):
+                destination = tmp / f"output.{extension}"
+                run("convert", tmp / "input.obj", destination)
+                reader = factory()
+                reader.SetFileName(str(destination))
+                reader.Update()
+                self.assertEqual(reader.GetOutput().GetCellType(0), 5)
+                self.assertEqual(reader.GetOutput().GetBounds(), (0, 1, 0, 1, 0, 0))
 
 
 if __name__ == "__main__":

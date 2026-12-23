@@ -19,3 +19,33 @@ This section stays as the design reference for backlog work. Live streaming and 
 Submit versioned execution plans through Slurm/PBS adapters with explicit rank/CPU/GPU/wall-time quotas. Declare partition mapping, ownership, halos, global reductions and local/global phases by operator. Validate partition interface and serial reference equality before adding load balancing or compositing. For rank failure or cancel, ensure collectives and scheduler reach terminal state and use checkpoint/restart when available. Document support at tested rank sizes and cluster setups using B13.
 
 Integrate with Catalyst/Conduit-compatible APIs or a documented adapter. Negotiate C ABI and frame schemas. Declare ownership/lifetime of buffers, transfer/copy, synchronous/asynchronous behavior, allowed overhead, time limits and drop/block policy. Support controlled trigger extracts, frame replay and representative C/C++/Fortran/Python integration examples. Validate bounded simulation overhead and scientific coverage independently.
+
+## Running a partition plan
+
+`isogaze partition PLAN.json` runs the bounded subset in [ADR 0008](../architecture/decisions/0008-partitioned-execution.md).
+A minimal plan joins two local inputs with explicitly assigned global point IDs.
+
+```json
+{
+  "version": 1,
+  "partitions": [
+    {"source": "partition-0.vtu"},
+    {"source": "partition-1.vtu"}
+  ],
+  "filters": [],
+  "global_filters": [],
+  "statistics": [{"name": "pressure", "association": "point"}],
+  "output": "joined.vtu"
+}
+```
+
+Set `filters` to a chain of cell thresholds using the saved filter schema.
+Use `global_filters` for other filters after shared point reconciliation.
+These chains each start from source node 1. The final node must produce
+a dataset. Use `surface_integrals` for selected scalar fields on a surface
+and `picture` with `path`, `width` and `height` for a depth-composited PNG.
+
+Add `"ssh":{"command":["ssh","-o","BatchMode=yes"],"host":"engineer@worker1","executable":"/usr/local/bin/isogaze"}`
+to an entry to run it on a nominated host. Use the source path as seen by
+that host and the same Isogaze protocol version on all workers.
+Several real computers were not tested.

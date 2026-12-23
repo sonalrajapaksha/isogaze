@@ -116,12 +116,12 @@ class Compatibility(unittest.TestCase):
             parent = pathlib.Path(parent)
             for extension, point_count, volume in (
                 ("tec", 3, False), ("xdmf", 3, False), ("case", 3, False),
-                ("p3d", 8, True), ("cas", 4, True), ("cgns", 4, True), ("nc", 27, True),
+                ("xmf", 3, False), ("p3d", 8, True), ("cas", 4, True), ("cgns", 4, True), ("nc", 27, True),
             ):
                 with self.subTest(extension=extension):
                     path = parent / f"input.{extension}"
-                    if extension in TEXT:
-                        path.write_text(TEXT[extension])
+                    if extension in TEXT or extension == "xmf":
+                        path.write_text(TEXT["xdmf" if extension == "xmf" else extension])
                     else:
                         {"case": write_ensight, "cgns": write_cgns, "nc": write_netcdf}[extension](path)
                     inspected = run("inspect", path)

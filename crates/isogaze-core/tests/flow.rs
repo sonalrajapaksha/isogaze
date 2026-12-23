@@ -450,3 +450,32 @@ fn temporal_geometry_returns_points_and_lines_at_requested_time() {
     let exited = trace_geometry_at(1, &releases, 2.25, TraceDisplay::Particles).unwrap();
     assert!(exited.points.is_empty());
 }
+
+#[test]
+fn steady_particles_sample_signed_streamline_time() {
+    use isogaze_core::flow::SteadyParticleTrack;
+    let mesh = one_cell(
+        HEX.to_vec(),
+        12,
+        vec![velocity(Association::Cell, [[1., 0., 0.]])],
+    );
+    let (lines, _) = streamlines(
+        &mesh,
+        Association::Cell,
+        "velocity_m_s",
+        Seeds::Point([0.5; 3]),
+        TraceOptions::default(),
+        || false,
+    )
+    .unwrap();
+    let playback = SteadyParticleTrack::new(&lines).unwrap();
+    let [first, last] = playback.interval();
+    assert!(first < -0.49 && last > 0.49);
+    for time in [-0.31, -0.11, 0.0, 0.15, 0.41] {
+        let frame = playback.geometry_at(time).unwrap();
+        assert_eq!(&*frame.cells.types, &[1]);
+        assert!((frame.points[0][0] - (0.5 + time)).abs() < 1e-12);
+    }
+    assert!(playback.positions(last + 0.01).is_empty());
+    assert!(playback.positions(f64::NAN).is_empty());
+}

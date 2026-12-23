@@ -98,16 +98,29 @@ impl DesktopTabViewer<'_> {
                 if ui_control(ui, "Slice", ControlKind::Key, true).clicked() {
                     self.actions.add_filter = Some("slice");
                 }
-                let can_trace = self.active_dataset.is_some_and(|mesh| {
-                    super::streamlines::velocity_field(mesh).is_some()
-                        && mesh
-                            .cells
-                            .types
-                            .iter()
-                            .any(|kind| matches!(kind, 10 | 12..=14))
-                });
+                let selected = self.outline.selected_node_ref();
+                let rerun = selected
+                    .is_some_and(|node| matches!(node.operation, Operation::Streamlines { .. }));
+                let trace_input = selected
+                    .and_then(|node| {
+                        self.committed_outputs
+                            .and_then(|snapshot| snapshot.output.get(&node.id))
+                            .and_then(ExecutionOutput::dataset)
+                    })
+                    .or(self.active_dataset);
+                let can_trace = rerun
+                    || trace_input.is_some_and(|mesh| {
+                        super::streamlines::velocity_field(mesh).is_some()
+                            && mesh
+                                .cells
+                                .types
+                                .iter()
+                                .any(|kind| matches!(kind, 10 | 12..=14))
+                    });
                 if ui_control(ui, "Streamlines", ControlKind::Key, can_trace).clicked() {
-                    self.actions.add_filter = Some("streamlines");
+                    if !rerun {
+                        self.actions.add_filter = Some("streamlines");
+                    }
                     self.actions.run_quality = Some(RenderQuality::Exact);
                 }
                 let bends = shown
@@ -214,6 +227,17 @@ impl DesktopTabViewer<'_> {
             }
         });
 
+        ui.horizontal_wrapped(|ui| {
+            self.ui_steady_playback(ui);
+            if self
+                .render_snapshot
+                .is_some_and(|snap| snap.visible_color_range_is_sampled())
+            {
+                ui.label("Visible range (sampled preview)");
+            }
+        });
+        self.ui_color_settings(ui);
+
         if let Some(tex) = self.texture {
             let avail = ui.available_size().max(egui::vec2(120.0, 120.0));
             let resp = ui.add(
@@ -314,6 +338,9 @@ impl DesktopTabViewer<'_> {
                 let position = resp.rect.min + egui::vec2(x, y);
                 ui.painter_at(resp.rect)
                     .circle_stroke(position, 7.0, (2.0, palette.accent));
+            }
+            if let Some(snapshot) = self.render_snapshot {
+                self.paint_steady_particles(ui, resp.rect, snapshot);
             }
             let [width, height] = tex.size;
             if width >= 80 && height >= 80 {
