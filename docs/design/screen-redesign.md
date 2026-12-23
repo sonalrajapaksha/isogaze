@@ -1,5 +1,7 @@
 # Screen layouts and action inventory
 
+[Stage 2 integration and verification plan](stage-2-plan.md)
+
 ## Composition studies
 
 Stage 1 uses an illustrative elbow flow model. The three studies are native 1280 × 800 renders in `design-screenshots/studies/`. The chosen composition is **Side bay** with the wide transport console from **Bench console**.
@@ -26,9 +28,9 @@ The final light and dark captures cover 1280 × 800 and 720 × 640 logical point
 | `commands` | Centered picker, query at top, shortcut text aligned with each result. | Same hierarchy and a single vertical result list. Cmd/Ctrl+K and Escape retain the existing focus return behavior. |
 | `open` | Centered source picker with path, reader detection, Open and OS Picker, then recent/missing paths. | Path wraps to a dedicated line when necessary. Recent and missing paths can scroll in the dialog. |
 | `pipeline-status` | Ordered stage records with signature, time, reuse and reason, then selected stage evidence. | The same table preserves its column edges. Reason wraps within its cell. State and currency stay ahead of historical details. |
-| `verification-report` | Check, Value, Limit, Unit and Reason share one table. Evidence expands below the selected check. | The five columns remain together. Reason wraps within a vertically centered cell, with no horizontal scroll. |
+| `verification-report` | Check, Value, Limit, Unit and Reason share one table. Selected check evidence occupies the right column at wide sizes and follows the table at compact sizes. | The five columns remain together. Reason wraps within a vertically centered cell, with no horizontal scroll. |
 | `iteration-comparison` | Named baseline and candidate paths, currency above comparison, then two aligned data tables. | Paths and loading controls stay paired. The same columns retain A, B, delta, unit and status. |
-| `agent-review` | Proposal and provenance above complete change table, then engineer decision and journal. | Full-width rows keep before, after and unit aligned with the rationale. Evidence and decision scroll together. |
+| `agent-review` | Proposal and provenance above the complete change table. The engineer decision occupies the right column and the journal follows both. | Full-width rows keep before, after and unit aligned with the rationale. Evidence and decision scroll together. |
 | `gallery` | Eight control states side-by-side with notice and numeric specimens below. | Four control state columns per group, with notices wrapping persistently. |
 
 ## Existing actions and accessible names
@@ -54,7 +56,7 @@ Text-only controls keep their visible label as the fallback accessible name. Pre
 | Verification Report | Reload verification report, `Overall verification verdict: {display_verdict}`, check selection named `Check {id}, {verdict}, value {value}, limit {limit}, units {unit}, reason {reason}` | Header and state readout, selection in table or wrapped check record. Use displayed currency in accessible verdicts so a historical value cannot be announced as current. |
 | Iteration Comparison | Swap baseline and candidate iterations, Set iteration A to current project, Set iteration B to current project, Iteration A project path, Load iteration A project, Iteration B project path, Load iteration B project, Show changed inputs only | Header swap, paired path forms and comparison filter above data. |
 | Comparison rows | `Input {label}, status {status}`, `Result {definition and quantity}, status {status}` | Preserve text labels and add existing value/unit/status evidence in the rendered row. |
-| Agent Review | Refresh proposals and agent journal, `Proposal {id}, {state}, submitted by {client}`, Show full rationale / Collapse rationale, Engineer name for proposal decision, Decision reason, Confirm proposal approval, Approve selected proposal, Reject selected proposal; journal entries carry the full displayed line as name | Proposal list, complete rationale and changes, decision form and journal in reading order. Decision reason is optional unless existing business rules require it. |
+| Agent Review | Refresh proposals and agent journal, `Proposal {id}, {state}, submitted by {client}`, Show full rationale / Collapse rationale, Engineer name for proposal decision, Decision reason, Confirm proposal approval, Approve selected proposal, Reject selected proposal; journal entries carry the full displayed line as name | Proposal list, complete rationale and changes, decision form and journal in reading order. A reason is optional for approval and required for rejection. Keep blocked actions outlined with a nearby explanation. |
 
 ## Keyboard routes
 

@@ -3,8 +3,10 @@ mod review;
 mod specimens;
 mod workspace;
 
-use eframe::egui::{self, Frame, Margin, RichText, Stroke, Ui};
-use isogaze_desktop::design::{Control, ControlState, Metrics, Palette, Theme};
+use eframe::egui::{self, Frame, Margin, Stroke, Ui};
+use isogaze_desktop::design::{
+    Control, ControlState, Metrics, Palette, Theme, display_shortcut, emphasis_label,
+};
 use isogaze_desktop::workspace::{PaletteCommand, filter_palette_commands};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,19 +131,22 @@ pub fn draw(ui: &mut Ui, screen: Screen, theme: Theme) {
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
-                    .show(ui, |ui| match screen {
-                        Screen::Catalog => instrument::catalog(ui, p),
-                        Screen::Pipeline => workspace::pipeline_page(ui, p),
-                        Screen::Inspector => workspace::inspector_page(ui, p),
-                        Screen::Plot => instrument::plot(ui, p, compact),
-                        Screen::Analysis => instrument::analysis(ui, p),
-                        Screen::Status => review::status(ui, p, compact),
-                        Screen::Report | Screen::Grid => {
-                            review::report(ui, p, compact, screen == Screen::Grid)
+                    .show(ui, |ui| {
+                        ui.set_max_width(ui.available_width().min(1152.0));
+                        match screen {
+                            Screen::Catalog => instrument::catalog(ui, p),
+                            Screen::Pipeline => workspace::pipeline_page(ui, p),
+                            Screen::Inspector => workspace::inspector_page(ui, p),
+                            Screen::Plot => instrument::plot(ui, p, compact),
+                            Screen::Analysis => instrument::analysis(ui, p),
+                            Screen::Status => review::status(ui, p, compact),
+                            Screen::Report | Screen::Grid => {
+                                review::report(ui, p, compact, screen == Screen::Grid)
+                            }
+                            Screen::Compare => review::compare(ui, p, compact),
+                            Screen::Agent => review::agent(ui, p, compact),
+                            _ => unreachable!(),
                         }
-                        Screen::Compare => review::compare(ui, p, compact),
-                        Screen::Agent => review::agent(ui, p, compact),
-                        _ => unreachable!(),
                     });
             });
     }
@@ -176,7 +181,7 @@ fn buttons(ui: &mut Ui, colors: Palette, labels: &[&str]) {
 
 fn group(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
     ui.add_space(Metrics::GAP);
-    ui.label(RichText::new(title).size(Metrics::SECTION).strong());
+    emphasis_label(ui, title, Metrics::SECTION);
     ui.separator();
     add(ui);
 }
@@ -251,7 +256,7 @@ fn commands(ui: &Ui, colors: Palette) {
                             chosen = Some(item.command);
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.monospace(item.shortcut)
+                            ui.monospace(display_shortcut(ui.ctx(), item.shortcut))
                         });
                     });
                 }

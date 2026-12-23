@@ -16,7 +16,10 @@ pub fn study(ui: &mut Ui, screen: Screen, p: Palette) {
                 ui.separator();
                 ui.label("Elbow flow");
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label("Commands   Ctrl/Cmd+K");
+                    ui.label(format!(
+                        "Commands   {}",
+                        isogaze_desktop::design::display_shortcut(ui.ctx(), "Ctrl/Cmd+K")
+                    ));
                     ui.separator();
                     ui.label("Workspace");
                 });
@@ -140,7 +143,7 @@ use eframe::egui::{Id, Rect, Sense, pos2, vec2};
 use egui_dock::{DockArea, DockState, TabViewer};
 use isogaze_desktop::design::{
     Calibration, CellKind, Column, Control, ControlKind, ControlState, Metrics, Theme, data_table,
-    focus_ring, section,
+    display_shortcut, emphasis_label, field_label, focus_ring, section,
 };
 
 use super::{field, group, select_screen};
@@ -209,18 +212,19 @@ pub fn command_bar(ui: &mut Ui, p: Palette, theme: Theme, scene: bool, compact: 
                 });
                 if scene {
                     ui.separator();
-                    key(ui, p, "Undo").on_hover_text("Undo pipeline edit · Ctrl/Cmd+Z");
+                    key(ui, p, "Undo").on_hover_text(format!(
+                        "Undo pipeline edit · {}",
+                        display_shortcut(ui.ctx(), "Ctrl/Cmd+Z")
+                    ));
                     key(ui, p, "Save").on_hover_text("Save project");
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let shortcut = display_shortcut(ui.ctx(), "Ctrl/Cmd+K");
+                    let command_label = format!("Commands  {shortcut}");
                     if control(
                         ui,
                         p,
-                        if compact {
-                            "Commands"
-                        } else {
-                            "Commands  Ctrl/Cmd+K"
-                        },
+                        &command_label,
                         ControlKind::Quiet,
                         ControlState::Ready,
                     )
@@ -452,23 +456,38 @@ pub fn show(ui: &mut Ui, p: Palette, theme: Theme, compact: bool, show_tasks: bo
                 });
                 ui.add_space(5.0);
                 ui.horizontal_wrapped(|ui| {
-                    choice(ui, "Field", "Pressure", &["Pressure", "Velocity"]);
-                    choice(
-                        ui,
-                        "Representation",
-                        "Surface",
-                        &["Surface", "Wireframe", "Points"],
-                    );
-                    choice(
-                        ui,
-                        "Color map",
-                        "Color range",
-                        &["Viridis", "Grayscale", "Cool to warm"],
-                    );
-                    ui.separator();
-                    key(ui, p, "Slice").on_hover_text("Add Filter: Slice Plane");
-                    key(ui, p, "Probe [P]").on_hover_text("Pick Center Cell (Exact f64 Probe)");
-                    key(ui, p, "Reset [R]").on_hover_text("Reset Camera to Bounds");
+                    tool_group(ui, p, |ui| {
+                        choice(ui, "Field", "Pressure", &["Pressure", "Velocity"]);
+                        ui.separator();
+                        choice(
+                            ui,
+                            "Representation",
+                            "Surface",
+                            &["Surface", "Wireframe", "Points"],
+                        );
+                        ui.separator();
+                        choice(
+                            ui,
+                            "Color map",
+                            "Color range",
+                            &["Viridis", "Grayscale", "Cool to warm"],
+                        );
+                    });
+                    tool_group(ui, p, |ui| {
+                        tool_key(ui, p, "Slice").on_hover_text("Add Filter: Slice Plane");
+                        ui.separator();
+                        tool_key(ui, p, "Probe [P]")
+                            .on_hover_text("Pick Center Cell (Exact f64 Probe)");
+                    });
+                    tool_group(ui, p, |ui| {
+                        tool_key(ui, p, "Reset [R]").on_hover_text("Reset Camera to Bounds");
+                        ui.separator();
+                        if !compact {
+                            tool_key(ui, p, "Ortho [C]").on_hover_text("Toggle Camera Projection");
+                            ui.separator();
+                        }
+                        ui.menu_button("View", |ui| view_options(ui, p));
+                    });
                     if compact {
                         control(
                             ui,
@@ -477,14 +496,32 @@ pub fn show(ui: &mut Ui, p: Palette, theme: Theme, compact: bool, show_tasks: bo
                             ControlKind::Primary,
                             ControlState::Ready,
                         )
-                        .on_hover_text("Ctrl/Cmd+Enter");
-                    } else {
-                        key(ui, p, "Ortho [C]").on_hover_text("Toggle Camera Projection");
+                        .on_hover_text(display_shortcut(ui.ctx(), "Ctrl/Cmd+Enter"));
                     }
-                    ui.menu_button("View", |ui| view_options(ui, p));
                 });
             });
         });
+}
+
+fn tool_group(ui: &mut Ui, p: Palette, tools: impl FnOnce(&mut Ui)) {
+    Frame::new()
+        .fill(p.field)
+        .stroke(Stroke::new(1.0, p.edge))
+        .corner_radius(Metrics::CORNER)
+        .show(ui, |ui| {
+            let widgets = &mut ui.visuals_mut().widgets;
+            widgets.inactive.weak_bg_fill = p.field;
+            widgets.inactive.bg_stroke = Stroke::NONE;
+            widgets.hovered.bg_stroke = Stroke::NONE;
+            widgets.active.bg_stroke = Stroke::NONE;
+            widgets.open.bg_stroke = Stroke::NONE;
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.horizontal(tools);
+        });
+}
+
+fn tool_key(ui: &mut Ui, p: Palette, title: &str) -> egui::Response {
+    control(ui, p, title, ControlKind::Quiet, ControlState::Ready)
 }
 
 fn view_options(ui: &mut Ui, p: Palette) {
@@ -666,7 +703,7 @@ pub fn frame_fader(ui: &mut Ui, p: Palette, frame: &mut usize, width: f32, compa
 
 fn pipeline_controls(ui: &mut Ui, p: Palette, narrow: bool) {
     ui.horizontal(|ui| {
-        ui.strong("Execution");
+        emphasis_label(ui, "Execution", Metrics::BODY);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.label(
                 RichText::new("REV 011")
@@ -716,7 +753,7 @@ fn pipeline_controls(ui: &mut Ui, p: Palette, narrow: bool) {
             ControlKind::Primary,
             ControlState::Ready,
         )
-        .on_hover_text("Ctrl/Cmd+Enter");
+        .on_hover_text(display_shortcut(ui.ctx(), "Ctrl/Cmd+Enter"));
         control(ui, p, "Preview", ControlKind::Quiet, ControlState::Ready);
     });
     if !narrow {
@@ -825,7 +862,7 @@ fn aligned_values<const N: usize>(ui: &mut Ui, values: [(&str, &str); N]) {
     for (key, value) in values {
         ui.horizontal(|ui| {
             if !key.is_empty() {
-                ui.add_sized([74.0, 20.0], egui::Label::new(key).halign(Align::Min));
+                field_label(ui, key, vec2(74.0, 20.0));
             }
             ui.monospace(value);
         });

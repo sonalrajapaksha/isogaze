@@ -18,6 +18,7 @@ pub enum ControlKind {
     #[default]
     Quiet,
     Key,
+    Secondary,
     Tab,
     Segment,
     Tree,
@@ -70,9 +71,11 @@ impl Control<'_> {
                     visuals.disabled_alpha = 1.0;
                     widget.noninteractive.weak_bg_fill = colors.chassis;
                 }
+                let outlined = matches!(kind, ControlKind::Key | ControlKind::Secondary)
+                    || (kind == ControlKind::Primary && !enabled);
                 let (base_fill, edge) = match kind {
                     ControlKind::Primary if primary => (colors.accent, Stroke::NONE),
-                    ControlKind::Key => (colors.field, Stroke::new(1.0, colors.edge)),
+                    _ if outlined => (colors.field, Stroke::new(1.0, colors.edge)),
                     ControlKind::Segment => (colors.chassis, Stroke::NONE),
                     _ => (egui::Color32::TRANSPARENT, Stroke::NONE),
                 };
@@ -85,7 +88,7 @@ impl Control<'_> {
                 widget.inactive.bg_stroke = edge;
                 widget.hovered.bg_stroke = edge;
                 widget.active.bg_stroke = edge;
-                widget.noninteractive.bg_stroke = Stroke::NONE;
+                widget.noninteractive.bg_stroke = if outlined { edge } else { Stroke::NONE };
                 if primary {
                     widget.hovered.weak_bg_fill = colors.accent;
                     widget.active.weak_bg_fill = colors.ink;
@@ -95,10 +98,13 @@ impl Control<'_> {
                 if primary || (selected && kind != ControlKind::Segment) {
                     text = text.strong();
                 }
-                let button = egui::Button::new(text)
+                let mut button = egui::Button::new(text)
                     .selected(selected)
                     .frame(true)
                     .min_size(Vec2::splat(Metrics::CONTROL));
+                if !enabled && outlined {
+                    button = button.fill(colors.chassis).stroke(edge);
+                }
                 ui.add_enabled(enabled, button)
             })
             .inner;

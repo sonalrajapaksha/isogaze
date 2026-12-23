@@ -117,6 +117,9 @@ fn draw_cell(
     let x = x.max(cell.left());
     let position = pos2(x, cell.center().y - galley.size().y / 2.0);
     let overflow = galley.size().x > cell.right() - x + 0.5 || galley.size().y > cell.height();
+    if header || matches!(kind, CellKind::Label) {
+        painter.galley(position + vec2(0.29, 0.0), galley.clone(), ink);
+    }
     painter.galley(position, galley, ink);
     let response = ui.interact(cell, ui.next_auto_id(), Sense::hover());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
@@ -138,14 +141,29 @@ fn decimal_prefix(value: &str) -> Option<&str> {
 pub fn field_label(ui: &mut Ui, caption: &str, size: egui::Vec2) -> egui::Response {
     let (slot, response) = ui.allocate_exact_size(size, Sense::hover());
     let painter = ui.painter_at(slot);
-    painter.text(
-        slot.left_center(),
-        egui::Align2::LEFT_CENTER,
-        caption,
+    let ink = ui.visuals().text_color();
+    let galley = painter.layout_no_wrap(
+        caption.to_owned(),
         egui::TextStyle::Body.resolve(ui.style()),
-        ui.visuals().text_color(),
+        ink,
     );
+    let position = pos2(slot.left(), slot.center().y - galley.size().y / 2.0);
+    painter.galley(position + vec2(0.29, 0.0), galley.clone(), ink);
+    painter.galley(position, galley, ink);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, caption));
+    response
+}
+
+pub fn emphasis_label(ui: &mut Ui, label: &str, size: f32) -> egui::Response {
+    let mut font = egui::TextStyle::Body.resolve(ui.style());
+    font.size = size;
+    let ink = ui.visuals().text_color();
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, ink);
+    let (rect, response) = ui.allocate_exact_size(galley.size() + vec2(1.0, 0.0), Sense::hover());
+    ui.painter()
+        .galley(rect.min + vec2(0.29, 0.0), galley.clone(), ink);
+    ui.painter().galley(rect.min, galley, ink);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label));
     response
 }
 

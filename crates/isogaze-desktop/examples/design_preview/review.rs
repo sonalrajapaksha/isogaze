@@ -1,7 +1,7 @@
 use eframe::egui::{self, Frame, RichText, Ui};
 use isogaze_desktop::design::{
     CellKind, Column, Control, ControlKind, ControlState, Metrics, Notice, Palette, ResultCurrency,
-    Verdict, data_table,
+    Verdict, data_table, emphasis_label,
 };
 
 use super::{button, buttons, field, group};
@@ -50,7 +50,7 @@ fn heading(ui: &mut Ui, p: Palette, label: &str, detail: &str, action: &str) {
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             ui.label(RichText::new(detail).monospace().small().color(p.secondary));
-            ui.label(RichText::new(label).size(28.0).strong());
+            emphasis_label(ui, label, 28.0);
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             button(ui, p, action, ControlState::Ready);
@@ -168,7 +168,7 @@ pub fn status(ui: &mut Ui, p: Palette, _compact: bool) {
     });
 }
 
-pub fn report(ui: &mut Ui, p: Palette, _compact: bool, guides: bool) {
+pub fn report(ui: &mut Ui, p: Palette, compact: bool, guides: bool) {
     heading(
         ui,
         p,
@@ -183,6 +183,40 @@ pub fn report(ui: &mut Ui, p: Palette, _compact: bool, guides: bool) {
         Notice::verification(ResultCurrency::OutOfDate(reason), Verdict::Pass),
         reason,
     );
+    if compact || ui.available_width() < 1040.0 {
+        report_checks(ui, p, guides);
+        report_evidence(ui, p, guides);
+    } else {
+        paired(
+            ui,
+            |ui| report_checks(ui, p, guides),
+            |ui| report_evidence(ui, p, guides),
+        );
+    }
+}
+
+fn paired(ui: &mut Ui, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui)) {
+    let width = ui.available_width();
+    let right_width = 352.0;
+    let gutter = 20.0;
+    let left_width = width - right_width - gutter;
+    let start = ui.cursor().min;
+    let mut left_ui = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(
+        start,
+        egui::vec2(left_width, 0.0),
+    )));
+    left_ui.set_width(left_width);
+    left(&mut left_ui);
+    let mut right_ui = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(
+        start + egui::vec2(left_width + gutter, 0.0),
+        egui::vec2(right_width, 0.0),
+    )));
+    right_ui.set_width(right_width);
+    right(&mut right_ui);
+    ui.advance_cursor_after_rect(left_ui.min_rect().union(right_ui.min_rect()));
+}
+
+fn report_checks(ui: &mut Ui, p: Palette, guides: bool) {
     group(
         ui,
         if guides {
@@ -194,6 +228,9 @@ pub fn report(ui: &mut Ui, p: Palette, _compact: bool, guides: bool) {
             data_table(ui, p, &REPORT_COLUMNS, CHECKS, guides);
         },
     );
+}
+
+fn report_evidence(ui: &mut Ui, p: Palette, guides: bool) {
     group(ui, "Continuity residual · evidence", |ui| {
         measurements(
             ui,
@@ -213,9 +250,9 @@ fn measurements(ui: &mut Ui, p: Palette, rows: &[&[&str]], guides: bool) {
         ui,
         p,
         &[
-            column("Measurement", 320.0, CellKind::Label),
+            column("Measurement", 212.0, CellKind::Label),
             column("Value", 110.0, CellKind::Decimal(5)),
-            column("Unit", 230.0, CellKind::Unit),
+            column("Unit", 54.0, CellKind::Unit),
         ],
         rows,
         guides,
@@ -308,6 +345,24 @@ pub fn agent(ui: &mut Ui, p: Palette, compact: bool) {
         "Refine the mesh near the elbow to resolve the pressure drop with a smaller element size.",
     );
     ui.weak("/cases/elbow/project.json");
+    if compact || ui.available_width() < 1040.0 {
+        proposal_changes(ui, p);
+        engineer_decision(ui, p);
+    } else {
+        paired(
+            ui,
+            |ui| proposal_changes(ui, p),
+            |ui| engineer_decision(ui, p),
+        );
+    }
+    ui.add_space(Metrics::GAP);
+    ui.collapsing("Agent journal", |ui| {
+        ui.monospace("14:32:16  proposal_submit   Pending   worker/mesh-study");
+        ui.monospace("14:29:41  verify_report     Read      revision 011");
+    });
+}
+
+fn proposal_changes(ui: &mut Ui, p: Palette) {
     group(ui, "Proposed changes", |ui| {
         data_table(
             ui,
@@ -338,24 +393,48 @@ pub fn agent(ui: &mut Ui, p: Palette, compact: bool) {
             false,
         );
     });
+}
+
+fn engineer_decision(ui: &mut Ui, p: Palette) {
     group(ui, "Engineer decision", |ui| {
-        field(ui, "Engineer", "", if compact { 170.0 } else { 230.0 });
-        field(ui, "Reason", "", if compact { 240.0 } else { 360.0 });
+        field(ui, "Engineer", "", 206.0);
+        field(ui, "Reason", "", 206.0);
         ui.checkbox(&mut false, "I reviewed the complete changes and units");
-        ui.horizontal_wrapped(|ui| {
-            Control {
-                label: "Approve Proposal",
-                state: ControlState::Disabled,
-            }
-            .show_kind(ui, p, ControlKind::Primary);
-            button(ui, p, "Reject Proposal", ControlState::Disabled);
-        });
-        ui.weak("Enter your name and confirm review to approve. A reason is optional.");
-    });
-    ui.add_space(Metrics::GAP);
-    ui.collapsing("Agent journal", |ui| {
-        ui.monospace("14:32:16  proposal_submit   Pending   worker/mesh-study");
-        ui.monospace("14:29:41  verify_report     Read      revision 011");
+        for (label, kind, missing, accessible_name) in [
+            (
+                "Approve Proposal",
+                ControlKind::Primary,
+                "Enter your name and confirm the review.",
+                "Approve selected proposal",
+            ),
+            (
+                "Reject Proposal",
+                ControlKind::Secondary,
+                "Enter your name and a rejection reason.",
+                "Reject selected proposal",
+            ),
+        ] {
+            ui.horizontal(|ui| {
+                let response = ui
+                    .allocate_ui_with_layout(
+                        egui::vec2(132.0, Metrics::CONTROL),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            Control {
+                                label,
+                                state: ControlState::Disabled,
+                            }
+                            .show_kind(ui, p, kind)
+                        },
+                    )
+                    .inner;
+                ui.ctx().accesskit_node_builder(response.id, |node| {
+                    node.set_label(accessible_name);
+                    node.set_description(missing);
+                });
+                ui.add(egui::Label::new(RichText::new(missing).weak()).wrap());
+            });
+        }
     });
 }
 

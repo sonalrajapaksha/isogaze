@@ -200,14 +200,26 @@ impl Theme {
         dock.tab_bar.hline_color = p.divider;
         dock.tab_bar.show_scroll_bar_on_overflow = true;
         dock.tab.hline_below_active_tab_name = true;
-        dock.tab.active.bg_fill = p.panel;
-        dock.tab.focused.bg_fill = p.selected;
+        for tab in [
+            &mut dock.tab.active,
+            &mut dock.tab.focused,
+            &mut dock.tab.active_with_kb_focus,
+            &mut dock.tab.focused_with_kb_focus,
+        ] {
+            tab.bg_fill = p.ink;
+            tab.text_color = p.field;
+            tab.outline_color = p.ink;
+        }
+        dock.tab.inactive.bg_fill = p.chassis;
+        dock.tab.inactive.outline_color = p.chassis;
         dock.tab.hovered.bg_fill = p.hover;
         dock.tab.active_with_kb_focus.outline_color = p.accent;
         dock.tab.focused_with_kb_focus.outline_color = p.accent;
         dock.tab.inactive_with_kb_focus.outline_color = p.accent;
         dock.tab.tab_body.inner_margin = Margin::same(Metrics::PANEL_INSET);
         dock.tab.tab_body.bg_fill = p.panel;
+        dock.tab.tab_body.stroke = Stroke::NONE;
+        dock.main_surface_border_stroke = Stroke::NONE;
         dock.separator.width = Metrics::DIVIDER;
         dock.separator.color_idle = p.edge;
         dock.separator.color_hovered = p.accent;
