@@ -34,8 +34,8 @@ impl ViewportBackground {
 
     pub const fn rgba(self, theme: Theme) -> [u8; 4] {
         match (self, theme) {
-            (Self::NeutralGray, Theme::Light) => [0xd3, 0xd5, 0xd7, 0xff],
-            (Self::NeutralGray, Theme::Dark) => [0x2b, 0x2d, 0x30, 0xff],
+            (Self::NeutralGray, Theme::Light) => [0xc8, 0xca, 0xcd, 0xff],
+            (Self::NeutralGray, Theme::Dark) => [0x52, 0x55, 0x5a, 0xff],
             (Self::White, _) => [0xff, 0xff, 0xff, 0xff],
             (Self::Black, _) => [0x00, 0x00, 0x00, 0xff],
         }
@@ -487,5 +487,38 @@ mod tests {
                 .get(&FontFamily::Monospace)
                 .is_some_and(|list| !list.is_empty())
         );
+    }
+
+    fn rgb_distance(a: Color32, b: Color32) -> f64 {
+        let dr = f64::from(a.r()) - f64::from(b.r());
+        let dg = f64::from(a.g()) - f64::from(b.g());
+        let db = f64::from(a.b()) - f64::from(b.b());
+        (dr * dr + dg * dg + db * db).sqrt()
+    }
+
+    #[test]
+    fn colormap_endpoints_stay_visible_on_neutral_3d_backgrounds() {
+        for theme in [Theme::Light, Theme::Dark] {
+            let bg = ViewportBackground::NeutralGray.color(theme);
+            for preset in isogaze_render::ColorMap::ALL {
+                let mut transfer = isogaze_render::ColorTransfer::default();
+                transfer.preset = preset;
+                let domain = transfer.domain(Some([0.0, 1.0]), None);
+                let lo = transfer.lookup(0.0, domain);
+                let hi = transfer.lookup(1.0, domain);
+                let lo_color = Color32::from_rgb(lo[0], lo[1], lo[2]);
+                let hi_color = Color32::from_rgb(hi[0], hi[1], hi[2]);
+                let lo_ok = contrast(lo_color, bg) >= 1.25 || rgb_distance(lo_color, bg) >= 60.0;
+                let hi_ok = contrast(hi_color, bg) >= 1.25 || rgb_distance(hi_color, bg) >= 60.0;
+                assert!(
+                    lo_ok && hi_ok,
+                    "{theme:?} {preset:?} endpoint visibility too low: lo=({:.2}, {:.1}), hi=({:.2}, {:.1})",
+                    contrast(lo_color, bg),
+                    rgb_distance(lo_color, bg),
+                    contrast(hi_color, bg),
+                    rgb_distance(hi_color, bg),
+                );
+            }
+        }
     }
 }
