@@ -1209,7 +1209,7 @@ fn parse_field_array(
     })
 }
 
-fn parse_numeric_buffer(
+pub(crate) fn parse_numeric_buffer(
     dtype: VtkDtype,
     text: &str,
     array_name: &str,

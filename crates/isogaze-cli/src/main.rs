@@ -27,7 +27,7 @@ use isogaze_core::{
         ExportArtifact, ExportError, FigureSpec, OverwritePolicy, export_history_csv,
         export_history_png, export_history_svg, export_slice_csv,
     },
-    formats::{Format, supported_extensions},
+    formats::{Format, is_extended_vtu, supported_extensions},
     graph::CancellationToken,
     operators::OperatorError,
     project::{PreviewProject, ProjectError, QualityMode, SourceKind, json_escape},
@@ -863,7 +863,13 @@ fn inspect(args: &[String]) -> Result<(), CliError> {
         return Ok(());
     }
     if SourceKind::from_path(path_ref) == Some(SourceKind::Vtu) {
-        let catalog = catalog_vtu_ascii(path).map_err(CliError::from_vtu)?;
+        let catalog = match catalog_vtu_ascii(path) {
+            Ok(catalog) => catalog,
+            Err(error) if is_extended_vtu(&error) => {
+                return file_formats::report(path, Format::Vtu, false, None);
+            }
+            Err(error) => return Err(CliError::from_vtu(error)),
+        };
         let fields = format_catalog_fields(&catalog.fields);
         println!(
             r#"{{"point_count":{},"cell_count":{},"fields":[{fields}]}}"#,
@@ -1066,9 +1072,13 @@ fn validate(args: &[String]) -> Result<(), CliError> {
 
     if SourceKind::from_path(path_ref) == Some(SourceKind::Vtu) {
         let budgets = product_budgets()?;
-        let _admission = budgets
-            .admit_vtu(path_ref)
-            .map_err(CliError::from_admission)?;
+        let _admission = match budgets.admit_vtu(path_ref) {
+            Ok(admission) => admission,
+            Err(AdmissionError::Vtu(error)) if is_extended_vtu(&error) => {
+                return file_formats::report(path, Format::Vtu, true, projection.as_deref());
+            }
+            Err(error) => return Err(CliError::from_admission(error)),
+        };
         let data = match projection.as_deref() {
             Some(fields) => {
                 let file = File::open(path_ref).map_err(|source| {

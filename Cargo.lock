@@ -1503,6 +1503,7 @@ dependencies = [
 name = "isogaze-core"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "isogaze-test-support",
  "libc",
  "memchr",

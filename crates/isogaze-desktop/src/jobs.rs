@@ -22,10 +22,10 @@ use isogaze_core::{
     adapter::{
         AdapterConfig, AdapterError, AdapterFormat, AdapterRequest, inspect_adapter, read_adapter,
     },
-    admission::{ProductBudgets, SourceAdmission, SourceEstimate},
+    admission::{AdmissionError, ProductBudgets, SourceAdmission, SourceEstimate},
     catalog::{FieldCatalogEntry, VtuCatalog, catalog_vtu_ascii},
     export::{ExportArtifact, ExportError},
-    formats::{DECODE_RESERVATION, read_mesh},
+    formats::{DECODE_RESERVATION, Format, is_extended_vtu, read_mesh},
     graph::{CancellationToken, GraphRevision, SubmitError, bounded_job_queue},
     project::PreviewProject,
     publication::{
@@ -1073,10 +1073,21 @@ fn handle_command(
                 return;
             }
 
+            let (kind, vtu_admission) = if kind == SourceKind::VtuAscii {
+                match budgets.admit_vtu(&path) {
+                    Err(AdmissionError::Vtu(error)) if is_extended_vtu(&error) => {
+                        (SourceKind::NativeMesh(Format::Vtu), None)
+                    }
+                    admission => (kind, Some(admission)),
+                }
+            } else {
+                (kind, None)
+            };
+
             match kind {
                 SourceKind::VtuAscii | SourceKind::PvdCollection => {
                     let admitted = match kind {
-                        SourceKind::VtuAscii => budgets.admit_vtu(&path),
+                        SourceKind::VtuAscii => vtu_admission.expect("VTU source was sized"),
                         _ => budgets.admit_pvd_series(&path),
                     };
                     let admission = match admitted {

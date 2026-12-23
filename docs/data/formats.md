@@ -26,7 +26,12 @@ Use `isogaze convert INPUT OUTPUT` to write a dataset by file extension.
 
 | Extensions | Verified subset | Writer |
 | --- | --- | --- |
-| .vtu | Serial ASCII unstructured linear cells | ASCII VTU with typed point and cell fields |
+| .vtu | Serial ASCII and bounded binary unstructured linear cells | ASCII VTU with typed point and cell fields |
+| .vtk | Legacy polygonal and unstructured grids in ASCII or big-endian binary | |
+| .frd | Long ASCII static nodes and linear mesh elements from CalculiX. Result fields are discarded. | |
+| .vtp | Points, lines, triangles and quads | ASCII VTP with typed point and cell fields |
+| .vti, .vtr, .vts | Image, rectilinear and structured grids decoded to explicit linear cells | |
+| .pvtu, .pvtp, .pvti, .pvtr, .pvts | Relative single-piece serial leaves, concatenated with matching field schemas | |
 | .pvd, .vtm | Relative VTU time frames and multiblock leaves | |
 | .foam, .vtkhdf, .e, .exo, .ex2 | VTK adapter subsets in [the adapter evidence](phase-04-vtk-adapter.md) | |
 | .json | Isogaze project and solver result open | |
@@ -42,3 +47,14 @@ The new native mesh readers allow up to 16 MiB per file, 500,000 points and
 2,000,000 connectivity indices. Point tables allow up to 64 columns and
 2,000,000 numeric values. STL retains three points per facet. Surface writers
 discard scientific arrays, and the CSV writer discards fields and topology.
+
+Native VTK XML accepts inline ASCII, inline base64, appended base64 and
+appended raw arrays with 32-bit or 64-bit headers in either byte order. VTK
+9.7.2 generated the compatibility fixtures. The reader uses flate2
+(MIT or Apache-2.0) to decode VTK zlib blocks under a checked 32 MiB array
+budget. Other compression backends, triangle strips and nonempty dataset
+field metadata are outside the supported subset. A parallel manifest can
+reference up to 128 distinct leaves inside its directory. It shares a 16 MiB
+input budget and a 24 MiB decoded leaf budget across the collection. Parallel
+ghost layers and multiple serial pieces are unsupported. Point identities are
+local to each piece, including coincident points at piece boundaries.
