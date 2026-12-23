@@ -99,7 +99,10 @@ pub(crate) fn partial_vtu_error(outputs: &GraphOutputs, node: u64) -> CliError {
                 .find_map(|(&id, output)| output.failure().map(|failure| (id, failure)))
         });
     CliError::invalid(match failure {
-        Some((id, failure)) => format!("cannot write node {node} as VTU: node {}: {}", id.0, failure.reason),
+        Some((id, failure)) => format!(
+            "cannot write node {node} as VTU: node {}: {}",
+            id.0, failure.reason
+        ),
         None => format!("cannot write node {node} as VTU: the workflow is incomplete"),
     })
 }
