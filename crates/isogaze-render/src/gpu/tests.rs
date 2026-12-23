@@ -159,3 +159,63 @@ fn a_destroyed_device_reports_a_loss() {
     let result = renderer.draw(&snapshot, &camera, &ViewStyle::default(), [64, 64], 0..1);
     assert!(result.is_err());
 }
+
+fn with_volume(opacity: f32) -> Arc<RenderSnapshot> {
+    let snapshot = snapshot(F_MESH, false);
+    let grid = crate::VolumeGrid::resample(
+        &snapshot.dataset,
+        &crate::VolumeRequest {
+            association: Association::Point,
+            name: "pressure".into(),
+            display: VectorDisplay::Magnitude,
+            samples: 48,
+        },
+        &Default::default(),
+    )
+    .unwrap();
+    snapshot
+        .with_opacities(crate::Opacities {
+            source: opacity,
+            ..Default::default()
+        })
+        .with_volume(Arc::new(grid), &crate::OpacityCurve::default())
+}
+
+#[test]
+fn both_paths_draw_the_same_volume() {
+    let Some(mut renderer) = device() else {
+        return;
+    };
+    let size = [240, 180];
+    let mut software = Framebuffer::new(size[0], size[1]);
+    let mut pictures = Vec::new();
+    for opacity in [0.0, 0.4] {
+        let snapshot = with_volume(opacity);
+        for mode in [CameraMode::Perspective, CameraMode::Orthographic] {
+            let mut camera = Camera {
+                mode,
+                ..Camera::default()
+            };
+            camera.reset_to_bounds(snapshot.radius);
+            let style = ViewStyle {
+                representation: RepresentationMode::Surface,
+                ..ViewStyle::default()
+            };
+            renderer
+                .draw(&snapshot, &camera, &style, size, 0..1)
+                .unwrap();
+            render_view(&snapshot, &camera, &style, &mut software);
+            draw_axes(&mut software, &camera, style.has_light_background());
+            let pixels = renderer.read_pixels().unwrap();
+            let share = different_share(&software, &pixels, 3);
+            assert!(share < 0.01, "{opacity} {mode:?} {share}");
+            pictures.push(pixels);
+        }
+    }
+    assert_ne!(pictures[0], pictures[2]);
+    let drawn = pictures[0]
+        .chunks(4)
+        .filter(|pixel| pixel[..3] != pictures[0][..3])
+        .count();
+    assert!(drawn > 2000, "{drawn}");
+}

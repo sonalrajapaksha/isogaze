@@ -132,9 +132,9 @@ impl CutMesh {
 impl RenderSnapshot {
     pub fn cut_open(self: Arc<Self>, outputs: &GraphOutputs) -> Arc<Self> {
         let slices: Vec<_> = outputs
-            .values()
-            .filter_map(|output| match output {
-                ExecutionOutput::Slice(slice) if !slice.is_empty() => Some(slice),
+            .iter()
+            .filter_map(|(&node, output)| match output {
+                ExecutionOutput::Slice(slice) if !slice.is_empty() => Some((node, slice)),
                 _ => None,
             })
             .collect();
@@ -144,7 +144,7 @@ impl RenderSnapshot {
         let mut snapshot = Arc::unwrap_or_clone(self);
         let planes: Vec<_> = slices
             .iter()
-            .map(|slice| CutPlane::new(slice, snapshot.origin_f64, snapshot.radius))
+            .map(|(_, slice)| CutPlane::new(slice, snapshot.origin_f64, snapshot.radius))
             .collect();
         let mut opened = CutMesh {
             vertices: std::mem::take(&mut snapshot.vertices),
@@ -154,8 +154,8 @@ impl RenderSnapshot {
         for plane in &planes {
             opened.cut(plane);
         }
-        for (index, slice) in slices.iter().enumerate() {
-            let mut face = snapshot.cut_face(slice);
+        for (index, &(node, slice)) in slices.iter().enumerate() {
+            let mut face = snapshot.cut_face(slice, snapshot.opacities.of(node));
             for (other, plane) in planes.iter().enumerate() {
                 if other != index {
                     face.cut(plane);
@@ -177,7 +177,7 @@ impl RenderSnapshot {
         Arc::new(snapshot)
     }
 
-    fn cut_face(&self, slice: &SliceResult) -> CutMesh {
+    fn cut_face(&self, slice: &SliceResult, opacity: u8) -> CutMesh {
         let mut face = CutMesh::default();
         for polygon in &slice.polygons {
             let first = face.vertices.len() as u32;
@@ -206,6 +206,12 @@ impl RenderSnapshot {
                 (0..corners)
                     .map(|corner| mesh_edge([first + corner, first + (corner + 1) % corners])),
             );
+        }
+        for triangle in &mut face.triangles {
+            triangle.opacity = opacity;
+        }
+        for edge in &mut face.edges {
+            edge.opacity = opacity;
         }
         face
     }

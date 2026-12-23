@@ -1,9 +1,10 @@
 mod pipelines;
 mod scene;
+mod volume;
 
 use crate::{
     Camera, CameraMode, Projection, RenderSnapshot, RepresentationMode, ViewStyle, axis_markers,
-    software::PEELED_LAYERS,
+    software::{PEELED_LAYERS, march_steps},
 };
 use bytemuck::{Pod, Zeroable};
 use pipelines::Pipelines;
@@ -45,6 +46,7 @@ struct Frame {
     counts: [u32; 4],
     axis_points: [[f32; 4]; 4],
     axis_colors: [[f32; 4]; 3],
+    march: [f32; 4],
 }
 
 fn with_fourth([x, y, z]: [f32; 3], w: f32) -> [f32; 4] {
@@ -62,6 +64,7 @@ impl Frame {
         projection: &Projection,
         style: &ViewStyle,
         size: [u32; 2],
+        sample: u32,
         shows_axes: bool,
     ) -> Self {
         let (across, upward) = match projection.mode {
@@ -132,6 +135,10 @@ impl Frame {
             ],
             axis_points,
             axis_colors,
+            march: {
+                let (stride, offset) = march_steps(sample, style.moving);
+                [stride, offset, 0.0, 0.0]
+            },
         }
     }
 }
@@ -147,6 +154,7 @@ struct LayerTargets {
     nearest: wgpu::TextureView,
     behind: [wgpu::BindGroup; 2],
     blended: [wgpu::BindGroup; 2],
+    between: [wgpu::BindGroup; 2],
     front: wgpu::TextureView,
     front_source: wgpu::BindGroup,
 }
@@ -291,7 +299,9 @@ impl GpuRenderer {
     ) -> Result<(), GpuError> {
         self.check_lost()?;
         let size = size.map(|side| side as u32);
-        self.prepare(snapshot, size, snapshot.has_see_through(style))?;
+        self.upload(snapshot)?;
+        let has_surfaces = style.opacity < 1.0 || self.current_scene()?.is_see_through;
+        self.prepare(snapshot, size, has_surfaces || snapshot.volume.is_some())?;
         let device = self.device.clone();
         guarded(&device, || {
             for sample in samples {
@@ -302,11 +312,12 @@ impl GpuRenderer {
                     &projection.moved([x, y]),
                     style,
                     size,
+                    sample,
                     shows_axes,
                 );
                 self.queue
                     .write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
-                self.draw_sample(style, sample, snapshot.has_see_through(style), shows_axes);
+                self.draw_sample(style, sample, has_surfaces, shows_axes);
             }
             Ok(())
         })?;
@@ -325,7 +336,7 @@ impl GpuRenderer {
         self.upload(snapshot)?;
         let projection =
             Projection::new(camera, snapshot.radius, picture).moved([x as f32, y as f32]);
-        let frame = Frame::new(snapshot, camera, &projection, style, [1, 1], false);
+        let frame = Frame::new(snapshot, camera, &projection, style, [1, 1], 0, false);
         self.queue
             .write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
         let order = self.texture([1, 1], wgpu::TextureFormat::R32Uint);
@@ -396,8 +407,8 @@ impl GpuRenderer {
         self.scene = None;
         let scene = guarded(&self.device, || {
             GpuScene::upload(
-                &self.device,
-                &self.pipelines.scene_layout,
+                (&self.device, &self.queue),
+                (&self.pipelines.scene_layout, &self.pipelines.volume_layout),
                 &self.frame,
                 wgpu::BufferSize::new(size_of::<Frame>() as u64)
                     .ok_or_else(|| GpuError::Device("the frame has no size".into()))?,
@@ -497,12 +508,11 @@ impl GpuRenderer {
             depth: self.view(size, wgpu::TextureFormat::R32Float),
             order: self.view(size, wgpu::TextureFormat::R32Uint),
         });
-        let behind = std::array::from_fn(|index| {
-            let layer: &Layer = &layers[index];
+        let joined = |layout, views: [&wgpu::TextureView; 3]| {
             self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: None,
-                layout: &self.pipelines.layer_layout,
-                entries: &[&targets.depth, &layer.depth, &layer.order]
+                layout,
+                entries: &views
                     .into_iter()
                     .enumerate()
                     .map(|(binding, view)| wgpu::BindGroupEntry {
@@ -511,6 +521,19 @@ impl GpuRenderer {
                     })
                     .collect::<Vec<_>>(),
             })
+        };
+        let behind = std::array::from_fn(|index| {
+            let layer: &Layer = &layers[index];
+            joined(
+                &self.pipelines.layer_layout,
+                [&targets.depth, &layer.depth, &layer.order],
+            )
+        });
+        let between = std::array::from_fn(|last| {
+            joined(
+                &self.pipelines.between_layout,
+                [&targets.depth, &layers[last].depth, &layers[1 - last].depth],
+            )
         });
         let front = self.view(size, wgpu::TextureFormat::Rgba16Float);
         LayerTargets {
@@ -518,12 +541,13 @@ impl GpuRenderer {
             layers,
             nearest: self.view(size, wgpu::TextureFormat::Depth32Float),
             behind,
+            between,
             front_source: self.source(&front),
             front,
         }
     }
 
-    fn draw_sample(&self, style: &ViewStyle, sample: u32, has_layers: bool, shows_axes: bool) {
+    fn draw_sample(&self, style: &ViewStyle, sample: u32, has_surfaces: bool, shows_axes: bool) {
         let (Some(targets), Some((_, scene))) = (&self.targets, &self.scene) else {
             return;
         };
@@ -542,8 +566,10 @@ impl GpuRenderer {
             pass.set_pipeline(&self.pipelines.solid_points);
             pass.draw(0..scene.points * 6, 0..1);
         }
-        if has_layers && let Some(layers) = &targets.layers {
-            self.draw_layers(&mut encoder, targets, layers, scene, style);
+        if (has_surfaces || scene.volume.is_some())
+            && let Some(layers) = &targets.layers
+        {
+            self.draw_layers(&mut encoder, targets, layers, scene, style, has_surfaces);
         }
         if shows_axes && targets.size.iter().all(|&side| side >= 80) {
             let mut pass = begin(&mut encoder, &[(&targets.color, wgpu::LoadOp::Load)], None);
@@ -597,7 +623,17 @@ impl GpuRenderer {
         layers: &LayerTargets,
         scene: &GpuScene,
         style: &ViewStyle,
+        has_surfaces: bool,
     ) {
+        let march = |encoder: &mut _, last: usize, pipeline| {
+            if let Some(volume) = &scene.volume {
+                let mut pass = begin(encoder, &[(&layers.front, wgpu::LoadOp::Load)], None);
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, &volume.group, &[]);
+                pass.set_bind_group(1, &layers.between[last], &[]);
+                pass.draw(0..3, 0..1);
+            }
+        };
         let clear = |value: f64| {
             wgpu::LoadOp::Clear(wgpu::Color {
                 r: value,
@@ -615,7 +651,9 @@ impl GpuRenderer {
             ],
             None,
         );
-        let count = if style.moving {
+        let count = if !has_surfaces {
+            0
+        } else if style.moving {
             MOVING_LAYERS
         } else {
             PEELED_LAYERS
@@ -642,11 +680,13 @@ impl GpuRenderer {
                 pass.set_pipeline(&self.pipelines.peel_lines);
                 pass.draw(0..scene.lines * 6, 0..1);
             }
+            march(encoder, last, &self.pipelines.march_to_layer);
             let mut pass = begin(encoder, &[(&layers.front, wgpu::LoadOp::Load)], None);
             pass.set_pipeline(&self.pipelines.blend_behind);
             pass.set_bind_group(0, &layers.blended[current], &[]);
             pass.draw(0..3, 0..1);
         }
+        march(encoder, (count + 1) % 2, &self.pipelines.march_to_end);
         let mut pass = begin(encoder, &[(&targets.color, wgpu::LoadOp::Load)], None);
         pass.set_pipeline(&self.pipelines.blend_in_front);
         pass.set_bind_group(0, &layers.front_source, &[]);

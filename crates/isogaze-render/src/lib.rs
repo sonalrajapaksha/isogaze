@@ -14,20 +14,24 @@ mod contour;
 mod cut;
 pub mod gpu;
 mod layers;
+mod look;
 mod mesh;
 mod outer_faces;
 mod projection;
 mod software;
+mod volume;
 
 pub use colors::{ColorDomain, ColorMap, ColorStop, ColorTransfer, RangeMode, field_unit};
 pub use contour::OutlineCache;
 pub use layers::{Layer, LayerError, LineLook, Paint, Style};
+pub use look::Opacities;
 use mesh::{Coloring, MESH_EDGE, MeshRequest, PLAIN_COLOR};
 pub use projection::{Projection, Tile};
 pub use software::{
     Framebuffer, PickResult, draw_axes, hash_bytes, pick_primitive, render_on_background,
     render_snapshot, render_view,
 };
+pub use volume::{MOST_SAMPLES, OpacityCurve, Volume, VolumeError, VolumeGrid, VolumeRequest};
 
 use isogaze_core::{
     Association, Dataset, Field, VtkDtype, execution::ExecutionOutput, publication::GraphOutputs,
@@ -410,6 +414,8 @@ pub struct RenderSnapshot {
     pub overlay_edges: Vec<RenderSegment>,
     pub points: Vec<RenderPoint>,
     pub layers: Vec<Layer>,
+    pub opacities: Opacities,
+    pub volume: Option<Arc<Volume>>,
     pub estimated_bytes: usize,
 }
 
@@ -611,6 +617,8 @@ impl RenderSnapshot {
             overlay_edges,
             points,
             layers: Vec::new(),
+            opacities: Opacities::default(),
+            volume: None,
             estimated_bytes,
         })
     }
@@ -626,13 +634,19 @@ impl RenderSnapshot {
     }
 
     pub(crate) fn has_see_through(&self, style: &ViewStyle) -> bool {
-        style.opacity < 1.0
+        style.opacity < 1.0 || self.is_see_through()
+    }
+
+    pub(crate) fn is_see_through(&self) -> bool {
+        let partly = 1..u8::MAX;
+        self.triangles
+            .iter()
+            .any(|triangle| partly.contains(&triangle.opacity))
+            || self.edges.iter().any(|edge| partly.contains(&edge.opacity))
             || self
-                .triangles
+                .points
                 .iter()
-                .any(|triangle| triangle.opacity < u8::MAX)
-            || self.edges.iter().any(|edge| edge.opacity < u8::MAX)
-            || self.points.iter().any(|point| point.opacity < u8::MAX)
+                .any(|point| partly.contains(&point.opacity))
     }
 
     fn shows_edge(&self, kind: EdgeKind, representation: RepresentationMode) -> bool {

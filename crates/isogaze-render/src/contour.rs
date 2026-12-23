@@ -39,9 +39,9 @@ impl RenderSnapshot {
         outlines: &mut OutlineCache,
     ) -> Arc<Self> {
         let contours: Vec<_> = outputs
-            .values()
-            .filter_map(|output| match output {
-                ExecutionOutput::Contour(contour) if !contour.is_empty() => Some(contour),
+            .iter()
+            .filter_map(|(&node, output)| match output {
+                ExecutionOutput::Contour(contour) if !contour.is_empty() => Some((node, contour)),
                 _ => None,
             })
             .collect();
@@ -60,34 +60,51 @@ impl RenderSnapshot {
         snapshot
             .overlay_edges
             .retain(|segment| segment.color != CONTOUR_OUTLINE);
-        if !is_cut {
+        let shows_through = snapshot.opacities.of_source() < u8::MAX;
+        if !is_cut && !shows_through {
             let types = &snapshot.dataset.cells.types;
             snapshot
                 .triangles
                 .retain(|triangle| !is_solid(types[triangle.source_cell_id as usize]));
-            for edge in outlines.of(&snapshot.dataset) {
-                let [a, b] =
-                    edge.map(|point| snapshot.relative(snapshot.dataset.points[point as usize]));
-                snapshot.overlay_edges.push(RenderSegment {
-                    a,
-                    b,
-                    color: MODEL_OUTLINE,
-                });
-            }
+            snapshot.add_model_outline(outlines);
             snapshot.hides_skin = true;
         }
         snapshot.first_contour_triangle = snapshot.triangles.len();
-        for contour in contours {
-            snapshot.add_contour(contour);
+        for (node, contour) in contours {
+            snapshot.add_contour(contour, snapshot.opacities.of(node));
         }
         Arc::new(snapshot)
+    }
+
+    pub fn with_model_outline(self: Arc<Self>, outlines: &mut OutlineCache) -> Arc<Self> {
+        let mut snapshot = Arc::unwrap_or_clone(self);
+        snapshot.add_model_outline(outlines);
+        Arc::new(snapshot)
+    }
+
+    fn add_model_outline(&mut self, outlines: &mut OutlineCache) {
+        let has_outline = self
+            .overlay_edges
+            .iter()
+            .any(|segment| segment.color == MODEL_OUTLINE);
+        if has_outline {
+            return;
+        }
+        for edge in outlines.of(&self.dataset) {
+            let [a, b] = edge.map(|point| self.relative(self.dataset.points[point as usize]));
+            self.overlay_edges.push(RenderSegment {
+                a,
+                b,
+                color: MODEL_OUTLINE,
+            });
+        }
     }
 
     fn relative(&self, point: [f64; 3]) -> [f32; 3] {
         std::array::from_fn(|axis| (point[axis] - self.origin_f64[axis]) as f32)
     }
 
-    fn add_contour(&mut self, contour: &ContourResult) {
+    fn add_contour(&mut self, contour: &ContourResult, opacity: u8) {
         for polygon in &contour.polygons {
             let color =
                 self.output_color(&contour.field_name, contour.isovalue, polygon.cell_index);
@@ -102,6 +119,7 @@ impl RenderSnapshot {
                     [first, first + last - 1, first + last],
                     (color, polygon.cell_index as u64),
                 );
+                triangle.opacity = opacity;
                 triangle.normal = polygon.unit_normal.map(|part| part as f32);
                 self.triangles.push(triangle);
             }

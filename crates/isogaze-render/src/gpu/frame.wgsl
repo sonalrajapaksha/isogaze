@@ -1,0 +1,15 @@
+struct Frame {
+    eye_near: vec4<f32>,
+    forward_far: vec4<f32>,
+    right_scale: vec4<f32>,
+    up_scale: vec4<f32>,
+    picture_offset: vec4<f32>,
+    target_line_opacity: vec4<f32>,
+    lifts: vec4<f32>,
+    wire: vec4<f32>,
+    flags: vec4<u32>,
+    counts: vec4<u32>,
+    axis_points: array<vec4<f32>, 4>,
+    axis_colors: array<vec4<f32>, 3>,
+    march: vec4<f32>,
+}

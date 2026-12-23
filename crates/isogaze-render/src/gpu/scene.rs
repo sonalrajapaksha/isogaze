@@ -2,7 +2,7 @@ use crate::{EdgeKind, GLYPH_TIP, RenderSnapshot};
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
-use super::GpuError;
+use super::{GpuError, volume::GpuVolume};
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -42,6 +42,8 @@ pub(super) struct GpuScene {
     pub(super) lines: u32,
     pub(super) points: u32,
     pub(super) bytes: u64,
+    pub(super) volume: Option<GpuVolume>,
+    pub(super) is_see_through: bool,
 }
 
 fn with_opacity([red, green, blue]: [u8; 3], opacity: u8) -> [u8; 4] {
@@ -90,8 +92,8 @@ fn storage<T: Pod>(
 
 impl GpuScene {
     pub(super) fn upload(
-        device: &wgpu::Device,
-        layout: &wgpu::BindGroupLayout,
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
+        (layout, volume_layout): (&wgpu::BindGroupLayout, &wgpu::BindGroupLayout),
         frame: &wgpu::Buffer,
         frame_size: wgpu::BufferSize,
         snapshot: &RenderSnapshot,
@@ -210,6 +212,11 @@ impl GpuScene {
                 entry(4, &points),
             ],
         });
+        let volume = snapshot
+            .volume
+            .as_ref()
+            .map(|volume| GpuVolume::upload(device, queue, volume_layout, frame, volume))
+            .transpose()?;
         Ok(Self {
             group,
             triangles: snapshot.triangles.len() as u32,
@@ -219,7 +226,10 @@ impl GpuScene {
             bytes: [&positions, &triangles, &lines, &points]
                 .iter()
                 .map(|buffer| buffer.size())
-                .sum(),
+                .sum::<u64>()
+                + volume.as_ref().map_or(0, |volume| volume.bytes),
+            volume,
+            is_see_through: snapshot.is_see_through(),
         })
     }
 }
