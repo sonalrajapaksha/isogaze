@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::project_persistence::{ProjectHealth, SaveError};
 use crate::review_text::{Tone, clean};
+use crate::source_watch::SourceChange;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
@@ -59,6 +60,26 @@ impl Notice {
             actions: actions.to_vec(),
         }
     }
+}
+
+pub(crate) fn opened_source_notice(change: &SourceChange) -> Notice {
+    let (path, reason) = match change {
+        SourceChange::Missing(path) => (path, "was moved or removed"),
+        SourceChange::Changed(path) => (path, "changed on disk"),
+    };
+    let name = path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    Notice::new(
+        path,
+        format!(
+            "‘{}’ {reason}. The view still shows the data you opened.",
+            clean(&name)
+        ),
+        Tone::Caution,
+        &[],
+    )
 }
 
 pub fn health_notices(health: &ProjectHealth, name: Option<&str>) -> Vec<Notice> {

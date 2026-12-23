@@ -1,3 +1,4 @@
+use crate::source_watch::SourceWatch;
 use eframe::egui;
 use isogaze_core::{
     Dataset,
@@ -37,6 +38,7 @@ pub struct SelectedLeaf {
     pub path: PathBuf,
     pub dataset: Arc<Dataset>,
     pub source: Arc<OpenedSource>,
+    pub source_watch: Arc<SourceWatch>,
     pub admission: Arc<SourceAdmission>,
 }
 
@@ -367,6 +369,7 @@ impl MultiblockBrowser {
                 .map_err(|error| error.to_string())?;
                 sink.try_publish(revision, revision, ticket.cancellation(), source)
                     .map(|snapshot| SelectedLeaf {
+                        source_watch: Arc::new(SourceWatch::capture(&base, Some(&snapshot.output))),
                         path: base,
                         dataset: snapshot
                             .output

@@ -126,41 +126,19 @@ impl SourceSelection {
         })
     }
 
-    fn fingerprint_inner(&self, path: &Path) -> io::Result<String> {
-        let path = path.canonicalize()?;
-        let mut hasher = Sha256::new();
-        hasher.update(b"isogaze-import-v2\0");
-        let mut remaining = MAX_CASE_BYTES;
-        add_file(&mut hasher, &path, &mut remaining)?;
+    pub fn is_openfoam(&self) -> bool {
         match self {
-            Self::Adapter { format, .. }
-                if matches!(format.as_str(), "openfoam" | "openfoam_decomposed") =>
-            {
-                let root = path
-                    .parent()
-                    .ok_or_else(|| io::Error::other("OpenFOAM needs a case directory"))?;
-                let mut files = Vec::new();
-                let mut entries = MAX_CASE_ENTRIES;
-                for entry in fs::read_dir(root)? {
-                    let entry = entry?;
-                    count(&mut entries)?;
-                    if entry.file_type()?.is_dir()
-                        && case_directory(&entry.file_name().to_string_lossy())
-                    {
-                        collect_case_files(entry.path(), 1, &mut entries, &mut files)?;
-                    }
-                }
-                files.sort_unstable();
-                for file in files {
-                    let relative = file.strip_prefix(root).map_err(io::Error::other)?;
-                    let name = relative
-                        .to_str()
-                        .ok_or_else(|| io::Error::other("case filenames must be UTF-8"))?;
-                    hasher.update(name.replace(std::path::MAIN_SEPARATOR, "/").as_bytes());
-                    hasher.update(b"\0");
-                    add_file(&mut hasher, &file, &mut remaining)?;
-                }
+            Self::Adapter { format, .. } => {
+                matches!(format.as_str(), "openfoam" | "openfoam_decomposed")
             }
+            _ => false,
+        }
+    }
+
+    pub fn dependency_paths(&self, path: &Path) -> io::Result<Vec<PathBuf>> {
+        let path = path.canonicalize()?;
+        match self {
+            _ if self.is_openfoam() => case_inputs(&path),
             Self::Multiblock { indices, name } => {
                 let catalog = MultiblockCatalog::open(&path).map_err(io::Error::other)?;
                 let block = catalog
@@ -180,16 +158,36 @@ impl SourceSelection {
                         "multiblock leaf escapes the containing directory",
                     ));
                 }
-                add_file(&mut hasher, &leaf, &mut remaining)?;
+                Ok(vec![leaf])
             }
             Self::Native { .. } => {
-                for piece in
-                    crate::formats::parallel_piece_paths(&path).map_err(io::Error::other)?
-                {
-                    add_file(&mut hasher, &piece, &mut remaining)?;
-                }
+                crate::formats::parallel_piece_paths(&path).map_err(io::Error::other)
             }
-            _ => {}
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    fn fingerprint_inner(&self, path: &Path) -> io::Result<String> {
+        let path = path.canonicalize()?;
+        let mut hasher = Sha256::new();
+        hasher.update(b"isogaze-import-v2\0");
+        let mut remaining = MAX_CASE_BYTES;
+        add_file(&mut hasher, &path, &mut remaining)?;
+        for file in self.dependency_paths(&path)? {
+            if self.is_openfoam() {
+                let relative = file
+                    .strip_prefix(
+                        path.parent()
+                            .ok_or_else(|| io::Error::other("OpenFOAM needs a case directory"))?,
+                    )
+                    .map_err(io::Error::other)?;
+                let name = relative
+                    .to_str()
+                    .ok_or_else(|| io::Error::other("case filenames must be UTF-8"))?;
+                hasher.update(name.replace(std::path::MAIN_SEPARATOR, "/").as_bytes());
+                hasher.update(b"\0");
+            }
+            add_file(&mut hasher, &file, &mut remaining)?;
         }
         Ok(hasher.finalize_hex())
     }
@@ -204,6 +202,23 @@ fn invalid(reason: impl Into<String>) -> ProjectError {
 
 fn good_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= 4_096 && !name.chars().any(char::is_control)
+}
+
+fn case_inputs(path: &Path) -> io::Result<Vec<PathBuf>> {
+    let root = path
+        .parent()
+        .ok_or_else(|| io::Error::other("OpenFOAM needs a case directory"))?;
+    let mut files = Vec::new();
+    let mut entries = MAX_CASE_ENTRIES;
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        count(&mut entries)?;
+        if entry.file_type()?.is_dir() && case_directory(&entry.file_name().to_string_lossy()) {
+            collect_case_files(entry.path(), 1, &mut entries, &mut files)?;
+        }
+    }
+    files.sort_unstable();
+    Ok(files)
 }
 
 fn case_directory(name: &str) -> bool {

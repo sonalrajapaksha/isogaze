@@ -20,6 +20,8 @@ The adapter also records the digest of its bounded decoded output. This detects 
 
 If the source moved, the desktop asks for the new location and checks the fingerprint before relinking. You can also run `isogaze project relink project.json --input source --target /path/to/the/moved/file`. Choose to accept changed content only if you intend to use the replacement dataset. Save, close prompts, autosave and recovery use the same project journal as for other datasets.
 
+While a dataset is open, the desktop checks its source file in the background. It also watches PVD frames, the selected VTM leaf, parallel VTK pieces, and the OpenFOAM case inputs described above. If a watched item moves or changes, the desktop warns and keeps the last loaded data on screen. Reopen the source to read the new data. Additional files opened internally by compatibility readers such as XDMF are checked through the decoded fingerprint when reopening a saved project.
+
 ## Dataset hash
 
 The SHA-256 of an open dataset belongs to the values that were read. Isogaze compares the size, times and identity of each file before and after it hashes and reads the dataset. For a `.pvd` collection this covers the collection and every frame. If a file changed, Isogaze reads again, three times at most, and then refuses with a message that names the dataset. A project run and an export report the hash of the dataset that they read.

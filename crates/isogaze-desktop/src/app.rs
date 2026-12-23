@@ -804,6 +804,7 @@ impl DesktopApp {
                     path,
                     kind,
                     opened_source,
+                    source_watch,
                     mut default_project,
                     dataset,
                     time_series,
@@ -821,6 +822,7 @@ impl DesktopApp {
                     self.source_kind = Some(kind);
                     self.boundary_flow = boundary_flow;
                     self.opened_source = opened_source.clone();
+                    self.watch_source(source_watch);
                     self.active_admission = admission;
                     self.recent_sources.push(path.clone());
                     self.replace_display_dataset(dataset.clone());
