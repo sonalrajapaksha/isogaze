@@ -797,6 +797,7 @@ pub fn node_summary(node: &Node) -> String {
     match &node.operation {
         Operation::Source { generation } => format!("#{} Source (gen {generation})", node.id.0),
         Operation::Surface => format!("#{} Surface", node.id.0),
+        Operation::Slice { field, .. } if field.is_empty() => format!("#{} Slice", node.id.0),
         Operation::Slice {
             field,
             normal,

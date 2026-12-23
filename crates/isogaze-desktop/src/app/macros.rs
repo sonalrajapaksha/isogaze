@@ -77,6 +77,7 @@ impl DesktopApp {
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
+            .default_pos(egui::pos2(18.0, 72.0))
             .default_width(370.0)
             .show(ctx, |ui| self.show_macro_controls(ui));
         self.macro_state.open = open;
