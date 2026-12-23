@@ -143,7 +143,7 @@ pub fn decide_proposal(
         EngineerDecision::Approve { reason } => {
             store.approve(proposal, engineer, reason.as_deref())
         }
-        EngineerDecision::Reject { reason } => store.reject(&proposal.id, engineer, reason),
+        EngineerDecision::Reject { reason } => store.reject(proposal, engineer, reason),
     }
     .map_err(|error| error.to_string())?;
     let state = match &decided.proposal.status {

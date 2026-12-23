@@ -119,7 +119,7 @@ fn approve(project: &str, id: &str, engineer: &str, reason: Option<&str>) -> Res
 fn reject(project: &str, id: &str, engineer: &str, reason: &str) -> Result<(), CliError> {
     let store = open(project)?;
     let proposal = reviewed(&store, ProposalAction::Reject, id, engineer, Some(reason))?;
-    print(store.reject(&proposal.id, engineer, reason))
+    print(store.reject(&proposal, engineer, reason))
 }
 
 fn resolve(

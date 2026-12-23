@@ -1,6 +1,8 @@
 use super::*;
 use crate::comparison_panel::shown_paths;
-use crate::notices::{Notice, NoticeAction, closing_notice, health_notices, save_notice};
+use crate::notices::{
+    Notice, NoticeAction, closing_notice, health_notices, save_notice, unprotected_notice,
+};
 use crate::project_persistence::{
     AutosaveRefusal, Draft, ProjectFile, ProjectHealth, SaveError, SaveRequest, SavedProject,
     WaitingAutosave,
@@ -10,6 +12,7 @@ use isogaze_core::project::ManifestExtensions;
 
 const AUTOSAVE_AFTER: Duration = Duration::from_secs(15);
 const AUTOSAVE_RETRY: Duration = Duration::from_secs(5);
+const AUTOSAVES_REFUSED_IN_SILENCE: u32 = 2;
 const CHECK_EVERY: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, PartialEq)]
@@ -77,6 +80,7 @@ pub(super) struct ProjectSession {
     save: Option<PendingSave>,
     autosave: Option<PendingAutosave>,
     autosaved: Option<PreviewProject>,
+    refused_autosaves: u32,
     discard: Option<(u64, Leaving)>,
     changed_since: Option<Instant>,
     next_autosave: Option<Instant>,
@@ -544,6 +548,7 @@ impl DesktopApp {
         self.session.next_check = Some(now + CHECK_EVERY);
         if !self.has_unsaved_work() {
             self.session.changed_since = None;
+            self.session.refused_autosaves = 0;
             return;
         }
         let since = *self.session.changed_since.get_or_insert(now);
@@ -588,8 +593,10 @@ impl DesktopApp {
             Ok(saved_at_ms) => {
                 self.session.own_autosave = Some(saved_at_ms);
                 self.session.autosaved = Some(autosave.view);
+                self.session.refused_autosaves = 0;
             }
             Err(AutosaveRefusal::Locked { .. }) => {
+                self.session.refused_autosaves += 1;
                 self.session.next_autosave = Some(Instant::now() + AUTOSAVE_RETRY);
             }
             Err(refusal) => {
@@ -706,6 +713,11 @@ impl DesktopApp {
             .is_some_and(|save| save.then == Some(Leaving::Close));
         if self.session.closing || closes_after_the_save {
             notices.push(closing_notice(&self.protected_jobs()));
+        }
+        if let Some(file) = &self.session.file
+            && self.session.refused_autosaves >= AUTOSAVES_REFUSED_IN_SILENCE
+        {
+            notices.push(unprotected_notice(&file.path));
         }
         if let Some((path, error)) = &self.session.save_problem {
             notices.push(save_notice(path, error));
@@ -1564,5 +1576,64 @@ mod tests {
         assert!(!app.session.may_close);
         follow(&mut app, NoticeAction::CloseNow);
         assert!(app.session.may_close);
+    }
+
+    #[test]
+    fn work_without_an_autosave_is_announced() {
+        let folder = Folder::new("no-autosave");
+        folder.save("saved");
+        let mut app = opened(&folder);
+        edit(&mut app, "mine");
+        let announced = |app: &DesktopApp| {
+            app.notices()
+                .iter()
+                .any(|notice| notice.text.contains("[NO AUTOSAVE]"))
+        };
+        let lock = ProjectLock::try_acquire(&folder.manifest()).unwrap();
+        autosave(&mut app);
+        assert!(!announced(&app));
+        autosave(&mut app);
+        assert!(announced(&app));
+        drop(lock);
+        autosave(&mut app);
+        assert!(!announced(&app));
+        assert!(autosave_path_for(&folder.manifest()).exists());
+    }
+
+    #[test]
+    fn only_one_dropped_file_is_opened_and_the_rest_are_mentioned() {
+        let folder = Folder::new("dropped");
+        folder.save("saved");
+        let other = second_dataset(&folder);
+        let mut app = opened(&folder);
+        app.open_dropped(vec![other.clone()]);
+        assert!(app.messages.is_empty());
+        app.open_dropped(vec![other.clone(), folder.manifest()]);
+        settle(&mut app);
+        assert_eq!(app.source_path, Some(other));
+        assert!(app.messages[0].text.contains("2 dropped files"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opening_a_project_through_a_link_refreshes_the_comparison() {
+        let folder = Folder::new("linked");
+        folder.save("saved");
+        let link = folder.0.join("link.json");
+        std::os::unix::fs::symlink(folder.manifest(), &link).unwrap();
+        let mut app = opened(&folder);
+        app.load_comparison_iteration(ComparisonSlot::Baseline, folder.manifest());
+        settle(&mut app);
+        let loads = |app: &DesktopApp| {
+            let records = app.jobs.records().iter();
+            records
+                .filter(|record| record.label.starts_with("Load "))
+                .count()
+        };
+        let before = loads(&app);
+        app.request_open(link);
+        settle(&mut app);
+        assert!(loads(&app) > before);
+        assert_eq!(app.active_review_project, Some(folder.manifest()));
     }
 }

@@ -1553,9 +1553,7 @@ impl DesktopApp {
                 .map(|f| f.path().to_path_buf())
                 .collect()
         });
-        if let Some(path) = dropped.into_iter().next() {
-            self.request_open(path);
-        }
+        self.open_dropped(dropped);
     }
 
     fn handle_keyboard(&mut self, ctx: &egui::Context) {

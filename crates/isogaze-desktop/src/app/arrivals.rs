@@ -25,6 +25,7 @@ impl DesktopApp {
                 }
                 self.settle_project_job(&event);
                 self.note_evidence(&event);
+                self.refresh_slots_behind_a_link(&event);
                 return Some(event);
             }
         }
@@ -107,6 +108,36 @@ impl DesktopApp {
             | JobEvent::RecentSourcesChecked { .. }
             | JobEvent::ProjectRecovered { .. } => Some(event),
         }
+    }
+
+    fn refresh_slots_behind_a_link(&mut self, event: &JobEvent) {
+        if let JobEvent::ProjectReviewed {
+            project_path,
+            result,
+            ..
+        } = event
+            && let Ok(project) = result.as_ref()
+            && project.path != *project_path
+        {
+            self.reload_comparison_slots(&project.path);
+        }
+    }
+
+    pub(super) fn open_dropped(&mut self, dropped: Vec<PathBuf>) {
+        let count = dropped.len();
+        let Some(path) = dropped.into_iter().next() else {
+            return;
+        };
+        if count > 1 {
+            self.report(
+                format!(
+                    "Only one file can be open. Of the {count} dropped files, only {} is opened",
+                    path.display()
+                ),
+                true,
+            );
+        }
+        self.request_open(path);
     }
 
     pub(super) fn report(&mut self, text: String, is_error: bool) {

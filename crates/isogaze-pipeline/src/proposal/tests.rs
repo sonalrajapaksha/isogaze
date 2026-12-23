@@ -259,7 +259,7 @@ fn a_changed_project_makes_a_proposal_stale() {
         );
         fixture
             .store
-            .reject(&proposal.id, "A. Engineer", "Out of date")
+            .reject(&proposal, "A. Engineer", "Out of date")
             .unwrap();
         assert_eq!(fixture.design(), before);
     }
@@ -514,7 +514,7 @@ fn an_unreadable_record_stops_every_run_and_decision() {
         fixture.approve(&other).unwrap_err(),
         fixture
             .store
-            .reject(&other.id, "A. Engineer", "Because")
+            .reject(&other, "A. Engineer", "Because")
             .unwrap_err(),
     ];
     for error in refusals {
@@ -630,7 +630,7 @@ fn a_submission_waits_for_an_approval_that_is_writing_the_design() {
     let first = fixture.submit(vec![velocity(0.002, 0.001)]).unwrap();
     fixture
         .store
-        .reject(&first.id, "A. Engineer", "Not needed")
+        .reject(&first, "A. Engineer", "Not needed")
         .unwrap();
     std::thread::scope(|scope| {
         let writing = fixture.store.writing().unwrap();
@@ -682,11 +682,11 @@ fn text_direction_characters_are_refused() {
         let error = fixture.submit(vec![profile]).unwrap_err().to_string();
         assert!(error.contains("text direction"), "{error}");
         let proposal = fixture.submit(vec![velocity(0.002, 0.001)]).unwrap();
-        assert!(fixture.store.reject(&proposal.id, &hidden, "No").is_err());
+        assert!(fixture.store.reject(&proposal, &hidden, "No").is_err());
         assert!(
             fixture
                 .store
-                .reject(&proposal.id, "A. Engineer", &hidden)
+                .reject(&proposal, "A. Engineer", &hidden)
                 .is_err()
         );
     }
@@ -839,6 +839,10 @@ fn a_record_that_was_altered_or_replaced_is_not_approved() {
         fixture.approve(&proposal),
         Err(ProposalError::ReviewedAnother(_))
     ));
+    assert!(matches!(
+        fixture.store.reject(&proposal, "A. Engineer", "Not needed"),
+        Err(ProposalError::ReviewedAnother(_))
+    ));
     fs::write(
         &file,
         original.replace(
@@ -882,12 +886,7 @@ fn a_running_project_an_unnamed_engineer_or_a_blocked_journal_stops_a_decision()
     assert!(error.contains("another run"), "{error}");
     drop(running);
     assert!(fixture.store.approve(&proposal, " ", None).is_err());
-    assert!(
-        fixture
-            .store
-            .reject(&proposal.id, "A. Engineer", "")
-            .is_err()
-    );
+    assert!(fixture.store.reject(&proposal, "A. Engineer", "").is_err());
     let journal = AgentJournal::path_for(&fixture.store.manifest);
     fs::remove_file(&journal).unwrap();
     fs::create_dir(&journal).unwrap();
@@ -915,7 +914,7 @@ fn pending_proposals_are_limited() {
     for proposal in &listed[..2] {
         fixture
             .store
-            .reject(&proposal.id, "A. Engineer", "Not needed")
+            .reject(&proposal, "A. Engineer", "Not needed")
             .unwrap();
     }
     let accepted = std::thread::scope(|scope| {

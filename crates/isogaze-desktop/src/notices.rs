@@ -121,6 +121,15 @@ pub fn closing_notice(jobs: &[String]) -> Notice {
     )
 }
 
+pub fn unprotected_notice(project: &Path) -> Notice {
+    Notice::new(
+        project,
+        "[NO AUTOSAVE] Your changes are not autosaved, because another program is writing to this project. Isogaze tries again every few seconds.".into(),
+        Tone::Caution,
+        &[],
+    )
+}
+
 pub fn save_notice(project: &Path, error: &SaveError) -> Notice {
     let actions: &[NoticeAction] = match error {
         SaveError::Locked { .. } | SaveError::Other(_) => {

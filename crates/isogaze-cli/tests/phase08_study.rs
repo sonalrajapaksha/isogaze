@@ -120,9 +120,7 @@ impl Study {
     fn complete(&self) {
         let before = self.design();
         let rejected = self.drive(|store, proposal| {
-            store
-                .reject(&proposal.id, TEST_ENGINEER, TEST_REASON)
-                .unwrap();
+            store.reject(&proposal, TEST_ENGINEER, TEST_REASON).unwrap();
         });
         assert_eq!(rejected.status.code(), Some(DECIDED_AGAINST));
         assert_eq!(self.design(), before);

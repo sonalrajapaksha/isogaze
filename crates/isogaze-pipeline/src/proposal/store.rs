@@ -325,13 +325,13 @@ impl ProposalStore {
 
     pub fn reject(
         &self,
-        id: &ProposalId,
+        reviewed: &Proposal,
         engineer: &str,
         reason: &str,
     ) -> Result<DecidedProposal, ProposalError> {
         self.audited(
             ProposalAction::Reject,
-            id,
+            &reviewed.id,
             engineer,
             Some(reason),
             |audit| {
@@ -340,7 +340,10 @@ impl ProposalStore {
                 let _running = self.lock()?;
                 let _writing = self.writing()?;
                 self.recover_exclusively()?;
-                let mut record = self.pending(id)?;
+                let mut record = self.pending(&reviewed.id)?;
+                if record.proposal != *reviewed {
+                    return Err(ProposalError::ReviewedAnother(reviewed.id.clone()));
+                }
                 record.proposal.status = ProposalState::Rejected { decision };
                 self.conclude(record, audit)
             },
