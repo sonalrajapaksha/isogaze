@@ -1,6 +1,5 @@
 use super::{
-    CONTOUR_OUTLINE, RenderSegment, RenderSnapshot, SLICE_OUTLINE, is_solid, map_scalar_color,
-    shaded_triangle,
+    CONTOUR_OUTLINE, RenderSegment, RenderSnapshot, SLICE_OUTLINE, is_solid, shaded_triangle,
 };
 use isogaze_core::{
     CellBlock, Dataset,
@@ -110,8 +109,7 @@ impl RenderSnapshot {
     }
 
     pub(super) fn output_color(&self, field: &str, value: f64, cell_index: usize) -> [u8; 3] {
-        let (Some((association, name)), Some(stats)) = (&self.active_field, &self.field_stats)
-        else {
+        let (Some((association, name)), Some(_)) = (&self.active_field, &self.field_stats) else {
             return [155, 175, 198];
         };
         let value = if *association == isogaze_core::Association::Point && name == field {
@@ -133,7 +131,7 @@ impl RenderSnapshot {
                     )
                 })
         };
-        map_scalar_color(value, stats.min, stats.max, self.colormap)
+        self.scalar_color(value)
     }
 }
 

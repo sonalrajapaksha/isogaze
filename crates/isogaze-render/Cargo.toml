@@ -10,6 +10,7 @@ isogaze-core = { path = "../isogaze-core" }
 thiserror.workspace = true
 bytemuck = "1"
 pollster = "1"
+serde_json = "1"
 wgpu = "=30.0.2"
 
 [dev-dependencies]

@@ -1,6 +1,6 @@
 use crate::{
-    ColorMap, Coloring, EdgeKind, FieldStats, RenderSnapshot, RenderTri, VectorDisplay, cross3,
-    dot3, field_stats,
+    ColorTransfer, Coloring, EdgeKind, FieldStats, RenderSnapshot, RenderTri, VectorDisplay,
+    cross3, dot3, field_stats,
     mesh::{Mesh, MeshRequest},
     norm3,
     outer_faces::corners_of,
@@ -20,8 +20,7 @@ pub enum Paint {
         association: Association,
         name: String,
         display: VectorDisplay,
-        range: Option<[f64; 2]>,
-        colormap: ColorMap,
+        colors: ColorTransfer,
     },
 }
 
@@ -105,8 +104,7 @@ impl RenderSnapshot {
                 association,
                 name,
                 display,
-                range,
-                colormap,
+                colors,
             } => {
                 let field =
                     dataset
@@ -119,8 +117,11 @@ impl RenderSnapshot {
                 let coloring = Coloring::Field {
                     field,
                     display: *display,
-                    range: range.unwrap_or([stats.min, stats.max]),
-                    colormap: *colormap,
+                    colors,
+                    domain: colors.domain(
+                        (stats.finite_count > 0).then_some([stats.min, stats.max]),
+                        None,
+                    ),
                 };
                 (coloring, Some(stats))
             }
@@ -352,8 +353,8 @@ fn add_balls(request: &MeshRequest<'_>, radius: f32, mesh: &mut Mesh) {
 mod tests {
     use super::*;
     use crate::{
-        Camera, Framebuffer, RenderQuality, ViewStyle, outer_faces::tests::box_of_hexahedra,
-        render_view,
+        Camera, ColorMap, Framebuffer, RenderQuality, ViewStyle,
+        outer_faces::tests::box_of_hexahedra, render_view,
     };
     use isogaze_core::CellBlock;
 
@@ -489,8 +490,7 @@ mod tests {
                         association: Association::Point,
                         name: "speed".into(),
                         display: VectorDisplay::Magnitude,
-                        range: None,
-                        colormap: ColorMap::Viridis,
+                        colors: ColorTransfer::default(),
                     },
                     ..plain
                 },

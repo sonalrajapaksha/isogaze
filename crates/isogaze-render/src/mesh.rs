@@ -1,6 +1,6 @@
 use crate::{
-    ColorMap, EdgeKind, RenderEdge, RenderPoint, RenderTri, VectorDisplay, average_point_scalar,
-    cell_display_scalar, map_scalar_color,
+    ColorDomain, ColorTransfer, EdgeKind, RenderEdge, RenderPoint, RenderTri, VectorDisplay,
+    average_point_scalar, cell_display_scalar,
     outer_faces::{corners_of, faces_of, outer_faces},
     shaded_triangle,
 };
@@ -16,8 +16,8 @@ pub(crate) enum Coloring<'a> {
     Field {
         field: &'a Field,
         display: VectorDisplay,
-        range: [f64; 2],
-        colormap: ColorMap,
+        colors: &'a ColorTransfer,
+        domain: ColorDomain,
     },
 }
 
@@ -28,14 +28,9 @@ impl Coloring<'_> {
             Self::Field {
                 field,
                 display,
-                range,
-                colormap,
-            } => map_scalar_color(
-                cell_display_scalar(field, cell, corners, display),
-                range[0],
-                range[1],
-                colormap,
-            ),
+                colors,
+                domain,
+            } => colors.lookup(cell_display_scalar(field, cell, corners, display), domain),
         }
     }
 
@@ -44,14 +39,11 @@ impl Coloring<'_> {
             Self::Field {
                 field,
                 display,
-                range,
-                colormap,
-            } if field.association == Association::Point => map_scalar_color(
-                average_point_scalar(field, face, display),
-                range[0],
-                range[1],
-                colormap,
-            ),
+                colors,
+                domain,
+            } if field.association == Association::Point => {
+                colors.lookup(average_point_scalar(field, face, display), domain)
+            }
             _ => self.cell(cell, corners),
         }
     }

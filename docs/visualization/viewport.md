@@ -33,3 +33,21 @@ A slice accepts tetrahedra, hexahedra, wedges and pyramids, also mixed in one me
 A contour accepts the same cells as a slice. Box-shaped cells that are aligned with the axes, with a linear field, give one exact polygon for each cell. Other cells are split into tetrahedra, and the field is linear in each of them. The split starts at the lowest point number of the cell and of each face, so two cells always divide a shared face the same way and the surface has no gaps. The result is exact for a linear field. For a curved field, the error falls as the mesh becomes finer.
 
 A face between two cells that has the chosen value at every corner counts once. A value outside the range of the field gives an empty contour. A constant field is refused.
+
+## Color maps
+
+Choose a preset from the color-map menu. Color settings control the scale,
+range, reversal, discrete steps, and colors for missing, below-range and
+above-range values. Data range includes all tuples in the displayed dataset.
+Visible data uses the tuples represented by the render sample. All time
+steps combines the finite bounds of the selected field and component across
+loaded frames. Custom range uses the entered bounds. A logarithmic scale
+requires strictly positive bounds and data; otherwise the legend reports the
+refusal and shows the linear scale in use.
+
+The legend shows the active range and scale. Field names with a known unit
+suffix, such as `speed_m_s` or `pressure_pa`, supply that unit. In Color
+settings, edit a preset's color points or share the map as versioned JSON
+through a file or the clipboard. JSON includes the stops, reversal, steps,
+and the three special colors. The plot range and scale belong to the data
+view and stay local to it.

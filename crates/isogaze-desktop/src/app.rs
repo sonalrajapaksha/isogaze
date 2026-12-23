@@ -36,9 +36,9 @@ use crate::project_persistence::ProjectFile;
 use crate::project_review::{EngineerDecision, ReviewedProject};
 use crate::proposal_review_panel::{ProposalReviewAction, ProposalReviewState};
 use crate::render::{
-    Camera, CameraMode, ColorMap, Framebuffer, OutlineCache, PickResult, RenderQuality,
+    Camera, CameraMode, ColorTransfer, Framebuffer, OutlineCache, PickResult, RenderQuality,
     RenderSnapshot, RepresentationMode, VectorDisplay, dataset_bounds, default_field_choice,
-    field_stats, map_scalar_color, thinnest_axis,
+    field_stats, thinnest_axis,
 };
 use crate::review_text::{Tone, clean};
 use crate::time::{TimeController, TimeInterpolationMode, TimeSeekMode};
@@ -52,6 +52,7 @@ use crate::workspace::{
 mod arrivals;
 mod catalog_view;
 mod chrome;
+mod color_controls;
 mod dialogs;
 mod inspector;
 mod persistence;
@@ -252,7 +253,8 @@ pub struct DesktopApp {
     camera: Camera,
     active_field: Option<(Association, String)>,
     vector_display: VectorDisplay,
-    colormap: ColorMap,
+    colormap: ColorTransfer,
+    color_editor: color_controls::ColorEditor,
     representation: RepresentationMode,
     show_velocity_glyphs: bool,
     cut_open: bool,
@@ -416,7 +418,8 @@ impl DesktopApp {
             camera: Camera::default(),
             active_field: None,
             vector_display: VectorDisplay::Magnitude,
-            colormap: ColorMap::Viridis,
+            colormap: ColorTransfer::default(),
+            color_editor: color_controls::ColorEditor::default(),
             representation: RepresentationMode::SurfaceWithEdges,
             show_velocity_glyphs: false,
             cut_open: true,
@@ -1139,16 +1142,17 @@ impl DesktopApp {
         let Some(ds) = self.active_dataset.clone() else {
             return;
         };
+        let color_transfer = self.resolved_color_transfer(&ds);
         let rev = self.committed_outputs.as_ref().map_or(0, |s| s.revision);
         let outs = self.committed_outputs.as_ref().map(|s| s.output.as_ref());
         let snap = RenderSnapshot::build(
-            ds,
+            Arc::clone(&ds),
             outs,
             rev,
             self.committed_quality,
             self.active_field.clone(),
             self.vector_display,
-            self.colormap,
+            color_transfer,
             self.show_velocity_glyphs,
         );
         let snap = match outs {
@@ -2357,7 +2361,8 @@ struct DesktopTabViewer<'a> {
     camera: &'a mut Camera,
     active_field: &'a mut Option<(Association, String)>,
     vector_display: &'a mut VectorDisplay,
-    colormap: &'a mut ColorMap,
+    colormap: &'a mut ColorTransfer,
+    color_editor: &'a mut color_controls::ColorEditor,
     representation: &'a mut RepresentationMode,
     show_velocity_glyphs: &'a mut bool,
     cut_open: &'a mut bool,
@@ -2526,6 +2531,7 @@ impl eframe::App for DesktopApp {
                     active_field: &mut self.active_field,
                     vector_display: &mut self.vector_display,
                     colormap: &mut self.colormap,
+                    color_editor: &mut self.color_editor,
                     representation: &mut self.representation,
                     show_velocity_glyphs: &mut self.show_velocity_glyphs,
                     cut_open: &mut self.cut_open,
