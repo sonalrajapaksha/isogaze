@@ -910,6 +910,26 @@ mod tests {
     }
 
     #[test]
+    fn a_partly_failed_recovery_is_shown_as_an_error() {
+        let folder = Folder::new("app-part-way");
+        folder.save("saved");
+        let store = isogaze_pipeline::StageStore::path_for(&folder.manifest());
+        std::fs::create_dir(&store).unwrap();
+        std::fs::write(store.join("active-staging.json"), "damaged").unwrap();
+        let mut app = opened(&folder);
+        assert!(offers(&app, NoticeAction::Recover));
+        app.follow_notice(NoticeAction::Recover);
+        settle(&mut app);
+        let [message] = &app.messages[..] else {
+            panic!("{:?}", app.messages)
+        };
+        assert!(message.is_error);
+        assert!(message.text.starts_with("Recovery is not complete"));
+        assert!(!message.text.to_lowercase().contains("recovered"));
+        assert!(offers(&app, NoticeAction::Recover));
+    }
+
+    #[test]
     fn notices_and_the_question_can_be_read_and_clicked() {
         let folder = Folder::new("app-drawn");
         folder.save("saved");
