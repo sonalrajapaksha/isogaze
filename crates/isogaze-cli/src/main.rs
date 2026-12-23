@@ -1,6 +1,7 @@
 mod durability;
 mod file_formats;
 mod filters;
+mod picture;
 mod pipeline;
 mod proposal;
 
@@ -56,7 +57,7 @@ const EXIT_RUNTIME_IO: u8 = 5;
 const EXIT_REFUSED: u8 = 6;
 const EXIT_VERIFICATION_FAILED: u8 = 7;
 
-const USAGE: &str = "usage: isogaze project <safe-open|recover|checkpoint|autosave|relink> <project.json> [options] | verify <result-or-project> [--project <manifest>] | run <project.json> [--out <result.json>] | accept-mesh <project.json> --engineer <name> --reason <text> | proposal list <project.json> | proposal show <project.json> <id> | proposal approve <project.json> <id> --engineer <name> [--reason <text>] | proposal reject <project.json> <id> --engineer <name> --reason <text> | proposal resolve <project.json> <id> --keep <current|approved> --engineer <name> --reason <text> | solve <case.json> [--mesh <polyMesh|mesh.inp>] [--wall-time <seconds>] [--out <result.json>] [--project <manifest>] | mesh <request.json> [--wall-time <seconds>] [--out <mesh.json>] [--export <new-directory>] [--wall <region>]... | case write <case.json> [--mesh <polyMesh|mesh.inp>] --out <directory> | case template <laminar-pipe|linear-cantilever> | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | formats | convert <source> <destination> | inspect <dataset> [--format <fmt>] | validate <dataset> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [--filters <filters.json>] [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
+const USAGE: &str = "usage: isogaze project <safe-open|recover|checkpoint|autosave|relink> <project.json> [options] | verify <result-or-project> [--project <manifest>] | run <project.json> [--out <result.json>] | accept-mesh <project.json> --engineer <name> --reason <text> | proposal list <project.json> | proposal show <project.json> <id> | proposal approve <project.json> <id> --engineer <name> [--reason <text>] | proposal reject <project.json> <id> --engineer <name> --reason <text> | proposal resolve <project.json> <id> --keep <current|approved> --engineer <name> --reason <text> | solve <case.json> [--mesh <polyMesh|mesh.inp>] [--wall-time <seconds>] [--out <result.json>] [--project <manifest>] | mesh <request.json> [--wall-time <seconds>] [--out <mesh.json>] [--export <new-directory>] [--wall <region>]... | case write <case.json> [--mesh <polyMesh|mesh.inp>] --out <directory> | case template <laminar-pipe|linear-cantilever> | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | formats | convert <source> <destination> | inspect <dataset> [--format <fmt>] | validate <dataset> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [--filters <filters.json>] [options] | execute <project.json> [options] | export <project.json> [options] | picture <dataset|project.json> --out <file.png> [view options] | movie <dataset|project.json> --out <folder|file.gif|file.mp4> (--orbit | --time-steps | --particles <velocity>) [--frames <n>] [--fps <n>] [view options] (view options: --size <WxH> --field <name|none> --association <point|cell> --component <magnitude|x|y|z> --color-map <name> --range <min,max> --background <light|dark|clear|#rrggbb> --show <surface|edges|wireframe|points> --camera <yaw,pitch,zoom> --orthographic --opacity <0..1> --node-opacity <id=0..1> --volume <samples> --smooth --occlusion --shadows --traced --samples <n> --time <t> --no-legend --no-axes --processor --overwrite) | benchmark <series.pvd> [--trials <n>]";
 
 #[derive(Debug)]
 struct CliError {
@@ -422,6 +423,8 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
         "save-project" if !rest.is_empty() => save_project(rest),
         "execute" if !rest.is_empty() => execute_project(rest),
         "export" if !rest.is_empty() => export_project(rest),
+        "picture" if !rest.is_empty() => picture::picture(rest),
+        "movie" if !rest.is_empty() => picture::movie(rest),
         "benchmark" if !rest.is_empty() => benchmark(rest),
         _ => Err(CliError::invalid(USAGE)),
     }

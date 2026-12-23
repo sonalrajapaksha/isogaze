@@ -8,6 +8,7 @@ rust-version.workspace = true
 [dependencies]
 isogaze-pipeline = { path = "../isogaze-pipeline" }
 isogaze-core = { path = "../isogaze-core" }
+isogaze-render = { path = "../isogaze-render" }
 isogaze-agent = { path = "../isogaze-agent" }
 
 isogaze-verify = { path = "../isogaze-verify" }

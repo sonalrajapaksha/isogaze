@@ -48,6 +48,16 @@ impl RenderSnapshot {
         Arc::new(snapshot)
     }
 
+    pub fn without_field(self: Arc<Self>) -> Arc<Self> {
+        let mut snapshot = Arc::unwrap_or_clone(self);
+        for triangle in &mut snapshot.triangles {
+            triangle.color = PLAIN_COLOR;
+        }
+        snapshot.active_field = None;
+        snapshot.field_stats = None;
+        Arc::new(snapshot)
+    }
+
     pub fn with_filter_outputs(self: Arc<Self>, outputs: &GraphOutputs) -> Arc<Self> {
         if self.decimation_stride > 1 {
             return self;

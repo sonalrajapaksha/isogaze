@@ -22,6 +22,7 @@ mod mesh;
 mod movie;
 mod outer_faces;
 mod painter;
+mod particles;
 mod projection;
 mod smooth;
 mod software;
@@ -37,6 +38,7 @@ pub use look::Opacities;
 use mesh::{Coloring, MESH_EDGE, MeshRequest, PLAIN_COLOR};
 pub use movie::{Movie, MovieFormat, Scene, orbit, write_picture};
 pub use painter::{MOST_PICTURE_SIDE, Painter, Picture, PictureError, PictureRequest};
+pub use particles::{PARTICLE_FIELD, Particles};
 pub use projection::{Projection, Tile};
 pub use smooth::MOST_SMOOTH_TRIANGLES;
 pub use software::{

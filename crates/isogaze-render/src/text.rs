@@ -157,9 +157,11 @@ impl Picture {
                     winding += pair[0].1;
                     if winding != 0 {
                         let (from, to) = (pair[0].0.max(0.0), pair[1].0.min(width as f32));
-                        for x in from as usize..to.ceil().max(0.0) as usize {
+                        let last = to.ceil().max(0.0) as usize;
+                        let inside = cover.iter_mut().enumerate().take(last);
+                        for (x, cover) in inside.skip(from as usize) {
                             let share = to.min(x as f32 + 1.0) - from.max(x as f32);
-                            cover[x] += share.max(0.0) / ROWS_PER_PIXEL as f32;
+                            *cover += share.max(0.0) / ROWS_PER_PIXEL as f32;
                         }
                     }
                 }
