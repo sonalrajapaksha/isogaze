@@ -41,7 +41,7 @@ After `isogaze run` takes the lock, it replaces that report with an `unfinished-
 
 ## Recovery and locks
 
-A command that writes the manifest takes the project lock, then the stage store lock, then the proposal store lock. It never waits for the first two. If another process holds one, the command is refused.
+A command that writes the manifest takes the project lock, then the stage store lock, then the proposal store lock. It never waits for the first two. If another process holds one, the command is refused. Only the agent tools `verify_run` and `solve_run` wait, for up to 3 seconds. [Agent interface](../agent/interface.md#phase-06-verification-tools)
 
 | File beside `project.json` | Content |
 | --- | --- |

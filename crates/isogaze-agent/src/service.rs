@@ -366,6 +366,7 @@ impl Agent {
         let mut generations = Vec::new();
         let mut provenance = Vec::new();
         let mut warnings = Vec::new();
+        let mut complete = true;
         let data = match args {
             ToolArgs::Inspect(args) => {
                 provenance.push(args.path.display().to_string());
@@ -415,7 +416,10 @@ impl Agent {
             }
             ToolArgs::Verify(args) => {
                 provenance.push(args.path.display().to_string());
-                let report = verification::run(project, &args.path, budget, token)?;
+                let verified = verification::run(project, &args.path, budget, token)?;
+                complete = verified.not_stored.is_none();
+                warnings.extend(verified.not_stored);
+                let report = verified.report;
                 generations.extend(report["result"]["source_generation"].as_u64());
                 report
             }
@@ -451,7 +455,8 @@ impl Agent {
                     .verification_update
                     .lock()
                     .expect("verification lock poisoned");
-                if let Err(error) = project.store_solver_report(&result.verification_report) {
+                if let Err(error) = project.store_solver_report(&result.verification_report, token)
+                {
                     warnings.push(format!(
                         "The result artifact contains its report. Project storage failed ({})",
                         error.message
@@ -518,6 +523,7 @@ impl Agent {
             ));
         }
         let mut result = Self::envelope(id, data, generations, provenance);
+        result.complete = complete;
         result.warnings = warnings;
         if result.data["quality"] == "preview" {
             result.quality = Quality::Preview;

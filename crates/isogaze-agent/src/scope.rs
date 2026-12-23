@@ -3,11 +3,11 @@ use std::{
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use isogaze_core::journal::ManifestUpdate;
-use isogaze_core::project_lock::ProjectLock;
+use isogaze_core::project_lock::{ProjectLock, ProjectLockError};
 use isogaze_core::{
     adapter::AdapterFormat,
     admission::ProductBudgets,
@@ -24,6 +24,8 @@ use unicode_normalization::UnicodeNormalization;
 use crate::{ErrorCode, ProposalStatusArgs, ToolArgs, ToolError};
 
 const MAX_PROJECT_BYTES: u64 = 1024 * 1024;
+const LOCK_WAIT: Duration = Duration::from_secs(3);
+const LOCK_RETRY: Duration = Duration::from_millis(50);
 pub(crate) const MAX_ARGUMENT_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -419,8 +421,13 @@ impl ScopedProject {
     pub(crate) fn store_solver_report(
         &self,
         report: &isogaze_verify::VerificationReport,
+        token: &CancellationToken,
     ) -> Result<(), ToolError> {
+        let lock = self
+            .wait_for_lock(token)
+            .map_err(|error| ToolError::new(ErrorCode::ToolFailed, error.to_string()))?;
         self.update(
+            &lock,
             "solve_run",
             |error| ToolError::new(ErrorCode::ToolFailed, error.to_string()),
             |latest| Ok(report.store_solver_project(latest.project, &latest.path)),
@@ -429,23 +436,43 @@ impl ScopedProject {
 
     pub(crate) fn store_verification_report(
         &self,
+        lock: &ProjectLock,
         report: &isogaze_verify::VerificationReport,
     ) -> Result<(), ToolError> {
-        self.update("verify_run", crate::verification::report_error, |latest| {
-            Ok(report.store_project(latest.verification_project()?))
-        })
+        self.update(
+            lock,
+            "verify_run",
+            crate::verification::report_error,
+            |latest| Ok(report.store_project(latest.verification_project()?)),
+        )
+    }
+
+    pub(crate) fn wait_for_lock(
+        &self,
+        token: &CancellationToken,
+    ) -> Result<ProjectLock, ProjectLockError> {
+        let deadline = Instant::now() + LOCK_WAIT;
+        loop {
+            match ProjectLock::try_acquire(&self.path) {
+                Err(ProjectLockError::Locked { .. })
+                    if Instant::now() < deadline && !token.is_cancelled() =>
+                {
+                    std::thread::sleep(LOCK_RETRY);
+                }
+                outcome => return outcome,
+            }
+        }
     }
 
     fn update(
         &self,
+        lock: &ProjectLock,
         tool: &str,
         refused: impl FnOnce(ReportError) -> ToolError,
         store: impl FnOnce(Self) -> Result<Result<(), ReportError>, ToolError>,
     ) -> Result<(), ToolError> {
         let failed = |error: String| ToolError::new(ErrorCode::ToolFailed, error);
-        let lock =
-            ProjectLock::try_acquire(&self.path).map_err(|error| failed(error.to_string()))?;
-        let update = ManifestUpdate::begin(&lock).map_err(|error| failed(error.to_string()))?;
+        let update = ManifestUpdate::begin(lock).map_err(|error| failed(error.to_string()))?;
         let latest = Self::open(self.path.clone())?;
         latest.allow_tool(tool)?;
         latest.check_root(&latest.path, true)?;
