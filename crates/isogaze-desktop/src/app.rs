@@ -1522,6 +1522,7 @@ impl DesktopApp {
             PaletteCommand::SaveProject => self.trigger_save_project(),
             PaletteCommand::ReopenProject => self.trigger_reopen_project(),
             PaletteCommand::ExportExact => self.trigger_exact_export(),
+            PaletteCommand::OpenMacros => self.toggle_macros(),
             PaletteCommand::AddSurfaceFilter => self.add_default_filter("surface"),
             PaletteCommand::AddSliceFilter => self.add_default_filter("slice"),
             PaletteCommand::AddClipFilter => self.add_default_filter("clip"),
