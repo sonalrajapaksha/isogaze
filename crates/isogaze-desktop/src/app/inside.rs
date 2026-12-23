@@ -171,7 +171,7 @@ impl DesktopApp {
 }
 
 pub(super) fn settings_menu(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui)) {
-    egui::containers::menu::MenuButton::new(title)
+    egui::containers::menu::SubMenuButton::new(title)
         .config(
             egui::containers::menu::MenuConfig::new()
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),

@@ -15,7 +15,7 @@ Export writes staged output and validates it before commit. Agree on overwrite a
 
 ## Pictures and videos
 
-In the desktop, use **Appearance > Save picture or video**. From the command line, use `isogaze picture` and `isogaze movie`. These need no window. The dataset can be a result file or a project. A project is drawn with its filters.
+In the desktop, use **File > Save picture or video**. From the command line, use `isogaze picture` and `isogaze movie`. These need no window. The dataset can be a result file or a project. A project is drawn with its filters.
 
 ```sh
 isogaze picture result.vtu --out view.png --size 3840x2160 --field speed_m_s --background clear

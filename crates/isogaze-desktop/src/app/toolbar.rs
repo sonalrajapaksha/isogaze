@@ -53,6 +53,16 @@ impl DesktopApp {
                                 ui.close();
                             }
                         }
+                        if ui
+                            .add_enabled(
+                                self.render_snapshot.is_some(),
+                                egui::Button::new("Save picture or video…"),
+                            )
+                            .clicked()
+                        {
+                            self.picture_export.is_open = true;
+                            ui.close();
+                        }
                         ui.separator();
                         if ui.button("Macros…").clicked() {
                             self.toggle_macros();
@@ -448,7 +458,6 @@ impl DesktopApp {
             self.render_dirty = true;
         }
 
-        self.ui_appearance(ui);
         ui.menu_button("View", |ui| {
             if ui.button("Fit view [R]").clicked() {
                 if let Some(snap) = &self.render_snapshot {
@@ -486,6 +495,7 @@ impl DesktopApp {
                 self.pick_viewport(ctx, [0.5, 0.5]);
                 ui.close();
             }
+            self.ui_appearance(ui);
             ui.separator();
             ui.weak("Background");
             ui.horizontal(|ui| {
