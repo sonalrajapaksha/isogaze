@@ -1474,6 +1474,7 @@ version = "0.1.0"
 dependencies = [
  "isogaze-agent",
  "isogaze-core",
+ "isogaze-desktop",
  "isogaze-pipeline",
  "isogaze-test-support",
  "isogaze-verify",
