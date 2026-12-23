@@ -890,6 +890,29 @@ impl RgbCanvas {
     }
 }
 
+pub fn write_rgb_png(
+    path: &Path,
+    width: u32,
+    height: u32,
+    rgb: &[u8],
+    provenance: &ExportProvenance,
+) -> Result<(), ExportError> {
+    let expected = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(3));
+    if width == 0 || height == 0 || expected != Some(rgb.len()) {
+        return Err(ExportError::InvalidFigureSpec {
+            reason: "RGB buffer does not match its dimensions".into(),
+        });
+    }
+    crate::sidecar::write_atomic(path, &encode_png(width, height, 96, rgb, provenance)).map_err(
+        |source| ExportError::Io {
+            path: path.to_path_buf(),
+            source,
+        },
+    )
+}
+
 fn encode_png(
     width: u32,
     height: u32,

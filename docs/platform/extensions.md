@@ -14,3 +14,5 @@
 Use the same support and verification evidence for compatibility backends, first-party and installed extensions. Do not scope public commitments before the [decision gates](../architecture/decisions/README.md).
 
 The agent interface is a P0 capability, specified in [Agent tool interface and permissions](../agent/interface.md). It replaces the optional assistant (AI-01).
+
+Python automation and desktop macro recording use the [local scripting interface](scripting.md).

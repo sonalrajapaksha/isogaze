@@ -1476,9 +1476,11 @@ dependencies = [
  "isogaze-core",
  "isogaze-desktop",
  "isogaze-pipeline",
+ "isogaze-render",
  "isogaze-test-support",
  "isogaze-verify",
  "libc",
+ "serde",
  "serde_json",
  "tempfile",
 ]
@@ -1530,6 +1532,7 @@ dependencies = [
  "isogaze-test-support",
  "isogaze-verify",
  "objc2 0.6.5",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
 ]
