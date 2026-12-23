@@ -1,6 +1,5 @@
 use crate::{
-    ColorMap, ColorTransfer, LineLook, Paint, RangeMode, RenderSnapshot, Style, VectorDisplay,
-    field_stats,
+    LineLook, RenderSnapshot, Style, VectorDisplay, field_stats, is_solid, streamlines::FLOW_COLOR,
 };
 use isogaze_core::{
     Association, CellBlock, Dataset, Field, NumericBuffer,
@@ -40,6 +39,17 @@ pub struct Particles {
 
 pub const PARTICLE_FIELD: &str = "speed";
 
+const AROUND_PARTICLES: f32 = 0.2;
+
+pub fn opacity_around_particles(opacity: f32, model: &Dataset) -> f32 {
+    let hides_them = model.cells.types.iter().any(|kind| is_solid(*kind));
+    if hides_them && opacity == 1.0 {
+        AROUND_PARTICLES
+    } else {
+        opacity
+    }
+}
+
 pub type TimeStep = (f64, Arc<Dataset>);
 
 pub fn whole_range(
@@ -71,21 +81,12 @@ impl RenderSnapshot {
             return Ok(self);
         };
         let radius = f64::from(self.radius);
-        let mut colors = ColorTransfer::from(ColorMap::Plasma);
-        colors.range_mode = RangeMode::Custom;
-        colors.custom_range = particles.speeds();
         let style = Style {
-            paint: Paint::Field {
-                association: Association::Point,
-                name: PARTICLE_FIELD.into(),
-                display: VectorDisplay::Magnitude,
-                colors,
-            },
             lines: LineLook::Tubes {
                 radius: 0.003 * radius,
             },
             point_radius: Some(0.012 * radius),
-            ..Style::solid([255; 3])
+            ..Style::solid(FLOW_COLOR)
         };
         self.with_layer(Arc::new(dataset), style)
             .map_err(|error| error.to_string())
@@ -169,15 +170,6 @@ impl Particles {
         };
         let share = frame as f64 / last.max(1) as f64;
         self.span[0] + share * (self.span[1] - self.span[0])
-    }
-
-    pub fn speeds(&self) -> [f64; 2] {
-        self.traces
-            .iter()
-            .flatten()
-            .fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], point| {
-                [low.min(point.speed), high.max(point.speed)]
-            })
     }
 
     pub fn at(&self, time: f64) -> Option<Dataset> {

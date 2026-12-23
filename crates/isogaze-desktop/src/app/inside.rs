@@ -63,7 +63,7 @@ impl InsideView {
         }
         self.ready
             .as_ref()
-            .map(|(_, volume)| (volume.grid.label(), false))
+            .map(|(_, volume)| (format!("{} (approximate)", volume.grid.label()), false))
     }
 
     fn show_volume(&mut self, shows: bool) {

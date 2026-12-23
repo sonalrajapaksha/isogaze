@@ -14,7 +14,7 @@ pub(super) struct SceneLook {
     cut_open: bool,
     contours_inside: bool,
     streamlines_inside: bool,
-    opacities: Opacities,
+    pub(super) opacities: Opacities,
     volume: Option<(usize, OpacityCurve)>,
 }
 

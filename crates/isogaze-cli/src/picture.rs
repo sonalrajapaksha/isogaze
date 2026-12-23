@@ -18,8 +18,8 @@ use isogaze_render::{
     Camera, CameraMode, ColorMap, ColorTransfer, Lighting, Movie, MovieFormat, Opacities,
     OpacityCurve, OutlineCache, Painter, Particles, PictureError, PictureRequest, RangeMode,
     RenderQuality, RenderSnapshot, RepresentationMode, TimeStep, VectorDisplay, ViewStyle,
-    VolumeGrid, VolumeRequest, default_field_choice, find_ffmpeg, orbit, step_at, whole_range,
-    write_picture,
+    VolumeGrid, VolumeRequest, default_field_choice, find_ffmpeg, opacity_around_particles, orbit,
+    step_at, whole_range, write_picture,
 };
 use serde_json::json;
 
@@ -578,19 +578,24 @@ fn velocity_of(dataset: &Dataset, options: &Options, name: &str) -> Result<Assoc
 }
 
 pub(super) fn movie(args: &[String]) -> Result<(), CliError> {
-    let options = Options::parse(args, true)?;
-    let out = options.out()?;
-    let format = MovieFormat::of(out).ok_or_else(|| {
+    let mut options = Options::parse(args, true)?;
+    let format = MovieFormat::of(options.out()?).ok_or_else(|| {
         CliError::invalid("--out needs a folder, or a file name that ends in .gif or .mp4")
     })?;
-    let motion = options.motion.as_ref().ok_or_else(|| {
+    let motion = options.motion.take().ok_or_else(|| {
         CliError::invalid("a movie needs --orbit, --time-steps, or --particles <velocity>")
     })?;
+    let motion = &motion;
     let budgets = product_budgets()?;
     let mut loaded = load(&options.source, &budgets)?;
     if let Some(time) = options.time {
         loaded.choose(time)?;
     }
+    if matches!(motion, Motion::Particles(_)) {
+        let opacity = &mut options.opacities.source;
+        *opacity = opacity_around_particles(*opacity, &loaded.frames[0].1);
+    }
+    let out = options.out()?;
     let steps = loaded.frames.len();
     let frames = match (motion, options.frames) {
         (Motion::TimeSteps, None) => steps,

@@ -40,7 +40,9 @@ pub use look::Opacities;
 use mesh::{Coloring, MESH_EDGE, MeshRequest, PLAIN_COLOR};
 pub use movie::{Movie, MovieFormat, Scene, find_ffmpeg, orbit, write_picture};
 pub use painter::{MOST_PICTURE_SIDE, Painter, Picture, PictureError, PictureRequest};
-pub use particles::{PARTICLE_FIELD, Particles, TimeStep, step_at, whole_range};
+pub use particles::{
+    PARTICLE_FIELD, Particles, TimeStep, opacity_around_particles, step_at, whole_range,
+};
 pub use projection::{Projection, Tile, world_projection};
 pub use smooth::MOST_SMOOTH_TRIANGLES;
 pub use software::{

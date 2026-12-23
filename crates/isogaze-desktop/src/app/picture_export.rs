@@ -3,7 +3,8 @@ use crate::design::{ControlKind, Palette};
 use crate::jobs::JobEvent;
 use crate::render::{
     Lighting, Movie, MovieFormat, Painter, Particles, PictureRequest, RangeMode, TimeStep,
-    default_field_choice, find_ffmpeg, orbit, step_at, whole_range, write_picture,
+    default_field_choice, find_ffmpeg, opacity_around_particles, orbit, step_at, whole_range,
+    write_picture,
 };
 use isogaze_core::{graph::CancellationToken, resources::Resources};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -182,6 +183,10 @@ impl MovieJob {
             overwrite: self.overwrite,
             ffmpeg: find_ffmpeg(),
         };
+        if self.subject == Subject::Particles {
+            let opacity = &mut self.look.opacities.source;
+            *opacity = opacity_around_particles(*opacity, &self.steps[0].1);
+        }
         let mut known: Option<(usize, Arc<RenderSnapshot>)> = None;
         let mut at_step = |step: usize| -> Result<Arc<RenderSnapshot>, String> {
             if let Some((shown, snapshot)) = &known
@@ -334,7 +339,7 @@ impl DesktopApp {
             return;
         }
         let message = match result {
-            Ok(path) => (format!("Saved {}", path.display()), false),
+            Ok(path) => (format!("Saved {}", file_label(&path)), false),
             Err(reason) => (reason, true),
         };
         self.status_banner = Some(message.clone());

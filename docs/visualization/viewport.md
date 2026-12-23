@@ -20,6 +20,24 @@ A solid mesh is drawn as its outer faces only. A face that two cells share is ne
 
 `RenderSnapshot::with_layer` adds any `Dataset` to the picture with a `Style`: one color or a field, opacity, line width in pixels or tubes, and balls for single points. A pick tells which layer it hit. Layer 0 is the model.
 
+The decision, its limits and measured frame times are in [ADR 0007](../architecture/decisions/0007-gpu-rendering.md).
+
+## Seeing inside
+
+**Inside** sets the opacity of the whole picture, of the model surface and of each filter that is drawn as a layer. Surfaces that overlap are sorted for each pixel, up to 8 of them, and 4 while the camera moves. Layers behind these are left out, so a model with many see-through walls can look lighter in the depth than it is. At 0 % a surface is hidden. When the model surface is hidden, its outline stays.
+
+**Show the field as a volume** draws the displayed field as a colored cloud. The app samples the field on a regular grid with 16 to 240 samples along the long side, and keeps a mask for places outside the mesh. Each solid cell is split into tetrahedra for this, and the field is linear in each of them. The view states the size of the grid with the word "approximate": details smaller than one grid step are lost, and thin walls can look thicker or thinner. Raise the number of samples to see whether the picture changes. The opacity points say how dense each part of the color range is. A mesh without solid cells is refused. The work runs in the background, can be cancelled, and reserves its memory first.
+
+## Light and ray tracing
+
+**Picture > Smooth shading** rounds the light over faces that meet at less than 35 degrees. Sharper edges stay sharp. It changes the light only, not the shape or the values. A model with more than 2 million triangles stays flat.
+
+**Darken corners** and **Soft shadows** make the shape easier to read. They make colors darker, so switch them off to compare a color with the legend. See-through surfaces neither cast nor receive shadows. The software path does not draw these two.
+
+**Ray trace when the view rests** replaces the picture with an exact one, with shadows and dark corners, when the camera stops. It starts with one sample and improves up to 256. The view states the number. Moving the view shows the fast picture again. Picking works in both.
+
+[Save the view as a picture or a video](../projects/automation-and-export.md#pictures-and-videos)
+
 ## Cutting a model open
 
 **Slice** in the desktop cuts through the middle of the model, across its thinnest direction. The normal and offset can be changed in the Inspector. After **Run Exact**, the view hides the side that the normal points to and colors the cut with the displayed field. With several slices, only the part behind all of them stays. **View > Cut open at slices** shows the whole model again, with the outline of each slice on it. A preview shows the outlines only, because it draws a sample of the cells.
