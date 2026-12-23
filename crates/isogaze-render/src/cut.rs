@@ -61,33 +61,35 @@ impl CutMesh {
             .collect();
         let mut crossings = HashMap::new();
         let vertices = &mut self.vertices;
-        let mut crossing = |a: usize, b: usize| {
+        let mut crossing = |a: u32, b: u32| {
             *crossings.entry((a.min(b), a.max(b))).or_insert_with(|| {
-                let share = heights[a] / (heights[a] - heights[b]);
-                let (from, to) = (vertices[a], vertices[b]);
+                let (high, low) = (heights[a as usize], heights[b as usize]);
+                let share = high / (high - low);
+                let (from, to) = (vertices[a as usize], vertices[b as usize]);
                 vertices.push(std::array::from_fn(|axis| {
                     from[axis] + share * (to[axis] - from[axis])
                 }));
-                vertices.len() - 1
+                vertices.len() as u32 - 1
             })
         };
+        let height = |vertex: u32| heights[vertex as usize];
         let mut triangles = Vec::with_capacity(self.triangles.len());
         for triangle in &self.triangles {
             let corners = triangle.vertices;
-            if corners.iter().all(|&corner| heights[corner] >= 0.0) {
+            if corners.iter().all(|&corner| height(corner) >= 0.0) {
                 continue;
             }
-            if corners.iter().all(|&corner| heights[corner] <= 0.0) {
+            if corners.iter().all(|&corner| height(corner) <= 0.0) {
                 triangles.push(*triangle);
                 continue;
             }
             let mut kept = Vec::with_capacity(4);
             for index in 0..3 {
                 let (a, b) = (corners[index], corners[(index + 1) % 3]);
-                if heights[a] <= 0.0 {
+                if height(a) <= 0.0 {
                     kept.push(a);
                 }
-                if heights[a] * heights[b] < 0.0 {
+                if height(a) * height(b) < 0.0 {
                     kept.push(crossing(a, b));
                 }
             }
@@ -99,10 +101,10 @@ impl CutMesh {
         let mut edges = Vec::with_capacity(self.edges.len());
         for edge in &self.edges {
             let [a, b] = edge.vertices;
-            let vertices = match (heights[a] > 0.0, heights[b] > 0.0) {
-                (false, false) if heights[a] < 0.0 || heights[b] < 0.0 => [a, b],
-                (false, true) if heights[a] < 0.0 => [a, crossing(a, b)],
-                (true, false) if heights[b] < 0.0 => [crossing(a, b), b],
+            let vertices = match (height(a) > 0.0, height(b) > 0.0) {
+                (false, false) if height(a) < 0.0 || height(b) < 0.0 => [a, b],
+                (false, true) if height(a) < 0.0 => [a, crossing(a, b)],
+                (true, false) if height(b) < 0.0 => [crossing(a, b), b],
                 _ => continue,
             };
             edges.push(RenderEdge { vertices, ..*edge });
@@ -112,7 +114,7 @@ impl CutMesh {
     }
 
     fn append(&mut self, other: Self) {
-        let first = self.vertices.len();
+        let first = self.vertices.len() as u32;
         self.vertices.extend(other.vertices);
         self.triangles
             .extend(other.triangles.into_iter().map(|triangle| RenderTri {
@@ -163,6 +165,11 @@ impl RenderSnapshot {
         }
         let outline = |segment: &RenderSegment| segment.color != SLICE_OUTLINE;
         snapshot.overlay_edges.retain(outline);
+        snapshot.points.retain(|point| {
+            planes
+                .iter()
+                .all(|plane| plane.height(opened.vertices[point.vertex as usize]) <= 0.0)
+        });
         snapshot.first_contour_triangle = opened.triangles.len();
         snapshot.vertices = opened.vertices;
         snapshot.triangles = opened.triangles;
@@ -173,7 +180,7 @@ impl RenderSnapshot {
     fn cut_face(&self, slice: &SliceResult) -> CutMesh {
         let mut face = CutMesh::default();
         for polygon in &slice.polygons {
-            let first = face.vertices.len();
+            let first = face.vertices.len() as u32;
             face.vertices.extend(polygon.points.iter().map(|point| {
                 std::array::from_fn::<f32, 3, _>(|axis| {
                     (point[axis] - self.origin_f64[axis]) as f32
@@ -187,7 +194,7 @@ impl RenderSnapshot {
                 ),
                 polygon.cell_index as u64,
             );
-            let corners = polygon.points.len();
+            let corners = polygon.points.len() as u32;
             for last in 2..corners {
                 face.triangles.push(shaded_triangle(
                     &face.vertices,
@@ -207,7 +214,7 @@ impl RenderSnapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::{ColorMap, RenderQuality, VectorDisplay, map_scalar_color};
+    use crate::{ColorMap, RenderQuality, VectorDisplay, map_scalar_color};
     use isogaze_core::{
         Association,
         graph::NodeId,
@@ -215,7 +222,7 @@ mod tests {
         vtk_xml::parse_vtu_ascii,
     };
 
-    const F_CUBE: &str = include_str!("../../../../fixtures/phase-02/f-cube.vtu");
+    const F_CUBE: &str = include_str!("../../../fixtures/phase-02/f-cube.vtu");
 
     fn opened(planes: &[([f64; 3], f64)]) -> Arc<RenderSnapshot> {
         let dataset = Arc::new(parse_vtu_ascii(F_CUBE, 1).unwrap());
@@ -245,7 +252,9 @@ mod tests {
             .triangles
             .iter()
             .map(|triangle| {
-                let [a, b, c] = triangle.vertices.map(|vertex| snapshot.vertices[vertex]);
+                let [a, b, c] = triangle
+                    .vertices
+                    .map(|vertex| snapshot.vertices[vertex as usize]);
                 let cross =
                     super::super::cross3(super::super::sub3(b, a), super::super::sub3(c, a));
                 0.5 * cross.iter().map(|part| part * part).sum::<f32>().sqrt()
@@ -273,7 +282,7 @@ mod tests {
                     let height: f64 = (0..3)
                         .map(|axis| {
                             normal[axis]
-                                * (f64::from(snapshot.vertices[vertex][axis])
+                                * (f64::from(snapshot.vertices[vertex as usize][axis])
                                     + snapshot.origin_f64[axis])
                         })
                         .sum();
