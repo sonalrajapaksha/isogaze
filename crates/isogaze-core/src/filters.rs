@@ -3,9 +3,14 @@ use crate::{
     project::{PreviewProject, ProjectError},
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 pub const FILTERS_EXTENSION: &str = "filters";
+pub const SOURCE_ID: u64 = 1;
+pub const STANDARD_IDS: std::ops::RangeInclusive<u64> = 2..=6;
 pub const FIRST_FILTER_ID: u64 = 7;
+const SURFACE_ID: u64 = 2;
+const THRESHOLD_ID: u64 = 5;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SavedFilter {
@@ -15,14 +20,24 @@ pub struct SavedFilter {
     pub operation: Operation,
 }
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FilterChain {
-    #[serde(default)]
     pub nodes: Vec<SavedFilter>,
-    #[serde(default)]
+    pub inputs: BTreeMap<u64, u64>,
     pub hidden: Vec<u64>,
-    #[serde(default)]
     pub removed: Vec<u64>,
+}
+
+impl Default for FilterChain {
+    fn default() -> Self {
+        Self {
+            nodes: Vec::new(),
+            inputs: BTreeMap::new(),
+            hidden: vec![SURFACE_ID, THRESHOLD_ID],
+            removed: Vec::new(),
+        }
+    }
 }
 
 impl FilterChain {
@@ -40,7 +55,16 @@ impl FilterChain {
                 )));
             }
         }
+        if let Some(id) = chain.inputs.keys().find(|id| !STANDARD_IDS.contains(id)) {
+            return Err(GraphError::UnreadableFilters(format!(
+                "node {id} is not a standard node"
+            )));
+        }
         Ok(chain)
+    }
+
+    pub fn input_of_standard_node(&self, id: u64) -> NodeId {
+        NodeId(self.inputs.get(&id).copied().unwrap_or(SOURCE_ID))
     }
 
     pub fn store(&self, project: &mut PreviewProject) -> Result<(), ProjectError> {

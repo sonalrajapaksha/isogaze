@@ -42,6 +42,12 @@ impl DesktopTabViewer<'_> {
         };
         let mut edited = selected_node.clone();
         emphasis_label(ui, &node_summary(&selected_node), Metrics::SECTION);
+        self.ui_filter_input(ui, selected_node.id);
+        edited.inputs = self
+            .outline
+            .input_of(selected_node.id)
+            .into_iter()
+            .collect();
 
         match &mut edited.operation {
             Operation::Source { generation } => {

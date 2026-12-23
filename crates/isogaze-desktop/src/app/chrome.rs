@@ -255,6 +255,7 @@ impl DesktopApp {
                             .clicked()
                         {
                             self.outline.redo();
+                            self.rebuild_render_snapshot();
                         }
                         ui.separator();
                         ui.strong("Add Filter");
@@ -273,6 +274,7 @@ impl DesktopApp {
                         .clicked()
                     {
                         self.outline.undo();
+                        self.rebuild_render_snapshot();
                     }
                     if ui_control(
                         ui,

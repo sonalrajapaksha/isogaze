@@ -1,0 +1,285 @@
+use super::*;
+use isogaze_core::filters::{FilterChain, SOURCE_ID, STANDARD_IDS};
+use isogaze_core::project::{ContourSpec, SliceSpec, ThresholdSpec};
+
+const FLAT: f64 = 1e-9;
+
+fn scalar_field(dataset: &Dataset, association: Association) -> Option<(String, [f64; 2])> {
+    let ranges: Vec<_> = dataset
+        .fields
+        .iter()
+        .filter(|field| field.association == association && field.components == 1)
+        .map(|field| {
+            let stats = field_stats(field, VectorDisplay::Magnitude);
+            (field.name.clone(), [stats.min, stats.max])
+        })
+        .collect();
+    ranges
+        .iter()
+        .find(|(_, [low, high])| high > low)
+        .or(ranges.first())
+        .cloned()
+}
+
+fn cut_through_the_middle(dataset: &Dataset) -> ([f64; 3], f64) {
+    let Some(bounds) = dataset_bounds(dataset) else {
+        return ([1.0, 0.0, 0.0], 0.5);
+    };
+    let size: [f64; 3] = std::array::from_fn(|axis| bounds.max[axis] - bounds.min[axis]);
+    let largest = size.iter().copied().fold(0.0, f64::max);
+    let across = (0..3)
+        .filter(|&axis| size[axis] > FLAT * largest)
+        .min_by(|&a, &b| size[a].total_cmp(&size[b]))
+        .unwrap_or_else(|| thinnest_axis(&bounds));
+    (
+        std::array::from_fn(|axis| f64::from(u8::from(axis == across))),
+        bounds.centroid[across],
+    )
+}
+
+pub(super) fn default_operation(id: &str, input: Option<&Dataset>) -> Option<Operation> {
+    let scalar = |association| {
+        input
+            .and_then(|dataset| scalar_field(dataset, association))
+            .unwrap_or_else(|| ("pressure".into(), [0.0, 0.0]))
+    };
+    Some(match id {
+        "surface" => Operation::Surface,
+        "slice" => {
+            let (normal, offset) = input.map_or(([1.0, 0.0, 0.0], 0.5), cut_through_the_middle);
+            Operation::Slice {
+                field: scalar(Association::Point).0,
+                normal,
+                offset,
+            }
+        }
+        "contour" => {
+            let (field, [low, high]) = scalar(Association::Point);
+            let middle = 0.5 * (low + high);
+            Operation::Contour {
+                field,
+                value: if middle.is_finite() { middle } else { 0.0 },
+            }
+        }
+        "threshold" => {
+            let (field, [minimum, maximum]) = scalar(Association::Cell);
+            Operation::Threshold {
+                field,
+                minimum,
+                maximum,
+            }
+        }
+        "probe" => Operation::Probe {
+            point: input
+                .and_then(dataset_bounds)
+                .map_or([0.5; 3], |bounds| bounds.centroid),
+        },
+        _ => return None,
+    })
+}
+
+impl DesktopApp {
+    pub(super) fn dataset_of(&self, id: NodeId) -> Option<Arc<Dataset>> {
+        let mut current = Some(id);
+        for _ in 0..=self.outline.nodes().len() {
+            let node = current?;
+            if let Some(dataset) = self
+                .committed_outputs
+                .as_ref()
+                .and_then(|outputs| outputs.output.get(&node))
+                .and_then(ExecutionOutput::dataset)
+            {
+                return Some(Arc::clone(dataset));
+            }
+            current = self.outline.input_of(node);
+            if current.is_none() {
+                return self.active_dataset.clone();
+            }
+        }
+        None
+    }
+
+    pub(super) fn add_default_filter(&mut self, id: &str) {
+        let input = self
+            .outline
+            .input_for_new_filter()
+            .and_then(|node| self.dataset_of(node))
+            .or_else(|| self.active_dataset.clone());
+        let Some(operation) = default_operation(id, input.as_deref()) else {
+            return;
+        };
+        match self.outline.add_filter(operation) {
+            Ok(_) => {
+                self.inspector_tab = InspectorTab::Parameters;
+                self.rebuild_render_snapshot();
+            }
+            Err(error) => self.status_banner = Some((error.to_string(), true)),
+        }
+    }
+
+    pub(super) fn record_outline(&self, project: &mut PreviewProject) {
+        let Some(saved) = &self.workflow_project else {
+            return;
+        };
+        for node in self.outline.nodes() {
+            if !STANDARD_IDS.contains(&node.id.0) {
+                continue;
+            }
+            match &node.operation {
+                Operation::Slice {
+                    field,
+                    normal,
+                    offset,
+                } => {
+                    let edited = SliceSpec {
+                        field: field.clone(),
+                        normal: *normal,
+                        offset: *offset,
+                    };
+                    if edited != saved.slice && project.slice == saved.slice {
+                        project.slice = edited;
+                    }
+                }
+                Operation::Contour { field, value } => {
+                    let edited = ContourSpec {
+                        field: field.clone(),
+                        isovalue: *value,
+                    };
+                    if edited != saved.contour && project.contour == saved.contour {
+                        project.contour = edited;
+                    }
+                }
+                Operation::Threshold {
+                    field,
+                    minimum,
+                    maximum,
+                } => {
+                    let edited = ThresholdSpec {
+                        field: field.clone(),
+                        minimum: *minimum,
+                        maximum: *maximum,
+                    };
+                    if edited != saved.threshold && project.threshold == saved.threshold {
+                        project.threshold = edited;
+                    }
+                }
+                Operation::Probe { point }
+                    if *point != saved.probe_point && project.probe_point == saved.probe_point =>
+                {
+                    project.probe_point = *point;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub(super) fn store_filters(&self, project: &mut PreviewProject) -> Result<(), String> {
+        self.outline
+            .saved_filters()
+            .store(project)
+            .map_err(|error| error.to_string())
+    }
+
+    pub(super) fn keep_added_filters(&self, project: &mut PreviewProject) -> Result<(), String> {
+        self.record_outline(project);
+        let mut chain = self.outline.saved_filters();
+        if chain.removed.len() == STANDARD_IDS.count() {
+            let standard = FilterChain::default();
+            chain.removed = standard.removed;
+            chain.hidden.extend(standard.hidden);
+        }
+        chain.store(project).map_err(|error| error.to_string())
+    }
+
+    pub(super) fn restore_outline(
+        &mut self,
+        project: &PreviewProject,
+        generation: u64,
+        revision: u64,
+    ) {
+        let graph = isogaze_core::workflow::build_workflow_graph(project, generation, revision);
+        if let (Ok(graph), Ok(chain)) = (graph, FilterChain::of(project)) {
+            self.outline.restore(&graph, &chain);
+        }
+    }
+
+    pub(super) fn visible_outputs(&self) -> GraphOutputs {
+        let Some(committed) = &self.committed_outputs else {
+            return GraphOutputs::default();
+        };
+        committed
+            .output
+            .iter()
+            .filter(|(id, _)| self.outline.is_visible(**id))
+            .filter(|(id, _)| self.outline.input_of(**id).is_some() || id.0 == SOURCE_ID)
+            .map(|(id, output)| (*id, output.clone()))
+            .collect()
+    }
+}
+
+pub(super) fn mirrored_outputs(dataset: Arc<Dataset>, outputs: &WorkflowOutputs) -> GraphOutputs {
+    let mut mirrored = outputs.filters.clone();
+    mirrored.extend([
+        (NodeId(1), ExecutionOutput::Source(dataset)),
+        (NodeId(2), ExecutionOutput::Surface(outputs.surface.clone())),
+        (NodeId(3), ExecutionOutput::Slice(outputs.slice.clone())),
+        (NodeId(4), ExecutionOutput::Contour(outputs.contour.clone())),
+        (
+            NodeId(5),
+            ExecutionOutput::Threshold(outputs.threshold.clone()),
+        ),
+        (NodeId(6), ExecutionOutput::Probe(outputs.probe.clone())),
+    ]);
+    mirrored
+}
+
+fn short_name(node: &Node) -> String {
+    let name = node_summary(node);
+    match name.char_indices().nth(40) {
+        Some((end, _)) => format!("{}...", &name[..end]),
+        None => name,
+    }
+}
+
+impl DesktopTabViewer<'_> {
+    pub(super) fn ui_filter_input(&mut self, ui: &mut egui::Ui, id: NodeId) {
+        let Some(current) = self.outline.input_of(id) else {
+            return;
+        };
+        let choices: Vec<(NodeId, String)> = self
+            .outline
+            .possible_inputs(id)
+            .into_iter()
+            .map(|node| (node.id, short_name(node)))
+            .collect();
+        let shown = choices
+            .iter()
+            .find(|(choice, _)| *choice == current)
+            .map_or_else(|| "Missing".to_owned(), |(_, name)| name.clone());
+        let mut chosen = current;
+        ui.horizontal_wrapped(|ui| {
+            let label = crate::design::field_label(
+                ui,
+                "Input:",
+                egui::vec2(115.0, crate::design::Metrics::CONTROL),
+            );
+            egui::ComboBox::from_id_salt("filter_input")
+                .selected_text(shown)
+                .show_ui(ui, |ui| {
+                    for (choice, name) in &choices {
+                        ui.selectable_value(&mut chosen, *choice, name);
+                    }
+                })
+                .response
+                .labelled_by(label.id);
+        });
+        if chosen != current
+            && let Err(error) = self.outline.set_input(id, chosen)
+        {
+            self.actions.hook_actions.push(HookAction::Notify {
+                message: error.to_string(),
+                is_error: true,
+            });
+        }
+    }
+}
