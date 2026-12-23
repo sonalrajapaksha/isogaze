@@ -1,12 +1,18 @@
 use std::path::PathBuf;
 
 use eframe::egui;
+
+use crate::design::{
+    CellKind, Column, Control, ControlKind, ControlState, Metrics, Palette, ReviewCell,
+    emphasis_label, review_table,
+};
 use isogaze_pipeline::ResultCurrency;
 use isogaze_verify::{Evidence, ReportCheck, ResultKind, VerificationReport};
 use serde_json::Value;
 
 use crate::review_text::{
-    Tone, clean, currency_notice, json_text, number, verdict_status, with_unit,
+    Tone, clean, compact_number, currency_notice, json_text, number, readable_name, short_verdict,
+    verdict_status, with_unit,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,9 +61,17 @@ impl VerificationPanelState {
         let mut action = VerificationPanelAction::None;
 
         ui.horizontal_wrapped(|ui| {
-            ui.heading("Verification Report");
+            emphasis_label(ui, "Verification Report", Metrics::HEADING);
             if let Some(path) = &self.project_path {
-                let btn = ui.button("Reload Report");
+                let btn = Control {
+                    label: "Reload Report",
+                    state: if self.loading {
+                        ControlState::Loading
+                    } else {
+                        ControlState::Ready
+                    },
+                }
+                .show_kind(ui, Palette::for_ui(ui), ControlKind::Secondary);
                 ctx.accesskit_node_builder(btn.id, |node| {
                     node.set_label("Reload verification report");
                 });
@@ -79,20 +93,18 @@ impl VerificationPanelState {
         egui::ScrollArea::vertical()
             .id_salt("verification_checks_scroll")
             .auto_shrink([false, false])
-            .show(ui, |ui| {
-                if let Some(notice) = currency_notice(&shown.currency) {
-                    ui.colored_label(notice.tone.color(), notice.text);
+            .show(ui, |ui| match &shown.report {
+                Ok(report) => {
+                    draw_report(ui, ctx, report, &shown.currency, &mut self.selected_check)
                 }
-                match &shown.report {
-                    Ok(report) => {
-                        draw_report(ui, ctx, report, &shown.currency, &mut self.selected_check)
+                Err(error) => {
+                    if let Some(notice) = currency_notice(&shown.currency) {
+                        ui.colored_label(notice.tone.color_for(ui), notice.text);
                     }
-                    Err(error) => {
-                        ui.colored_label(
-                            Tone::Bad.color(),
-                            format!("[NO REPORT] {}", clean(error)),
-                        );
-                    }
+                    ui.colored_label(
+                        Tone::Bad.color_for(ui),
+                        format!("[NO REPORT] {}", clean(error)),
+                    );
                 }
             });
 
@@ -108,29 +120,40 @@ fn draw_report(
     selected_check: &mut usize,
 ) {
     let overall = verdict_status(report.verdict, currency);
-    let banner = ui.colored_label(
-        overall.tone.color(),
-        format!("Overall Verdict: {}", overall.text),
-    );
-    ctx.accesskit_node_builder(banner.id, |node| {
-        node.set_label(format!("Overall verification verdict: {}", overall.text));
-    });
-    ui.weak(format!("Kind: {}", result_kind_label(report.kind)));
-    ui.weak(format!("Case: {}", clean(&report.provenance.case_id)));
-    ui.weak(format!(
-        "Solver: {}",
-        clean(&report.provenance.solver_version)
-    ));
-    ui.weak(format!(
-        "Source SHA-256: {}",
-        clean(&report.result.source_sha256)
-    ));
-
+    let palette = Palette::for_ui(ui);
+    let title = match currency {
+        ResultCurrency::Current => short_verdict(report.verdict, currency),
+        ResultCurrency::OutOfDate(_) => "OUT OF DATE".into(),
+        ResultCurrency::Unknown(_) => "NOT CONFIRMED".into(),
+        ResultCurrency::NoPipeline => "NOT CHECKED".into(),
+    };
+    egui::Frame::new()
+        .fill(palette.chassis)
+        .inner_margin(Metrics::PANEL_INSET)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            let label = ui.colored_label(
+                overall.tone.color_for(ui),
+                egui::RichText::new(title)
+                    .monospace()
+                    .size(Metrics::HEADING),
+            );
+            ctx.accesskit_node_builder(label.id, |node| {
+                node.set_label(format!("Overall verification verdict: {}", overall.text));
+            });
+            if let Some(notice) = currency_notice(currency) {
+                let description = notice
+                    .text
+                    .split_once("] ")
+                    .map_or(notice.text.as_str(), |(_, text)| text);
+                ui.label(description);
+            }
+        });
     if let Some(accepted) = &report.mesh_quality_override {
         ui.colored_label(
-            Tone::Caution.color(),
+            Tone::Caution.color_for(ui),
             format!(
-                "[OVERRIDE] Mesh accepted by {} at {}: {}",
+                "Mesh override by {} at {}: {}",
                 clean(&accepted.engineer),
                 clean(&accepted.recorded_at),
                 clean(&accepted.reason),
@@ -138,32 +161,139 @@ fn draw_report(
         );
     }
 
-    for (index, check) in report.checks.iter().enumerate() {
-        ui.separator();
-        let verdict = verdict_status(check.outcome.verdict, currency);
-        ui.horizontal_wrapped(|ui| {
-            ui.strong("Check:");
-            let row = ui.selectable_label(
-                *selected_check == index,
-                format!("{} (v{})", clean(&check.id), check.version),
+    let rows: Vec<_> = report
+        .checks
+        .iter()
+        .map(|check| {
+            let bounds = numeric_limits(&check.thresholds);
+            let representative = check
+                .outcome
+                .evidence
+                .iter()
+                .find(|item| item.value.is_some());
+            let display_value = representative
+                .and_then(|item| item.value)
+                .map_or_else(|| "—".into(), |value| compact_number(value, &bounds));
+            let value = ReviewCell::text(display_value)
+                .detail(evidence_lines(&check.outcome.evidence).join("\n"));
+            let limits = threshold_lines(&check.thresholds);
+            let reason = clean(&check.outcome.reason);
+            let summary: String = reason.chars().take(113).collect();
+            let summary = if reason.starts_with(&summary) && summary.len() < reason.len() {
+                format!("{summary}…")
+            } else {
+                summary
+            };
+            let status = verdict_status(check.outcome.verdict, currency);
+            [
+                ReviewCell::text(readable_name(&check.id))
+                    .detail(check_accessible_label(check, currency))
+                    .emphasis(),
+                value,
+                ReviewCell::text(if bounds.len() == 1 {
+                    number(bounds[0])
+                } else if limits.len() == 1 {
+                    limits[0].chars().take(26).collect()
+                } else {
+                    format!("{} limits", limits.len())
+                })
+                .detail(limits.join("\n")),
+                ReviewCell::text(representative.map_or_else(String::new, |item| clean(&item.unit))),
+                ReviewCell::text(summary).detail(reason),
+                ReviewCell::text(short_verdict(check.outcome.verdict, currency))
+                    .color(status.tone.color_for(ui))
+                    .detail(status.text),
+            ]
+        })
+        .collect();
+    let names: Vec<_> = report
+        .checks
+        .iter()
+        .map(|check| check_accessible_label(check, currency))
+        .collect();
+    let columns = [
+        Column {
+            label: "Check",
+            fraction: 1.2,
+            kind: CellKind::Label,
+        },
+        Column {
+            label: "Value",
+            fraction: 1.0,
+            kind: CellKind::Decimal(4),
+        },
+        Column {
+            label: "Limit",
+            fraction: 1.1,
+            kind: CellKind::Text,
+        },
+        Column {
+            label: "Unit",
+            fraction: 0.5,
+            kind: CellKind::Unit,
+        },
+        Column {
+            label: "Reason",
+            fraction: 2.1,
+            kind: CellKind::Text,
+        },
+        Column {
+            label: "Verdict",
+            fraction: 1.1,
+            kind: CellKind::Text,
+        },
+    ];
+    let mut draw_checks = |ui: &mut egui::Ui| {
+        ui.strong("Checks");
+        if let Some(row) = review_table(ui, &columns, &rows, Some(&names), Some(*selected_check)) {
+            *selected_check = row;
+        }
+        *selected_check
+    };
+    if ui.available_width() >= 960.0 {
+        let width = ui.available_width();
+        ui.horizontal_top(|ui| {
+            let selected = ui
+                .allocate_ui_with_layout(
+                    egui::vec2(width * 0.66 - Metrics::GAP, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(width * 0.66 - Metrics::GAP);
+                        draw_checks(ui)
+                    },
+                )
+                .inner;
+            ui.allocate_ui_with_layout(
+                egui::vec2(width * 0.34, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(width * 0.34);
+                    if let Some(check) = report.checks.get(selected) {
+                        draw_check_evidence(ui, check);
+                    }
+                },
             );
-            ctx.accesskit_node_builder(row.id, |node| {
-                node.set_label(check_accessible_label(check, currency));
-            });
-            if row.clicked() {
-                *selected_check = index;
-            }
         });
-        ui.colored_label(verdict.tone.color(), format!("Verdict: {}", verdict.text));
-        ui.label(format!("Reason: {}", clean(&check.outcome.reason)));
-        draw_lines(
-            ui,
-            "Value & Units:",
-            &evidence_lines(&check.outcome.evidence),
-        );
-        draw_lines(ui, "Limit:", &threshold_lines(&check.thresholds));
+    } else {
+        let selected = draw_checks(ui);
+        if let Some(check) = report.checks.get(selected) {
+            ui.separator();
+            draw_check_evidence(ui, check);
+        }
     }
-
+    egui::CollapsingHeader::new("Report details").show(ui, |ui| {
+        let details = format!(
+            "Kind: {}\nCase: {}\nSolver: {}\nSource SHA-256: {}",
+            result_kind_label(report.kind),
+            clean(&report.provenance.case_id),
+            clean(&report.provenance.solver_version),
+            clean(&report.result.source_sha256),
+        );
+        ui.label(&details);
+        if ui.button("Copy report details").clicked() {
+            ctx.copy_text(details);
+        }
+    });
     ui.separator();
     ui.strong("Coverage & Limitations");
     for check in &report.coverage.not_applicable_checks {
@@ -171,6 +301,70 @@ fn draw_report(
     }
     for limitation in &report.coverage.limitations {
         ui.weak(format!("• {}", clean(limitation)));
+    }
+}
+
+fn numeric_limits(thresholds: &Value) -> Vec<f64> {
+    fn collect(value: &Value, limits: &mut Vec<f64>) {
+        match value {
+            Value::Number(number) => limits.extend(number.as_f64()),
+            Value::Array(values) => values.iter().for_each(|value| collect(value, limits)),
+            Value::Object(values) => values.values().for_each(|value| collect(value, limits)),
+            _ => {}
+        }
+    }
+    let mut limits = Vec::new();
+    collect(thresholds, &mut limits);
+    limits
+}
+
+fn draw_check_evidence(ui: &mut egui::Ui, check: &ReportCheck) {
+    ui.strong(format!("{} · evidence", readable_name(&check.id)));
+    let limits = numeric_limits(&check.thresholds);
+    let rows: Vec<_> = check
+        .outcome
+        .evidence
+        .iter()
+        .map(|item| {
+            let full = item.value.map_or_else(|| "Unavailable".into(), number);
+            [
+                ReviewCell::text(readable_name(&item.quantity)).detail(clean(&item.quantity)),
+                ReviewCell::text(
+                    item.value
+                        .map_or_else(|| "—".into(), |value| compact_number(value, &limits)),
+                )
+                .detail(full),
+                ReviewCell::text(clean(&item.unit)),
+            ]
+        })
+        .collect();
+    let columns = [
+        Column {
+            label: "Measurement",
+            fraction: 1.8,
+            kind: CellKind::Label,
+        },
+        Column {
+            label: "Value & Units",
+            fraction: 1.2,
+            kind: CellKind::Decimal(5),
+        },
+        Column {
+            label: "Unit",
+            fraction: 0.5,
+            kind: CellKind::Unit,
+        },
+    ];
+    if rows.is_empty() {
+        ui.weak("No measurements recorded.");
+    } else {
+        review_table(ui, &columns, &rows, None, None);
+    }
+    ui.label(format!("Reason: {}", clean(&check.outcome.reason)));
+    draw_lines(ui, "Limit:", &threshold_lines(&check.thresholds));
+    let exact = evidence_lines(&check.outcome.evidence);
+    if ui.button("Copy exact evidence").clicked() {
+        ui.ctx().copy_text(exact.join("\n"));
     }
 }
 
