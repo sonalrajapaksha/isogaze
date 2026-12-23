@@ -39,7 +39,7 @@ pub struct Filtered<T> {
 }
 
 impl<T> Filtered<T> {
-    fn new((result, dataset): (T, Dataset)) -> Self {
+    pub fn new((result, dataset): (T, Dataset)) -> Self {
         Self {
             result,
             dataset: Arc::new(dataset),

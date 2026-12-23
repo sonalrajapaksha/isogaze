@@ -8,6 +8,7 @@ rust-version.workspace = true
 [dependencies]
 thiserror.workspace = true
 quick-xml.workspace = true
+schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 memchr = "2"
