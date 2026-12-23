@@ -98,6 +98,14 @@ pub struct DesignParameter {
     pub value: ParameterValue,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct DesignValue {
+    pub document: DesignDocument,
+    pub label: String,
+    pub unit: Option<String>,
+    pub value: Value,
+}
+
 pub(super) enum Editor {
     Geometry(String),
     Json(DesignDocument, Value),
@@ -154,6 +162,37 @@ impl Editor {
                 })
             })
             .collect()
+    }
+
+    pub(super) fn values(&self) -> Result<Vec<DesignValue>, ProposalError> {
+        let mut values = Vec::new();
+        match self {
+            Self::Geometry(source) => {
+                for found in named_numbers(source)? {
+                    let value = found.number.parse().ok().and_then(Number::from_f64);
+                    values.push(DesignValue {
+                        document: self.document(),
+                        label: found.name,
+                        unit: None,
+                        value: value.map_or(Value::String(found.number), Value::Number),
+                    });
+                }
+            }
+            Self::Json(_, document) => {
+                let mut pointers = Vec::new();
+                collect_leaves(document, "", &mut pointers);
+                for pointer in pointers {
+                    let (label, unit) = self.describe(&pointer);
+                    values.push(DesignValue {
+                        document: self.document(),
+                        label,
+                        unit,
+                        value: document.pointer(&pointer).cloned().unwrap_or_default(),
+                    });
+                }
+            }
+        }
+        Ok(values)
     }
 
     fn is_changeable(&self, parameter: &str) -> bool {
@@ -345,5 +384,28 @@ fn collect_pointers(value: &Value, prefix: &str, found: &mut Vec<String>) {
             }
         }
         _ => {}
+    }
+}
+
+fn collect_leaves(value: &Value, prefix: &str, found: &mut Vec<String>) {
+    let children: Vec<(String, &Value)> = match value {
+        Value::Object(fields) => fields
+            .iter()
+            .map(|(name, value)| (name.replace('~', "~0").replace('/', "~1"), value))
+            .collect(),
+        Value::Array(items) if items.iter().any(|item| item.is_object() || item.is_array()) => {
+            items
+                .iter()
+                .enumerate()
+                .map(|(index, value)| (index.to_string(), value))
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+    if children.is_empty() && !prefix.is_empty() {
+        found.push(prefix.into());
+    }
+    for (name, value) in children {
+        collect_leaves(value, &format!("{prefix}/{name}"), found);
     }
 }

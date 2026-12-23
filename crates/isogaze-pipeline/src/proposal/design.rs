@@ -1,6 +1,6 @@
 use super::{
-    ChangeRequest, DesignDocument, DesignParameter, DocumentRevision, ProjectRevision, Proposal,
-    ProposalError, ProposedChange, Staleness, parameter::Editor,
+    ChangeRequest, DesignDocument, DesignInputs, DesignParameter, DocumentRevision,
+    ProjectRevision, Proposal, ProposalError, ProposedChange, Staleness, parameter::Editor,
 };
 use crate::{
     CaseDocument, MeshRequest, Pipeline, PipelineDocument, SolveError,
@@ -135,6 +135,19 @@ impl Design {
             }
         }
         Ok(parameters)
+    }
+
+    pub(super) fn inputs(&self) -> Result<DesignInputs, ProposalError> {
+        let mut values = Vec::new();
+        for input in &self.documents {
+            if self.has_parameters(input.document) {
+                values.extend(self.editor(input.document)?.values()?);
+            }
+        }
+        Ok(DesignInputs {
+            values,
+            documents: self.revisions(),
+        })
     }
 
     pub(super) fn change(

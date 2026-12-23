@@ -29,8 +29,8 @@ const OVERHEAD_FLOOR_MS: u64 = 2000;
 const EXPORT: &str = "export";
 const INPUT: &str = "input";
 const SCRIPT: &str = "run.sh";
-const SOLUTION: &str = "solution.json";
-const REPORT: &str = "report.json";
+pub(crate) const SOLUTION: &str = "solution.json";
+pub(crate) const REPORT: &str = "report.json";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
