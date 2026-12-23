@@ -276,7 +276,7 @@ pub struct DesktopApp {
     contours_inside: bool,
     streamlines_inside: bool,
     outline_cache: OutlineCache,
-    undeformed: Vec<(Arc<Dataset>, Arc<Dataset>)>,
+    undeformed: BTreeMap<NodeId, Arc<Dataset>>,
     fit_next_picture: bool,
     shown_run: Option<shown_run::ShownRun>,
     opening_run: Option<shown_run::OpeningRun>,
@@ -448,7 +448,7 @@ impl DesktopApp {
             contours_inside: true,
             streamlines_inside: true,
             outline_cache: OutlineCache::default(),
-            undeformed: Vec::new(),
+            undeformed: BTreeMap::new(),
             fit_next_picture: false,
             shown_run: None,
             opening_run: None,
@@ -815,6 +815,7 @@ impl DesktopApp {
                     self.recent_sources.push(path.clone());
                     self.replace_display_dataset(dataset.clone());
                     self.committed_outputs = None;
+                    self.undeformed.clear();
                     self.outline_cache = OutlineCache::default();
                     let keeps_view = std::mem::take(&mut self.keep_view);
                     self.fit_next_picture |= !keeps_view;
@@ -870,6 +871,7 @@ impl DesktopApp {
                 JobEvent::WorkflowCommitted {
                     project,
                     snapshot,
+                    undeformed,
                     quality,
                     time_frame,
                     ..
@@ -886,6 +888,7 @@ impl DesktopApp {
 
                     self.workflow_project = Some(project.clone());
                     self.committed_workflow = Some(snapshot.clone());
+                    self.undeformed = undeformed;
                     self.committed_quality = quality;
                     self.requested_quality = quality;
 
@@ -993,6 +996,7 @@ impl DesktopApp {
                     graph,
                     snapshot,
                     workflow,
+                    undeformed,
                     quality,
                     time_frame,
                     ..
@@ -1022,6 +1026,7 @@ impl DesktopApp {
                     self.outline.mark_committed(graph);
                     let failures = self.outline.mark_node_failures(&snapshot.output);
                     self.committed_outputs = Some(snapshot.clone());
+                    self.undeformed = undeformed;
                     self.committed_quality = quality;
                     if let Some((frame_idx, req_id)) = time_frame
                         && self.time.commit_frame(frame_idx, req_id)

@@ -7,7 +7,7 @@
 //! - Immediate cancel acknowledgement (`CancelRequested`) independent of worker drain.
 //! - Prior committed output and export destinations preserved unchanged on cancel or failure.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -24,14 +24,16 @@ use isogaze_core::{
     },
     admission::{AdmissionError, ProductBudgets, SourceAdmission, SourceEstimate},
     catalog::{FieldCatalogEntry, VtuCatalog, catalog_vtu_ascii},
-    execution::estimate_graph_peak_bytes,
+    execution::{
+        ExecutionError, ExecutionOutput, estimate_graph_peak_bytes, execute_graph_partial,
+    },
     export::{ExportArtifact, ExportError},
     formats::{DECODE_RESERVATION, Format, is_extended_vtu, read_frd_frames, read_mesh},
-    graph::{CancellationToken, GraphRevision, SubmitError, bounded_job_queue},
+    graph::{CancellationToken, GraphRevision, NodeId, Operation, SubmitError, bounded_job_queue},
+    operators::outline_dataset,
     project::PreviewProject,
     publication::{
         GraphOutputs, PublicationError, PublicationSink, PublicationTicket, PublishedSnapshot,
-        execute_partial_ticket_and_publish,
     },
     resources::{Lease, ResourceError, Resources},
     vtk_multiblock::{MultiblockCatalog, MultiblockError},
@@ -164,6 +166,7 @@ pub enum JobEvent {
         graph: GraphRevision,
         snapshot: PublishedSnapshot<GraphOutputs>,
         workflow: Option<(Box<PreviewProject>, String)>,
+        undeformed: BTreeMap<NodeId, Arc<Dataset>>,
         quality: RenderQuality,
         time_frame: Option<(usize, u64)>,
     },
@@ -172,6 +175,7 @@ pub enum JobEvent {
         project: Box<PreviewProject>,
         read_sha256: String,
         snapshot: PublishedSnapshot<WorkflowOutputs>,
+        undeformed: BTreeMap<NodeId, Arc<Dataset>>,
         quality: RenderQuality,
         time_frame: Option<(usize, u64)>,
     },
@@ -305,6 +309,54 @@ fn panic_text(panic: &(dyn std::any::Any + Send)) -> &str {
 }
 
 type WorkflowRun = Result<Arc<WorkflowOutputs>, Arc<GraphOutputs>>;
+
+fn undeformed_outlines<'a>(
+    graph: &GraphRevision,
+    token: &CancellationToken,
+    budgets: &Result<Arc<ProductBudgets>, String>,
+    dataset: impl Fn(NodeId) -> Option<&'a Arc<Dataset>>,
+) -> BTreeMap<NodeId, Arc<Dataset>> {
+    let mut outlines = BTreeMap::new();
+    let Ok(budgets) = budgets.as_ref() else {
+        return outlines;
+    };
+    let mut leases = Vec::new();
+    for node in graph.nodes() {
+        if token.is_cancelled() {
+            break;
+        }
+        if let Operation::Warp(_) = node.operation
+            && dataset(node.id).is_some()
+            && let Some(&parent) = node.inputs.first()
+            && let std::collections::btree_map::Entry::Vacant(entry) = outlines.entry(parent)
+            && let Some(input) = dataset(parent)
+            && let Ok(lease) = budgets.budget().try_reserve(Resources {
+                memory: (input.cells.types.len() as u64).saturating_mul(2048),
+                ..Resources::default()
+            })
+            && let Ok(outline) = outline_dataset(input, 30.0)
+        {
+            leases.push(lease);
+            entry.insert(Arc::new(outline));
+        }
+    }
+    outlines
+}
+
+fn workflow_dataset<'a>(
+    outputs: &'a WorkflowOutputs,
+    source: &'a Arc<Dataset>,
+    node: NodeId,
+) -> Option<&'a Arc<Dataset>> {
+    match node.0 {
+        1 => Some(source),
+        2 => Some(&outputs.surface.dataset),
+        3 => Some(&outputs.slice.dataset),
+        4 => Some(&outputs.contour.dataset),
+        5 => Some(&outputs.threshold.dataset),
+        _ => outputs.filters.get(&node)?.dataset(),
+    }
+}
 
 fn displayed_dataset(
     project: &PreviewProject,
@@ -1574,8 +1626,22 @@ fn handle_command(
                     return;
                 }
             };
-            match execute_partial_ticket_and_publish(sink, &ticket, &graph, dataset) {
-                Ok(snapshot) => {
+            let ready = (|| {
+                let outputs = execute_graph_partial(
+                    &graph,
+                    dataset,
+                    sink.authoritative_revision()?,
+                    ticket.cancellation(),
+                )?;
+                let undeformed =
+                    undeformed_outlines(&graph, ticket.cancellation(), &budgets, |node| {
+                        outputs.get(&node).and_then(ExecutionOutput::dataset)
+                    });
+                let snapshot = sink.publish_ticket(&ticket, outputs)?;
+                Ok((snapshot, undeformed))
+            })();
+            match ready {
+                Ok((snapshot, undeformed)) => {
                     event_tx.send(JobEvent::Stage {
                         job_id,
                         stage: JobStage::Uploading,
@@ -1585,12 +1651,17 @@ fn handle_command(
                         graph,
                         snapshot,
                         workflow: None,
+                        undeformed,
                         quality,
                         time_frame,
                     });
                 }
                 Err(
-                    PublicationError::Cancelled { .. } | PublicationError::StaleRevision { .. },
+                    PublicationError::Cancelled { .. }
+                    | PublicationError::StaleRevision { .. }
+                    | PublicationError::Execution(
+                        ExecutionError::Cancelled | ExecutionError::StaleRevision { .. },
+                    ),
                 ) => {
                     event_tx.send(JobEvent::Cancelled { job_id, revision });
                 }
@@ -1626,9 +1697,9 @@ fn handle_command(
                 let graph = build_workflow_graph(&project, dataset.source_generation, revision)
                     .map_err(|error| error.to_string())?;
                 let lease = reserve_for_graph(&budgets, &graph, &dataset)?;
-                Ok((graph, lease))
+                Ok((graph, dataset, lease))
             });
-            let (graph, _memory) = match reserved {
+            let (graph, dataset, _memory) = match reserved {
                 Ok(run) => run,
                 Err(error) => {
                     event_tx.send(JobEvent::Failed {
@@ -1655,6 +1726,11 @@ fn handle_command(
                     return;
                 }
             };
+            let undeformed =
+                undeformed_outlines(&graph, ticket.cancellation(), &budgets, |node| match &run {
+                    Ok(outputs) => workflow_dataset(outputs, &dataset, node),
+                    Err(outputs) => outputs.get(&node)?.dataset(),
+                });
             match workflow_sink.publish_ticket(&ticket, run) {
                 Ok(snapshot) => {
                     event_tx.send(JobEvent::Stage {
@@ -1669,6 +1745,7 @@ fn handle_command(
                             read_sha256,
                             quality,
                             time_frame,
+                            undeformed,
                             snapshot: PublishedSnapshot {
                                 revision,
                                 graph_signature: snapshot.graph_signature,
@@ -1681,6 +1758,7 @@ fn handle_command(
                             quality,
                             time_frame,
                             workflow: Some((project, read_sha256)),
+                            undeformed,
                             snapshot: PublishedSnapshot {
                                 revision,
                                 graph_signature: snapshot.graph_signature,
