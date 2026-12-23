@@ -14,7 +14,7 @@ Detail specs written before the pivot cite sections of the [archived ParaView-al
 | Architecture | [System boundaries and contracts](architecture/system.md), [Decision register](architecture/decisions/README.md) |
 | Data | [Canonical model](data/model.md), [Format compatibility](data/formats.md), [Indexing and storage](data/ingest.md), [Phase 02 fixtures](data/phase-02-fixtures.md), [Phase 02 time series](data/phase-02-time-series.md), [Phase 04 multiblock](data/phase-04-multiblock.md), [Phase 04 selective PVD](data/phase-04-selective-pvd.md), [Phase 04 VTK adapter](data/phase-04-vtk-adapter.md) |
 | Science | [Numerical contract](science/numerics.md), [Operator specifications](science/operators.md) |
-| Visualization | [3D viewport](visualization/viewport.md), [Charts, time and comparison](visualization/analysis.md) |
+| Visualization | [Engineer’s guide](visualization/guide.md), [3D viewport](visualization/viewport.md), [Charts, time and comparison](visualization/analysis.md) |
 | Runtime | [Graph and demand planning](runtime/graph.md), [Resources and job lifecycle](runtime/jobs.md), [Phase 04 resource evidence](runtime/phase-04-resource-evidence.md) |
 | Projects and outputs | [Persistence](projects/persistence.md), [CLI, Python and exports](projects/automation-and-export.md) |
 | Platform | [Remote and cluster execution](platform/compute.md), [Extensions and domain coverage](platform/extensions.md) |

@@ -3,6 +3,7 @@ use super::*;
 use crate::design::{Calibration, CellKind, Column, ReviewCell, review_table};
 use crate::design::{ControlKind, Metrics, display_shortcut, emphasis_label};
 
+#[allow(dead_code)]
 impl DesktopTabViewer<'_> {
     pub(super) fn ui_pipeline(&mut self, ui: &mut egui::Ui) {
         let palette = panel_palette(ui);
@@ -108,36 +109,61 @@ impl DesktopTabViewer<'_> {
         }
         ui.separator();
 
-        let nodes_snapshot: Vec<Node> = self.outline.nodes().to_vec();
+        let outline_rows = self.outline.rows();
+        let nodes_snapshot: Vec<Node> = outline_rows.iter().map(|row| row.node.clone()).collect();
         let selected = self.outline.selected_node();
         let mut to_select = None;
         let mut to_remove = None;
         let mut to_reorder: Option<(NodeId, isize)> = None;
 
-        if let Some((index, node)) = selected.and_then(|id| {
-            nodes_snapshot
-                .iter()
-                .enumerate()
-                .find(|(_, node)| node.id == id)
-        }) && !matches!(node.operation, Operation::Source { .. })
+        let mut to_show: Option<(NodeId, bool)> = None;
+
+        if let Some(row) = selected.and_then(|id| outline_rows.iter().find(|row| row.node.id == id))
         {
-            ui.separator();
+            let id = row.node.id;
+            let drawn = gives_dataset(&row.node.operation);
+            let siblings: Vec<NodeId> = nodes_snapshot
+                .iter()
+                .filter(|node| node.inputs == row.node.inputs)
+                .map(|node| node.id)
+                .collect();
+            let is_source = row.node.inputs.is_empty();
             ui.horizontal_wrapped(|ui| {
-                if ui_control(ui, "Move up", ControlKind::Quiet, index > 1).clicked() {
-                    to_reorder = Some((node.id, -1));
+                let label = if row.visible { "Hide" } else { "Show" };
+                if ui_control(ui, label, ControlKind::Quiet, drawn)
+                    .on_hover_text("Hide or show this node in the 3D view")
+                    .clicked()
+                {
+                    to_show = Some((id, !row.visible));
+                }
+                if is_source {
+                    return;
+                }
+                if ui_control(
+                    ui,
+                    "Move up",
+                    ControlKind::Quiet,
+                    siblings.first() != Some(&id),
+                )
+                .clicked()
+                {
+                    to_reorder = Some((id, -1));
                 }
                 if ui_control(
                     ui,
                     "Move down",
                     ControlKind::Quiet,
-                    index + 1 < nodes_snapshot.len(),
+                    siblings.last() != Some(&id),
                 )
                 .clicked()
                 {
-                    to_reorder = Some((node.id, 1));
+                    to_reorder = Some((id, 1));
                 }
-                if ui_control(ui, "Remove", ControlKind::Quiet, true).clicked() {
-                    to_remove = Some(node.id);
+                if ui_control(ui, "Remove", ControlKind::Quiet, true)
+                    .on_hover_text("Filters that use this node take its input instead")
+                    .clicked()
+                {
+                    to_remove = Some(id);
                 }
             });
         }
@@ -145,16 +171,25 @@ impl DesktopTabViewer<'_> {
         egui::ScrollArea::vertical()
             .id_salt("pipeline_outline_scroll")
             .show(ui, |ui| {
-                let names: Vec<_> = nodes_snapshot.iter().map(node_summary).collect();
-                let rows: Vec<_> = nodes_snapshot
+                let names: Vec<_> = outline_rows
+                    .iter()
+                    .map(|row| {
+                        format!(
+                            "{}{}",
+                            "    ".repeat(row.depth.min(6)),
+                            node_summary(&row.node)
+                        )
+                    })
+                    .collect();
+                let rows: Vec<_> = outline_rows
                     .iter()
                     .zip(&names)
-                    .map(|(node, name)| {
-                        let status = self.outline.node_status(node.id);
+                    .map(|(row, name)| {
+                        let status = self.outline.node_status(row.node.id);
                         let color = match status {
                             NodeStatus::Committed => palette.pass,
                             NodeStatus::Dirty | NodeStatus::Stale => palette.accent,
-                            NodeStatus::Running => palette.secondary,
+                            NodeStatus::Running | NodeStatus::Skipped => palette.secondary,
                             NodeStatus::Failed => palette.fault,
                         };
                         [
@@ -166,6 +201,20 @@ impl DesktopTabViewer<'_> {
                             })
                             .semantic(status.label())
                             .color(color),
+                            ReviewCell::text(
+                                match (
+                                    gives_dataset(&row.node.operation)
+                                        && !matches!(
+                                            status,
+                                            NodeStatus::Failed | NodeStatus::Skipped
+                                        ),
+                                    row.visible,
+                                ) {
+                                    (false, _) => "-",
+                                    (true, true) => "Shown",
+                                    (true, false) => "Hidden",
+                                },
+                            ),
                         ]
                     })
                     .collect();
@@ -177,6 +226,11 @@ impl DesktopTabViewer<'_> {
                     },
                     Column {
                         label: "State",
+                        fraction: 1.2,
+                        kind: CellKind::Text,
+                    },
+                    Column {
+                        label: "View",
                         fraction: 1.0,
                         kind: CellKind::Text,
                     },
@@ -197,6 +251,12 @@ impl DesktopTabViewer<'_> {
         }
         if let Some(id) = to_remove {
             let _ = self.outline.remove_node(id);
+            filter_chain::keep_listed(&mut self.inside.opacities, self.outline);
+            self.actions.rebuild_snapshot = true;
+        }
+        if let Some((id, visible)) = to_show {
+            self.outline.set_visible(id, visible);
+            self.actions.rebuild_snapshot = true;
         }
     }
 }

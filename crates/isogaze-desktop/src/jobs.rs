@@ -7,7 +7,7 @@
 //! - Immediate cancel acknowledgement (`CancelRequested`) independent of worker drain.
 //! - Prior committed output and export destinations preserved unchanged on cancel or failure.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -22,16 +22,20 @@ use isogaze_core::{
     adapter::{
         AdapterConfig, AdapterError, AdapterFormat, AdapterRequest, inspect_adapter, read_adapter,
     },
-    admission::{ProductBudgets, SourceAdmission, SourceEstimate},
+    admission::{AdmissionError, ProductBudgets, SourceAdmission, SourceEstimate},
     catalog::{FieldCatalogEntry, VtuCatalog, catalog_vtu_ascii},
+    execution::{
+        ExecutionError, ExecutionOutput, estimate_graph_peak_bytes, execute_graph_partial,
+    },
     export::{ExportArtifact, ExportError},
-    graph::{CancellationToken, GraphRevision, SubmitError, bounded_job_queue},
+    formats::{DECODE_RESERVATION, Format, is_extended_vtu, read_frd_frames, read_mesh},
+    graph::{CancellationToken, GraphRevision, NodeId, Operation, SubmitError, bounded_job_queue},
+    operators::outline_dataset,
     project::PreviewProject,
     publication::{
         GraphOutputs, PublicationError, PublicationSink, PublicationTicket, PublishedSnapshot,
-        execute_ticket_and_publish,
     },
-    resources::{ResourceError, Resources},
+    resources::{Lease, ResourceError, Resources},
     vtk_multiblock::{MultiblockCatalog, MultiblockError},
     vtk_series::{SourceGeneration, TimeSeries, catalog_vtu_series},
     workflow::{
@@ -40,7 +44,7 @@ use isogaze_core::{
     },
 };
 
-use isogaze_pipeline::{ProjectEvidence, Proposal, read_solver_result};
+use isogaze_pipeline::{ProjectEvidence, Proposal, read_solver_view};
 
 use crate::comparison_panel::{ComparisonSlot, IterationSnapshot};
 use crate::hooks::ExportRequest;
@@ -55,6 +59,7 @@ use crate::project_review::{
 };
 use crate::render::RenderQuality;
 use crate::session::{Arrival, FromSession, SessionId, Sessions};
+use crate::view_jobs::SampledVolume;
 use crate::workflow_bridge::{from_core_quality, run_export_bundle};
 
 const RESULT_MEMORY_PER_BYTE: u64 = 8;
@@ -154,6 +159,7 @@ pub enum JobEvent {
         default_project: Option<Box<PreviewProject>>,
         dataset: Arc<Dataset>,
         time_series: Option<Arc<TimeSeries>>,
+        boundary_flow: Option<Arc<isogaze_core::flow::BoundaryFlow>>,
         admission: Option<Arc<SourceAdmission>>,
         bytes_read: u64,
     },
@@ -161,6 +167,8 @@ pub enum JobEvent {
         job_id: u64,
         graph: GraphRevision,
         snapshot: PublishedSnapshot<GraphOutputs>,
+        workflow: Option<(Box<PreviewProject>, String)>,
+        undeformed: BTreeMap<NodeId, Arc<Dataset>>,
         quality: RenderQuality,
         time_frame: Option<(usize, u64)>,
     },
@@ -169,6 +177,7 @@ pub enum JobEvent {
         project: Box<PreviewProject>,
         read_sha256: String,
         snapshot: PublishedSnapshot<WorkflowOutputs>,
+        undeformed: BTreeMap<NodeId, Arc<Dataset>>,
         quality: RenderQuality,
         time_frame: Option<(usize, u64)>,
     },
@@ -222,6 +231,14 @@ pub enum JobEvent {
         project_path: PathBuf,
         result: Result<String, String>,
     },
+    PictureSaved {
+        job_id: u64,
+        result: Result<PathBuf, String>,
+    },
+    VolumeSampled {
+        job_id: u64,
+        result: Result<SampledVolume, String>,
+    },
     Cancelled {
         job_id: u64,
         revision: u64,
@@ -250,6 +267,7 @@ enum WorkerCommand {
         quality: RenderQuality,
         time_frame: Option<(usize, u64)>,
         artificial_delay: Duration,
+        budgets: Result<Arc<ProductBudgets>, String>,
     },
     RunWorkflow {
         job_id: u64,
@@ -258,6 +276,7 @@ enum WorkerCommand {
         ticket: PublicationTicket,
         time_frame: Option<(usize, u64)>,
         artificial_delay: Duration,
+        budgets: Result<Arc<ProductBudgets>, String>,
     },
     RunExport {
         job_id: u64,
@@ -299,6 +318,87 @@ fn panic_text(panic: &(dyn std::any::Any + Send)) -> &str {
         .unwrap_or("no details")
 }
 
+type WorkflowRun = Result<Arc<WorkflowOutputs>, Arc<GraphOutputs>>;
+
+pub(crate) const CREASE_DEGREES: f64 = 30.0;
+
+fn undeformed_outlines<'a>(
+    graph: &GraphRevision,
+    token: &CancellationToken,
+    budgets: &Result<Arc<ProductBudgets>, String>,
+    dataset: impl Fn(NodeId) -> Option<&'a Arc<Dataset>>,
+) -> BTreeMap<NodeId, Arc<Dataset>> {
+    let mut outlines = BTreeMap::new();
+    let Ok(budgets) = budgets.as_ref() else {
+        return outlines;
+    };
+    let mut leases = Vec::new();
+    for node in graph.nodes() {
+        if token.is_cancelled() {
+            break;
+        }
+        if let Operation::Warp(_) = node.operation
+            && dataset(node.id).is_some()
+            && let Some(&parent) = node.inputs.first()
+            && let std::collections::btree_map::Entry::Vacant(entry) = outlines.entry(parent)
+            && let Some(input) = dataset(parent)
+            && let Ok(lease) = budgets.budget().try_reserve(Resources {
+                memory: (input.cells.types.len() as u64).saturating_mul(2048),
+                ..Resources::default()
+            })
+            && let Ok(outline) = outline_dataset(input, CREASE_DEGREES)
+        {
+            leases.push(lease);
+            entry.insert(Arc::new(outline));
+        }
+    }
+    outlines
+}
+
+fn workflow_dataset<'a>(
+    outputs: &'a WorkflowOutputs,
+    source: &'a Arc<Dataset>,
+    node: NodeId,
+) -> Option<&'a Arc<Dataset>> {
+    match node.0 {
+        1 => Some(source),
+        2 => outputs.surface.as_ref().map(|output| &output.dataset),
+        3 => outputs.slice.as_ref().map(|output| &output.dataset),
+        4 => outputs.contour.as_ref().map(|output| &output.dataset),
+        5 => outputs.threshold.as_ref().map(|output| &output.dataset),
+        _ => outputs.filters.get(&node)?.dataset(),
+    }
+}
+
+fn displayed_dataset(
+    project: &PreviewProject,
+    source: &OpenedSource,
+) -> Result<Arc<Dataset>, String> {
+    let frame = project
+        .selected_time
+        .and_then(|time| source.nearest_frame_index(time))
+        .unwrap_or(project.selected_frame_index);
+    source
+        .frame_dataset(frame)
+        .ok_or_else(|| format!("frame index {frame} out of range"))
+}
+
+fn reserve_for_graph(
+    budgets: &Result<Arc<ProductBudgets>, String>,
+    graph: &GraphRevision,
+    dataset: &Dataset,
+) -> Result<Lease, String> {
+    budgets
+        .as_ref()
+        .map_err(|error| format!("refused: resource budgets are unavailable: {error}"))?
+        .budget()
+        .try_reserve(Resources {
+            memory: estimate_graph_peak_bytes(graph, dataset),
+            ..Resources::default()
+        })
+        .map_err(|error| error.to_string())
+}
+
 /// Bounded worker coordinator owning `PublicationSink` instances and job history.
 pub struct JobManager {
     submitter: isogaze_core::graph::JobSubmitter<(SessionId, WorkerCommand)>,
@@ -306,8 +406,9 @@ pub struct JobManager {
     sessions: Sessions,
     exports: BTreeSet<u64>,
     sink: Arc<PublicationSink<GraphOutputs>>,
-    workflow_sink: Arc<PublicationSink<WorkflowOutputs>>,
+    workflow_sink: Arc<PublicationSink<WorkflowRun>>,
     active_cancellation: Option<(u64, CancellationToken)>,
+    view_cancellation: Option<(u64, CancellationToken)>,
     next_job_id: u64,
     next_workflow_revision: u64,
     records: Vec<JobRecord>,
@@ -331,7 +432,7 @@ impl JobManager {
             bounded_job_queue::<(SessionId, WorkerCommand)>(queue_capacity)?;
         let (event_tx, event_rx) = mpsc::channel();
         let sink = Arc::new(PublicationSink::<GraphOutputs>::new());
-        let workflow_sink = Arc::new(PublicationSink::<WorkflowOutputs>::new());
+        let workflow_sink = Arc::new(PublicationSink::<WorkflowRun>::new());
         let worker_sink = Arc::clone(&sink);
         let worker_wf_sink = Arc::clone(&workflow_sink);
 
@@ -348,6 +449,7 @@ impl JobManager {
             sink,
             workflow_sink,
             active_cancellation: None,
+            view_cancellation: None,
             next_job_id: 1,
             next_workflow_revision: 1,
             records: Vec::new(),
@@ -368,7 +470,12 @@ impl JobManager {
     }
 
     pub fn committed_workflow_snapshot(&self) -> Option<PublishedSnapshot<WorkflowOutputs>> {
-        self.workflow_sink.snapshot().ok().flatten()
+        let snapshot = self.workflow_sink.snapshot().ok().flatten()?;
+        Some(PublishedSnapshot {
+            revision: snapshot.revision,
+            graph_signature: snapshot.graph_signature,
+            output: Arc::clone(snapshot.output.as_ref().as_ref().ok()?),
+        })
     }
 
     pub fn authoritative_revision(&self) -> u64 {
@@ -509,6 +616,7 @@ impl JobManager {
             quality,
             time_frame,
             artificial_delay,
+            budgets: self.budgets.clone(),
         };
         if let Err(err) = self.submit(cmd) {
             cancellation.cancel();
@@ -531,8 +639,6 @@ impl JobManager {
         Ok(job_id)
     }
 
-    /// Submits the unified shared-core [`PreviewProject`] workflow for background execution and
-    /// atomic [`PublicationSink<WorkflowOutputs>`] publication.
     pub fn submit_workflow_run(
         &mut self,
         label: impl Into<String>,
@@ -542,13 +648,7 @@ impl JobManager {
         artificial_delay: Duration,
     ) -> Result<u64, String> {
         project.validate().map_err(|e| e.to_string())?;
-        let frame_idx = project
-            .selected_time
-            .and_then(|t| source.nearest_frame_index(t))
-            .unwrap_or(project.selected_frame_index);
-        let dataset = source
-            .frame_dataset(frame_idx)
-            .ok_or_else(|| format!("frame index {frame_idx} out of range"))?;
+        let dataset = displayed_dataset(&project, &source)?;
         let rev = self
             .next_workflow_revision
             .max(self.authoritative_workflow_revision().saturating_add(1));
@@ -571,6 +671,7 @@ impl JobManager {
             ticket,
             time_frame,
             artificial_delay,
+            budgets: self.budgets.clone(),
         };
         if let Err(err) = self.submit(cmd) {
             cancellation.cancel();
@@ -796,11 +897,19 @@ impl JobManager {
     }
 
     /// Requests cancellation of the currently active job, acknowledging immediately.
+    pub(crate) fn let_user_cancel(&mut self, job_id: u64, cancellation: CancellationToken) {
+        self.view_cancellation = Some((job_id, cancellation));
+    }
+
     pub fn request_cancel(&mut self) -> bool {
         let _ = self.sink.cancel_active();
         let _ = self.workflow_sink.cancel_active();
         let mut acked = false;
-        if let Some((job_id, token)) = &self.active_cancellation {
+        for (job_id, token) in self
+            .active_cancellation
+            .iter()
+            .chain(&self.view_cancellation)
+        {
             token.cancel();
             if let Some(rec) = self.records.iter_mut().find(|r| r.id == *job_id)
                 && rec.state.is_active()
@@ -881,6 +990,12 @@ impl JobManager {
             JobEvent::HealthInspected { job_id, .. }
             | JobEvent::RecentSourcesChecked { job_id, .. } => {
                 self.finish_record(*job_id, JobState::Completed, None);
+            }
+            JobEvent::PictureSaved { job_id, result } => {
+                self.finish_record(*job_id, outcome(result), None);
+            }
+            JobEvent::VolumeSampled { job_id, result } => {
+                self.finish_record(*job_id, outcome(result), None);
             }
             JobEvent::Cancelled { job_id, .. } => {
                 self.finish_record(*job_id, JobState::Cancelled, None);
@@ -992,7 +1107,7 @@ fn worker_loop(
     receiver: isogaze_core::graph::JobReceiver<(SessionId, WorkerCommand)>,
     event_tx: Sender<FromSession<JobEvent>>,
     sink: Arc<PublicationSink<GraphOutputs>>,
-    workflow_sink: Arc<PublicationSink<WorkflowOutputs>>,
+    workflow_sink: Arc<PublicationSink<WorkflowRun>>,
 ) {
     loop {
         match receiver.try_receive() {
@@ -1026,7 +1141,7 @@ fn handle_command(
     cmd: WorkerCommand,
     event_tx: &SessionEvents,
     sink: &Arc<PublicationSink<GraphOutputs>>,
-    workflow_sink: &Arc<PublicationSink<WorkflowOutputs>>,
+    workflow_sink: &Arc<PublicationSink<WorkflowRun>>,
 ) {
     match cmd {
         WorkerCommand::OpenSource {
@@ -1072,10 +1187,21 @@ fn handle_command(
                 return;
             }
 
+            let (kind, vtu_admission) = if kind == SourceKind::VtuAscii {
+                match budgets.admit_vtu(&path) {
+                    Err(AdmissionError::Vtu(error)) if is_extended_vtu(&error) => {
+                        (SourceKind::NativeMesh(Format::Vtu), None)
+                    }
+                    admission => (kind, Some(admission)),
+                }
+            } else {
+                (kind, None)
+            };
+
             match kind {
                 SourceKind::VtuAscii | SourceKind::PvdCollection => {
                     let admitted = match kind {
-                        SourceKind::VtuAscii => budgets.admit_vtu(&path),
+                        SourceKind::VtuAscii => vtu_admission.expect("VTU source was sized"),
                         _ => budgets.admit_pvd_series(&path),
                     };
                     let admission = match admitted {
@@ -1151,6 +1277,7 @@ fn handle_command(
                                 default_project: default_project.ok().map(Box::new),
                                 dataset,
                                 time_series,
+                                boundary_flow: None,
                                 admission: Some(Arc::new(admission)),
                                 bytes_read,
                             });
@@ -1249,6 +1376,7 @@ fn handle_command(
                                 default_project: None,
                                 dataset: Arc::new(dataset),
                                 time_series: None,
+                                boundary_flow: None,
                                 admission: Some(Arc::new(admission)),
                                 bytes_read: catalog.manifest_bytes_read,
                             });
@@ -1265,13 +1393,17 @@ fn handle_command(
                         }
                     }
                 }
-                SourceKind::SolverResult => {
+                SourceKind::SolverResult | SourceKind::NativeMesh(_) => {
                     let bytes_read = std::fs::metadata(&path).map_or(0, |found| found.len());
                     let what = path.display().to_string();
+                    let memory = match kind {
+                        SourceKind::NativeMesh(_) => DECODE_RESERVATION,
+                        _ => bytes_read.saturating_mul(RESULT_MEMORY_PER_BYTE),
+                    };
                     let read = budgets
                         .reserve(
                             Resources {
-                                memory: bytes_read.saturating_mul(RESULT_MEMORY_PER_BYTE),
+                                memory,
                                 disk: 0,
                                 shared: 0,
                             },
@@ -1279,19 +1411,65 @@ fn handle_command(
                         )
                         .map_err(|error| error.to_string())
                         .and_then(|_reading| {
-                            let dataset =
-                                read_solver_result(&path).map_err(|error| error.to_string())?;
+                            let (dataset, series, remaining_field_bytes, boundary_flow) = match kind
+                            {
+                                SourceKind::NativeMesh(Format::Frd) => {
+                                    let frames = read_frd_frames(&path, 1)
+                                        .map_err(|error| error.to_string())?;
+                                    let dataset = frames[0].dataset.clone();
+                                    let fields = frames
+                                        .iter()
+                                        .skip(1)
+                                        .map(|frame| {
+                                            SourceEstimate::from_dataset(&frame.dataset).file_bytes
+                                        })
+                                        .sum();
+                                    let series = (frames.len() > 1).then(|| {
+                                        Arc::new(TimeSeries {
+                                            frames: frames
+                                                .into_iter()
+                                                .map(|frame| isogaze_core::vtk_series::Frame {
+                                                    time: frame.time,
+                                                    dataset: frame.dataset,
+                                                })
+                                                .collect(),
+                                        })
+                                    });
+                                    (dataset, series, fields, None)
+                                }
+                                SourceKind::NativeMesh(format) => (
+                                    Arc::new(
+                                        read_mesh(&path, format, 1)
+                                            .map_err(|error| error.to_string())?,
+                                    ),
+                                    None,
+                                    0,
+                                    None,
+                                ),
+                                _ => {
+                                    let view = read_solver_view(&path, &cancellation)
+                                        .map_err(|error| error.to_string())?;
+                                    (
+                                        Arc::new(view.dataset),
+                                        None,
+                                        0,
+                                        view.boundary_flow.map(Arc::new),
+                                    )
+                                }
+                            };
+                            let mut estimate = SourceEstimate::from_dataset(&dataset);
+                            estimate.file_bytes += remaining_field_bytes;
                             let admission = budgets
-                                .admit_estimate(SourceEstimate::from_dataset(&dataset), 1, &what)
+                                .admit_estimate(estimate, 1, &what)
                                 .map_err(|error| error.to_string())?;
-                            Ok((dataset, admission))
+                            Ok((dataset, series, admission, boundary_flow))
                         });
                     if cancellation.is_cancelled() {
                         event_tx.send(JobEvent::Cancelled { job_id, revision });
                         return;
                     }
                     match read {
-                        Ok((dataset, admission)) => {
+                        Ok((dataset, time_series, admission, boundary_flow)) => {
                             event_tx.send(JobEvent::CatalogDiscovered {
                                 job_id,
                                 path: path.clone(),
@@ -1303,8 +1481,9 @@ fn handle_command(
                                 kind,
                                 opened_source: None,
                                 default_project: None,
-                                dataset: Arc::new(dataset),
-                                time_series: None,
+                                dataset,
+                                time_series,
+                                boundary_flow,
                                 admission: Some(Arc::new(admission)),
                                 bytes_read,
                             });
@@ -1318,7 +1497,10 @@ fn handle_command(
                         }
                     }
                 }
-                SourceKind::OpenFoam | SourceKind::VtkHdf | SourceKind::Exodus => {
+                SourceKind::OpenFoam
+                | SourceKind::VtkHdf
+                | SourceKind::Exodus
+                | SourceKind::VtkCompatibility(_) => {
                     let Some(format) = AdapterFormat::detect_from_path(&path) else {
                         event_tx.send(JobEvent::Failed {
                             job_id,
@@ -1419,6 +1601,7 @@ fn handle_command(
                                 default_project: None,
                                 dataset,
                                 time_series: None,
+                                boundary_flow: None,
                                 admission: Some(Arc::new(render)),
                                 bytes_read,
                             });
@@ -1455,6 +1638,7 @@ fn handle_command(
             quality,
             time_frame,
             artificial_delay,
+            budgets,
         } => {
             let revision = graph.revision;
             event_tx.send(JobEvent::Stage {
@@ -1465,8 +1649,33 @@ fn handle_command(
                 event_tx.send(JobEvent::Cancelled { job_id, revision });
                 return;
             }
-            match execute_ticket_and_publish(sink, &ticket, &graph, dataset) {
-                Ok(snapshot) => {
+            let _memory = match reserve_for_graph(&budgets, &graph, &dataset) {
+                Ok(lease) => lease,
+                Err(error) => {
+                    event_tx.send(JobEvent::Failed {
+                        job_id,
+                        revision,
+                        error,
+                    });
+                    return;
+                }
+            };
+            let ready = (|| {
+                let outputs = execute_graph_partial(
+                    &graph,
+                    dataset,
+                    sink.authoritative_revision()?,
+                    ticket.cancellation(),
+                )?;
+                let undeformed =
+                    undeformed_outlines(&graph, ticket.cancellation(), &budgets, |node| {
+                        outputs.get(&node).and_then(ExecutionOutput::dataset)
+                    });
+                let snapshot = sink.publish_ticket(&ticket, outputs)?;
+                Ok((snapshot, undeformed))
+            })();
+            match ready {
+                Ok((snapshot, undeformed)) => {
                     event_tx.send(JobEvent::Stage {
                         job_id,
                         stage: JobStage::Uploading,
@@ -1475,12 +1684,18 @@ fn handle_command(
                         job_id,
                         graph,
                         snapshot,
+                        workflow: None,
+                        undeformed,
                         quality,
                         time_frame,
                     });
                 }
                 Err(
-                    PublicationError::Cancelled { .. } | PublicationError::StaleRevision { .. },
+                    PublicationError::Cancelled { .. }
+                    | PublicationError::StaleRevision { .. }
+                    | PublicationError::Execution(
+                        ExecutionError::Cancelled | ExecutionError::StaleRevision { .. },
+                    ),
                 ) => {
                     event_tx.send(JobEvent::Cancelled { job_id, revision });
                 }
@@ -1500,6 +1715,7 @@ fn handle_command(
             ticket,
             time_frame,
             artificial_delay,
+            budgets,
         } => {
             let revision = ticket.revision();
             let quality = from_core_quality(project.quality);
@@ -1511,43 +1727,91 @@ fn handle_command(
                 event_tx.send(JobEvent::Cancelled { job_id, revision });
                 return;
             }
-            match execute_workflow(&project, &source, revision, ticket.cancellation()) {
-                Ok(outputs) => match workflow_sink.publish_ticket(&ticket, outputs) {
-                    Ok(snapshot) => {
-                        event_tx.send(JobEvent::Stage {
-                            job_id,
-                            stage: JobStage::Uploading,
-                        });
-                        event_tx.send(JobEvent::WorkflowCommitted {
-                            job_id,
-                            project,
-                            read_sha256: source.sha256().to_owned(),
-                            snapshot,
-                            quality,
-                            time_frame,
-                        });
-                    }
-                    Err(
-                        PublicationError::Cancelled { .. } | PublicationError::StaleRevision { .. },
-                    ) => {
-                        event_tx.send(JobEvent::Cancelled { job_id, revision });
-                    }
-                    Err(err) => {
-                        event_tx.send(JobEvent::Failed {
-                            job_id,
-                            revision,
-                            error: err.to_string(),
-                        });
-                    }
-                },
-                Err(WorkflowError::Cancelled) => {
-                    event_tx.send(JobEvent::Cancelled { job_id, revision });
-                }
-                Err(err) => {
+            let reserved = displayed_dataset(&project, &source).and_then(|dataset| {
+                let graph = build_workflow_graph(&project, dataset.source_generation, revision)
+                    .map_err(|error| error.to_string())?;
+                let lease = reserve_for_graph(&budgets, &graph, &dataset)?;
+                Ok((graph, dataset, lease))
+            });
+            let (graph, dataset, _memory) = match reserved {
+                Ok(run) => run,
+                Err(error) => {
                     event_tx.send(JobEvent::Failed {
                         job_id,
                         revision,
-                        error: err.to_string(),
+                        error,
+                    });
+                    return;
+                }
+            };
+            let run = match execute_workflow(&project, &source, revision, ticket.cancellation()) {
+                Ok(outputs) => Ok(Arc::new(outputs)),
+                Err(WorkflowError::PartialGraph(outputs)) => Err(Arc::new(outputs)),
+                Err(WorkflowError::Cancelled) => {
+                    event_tx.send(JobEvent::Cancelled { job_id, revision });
+                    return;
+                }
+                Err(error) => {
+                    event_tx.send(JobEvent::Failed {
+                        job_id,
+                        revision,
+                        error: error.to_string(),
+                    });
+                    return;
+                }
+            };
+            let undeformed =
+                undeformed_outlines(&graph, ticket.cancellation(), &budgets, |node| match &run {
+                    Ok(outputs) => workflow_dataset(outputs, &dataset, node),
+                    Err(outputs) => outputs.get(&node)?.dataset(),
+                });
+            match workflow_sink.publish_ticket(&ticket, run) {
+                Ok(snapshot) => {
+                    event_tx.send(JobEvent::Stage {
+                        job_id,
+                        stage: JobStage::Uploading,
+                    });
+                    let read_sha256 = source.sha256().to_owned();
+                    let event = match snapshot.output.as_ref() {
+                        Ok(outputs) => JobEvent::WorkflowCommitted {
+                            job_id,
+                            project,
+                            read_sha256,
+                            quality,
+                            time_frame,
+                            undeformed,
+                            snapshot: PublishedSnapshot {
+                                revision,
+                                graph_signature: snapshot.graph_signature,
+                                output: Arc::clone(outputs),
+                            },
+                        },
+                        Err(outputs) => JobEvent::GraphCommitted {
+                            job_id,
+                            graph,
+                            quality,
+                            time_frame,
+                            workflow: Some((project, read_sha256)),
+                            undeformed,
+                            snapshot: PublishedSnapshot {
+                                revision,
+                                graph_signature: snapshot.graph_signature,
+                                output: Arc::clone(outputs),
+                            },
+                        },
+                    };
+                    event_tx.send(event);
+                }
+                Err(
+                    PublicationError::Cancelled { .. } | PublicationError::StaleRevision { .. },
+                ) => {
+                    event_tx.send(JobEvent::Cancelled { job_id, revision });
+                }
+                Err(error) => {
+                    event_tx.send(JobEvent::Failed {
+                        job_id,
+                        revision,
+                        error: error.to_string(),
                     });
                 }
             }
@@ -1807,6 +2071,50 @@ mod tests {
         }
         assert!(saw_cancel);
         assert_eq!(manager.committed_snapshot().unwrap().revision, 1);
+    }
+
+    #[test]
+    fn workflow_publishes_independent_nodes_when_a_filter_fails() {
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu");
+        let source = Arc::new(open_source(&path).unwrap());
+        let mut project =
+            default_project_for_source(&source, path.with_file_name("p.json")).unwrap();
+        project.contour.field = "absent".into();
+        let mut chain = isogaze_core::filters::FilterChain::default();
+        chain.inputs.insert(5, 4);
+        chain.store(&mut project).unwrap();
+
+        let mut manager = JobManager::new(8).unwrap();
+        manager
+            .submit_workflow_run("Partial graph", project, source, None, Duration::ZERO)
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            for event in drain(&mut manager) {
+                if let JobEvent::GraphCommitted {
+                    snapshot, workflow, ..
+                } = event
+                {
+                    assert!(workflow.is_some());
+                    assert!(snapshot.output[&NodeId(2)].dataset().is_some());
+                    assert!(
+                        snapshot.output[&NodeId(4)]
+                            .failure()
+                            .unwrap()
+                            .reason
+                            .contains("absent")
+                    );
+                    assert_eq!(
+                        snapshot.output[&NodeId(5)].failure().unwrap().upstream,
+                        Some(NodeId(4))
+                    );
+                    return;
+                }
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        panic!("partial workflow did not publish");
     }
 
     #[test]

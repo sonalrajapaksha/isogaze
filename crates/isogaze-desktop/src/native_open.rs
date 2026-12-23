@@ -4,6 +4,8 @@
 //! `OpenFileDialog` on Windows) on a background thread so the UI never freezes and the crate adds
 //! zero extra native toolkit/GTK dependencies.
 
+use isogaze_core::formats::{Format, extensions, supported_extensions};
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
@@ -18,6 +20,8 @@ pub enum SourceKind {
     VtkHdf,
     Exodus,
     SolverResult,
+    NativeMesh(Format),
+    VtkCompatibility(Format),
 }
 
 impl SourceKind {
@@ -30,31 +34,27 @@ impl SourceKind {
             Self::VtkHdf => "VTKHDF Dataset (.vtkhdf via VTK adapter)",
             Self::Exodus => "Exodus II Dataset (.e/.exo via VTK adapter)",
             Self::SolverResult => "Isogaze project or solver result (.json)",
+            Self::NativeMesh(format) | Self::VtkCompatibility(format) => format.label(),
         }
     }
 }
 
 /// Classifies a local dataset path by extension and returns an actionable mismatch error otherwise.
 pub fn classify_source_path(path: &Path) -> Result<SourceKind, String> {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase);
-    match ext.as_deref() {
-        Some("vtu") => Ok(SourceKind::VtuAscii),
-        Some("pvd") => Ok(SourceKind::PvdCollection),
-        Some("vtm") => Ok(SourceKind::VtmMultiblock),
-        Some("foam") => Ok(SourceKind::OpenFoam),
-        Some("vtkhdf") => Ok(SourceKind::VtkHdf),
-        Some("e" | "exo" | "ex2") => Ok(SourceKind::Exodus),
-        Some("json") => Ok(SourceKind::SolverResult),
-        Some(other) => Err(format!(
-            "Unsupported format '.{other}' for '{}'; supported formats are .vtu, .pvd, .vtm, .foam, .vtkhdf, .e/.exo/.ex2, and .json",
-            path.display()
-        )),
+    match Format::detect(path) {
+        Some(Format::Vtu) => Ok(SourceKind::VtuAscii),
+        Some(Format::Pvd) => Ok(SourceKind::PvdCollection),
+        Some(Format::Vtm) => Ok(SourceKind::VtmMultiblock),
+        Some(Format::OpenFoam) => Ok(SourceKind::OpenFoam),
+        Some(Format::VtkHdf) => Ok(SourceKind::VtkHdf),
+        Some(Format::Exodus) => Ok(SourceKind::Exodus),
+        Some(Format::Json) => Ok(SourceKind::SolverResult),
+        Some(format) if format.adapter_name().is_some() => Ok(SourceKind::VtkCompatibility(format)),
+        Some(format) => Ok(SourceKind::NativeMesh(format)),
         None => Err(format!(
-            "Cannot detect format for '{}'; expected .vtu, .pvd, .vtm, .foam, .vtkhdf, .e/.exo/.ex2, or .json",
-            path.display()
+            "Unsupported format for '{}'. Supported formats: {}",
+            path.display(),
+            supported_extensions()
         )),
     }
 }
@@ -142,8 +142,12 @@ pub fn discover_workspace_fixtures() -> Vec<PathBuf> {
 
 #[cfg(target_os = "macos")]
 fn run_native_file_dialog(initial_dir: Option<&Path>) -> NativeOpenResult {
-    let mut script = String::from(
-        "try\nset chosen to choose file of type {\"vtu\", \"pvd\", \"vtm\", \"foam\", \"vtkhdf\", \"e\", \"exo\", \"ex2\", \"json\"} with prompt \"Open Isogaze dataset (.vtu, .pvd, .vtm, .foam, .vtkhdf, .e, .json)\"",
+    let types = extensions()
+        .map(|ext| format!(r#""{ext}""#))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut script = format!(
+        "try\nset chosen to choose file of type {{{types}}} with prompt \"Open Isogaze dataset\"",
     );
     if let Some(dir) = initial_dir
         && dir.is_dir()
@@ -170,15 +174,22 @@ fn run_native_file_dialog(initial_dir: Option<&Path>) -> NativeOpenResult {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn file_patterns(separator: &str) -> String {
+    extensions()
+        .map(|ext| format!("*.{ext}"))
+        .collect::<Vec<_>>()
+        .join(separator)
+}
+
 #[cfg(target_os = "linux")]
 fn run_native_file_dialog(initial_dir: Option<&Path>) -> NativeOpenResult {
+    let patterns = file_patterns(" ");
     let mut zenity = Command::new("zenity");
     zenity
         .arg("--file-selection")
-        .arg("--title=Open Isogaze Dataset (.vtu / .pvd / .vtm / .foam / .vtkhdf / .e / .json)")
-        .arg(
-            "--file-filter=Supported datasets | *.vtu *.pvd *.vtm *.foam *.vtkhdf *.e *.exo *.ex2 *.json",
-        );
+        .arg("--title=Open Isogaze Dataset")
+        .arg(format!("--file-filter=Supported datasets | {patterns}"));
     if let Some(dir) = initial_dir
         && dir.is_dir()
     {
@@ -204,7 +215,7 @@ fn run_native_file_dialog(initial_dir: Option<&Path>) -> NativeOpenResult {
             .map(|d| d.display().to_string())
             .unwrap_or_else(|| ".".to_string()),
     );
-    kdialog.arg("*.vtu *.pvd *.vtm *.foam *.vtkhdf *.e *.exo *.ex2 *.json | Supported datasets");
+    kdialog.arg(format!("{patterns} | Supported datasets"));
     match kdialog.output() {
         Ok(out) if out.status.success() => {
             let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -230,11 +241,12 @@ fn run_native_file_dialog(initial_dir: Option<&Path>) -> NativeOpenResult {
             format!("$d.InitialDirectory = '{escaped}';")
         })
         .unwrap_or_default();
+    let patterns = file_patterns(";");
     let ps = format!(
         "Add-Type -AssemblyName System.Windows.Forms; \
          $d = New-Object System.Windows.Forms.OpenFileDialog; \
          $d.Title = 'Open Isogaze Dataset'; \
-         $d.Filter = 'Supported Datasets (*.vtu;*.pvd;*.vtm;*.foam;*.vtkhdf;*.e;*.exo;*.ex2;*.json)|*.vtu;*.pvd;*.vtm;*.foam;*.vtkhdf;*.e;*.exo;*.ex2;*.json|All files (*.*)|*.*'; \
+         $d.Filter = 'Supported Datasets ({patterns})|{patterns}|All files (*.*)|*.*'; \
          {init_line} \
          if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ Write-Output $d.FileName }}"
     );
@@ -297,7 +309,7 @@ mod tests {
             classify_source_path(Path::new("case/result.json")),
             Ok(SourceKind::SolverResult)
         );
-        assert!(classify_source_path(Path::new("case/mesh.cgns")).is_err());
+        assert!(classify_source_path(Path::new("case/mesh.unknown")).is_err());
         assert!(classify_source_path(Path::new("case/noext")).is_err());
     }
 

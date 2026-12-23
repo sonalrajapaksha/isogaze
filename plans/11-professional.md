@@ -6,9 +6,10 @@ Requires Phase 10. Use [remote and cluster execution](../docs/platform/compute.m
 2. Add Code_Aster and further connectors through the conformance suite. Add mesh and time-step sensitivity studies (VER-03).
 3. Finalize the extension contract for connectors, checks and operators, with isolation, permissions and lifecycle.
 4. Add report composition and review packages for design approval, and enterprise audit.
+5. Schedule HPC-02 with the bounded partition worker and serial comparison in [ADR 0008](../docs/architecture/decisions/0008-partitioned-execution.md). Exercise B13 on customer-controlled hosts after the local comparison.
 
 Exit with B08 on a real customer-controlled endpoint, published P1 support matrices, and the P0 regression suite passing.
 
 ## Backlog
 
-Multi-rank distributed execution (HPC-02, B13), in-situ coupling, domain packs, native GPU solvers and surrogate models stay unscheduled until a customer needs them. Each needs a decision record before it enters a phase.
+In-situ coupling, domain packs, native GPU solvers and surrogate models stay unscheduled until a customer needs them. Each needs a decision record before it enters a phase.

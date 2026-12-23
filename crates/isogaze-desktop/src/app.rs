@@ -30,15 +30,18 @@ use crate::native_open::{
     open_dataset_dialog_async,
 };
 use crate::notices::Message;
-use crate::outline::{FILTER_CATALOG, NodeStatus, PipelineOutline, node_summary, search_filters};
+use crate::outline::{
+    FILTER_CATALOG, NodeStatus, PipelineOutline, gives_dataset, node_summary, replaces_input,
+    search_filters,
+};
 use crate::pipeline_status_panel::{PipelineStatusAction, PipelineStatusState};
 use crate::project_persistence::ProjectFile;
 use crate::project_review::{EngineerDecision, ReviewedProject};
 use crate::proposal_review_panel::{ProposalReviewAction, ProposalReviewState};
 use crate::render::{
-    Camera, CameraMode, ColorMap, Framebuffer, OutlineCache, PickResult, RenderQuality,
+    Camera, CameraMode, ColorTransfer, Framebuffer, OutlineCache, PickResult, RenderQuality,
     RenderSnapshot, RepresentationMode, VectorDisplay, dataset_bounds, default_field_choice,
-    field_stats, map_scalar_color, render_on_background, thinnest_axis,
+    field_stats, thinnest_axis,
 };
 use crate::review_text::{Tone, clean};
 use crate::time::{TimeController, TimeInterpolationMode, TimeSeekMode};
@@ -51,17 +54,38 @@ use crate::workspace::{
 
 mod arrivals;
 mod catalog_view;
+mod charts;
 mod chrome;
+mod color_controls;
+mod color_swatch;
 mod dialogs;
+mod filter_chain;
+mod filter_forms;
+mod flow_view;
+mod inside;
 mod inspector;
+mod key_answers;
+mod macros;
+mod model_tree;
 mod persistence;
+mod picture_export;
+mod picture_view;
 mod pipeline_view;
 mod project_notices;
+mod right_drawer;
+mod saved_look;
+mod scene;
 mod shown_run;
+mod slice_handle;
+mod steady_flow;
+mod streamlines;
+mod toolbar;
 mod transport;
 mod viewport;
 mod viewport_raster;
 mod watching;
+mod wording;
+mod work_areas;
 mod workflow_views;
 
 use persistence::{OpeningProject, ProjectSession, UnsavedChoice};
@@ -75,6 +99,7 @@ pub struct DesktopConfig {
     pub focus_pane: Option<DockPane>,
     pub virtual_catalog_entries: usize,
     pub viewport_size: [f32; 2],
+    pub initial_theme: Option<ThemePreference>,
     pub smoke_mode: bool,
     pub audit_events: bool,
 }
@@ -89,6 +114,7 @@ impl Default for DesktopConfig {
             focus_pane: None,
             virtual_catalog_entries: 50_000,
             viewport_size: [1280.0, 800.0],
+            initial_theme: None,
             smoke_mode: false,
             audit_events: false,
         }
@@ -158,6 +184,15 @@ pub fn run_desktop(config: DesktopConfig, hooks: Box<dyn DesktopHooks>) -> efram
     let app_smoke_failure = Arc::clone(&smoke_failure);
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
+        wgpu_options: eframe::egui_wgpu::WgpuConfiguration {
+            wgpu_setup: eframe::egui_wgpu::WgpuSetup::CreateNew(
+                eframe::egui_wgpu::WgpuSetupCreateNew {
+                    device_descriptor: Arc::new(crate::render::gpu::device_descriptor),
+                    ..eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle()
+                },
+            ),
+            ..Default::default()
+        },
         viewport: egui::ViewportBuilder::default()
             .with_title(&title)
             .with_inner_size(config.viewport_size)
@@ -195,6 +230,7 @@ pub struct DesktopApp {
     hook_caps: HookCapabilities,
     dock_state: DockState<DockPane>,
     layout_preset: LayoutPreset,
+    area_state: work_areas::AreaState,
     review_sidebar_active: bool,
     review_sidebar_auto: bool,
     review_sidebar_fraction: Option<f32>,
@@ -224,11 +260,13 @@ pub struct DesktopApp {
     time_input_text: String,
 
     source_path: Option<PathBuf>,
+    macro_state: macros::MacroState,
     source_kind: Option<SourceKind>,
     opened_source: Option<Arc<OpenedSource>>,
     active_admission: Option<Arc<isogaze_core::admission::SourceAdmission>>,
     pending_catalog: Option<VtuCatalog>,
     active_dataset: Option<Arc<Dataset>>,
+    boundary_flow: Option<Arc<isogaze_core::flow::BoundaryFlow>>,
     committed_outputs: Option<PublishedSnapshot<GraphOutputs>>,
     workflow_project: Option<PreviewProject>,
     committed_workflow: Option<PublishedSnapshot<WorkflowOutputs>>,
@@ -241,14 +279,26 @@ pub struct DesktopApp {
     bundled_fixtures: Vec<PathBuf>,
 
     camera: Camera,
+    camera_undo: Vec<key_answers::CameraChange>,
     active_field: Option<(Association, String)>,
+    pending_field: Option<filter_chain::PendingField>,
     vector_display: VectorDisplay,
-    colormap: ColorMap,
+    colormap: ColorTransfer,
+    color_editor: color_controls::ColorEditor,
+    inside: inside::InsideView,
+    picture_view: picture_view::PictureView,
+    picture_export: picture_export::PictureExport,
+    chart_panel: charts::ChartPanel,
+    flow_view: flow_view::FlowView,
+    steady_playback: steady_flow::SteadyPlayback,
     representation: RepresentationMode,
+    viewport_background: crate::design::ViewportBackground,
     show_velocity_glyphs: bool,
     cut_open: bool,
     contours_inside: bool,
+    streamlines_inside: bool,
     outline_cache: OutlineCache,
+    undeformed: BTreeMap<NodeId, Arc<Dataset>>,
     fit_next_picture: bool,
     shown_run: Option<shown_run::ShownRun>,
     opening_run: Option<shown_run::OpeningRun>,
@@ -261,6 +311,9 @@ pub struct DesktopApp {
     last_fb_hash: u64,
     viewport_raster: viewport_raster::ViewportRaster,
     last_pick: Option<PickResult>,
+    focus_marker: Option<key_answers::FocusMarker>,
+    key_answers_cache: key_answers::AnswersCache,
+    slice_drag: slice_handle::SliceDragState,
     wgpu_adapter_summary: String,
     wgpu_available: bool,
 
@@ -322,7 +375,14 @@ impl DesktopApp {
             ),
         };
 
-        Self::new_internal(config, hooks, wgpu_available, wgpu_adapter_summary, true)
+        let mut app = Self::new_internal(config, hooks, wgpu_available, wgpu_adapter_summary, true);
+        if let Some(window) = &cc.wgpu_render_state {
+            match viewport_raster::GpuView::new(window) {
+                Ok(view) => app.viewport_raster.gpu = Some(view),
+                Err(error) => app.viewport_raster.software_reason = Some(error.to_string()),
+            }
+        }
+        app
     }
 
     fn new_internal(
@@ -349,10 +409,11 @@ impl DesktopApp {
             hook_caps,
             dock_state: build_dock_state(layout_preset),
             layout_preset,
+            area_state: work_areas::AreaState::default(),
             review_sidebar_active: false,
             review_sidebar_auto: false,
             review_sidebar_fraction: None,
-            theme: ThemePreference::Light,
+            theme: config.initial_theme.unwrap_or(ThemePreference::Light),
 
             jobs,
             catalog: VirtualCatalog::new(
@@ -365,7 +426,7 @@ impl DesktopApp {
             catalog_visible_rows_rendered: 0,
             outline: PipelineOutline::new(),
             filter_search: String::new(),
-            inspector_tab: InspectorTab::Data,
+            inspector_tab: InspectorTab::Parameters,
             pipeline_status: PipelineStatusState::default(),
             verification_panel: VerificationPanelState::default(),
             comparison_panel: ComparisonPanelState::default(),
@@ -381,11 +442,13 @@ impl DesktopApp {
             time_input_text: "0.0".to_string(),
 
             source_path: None,
+            macro_state: macros::MacroState::default(),
             source_kind: None,
             opened_source: None,
             active_admission: None,
             pending_catalog: None,
             active_dataset: None,
+            boundary_flow: None,
             committed_outputs: None,
             workflow_project: None,
             committed_workflow: None,
@@ -398,14 +461,26 @@ impl DesktopApp {
             bundled_fixtures,
 
             camera: Camera::default(),
+            camera_undo: Vec::new(),
             active_field: None,
+            pending_field: None,
             vector_display: VectorDisplay::Magnitude,
-            colormap: ColorMap::Viridis,
+            colormap: ColorTransfer::default(),
+            color_editor: color_controls::ColorEditor::default(),
+            inside: inside::InsideView::default(),
+            picture_view: picture_view::PictureView::default(),
+            picture_export: picture_export::PictureExport::default(),
+            chart_panel: charts::ChartPanel::default(),
+            flow_view: flow_view::FlowView::default(),
+            steady_playback: steady_flow::SteadyPlayback::default(),
             representation: RepresentationMode::SurfaceWithEdges,
+            viewport_background: crate::design::ViewportBackground::load_saved(),
             show_velocity_glyphs: false,
             cut_open: true,
             contours_inside: true,
+            streamlines_inside: true,
             outline_cache: OutlineCache::default(),
+            undeformed: BTreeMap::new(),
             fit_next_picture: false,
             shown_run: None,
             opening_run: None,
@@ -418,6 +493,9 @@ impl DesktopApp {
             last_fb_hash: 0,
             viewport_raster: viewport_raster::ViewportRaster::default(),
             last_pick: None,
+            focus_marker: None,
+            key_answers_cache: key_answers::AnswersCache::default(),
+            slice_drag: slice_handle::SliceDragState::default(),
             wgpu_adapter_summary,
             wgpu_available,
 
@@ -502,6 +580,7 @@ impl DesktopApp {
     }
 
     fn open_pipeline_project(&mut self, path: PathBuf) {
+        self.session.reopening_solver_autosave = None;
         if self.active_dataset.is_none() {
             self.catalog = VirtualCatalog::new(0, 0);
         }
@@ -557,24 +636,25 @@ impl DesktopApp {
         let solution = project.inspection.finished_solution();
         self.pipeline_status
             .apply_inspection(project.path.clone(), Ok(project.inspection));
+        let loaded = project.loaded;
+        let opening = OpeningProject {
+            project: loaded.project,
+            file: Some(ProjectFile {
+                path: loaded.project_path,
+                digest: project.digest,
+            }),
+            autosave: None,
+        };
         if has_pipeline {
-            self.show_run(&project.path, solution, open_in_viewer);
-        }
-        if open_in_viewer && !has_pipeline {
-            let loaded = project.loaded;
+            let opening = if open_in_viewer {
+                self.opening_solver_project(opening)
+            } else {
+                opening
+            };
+            self.show_run(&project.path, solution, open_in_viewer, Some(opening));
+        } else if open_in_viewer {
             self.open_path_input = loaded.resolved_source_path.display().to_string();
-            self.load_source(
-                loaded.resolved_source_path,
-                Duration::ZERO,
-                Some(OpeningProject {
-                    project: loaded.project,
-                    file: Some(ProjectFile {
-                        path: loaded.project_path,
-                        digest: project.digest,
-                    }),
-                    autosave: None,
-                }),
-            );
+            self.load_source(loaded.resolved_source_path, Duration::ZERO, Some(opening));
         }
     }
 
@@ -656,6 +736,7 @@ impl DesktopApp {
     }
 
     pub fn focus_dock_pane(&mut self, pane: DockPane) {
+        self.area_state.focus_pane(pane, &mut self.dock_state);
         if let Some(tab_path) = self.dock_state.find_tab(&pane) {
             let _ = self.dock_state.set_active_tab(tab_path);
             self.dock_state
@@ -733,6 +814,8 @@ impl DesktopApp {
                 .unwrap_or_else(|| "multiblock leaf".to_string());
             self.catalog.set_from_dataset(&label, &ds, None);
             self.outline = PipelineOutline::new();
+            self.pending_field = None;
+            self.forget_filter_opacities();
             self.outline.sync_source_generation(ds.source_generation);
             self.run_pipeline_with_options(
                 self.requested_quality,
@@ -753,9 +836,10 @@ impl DesktopApp {
                     path,
                     kind,
                     opened_source,
-                    default_project,
+                    mut default_project,
                     dataset,
                     time_series,
+                    boundary_flow,
                     admission,
                     ..
                 } => {
@@ -767,11 +851,13 @@ impl DesktopApp {
                     }
                     self.source_path = Some(path.clone());
                     self.source_kind = Some(kind);
+                    self.boundary_flow = boundary_flow;
                     self.opened_source = opened_source.clone();
                     self.active_admission = admission;
                     self.recent_sources.push(path.clone());
                     self.replace_display_dataset(dataset.clone());
                     self.committed_outputs = None;
+                    self.undeformed.clear();
                     self.outline_cache = OutlineCache::default();
                     let keeps_view = std::mem::take(&mut self.keep_view);
                     self.fit_next_picture |= !keeps_view;
@@ -791,35 +877,55 @@ impl DesktopApp {
                         self.time.clear_series();
                         self.catalog.set_from_dataset(&label, &dataset, None);
                     }
-                    if opened_source.is_none() && !keeps_view {
+                    self.pending_field = None;
+                    if !keeps_view {
                         self.outline = PipelineOutline::new();
+                        self.forget_filter_opacities();
                     }
                     self.outline
                         .sync_source_generation(dataset.source_generation);
+                    self.outline.clear_edit_history();
 
-                    if let Some(reopened) = self.source_loaded(default_project) {
-                        let time_frame = reopened
-                            .selected_time
-                            .and_then(|t| self.time.request_physical_time(t))
-                            .map(|(idx, _, req_id)| (idx, req_id));
-                        self.run_shared_workflow(
-                            reopened,
-                            time_frame,
-                            Duration::ZERO,
-                            format!("Reopen workflow {label}"),
-                        );
-                    } else {
-                        self.run_pipeline_with_options(
-                            self.requested_quality,
-                            None,
-                            Duration::ZERO,
-                            format!("Commit {label}"),
-                        );
+                    if self.resume_macro_source(
+                        &path,
+                        dataset.source_generation,
+                        &mut default_project,
+                    ) {
+                        continue;
                     }
+                    if let Some(project) = self.source_loaded(default_project, keeps_view) {
+                        if kind == SourceKind::SolverResult {
+                            self.restore_solver_outline(&project, dataset.source_generation);
+                            self.wait_for_field((
+                                project.display_association,
+                                project.display_field.clone(),
+                            ));
+                            self.take_baseline();
+                        } else {
+                            let time_frame = project
+                                .selected_time
+                                .and_then(|t| self.time.request_physical_time(t))
+                                .map(|(idx, _, req_id)| (idx, req_id));
+                            self.run_shared_workflow(
+                                project,
+                                time_frame,
+                                Duration::ZERO,
+                                format!("Reopen workflow {label}"),
+                            );
+                            continue;
+                        }
+                    }
+                    self.run_pipeline_with_options(
+                        self.requested_quality,
+                        None,
+                        Duration::ZERO,
+                        format!("Commit {label}"),
+                    );
                 }
                 JobEvent::WorkflowCommitted {
                     project,
                     snapshot,
+                    undeformed,
                     quality,
                     time_frame,
                     ..
@@ -836,47 +942,20 @@ impl DesktopApp {
 
                     self.workflow_project = Some(project.clone());
                     self.committed_workflow = Some(snapshot.clone());
+                    self.undeformed = undeformed;
                     self.committed_quality = quality;
                     self.requested_quality = quality;
 
                     // Mirror shared-core workflow outputs into GraphOutputs so 3D slice/contour
                     // overlays and Inspector reflect the exact committed workflow revision.
                     if let Some(ds) = wf_ds {
-                        let mut mirrored = BTreeMap::new();
-                        mirrored.insert(NodeId(1), ExecutionOutput::Source(Arc::clone(&ds)));
-                        mirrored.insert(
-                            NodeId(2),
-                            ExecutionOutput::Surface(snapshot.output.surface.clone()),
-                        );
-                        mirrored.insert(
-                            NodeId(3),
-                            ExecutionOutput::Slice(snapshot.output.slice.clone()),
-                        );
-                        mirrored.insert(
-                            NodeId(4),
-                            ExecutionOutput::Contour(snapshot.output.contour.clone()),
-                        );
-                        mirrored.insert(
-                            NodeId(5),
-                            ExecutionOutput::Threshold(snapshot.output.threshold.clone()),
-                        );
-                        mirrored.insert(
-                            NodeId(6),
-                            ExecutionOutput::Probe(snapshot.output.probe.clone()),
-                        );
+                        let mirrored = snapshot.output.graph_outputs(Arc::clone(&ds));
                         self.committed_outputs = Some(PublishedSnapshot {
                             revision: snapshot.revision,
                             graph_signature: snapshot.graph_signature,
                             output: Arc::new(mirrored),
                         });
-                        if let Ok(graph) = isogaze_core::workflow::build_workflow_graph(
-                            &project,
-                            ds.source_generation,
-                            snapshot.revision,
-                        ) {
-                            self.outline.replace_draft_nodes(graph.nodes().to_vec());
-                            self.outline.mark_committed(graph);
-                        }
+                        self.restore_outline(&project, ds.source_generation, snapshot.revision);
                         self.replace_display_dataset(ds);
                     }
 
@@ -896,11 +975,13 @@ impl DesktopApp {
                     }
 
                     self.view_committed();
+                    self.keep_listed_opacities();
+                    self.show_pending_field();
                     self.rebuild_render_snapshot();
                     if (fits || !had_prior)
                         && let Some(snap) = &self.render_snapshot
                     {
-                        self.camera.reset_to_bounds(snap.radius);
+                        self.fit_camera_to_radius(snap.radius, false);
                     }
                     self.status_banner = Some((
                         format!(
@@ -911,6 +992,8 @@ impl DesktopApp {
                         false,
                     ));
                 }
+                JobEvent::VolumeSampled { job_id, result } => self.receive_volume(job_id, result),
+                JobEvent::PictureSaved { job_id, result } => self.picture_saved(job_id, result),
                 JobEvent::ExportCompleted { artifacts, .. } => {
                     let count = artifacts.len();
                     self.last_export_artifacts = artifacts;
@@ -969,6 +1052,8 @@ impl DesktopApp {
                 JobEvent::GraphCommitted {
                     graph,
                     snapshot,
+                    workflow,
+                    undeformed,
                     quality,
                     time_frame,
                     ..
@@ -984,8 +1069,21 @@ impl DesktopApp {
 
                     let had_prior = self.render_snapshot.is_some();
                     let fits = std::mem::take(&mut self.fit_next_picture);
+                    if let Some((project, _)) = workflow
+                        && let Some(dataset) = &committed_ds
+                    {
+                        self.restore_outline(
+                            &project,
+                            dataset.source_generation,
+                            snapshot.revision,
+                        );
+                        self.workflow_project = Some(*project);
+                        self.committed_workflow = None;
+                    }
                     self.outline.mark_committed(graph);
+                    let failures = self.outline.mark_node_failures(&snapshot.output);
                     self.committed_outputs = Some(snapshot.clone());
+                    self.undeformed = undeformed;
                     self.committed_quality = quality;
                     if let Some((frame_idx, req_id)) = time_frame
                         && self.time.commit_frame(frame_idx, req_id)
@@ -1001,22 +1099,34 @@ impl DesktopApp {
                             );
                         }
                     }
+                    self.keep_listed_opacities();
                     if let Some(ds) = committed_ds {
                         self.replace_display_dataset(ds);
+                        self.show_pending_field();
                         self.rebuild_render_snapshot();
                         if (fits || !had_prior)
+                            && !self.has_saved_camera()
                             && let Some(snap) = &self.render_snapshot
                         {
-                            self.camera.reset_to_bounds(snap.radius);
+                            self.fit_camera_to_radius(snap.radius, false);
                         }
                     }
+                    self.advance_macro();
                     self.view_committed();
                     self.status_banner = Some((
-                        format!("Committed rev {} ({})", snapshot.revision, quality.label()),
-                        false,
+                        if failures == 0 {
+                            format!("Committed rev {} ({})", snapshot.revision, quality.label())
+                        } else {
+                            format!(
+                                "{failures} filters failed or were skipped. Select a filter to see why."
+                            )
+                        },
+                        failures != 0,
                     ));
+                    self.record_macro_step();
                 }
                 JobEvent::Cancelled { revision, .. } => {
+                    self.macro_state.stop_replay();
                     self.outline.mark_cancelled(revision);
                     self.status_banner = Some((
                         format!(
@@ -1030,6 +1140,7 @@ impl DesktopApp {
                 JobEvent::Failed {
                     revision, error, ..
                 } => {
+                    self.macro_state.stop_replay();
                     self.outline.mark_failed(revision, error.clone());
                     self.status_banner = Some((error, true));
                     self.show_model_without_filters();
@@ -1064,16 +1175,21 @@ impl DesktopApp {
                 return;
             }
         };
+        let revision = graph.revision;
         if let Err(err) = self
             .jobs
             .submit_graph_run(label, graph, dataset, quality, time_frame, delay)
         {
+            self.outline.mark_failed(revision, err.to_string());
             self.status_banner = Some((format!("Failed to queue graph job: {err}"), true));
             self.show_model_without_filters();
         }
     }
 
     fn show_model_without_filters(&mut self) {
+        if !self.jobs.has_active_job() {
+            self.pending_field = None;
+        }
         if self.committed_outputs.is_some() || self.active_dataset.is_none() {
             return;
         }
@@ -1081,7 +1197,14 @@ impl DesktopApp {
         if std::mem::take(&mut self.fit_next_picture)
             && let Some(snapshot) = &self.render_snapshot
         {
-            self.camera.reset_to_bounds(snapshot.radius);
+            self.fit_camera_to_radius(snapshot.radius, false);
+        }
+    }
+
+    pub(super) fn fit_camera_to_radius(&mut self, radius: f32, force_margin: bool) {
+        self.camera.reset_to_bounds(radius);
+        if force_margin || self.time.frame_count() > 1 {
+            self.camera.distance = self.camera.distance.max(radius * 2.75);
         }
     }
 
@@ -1092,6 +1215,8 @@ impl DesktopApp {
             .is_none_or(|prior| !Arc::ptr_eq(prior, &dataset))
         {
             self.last_pick = None;
+            self.focus_marker = None;
+            self.camera_undo.clear();
         }
         self.active_dataset = Some(dataset);
     }
@@ -1120,31 +1245,52 @@ impl DesktopApp {
     }
 
     fn rebuild_render_snapshot(&mut self) {
-        let Some(ds) = self.active_dataset.clone() else {
+        let Some(source) = self.active_dataset.clone() else {
             return;
         };
-        let rev = self.committed_outputs.as_ref().map_or(0, |s| s.revision);
-        let outs = self.committed_outputs.as_ref().map(|s| s.output.as_ref());
-        let snap = RenderSnapshot::build(
-            ds,
-            outs,
-            rev,
-            self.committed_quality,
-            self.active_field.clone(),
-            self.vector_display,
-            self.colormap,
-            self.show_velocity_glyphs,
+        let outputs = self
+            .committed_outputs
+            .as_ref()
+            .map(|committed| Arc::clone(&committed.output));
+        let mut look = self.scene_look();
+        let shown = filter_chain::chosen_layers(
+            &look.outline,
+            &source,
+            outputs.as_deref(),
+            look.field.as_ref(),
         );
-        let snap = match outs {
-            Some(outputs) if self.cut_open => snap.cut_open(outputs),
-            _ => snap,
-        };
-        let snap = match outs {
-            Some(outputs) if self.contours_inside => {
-                snap.show_contours(outputs, &mut self.outline_cache)
+        if let Some(mesh) = &shown.shown {
+            let lacks_component = self
+                .active_field
+                .as_ref()
+                .and_then(|(association, name)| mesh.field(*association, name))
+                .is_some_and(|field| {
+                    field.components > 1 && !self.vector_display.fits(field.components)
+                });
+            if lacks_component {
+                self.vector_display = VectorDisplay::Magnitude;
+                look.display = self.vector_display;
             }
-            _ => snap,
+            look.colors = self.resolved_color_transfer(mesh, &look);
+        }
+        let flow = self.flow_view.displayed_geometry(
+            self.time.display_state().displayed_time,
+            self.time.series(),
+            source.source_generation,
+        );
+        let Some(snap) = look.build(&source, shown, flow, &mut self.outline_cache) else {
+            return;
         };
+        let snap = filter_chain::with_outlines(snap, self.undeformed_outlines());
+        let snap = self.show_inside(snap);
+        let snap = self.picture_view.finish(snap);
+        if self
+            .render_snapshot
+            .as_ref()
+            .is_some_and(|prior| !Arc::ptr_eq(&prior.dataset, &snap.dataset))
+        {
+            self.focus_marker = None;
+        }
         self.active_field = snap.active_field.clone();
         self.render_snapshot = Some(snap);
         self.last_pick = None;
@@ -1152,7 +1298,7 @@ impl DesktopApp {
     }
 
     fn cycle_active_field(&mut self) {
-        let Some(ds) = &self.active_dataset else {
+        let Some(ds) = self.render_snapshot.as_ref().map(|shown| &shown.dataset) else {
             return;
         };
         if ds.fields.is_empty() {
@@ -1178,69 +1324,6 @@ impl DesktopApp {
         self.review_sidebar_active = false;
         self.review_sidebar_auto = false;
         self.review_sidebar_fraction = None;
-    }
-
-    fn add_default_filter(&mut self, id: &str) {
-        let default_point_scalar = self
-            .active_dataset
-            .as_ref()
-            .and_then(|d| {
-                d.fields
-                    .iter()
-                    .find(|f| f.association == Association::Point && f.components == 1)
-                    .map(|f| f.name.clone())
-            })
-            .unwrap_or_else(|| "pressure".to_string());
-        let default_cell_scalar = self
-            .active_dataset
-            .as_ref()
-            .and_then(|d| {
-                d.fields
-                    .iter()
-                    .find(|f| f.association == Association::Cell && f.components == 1)
-                    .map(|f| f.name.clone())
-            })
-            .unwrap_or_else(|| "pressure".to_string());
-        let bounds = self.active_dataset.as_ref().and_then(|d| dataset_bounds(d));
-        let center = bounds.map_or([0.5, 0.5, 0.5], |b| b.centroid);
-        let across = bounds.map_or(0, |b| thinnest_axis(&b));
-
-        let middle = self
-            .active_dataset
-            .as_ref()
-            .and_then(|dataset| dataset.field(Association::Point, &default_point_scalar))
-            .map(|field| field_stats(field, self.vector_display))
-            .map(|stats| 0.5 * (stats.min + stats.max))
-            .filter(|middle| middle.is_finite())
-            .unwrap_or_default();
-
-        let op = match id {
-            "surface" => Operation::Surface,
-            "slice" => Operation::Slice {
-                field: default_point_scalar,
-                normal: std::array::from_fn(|axis| f64::from(u8::from(axis == across))),
-                offset: center[across],
-            },
-            "contour" => Operation::Contour {
-                field: default_point_scalar,
-                value: middle,
-            },
-            "threshold" => Operation::Threshold {
-                field: default_cell_scalar,
-                minimum: 0.0,
-                maximum: 200.0,
-            },
-            "probe" => Operation::Probe { point: center },
-            _ => return,
-        };
-        match self.outline.add_filter(op) {
-            Ok(_) => {
-                self.inspector_tab = InspectorTab::Parameters;
-            }
-            Err(err) => {
-                self.status_banner = Some((err.to_string(), true));
-            }
-        }
     }
 
     fn run_shared_workflow(
@@ -1307,21 +1390,10 @@ impl DesktopApp {
     }
 
     fn trigger_save_project(&mut self) {
-        if !self.hook_caps.project_save_reopen {
-            self.status_banner = Some((
-                "Project save is disabled until 03C persistence hook is attached".into(),
-                true,
-            ));
-            return;
-        }
-        match self.save_target() {
-            Some(path) => self.save_project_to(path, None, None),
-            None => {
-                self.status_banner = Some((
-                    "Enter a project file in the Analysis panel, then save".into(),
-                    true,
-                ));
-            }
+        if let Some(reason) = self.save_unavailable_reason() {
+            self.status_banner = Some((reason.into(), true));
+        } else if let Some(path) = self.save_target() {
+            self.save_project_to(path, None, None);
         }
     }
 
@@ -1418,6 +1490,10 @@ impl DesktopApp {
                     if let Some(i) = self.time.display_state().displayed_index {
                         project.selected_frame_index = i;
                     }
+                    if let Err(error) = self.keep_added_filters(&mut project) {
+                        self.status_banner = Some((error, true));
+                        continue;
+                    }
                     self.run_shared_workflow(
                         project,
                         time_frame,
@@ -1428,7 +1504,13 @@ impl DesktopApp {
                 HookAction::RunExactExport(request) => {
                     self.run_exact_export(request, Duration::ZERO, "Exact Export".to_string());
                 }
-                HookAction::SaveProjectTo(path) => self.save_project_to(path, None, None),
+                HookAction::SaveProjectTo(path) => {
+                    if path.as_os_str().is_empty() {
+                        self.trigger_save_project();
+                    } else {
+                        self.save_project_to(path, None, None);
+                    }
+                }
                 HookAction::ReopenProjectFrom(path) => self.request_open(path),
                 HookAction::SelectField { association, name } => {
                     self.active_field = Some((association, name));
@@ -1486,10 +1568,25 @@ impl DesktopApp {
             PaletteCommand::SaveProject => self.trigger_save_project(),
             PaletteCommand::ReopenProject => self.trigger_reopen_project(),
             PaletteCommand::ExportExact => self.trigger_exact_export(),
+            PaletteCommand::OpenMacros => self.toggle_macros(),
             PaletteCommand::AddSurfaceFilter => self.add_default_filter("surface"),
             PaletteCommand::AddSliceFilter => self.add_default_filter("slice"),
+            PaletteCommand::AddClipFilter => self.add_default_filter("clip"),
+            PaletteCommand::AddBoxClipFilter => self.add_default_filter("clip_box"),
+            PaletteCommand::AddSphereClipFilter => self.add_default_filter("clip_sphere"),
             PaletteCommand::AddContourFilter => self.add_default_filter("contour"),
             PaletteCommand::AddThresholdFilter => self.add_default_filter("threshold"),
+            PaletteCommand::AddStreamlinesFilter => self.add_default_filter("streamlines"),
+            PaletteCommand::AddCalculatorFilter => self.add_default_filter("calculator"),
+            PaletteCommand::AddDerivativeFilter => self.add_default_filter("derivative"),
+            PaletteCommand::AddDivergenceFilter => self.add_default_filter("divergence"),
+            PaletteCommand::AddVorticityFilter => self.add_default_filter("vorticity"),
+            PaletteCommand::AddQCriterionFilter => self.add_default_filter("q_criterion"),
+            PaletteCommand::AddCellToPointFilter => self.add_default_filter("cell_to_point"),
+            PaletteCommand::AddPointToCellFilter => self.add_default_filter("point_to_cell"),
+            PaletteCommand::AddIntegrateFilter => self.add_default_filter("integrate"),
+            PaletteCommand::AddWarpVectorFilter => self.add_default_filter("warp"),
+            PaletteCommand::AddWarpScalarFilter => self.add_default_filter("warp_scalar"),
             PaletteCommand::AddProbeFilter => self.add_default_filter("probe"),
             PaletteCommand::RunExactGraph => self.run_pipeline_with_options(
                 RenderQuality::Exact,
@@ -1542,10 +1639,10 @@ impl DesktopApp {
                 self.jobs.request_cancel();
             }
             PaletteCommand::UndoGraph => {
-                self.outline.undo();
+                self.perform_undo();
             }
             PaletteCommand::RedoGraph => {
-                self.outline.redo();
+                self.perform_redo();
             }
             PaletteCommand::CycleActiveField => self.cycle_active_field(),
             PaletteCommand::ToggleVelocityGlyphs => {
@@ -1573,7 +1670,7 @@ impl DesktopApp {
             }
             PaletteCommand::ResetCamera => {
                 if let Some(snap) = &self.render_snapshot {
-                    self.camera.reset_to_bounds(snap.radius);
+                    self.fit_camera_to_radius(snap.radius, true);
                     self.render_dirty = true;
                 }
             }
@@ -1650,6 +1747,18 @@ impl DesktopApp {
             }
             if cmd && i.key_pressed(egui::Key::O) {
                 command_to_run = Some(PaletteCommand::OpenDialog);
+                return;
+            }
+            if self.session.question.is_none()
+                && !self.open_modal_open
+                && !self.palette_open
+                && i.events.iter().any(|event| {
+                    matches!(event, egui::Event::Key {
+                        key: egui::Key::S, pressed: true, repeat: false, modifiers, ..
+                    } if modifiers.matches_exact(egui::Modifiers::COMMAND))
+                })
+            {
+                command_to_run = Some(PaletteCommand::SaveProject);
                 return;
             }
             if cmd && i.key_pressed(egui::Key::K) {
@@ -1828,7 +1937,7 @@ impl DesktopApp {
             // Step 0: wait for initial channel.pvd commit with pressure coloring, verify focus & pick.
             0 => {
                 if self.committed_outputs.is_some()
-                    && self.texture.is_some()
+                    && self.viewport_raster.shown.is_some()
                     && self.opened_source.is_some()
                     && !self.jobs.has_active_job()
                 {
@@ -1848,8 +1957,8 @@ impl DesktopApp {
                     self.rebuild_render_snapshot();
                     self.refresh_texture(ctx);
                     self.smoke_pressure_hash = self.last_fb_hash;
-                    if let Some(snap) = self.render_snapshot.clone() {
-                        self.last_pick = self.fb.pick(&snap, self.fb.width / 2, self.fb.height / 2);
+                    if self.render_snapshot.is_some() {
+                        self.pick_viewport(ctx, [0.5, 0.5]);
                     }
                     self.smoke_log.push(format!(
                         "step0_open_pressure: source={} rev={} hash={:#018x} pixels={} virtual_rows_drawn={} pick={:?}",
@@ -1859,7 +1968,7 @@ impl DesktopApp {
                             .unwrap_or_default(),
                         self.committed_outputs.as_ref().map_or(0, |s| s.revision),
                         self.smoke_pressure_hash,
-                        self.fb.rasterized_pixels,
+                        self.viewport_raster.drawn_pixels,
                         self.catalog_visible_rows_rendered,
                         self.last_pick.as_ref().map(|p| (p.cell_id, p.field_value_f64))
                     ));
@@ -1917,6 +2026,48 @@ impl DesktopApp {
                     self.catalog.selected_ids().len()
                 ));
 
+                let Some(channel_path) = channel_pvd.as_deref() else {
+                    self.fail_smoke(
+                        ctx,
+                        "the bundled OpenFOAM channel fixture is missing".into(),
+                    );
+                    return;
+                };
+                let already_loaded = self.source_path.as_deref().is_some_and(|source| {
+                    std::fs::canonicalize(source)
+                        .ok()
+                        .zip(std::fs::canonicalize(channel_path).ok())
+                        .is_some_and(|(source, channel)| source == channel)
+                });
+                if !already_loaded {
+                    self.smoke_log.push(format!(
+                        "step2_reference_fixture: {}",
+                        file_label(channel_path)
+                    ));
+                    self.take_baseline();
+                    self.open_path(channel_path.to_path_buf(), Duration::ZERO);
+                }
+                self.smoke_step = 25;
+                self.smoke_step_started = Instant::now();
+            }
+            25 if !self.jobs.has_active_job() && !self.another_open_is_pending() => {
+                let reference_loaded = self
+                    .source_path
+                    .as_deref()
+                    .zip(channel_pvd.as_deref())
+                    .is_some_and(|(source, channel)| {
+                        std::fs::canonicalize(source)
+                            .ok()
+                            .zip(std::fs::canonicalize(channel).ok())
+                            .is_some_and(|(source, channel)| source == channel)
+                    });
+                if !reference_loaded {
+                    self.fail_smoke(
+                        ctx,
+                        "the bundled OpenFOAM channel fixture could not be opened".into(),
+                    );
+                    return;
+                }
                 if let Some(mut proj) = self.workflow_project.clone() {
                     proj.selected_frame_index = 2;
                     proj.selected_time = Some(0.75);
@@ -1939,7 +2090,8 @@ impl DesktopApp {
                     );
                     self.smoke_step = 3;
                 } else {
-                    self.smoke_step = 9;
+                    self.fail_smoke(ctx, "the OpenFOAM channel workflow is unavailable".into());
+                    return;
                 }
                 self.smoke_step_started = Instant::now();
             }
@@ -1950,6 +2102,12 @@ impl DesktopApp {
                     && let Some(wf) = self.committed_workflow.clone()
                 {
                     let o = &wf.output;
+                    let (Some(surface), Some(slice), Some(contour), Some(threshold)) =
+                        (&o.surface, &o.slice, &o.contour, &o.threshold)
+                    else {
+                        self.fail_smoke(ctx, "A standard filter gave no result".to_string());
+                        return;
+                    };
                     self.smoke_saved_sig = wf.graph_signature;
                     self.smoke_exact_rev = wf.revision;
                     self.smoke_log.push(format!(
@@ -1957,22 +2115,22 @@ impl DesktopApp {
                         wf.revision,
                         wf.graph_signature,
                         o.physical_time,
-                        o.surface.total_area,
-                        o.slice.polygons.len(),
-                        o.slice.area,
-                        o.slice.area_weighted_mean(),
-                        o.contour.area,
-                        o.threshold.selected_cell_indices.len(),
+                        surface.total_area,
+                        slice.polygons.len(),
+                        slice.area,
+                        slice.area_weighted_mean(),
+                        contour.area,
+                        threshold.selected_cell_indices.len(),
                         o.history.time_weighted_mean(),
                     ));
-                    if (o.surface.total_area - 18.0).abs() > 1e-9
-                        || o.slice.polygons.len() != 8
-                        || (o.slice.area - 4.0).abs() > 1e-9
-                        || o.slice
+                    if (surface.total_area - 18.0).abs() > 1e-9
+                        || slice.polygons.len() != 8
+                        || (slice.area - 4.0).abs() > 1e-9
+                        || slice
                             .area_weighted_mean()
                             .is_none_or(|m| (m - 128.0).abs() > 1e-9)
-                        || (o.contour.area - 1.0).abs() > 1e-9
-                        || o.threshold.selected_cell_indices.len() != 8
+                        || (contour.area - 1.0).abs() > 1e-9
+                        || threshold.selected_cell_indices.len() != 8
                         || o.history
                             .time_weighted_mean()
                             .is_none_or(|m| (m - 121.75).abs() > 1e-9)
@@ -2136,7 +2294,7 @@ impl DesktopApp {
                         "step6_reopen_parity_and_preview_guard: rev={} sig_parity={} slice_mean={:?} preview_export_refused={}",
                         wf.revision,
                         parity,
-                        wf.output.slice.area_weighted_mean(),
+                        wf.output.slice.as_ref().and_then(|slice| slice.area_weighted_mean()),
                         preview_refused
                     ));
                     if !parity || !preview_refused || wf.output.quality != QualityMode::Exact {
@@ -2296,13 +2454,17 @@ impl DesktopApp {
 struct PendingUiActions {
     add_filter: Option<&'static str>,
     run_quality: Option<RenderQuality>,
+    derivative_field: Option<(Association, String)>,
+    open_modal: bool,
     cancel_job: bool,
     reset_camera: bool,
+    focus_world_point: Option<[f64; 3]>,
     pick_position: Option<[f32; 2]>,
     view_pixels: Option<[usize; 2]>,
     camera_moving: bool,
     rebuild_snapshot: bool,
     mark_render_dirty: bool,
+    open_evidence: bool,
     hook_actions: Vec<HookAction>,
     pipeline_action: Option<PipelineStatusAction>,
     verification_action: Option<VerificationPanelAction>,
@@ -2319,8 +2481,10 @@ struct DesktopTabViewer<'a> {
     outline: &'a mut PipelineOutline,
     filter_search: &'a mut String,
     inspector_tab: &'a mut InspectorTab,
+    area_state: &'a mut work_areas::AreaState,
     pipeline_status: &'a mut PipelineStatusState,
     verification_panel: &'a mut VerificationPanelState,
+    shown_project: Option<&'a Path>,
     comparison_panel: &'a mut ComparisonPanelState,
     proposal_review: &'a mut ProposalReviewState,
     source_path: Option<&'a PathBuf>,
@@ -2328,6 +2492,7 @@ struct DesktopTabViewer<'a> {
     opened_source: Option<&'a Arc<OpenedSource>>,
     pending_catalog: Option<&'a VtuCatalog>,
     active_dataset: Option<&'a Arc<Dataset>>,
+    boundary_flow: Option<&'a isogaze_core::flow::BoundaryFlow>,
     time_series: Option<&'a Arc<TimeSeries>>,
     time_display: crate::time::TimeDisplayState,
     committed_outputs: Option<&'a PublishedSnapshot<GraphOutputs>>,
@@ -2335,22 +2500,28 @@ struct DesktopTabViewer<'a> {
     committed_workflow: Option<&'a PublishedSnapshot<WorkflowOutputs>>,
     last_export_artifacts: &'a [ExportArtifact],
     committed_quality: RenderQuality,
-    requested_quality: RenderQuality,
     is_stale: bool,
     showing_last_completed: bool,
     camera: &'a mut Camera,
     active_field: &'a mut Option<(Association, String)>,
     vector_display: &'a mut VectorDisplay,
-    colormap: &'a mut ColorMap,
-    representation: &'a mut RepresentationMode,
-    show_velocity_glyphs: &'a mut bool,
+    colormap: &'a mut ColorTransfer,
+    color_editor: &'a mut color_controls::ColorEditor,
+    inside: &'a mut inside::InsideView,
+    picture_view: &'a mut picture_view::PictureView,
+    chart_panel: &'a mut charts::ChartPanel,
+    flow_view: &'a mut flow_view::FlowView,
+    steady_playback: &'a mut steady_flow::SteadyPlayback,
+    budgets: Result<Arc<isogaze_core::admission::ProductBudgets>, String>,
+    viewport_background: &'a mut crate::design::ViewportBackground,
     cut_open: &'a mut bool,
-    contours_inside: &'a mut bool,
     render_snapshot: Option<&'a Arc<RenderSnapshot>>,
-    texture: Option<&'a egui::TextureHandle>,
+    texture: Option<viewport_raster::ViewTexture>,
     last_pick: &'a mut Option<PickResult>,
+    focus_marker: &'a mut Option<key_answers::FocusMarker>,
+    key_answers_cache: &'a mut key_answers::AnswersCache,
+    slice_drag: &'a mut slice_handle::SliceDragState,
     wgpu_adapter_summary: &'a str,
-    wgpu_available: bool,
     a11y: &'a mut A11yAudit,
     hooks: &'a mut dyn DesktopHooks,
     hook_caps: HookCapabilities,
@@ -2390,7 +2561,7 @@ impl TabViewer for DesktopTabViewer<'_> {
         let ctx = ui.ctx().clone();
         match tab {
             DockPane::Catalog => self.ui_catalog(ui, &ctx),
-            DockPane::Pipeline => self.ui_pipeline(ui),
+            DockPane::Pipeline => self.ui_model_tree_and_properties(ui),
             DockPane::PipelineStatus => {
                 let act = self.pipeline_status.ui(ui, &ctx);
                 if act != PipelineStatusAction::None {
@@ -2443,6 +2614,10 @@ impl eframe::App for DesktopApp {
         self.handle_dropped_files(&ctx);
         self.poll_native_open();
         self.poll_job_events();
+        self.settle_volume();
+        self.settle_picture();
+        self.ui_picture_export(&ctx);
+        self.poll_color_range(&ctx);
         self.tick_autosave(now);
         self.watch_projects(&ctx);
         self.guard_close(&ctx);
@@ -2455,101 +2630,155 @@ impl eframe::App for DesktopApp {
         self.refresh_texture(&ctx);
 
         self.update_review_sidebar();
-        self.show_top_bar(ui);
+        self.show_single_toolbar(ui);
+        self.show_macro_panel(&ctx);
         self.show_notices(ui);
-        let time_visible = self.dock_state.iter_all_nodes().any(|(_, node)| {
-            node.get_leaf()
-                .and_then(|leaf| leaf.tabs.get(leaf.active.0))
-                .is_some_and(|tab| matches!(tab, DockPane::Viewport | DockPane::Plot))
-        });
+        let time_visible = self.area_state.active == work_areas::WorkArea::Results
+            && self.dock_state.iter_all_nodes().any(|(_, node)| {
+                node.get_leaf()
+                    .and_then(|leaf| leaf.tabs.get(leaf.active.0))
+                    .is_some_and(|tab| matches!(tab, DockPane::Viewport | DockPane::Plot))
+            });
         self.show_time_and_tasks_bars(ui, time_visible);
 
         let is_stale = self.is_view_stale();
         let time_display = self.time.display_state();
         let mut actions = PendingUiActions::default();
 
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(crate::design::Palette::for_ui(ui).panel))
-            .show(ui, |ui| {
-                let mut viewer = DesktopTabViewer {
-                    catalog: &mut self.catalog,
-                    multiblock_browser: &mut self.multiblock_browser,
-                    catalog_filter: &mut self.catalog_filter,
-                    catalog_sort: &mut self.catalog_sort,
-                    catalog_visible_rows_rendered: &mut self.catalog_visible_rows_rendered,
-                    outline: &mut self.outline,
-                    filter_search: &mut self.filter_search,
-                    inspector_tab: &mut self.inspector_tab,
-                    pipeline_status: &mut self.pipeline_status,
-                    verification_panel: &mut self.verification_panel,
-                    comparison_panel: &mut self.comparison_panel,
-                    proposal_review: &mut self.proposal_review,
-                    source_path: self.source_path.as_ref(),
-                    source_kind: self.source_kind,
-                    opened_source: self.opened_source.as_ref(),
-                    pending_catalog: self.pending_catalog.as_ref(),
-                    active_dataset: self.active_dataset.as_ref(),
-                    time_series: self.time.series(),
-                    time_display,
-                    committed_outputs: self.committed_outputs.as_ref(),
-                    workflow_project: self.workflow_project.as_ref(),
-                    committed_workflow: self.committed_workflow.as_ref(),
-                    last_export_artifacts: &self.last_export_artifacts,
-                    committed_quality: self.committed_quality,
-                    requested_quality: self.requested_quality,
-                    is_stale,
-                    showing_last_completed: self.committed_outputs.is_some()
-                        && self.status_banner.as_ref().is_some_and(|(message, error)| {
-                            *error
-                                && message.starts_with(
-                                    "Isogaze stopped this job because of an internal error:",
-                                )
-                        }),
-                    camera: &mut self.camera,
-                    active_field: &mut self.active_field,
-                    vector_display: &mut self.vector_display,
-                    colormap: &mut self.colormap,
-                    representation: &mut self.representation,
-                    show_velocity_glyphs: &mut self.show_velocity_glyphs,
-                    cut_open: &mut self.cut_open,
-                    contours_inside: &mut self.contours_inside,
-                    render_snapshot: self.render_snapshot.as_ref(),
-                    texture: self.texture.as_ref(),
-                    last_pick: &mut self.last_pick,
-                    wgpu_adapter_summary: &self.wgpu_adapter_summary,
-                    wgpu_available: self.wgpu_available,
-                    a11y: &mut self.a11y,
-                    hooks: self.hooks.as_mut(),
-                    hook_caps: self.hook_caps,
-                    actions: &mut actions,
-                };
+        {
+            let view_texture = self.picture_view.shown().or(self.viewport_raster.shown);
+            let mut viewer = DesktopTabViewer {
+                catalog: &mut self.catalog,
+                multiblock_browser: &mut self.multiblock_browser,
+                catalog_filter: &mut self.catalog_filter,
+                catalog_sort: &mut self.catalog_sort,
+                catalog_visible_rows_rendered: &mut self.catalog_visible_rows_rendered,
+                outline: &mut self.outline,
+                filter_search: &mut self.filter_search,
+                inspector_tab: &mut self.inspector_tab,
+                area_state: &mut self.area_state,
+                pipeline_status: &mut self.pipeline_status,
+                verification_panel: &mut self.verification_panel,
+                shown_project: self.shown_run.as_ref().map(shown_run::ShownRun::project),
+                comparison_panel: &mut self.comparison_panel,
+                proposal_review: &mut self.proposal_review,
+                source_path: self.source_path.as_ref(),
+                source_kind: self.source_kind,
+                opened_source: self.opened_source.as_ref(),
+                pending_catalog: self.pending_catalog.as_ref(),
+                active_dataset: self.active_dataset.as_ref(),
+                boundary_flow: self.boundary_flow.as_deref(),
+                time_series: self.time.series(),
+                time_display,
+                committed_outputs: self.committed_outputs.as_ref(),
+                workflow_project: self.workflow_project.as_ref(),
+                committed_workflow: self.committed_workflow.as_ref(),
+                last_export_artifacts: &self.last_export_artifacts,
+                committed_quality: self.committed_quality,
+                is_stale,
+                showing_last_completed: self.committed_outputs.is_some()
+                    && self.status_banner.as_ref().is_some_and(|(message, error)| {
+                        *error
+                            && message.starts_with(
+                                "Isogaze stopped this job because of an internal error:",
+                            )
+                    }),
+                camera: &mut self.camera,
+                active_field: &mut self.active_field,
+                vector_display: &mut self.vector_display,
+                colormap: &mut self.colormap,
+                color_editor: &mut self.color_editor,
+                chart_panel: &mut self.chart_panel,
+                flow_view: &mut self.flow_view,
+                steady_playback: &mut self.steady_playback,
+                budgets: self.jobs.budgets_result(),
+                viewport_background: &mut self.viewport_background,
+                cut_open: &mut self.cut_open,
+                render_snapshot: self.render_snapshot.as_ref(),
+                texture: view_texture,
+                inside: &mut self.inside,
+                picture_view: &mut self.picture_view,
+                last_pick: &mut self.last_pick,
+                focus_marker: &mut self.focus_marker,
+                key_answers_cache: &mut self.key_answers_cache,
+                slice_drag: &mut self.slice_drag,
+                wgpu_adapter_summary: &self.wgpu_adapter_summary,
+                a11y: &mut self.a11y,
+                hooks: self.hooks.as_mut(),
+                hook_caps: self.hook_caps,
+                actions: &mut actions,
+            };
 
-                let theme = if ui.visuals().dark_mode {
-                    crate::design::Theme::Dark
-                } else {
-                    crate::design::Theme::Light
-                };
-                let mut dock_style = theme.dock_style(ui.style());
-                let folded_bay = self.review_sidebar_fraction.is_some();
-                if folded_bay {
-                    dock_style.separator.extra = 20.0;
-                }
-                let dock_id = egui::Id::unique("egui_dock::DockArea");
-                DockArea::new(&mut self.dock_state)
-                    .id(dock_id)
-                    .style(dock_style)
-                    .show_leaf_close_all_buttons(!folded_bay)
-                    .show_inside(ui, &mut viewer);
-                self.reveal_active_dock_tabs(ui, dock_id, !folded_bay);
-            });
+            viewer.ui_right_drawer(ui, &ctx);
+
+            let active_area = viewer.area_state.active;
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(crate::design::Palette::for_ui(ui).panel))
+                .show(ui, |ui| match active_area {
+                    work_areas::WorkArea::SetUp => viewer.ui_setup_area(ui, &ctx),
+                    work_areas::WorkArea::Review => viewer.ui_review_area(ui, &ctx),
+                    work_areas::WorkArea::Results => {
+                        let theme = if ui.visuals().dark_mode {
+                            crate::design::Theme::Dark
+                        } else {
+                            crate::design::Theme::Light
+                        };
+                        let mut dock_style = theme.dock_style(ui.style());
+                        let all_leaves_single = self.layout_preset == LayoutPreset::Workstation
+                            && self.dock_state.iter_all_nodes().all(|(_, node)| {
+                                node.get_leaf().is_none_or(|leaf| leaf.tabs.len() <= 1)
+                            });
+                        if all_leaves_single {
+                            dock_style.tab_bar.height = 0.0;
+                            dock_style.tab_bar.hline_color = egui::Color32::TRANSPARENT;
+                        }
+                        let folded_bay = self.review_sidebar_fraction.is_some();
+                        if folded_bay {
+                            dock_style.separator.extra = 20.0;
+                        }
+                        if self.layout_preset == LayoutPreset::Workstation {
+                            let avail_w = ui.available_width().max(1.0);
+                            let min_frac = (268.0 / avail_w).min(0.45);
+                            if let egui_dock::Node::Horizontal(split) =
+                                &mut self.dock_state[egui_dock::NodePath::MAIN_ROOT]
+                                && split.fraction < min_frac
+                            {
+                                split.fraction = min_frac;
+                            }
+                        }
+                        let dock_id = egui::Id::unique("egui_dock::DockArea");
+                        DockArea::new(&mut self.dock_state)
+                            .id(dock_id)
+                            .style(dock_style)
+                            .show_leaf_close_all_buttons(false)
+                            .show_leaf_collapse_buttons(false)
+                            .show_close_buttons(false)
+                            .show_inside(ui, &mut viewer);
+                    }
+                });
+        }
+        if self.area_state.active == work_areas::WorkArea::Results {
+            let dock_id = egui::Id::unique("egui_dock::DockArea");
+            self.reveal_active_dock_tabs(ui, dock_id, false);
+        }
 
         self.show_modals(&ctx);
         self.show_unsaved_question(&ctx);
 
+        if actions.open_modal {
+            self.open_open_modal(&ctx);
+        }
+        if actions.open_evidence {
+            self.area_state.right_drawer_open = true;
+            self.area_state.right_drawer_tab = work_areas::ReviewTab::Evidence;
+        }
+
         if let Some(id) = actions.add_filter {
             self.add_default_filter(id);
         }
-        if let Some(quality) = actions.run_quality {
+        if let Some(field) = actions.derivative_field {
+            self.run_filter_edit(Some(field));
+        } else if let Some(quality) = actions.run_quality {
             self.run_pipeline_with_options(
                 quality,
                 None,
@@ -2563,8 +2792,11 @@ impl eframe::App for DesktopApp {
         if actions.reset_camera
             && let Some(snap) = &self.render_snapshot
         {
-            self.camera.reset_to_bounds(snap.radius);
+            self.fit_camera_to_radius(snap.radius, true);
             self.render_dirty = true;
+        }
+        if let Some(world) = actions.focus_world_point {
+            self.focus_camera_on_point(world);
         }
         if let Some(pixels) = actions.view_pixels
             && self.viewport_raster.physical_size != pixels
@@ -3304,7 +3536,7 @@ mod tests {
         );
         let committed_rev = app.committed_outputs.as_ref().unwrap().revision;
 
-        app.open_path(dir.join("unsupported.cgns"), Duration::ZERO);
+        app.open_path(dir.join("unsupported.unknown"), Duration::ZERO);
         assert!(
             app.status_banner
                 .as_ref()
@@ -4253,7 +4485,9 @@ mod tests {
         }
     }
 
-    fn collect_text_rects(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Rect)> {
+    pub(super) fn collect_text_rects(
+        shapes: &[egui::epaint::ClippedShape],
+    ) -> Vec<(String, egui::Rect)> {
         let mut out = Vec::new();
         for cs in shapes {
             collect_text_rects_from_shape(&cs.shape, &mut out);
@@ -4507,14 +4741,7 @@ mod tests {
                         }
                     }
                     DockPane::VerificationReport => {
-                        for req in [
-                            "Reload Report",
-                            "Check",
-                            "Verdict",
-                            "Value",
-                            "Limit",
-                            "Reason",
-                        ] {
+                        for req in ["Reload Report", "Check", "Pass", "Value", "Limit", "Reason"] {
                             let found = rects.iter().find(|(t, _)| t.contains(req));
                             assert!(
                                 found.is_some(),
@@ -4788,18 +5015,24 @@ mod tests {
                     },
                 );
             }
-            for text in [
-                drawn_text(|ui| {
-                    let ctx = ui.ctx().clone();
-                    report_panel.ui(ui, &ctx);
-                }),
-                drawn_text(|ui| {
-                    let ctx = ui.ctx().clone();
-                    comparison.ui(ui, &ctx);
-                }),
-            ] {
-                assert_eq!(text.contains("PASS"), plain, "{currency:?}: {text}");
-            }
+            let report_text = drawn_text(|ui| {
+                let ctx = ui.ctx().clone();
+                report_panel.ui(ui, &ctx);
+            });
+            assert_eq!(
+                report_text.contains("Checked, all checks passed"),
+                plain,
+                "{currency:?}: {report_text}"
+            );
+            let comparison_text = drawn_text(|ui| {
+                let ctx = ui.ctx().clone();
+                comparison.ui(ui, &ctx);
+            });
+            assert_eq!(
+                comparison_text.contains("PASS"),
+                plain,
+                "{currency:?}: {comparison_text}"
+            );
         }
     }
 

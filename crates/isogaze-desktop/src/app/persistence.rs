@@ -4,11 +4,12 @@ use crate::notices::{
     Notice, NoticeAction, closing_notice, health_notices, save_notice, unprotected_notice,
 };
 use crate::project_persistence::{
-    AutosaveRefusal, Draft, ProjectFile, ProjectHealth, SaveError, SaveRequest, SavedProject,
-    WaitingAutosave,
+    AutosaveRefusal, DESKTOP_VIEW_EXTENSION, Draft, ProjectFile, ProjectHealth, SaveError,
+    SaveRequest, SavedProject, WaitingAutosave,
 };
 use crate::quit;
 use crate::session::SessionId;
+use isogaze_core::filters::{FILTERS_EXTENSION, FilterChain};
 use isogaze_core::project::ManifestExtensions;
 
 const AUTOSAVE_AFTER: Duration = Duration::from_secs(15);
@@ -59,14 +60,21 @@ struct PendingAutosave {
 }
 
 struct Discard {
-    view: Option<PreviewProject>,
+    view: Option<TrackedView>,
     then: Leaving,
+}
+
+#[derive(PartialEq)]
+enum TrackedView {
+    Project(Box<PreviewProject>),
+    Filters(FilterChain),
 }
 
 #[derive(Default)]
 pub(super) struct ProjectSession {
     pub(super) file: Option<ProjectFile>,
     pub(super) opening: Option<OpeningProject>,
+    pub(super) reopening_solver_autosave: Option<WaitingAutosave>,
     pub(super) arrived: Option<JobEvent>,
     pub(super) released: Option<JobEvent>,
     pub(super) edited_before_commit: bool,
@@ -78,8 +86,8 @@ pub(super) struct ProjectSession {
     pub(super) may_close: bool,
     closing: bool,
     recovering: BTreeMap<u64, PathBuf>,
-    baseline: Option<PreviewProject>,
-    discarded: Option<PreviewProject>,
+    baseline: Option<TrackedView>,
+    discarded: Option<TrackedView>,
     undo_due: Option<SessionId>,
     baseline_due: bool,
     restored: bool,
@@ -111,6 +119,10 @@ impl ProjectSession {
         self.file = file;
         self.restored = autosave.is_some();
         self.own_autosave = autosave;
+    }
+
+    pub(super) fn can_refresh_run(&self) -> bool {
+        !self.waits_for_an_answer() && self.autosave.is_none()
     }
 
     pub(super) fn waits_for_an_answer(&self) -> bool {
@@ -154,11 +166,24 @@ impl DesktopApp {
         if let Some(displayed) = time.displayed_time {
             view.selected_time = Some(displayed);
         }
+        self.record_outline(&mut view);
+        self.store_filters(&mut view).ok()?;
+        self.store_look(&mut view).ok()?;
         Some(view)
     }
 
+    fn tracked_view(&self) -> Option<TrackedView> {
+        self.view()
+            .map(|view| TrackedView::Project(Box::new(view)))
+            .or_else(|| {
+                self.active_dataset
+                    .as_ref()
+                    .map(|_| TrackedView::Filters(self.outline.saved_filters()))
+            })
+    }
+
     pub(super) fn has_unsaved_work(&self) -> bool {
-        match (&self.session.baseline, self.view()) {
+        match (&self.session.baseline, self.tracked_view()) {
             (_, None) => false,
             (_, view) if view == self.session.discarded => false,
             (_, Some(_)) if self.session.restored => true,
@@ -167,28 +192,51 @@ impl DesktopApp {
         }
     }
 
+    pub(super) fn save_unavailable_reason(&self) -> Option<&'static str> {
+        if !self.hook_caps.project_save_reopen {
+            Some("Saving is unavailable in this workspace")
+        } else if self.active_dataset.is_none() {
+            Some("Open a dataset or solved project before saving")
+        } else if self.workflow_project.is_none()
+            || (self.opened_source.is_none() && self.session.file.is_none())
+        {
+            Some("Projects cannot reopen this kind of source. Its filters cannot be saved")
+        } else if self.save_target().is_none() {
+            Some("Enter a project file in the Analysis panel before saving")
+        } else {
+            None
+        }
+    }
+
     fn draft(&self, view: PreviewProject) -> Result<Draft, String> {
-        let source = self
-            .opened_source
-            .as_ref()
-            .ok_or("Open a dataset before you save a project")?;
-        let extensions = self
+        let current = self
             .workflow_project
             .as_ref()
-            .map(|project| project.extensions.clone())
-            .unwrap_or_default();
-        Ok(Draft {
-            source: source.path().to_path_buf(),
-            project: PreviewProject {
-                source_sha256: source.sha256().to_string(),
-                extensions,
-                ..view
-            },
-        })
+            .ok_or("Open a project before saving")?;
+        let mut project = PreviewProject {
+            source_path: current.source_path.clone(),
+            extensions: current.extensions.clone(),
+            ..view.clone()
+        };
+        self.store_filters(&mut project)?;
+        if let Some(look) = view.extensions.get(DESKTOP_VIEW_EXTENSION) {
+            project
+                .extensions
+                .insert(DESKTOP_VIEW_EXTENSION, &look)
+                .map_err(|error| error.to_string())?;
+        }
+        let source = self.opened_source.as_ref().map(|source| {
+            project.source_sha256 = source.sha256().to_string();
+            source.path().to_path_buf()
+        });
+        if source.is_none() && (self.session.file.is_none() || self.shown_run.is_none()) {
+            return Err("Projects cannot reopen this kind of source".into());
+        }
+        Ok(Draft { source, project })
     }
 
     pub(super) fn take_baseline(&mut self) {
-        self.session.baseline = self.view();
+        self.session.baseline = self.tracked_view();
     }
 
     pub(super) fn view_committed(&mut self) {
@@ -196,7 +244,7 @@ impl DesktopApp {
         if std::mem::take(&mut self.session.baseline_due) && !edited {
             self.take_baseline();
         }
-        if self.session.baseline == self.view() {
+        if self.session.baseline == self.tracked_view() {
             self.session.discarded = None;
         }
     }
@@ -212,7 +260,7 @@ impl DesktopApp {
             self.session.question = Some(leaving);
         } else {
             self.discard_and_leave(Discard {
-                view: self.view(),
+                view: self.tracked_view(),
                 then: leaving,
             });
         }
@@ -232,6 +280,11 @@ impl DesktopApp {
     }
 
     fn open_autosave(&mut self, autosave: WaitingAutosave) {
+        if autosave.draft.extensions.get("pipeline").is_some() {
+            self.open_pipeline_project(autosave.file.path.clone());
+            self.session.reopening_solver_autosave = Some(autosave);
+            return;
+        }
         let directory = autosave.file.path.parent().unwrap_or(Path::new("."));
         let source = directory.join(&autosave.draft.source_path);
         self.open_path_input = source.display().to_string();
@@ -246,12 +299,83 @@ impl DesktopApp {
         );
     }
 
+    pub(super) fn opening_solver_project(&mut self, opening: OpeningProject) -> OpeningProject {
+        let Some(autosave) = self
+            .session
+            .reopening_solver_autosave
+            .take()
+            .filter(|autosave| {
+                opening
+                    .file
+                    .as_ref()
+                    .is_some_and(|file| file.path == autosave.file.path)
+            })
+        else {
+            return opening;
+        };
+        OpeningProject {
+            project: *autosave.draft,
+            file: Some(autosave.file),
+            autosave: Some(autosave.saved_at_ms),
+        }
+    }
+
+    pub(super) fn restore_solver_outline(&mut self, project: &PreviewProject, generation: u64) {
+        self.outline = PipelineOutline::new();
+        self.outline.sync_source_generation(generation);
+        if project.extensions.get(FILTERS_EXTENSION).is_some() {
+            self.restore_outline(
+                project,
+                generation,
+                self.jobs.authoritative_revision().max(1),
+            );
+        }
+    }
+
+    pub(super) fn refresh_solver_project(&mut self, opening: OpeningProject) {
+        let (Some(on_disk), Some(shown), Some(current)) =
+            (opening.file, &self.session.file, &mut self.workflow_project)
+        else {
+            return;
+        };
+        if on_disk.path != shown.path || self.session.restored {
+            return;
+        }
+        if !same_saved_view(current, &opening.project) {
+            return;
+        }
+        *current = opening.project;
+        if let Some(TrackedView::Project(baseline)) = &mut self.session.baseline {
+            baseline.source_sha256.clone_from(&current.source_sha256);
+            baseline.source_kind = current.source_kind;
+        }
+        self.session.file = Some(on_disk);
+    }
+
     pub(super) fn save_target(&self) -> Option<PathBuf> {
         self.session
             .file
             .as_ref()
             .map(|file| file.path.clone())
-            .or_else(|| self.hooks.default_project_path())
+            .or_else(|| {
+                self.opened_source.as_ref()?;
+                self.hooks.default_project_path().or_else(|| {
+                    let source = self.source_path.as_ref()?;
+                    let source = if source.is_absolute() {
+                        source.clone()
+                    } else {
+                        std::env::current_dir().ok()?.join(source)
+                    };
+                    let mut target = source.with_extension("isogaze.json");
+                    for ancestor in source
+                        .ancestors()
+                        .filter(|path| path.file_name().is_some_and(|name| name == "target"))
+                    {
+                        target = ancestor.with_file_name(target.file_name()?);
+                    }
+                    Some(target)
+                })
+            })
     }
 
     pub(super) fn save_project_to(
@@ -262,6 +386,18 @@ impl DesktopApp {
     ) {
         if self.session.save.is_some() {
             self.status_banner = Some(("The project is already being saved".into(), false));
+            return;
+        }
+        if self.shown_run.is_some()
+            && self
+                .session
+                .file
+                .as_ref()
+                .is_none_or(|file| file.path != path)
+        {
+            self.status_banner =
+                Some(("Save the solved view to its own project file".into(), true));
+            self.stay(then);
             return;
         }
         self.session.save_problem = None;
@@ -329,12 +465,19 @@ impl DesktopApp {
         {
             self.report_autosave_problem(&AutosaveRefusal::Failed(error));
         }
-        if let Some(project) = &mut self.workflow_project {
+        let mut saved_view = save.view;
+        if self.shown_run.is_some() {
+            saved_view
+                .source_sha256
+                .clone_from(&saved.project.source_sha256);
+            saved_view.source_kind = saved.project.source_kind;
+            self.workflow_project = Some(saved.project);
+        } else if let Some(project) = &mut self.workflow_project {
             project.source_path = saved.project.source_path;
             project.extensions = saved.project.extensions;
         }
         self.session.file = Some(saved.file);
-        self.session.baseline = Some(save.view);
+        self.session.baseline = Some(TrackedView::Project(Box::new(saved_view)));
         self.session.restored = false;
         self.session.autosaved = None;
         self.session.changed_since = None;
@@ -368,7 +511,7 @@ impl DesktopApp {
                 }
             },
             UnsavedChoice::Discard => self.discard_and_leave(Discard {
-                view: self.view(),
+                view: self.tracked_view(),
                 then: leaving,
             }),
         }
@@ -379,7 +522,7 @@ impl DesktopApp {
             self.leave(discard.then);
             return;
         }
-        if self.view() != discard.view {
+        if self.tracked_view() != discard.view {
             self.session.question.get_or_insert(discard.then);
             return;
         }
@@ -398,7 +541,7 @@ impl DesktopApp {
         if session != self.jobs.session() {
             return;
         }
-        if self.session.discarded != self.view() {
+        if self.session.discarded != self.tracked_view() {
             self.session.discarded = None;
             return;
         }
@@ -412,18 +555,53 @@ impl DesktopApp {
             );
             return;
         }
-        let (Some(saved), Some(current)) = (&self.session.baseline, &self.workflow_project) else {
+        let Some(saved) = &self.session.baseline else {
             return;
         };
-        let project = PreviewProject {
+        let TrackedView::Project(saved) = saved else {
+            let Some(dataset) = self.active_dataset.clone() else {
+                return;
+            };
+            self.outline = PipelineOutline::new();
+            self.forget_filter_opacities();
+            self.outline
+                .sync_source_generation(dataset.source_generation);
+            self.run_pipeline_with_options(
+                self.requested_quality,
+                None,
+                Duration::ZERO,
+                "Undo discarded changes".into(),
+            );
+            return;
+        };
+        let Some(current) = &self.workflow_project else {
+            return;
+        };
+        let mut project = PreviewProject {
             source_path: current.source_path.clone(),
             extensions: current.extensions.clone(),
-            ..saved.clone()
+            ..saved.as_ref().clone()
         };
+        if let Ok(filters) = FilterChain::of(saved) {
+            let _ = filters.store(&mut project);
+        }
         self.hooks.reset_draft();
         self.active_field = Some((project.display_association, project.display_field.clone()));
+        self.restore_look(&saved.as_ref().clone());
         self.workflow_project = Some(project.clone());
-        self.session.discarded = self.view();
+        self.session.discarded = self.tracked_view();
+        if self.shown_run.is_some() {
+            if let Some(dataset) = &self.active_dataset {
+                self.restore_solver_outline(&project, dataset.source_generation);
+                self.run_pipeline_with_options(
+                    self.requested_quality,
+                    None,
+                    Duration::ZERO,
+                    "Undo discarded changes".into(),
+                );
+            }
+            return;
+        }
         let time_frame = project
             .selected_time
             .and_then(|time| self.time.request_physical_time(time))
@@ -909,6 +1087,23 @@ impl DesktopApp {
     }
 }
 
+fn same_saved_view(first: &PreviewProject, second: &PreviewProject) -> bool {
+    let view = |project: &PreviewProject| {
+        let mut core = project.clone();
+        core.source_path.clear();
+        core.source_sha256.clear();
+        core.extensions = ManifestExtensions::default();
+        (
+            core,
+            project.extensions.get(FILTERS_EXTENSION),
+            project.extensions.get(DESKTOP_VIEW_EXTENSION),
+        )
+    };
+    let mut second = second.clone();
+    second.source_kind = first.source_kind;
+    view(first) == view(&second)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum UnsavedChoice {
     Save,
@@ -919,6 +1114,7 @@ pub(super) enum UnsavedChoice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::tests::collect_text_rects;
     use crate::project_persistence::{autosave_project, save_project, tests::Folder};
     use isogaze_core::autosave::autosave_path_for;
     use isogaze_core::journal::append_edit;
@@ -952,6 +1148,160 @@ mod tests {
         assert_eq!(app.session.file.as_ref().unwrap().path, folder.manifest());
         assert!(!app.has_unsaved_work());
         app
+    }
+
+    #[test]
+    fn chained_filters_are_unsaved_work_and_come_back_from_the_project() {
+        let folder = Folder::new("chained-filters");
+        folder.save("chain");
+        let mut app = opened(&folder);
+        app.outline.select_node(NodeId(3));
+        app.add_default_filter("contour");
+        app.outline.set_visible(NodeId(3), false);
+        app.outline.set_input(NodeId(6), NodeId(5)).unwrap();
+        assert!(app.has_unsaved_work());
+        app.save_project_to(folder.manifest(), None, None);
+        settle(&mut app);
+        assert!(!app.has_unsaved_work(), "{:?}", app.status_banner);
+        let saved = app.outline.saved_filters();
+
+        let again = opened(&folder);
+        assert_eq!(again.outline.saved_filters(), saved);
+        assert_eq!(again.outline.input_of(NodeId(7)), Some(NodeId(3)));
+        assert!(!again.outline.is_visible(NodeId(3)));
+        assert!(matches!(
+            again.committed_outputs.as_ref().unwrap().output[&NodeId(7)],
+            ExecutionOutput::Contour(_)
+        ));
+
+        app.outline.set_input(NodeId(6), NodeId(1)).unwrap();
+        app.outline.remove_node(NodeId(7)).unwrap();
+        app.save_project_to(folder.manifest(), None, None);
+        settle(&mut app);
+        let saved = app.outline.saved_filters();
+        assert!(saved.inputs.is_empty() && saved.nodes.is_empty());
+        assert_eq!(opened(&folder).outline.saved_filters(), saved);
+    }
+
+    #[test]
+    fn a_click_on_the_trust_line_opens_the_evidence_beside_the_picture() {
+        let folder = Folder::new("trust-line");
+        folder.save("trust");
+        let mut app = opened(&folder);
+        let words = crate::design::TrustState::NotChecked("").summary();
+        let ctx = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut pass = |app: &mut DesktopApp, events: Vec<egui::Event>| {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1440.0, 900.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut frame));
+            output.textures_delta.clear();
+            collect_text_rects(&output.shapes)
+        };
+        for _ in 0..3 {
+            pass(&mut app, Vec::new());
+        }
+        let shown = pass(&mut app, Vec::new());
+        let place = shown
+            .iter()
+            .find(|(text, _)| text.starts_with(&words))
+            .unwrap_or_else(|| panic!("{words} is not in {shown:?}"))
+            .1
+            .center();
+        pass(&mut app, vec![egui::Event::PointerMoved(place)]);
+        for pressed in [true, false] {
+            pass(
+                &mut app,
+                vec![egui::Event::PointerButton {
+                    pos: place,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        assert!(app.area_state.right_drawer_open);
+        assert_eq!(
+            app.area_state.right_drawer_tab,
+            work_areas::ReviewTab::Evidence
+        );
+        assert_eq!(app.area_state.active, work_areas::WorkArea::Results);
+    }
+
+    #[test]
+    fn a_project_with_a_removed_and_a_failed_filter_marks_the_failed_filter() {
+        let folder = Folder::new("failed-filter");
+        folder.save("failed");
+        let mut project = PreviewProject::load_safe(folder.manifest())
+            .unwrap()
+            .project;
+        let chain: FilterChain = serde_json::from_str(
+            r#"{"nodes":[{"id":7,"input":1,"kind":"contour","field":"absent","value":1},
+                {"id":8,"input":7,"kind":"surface"}],"removed":[4]}"#,
+        )
+        .unwrap();
+        chain.store(&mut project).unwrap();
+        project.save_atomic(folder.manifest()).unwrap();
+        let app = opened(&folder);
+        let status = |id| app.outline.node_status(NodeId(id));
+        assert_eq!(status(3), NodeStatus::Committed);
+        assert!(app.outline.nodes().iter().all(|node| node.id != NodeId(4)));
+        assert_eq!(status(7), NodeStatus::Failed);
+        assert_eq!(status(8), NodeStatus::Skipped);
+        assert!(!app.outline.is_draft_dirty());
+    }
+
+    #[test]
+    fn hiding_the_model_shows_the_filters_and_keeps_the_camera_frame() {
+        let folder = Folder::new("visible-nodes");
+        folder.save("visible");
+        let mut app = opened(&folder);
+        let whole = app.render_snapshot.clone().unwrap();
+        assert!(whole.layers.is_empty());
+        app.outline.select_node(NodeId(3));
+        app.add_default_filter("contour");
+        app.run_pipeline_with_options(RenderQuality::Exact, None, Duration::ZERO, "Run".into());
+        settle(&mut app);
+        let chained = app.render_snapshot.clone().unwrap();
+        assert_eq!(chained.layers.len(), 1, "{:?}", app.status_banner);
+        assert!(
+            chained.layers[0]
+                .dataset
+                .cells
+                .types
+                .iter()
+                .all(|kind| *kind == 4)
+        );
+        assert_eq!(chained.dataset.cells.types[..], [12]);
+
+        app.outline.set_visible(NodeId(1), false);
+        app.rebuild_render_snapshot();
+        let sliced = app.render_snapshot.clone().unwrap();
+        assert_eq!(
+            (sliced.origin_f64, sliced.radius),
+            (whole.origin_f64, whole.radius)
+        );
+        assert!(sliced.dataset.cells.types.iter().all(|kind| *kind != 12));
+
+        for id in [3, 4, 7] {
+            app.outline.set_visible(NodeId(id), false);
+        }
+        app.rebuild_render_snapshot();
+        assert!(app.render_snapshot.as_ref().unwrap().triangles.is_empty());
+        app.outline.set_visible(NodeId(5), true);
+        app.rebuild_render_snapshot();
+        assert_eq!(app.render_snapshot.as_ref().unwrap().triangles.len(), 12);
+
+        app.outline.select_node(NodeId(5));
+        app.add_default_filter("surface");
+        assert!(!app.outline.is_visible(NodeId(5)));
+        assert_eq!(app.render_snapshot.as_ref().unwrap().triangles.len(), 12);
     }
 
     fn edit(app: &mut DesktopApp, name: &str) {
@@ -988,6 +1338,122 @@ mod tests {
         app.notices()
             .iter()
             .any(|notice| notice.actions.contains(&action))
+    }
+
+    #[test]
+    #[ignore = "requires a disposable copy of a completed solver project"]
+    fn a_completed_solver_project_recovers_its_view_without_changing_verification() {
+        let path = PathBuf::from(
+            std::env::var_os("ISOGAZE_TEST_SOLVED_PROJECT_COPY")
+                .expect("path to a disposable copy"),
+        )
+        .canonicalize()
+        .unwrap();
+        let before = crate::project_review::review_project(&path).unwrap();
+        let solution = before
+            .inspection
+            .finished_solution()
+            .expect("completed solve");
+        assert!(
+            before
+                .inspection
+                .stages
+                .iter()
+                .all(|stage| stage.state == isogaze_pipeline::StageInspectionState::Completed)
+        );
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".into(),
+            false,
+        );
+        app.request_open(path.clone());
+        settle(&mut app);
+        assert_eq!(app.session.file.as_ref().unwrap().path, path);
+        assert_eq!(app.source_path.as_ref(), Some(&solution.path));
+        assert!(!app.has_unsaved_work());
+        app.add_default_filter("streamlines");
+        app.add_default_filter("clip");
+        settle(&mut app);
+        let filters = app.outline.saved_filters();
+        assert!(filters.nodes.len() >= 2);
+        autosave(&mut app);
+        assert!(autosave_path_for(&path).exists());
+        assert_eq!(
+            crate::project_review::review_project(&path).unwrap().digest,
+            before.digest
+        );
+        drop(app);
+
+        let mut recovered = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".into(),
+            false,
+        );
+        recovered.request_open(path.clone());
+        settle(&mut recovered);
+        assert!(
+            offers(&recovered, NoticeAction::OpenAutosave),
+            "{:?}",
+            recovered.notices()
+        );
+        follow(&mut recovered, NoticeAction::OpenAutosave);
+        settle(&mut recovered);
+        assert_eq!(recovered.source_path.as_ref(), Some(&solution.path));
+        assert_eq!(recovered.outline.saved_filters(), filters);
+        assert!(recovered.has_unsaved_work());
+        recovered.trigger_save_project();
+        settle(&mut recovered);
+        assert!(!recovered.has_unsaved_work());
+        assert!(!autosave_path_for(&path).exists());
+
+        let after = crate::project_review::review_project(&path).unwrap();
+        assert_eq!(before.inspection, after.inspection);
+        assert_eq!(before.report, after.report);
+        assert_eq!(after.inspection.finished_solution(), Some(solution));
+        for key in ["agent_scope", "pipeline", "latest_solve_verification"] {
+            assert_eq!(
+                after.loaded.project.extensions.get(key),
+                before.loaded.project.extensions.get(key)
+            );
+        }
+        assert_eq!(
+            after.loaded.project.source_path,
+            before.loaded.project.source_path
+        );
+        assert_eq!(
+            after.loaded.project.source_sha256,
+            before.loaded.project.source_sha256
+        );
+        assert_eq!(FilterChain::of(&after.loaded.project).unwrap(), filters);
+    }
+
+    #[test]
+    fn a_dataset_in_a_target_directory_defaults_to_a_project_outside_it() {
+        let folder = Folder::new("save-outside-target");
+        let target = folder.0.join("target");
+        std::fs::create_dir(&target).unwrap();
+        let source = target.join("cube.vtu");
+        std::fs::copy(folder.0.join("cube.vtu"), &source).unwrap();
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".into(),
+            false,
+        );
+        app.request_open(source.clone());
+        settle(&mut app);
+        let path = folder.0.join("cube.isogaze.json");
+        assert_eq!(app.save_target(), Some(path.clone()));
+        app.trigger_save_project();
+        settle(&mut app);
+        let saved = PreviewProject::load_safe(path).unwrap();
+        assert_eq!(saved.resolved_source_path, source);
+        assert_eq!(saved.project.source_path, "target/cube.vtu");
     }
 
     #[test]

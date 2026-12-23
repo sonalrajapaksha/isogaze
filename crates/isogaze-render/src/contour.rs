@@ -1,6 +1,5 @@
 use super::{
-    CONTOUR_OUTLINE, RenderSegment, RenderSnapshot, SLICE_OUTLINE, is_solid, map_scalar_color,
-    shaded_triangle,
+    CONTOUR_OUTLINE, RenderSegment, RenderSnapshot, SLICE_OUTLINE, is_solid, shaded_triangle,
 };
 use isogaze_core::{
     CellBlock, Dataset,
@@ -11,7 +10,7 @@ use isogaze_core::{
 use std::sync::Arc;
 
 const CREASE_DEGREES: f64 = 30.0;
-const MODEL_OUTLINE: [u8; 3] = [128, 132, 138];
+pub(super) const MODEL_OUTLINE: [u8; 3] = [128, 132, 138];
 
 #[derive(Default)]
 pub struct OutlineCache {
@@ -20,7 +19,7 @@ pub struct OutlineCache {
 }
 
 impl OutlineCache {
-    fn of(&mut self, dataset: &Dataset) -> &[[u64; 2]] {
+    pub(super) fn of(&mut self, dataset: &Dataset) -> &[[u64; 2]] {
         let is_known = self
             .mesh
             .as_ref()
@@ -40,9 +39,9 @@ impl RenderSnapshot {
         outlines: &mut OutlineCache,
     ) -> Arc<Self> {
         let contours: Vec<_> = outputs
-            .values()
-            .filter_map(|output| match output {
-                ExecutionOutput::Contour(contour) if !contour.is_empty() => Some(contour),
+            .iter()
+            .filter_map(|(&node, output)| match output {
+                ExecutionOutput::Contour(contour) if !contour.is_empty() => Some((node, contour)),
                 _ => None,
             })
             .collect();
@@ -61,48 +60,66 @@ impl RenderSnapshot {
         snapshot
             .overlay_edges
             .retain(|segment| segment.color != CONTOUR_OUTLINE);
-        if !is_cut {
+        let shows_through = snapshot.opacities.of_source() < u8::MAX;
+        if !is_cut && !shows_through {
             let types = &snapshot.dataset.cells.types;
             snapshot
                 .triangles
                 .retain(|triangle| !is_solid(types[triangle.source_cell_id as usize]));
-            for edge in outlines.of(&snapshot.dataset) {
-                let [a, b] =
-                    edge.map(|point| snapshot.relative(snapshot.dataset.points[point as usize]));
-                snapshot.overlay_edges.push(RenderSegment {
-                    a,
-                    b,
-                    color: MODEL_OUTLINE,
-                });
-            }
+            snapshot.add_model_outline(outlines);
             snapshot.hides_skin = true;
         }
         snapshot.first_contour_triangle = snapshot.triangles.len();
-        for contour in contours {
-            snapshot.add_contour(contour);
+        for (node, contour) in contours {
+            snapshot.add_contour(contour, snapshot.opacities.of(node));
         }
         Arc::new(snapshot)
+    }
+
+    pub fn with_model_outline(self: Arc<Self>, outlines: &mut OutlineCache) -> Arc<Self> {
+        let mut snapshot = Arc::unwrap_or_clone(self);
+        snapshot.add_model_outline(outlines);
+        Arc::new(snapshot)
+    }
+
+    fn add_model_outline(&mut self, outlines: &mut OutlineCache) {
+        let has_outline = self
+            .overlay_edges
+            .iter()
+            .any(|segment| segment.color == MODEL_OUTLINE);
+        if has_outline {
+            return;
+        }
+        for edge in outlines.of(&self.dataset) {
+            let [a, b] = edge.map(|point| self.relative(self.dataset.points[point as usize]));
+            self.overlay_edges.push(RenderSegment {
+                a,
+                b,
+                color: MODEL_OUTLINE,
+            });
+        }
     }
 
     fn relative(&self, point: [f64; 3]) -> [f32; 3] {
         std::array::from_fn(|axis| (point[axis] - self.origin_f64[axis]) as f32)
     }
 
-    fn add_contour(&mut self, contour: &ContourResult) {
+    fn add_contour(&mut self, contour: &ContourResult, opacity: u8) {
         for polygon in &contour.polygons {
             let color =
                 self.output_color(&contour.field_name, contour.isovalue, polygon.cell_index);
-            let first = self.vertices.len();
+            let first = self.vertices.len() as u32;
             for point in &polygon.points {
                 let vertex = self.relative(*point);
                 self.vertices.push(vertex);
             }
-            for last in 2..polygon.points.len() {
+            for last in 2..polygon.points.len() as u32 {
                 let mut triangle = shaded_triangle(
                     &self.vertices,
                     [first, first + last - 1, first + last],
                     (color, polygon.cell_index as u64),
                 );
+                triangle.opacity = opacity;
                 triangle.normal = polygon.unit_normal.map(|part| part as f32);
                 self.triangles.push(triangle);
             }
@@ -110,18 +127,20 @@ impl RenderSnapshot {
     }
 
     pub(super) fn output_color(&self, field: &str, value: f64, cell_index: usize) -> [u8; 3] {
-        let (Some((association, name)), Some(stats)) = (&self.active_field, &self.field_stats)
-        else {
+        let (Some((association, name)), Some(_)) = (&self.active_field, &self.field_stats) else {
             return [155, 175, 198];
         };
         let value = if *association == isogaze_core::Association::Point && name == field {
             value
         } else {
             let cells = &self.dataset.cells;
+            let Some(&end) = cells.offsets.get(cell_index) else {
+                return self.scalar_color(f64::NAN);
+            };
             let start = cell_index
                 .checked_sub(1)
                 .map_or(0, |before| cells.offsets[before] as usize);
-            let end = cells.offsets[cell_index] as usize;
+            let end = end as usize;
             self.dataset
                 .field(*association, name)
                 .map_or(f64::NAN, |field| {
@@ -133,30 +152,33 @@ impl RenderSnapshot {
                     )
                 })
         };
-        map_scalar_color(value, stats.min, stats.max, self.colormap)
+        self.scalar_color(value)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::{
+    use crate::{
         Camera, ColorMap, Framebuffer, RenderQuality, RepresentationMode, VectorDisplay,
         render_snapshot,
     };
     use isogaze_core::{
+        execution::Filtered,
         graph::NodeId,
-        operators::{Plane, contour, slice_cells},
+        operators::{Plane, contour_with_dataset, slice},
         vtk_xml::parse_vtu_ascii,
     };
 
-    const F_CUBE: &str = include_str!("../../../../fixtures/phase-02/f-cube.vtu");
+    const F_CUBE: &str = include_str!("../../../fixtures/phase-02/f-cube.vtu");
 
     fn shown(with_slice: bool) -> Arc<RenderSnapshot> {
         let dataset = Arc::new(parse_vtu_ascii(F_CUBE, 1).unwrap());
         let mut outputs = GraphOutputs::from([(
             NodeId(2),
-            ExecutionOutput::Contour(contour(&dataset, "pressure", 135.0).unwrap()),
+            ExecutionOutput::Contour(Filtered::new(
+                contour_with_dataset(&dataset, "pressure", 135.0).unwrap(),
+            )),
         )]);
         if with_slice {
             let plane = Plane {
@@ -165,7 +187,7 @@ mod tests {
             };
             outputs.insert(
                 NodeId(3),
-                ExecutionOutput::Slice(slice_cells(&dataset, plane, "pressure").unwrap()),
+                ExecutionOutput::Slice(Filtered::new(slice(&dataset, plane, "pressure").unwrap())),
             );
         }
         RenderSnapshot::build(
@@ -211,7 +233,7 @@ mod tests {
             triangles
                 .iter()
                 .flat_map(|triangle| triangle.vertices)
-                .map(|vertex| snapshot.vertices[vertex][2])
+                .map(|vertex| snapshot.vertices[vertex as usize][2])
                 .fold(f32::MIN, f32::max)
         };
         let (model, surface) = snapshot.triangles.split_at(snapshot.first_contour_triangle);
@@ -235,7 +257,9 @@ mod tests {
             .collect();
         let outputs = GraphOutputs::from([(
             NodeId(2),
-            ExecutionOutput::Contour(contour(&dataset, "pressure", 135.0).unwrap()),
+            ExecutionOutput::Contour(Filtered::new(
+                contour_with_dataset(&dataset, "pressure", 135.0).unwrap(),
+            )),
         )]);
         let whole = RenderSnapshot::build(
             Arc::new(dataset),
@@ -250,7 +274,14 @@ mod tests {
         let opened = Arc::clone(&whole).show_contours(&outputs, &mut OutlineCache::default());
         assert_eq!(opened.first_contour_triangle, 2);
         assert_eq!(opened.edges.len(), whole.edges.len());
-        assert_eq!(opened.edges.iter().filter(|edge| !edge.is_skin).count(), 5);
+        assert_eq!(
+            opened
+                .edges
+                .iter()
+                .filter(|edge| edge.kind != crate::EdgeKind::Skin)
+                .count(),
+            5
+        );
     }
 
     #[test]
@@ -263,11 +294,13 @@ mod tests {
         let outputs = GraphOutputs::from([
             (
                 NodeId(2),
-                ExecutionOutput::Contour(contour(&dataset, "pressure", 135.0).unwrap()),
+                ExecutionOutput::Contour(Filtered::new(
+                    contour_with_dataset(&dataset, "pressure", 135.0).unwrap(),
+                )),
             ),
             (
                 NodeId(3),
-                ExecutionOutput::Slice(slice_cells(&dataset, plane, "pressure").unwrap()),
+                ExecutionOutput::Slice(Filtered::new(slice(&dataset, plane, "pressure").unwrap())),
             ),
         ]);
         let whole = RenderSnapshot::build(
@@ -296,7 +329,9 @@ mod tests {
                 .into();
             let outputs = GraphOutputs::from([(
                 NodeId(2),
-                ExecutionOutput::Contour(contour(&dataset, "pressure", 135.0).unwrap()),
+                ExecutionOutput::Contour(Filtered::new(
+                    contour_with_dataset(&dataset, "pressure", 135.0).unwrap(),
+                )),
             )]);
             let snapshot = RenderSnapshot::build(
                 Arc::new(dataset),

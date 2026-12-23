@@ -27,7 +27,6 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use quick_xml::Reader;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
 use thiserror::Error;
@@ -873,7 +872,7 @@ enum ChildEvent {
 }
 
 fn parse_pvd_entries<R: BufRead>(reader: R) -> Result<Vec<PvdEntry>, SeriesError> {
-    let mut xml = Reader::from_reader(reader);
+    let mut xml = crate::bounded_xml::BoundedXml::new(reader);
     let mut buf = Vec::new();
     let mut parsed_entries: Option<Vec<PvdEntry>> = None;
 
@@ -977,7 +976,7 @@ fn validate_vtk_file_attrs(tag: &BytesStart<'_>, decoder: Decoder) -> Result<(),
 }
 
 fn read_vtk_file<R: BufRead>(
-    xml: &mut Reader<R>,
+    xml: &mut crate::bounded_xml::BoundedXml<R>,
     is_empty: bool,
 ) -> Result<Vec<PvdEntry>, SeriesError> {
     if is_empty {
@@ -1005,7 +1004,7 @@ fn read_vtk_file<R: BufRead>(
 }
 
 fn read_collection<R: BufRead>(
-    xml: &mut Reader<R>,
+    xml: &mut crate::bounded_xml::BoundedXml<R>,
     is_empty: bool,
 ) -> Result<Vec<PvdEntry>, SeriesError> {
     if is_empty {
@@ -1060,7 +1059,7 @@ fn read_collection<R: BufRead>(
 }
 
 fn expect_empty_element<R: BufRead>(
-    xml: &mut Reader<R>,
+    xml: &mut crate::bounded_xml::BoundedXml<R>,
     element: &'static str,
 ) -> Result<(), SeriesError> {
     let mut buf = Vec::new();
@@ -1413,7 +1412,7 @@ fn validate_frames(frames: &[Frame]) -> Result<(), SeriesError> {
 }
 
 fn next_child_element<R: BufRead>(
-    xml: &mut Reader<R>,
+    xml: &mut crate::bounded_xml::BoundedXml<R>,
     buf: &mut Vec<u8>,
     parent: &'static str,
 ) -> Result<ChildEvent, SeriesError> {
@@ -1862,7 +1861,7 @@ mod tests {
     }
 
     #[test]
-    fn probe_history_reports_typed_errors_for_missing_field_non_scalar_outside_and_non_hex() {
+    fn probe_history_reports_typed_errors_for_missing_field_non_scalar_and_outside() {
         let series = read_vtu_series(fixture_pvd_path()).unwrap();
 
         assert!(matches!(
@@ -1897,7 +1896,6 @@ mod tests {
             })
         ));
 
-        // Unsupported geometry (tetrahedron)
         let tetra = Dataset::new(
             1,
             vec![
@@ -1924,17 +1922,10 @@ mod tests {
             dataset: tetra.into(),
         }])
         .unwrap();
-        assert!(matches!(
-            tetra_series.probe_pressure_history([0.2, 0.2, 0.2]),
-            Err(SeriesError::Operator {
-                frame_index: 0,
-                source: OperatorError::UnsupportedCellType {
-                    cell_index: 0,
-                    cell_type: 10,
-                },
-                ..
-            })
-        ));
+        let history = tetra_series
+            .probe_pressure_history([0.2, 0.2, 0.2])
+            .unwrap();
+        assert!((history.samples[0].value - 2.2).abs() < 1e-12);
 
         // Manually constructed invalid (non-ascending) TimeSeries is still rejected on probe
         let bad_manual = TimeSeries {

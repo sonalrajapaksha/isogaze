@@ -96,11 +96,17 @@ pub fn keep_copy(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
 }
 
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_atomic_with(path, |file| file.write_all(bytes))
+}
+
+pub(crate) fn write_atomic_with(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
     let parent = directory_of(path);
     fs::create_dir_all(parent)?;
     let (temporary, mut file) = create_temporary(parent, path)?;
-    let written = file
-        .write_all(bytes)
+    let written = write(&mut file)
         .and_then(|()| match fs::metadata(path) {
             Ok(metadata) => file.set_permissions(metadata.permissions()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),

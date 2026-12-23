@@ -12,11 +12,59 @@ P0 offers surfaces, edges, wireframes, outlines, points, scalar coloring, glyphs
 
 Prove no stale snapshots on rapid edits, correct pick IDs at extreme coordinates, selection with culled/decimated blocks, and device-specific numerical/image and fallback cases. Use recorded drivers, tolerant golden tests and measured reference performance under B07 and B11.
 
+## How the view is drawn
+
+The crate `isogaze-render` draws the 3D view. It has no window, so the desktop and the command line use the same code. The graphics card draws through `wgpu`. When there is no usable graphics card, or when it stops, the processor draws the same picture and the view shows **Drawn by the processor** with the reason.
+
+A solid mesh is drawn as its outer faces only. A face that two cells share is never visible, so it is left out. The view sharpens for a moment after the camera stops, because it adds up 16 slightly shifted pictures to smooth the edges. A pick always uses one exact picture and gives the number of the source cell.
+
+`RenderSnapshot::with_layer` adds any `Dataset` to the picture with a `Style`: one color or a field, opacity, line width in pixels or tubes, and balls for single points. A pick tells which layer it hit. Layer 0 is the model.
+
+The decision, its limits and measured frame times are in [ADR 0007](../architecture/decisions/0007-gpu-rendering.md).
+
+## Seeing inside
+
+**View > Appearance > See inside** sets the opacity of the whole picture, of the model surface and of each filter that is drawn as a layer. Surfaces that overlap are sorted for each pixel, up to 8 of them, and 4 while the camera moves. Layers behind these are left out, so a model with many see-through walls can look lighter in the depth than it is. At 0 % a surface is hidden. When the model surface is hidden, its outline stays.
+
+**Show the field as a volume** draws the displayed field as a colored cloud. The app samples the field on a regular grid with 16 to 240 samples along the long side, and keeps a mask for places outside the mesh. Each solid cell is split into tetrahedra for this, and the field is linear in each of them. The view states the size of the grid with the word "approximate": details smaller than one grid step are lost, and thin walls can look thicker or thinner. Raise the number of samples to see whether the picture changes. The opacity points say how dense each part of the color range is. A mesh without solid cells is refused. The work runs in the background, can be cancelled, and reserves its memory first.
+
+## Light and ray tracing
+
+**View > Appearance > Smooth shading** rounds the light over faces that meet at less than 35 degrees. Sharper edges stay sharp. It changes the light only, not the shape or the values. A model with more than 2 million triangles stays flat.
+
+**Darken corners** and **Soft shadows** make the shape easier to read. They make colors darker, so switch them off to compare a color with the legend. See-through surfaces neither cast nor receive shadows. The software path does not draw these two.
+
+**Ray trace when the view rests** replaces the picture with an exact one, with shadows and dark corners, when the camera stops. It starts with one sample and improves up to 256. The view states the number. Moving the view shows the fast picture again. Picking works in both.
+
+[Save the view as a picture or a video](../projects/automation-and-export.md#pictures-and-videos)
+
 ## Cutting a model open
 
 **Slice** in the desktop cuts through the middle of the model, across its thinnest direction. The normal and offset can be changed in the Inspector. After **Run Exact**, the view hides the side that the normal points to and colors the cut with the displayed field. With several slices, only the part behind all of them stays. **View > Cut open at slices** shows the whole model again, with the outline of each slice on it. A preview shows the outlines only, because it draws a sample of the cells.
 
-A slice accepts tetrahedra, hexahedra, wedges and pyramids, also mixed in one mesh. Lines and surface cells in the same mesh are left out. Values on the plane are interpolated along the cell edges, which is exact for a linear field and for cells with flat faces. A cell with a bent face is an approximation. A face that two cells share on the plane counts once. Probe and surface extraction still need hexahedra that are aligned with the axes.
+A slice accepts tetrahedra, hexahedra, wedges and pyramids, also mixed in one mesh. Lines and surface cells in the same mesh are left out. Values on the plane are interpolated along the cell edges, which is exact for a linear field and for cells with flat faces. A cell with a bent face is an approximation. A face that two cells share on the plane counts once. Probe and surface extraction accept the same cells.
+
+## Chains of filters in the view
+
+A new filter takes the node that is selected in the Pipeline panel. When a probe is selected, the new filter takes the input of the probe. The panel lists each filter below its input, and **Input** in the Inspector changes the input. A node cannot take its own result or that of a filter that depends on it. **Remove** gives the input of the removed node to the filters that used it. Undo and Redo restore the filter setup and rerun changed filters. While that runs, Model shows **Updating**. A loaded source stays available while its filters update.
+
+**Hide** and **Show** change what the view draws. The view uses a visible model that contains the selected field when one is available. The first visible model is the default. Slice, contour and streamline overlays belong to the model they take as input. When only those are visible, it is the first of them. The legend, the fields in the menu and the view modes belong to it. Its slices and contours cut it open or stand inside it. Every other visible node is a layer over it in the same color range. A layer that does not have the displayed field has one plain color. Lines are 2.5 pixels wide. The camera frame stays that of the source, so the view does not move when a node is hidden.
+
+A surface, a threshold, a clip, a warp and every filter that computes fields hide their input, because they show the same shape or a part of it. The input stays visible until the filter has run. Opening another dataset starts a new outline.
+
+A saved project keeps the added filters, their inputs and the hidden nodes. [Storage format](../runtime/graph.md#chains-of-filters)
+
+## Clips, formulas and bent shapes
+
+**Clip** keeps one side of a plane, a box or a sphere. The cut faces are closed, so the inside shows as solid. **Keep whole cells** leaves the cells uncut and keeps each cell that reaches the chosen side.
+
+**Calculator** shows an error below the formula while you type, with the position of the first wrong character. **Integrate** lists its values under **Result**. The values line up on the right, and hovering shows their full precision.
+
+**Gradient**, **Vorticity**, **Divergence** and **Q-criterion** are in the flow group of the **Filters** menu. Changing **Quantity** runs the derivative and colors the result by the new field. A velocity gradient contains nine components and the view colors by their magnitude in inverse seconds when the velocity is in meters per second.
+
+When the model has a point field with three components and "displacement" or "deformation" in its name, the viewport shows the button **Deformed shape**. One click bends the model along that field and runs the filter. Gray lines show the original outline. The automatic scale makes the largest shift a tenth of the diagonal of the model, so the picture usually exaggerates the shift. The picture states the scale factor, also when a later filter uses the bent shape. The Inspector warns when sizes and integrals belong to a scaled shape. For real sizes, integrate before the warp. Clear **Automatic scale** and enter 1 to see the true shape.
+
+[Methods and limits](../science/operators.md#clipping-field-maths-and-bent-shapes)
 
 ## Surfaces of equal value
 
@@ -25,3 +73,45 @@ A slice accepts tetrahedra, hexahedra, wedges and pyramids, also mixed in one me
 A contour accepts the same cells as a slice. Box-shaped cells that are aligned with the axes, with a linear field, give one exact polygon for each cell. Other cells are split into tetrahedra, and the field is linear in each of them. The split starts at the lowest point number of the cell and of each face, so two cells always divide a shared face the same way and the surface has no gaps. The result is exact for a linear field. For a curved field, the error falls as the mesh becomes finer.
 
 A face between two cells that has the chosen value at every corner counts once. A value outside the range of the field gives an empty contour. A constant field is refused.
+
+## Color maps
+
+Choose a preset from the color-map menu. Color settings control the scale,
+range, reversal, discrete steps, and colors for missing, below-range and
+above-range values. Data range includes all tuples in the displayed dataset.
+**Retained mesh** uses the full primary shown mesh after active cuts,
+including available cut-face samples. Hidden nodes are excluded. Occluded
+mesh samples contribute, so orbiting keeps the same range. A decimated
+preview labels the range as sampled and omits slice cutaways. All time steps
+combines the finite bounds
+of the selected field and component across loaded frames, after the filters
+that are shown have run on each frame. Custom range uses the entered bounds. A logarithmic scale
+requires strictly positive bounds and data; otherwise the legend reports the
+refusal and shows the linear scale in use.
+
+The legend shows the active range and scale. Field names with a known unit
+suffix, such as `speed_m_s` or `pressure_pa`, supply that unit. In Color
+settings, edit a preset's color points or share the map as versioned JSON
+through a file or the clipboard. JSON includes the stops, reversal, steps,
+and the three special colors. The plot range and scale belong to the data
+view and stay local to it.
+
+## Following the flow
+
+Click **Streamlines** in the viewport to trace from the inlet in both
+directions. The filter prefers `velocity_m_s`, then `velocity` or `U`,
+then the first three-component field. The Inspector lets you choose a
+different velocity field, seed geometry, direction, and integration limits.
+The filter publishes polylines that can feed another filter. The committed
+output lists why the traces stopped.
+
+By default, the viewport shows streamlines through the model outline.
+Use **View > See streamlines inside** to restore the solid skin. Choose a
+color field in the viewport to color lines by that field.
+
+A flow result that contains its named inlet or has a matching staged
+project mesh seeds from the centers of the faces carrying that inlet,
+shifted slightly into the adjacent solids. The Inspector shows the
+boundary label. Without that geometry, the Inspector says that the
+seed grid starts just inside the upstream side of the solid bounds on the
+dominant mean-flow axis.

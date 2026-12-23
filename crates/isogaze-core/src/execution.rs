@@ -5,10 +5,6 @@
 //!   that [`NodeId`] ordering matches dependency order.
 //! - Requires exactly one [`Operation::Source`] node whose `generation` matches the supplied
 //!   [`Dataset::source_generation`].
-//! - Requires every non-source operator to consume the source node directly; other port shapes
-//!   (for example, chaining a non-source operator onto a `Surface` or `Slice` output) are rejected
-//!   with [`ExecutionError::UnsupportedPortConnection`] rather than executing against fabricated
-//!   data.
 //! - Applies each [`Operation`] to the corresponding analytic operator in [`crate::operators`].
 //! - Checks [`may_publish`] against `authoritative_revision` and `cancellation` both before
 //!   execution starts and immediately before returning outputs, and checks cancellation before
@@ -19,29 +15,88 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
+pub use crate::graph_memory::estimate_graph_peak_bytes;
+
 use crate::{
-    Dataset,
+    Association, Dataset,
+    flow::{FlowError, execute_streamlines},
     graph::{
         CancellationToken, GraphError, GraphRevision, NodeId, Operation, StageKind, StageOperation,
         may_publish,
     },
     operators::{
         CellThreshold, ContourResult, OperatorError, Plane, ProbeResult, SliceResult,
-        SurfaceResult, contour, contour_peak_bytes, extract_hex_surface, probe_hex, slice_hex,
-        threshold_cells,
+        SurfaceResult, contour_with_dataset, convert, extract_surface, integrate, probe, slice,
+        threshold_with_dataset,
     },
     resources::{Budget, Lease, ResourceError, Resources},
 };
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Filtered<T> {
+    pub result: T,
+    pub dataset: Arc<Dataset>,
+}
+
+impl<T> Filtered<T> {
+    pub fn new((result, dataset): (T, Dataset)) -> Self {
+        Self {
+            result,
+            dataset: Arc::new(dataset),
+        }
+    }
+}
+
+impl<T> std::ops::Deref for Filtered<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.result
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Measure {
+    pub name: String,
+    pub values: Vec<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FilterResult {
+    pub filter: &'static str,
+    pub measures: Vec<Measure>,
+}
 
 /// Typed output produced by one executed node in a [`GraphRevision`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExecutionOutput {
     Source(Arc<Dataset>),
-    Surface(SurfaceResult),
-    Slice(SliceResult),
-    Contour(ContourResult),
-    Threshold(CellThreshold),
+    Surface(Filtered<SurfaceResult>),
+    Slice(Filtered<SliceResult>),
+    Contour(Filtered<ContourResult>),
+    Threshold(Filtered<CellThreshold>),
     Probe(ProbeResult),
+    Filtered(Filtered<FilterResult>),
+    Failed(NodeFailure),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NodeFailure {
+    pub filter: &'static str,
+    pub reason: String,
+    pub upstream: Option<NodeId>,
+    pub cause: Option<Arc<ExecutionError>>,
+}
+
+pub fn first_failure(
+    outputs: &BTreeMap<NodeId, ExecutionOutput>,
+) -> Option<(NodeId, &NodeFailure)> {
+    outputs.iter().find_map(|(&id, output)| {
+        output
+            .failure()
+            .filter(|failure| failure.upstream.is_none())
+            .map(|failure| (id, failure))
+    })
 }
 
 impl ExecutionOutput {
@@ -54,6 +109,27 @@ impl ExecutionOutput {
             Self::Contour(_) => "contour",
             Self::Threshold(_) => "threshold",
             Self::Probe(_) => "probe",
+            Self::Filtered(output) => output.filter,
+            Self::Failed(failure) => failure.filter,
+        }
+    }
+
+    pub fn failure(&self) -> Option<&NodeFailure> {
+        match self {
+            Self::Failed(failure) => Some(failure),
+            _ => None,
+        }
+    }
+
+    pub fn dataset(&self) -> Option<&Arc<Dataset>> {
+        match self {
+            Self::Source(dataset) => Some(dataset),
+            Self::Surface(output) => Some(&output.dataset),
+            Self::Slice(output) => Some(&output.dataset),
+            Self::Contour(output) => Some(&output.dataset),
+            Self::Threshold(output) => Some(&output.dataset),
+            Self::Filtered(output) => Some(&output.dataset),
+            Self::Probe(_) | Self::Failed(_) => None,
         }
     }
 }
@@ -92,6 +168,12 @@ pub enum ExecutionError {
         #[source]
         source: OperatorError,
     },
+    #[error("flow tracing failed at node {node:?}: {source}")]
+    Flow {
+        node: NodeId,
+        #[source]
+        source: FlowError,
+    },
     #[error("graph execution cancelled")]
     Cancelled,
     #[error(
@@ -111,45 +193,6 @@ pub struct AdmittedExecution {
     _lease: Lease,
 }
 
-pub fn estimate_graph_peak_bytes(graph: &GraphRevision, source: &Dataset) -> u64 {
-    let points_bytes = (source.points.len() as u64).saturating_mul(24);
-    let cells_bytes = (source.cells.types.len() as u64)
-        .saturating_add((source.cells.offsets.len() as u64).saturating_mul(8))
-        .saturating_add((source.cells.connectivity.len() as u64).saturating_mul(8));
-    let fields_bytes: u64 = source
-        .fields
-        .iter()
-        .map(|f| (f.values.len() as u64).saturating_mul(8))
-        .fold(0u64, u64::saturating_add);
-    let source_bytes = points_bytes
-        .saturating_add(cells_bytes)
-        .saturating_add(fields_bytes)
-        .max(4096);
-    let operator_nodes = graph
-        .stages()
-        .iter()
-        .filter(|stage| {
-            !matches!(
-                stage.operation,
-                StageOperation::Analysis(Operation::Source { .. })
-            )
-        })
-        .count() as u64;
-    let contour_bytes = graph
-        .stages()
-        .iter()
-        .map(|stage| match &stage.operation {
-            StageOperation::Analysis(Operation::Contour { field, value }) => {
-                contour_peak_bytes(source, field, *value)
-            }
-            _ => 0,
-        })
-        .fold(0, u64::saturating_add);
-    source_bytes
-        .saturating_add(operator_nodes.saturating_mul(source_bytes / 2 + 4096))
-        .saturating_add(contour_bytes)
-}
-
 pub fn execute_graph_admitted(
     graph: &GraphRevision,
     source: Arc<Dataset>,
@@ -158,6 +201,33 @@ pub fn execute_graph_admitted(
     budget: &Budget,
     peak_memory: u64,
 ) -> Result<AdmittedExecution, ExecutionError> {
+    admit_execution(
+        graph,
+        source,
+        authoritative_revision,
+        cancellation,
+        budget,
+        peak_memory,
+        execute_graph,
+    )
+}
+
+type ExecuteGraph = fn(
+    &GraphRevision,
+    Arc<Dataset>,
+    u64,
+    &CancellationToken,
+) -> Result<BTreeMap<NodeId, ExecutionOutput>, ExecutionError>;
+
+fn admit_execution(
+    graph: &GraphRevision,
+    source: Arc<Dataset>,
+    authoritative_revision: u64,
+    cancellation: &CancellationToken,
+    budget: &Budget,
+    peak_memory: u64,
+    execute: ExecuteGraph,
+) -> Result<AdmittedExecution, ExecutionError> {
     ensure_publishable(graph.revision, authoritative_revision, cancellation)?;
     reject_unsupported(graph)?;
     let lease = budget.try_reserve(Resources {
@@ -165,7 +235,7 @@ pub fn execute_graph_admitted(
         disk: 0,
         ..Resources::default()
     })?;
-    let outputs = execute_graph(graph, source, authoritative_revision, cancellation)?;
+    let outputs = execute(graph, source, authoritative_revision, cancellation)?;
     Ok(AdmittedExecution {
         outputs,
         _lease: lease,
@@ -186,16 +256,50 @@ pub fn execute_graph(
     execute_graph_with_observer(graph, source, authoritative_revision, cancellation, |_| {})
 }
 
+pub fn execute_graph_partial(
+    graph: &GraphRevision,
+    source: Arc<Dataset>,
+    authoritative_revision: u64,
+    cancellation: &CancellationToken,
+) -> Result<BTreeMap<NodeId, ExecutionOutput>, ExecutionError> {
+    execute_nodes(
+        graph,
+        source,
+        authoritative_revision,
+        cancellation,
+        true,
+        |_| {},
+    )
+}
+
 fn execute_graph_with_observer<F>(
     graph: &GraphRevision,
     source: Arc<Dataset>,
     authoritative_revision: u64,
     cancellation: &CancellationToken,
-    mut on_node_executed: F,
+    on_node_executed: F,
 ) -> Result<BTreeMap<NodeId, ExecutionOutput>, ExecutionError>
 where
     F: FnMut(NodeId),
 {
+    execute_nodes(
+        graph,
+        source,
+        authoritative_revision,
+        cancellation,
+        false,
+        on_node_executed,
+    )
+}
+
+fn execute_nodes(
+    graph: &GraphRevision,
+    source: Arc<Dataset>,
+    authoritative_revision: u64,
+    cancellation: &CancellationToken,
+    partial: bool,
+    mut on_node_executed: impl FnMut(NodeId),
+) -> Result<BTreeMap<NodeId, ExecutionOutput>, ExecutionError> {
     ensure_publishable(graph.revision, authoritative_revision, cancellation)?;
 
     reject_unsupported(graph)?;
@@ -215,7 +319,7 @@ where
         other => ExecutionError::Graph(other),
     })?;
 
-    let mut outputs = BTreeMap::new();
+    let mut outputs: BTreeMap<NodeId, ExecutionOutput> = BTreeMap::new();
     for stage in graph.ordered_stages() {
         if cancellation.is_cancelled() {
             return Err(ExecutionError::Cancelled);
@@ -226,13 +330,85 @@ where
                 kind: stage.operation.kind(),
             });
         };
-        let output = execute_analysis(stage.id, operation, &source)?;
+        let parent = stage.inputs.first().map(|input| input.source.stage);
+        let parent_output = parent.and_then(|id| outputs.get(&id));
+        let output = if let Some(id) =
+            parent.filter(|_| parent_output.and_then(ExecutionOutput::failure).is_some())
+        {
+            ExecutionOutput::Failed(NodeFailure {
+                filter: operation_label(operation),
+                reason: format!("Input node {} did not produce a result", id.0),
+                upstream: Some(id),
+                cause: None,
+            })
+        } else {
+            let input = parent_output
+                .and_then(ExecutionOutput::dataset)
+                .unwrap_or(&source);
+            match execute_analysis(stage.id, operation, input, cancellation) {
+                Err(error) if partial && !matches!(error, ExecutionError::Cancelled) => {
+                    ExecutionOutput::Failed(NodeFailure {
+                        filter: operation_label(operation),
+                        reason: match &error {
+                            ExecutionError::Operator { source, .. } => source.to_string(),
+                            ExecutionError::Flow { source, .. } => source.to_string(),
+                            other => other.to_string(),
+                        },
+                        upstream: None,
+                        cause: Some(Arc::new(error)),
+                    })
+                }
+                result => result?,
+            }
+        };
         outputs.insert(stage.id, output);
         on_node_executed(stage.id);
     }
 
     ensure_publishable(graph.revision, authoritative_revision, cancellation)?;
     Ok(outputs)
+}
+
+fn operation_label(operation: &Operation) -> &'static str {
+    match operation {
+        Operation::Source { .. } => "source",
+        Operation::Surface => "surface",
+        Operation::Slice { .. } => "slice",
+        Operation::Contour { .. } => "contour",
+        Operation::Threshold { .. } => "threshold",
+        Operation::Probe { .. } => "probe",
+        Operation::Streamlines { .. } => "streamlines",
+        Operation::Clip(_) => "clip",
+        Operation::Calculator(_) => "calculator",
+        Operation::Derivative(derivative) => derivative.quantity.name(),
+        Operation::Convert {
+            to: Association::Cell,
+        } => "point_to_cell",
+        Operation::Convert {
+            to: Association::Point,
+        } => "cell_to_point",
+        Operation::Integrate => "integrate",
+        Operation::Warp(_) => "warp",
+    }
+}
+
+pub fn execute_graph_partial_admitted(
+    graph: &GraphRevision,
+    source: Arc<Dataset>,
+    authoritative_revision: u64,
+    cancellation: &CancellationToken,
+    budget: &Budget,
+    peak_memory: u64,
+) -> Result<AdmittedExecution, ExecutionError> {
+    admit_execution(
+        graph,
+        source,
+        authoritative_revision,
+        cancellation,
+        budget,
+        peak_memory,
+        execute_graph_partial,
+    )
 }
 
 fn ensure_publishable(
@@ -292,54 +468,72 @@ fn validate_source(graph: &GraphRevision, source: &Dataset) -> Result<(), Execut
     Ok(())
 }
 
+fn filtered(
+    output: Result<(FilterResult, Dataset), OperatorError>,
+) -> Result<ExecutionOutput, OperatorError> {
+    output.map(|output| ExecutionOutput::Filtered(Filtered::new(output)))
+}
+
 fn execute_analysis(
     node: NodeId,
     operation: &Operation,
     dataset: &Arc<Dataset>,
+    cancellation: &CancellationToken,
 ) -> Result<ExecutionOutput, ExecutionError> {
-    match operation {
+    let output = match operation {
         Operation::Source { .. } => Ok(ExecutionOutput::Source(Arc::clone(dataset))),
         Operation::Surface => {
-            let result = extract_hex_surface(dataset)
-                .map_err(|source| ExecutionError::Operator { node, source })?;
-            Ok(ExecutionOutput::Surface(result))
+            extract_surface(dataset).map(|output| ExecutionOutput::Surface(Filtered::new(output)))
         }
         Operation::Slice {
             normal,
             offset,
             field,
-        } => {
-            let result = slice_hex(
-                dataset,
-                Plane {
-                    normal: *normal,
-                    offset: *offset,
-                },
-                field,
-            )
-            .map_err(|source| ExecutionError::Operator { node, source })?;
-            Ok(ExecutionOutput::Slice(result))
-        }
-        Operation::Contour { field, value } => {
-            let result = contour(dataset, field, *value)
-                .map_err(|source| ExecutionError::Operator { node, source })?;
-            Ok(ExecutionOutput::Contour(result))
-        }
+        } => slice(
+            dataset,
+            Plane {
+                normal: *normal,
+                offset: *offset,
+            },
+            field,
+        )
+        .map(|output| ExecutionOutput::Slice(Filtered::new(output))),
+        Operation::Contour { field, value } => contour_with_dataset(dataset, field, *value)
+            .map(|output| ExecutionOutput::Contour(Filtered::new(output))),
         Operation::Threshold {
             field,
             minimum,
             maximum,
+        } => threshold_with_dataset(dataset, field, *minimum, *maximum)
+            .map(|output| ExecutionOutput::Threshold(Filtered::new(output))),
+        Operation::Probe { point } => probe(dataset, *point).map(ExecutionOutput::Probe),
+        Operation::Streamlines {
+            field,
+            association,
+            seeds,
+            options,
         } => {
-            let result = threshold_cells(dataset, field, *minimum, *maximum)
-                .map_err(|source| ExecutionError::Operator { node, source })?;
-            Ok(ExecutionOutput::Threshold(result))
+            return execute_streamlines(
+                node,
+                dataset,
+                *association,
+                field,
+                *seeds,
+                *options,
+                cancellation,
+            );
         }
-        Operation::Probe { point } => {
-            let result = probe_hex(dataset, *point)
-                .map_err(|source| ExecutionError::Operator { node, source })?;
-            Ok(ExecutionOutput::Probe(result))
-        }
-    }
+        Operation::Clip(clip) => filtered(clip.apply(dataset, cancellation)),
+        Operation::Calculator(calculator) => filtered(calculator.apply(dataset, cancellation)),
+        Operation::Derivative(derivative) => filtered(derivative.apply(dataset, cancellation)),
+        Operation::Convert { to } => filtered(convert(dataset, *to, cancellation)),
+        Operation::Integrate => filtered(integrate(dataset, cancellation)),
+        Operation::Warp(warp) => filtered(warp.apply(dataset)),
+    };
+    output.map_err(|source| match source {
+        OperatorError::Cancelled => ExecutionError::Cancelled,
+        source => ExecutionError::Operator { node, source },
+    })
 }
 
 #[cfg(test)]
@@ -672,20 +866,19 @@ mod tests {
     fn rejects_invalid_operator_input_edge_with_typed_error() {
         let dataset = f_cube(4);
 
-        // Deliberately reverse NodeIds on a 3-node chain: Source(30) -> Surface(20) -> Probe(10).
         let chained_graph = GraphRevision::build(
             7,
             vec![
                 Node {
                     id: NodeId(10),
-                    operation: Operation::Probe {
-                        point: [0.5, 0.5, 0.5],
-                    },
+                    operation: Operation::Surface,
                     inputs: vec![NodeId(20)],
                 },
                 Node {
                     id: NodeId(20),
-                    operation: Operation::Surface,
+                    operation: Operation::Probe {
+                        point: [0.5, 0.5, 0.5],
+                    },
                     inputs: vec![NodeId(30)],
                 },
                 Node {
@@ -711,8 +904,8 @@ mod tests {
             Err(ExecutionError::UnsupportedPortConnection {
                 node: NodeId(10),
                 input: NodeId(20),
-                expected: "source",
-                actual: "surface",
+                expected: "dataset",
+                actual: "probe",
             })
         );
         assert!(executed.is_empty());

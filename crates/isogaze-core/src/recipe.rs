@@ -143,7 +143,7 @@ pub fn execute_f_cube_recipe(
         contour_point_count: contour.points.len(),
         contour_area: contour.area,
         contour_centroid: contour.centroid(),
-        selected_cell_indices: threshold.selected_cell_indices,
+        selected_cell_indices: threshold.result.selected_cell_indices,
         point_probe_pressure: probe
             .field(Association::Point, "pressure")
             .and_then(|field| field.values.first().copied()),

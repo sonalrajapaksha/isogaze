@@ -10,11 +10,32 @@ Cache keys bind source generations, operation versions, normalized parameters, o
 
 `GraphRevision::build_stages` accepts a list of `Stage` declarations keyed by stable `NodeId`. The six kinds are Geometry, Mesh, Case, Solve, Verify and Analysis. Each input names an upstream stage, a zero-based output index and the required `PortType`. Declaration validates stage IDs, references, acyclicity and port compatibility. Ready stages are ordered by ID when dependencies leave a choice.
 
-A `PipelineStage` declares its ordered output types and a cost class. Its author supplies a content signature that changes with the implementation version, parameters or external input identity. Analysis wraps the existing `Operation`, which determines the ports, cost and content signature from its parameters or source generation. Analysis sources have an input cost, no dependencies and a Dataset output. Existing operators have a compute cost and each consumes one Dataset.
+A `PipelineStage` declares its ordered output types and a cost class. Its author supplies a content signature that changes with the implementation version, parameters or external input identity. Analysis wraps the existing `Operation`, which determines the ports, cost and content signature from its parameters or source generation. Analysis sources have an input cost, no dependencies and a Dataset output. Existing operators have a compute cost and each consumes one Dataset. [Chains of filters](#chains-of-filters)
 
 `GraphRevision::plan` compares the current revision with an optional prior revision. It lists stage IDs to rerun and prior output ports eligible for reuse, both in dependency order. A new stage, a changed declaration or a changed upstream stage invalidates all its outputs. Removed stages are omitted. With no prior revision, every stage is scheduled. Reuse assumes the caller has retained valid outputs from the prior revision. The plan describes eligibility and leaves artifact storage and execution to the caller.
 
 `GraphRevision::build` maps existing nodes to Analysis stages and preserves their graph signature format. `nodes()` exposes the Analysis nodes for existing callers, and `stages()` exposes the full graph. The planner validates port compatibility for legacy graphs before producing a plan. The executor preserves the legacy input-edge error and supports the existing Analysis operations. Executing a graph that contains Geometry, Mesh, Case, Solve or Verify returns `ExecutionError::Unsupported` with the stage ID and kind.
+
+### Chains of filters
+
+A filter can take the output of any node that yields a dataset: the source, a surface, a slice, a contour, a threshold or another filter. A probe yields values at one point and no dataset, so nothing can follow it. `PortType::satisfies` holds this rule, and `ExecutionOutput::dataset` returns the dataset of a node.
+
+Every filter returns its typed numbers and a `Dataset`. The dataset has the point fields, interpolated along the cell edges that the filter cuts, and the cell fields, copied from the source cell. Neighbouring cells share the new points, so the next filter sees one connected mesh. Interpolated fields are stored as 64-bit floating point. A filter that only selects cells keeps the stored type.
+
+The input decides what a slice or a contour gives. Solids give polygons, surfaces give lines (cell type 4) and lines give points (cell type 1). When a dataset holds cells of several dimensions, only those of the highest dimension are cut. An empty input gives an empty output. A slice whose plane contains a whole flat input is refused, because the intersection is not a line.
+
+`execute_graph` checks for cancellation before each node. `estimate_graph_peak_bytes` counts the cells that each filter cuts in the source and uses the same count for a filter further down the chain, because a slice, contour or threshold only makes the mesh smaller. A clip adds cells and a calculator adds a field, so the estimate also carries the largest possible size of each result along the chain. A field that the source does not have counts as crossing every cell.
+
+A project file holds the added filters in the optional `filters` object:
+
+| Key | Content |
+| --- | --- |
+| `nodes` | Filters with an `id` from 7, the `input` node, a `kind` and the parameters of that kind |
+| `inputs` | The input of a standard node (2 to 6) when it is not the source |
+| `hidden` | Nodes that the 3D view does not draw |
+| `removed` | Standard nodes (2 to 6) that the project does not have. They do not run, and another filter cannot use them as its input. |
+
+Node 1 is the source. Nodes 2 to 6 are the surface, slice, contour, threshold and probe that every project has. A project without `filters` opens as before, and an older version of Isogaze keeps the object unchanged. `isogaze save-project --filters <file>` stores such an object, and `isogaze execute` reports each filter.
 
 ### Pipeline stage reuse
 
@@ -49,3 +70,5 @@ Publication uses the existing revision ticket. A newer revision invalidates olde
 Group consumers only when source version, data selectors and prerequisites are compatible. Read each legal time/chunk once, execute shared upstream work once, update reducers and release the frame after dependent consumers finish. Track moment state and weights explicitly. Operators with temporal neighborhoods, topology dependence, exact global sort or random access declare their restrictions; surface multipass and spill when required.
 
 Verify graph validation is atomic, cache keys differ when precision or quality changes, demand invalidation stays local, and superseded revisions cannot publish. For compatible sinks, report one source pass plus retries and compare exact against independent runs. Include a deliberately incompatible sink, where the planner explains separate work.
+
+A filter error leaves independent branches available. The desktop shows Failed and Skipped in the pipeline and explains both in the Inspector. `isogaze execute` writes a JSON report with status `partial` and all node summaries, then exits with a nonzero status. The error message names the first failed filter and its reason, and the exit status is the one of that failure. A removed standard node is `null` in the JSON result. If the probe is removed and its point has no value, the history has no samples. Failed entries give a reason. Skipped entries identify the input node that failed to produce data. Agent filter chains return the same per-step states, with input steps numbered starting at one.

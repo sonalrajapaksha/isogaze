@@ -1,7 +1,7 @@
 use super::*;
 use crate::design::{
-    Control, ControlKind, ControlState, FontSet, Metrics, Palette, Theme, display_shortcut,
-    emphasis_label,
+    Control, ControlKind, ControlState, FontSet, Icon, Metrics, Palette, Theme, display_shortcut,
+    emphasis_label, icon_label_button, quiet_menu_button,
 };
 
 pub(super) fn panel_palette(ui: &egui::Ui) -> Palette {
@@ -28,6 +28,7 @@ pub(super) fn ui_control(
 
 impl DesktopApp {
     pub(super) fn apply_theme(&self, ctx: &egui::Context) {
+        FontSet::install_system_fonts(ctx);
         for (target, theme) in [
             (egui::Theme::Light, Theme::Light),
             (egui::Theme::Dark, Theme::Dark),
@@ -166,6 +167,7 @@ impl DesktopApp {
         }
     }
 
+    #[allow(dead_code)]
     pub(super) fn show_top_bar(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let colors = panel_palette(ui);
@@ -180,9 +182,8 @@ impl DesktopApp {
                     emphasis_label(ui, "Isogaze", 20.0);
                     ui.separator();
                     let title = if self.project_name == "Isogaze Preview" {
-                        self.active_review_project
+                        self.source_path
                             .as_deref()
-                            .or(self.source_path.as_deref())
                             .and_then(Path::file_name)
                             .map_or_else(|| "No project".into(), |name| name.to_string_lossy())
                     } else {
@@ -193,7 +194,7 @@ impl DesktopApp {
                         egui::Label::new(title.as_ref()).truncate(),
                     )
                     .on_hover_text(title.as_ref());
-                    ui.menu_button("File", |ui| {
+                    quiet_menu_button(ui, "File", |ui| {
                         let shortcut = display_shortcut(&ctx, "Ctrl/Cmd+O");
                         if ui.button(format!("Open… [{shortcut}]")).clicked() {
                             self.open_open_modal(&ctx);
@@ -203,8 +204,8 @@ impl DesktopApp {
                             self.trigger_native_open();
                             ui.close();
                         }
+                        self.show_save_menu_item(ui);
                         for (label, enabled) in [
-                            ("Save", self.hook_caps.project_save_reopen),
                             ("Reopen", self.hook_caps.project_save_reopen),
                             ("Export", self.hook_caps.exact_export),
                         ] {
@@ -213,7 +214,6 @@ impl DesktopApp {
                                 .clicked()
                             {
                                 match label {
-                                    "Save" => self.trigger_save_project(),
                                     "Reopen" => self.trigger_reopen_project(),
                                     _ => self.trigger_exact_export(),
                                 }
@@ -221,7 +221,10 @@ impl DesktopApp {
                             }
                         }
                     });
-                    let panels = ui.menu_button("Panels", |ui| {
+                    if ui_control(ui, "Macros", ControlKind::Quiet, true).clicked() {
+                        self.toggle_macros();
+                    }
+                    let panels = quiet_menu_button(ui, "Panels", |ui| {
                         for pane in DockPane::ALL {
                             if ui.button(pane.title()).clicked() {
                                 if self.dock_state.find_tab(&pane).is_none() {
@@ -250,11 +253,11 @@ impl DesktopApp {
                     });
                     self.a11y.dock_button_node = describe_accesskit_node(&ctx, panels.response.id);
                     self.a11y.dock_button_id = Some(panels.response.id);
-                    ui.menu_button("Edit", |ui| {
+                    quiet_menu_button(ui, "Edit", |ui| {
                         if ui_control(ui, "Redo", ControlKind::Quiet, self.outline.can_redo())
                             .clicked()
                         {
-                            self.outline.redo();
+                            self.perform_redo();
                         }
                         ui.separator();
                         ui.strong("Add Filter");
@@ -268,29 +271,50 @@ impl DesktopApp {
                             }
                         }
                     });
-                    if ui_control(ui, "Undo", ControlKind::Key, self.outline.can_undo())
-                        .on_hover_text(display_shortcut(&ctx, "Ctrl/Cmd+Z"))
-                        .clicked()
-                    {
-                        self.outline.undo();
-                    }
-                    if ui_control(
+                    if icon_label_button(
                         ui,
-                        "Save",
+                        Icon::Undo,
+                        "Undo",
+                        colors,
                         ControlKind::Key,
-                        self.hook_caps.project_save_reopen,
+                        if self.outline.can_undo() {
+                            ControlState::Ready
+                        } else {
+                            ControlState::Disabled
+                        },
                     )
+                    .on_hover_text(display_shortcut(&ctx, "Ctrl/Cmd+Z"))
+                    .clicked()
+                    {
+                        self.perform_undo();
+                    }
+                    let save_unavailable = self.save_unavailable_reason();
+                    if icon_label_button(
+                        ui,
+                        Icon::Save,
+                        "Save",
+                        colors,
+                        ControlKind::Key,
+                        if save_unavailable.is_none() {
+                            ControlState::Ready
+                        } else {
+                            ControlState::Disabled
+                        },
+                    )
+                    .on_disabled_hover_text(save_unavailable.unwrap_or_default())
                     .clicked()
                     {
                         self.trigger_save_project();
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let shortcut = display_shortcut(&ctx, "Ctrl/Cmd+K");
-                        if ui_control(
+                        if icon_label_button(
                             ui,
+                            Icon::Search,
                             &format!("Commands {shortcut}"),
+                            colors,
                             ControlKind::Quiet,
-                            true,
+                            ControlState::Ready,
                         )
                         .clicked()
                         {

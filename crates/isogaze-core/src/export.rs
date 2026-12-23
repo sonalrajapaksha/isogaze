@@ -23,9 +23,13 @@ use thiserror::Error;
 use crate::{
     Association, SCHEMA_VERSION,
     graph::CancellationToken,
+    operators::SliceResult,
     project::{PreviewProject, QualityMode, sha256_bytes, sha256_file},
     workflow::WorkflowOutputs,
 };
+
+mod chart;
+pub use chart::{ChartExport, ChartFormat, export_chart};
 
 static STAGING_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -43,6 +47,9 @@ pub enum ExportFormat {
     SliceCsv,
     HistorySvg,
     HistoryPng,
+    ChartCsv,
+    ChartSvg,
+    ChartPng,
 }
 
 impl ExportFormat {
@@ -52,6 +59,9 @@ impl ExportFormat {
             Self::SliceCsv => "csv-slice",
             Self::HistorySvg => "svg-figure",
             Self::HistoryPng => "png-figure",
+            Self::ChartCsv => "csv-chart",
+            Self::ChartSvg => "svg-chart",
+            Self::ChartPng => "png-chart",
         }
     }
 }
@@ -199,20 +209,22 @@ pub fn export_slice_csv(
     cancellation: &CancellationToken,
 ) -> Result<ExportArtifact, ExportError> {
     ensure_exact(outputs)?;
-    if outputs.slice.polygons.is_empty() {
-        return Err(ExportError::EmptyData { kind: "slice" });
-    }
-    let bytes = render_slice_csv(outputs);
+    let slice = outputs
+        .slice
+        .as_ref()
+        .filter(|slice| !slice.polygons.is_empty())
+        .ok_or(ExportError::EmptyData { kind: "slice" })?;
+    let bytes = render_slice_csv(slice);
     let provenance = build_provenance(
         outputs,
         project,
         source_sha256,
-        &outputs.slice.field_name,
-        outputs.slice.source_association,
-        format!("{:?}", outputs.slice.source_dtype),
+        &slice.field_name,
+        slice.source_association,
+        format!("{:?}", slice.source_dtype),
         None,
         None,
-        outputs.slice.points.len(),
+        slice.points.len(),
     );
     stage_verify_and_commit(
         dest.as_ref(),
@@ -350,6 +362,25 @@ fn stage_verify_and_commit(
     overwrite: OverwritePolicy,
     cancellation: &CancellationToken,
 ) -> Result<ExportArtifact, ExportError> {
+    let sha256 = commit_file(dest, bytes, overwrite, cancellation, |bytes| {
+        verify_format_header(format, bytes)
+    })?;
+    Ok(ExportArtifact {
+        path: dest.to_path_buf(),
+        format,
+        bytes: bytes.len(),
+        sha256,
+        provenance,
+    })
+}
+
+pub fn commit_file(
+    dest: &Path,
+    bytes: &[u8],
+    overwrite: OverwritePolicy,
+    cancellation: &CancellationToken,
+    verify: impl FnOnce(&[u8]) -> Result<(), String>,
+) -> Result<String, ExportError> {
     if cancellation.is_cancelled() {
         return Err(ExportError::Cancelled);
     }
@@ -433,7 +464,7 @@ fn stage_verify_and_commit(
             reason: "staged SHA-256 digest mismatch".to_string(),
         });
     }
-    if let Err(reason) = verify_format_header(format, bytes) {
+    if let Err(reason) = verify(bytes) {
         let _ = fs::remove_file(&temp_path);
         return Err(ExportError::VerificationFailed {
             path: dest.to_path_buf(),
@@ -455,13 +486,7 @@ fn stage_verify_and_commit(
         });
     }
 
-    Ok(ExportArtifact {
-        path: dest.to_path_buf(),
-        format,
-        bytes: bytes.len(),
-        sha256: expected_sha256,
-        provenance,
-    })
+    Ok(expected_sha256)
 }
 
 fn verify_format_header(format: ExportFormat, bytes: &[u8]) -> Result<(), String> {
@@ -476,12 +501,17 @@ fn verify_format_header(format: ExportFormat, bytes: &[u8]) -> Result<(), String
                 return Err("missing expected slice CSV header".to_string());
             }
         }
-        ExportFormat::HistorySvg => {
+        ExportFormat::ChartCsv => {
+            if !bytes.starts_with(b"series,x,y,bar_width,") {
+                return Err("missing expected chart CSV header".to_string());
+            }
+        }
+        ExportFormat::HistorySvg | ExportFormat::ChartSvg => {
             if !bytes.starts_with(b"<?xml") || !bytes.windows(4).any(|w| w == b"<svg") {
                 return Err("missing expected XML/SVG header".to_string());
             }
         }
-        ExportFormat::HistoryPng => {
+        ExportFormat::HistoryPng | ExportFormat::ChartPng => {
             const PNG_SIG: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
             if !bytes.starts_with(&PNG_SIG) {
                 return Err("missing PNG signature".to_string());
@@ -518,17 +548,26 @@ fn render_history_csv(outputs: &WorkflowOutputs) -> Vec<u8> {
     csv.into_bytes()
 }
 
-fn render_slice_csv(outputs: &WorkflowOutputs) -> Vec<u8> {
+fn render_slice_csv(slice: &SliceResult) -> Vec<u8> {
     let mut csv =
         String::from("polygon_index,cell_index,vertex_index,x,y,z,value,field,association,dtype\n");
-    let assoc = match outputs.slice.source_association {
-        Association::Point => "point",
-        Association::Cell => "cell",
+    let field = csv_escape(&slice.field_name);
+    let (assoc, dtype) = if slice.field_name.is_empty() {
+        ("", String::new())
+    } else {
+        let assoc = match slice.source_association {
+            Association::Point => "point",
+            Association::Cell => "cell",
+        };
+        (assoc, format!("{:?}", slice.source_dtype))
     };
-    let field = csv_escape(&outputs.slice.field_name);
-    let dtype = format!("{:?}", outputs.slice.source_dtype);
-    for (poly_idx, poly) in outputs.slice.polygons.iter().enumerate() {
-        for (v_idx, (pt, val)) in poly.points.iter().zip(poly.values.iter()).enumerate() {
+    for (poly_idx, poly) in slice.polygons.iter().enumerate() {
+        for (v_idx, pt) in poly.points.iter().enumerate() {
+            let value = poly
+                .values
+                .get(v_idx)
+                .copied()
+                .map_or_else(String::new, fmt_csv_f64);
             let _ = writeln!(
                 csv,
                 "{},{},{},{},{},{},{},{},{},{}",
@@ -538,7 +577,7 @@ fn render_slice_csv(outputs: &WorkflowOutputs) -> Vec<u8> {
                 fmt_csv_f64(pt[0]),
                 fmt_csv_f64(pt[1]),
                 fmt_csv_f64(pt[2]),
-                fmt_csv_f64(*val),
+                value,
                 field,
                 assoc,
                 dtype,
@@ -890,12 +929,46 @@ impl RgbCanvas {
     }
 }
 
+pub fn write_rgb_png(
+    path: &Path,
+    width: u32,
+    height: u32,
+    rgb: &[u8],
+    provenance: &ExportProvenance,
+) -> Result<(), ExportError> {
+    let expected = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(3));
+    if width == 0 || height == 0 || expected != Some(rgb.len()) {
+        return Err(ExportError::InvalidFigureSpec {
+            reason: "RGB buffer does not match its dimensions".into(),
+        });
+    }
+    crate::sidecar::write_atomic(path, &encode_png(width, height, 96, rgb, provenance)).map_err(
+        |source| ExportError::Io {
+            path: path.to_path_buf(),
+            source,
+        },
+    )
+}
+
 fn encode_png(
     width: u32,
     height: u32,
     dpi: u32,
     rgb: &[u8],
     provenance: &ExportProvenance,
+) -> Vec<u8> {
+    encode_png_with_labels(width, height, dpi, rgb, provenance, None)
+}
+
+fn encode_png_with_labels(
+    width: u32,
+    height: u32,
+    dpi: u32,
+    rgb: &[u8],
+    provenance: &ExportProvenance,
+    labels: Option<[&str; 3]>,
 ) -> Vec<u8> {
     let mut out = Vec::with_capacity(rgb.len() + 256);
     out.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
@@ -928,7 +1001,25 @@ fn encode_png(
         "Isogaze-Revision",
         &provenance.revision.to_string(),
     );
-    write_png_text(&mut out, "Isogaze-Source-SHA256", &provenance.source_sha256);
+    for (key, value) in [
+        ("Isogaze-Source-SHA256", provenance.source_sha256.as_str()),
+        ("Isogaze-Field", &provenance.field),
+        ("Isogaze-Association", provenance.association),
+    ] {
+        if !value.is_empty() {
+            write_png_text(&mut out, key, value);
+        }
+    }
+
+    if let Some([title, x_label, y_label]) = labels {
+        for (key, value) in [("Title", title), ("X axis", x_label), ("Y axis", y_label)] {
+            let value: String = value
+                .chars()
+                .filter(|ch| ch.is_ascii() && !ch.is_control())
+                .collect();
+            write_png_text(&mut out, key, &value);
+        }
+    }
 
     // Build unfiltered PNG scanlines (filter byte 0 + RGB row).
     let row_bytes = width as usize * 3;
@@ -951,8 +1042,15 @@ fn write_png_text(out: &mut Vec<u8>, keyword: &str, text: &str) {
     let mut payload = Vec::with_capacity(keyword.len() + 1 + text.len());
     payload.extend_from_slice(keyword.as_bytes());
     payload.push(0);
-    payload.extend_from_slice(text.as_bytes());
-    write_png_chunk(out, b"tEXt", &payload);
+    let text = text.replace('\0', "");
+    if text.is_ascii() {
+        payload.extend_from_slice(text.as_bytes());
+        write_png_chunk(out, b"tEXt", &payload);
+    } else {
+        payload.extend_from_slice(&[0; 4]);
+        payload.extend_from_slice(text.as_bytes());
+        write_png_chunk(out, b"iTXt", &payload);
+    }
 }
 
 fn write_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {

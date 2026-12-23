@@ -1,5 +1,6 @@
 mod agent_journal;
 mod beam_accuracy;
+mod boundary_flow;
 mod calculix;
 mod case;
 mod docker;
@@ -72,7 +73,10 @@ pub use proposal::{
     design_inputs,
 };
 pub use quality::AdmittedCase;
-pub use result_fields::{is_solver_result, read_solver_result};
+pub use result_fields::{
+    SolverView, is_solver_result, read_solver_result, read_solver_result_cancellable,
+    read_solver_view,
+};
 use serde::{Deserialize, Serialize};
 pub use solution::{Provenance, Solution, SolveResult, SolveSummary};
 pub use solved_dataset::SolvedDataset;

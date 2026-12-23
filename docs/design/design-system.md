@@ -1,93 +1,91 @@
 # Isogaze design system
 
-The viewport is the working surface. Docked tools sit around it like the controls of an instrument. Keep project, active field, quality and revision discoverable while the engineer changes settings. Use restrained form and precise feedback so repeated work feels quick. See the [research](research.md) and [screen layouts](screen-redesign.md).
+The 3D model is the only colorful thing in the window. Everything around it is neutral, quiet, and exact, like the body of a measuring instrument. Surfaces separate by small steps of lightness instead of heavy outlines, and every readout keeps its unit, exact value, and honest verification state.
 
 ## Grid and typography
 
-Use logical points and a 4-point grid. Use 4 between related elements, 8 between controls, 12 at panel edges and 16 before a new group. Keep docking edges and readout columns aligned. Default window composition is 1280 × 800 with a 248-point tool bay, 48-point command bar and 64-point transport console. At 720 × 640 the active pane occupies the full working width. Dock navigation is still labeled. User-resized panes reflow based on their own available width. Extend rows vertically for long evidence. Preserve the existing virtualization, stable row IDs and bounded fetch sizes.
+Use logical points on a 4-point grid: 4 between related elements, 8 between controls, 12 at panel edges, and 16 between distinct groups. Controls sit at 28 points high (`Metrics::CONTROL`) with a 4-point corner radius (`Metrics::CORNER`).
 
-| Role | Size | Use |
-| --- | ---: | --- |
-| Caption | 12 | Shortcuts, secondary metadata, axes and frames |
-| Body and control | 14 | Labels, fields, table rows and decisions |
-| Measurement | 14 mono | Values, times, identifiers and revisions |
-| Section | 16 | Group label |
-| Screen heading | 24–28 | Active work surface |
-| Precision display | 24–36 mono | Displayed time, probed value and verdict |
+`FontSet` loads the host system's native interface and monospace fonts at runtime without bundling or downloading third-party font files:
 
-Use flush-left labels and right-aligned comparable numbers. Align values on the decimal where precision is shared. Display a unit in the heading or beside each value. Keep significant digits and original units available in evidence. Monospace carries the value, sign and exponent. Prefer sentence case and reserve uppercase for short state readouts.
+- **macOS:** SF Pro (`SFNS.ttf`) and SF Mono (`SFNSMono.ttf`)
+- **Windows:** Segoe UI (`segoeui.ttf`) and Consolas (`consola.ttf`)
+- **Linux:** Inter, Noto Sans, DejaVu Sans, Liberation Sans, or Ubuntu, with DejaVu/Liberation Mono
+- **Fallback:** egui's bundled proportional and monospace fonts remain at the end of each font family chain so symbols and missing glyphs always render.
 
-`FontSet` is the single typography setting. The previews use egui's bundled proportional and monospace fonts. For an approved font package use **IBM Plex Sans** at 12 and 14 points in Regular, with 16–28 point headings in SemiBold. Use **IBM Plex Mono** Regular for 11–14 point ticks, values, units and IDs, and Medium for 24–36 point precision readouts. Keep the four TTFs and license together if packaged. [Sans Regular](https://github.com/IBM/plex/blob/master/packages/plex-sans/fonts/complete/ttf/IBMPlexSans-Regular.ttf), [Sans SemiBold](https://github.com/IBM/plex/blob/master/packages/plex-sans/fonts/complete/ttf/IBMPlexSans-SemiBold.ttf), [Mono Regular](https://github.com/IBM/plex/blob/master/packages/plex-mono/fonts/complete/ttf/IBMPlexMono-Regular.ttf), [Mono Medium](https://github.com/IBM/plex/blob/master/packages/plex-mono/fonts/complete/ttf/IBMPlexMono-Medium.ttf), [SIL OFL 1.1](https://github.com/IBM/plex/blob/master/LICENSE.txt)
+Three sizes and two weights cover normal use:
+
+| Role | Size | Font | Use |
+| --- | ---: | --- | --- |
+| Secondary / Caption | 11 | System sans / mono | Axis ticks, secondary metadata, shortcuts, legend sublabels |
+| Body / Control | 13 | System sans | Labels, buttons, fields, tree rows, table cells, dialogs |
+| Measurement | 13 | System mono | Tabular numbers, coordinates, limits, times, revisions |
+| Section / Title | 15 | System sans semibold | Pane titles, section headings, dialog headings |
+| Precision readout | 24 | System mono | Primary displayed time or probed value |
+
+Align labels flush-left and comparable numbers right-aligned on the decimal point using tabular monospace figures. Keep units beside values and exact unrounded values in tooltips and evidence tables.
 
 ## Palette
 
-Light is the intended default. Retain user-selectable Dark and System. Theme selection changes application chrome. Scientific maps, missing-data sentinel colors and plot series use separate data palettes and must carry legends, units, and text/table equivalents.
+Light is the default theme; Dark and System remain user-selectable. All chrome surfaces and neutral text are pure neutral grays with zero warm or cool tint (`R == G == B`), verified by unit test.
+
+One deep technical blue accent marks selection, keyboard focus, and the single primary action. Semantic green (`Pass`), amber (`Caution`), and red (`Fault`) appear only for real engineering states and are always paired with a word or icon. No gradients, drop shadows, glass fills, or pill shapes are used.
 
 | Token | Light | Dark | Use |
 | --- | --- | --- | --- |
-| Chassis | #ECE8DF | #181917 | Toolbar, tabs and task strip |
-| Panel | #F8F6EF | #22231F | Work area and widgets |
-| Field | #FFFDF8 | #191A17 | Inputs and data canvas |
-| Hover | #EEE9DE | #30312C | Pointer target |
-| Pressed | #E4DDCF | #383A34 | Momentary depression |
-| Selected | #EFE0D0 | #3B3029 | Selected control backing |
-| Ink | #22221F | #F1EEE4 | Main text and symbols |
-| Secondary | #534E46 | #C1BAAD | Context and metadata |
-| Divider | #C4BCAD | #484943 | Optional rules between already grouped regions |
-| Edge | #766C61 | #949084 | Required control and dialog outlines |
-| Accent | #8B3516 | #FFAB7C | Focus, selected marker and stale/unknown text |
-| Pass | #285640 | #9AD4B2 | Confirmed current pass text |
-| Fault | #8B2827 | #FFA29B | Failure and field errors |
+| `chassis` | `#EBEBEB` | `#1A1A1A` | Top toolbar, tab strip, status bar, table header |
+| `panel` | `#F5F5F5` | `#222222` | Docked panes, legend card, trust bar, dialogs |
+| `field` | `#FFFFFF` | `#161616` | Text inputs, plot canvas, primary button label on accent |
+| `hover` | `#E5E5E5` | `#2C2C2C` | Pointer hover surface |
+| `pressed` | `#DCDCDC` | `#353535` | Momentary active/pressed surface |
+| `selected` | `#E3EDF8` | `#1E3046` | Selected row, tab, or segment backing |
+| `ink` | `#1A1A1A` | `#F0F0F0` | Primary text and icons |
+| `secondary` | `#525252` | `#A8A8A8` | Secondary labels, units, inactive tabs, disabled text |
+| `divider` | `#D4D4D4` | `#383838` | 1-point structural rules, card borders, plot gridlines |
+| `edge` | `#6B6B6B` | `#858585` | Required control outlines, slider tracks, calibration ticks |
+| `accent` | `#0A5FB4` | `#6CB0F5` | Primary action fill, selection marker, keyboard focus ring |
+| `pass` | `#186638` | `#6BD492` | Verified current pass state |
+| `caution` | `#854D00` | `#F0B44C` | Out-of-date, warning, preview, or fallback notice |
+| `fault` | `#B42318` | `#F58B84` | Failed check, invalid input, or error state |
 
-Measured using the WCAG sRGB relative-luminance formula, with opaque colors and the lowest ratio across chassis, panel, field, hover, pressed and selected fills. The token test checks every listed pairing in both themes. Divider is an optional structural rule. Use Edge if the boundary is required to identify the control.
+Every foreground token (`ink`, `secondary`, `accent`, `pass`, `caution`, `fault`) meets WCAG 2.2 AA (`>= 4.5:1`) against all six chrome surfaces (`chassis`, `panel`, `field`, `hover`, `pressed`, `selected`) in both Light and Dark themes, and `edge` meets `>= 3.0:1` across all six surfaces. `design::theme::tests::semantic_foregrounds_meet_aa_across_surfaces` enforces this automatically.
 
-| Foreground | Light minimum | Dark minimum | Criterion |
-| --- | ---: | ---: | --- |
-| Ink | 11.80 | 9.92 | 4.5:1 |
-| Secondary | 6.10 | 5.98 | 4.5:1 |
-| Accent | 5.94 | 6.24 | 4.5:1 text and 3:1 indicator |
-| Pass | 6.23 | 6.82 | 4.5:1 |
-| Fault | 6.39 | 5.98 | 4.5:1 |
-| Edge | 3.80 | 3.61 | 3:1 |
+## 3D viewport background, axes, legend, and plots
 
-These measurements cover the token pairs. Assess rendered focus, control edges, chart accessibility and native disabled treatment separately. [WCAG 2.2, 1.4.1, 1.4.3 and 1.4.11](https://www.w3.org/TR/WCAG22/)
+- **3D background (`ViewportBackground`):** Defaults to **Auto** (`#CECECE` in Light, `#333333` in Dark — pure neutral grays with `R == G == B`) so both dark and light ends of every scientific color map remain visible, verified across all 13 `ColorMap::ALL` presets by `colormap_endpoints_stay_visible_on_neutral_3d_backgrounds`. Users can switch between **Auto**, **Gray** (`#C8C8C8` / `#333333`), **White** (`#FFFFFF`), and **Black** (`#000000`) from the `View` menu, and the choice is persisted across sessions.
+- **Axis triad:** Keeps the standard engineering X red, Y green, Z blue convention, adapting lightness to the active 3D background.
+- **Color map previews:** Every color map selector displays a 36 × 10 sampled swatch beside the preset name.
+- **Calibrated legend and trust line:** Joined into one quiet bottom-right card (`panel` fill, 1-point `divider` border, 4-point radius) sharing the same edges. The upper section displays the human-readable field name and unit, `"Log scale"` only when non-linear, a 32-step color bar, and calibrated min/max endpoints in a single unified notation using the interface font; the lower row separated by a 1-point `divider` displays the clickable trust state.
+- **Plots:** Rendered on a `field` canvas framed by `divider`, with 1-point `divider` gridlines, 11-point tabular monospace ticks in `secondary`, and crisp 1.5-point data strokes.
 
-## Controls
+## Hand-drawn icon set
 
-Use 28-point minimum targets on a 4-point grid. Give one context action a filled face, such as Run Exact in Pipeline. Quiet actions are text on a plain surface. Tool keys have a thin perimeter and a two-point base line. Dock tabs use reversed ink and field colors on the active tab. Leave the dock body borderless inside its outer bay divider. Secondary tabs use a thin selection line. Segments share a muted base. Tree rows have a leading selection bar, no box border, and a dedicated state column. Outlines identify text fields, standalone tool keys, draggable boundaries and blocking dialogs. Related viewport keys and selectors share one perimeter and use interior dividers. Disabled decision buttons retain an outlined face. Use 2-point inner focus strokes without layout movement. Use a 1-point keyline to separate an elevated palette or picker. Keep shadows off. Use a concise tooltip or persistent adjacent explanation if the action is unavailable. Loading keeps the last readable content with its currency label and acknowledges Cancel immediately where supported.
+Icons live in `design::icons` and are drawn in code as vector strokes on a 16-point grid with a 1.5-point stroke width (`paint_icon`). No emoji are used anywhere in the interface.
 
-| Component | Rest | Hover | Pressed | Focus | Selected or open | Disabled | Loading | Error |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Button/menu trigger | Verb and outline | Hover face | Pressed face | Inner ring | Underline or menu open state | Muted, unavailable in AX | Working label and repeat action blocked | Retry verb and reason nearby |
-| Tab/row | Text and optional divider | Hover face | Pressed face | Inner ring | Underline plus selected state | Explain unavailable pane/action | Leave title in place, show state inside | Keep tab available to read details |
-| Checkbox/toggle | Outline and label | Highlight face | Pressed face | Ring around control | Checkmark or explicit on/off text, checked state in AX | Muted and unavailable | Retain last value, disable changes | Label the reason beside control |
-| Input/number | Persistent label and field outline | Highlight boundary | Caret or drag begins | Ring, insertion and text selection cues | Highlight text range, visible caret | Keep readable or use read-only copyable value | Retain value, indicate pending validation | Inline text beside field, preserve value |
-| Select/combobox | Current option, name and disclosure | Hover face | Pressed face | Ring around trigger or active option | Open menu, checked choice | State unavailable reason | Keep previous option visible | Show unavailable value and repair |
-| Slider/time scrubber | Track, handle, exact field nearby | Emphasize handle | Drag without relayout | Ring and keyboard stepping | Mark requested tick, display true time separately | Show static dataset or blocked action | Show requested vs displayed time | Report seek failure and keep displayed sample |
-| Table/list | Left-aligned headers, bounded rows | Highlight activatable rows | Momentary pressed row | Ring and scroll into view | Marker and selected state | Static evidence stays readable | Preserve rows and show prior revision | Keep available columns and show reason |
-| Disclosure and dock separator | Label/chevron or grip boundary | Emphasize target | Pressed face or drag | Focus ring for keyboard path | Arrow orientation and expanded state | Surface layout/panel route in Commands | Retain panel open during load | Show diagnostic within panel |
+- **Filters:** `Slice`, `Contour`, `Clip`, `Streamlines`, `Threshold`, `Warp`, `Calculator`, `Probe`, `Surface`, `Volume`
+- **View & playback:** `FitView`, `ViewIso`, `ViewX`, `ViewY`, `ViewZ`, `Play`, `Pause`, `StepBack`, `StepForward`
+- **Tree & actions:** `EyeOpen`, `EyeClosed`, `ChevronRight`, `ChevronDown`, `Undo`, `Redo`, `Open`, `Save`, `Export`, `Run`, `Search`, `Settings`, `Close`, `Plus`, `Trash`
+- **Status:** `Check`, `Warning`, `Error`, `Info`
 
-Actions use click, Space/Enter on native widgets, and existing shortcuts. Readouts, status and empty states are static content and have no activation states. Interactive triggers retain native egui semantics. Reusable gallery specimens show forced visual states for inspection and do not change engineering data. Dialogs restore focus to their invoker. Popups and text editors keep their own keyboard input. Preserve existing quit and camera behavior as documented in the [action inventory](screen-redesign.md).
+Use `icon_label_button` when an icon accompanies a label in toolbars, menus, or lists. Use `icon_button` (minimum 28 × 28 hit target) when an icon stands alone, always providing a tooltip and an accessible name.
 
-## Scientific status, feedback and wording
+## Controls and focus
 
-The signature element is a calibrated rule shared by time, scene color range and probe. Major ticks carry real endpoint and interval labels. Minor ticks follow the subdivision, including 50 exact frame intervals at desktop width. The only accent on the rule is the live pointer. The time fader snaps to the nearest frame and steps a frame at a time on the keyboard. Preview and displayed positions need separate labels while a seek is pending. The color range keeps scientific palette bins distinct and locates the probe's value on the same scale as its legend. Do not substitute a moving pointer for a written readout. Keep exact values unbroken. Give value and unit a shared row, and move the whole row or widen its column when needed.
+- **Primary action (`ControlKind::Primary`):** Filled with `accent` and `field` text. Reserve for the single main action in a view.
+- **Ordinary actions (`ControlKind::Quiet`, `ControlKind::Key`):** Transparent at rest with no outline; `hover` fill and 1-point `divider` border appear on pointer hover, and `pressed` fill with `edge` border on press.
+- **Secondary actions (`ControlKind::Secondary`):** Quiet `field` fill with a 1-point `divider` border at rest and `edge` on hover.
+- **Segments (`ControlKind::Segment`):** Grouped on `chassis`; the active segment lifts to `field` with a 1-point `divider` border.
+- **Dock tabs:** Active tabs use `panel` fill and `ink` text to join the pane body seamlessly; inactive tabs sit on `chassis` in `secondary` text.
+- **Tree rows (`ControlKind::Tree`):** No box border; selected rows use `selected` backing and a 2-point `accent` bar on the left edge.
+- **Fields:** Quiet `field` fill with no heavy resting border; `accent` cursor and focus ring when active.
+- **Focus rings:** 2-point `accent` stroke (`focus_ring`) with zero layout shift and zero animation delay (`animation_time = 0.0`). Primary buttons draw an inner `field` contrast ring when focused.
 
-| Event | Feedback and timing |
-| --- | --- |
-| Press | Draw depression in the same input frame. Lift on release or cancel on pointer exit. Shift only the tool key's base line by one point. |
-| Commit | Accept once on release or keyboard activation. In the first subsequent frame show Working on the initiating control, the submitted revision in Tasks, and any prior output's currency. |
-| Run finished | On receipt of the matching terminal event update the result and status in the same frame. Show measured elapsed time. A non-blocking notice can remain for 4 seconds, with persistent details in Tasks. |
-| Approval | Mark the decision Working immediately after activation. Keep the proposal visible and prevent a second submission. Show Approved or the terminal error on receipt. Keep the approval distinct from the subsequent apply/run state. Retain full event details in the journal. |
+## Trust line and 3D handles
 
-Use zero-duration transitions for pointer, key, focus and verdict states. With reduced motion, keep the same geometry and timing of state changes. Present notices without movement, fades or pulse. No animation delays any expert action.
-
-Tables use a 32-point header and a 44-point data row in the example. Center baselines within each row and stripe its full extent. Keep quantity names single-line. Assign value, limit and unit separate cells with an anchor for the decimal point. Ranges retain their written form and align to their column edge. Reserve wrapping for reasons and evidence. At zoom and with real long values, reflow evidence into labeled records when the measured columns stop fitting. Never reduce text size to make evidence fit.
-
-Use a restrained heavier glyph treatment for section headings, field labels and table headers with the bundled font. Retain a single accessible text node for the emphasized label.
-
-Report **PASS** only when the pipeline positively proves the displayed verification document is current, including stage integrity, signatures, override, report identity and no unfinished work or unapplied approvals. Use **OUT OF DATE**, **UNKNOWN** or **REPORT ONLY** with a reason. Historical verdicts, when retained as evidence, must say which run they belong to. Never assign a display role from a verdict color alone. Show words and state/selection geometry. Keep report value, limit, unit and reason together, including at narrow widths.
-
-A proposal shows its complete old and new values, units, target and rationale before the approval controls in both render and focus order. Use one shared vertical scroll region for evidence and decision. Bind confirmation to the exact target and invalidate it when the target changes. Keep rejection and decision error feedback scoped to the proposal and project involved.
-
-Use action and reason phrasing such as “Open a dataset to see fields” and “Mesh request changed. Run the project to update results.” Empty states name the missing input and one next action. Partial states explain what is ready and what remains pending. Errors retain readable evidence and the recovery action. Announce important task transitions through assistive technology without announcing each counter update. Provide exact keyboard-readable values for picks, charts and legends. Verify real keyboard traversal, accessible names and roles, scale and screen-reader output before replacing the existing UI.
+- **Trust line (`paint_trust_line`):** Drawn beside the viewport legend as a quiet clickable bar showing the honest state of the displayed result:
+  - `Checked, up to date` (`Icon::Check`, `pass`) — only when verification passed and `ResultCurrency::Current` holds with no stale edits.
+  - `Not checked` (`Icon::Info`, `secondary`) — when no verification report or pipeline exists.
+  - `Out of date: <reason>` (`Icon::Warning`, `caution`) — when inputs changed or a prior completed run is shown.
+  - `Check failed: <reason>` (`Icon::Error`, `fault`) — when a current verification check failed.
+  - Clicking opens the verification evidence pane. It must never appear more certain than the underlying evidence.
+- **3D handles (`paint_viewport_handle`):** Interactive 28 × 28 hit-area handles for direct manipulation (slice, clip, seed line) with an axis indicator, `accent` highlight during hover/drag, and a live tabular value readout beside the handle that labels drag previews explicitly (`Preview`).

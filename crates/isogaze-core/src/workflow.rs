@@ -9,10 +9,11 @@ use std::time::SystemTime;
 use thiserror::Error;
 
 use crate::{
-    Association, Dataset, FieldRange,
+    Association, Dataset, FieldRange, VtkDtype,
     admission::{AdmissionError, ProductBudgets, SourceAdmission},
     catalog::{FieldCatalogEntry, VtuCatalog, catalog_vtu_ascii},
-    execution::{ExecutionError, ExecutionOutput, execute_graph},
+    execution::{ExecutionError, ExecutionOutput, Filtered, execute_graph_partial, first_failure},
+    filters::{FilterChain, STANDARD_IDS},
     graph::{CancellationToken, GraphError, GraphRevision, Node, NodeId, Operation},
     operators::{
         CellThreshold, ContourResult, OperatorError, ProbeResult, SliceResult, SurfaceResult,
@@ -23,7 +24,7 @@ use crate::{
         QualityMode, SliceSpec, SourceKind, ThresholdSpec, portable_relative_source_path,
         source_fingerprint,
     },
-    publication::{PublicationError, PublicationSink, PublishedSnapshot},
+    publication::{GraphOutputs, PublicationError, PublicationSink, PublishedSnapshot},
     vtk_series::{
         PointScalarHistory, PvdCatalog, ScalarHistorySample, SeriesError, TimeSeries,
         catalog_vtu_series, locate_series_frames, read_vtu_series,
@@ -140,12 +141,33 @@ pub struct WorkflowOutputs {
     pub display_field: String,
     pub display_association: Association,
     pub display_field_range: Option<FieldRange>,
-    pub surface: SurfaceResult,
-    pub slice: SliceResult,
-    pub contour: ContourResult,
-    pub threshold: CellThreshold,
-    pub probe: ProbeResult,
+    pub surface: Option<Filtered<SurfaceResult>>,
+    pub slice: Option<Filtered<SliceResult>>,
+    pub contour: Option<Filtered<ContourResult>>,
+    pub threshold: Option<Filtered<CellThreshold>>,
+    pub probe: Option<ProbeResult>,
     pub history: PointScalarHistory,
+    pub filters: GraphOutputs,
+}
+
+impl WorkflowOutputs {
+    pub fn graph_outputs(&self, dataset: Arc<Dataset>) -> GraphOutputs {
+        let mut graph = self.filters.clone();
+        let standard = [
+            self.surface.clone().map(ExecutionOutput::Surface),
+            self.slice.clone().map(ExecutionOutput::Slice),
+            self.contour.clone().map(ExecutionOutput::Contour),
+            self.threshold.clone().map(ExecutionOutput::Threshold),
+            self.probe.clone().map(ExecutionOutput::Probe),
+        ];
+        graph.insert(NodeId(1), ExecutionOutput::Source(dataset));
+        graph.extend(
+            STANDARD_IDS
+                .zip(standard)
+                .filter_map(|(id, output)| Some((NodeId(id), output?))),
+        );
+        graph
+    }
 }
 
 /// Typed errors returned by the Phase 03 workflow engine.
@@ -178,6 +200,8 @@ pub enum WorkflowError {
         frame_index: usize,
         frame_count: usize,
     },
+    #[error("{}", describe_failures(.0))]
+    PartialGraph(GraphOutputs),
     #[error("workflow graph produced unexpected output variants")]
     UnexpectedOutputs,
     #[error("workflow cancelled")]
@@ -384,6 +408,26 @@ fn preferred_scalar_field(dataset: &Dataset, association: Association) -> Option
         .map(|f| f.name.clone())
 }
 
+fn describe_failures(outputs: &GraphOutputs) -> String {
+    let count = outputs
+        .values()
+        .filter(|output| output.failure().is_some())
+        .count();
+    match first_failure(outputs) {
+        Some((id, failure)) if count == 1 => {
+            format!(
+                "Filter {} ({}) failed: {}",
+                id.0, failure.filter, failure.reason
+            )
+        }
+        Some((id, failure)) => format!(
+            "{count} workflow filters failed or were skipped. Filter {} ({}) failed: {}",
+            id.0, failure.filter, failure.reason
+        ),
+        None => "The workflow is incomplete".into(),
+    }
+}
+
 /// Builds the canonical typed DAG for a [`PreviewProject`] at a given `source_generation` and
 /// `revision`. Desktop and CLI both execute through this exact graph structure.
 pub fn build_workflow_graph(
@@ -391,56 +435,57 @@ pub fn build_workflow_graph(
     source_generation: u64,
     revision: u64,
 ) -> Result<GraphRevision, GraphError> {
-    GraphRevision::build(
-        revision,
-        vec![
-            Node {
-                id: NodeId(1),
-                operation: Operation::Source {
-                    generation: source_generation,
-                },
-                inputs: vec![],
+    let chain = FilterChain::of(project)?;
+    let mut nodes = vec![
+        Node {
+            id: NodeId(1),
+            operation: Operation::Source {
+                generation: source_generation,
             },
-            Node {
-                id: NodeId(2),
-                operation: Operation::Surface,
-                inputs: vec![NodeId(1)],
+            inputs: vec![],
+        },
+        Node {
+            id: NodeId(2),
+            operation: Operation::Surface,
+            inputs: vec![chain.input_of_standard_node(2)],
+        },
+        Node {
+            id: NodeId(3),
+            operation: Operation::Slice {
+                field: project.slice.field.clone(),
+                normal: project.slice.normal,
+                offset: project.slice.offset,
             },
-            Node {
-                id: NodeId(3),
-                operation: Operation::Slice {
-                    field: project.slice.field.clone(),
-                    normal: project.slice.normal,
-                    offset: project.slice.offset,
-                },
-                inputs: vec![NodeId(1)],
+            inputs: vec![chain.input_of_standard_node(3)],
+        },
+        Node {
+            id: NodeId(4),
+            operation: Operation::Contour {
+                field: project.contour.field.clone(),
+                value: project.contour.isovalue,
             },
-            Node {
-                id: NodeId(4),
-                operation: Operation::Contour {
-                    field: project.contour.field.clone(),
-                    value: project.contour.isovalue,
-                },
-                inputs: vec![NodeId(1)],
+            inputs: vec![chain.input_of_standard_node(4)],
+        },
+        Node {
+            id: NodeId(5),
+            operation: Operation::Threshold {
+                field: project.threshold.field.clone(),
+                minimum: project.threshold.minimum,
+                maximum: project.threshold.maximum,
             },
-            Node {
-                id: NodeId(5),
-                operation: Operation::Threshold {
-                    field: project.threshold.field.clone(),
-                    minimum: project.threshold.minimum,
-                    maximum: project.threshold.maximum,
-                },
-                inputs: vec![NodeId(1)],
+            inputs: vec![chain.input_of_standard_node(5)],
+        },
+        Node {
+            id: NodeId(6),
+            operation: Operation::Probe {
+                point: project.probe_point,
             },
-            Node {
-                id: NodeId(6),
-                operation: Operation::Probe {
-                    point: project.probe_point,
-                },
-                inputs: vec![NodeId(1)],
-            },
-        ],
-    )
+            inputs: vec![chain.input_of_standard_node(6)],
+        },
+    ];
+    nodes.retain(|node| !chain.leaves_out(node.id));
+    nodes.extend(chain.graph_nodes());
+    GraphRevision::build(revision, nodes)
 }
 
 /// Executes a validated [`PreviewProject`] against an [`OpenedSource`] at `revision`, checking
@@ -467,60 +512,60 @@ pub fn execute_workflow(
     let physical_time = source.frame_time(frame_index);
 
     let graph = build_workflow_graph(project, dataset.source_generation, revision)?;
-    let mut outputs = execute_graph(&graph, Arc::clone(&dataset), revision, cancellation).map_err(
-        |err| match err {
-            ExecutionError::Cancelled => WorkflowError::Cancelled,
-            other => WorkflowError::Execution(other),
-        },
-    )?;
+    let mut outputs = execute_graph_partial(&graph, Arc::clone(&dataset), revision, cancellation)
+        .map_err(|err| match err {
+        ExecutionError::Cancelled => WorkflowError::Cancelled,
+        other => WorkflowError::Execution(other),
+    })?;
 
-    let (
-        Some(ExecutionOutput::Surface(surface)),
-        Some(ExecutionOutput::Slice(slice)),
-        Some(ExecutionOutput::Contour(contour)),
-        Some(ExecutionOutput::Threshold(threshold)),
-        Some(ExecutionOutput::Probe(probe)),
-    ) = (
-        outputs.remove(&NodeId(2)),
-        outputs.remove(&NodeId(3)),
-        outputs.remove(&NodeId(4)),
-        outputs.remove(&NodeId(5)),
-        outputs.remove(&NodeId(6)),
-    )
-    else {
-        return Err(WorkflowError::UnexpectedOutputs);
+    if outputs.values().any(|output| output.failure().is_some()) {
+        return Err(WorkflowError::PartialGraph(outputs));
+    }
+
+    let surface = match outputs.remove(&NodeId(2)) {
+        Some(ExecutionOutput::Surface(surface)) => Some(surface),
+        None => None,
+        Some(_) => return Err(WorkflowError::UnexpectedOutputs),
     };
+    let slice = match outputs.remove(&NodeId(3)) {
+        Some(ExecutionOutput::Slice(slice)) => Some(slice),
+        None => None,
+        Some(_) => return Err(WorkflowError::UnexpectedOutputs),
+    };
+    let contour = match outputs.remove(&NodeId(4)) {
+        Some(ExecutionOutput::Contour(contour)) => Some(contour),
+        None => None,
+        Some(_) => return Err(WorkflowError::UnexpectedOutputs),
+    };
+    let threshold = match outputs.remove(&NodeId(5)) {
+        Some(ExecutionOutput::Threshold(threshold)) => Some(threshold),
+        None => None,
+        Some(_) => return Err(WorkflowError::UnexpectedOutputs),
+    };
+    let probe = match outputs.remove(&NodeId(6)) {
+        Some(ExecutionOutput::Probe(probe)) => Some(probe),
+        None => None,
+        Some(_) => return Err(WorkflowError::UnexpectedOutputs),
+    };
+    outputs.remove(&NodeId(1));
 
     if cancellation.is_cancelled() {
         return Err(WorkflowError::Cancelled);
     }
 
-    let history = match source {
-        OpenedSource::Series { series, .. } => series
-            .probe_point_scalar_history_cancellable(
-                &project.history_field,
-                project.probe_point,
-                cancellation,
-            )
-            .map_err(|err| match err {
-                SeriesError::Cancelled => WorkflowError::Cancelled,
-                other => WorkflowError::Series(other),
-            })?,
-        OpenedSource::Static { dataset, .. } => {
-            let probed = probe_point_scalar(dataset, &project.history_field, project.probe_point)?;
-            PointScalarHistory {
-                field_name: probed.field_name,
-                point: probed.point,
-                source_association: probed.source_association,
-                source_dtype: probed.source_dtype,
-                samples: vec![ScalarHistorySample {
-                    time: physical_time.unwrap_or(0.0),
-                    source_generation: dataset.source_generation,
-                    value: probed.interpolated_value,
-                }],
-            }
-        }
-    };
+    let history =
+        match read_history(project, source, physical_time, cancellation) {
+            Err(
+                WorkflowError::Operator(_) | WorkflowError::Series(SeriesError::Operator { .. }),
+            ) if probe.is_none() => PointScalarHistory {
+                field_name: project.history_field.clone(),
+                point: project.probe_point,
+                source_association: Association::Point,
+                source_dtype: VtkDtype::Float64,
+                samples: Vec::new(),
+            },
+            history => history?,
+        };
 
     if cancellation.is_cancelled() {
         return Err(WorkflowError::Cancelled);
@@ -547,6 +592,41 @@ pub fn execute_workflow(
         threshold,
         probe,
         history,
+        filters: outputs,
+    })
+}
+
+fn read_history(
+    project: &PreviewProject,
+    source: &OpenedSource,
+    physical_time: Option<f64>,
+    cancellation: &CancellationToken,
+) -> Result<PointScalarHistory, WorkflowError> {
+    Ok(match source {
+        OpenedSource::Series { series, .. } => series
+            .probe_point_scalar_history_cancellable(
+                &project.history_field,
+                project.probe_point,
+                cancellation,
+            )
+            .map_err(|err| match err {
+                SeriesError::Cancelled => WorkflowError::Cancelled,
+                other => WorkflowError::Series(other),
+            })?,
+        OpenedSource::Static { dataset, .. } => {
+            let probed = probe_point_scalar(dataset, &project.history_field, project.probe_point)?;
+            PointScalarHistory {
+                field_name: probed.field_name,
+                point: probed.point,
+                source_association: probed.source_association,
+                source_dtype: probed.source_dtype,
+                samples: vec![ScalarHistorySample {
+                    time: physical_time.unwrap_or(0.0),
+                    source_generation: dataset.source_generation,
+                    value: probed.interpolated_value,
+                }],
+            }
+        }
     })
 }
 

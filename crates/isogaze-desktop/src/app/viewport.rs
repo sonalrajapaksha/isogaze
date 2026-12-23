@@ -1,192 +1,47 @@
 use super::chrome::{panel_palette, ui_control};
+use super::slice_handle::SliceHandleEvent;
+use super::wording;
 use super::*;
-use crate::design::{Calibration, ControlKind, Metrics};
+use crate::design::{Calibration, ControlKind, Metrics, Theme, TrustState, paint_trust_row};
 
 impl DesktopTabViewer<'_> {
     pub(super) fn ui_viewport(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let palette = panel_palette(ui);
-        ui.horizontal_wrapped(|ui| {
-            if let Some(ds) = self.active_dataset {
-                let current_label = self
-                    .active_field
-                    .as_ref()
-                    .map(|(a, n)| {
-                        let _ = a;
-                        n.clone()
-                    })
-                    .unwrap_or_else(|| "None".to_string());
-                let field_resp = egui::ComboBox::from_id_salt("viewport_field_combo")
-                    .selected_text(current_label)
-                    .show_ui(ui, |ui| {
-                        for f in ds.fields.iter() {
-                            let label =
-                                format!("{} ({:?}, {}c)", f.name, f.association, f.components);
-                            let selected = self
-                                .active_field
-                                .as_ref()
-                                .is_some_and(|(a, n)| *a == f.association && n == &f.name);
-                            if ui.selectable_label(selected, label).clicked() {
-                                *self.active_field = Some((f.association, f.name.clone()));
-                                self.actions.rebuild_snapshot = true;
-                            }
-                        }
-                    })
-                    .response;
-                label_accesskit_node(ctx, field_resp.id, "Color field");
-                self.a11y.field_combo_node = describe_accesskit_node(ctx, field_resp.id);
-            }
 
-            let active_is_vector = self.active_dataset.is_some_and(|ds| {
-                self.active_field
-                    .as_ref()
-                    .and_then(|(a, n)| ds.field(*a, n))
-                    .is_some_and(|f| f.components > 1)
-            });
-            if active_is_vector {
-                let vec_resp = egui::ComboBox::from_id_salt("vector_display_combo")
-                    .selected_text(self.vector_display.label())
-                    .show_ui(ui, |ui| {
-                        for mode in [
-                            VectorDisplay::Magnitude,
-                            VectorDisplay::X,
-                            VectorDisplay::Y,
-                            VectorDisplay::Z,
-                        ] {
-                            if ui
-                                .selectable_value(self.vector_display, mode, mode.label())
-                                .changed()
-                            {
-                                self.actions.rebuild_snapshot = true;
-                            }
-                        }
-                    })
-                    .response;
-                label_accesskit_node(ctx, vec_resp.id, "Vector component");
-            }
+        let has_sampled_range = self
+            .render_snapshot
+            .is_some_and(|snap| snap.visible_color_range_is_sampled());
+        let has_stats_notice = self
+            .render_snapshot
+            .and_then(|snapshot| snapshot.field_stats.as_ref())
+            .is_some_and(|stats| stats.is_constant || stats.non_finite_count > 0);
 
-            let cm_resp = egui::ComboBox::from_id_salt("colormap_combo")
-                .selected_text(self.colormap.label())
-                .show_ui(ui, |ui| {
-                    for cm in [ColorMap::Viridis, ColorMap::Cividis, ColorMap::Coolwarm] {
-                        if ui.selectable_value(self.colormap, cm, cm.label()).changed() {
-                            self.actions.rebuild_snapshot = true;
-                        }
+        if has_sampled_range || has_stats_notice {
+            ui.horizontal_wrapped(|ui| {
+                if has_sampled_range {
+                    ui.weak("Visible range (preview)");
+                }
+                if let Some(stats) = self
+                    .render_snapshot
+                    .and_then(|snapshot| snapshot.field_stats.as_ref())
+                {
+                    if stats.is_constant {
+                        ui.colored_label(palette.caution, "Constant field");
                     }
-                })
-                .response;
-            label_accesskit_node(ctx, cm_resp.id, "Color map");
-            self.a11y.colormap_combo_node = describe_accesskit_node(ctx, cm_resp.id);
-
-            let rep_resp = egui::ComboBox::from_id_salt("rep_combo")
-                .selected_text(self.representation.label())
-                .show_ui(ui, |ui| {
-                    for rep in [
-                        RepresentationMode::Surface,
-                        RepresentationMode::SurfaceWithEdges,
-                        RepresentationMode::Wireframe,
-                        RepresentationMode::Points,
-                    ] {
-                        if ui
-                            .selectable_value(self.representation, rep, rep.label())
-                            .changed()
-                        {
-                            self.actions.mark_render_dirty = true;
-                        }
+                    if stats.non_finite_count > 0 {
+                        ui.colored_label(
+                            palette.fault,
+                            format!("{} non-finite values", stats.non_finite_count),
+                        );
                     }
-                })
-                .response;
-            label_accesskit_node(ctx, rep_resp.id, "Representation");
-            self.a11y.rep_combo_node = describe_accesskit_node(ctx, rep_resp.id);
-
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                if ui_control(ui, "Slice", ControlKind::Key, true).clicked() {
-                    self.actions.add_filter = Some("slice");
-                }
-                if ui_control(ui, "Reset [R]", ControlKind::Key, true).clicked() {
-                    self.actions.reset_camera = true;
-                }
-                if ui_control(ui, "Pick [P]", ControlKind::Key, true).clicked() {
-                    self.actions.pick_position = Some([0.5, 0.5]);
                 }
             });
-            ui.menu_button("View", |ui| {
-                if ui_control(
-                    ui,
-                    &format!("Cam: {} [C]", self.camera.mode.label()),
-                    ControlKind::Quiet,
-                    true,
-                )
-                .clicked()
-                {
-                    self.camera.mode = match self.camera.mode {
-                        CameraMode::Perspective => CameraMode::Orthographic,
-                        CameraMode::Orthographic => CameraMode::Perspective,
-                    };
-                    self.actions.mark_render_dirty = true;
-                }
-                if ui
-                    .checkbox(self.show_velocity_glyphs, "Glyphs [G]")
-                    .changed()
-                {
-                    self.actions.rebuild_snapshot = true;
-                }
-                if ui.checkbox(self.cut_open, "Cut open at slices").changed() {
-                    self.actions.rebuild_snapshot = true;
-                }
-                if ui
-                    .checkbox(self.contours_inside, "See contours inside")
-                    .changed()
-                {
-                    self.actions.rebuild_snapshot = true;
-                }
-
-                if ui.button("Cancel [X]").clicked() {
-                    self.actions.cancel_job = true;
-                }
-            });
-
-            let stride = self.render_snapshot.map_or(1, |s| s.decimation_stride);
-            ui.weak(if self.committed_quality == RenderQuality::Exact {
-                "Exact"
-            } else {
-                "Preview"
-            })
-            .on_hover_text(format!("Sampling stride: {stride}"));
-            if self.showing_last_completed {
-                ui.colored_label(palette.accent, "Last completed run");
-            } else if self.is_stale {
-                ui.colored_label(palette.accent, "VIEW OUT OF DATE")
-                    .on_hover_text(format!(
-                        "Showing committed rev {} (pending {} / draft)",
-                        self.committed_outputs.map_or(0, |s| s.revision),
-                        self.requested_quality.label(),
-                    ));
-            }
-            if !self.wgpu_available {
-                ui.colored_label(palette.fault, "Device fallback active");
-            }
-            if let Some(stats) = self
-                .render_snapshot
-                .and_then(|snapshot| snapshot.field_stats.as_ref())
-            {
-                if stats.is_constant {
-                    ui.colored_label(palette.accent, "Constant range");
-                }
-                if stats.non_finite_count > 0 {
-                    ui.colored_label(
-                        palette.fault,
-                        format!("NaN/Inf={} (magenta)", stats.non_finite_count),
-                    );
-                }
-            }
-        });
+        }
 
         if let Some(tex) = self.texture {
             let avail = ui.available_size().max(egui::vec2(120.0, 120.0));
             let resp = ui.add(
-                egui::Image::new((tex.id(), avail))
+                egui::Image::new((tex.id, avail))
                     .alt_text("VTK 3D viewport")
                     .sense(egui::Sense::click_and_drag()),
             );
@@ -195,47 +50,95 @@ impl DesktopTabViewer<'_> {
                 (resp.rect.width() * density).round().max(1.0) as usize,
                 (resp.rect.height() * density).round().max(1.0) as usize,
             ]);
+
+            let slice_event = if let Some(snapshot) = self.render_snapshot {
+                self.slice_drag.interact_and_paint(
+                    ui,
+                    resp.rect,
+                    snapshot,
+                    project_on_texture(self.camera, snapshot, tex.size, resp.rect),
+                    self.outline,
+                    palette,
+                )
+            } else {
+                SliceHandleEvent::None
+            };
+            match slice_event {
+                SliceHandleEvent::None => {}
+                SliceHandleEvent::DraggingPreview => {
+                    self.actions.run_quality = Some(RenderQuality::Preview);
+                }
+                SliceHandleEvent::CommittedExact => {
+                    self.actions.run_quality = Some(RenderQuality::Exact);
+                }
+            }
+
             if let Some(snap) = self.render_snapshot
                 && let Some(stats) = &snap.field_stats
-                && resp.rect.width() >= 240.0
-                && resp.rect.height() >= 120.0
+                && resp.rect.width() >= 248.0
+                && resp.rect.height() >= 140.0
             {
-                let origin = resp.rect.right_bottom() - egui::vec2(224.0, 86.0);
-                let box_rect = egui::Rect::from_min_size(origin, egui::vec2(210.0, 72.0));
+                let is_log = snap.color_domain.log;
+                let legend_h = if is_log { 86.0 } else { 72.0 };
+                let trust_h = Metrics::CONTROL;
+                let total_h = legend_h + trust_h;
+                let box_w = 224.0;
+                let origin = resp.rect.right_bottom() - egui::vec2(box_w + 12.0, total_h + 12.0);
+                let box_rect = egui::Rect::from_min_size(origin, egui::vec2(box_w, total_h));
                 let painter = ui.painter_at(resp.rect);
-                painter.rect_filled(box_rect, 0, palette.panel);
-                let left = origin.x + 10.0;
-                let width = 190.0;
-                let mut font = egui::TextStyle::Monospace.resolve(ui.style());
-                font.size = 12.0;
+                painter.rect(
+                    box_rect,
+                    Metrics::CORNER,
+                    palette.panel,
+                    egui::Stroke::new(1.0, palette.divider),
+                    egui::StrokeKind::Inside,
+                );
+                let left = origin.x + 12.0;
+                let width = box_w - 24.0;
+                let mut title_font = egui::TextStyle::Body.resolve(ui.style());
+                title_font.size = Metrics::BODY;
+                let small_font = egui::TextStyle::Small.resolve(ui.style());
+                let field_title = wording::field_display_name(&stats.field_name);
                 painter.text(
-                    origin + egui::vec2(10.0, 4.0),
+                    origin + egui::vec2(12.0, 8.0),
                     egui::Align2::LEFT_TOP,
-                    &stats.field_name,
-                    font.clone(),
+                    &field_title,
+                    title_font,
                     palette.ink,
                 );
-                painter.text(
-                    origin + egui::vec2(10.0, 19.0),
-                    egui::Align2::LEFT_TOP,
-                    format!("{:?} values, unit unknown", stats.association),
-                    font.clone(),
-                    palette.secondary,
-                );
-                for index in 0..24 {
-                    let t = index as f64 / 24.0;
-                    let rgb = map_scalar_color(t, 0.0, 1.0, snap.colormap);
-                    let start = left + width * index as f32 / 24.0;
+                let bar_y = if is_log {
+                    painter.text(
+                        origin + egui::vec2(12.0, 24.0),
+                        egui::Align2::LEFT_TOP,
+                        "Log scale",
+                        small_font.clone(),
+                        palette.secondary,
+                    );
+                    origin.y + 42.0
+                } else {
+                    origin.y + 28.0
+                };
+                let bar_rect =
+                    egui::Rect::from_min_size(egui::pos2(left, bar_y), egui::vec2(width, 8.0));
+                for index in 0..32 {
+                    let t = index as f64 / 31.0;
+                    let rgb = snap.scalar_color(snap.color_domain.value(t));
+                    let start = left + width * index as f32 / 32.0;
                     painter.rect_filled(
                         egui::Rect::from_min_size(
-                            egui::pos2(start, origin.y + 38.0),
-                            egui::vec2(width / 24.0, 7.0),
+                            egui::pos2(start, bar_rect.top()),
+                            egui::vec2(width / 32.0 + 0.5, bar_rect.height()),
                         ),
-                        0,
+                        0.0,
                         egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]),
                     );
                 }
-                let range = stats.max - stats.min;
+                painter.rect_stroke(
+                    bar_rect,
+                    0,
+                    egui::Stroke::new(1.0, palette.divider),
+                    egui::StrokeKind::Outside,
+                );
                 let pick = self
                     .last_pick
                     .as_ref()
@@ -246,42 +149,119 @@ impl DesktopTabViewer<'_> {
                     .and_then(|pick| pick.field_value_f64)
                     .filter(|value| value.is_finite());
                 let axis = egui::Rect::from_min_size(
-                    egui::pos2(left, origin.y + 47.0),
-                    egui::vec2(width, 24.0),
+                    egui::pos2(left, bar_rect.bottom() + 2.0),
+                    egui::vec2(width, 28.0),
                 );
-                let labels = crate::review_text::range_labels(stats.min, stats.max);
+                let [min, max] = snap.color_domain.range;
+                let labels = crate::review_text::range_labels(min, max);
                 Calibration::new(
                     1,
                     10,
-                    pick.filter(|_| range > 0.0)
-                        .map(|value| ((value - stats.min) / range) as f32)
+                    pick.filter(|_| min < max)
+                        .map(|value| snap.color_domain.fraction(value) as f32)
                         .unwrap_or(f32::NAN),
                 )
-                .paint(&painter, axis, palette, &[&labels[0], &labels[1]], font);
+                .paint(
+                    &painter,
+                    axis,
+                    palette,
+                    &[&labels[0], &labels[1]],
+                    small_font,
+                );
+
+                let trust_rect = egui::Rect::from_min_size(
+                    egui::pos2(box_rect.left() + 1.0, box_rect.top() + legend_h),
+                    egui::vec2(box_rect.width() - 2.0, trust_h - 1.0),
+                );
+                let trust_state = self.viewport_trust_state();
+                if paint_trust_row(ui, trust_rect, trust_state, palette).clicked() {
+                    self.actions.open_evidence = true;
+                }
             }
-            let [width, height] = tex.resolution();
+            self.ui_view_notes(ui, resp.rect);
+
+            if let Some(marker) = self.focus_marker.as_ref()
+                && let Some(snapshot) = self.render_snapshot
+                && let Some(position) =
+                    project_on_texture(self.camera, snapshot, tex.size, resp.rect)(marker.position)
+            {
+                let painter = ui.painter_at(resp.rect);
+                painter.circle_stroke(position, 8.0, (2.0, palette.accent));
+                painter.circle_filled(position, 2.5, palette.accent);
+                let font = egui::TextStyle::Small.resolve(ui.style());
+                let galley = painter.layout_no_wrap(marker.label.clone(), font, palette.ink);
+                let pill_min = position + egui::vec2(12.0, -galley.size().y * 0.5 - 3.0);
+                let pill =
+                    egui::Rect::from_min_size(pill_min, galley.size() + egui::vec2(10.0, 6.0));
+                painter.rect_filled(pill, 3.0, palette.panel);
+                painter.rect_stroke(pill, 3.0, (1.0, palette.accent), egui::StrokeKind::Inside);
+                painter.galley(pill_min + egui::vec2(5.0, 3.0), galley, palette.ink);
+                let dismiss = ui.interact(
+                    pill,
+                    ui.scope_id().with("dismiss key result marker"),
+                    egui::Sense::click(),
+                );
+                label_accesskit_node(ctx, dismiss.id, "Dismiss key result marker");
+                if dismiss.on_hover_text("Dismiss key result marker").clicked() {
+                    *self.focus_marker = None;
+                }
+            }
+
+            if let Some(world) = self
+                .chart_panel
+                .marker(self.source_path, self.active_dataset)
+                && let Some(snapshot) = self.render_snapshot
+                && let Some(position) =
+                    project_on_texture(self.camera, snapshot, tex.size, resp.rect)(world)
+            {
+                let painter = ui.painter_at(resp.rect);
+                painter.circle_stroke(position, 7.0, (5.0, palette.panel));
+                painter.circle_stroke(position, 7.0, (2.0, palette.ink));
+            }
+            if let Some(snapshot) = self.render_snapshot {
+                self.paint_steady_particles(
+                    ui,
+                    resp.rect,
+                    project_on_texture(self.camera, snapshot, tex.size, resp.rect),
+                );
+            }
+            let [width, height] = tex.size;
             if width >= 80 && height >= 80 {
-                let (_, axes) = crate::render::axis_markers(
+                let design_theme = if ui.visuals().dark_mode {
+                    Theme::Dark
+                } else {
+                    Theme::Light
+                };
+                let (triad_origin, axes) = crate::render::axis_markers(
                     self.camera,
                     width,
                     height,
-                    !ui.visuals().dark_mode,
+                    self.viewport_background.is_light(design_theme),
                 );
-                let mut font = egui::TextStyle::Monospace.resolve(ui.style());
-                font.size = Metrics::CAPTION;
+                let origin_pt = egui::pos2(
+                    resp.rect.left() + triad_origin[0] * resp.rect.width() / width as f32,
+                    resp.rect.top() + triad_origin[1] * resp.rect.height() / height as f32,
+                );
+                let font = egui::TextStyle::Small.resolve(ui.style());
                 let painter = ui.painter_at(resp.rect);
                 for (label, (end, color)) in ["X", "Y", "Z"].into_iter().zip(axes) {
-                    let point = egui::pos2(
+                    let tip = egui::pos2(
                         resp.rect.left() + end[0] * resp.rect.width() / width as f32,
                         resp.rect.top() + end[1] * resp.rect.height() / height as f32,
                     );
-                    let point = point.clamp(
-                        resp.rect.min + egui::vec2(4.0, 4.0),
-                        resp.rect.max - egui::vec2(4.0, 4.0),
+                    let delta = tip - origin_pt;
+                    let push = if delta.length_sq() > 1e-4 {
+                        delta.normalized() * 7.0
+                    } else {
+                        egui::Vec2::ZERO
+                    };
+                    let point = (tip + push).clamp(
+                        resp.rect.min + egui::vec2(8.0, 8.0),
+                        resp.rect.max - egui::vec2(8.0, 8.0),
                     );
                     painter.text(
                         point,
-                        egui::Align2::CENTER_BOTTOM,
+                        egui::Align2::CENTER_CENTER,
                         label,
                         font.clone(),
                         egui::Color32::from_rgb(color[0], color[1], color[2]),
@@ -289,8 +269,13 @@ impl DesktopTabViewer<'_> {
                 }
             }
             self.a11y.viewport_image_node = describe_accesskit_node(ctx, resp.id);
+            if let Some(note) = self.committed_outputs.and_then(|snapshot| {
+                super::filter_forms::exaggeration(self.outline, &snapshot.output)
+            }) {
+                super::filter_forms::picture_note(ui, resp.rect, &note, palette);
+            }
 
-            if resp.dragged() {
+            if !self.slice_drag.is_dragging() && resp.dragged() {
                 let delta = resp.drag_delta();
                 if delta != egui::Vec2::ZERO {
                     self.camera.orbit(delta.x * 0.01, delta.y * 0.01);
@@ -308,7 +293,8 @@ impl DesktopTabViewer<'_> {
                     self.actions.mark_render_dirty = true;
                 }
             }
-            if resp.clicked()
+            if !self.slice_drag.is_dragging()
+                && resp.clicked()
                 && let Some(pos) = resp.interact_pointer_pos()
             {
                 let rect = resp.rect;
@@ -318,8 +304,156 @@ impl DesktopTabViewer<'_> {
             }
         } else {
             ui.centered_and_justified(|ui| {
-                ui.label("Open a .vtu or .pvd dataset to render pressure / velocity fields");
+                ui.vertical_centered(|ui| {
+                    ui.add_space(ui.available_height() * 0.35);
+                    ui.label("Open a simulation result or project to view it in 3D.");
+                    ui.add_space(Metrics::GAP);
+                    if ui_control(ui, "Open…", ControlKind::Primary, true).clicked() {
+                        self.actions.open_modal = true;
+                    }
+                });
             });
         }
+    }
+
+    fn viewport_trust_state(&self) -> TrustState<'_> {
+        trust_state_for_verification(
+            self.showing_last_completed,
+            verification_for_view(self.verification_panel, self.shown_project),
+        )
+    }
+}
+
+pub(super) fn verification_for_view<'a>(
+    panel: &'a crate::verification_panel::VerificationPanelState,
+    project: Option<&Path>,
+) -> Option<&'a crate::verification_panel::ShownReport> {
+    let project = project?;
+    (panel.project_path.as_deref() == Some(project))
+        .then_some(panel.shown.as_ref())
+        .flatten()
+}
+
+pub(super) fn project_on_texture(
+    camera: &Camera,
+    snapshot: &RenderSnapshot,
+    texture_size: [usize; 2],
+    rect: egui::Rect,
+) -> impl Fn([f64; 3]) -> Option<egui::Pos2> {
+    let size = texture_size.map(|side| side.max(1) as f32);
+    let project = crate::render::world_projection(camera, snapshot, size);
+    let scale = egui::vec2(rect.width() / size[0], rect.height() / size[1]);
+    move |world| {
+        let [x, y] = project(world)?;
+        Some(rect.min + egui::vec2(x * scale.x, y * scale.y))
+    }
+}
+
+pub(super) fn trust_state_for_verification(
+    showing_last_completed: bool,
+    shown: Option<&crate::verification_panel::ShownReport>,
+) -> TrustState<'_> {
+    if showing_last_completed {
+        return TrustState::OutOfDate("last completed run");
+    }
+    let Some(shown) = shown else {
+        return TrustState::NotChecked("");
+    };
+    match (&shown.currency, &shown.report) {
+        (isogaze_pipeline::ResultCurrency::Current, Ok(report)) => match report.verdict {
+            isogaze_verify::Verdict::Pass => TrustState::CheckedCurrent,
+            isogaze_verify::Verdict::Fail => TrustState::Failed("verification failed"),
+            isogaze_verify::Verdict::Warn => TrustState::CheckedWithWarnings(""),
+            isogaze_verify::Verdict::NotApplicable => TrustState::NotChecked("no checks apply"),
+        },
+        (isogaze_pipeline::ResultCurrency::OutOfDate(reason), _) => {
+            TrustState::OutOfDate(reason.as_str())
+        }
+        (isogaze_pipeline::ResultCurrency::Unknown(reason), _) => {
+            TrustState::NotChecked(reason.as_str())
+        }
+        (isogaze_pipeline::ResultCurrency::NoPipeline, _) => TrustState::NotChecked("no pipeline"),
+        (_, Err(_)) => TrustState::NotChecked("report unreadable"),
+    }
+}
+
+#[cfg(test)]
+mod trust_tests {
+    use super::*;
+    use isogaze_verify::{Coverage, ResultIdentity, ResultKind, SolverProvenance};
+
+    fn sample_report(verdict: isogaze_verify::Verdict) -> isogaze_verify::VerificationReport {
+        isogaze_verify::VerificationReport {
+            schema_version: 1,
+            kind: ResultKind::SimpleFoamLaminarDuct,
+            result: ResultIdentity {
+                id: "test".into(),
+                source_sha256: "0".repeat(64),
+                source_generation: 1,
+                supporting_sha256: Default::default(),
+            },
+            provenance: SolverProvenance {
+                case_id: "demo".into(),
+                solver_version: "1".into(),
+            },
+            verdict,
+            checks: vec![],
+            coverage: Coverage {
+                not_applicable_checks: vec![],
+                limitations: vec![],
+            },
+            plots: vec![],
+            mesh_quality_override: None,
+        }
+    }
+
+    #[test]
+    fn review_4_an_unrelated_result_does_not_inherit_a_passing_report() {
+        let mut panel = crate::verification_panel::VerificationPanelState::default();
+        let project = PathBuf::from("checked.json");
+        panel.apply_report(
+            project.clone(),
+            Ok(sample_report(isogaze_verify::Verdict::Pass)),
+            isogaze_pipeline::ResultCurrency::Current,
+        );
+        assert!(verification_for_view(&panel, Some(&project)).is_some());
+        assert!(verification_for_view(&panel, None).is_none());
+        assert!(verification_for_view(&panel, Some(Path::new("unrelated.json"))).is_none());
+    }
+
+    #[test]
+    fn review_28_overlays_follow_the_stretched_software_texture() {
+        let app = crate::app::inside::tests::opened("f-cube.vtu");
+        let snapshot = app.render_snapshot.as_ref().unwrap();
+        let rect = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(1600.0, 700.0));
+        let point = [0.1, 0.75, 0.8];
+        let [x, y] =
+            crate::render::world_projection(&app.camera, snapshot, [560., 400.])(point).unwrap();
+        let expected = rect.min + egui::vec2(x * rect.width() / 560.0, y * rect.height() / 400.0);
+        let projected = project_on_texture(&app.camera, snapshot, [560, 400], rect)(point).unwrap();
+        assert!(
+            projected.distance(expected) < 0.001,
+            "{projected:?} versus {expected:?}"
+        );
+    }
+
+    #[test]
+    fn filter_edits_do_not_change_trust_state_but_a_changed_case_does() {
+        let current = Some(crate::verification_panel::ShownReport {
+            currency: isogaze_pipeline::ResultCurrency::Current,
+            report: Ok(sample_report(isogaze_verify::Verdict::Pass)),
+        });
+        assert_eq!(
+            trust_state_for_verification(false, current.as_ref()),
+            TrustState::CheckedCurrent
+        );
+        let stale_case = Some(crate::verification_panel::ShownReport {
+            currency: isogaze_pipeline::ResultCurrency::OutOfDate("the inlet speed changed".into()),
+            report: Ok(sample_report(isogaze_verify::Verdict::Pass)),
+        });
+        assert_eq!(
+            trust_state_for_verification(false, stale_case.as_ref()),
+            TrustState::OutOfDate("the inlet speed changed")
+        );
     }
 }

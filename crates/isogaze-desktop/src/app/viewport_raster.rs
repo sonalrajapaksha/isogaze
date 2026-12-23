@@ -1,4 +1,9 @@
 use super::*;
+use crate::render::{
+    ViewStyle, draw_axes,
+    gpu::{GpuError, GpuRenderer, SETTLED_SAMPLES},
+    hash_bytes, pick_primitive, render_view,
+};
 
 const MAX_PIXELS: usize = 4_000_000;
 const LEGACY_SIZE: [usize; 2] = [560, 400];
@@ -6,7 +11,86 @@ const LARGE_SCENE: usize = 900_000;
 const MOTION_FRAME_LIMIT: Duration = Duration::from_millis(12);
 const SHARPEN_AFTER: Duration = Duration::from_millis(80);
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct ViewTexture {
+    pub(super) id: egui::TextureId,
+    pub(super) size: [usize; 2],
+}
+
+pub(super) struct GpuView {
+    renderer: GpuRenderer,
+    window: eframe::egui_wgpu::RenderState,
+    texture: Option<egui::TextureId>,
+    samples: u32,
+}
+
+impl GpuView {
+    pub(super) fn new(window: &eframe::egui_wgpu::RenderState) -> Result<Self, GpuError> {
+        Ok(Self {
+            renderer: GpuRenderer::new(
+                &window.adapter,
+                window.device.clone(),
+                window.queue.clone(),
+            )?,
+            window: window.clone(),
+            texture: None,
+            samples: 0,
+        })
+    }
+
+    fn draw(
+        &mut self,
+        snapshot: &Arc<RenderSnapshot>,
+        camera: &Camera,
+        style: &ViewStyle,
+        size: [usize; 2],
+        restarts: bool,
+    ) -> Result<ViewTexture, GpuError> {
+        let is_new_target = !self.renderer.has_size(size);
+        if restarts || is_new_target {
+            self.samples = 0;
+        }
+        self.renderer.draw(
+            snapshot,
+            camera,
+            style,
+            size,
+            self.samples..self.samples + 1,
+        )?;
+        self.samples += 1;
+        let output = self
+            .renderer
+            .output()
+            .ok_or_else(|| GpuError::Device("nothing was drawn".into()))?;
+        let mut shown = self.window.renderer.write();
+        let id = match self.texture {
+            Some(id) => {
+                if is_new_target {
+                    shown.update_egui_texture_from_wgpu_texture(
+                        &self.window.device,
+                        output,
+                        eframe::wgpu::FilterMode::Linear,
+                        id,
+                    );
+                }
+                id
+            }
+            None => shown.register_native_texture(
+                &self.window.device,
+                output,
+                eframe::wgpu::FilterMode::Linear,
+            ),
+        };
+        self.texture = Some(id);
+        Ok(ViewTexture { id, size })
+    }
+}
+
 pub(super) struct ViewportRaster {
+    pub(super) gpu: Option<GpuView>,
+    pub(super) shown: Option<ViewTexture>,
+    pub(super) software_reason: Option<String>,
+    pub(super) drawn_pixels: usize,
     pub(super) physical_size: [usize; 2],
     pub(super) last_motion: Option<Instant>,
     last_draw_time: Duration,
@@ -14,11 +98,16 @@ pub(super) struct ViewportRaster {
     last_draw_moving: bool,
     last_target_size: [usize; 2],
     theme: Option<egui::Theme>,
+    background: Option<[u8; 4]>,
 }
 
 impl Default for ViewportRaster {
     fn default() -> Self {
         Self {
+            gpu: None,
+            shown: None,
+            software_reason: None,
+            drawn_pixels: 0,
             physical_size: LEGACY_SIZE,
             last_motion: None,
             last_draw_time: Duration::ZERO,
@@ -26,11 +115,20 @@ impl Default for ViewportRaster {
             last_draw_moving: false,
             last_target_size: LEGACY_SIZE,
             theme: None,
+            background: None,
         }
     }
 }
 
-fn cap_pixels([width, height]: [usize; 2]) -> [usize; 2] {
+impl ViewportRaster {
+    pub(super) fn sharpening_due(&self) -> Option<Duration> {
+        self.last_motion
+            .map(|motion| SHARPEN_AFTER.saturating_sub(motion.elapsed()))
+            .filter(|until| !until.is_zero())
+    }
+}
+
+pub(super) fn cap_pixels([width, height]: [usize; 2]) -> [usize; 2] {
     let width = width.clamp(1, MAX_PIXELS);
     let height = height.clamp(1, MAX_PIXELS);
     if width.saturating_mul(height) <= MAX_PIXELS {
@@ -47,38 +145,141 @@ impl DesktopApp {
     pub fn viewport_dimensions(&self) -> ([usize; 2], [usize; 2]) {
         (
             self.viewport_raster.physical_size,
-            [self.fb.width, self.fb.height],
+            self.viewport_raster
+                .shown
+                .map_or([self.fb.width, self.fb.height], |shown| shown.size),
         )
     }
 
     pub(super) fn refresh_texture(&mut self, ctx: &egui::Context) {
-        self.draw_viewport_texture(ctx, false);
+        if self.viewport_raster.gpu.is_some() && !self.draw_on_graphics_card(ctx) {
+            self.render_dirty = true;
+        }
+        if self.viewport_raster.gpu.is_none() {
+            self.draw_viewport_texture(ctx, false);
+        }
+        self.trace_view(ctx);
     }
 
     pub(super) fn pick_viewport(&mut self, ctx: &egui::Context, position: [f32; 2]) {
+        let Some(snapshot) = self.render_snapshot.clone() else {
+            return;
+        };
+        let at = |size: [usize; 2]| {
+            std::array::from_fn(|axis| {
+                ((position[axis] * size[axis] as f32) as usize).min(size[axis].saturating_sub(1))
+            })
+        };
+        let style = self.view_style(ctx.theme(), false);
+        let size = cap_pixels(self.viewport_raster.physical_size);
+        if let Some(gpu) = &mut self.viewport_raster.gpu {
+            match gpu
+                .renderer
+                .pick(&snapshot, &self.camera, &style, size, at(size))
+            {
+                Ok(primitive) => {
+                    self.last_pick =
+                        primitive.and_then(|primitive| pick_primitive(&snapshot, primitive));
+                    return;
+                }
+                Err(error) => self.use_software(&error),
+            }
+        }
         self.draw_viewport_texture(ctx, true);
-        if let Some(snapshot) = &self.render_snapshot {
-            let x = (position[0] * self.fb.width as f32) as usize;
-            let y = (position[1] * self.fb.height as f32) as usize;
-            self.last_pick = self.fb.pick(snapshot, x, y);
+        let [x, y] = at([self.fb.width, self.fb.height]);
+        self.last_pick = self.fb.pick(&snapshot, x, y);
+    }
+
+    fn use_software(&mut self, error: &GpuError) {
+        self.viewport_raster.gpu = None;
+        self.viewport_raster.shown = None;
+        self.viewport_raster.software_reason = Some(error.to_string());
+        self.render_dirty = true;
+        self.wgpu_available = false;
+    }
+
+    pub(super) fn view_style(&self, theme: egui::Theme, moving: bool) -> ViewStyle {
+        let design_theme = match theme {
+            egui::Theme::Dark => crate::design::Theme::Dark,
+            egui::Theme::Light => crate::design::Theme::Light,
+        };
+        ViewStyle {
+            representation: self.representation,
+            opacity: self.inside.whole,
+            lighting: self.picture_view.lighting,
+            background: self.viewport_background.rgba(design_theme),
+            moving,
+            ..ViewStyle::default()
+        }
+    }
+
+    fn draw_on_graphics_card(&mut self, ctx: &egui::Context) -> bool {
+        let Some(snapshot) = self.render_snapshot.clone() else {
+            return true;
+        };
+        let theme = ctx.theme();
+        let sharpening_due = self.viewport_raster.sharpening_due();
+        let moving = sharpening_due.is_some();
+        let size = cap_pixels(self.viewport_raster.physical_size);
+        let style = self.view_style(theme, moving);
+        let raster = &mut self.viewport_raster;
+        let Some(gpu) = &mut raster.gpu else {
+            return false;
+        };
+        let restarts = self.render_dirty
+            || raster.shown.is_none()
+            || raster.theme != Some(theme)
+            || raster.background != Some(style.background)
+            || raster.last_target_size != size
+            || raster.last_draw_moving != moving;
+        if let Some(until) = sharpening_due {
+            ctx.request_repaint_after(until);
+        }
+        if !restarts && (moving || gpu.samples >= SETTLED_SAMPLES) {
+            return true;
+        }
+        match gpu.draw(&snapshot, &self.camera, &style, size, restarts) {
+            Ok(shown) => {
+                raster.shown = Some(shown);
+                raster.theme = Some(theme);
+                raster.background = Some(style.background);
+                raster.last_target_size = size;
+                raster.last_draw_moving = moving;
+                self.render_dirty = false;
+                if !moving && gpu.samples < SETTLED_SAMPLES {
+                    ctx.request_repaint();
+                }
+                if self.smoke_mode
+                    && let Ok(pixels) = gpu.renderer.read_pixels()
+                {
+                    self.last_fb_hash = hash_bytes(&pixels);
+                    raster.drawn_pixels = pixels
+                        .chunks(4)
+                        .filter(|pixel| **pixel != style.background)
+                        .count();
+                }
+                true
+            }
+            Err(error) => {
+                self.use_software(&error);
+                false
+            }
         }
     }
 
     fn draw_viewport_texture(&mut self, ctx: &egui::Context, pick: bool) {
+        let theme = ctx.theme();
+        let settled = self.view_style(theme, false);
         let Some(snapshot) = &self.render_snapshot else {
             return;
         };
         let raster = &mut self.viewport_raster;
-        let theme = ctx.theme();
         let full_size = if snapshot.triangles.len() >= LARGE_SCENE {
             LEGACY_SIZE
         } else {
             cap_pixels(raster.physical_size)
         };
-        let sharpening_due = raster
-            .last_motion
-            .map(|motion| SHARPEN_AFTER.saturating_sub(motion.elapsed()))
-            .filter(|until| !until.is_zero());
+        let sharpening_due = raster.sharpening_due();
         let moving_preview = !pick && sharpening_due.is_some();
         if !moving_preview {
             raster.motion_scale = 1.0;
@@ -94,6 +295,7 @@ impl DesktopApp {
         if !self.render_dirty
             && self.texture.is_some()
             && raster.theme == Some(theme)
+            && raster.background == Some(settled.background)
             && raster.last_target_size == full_size
             && raster.last_draw_moving == moving_preview
         {
@@ -109,20 +311,13 @@ impl DesktopApp {
         let [width, height] =
             full_size.map(|side| ((side as f64 * raster.motion_scale).round() as usize).max(1));
         self.fb.resize(width, height);
-        let palette = match theme {
-            egui::Theme::Dark => crate::design::Theme::Dark.palette(),
-            egui::Theme::Light => crate::design::Theme::Light.palette(),
-        };
-        let color = palette.field;
         let started = Instant::now();
-        render_on_background(
-            snapshot,
-            &self.camera,
-            self.representation,
-            &mut self.fb,
-            [color.r(), color.g(), color.b()],
-            moving_preview,
-        );
+        let style = ViewStyle {
+            moving: moving_preview,
+            ..settled
+        };
+        render_view(snapshot, &self.camera, &style, &mut self.fb);
+        draw_axes(&mut self.fb, &self.camera, style.has_light_background());
         let image = egui::ColorImage::from_rgb([width, height], &self.fb.rgb);
         match &mut self.texture {
             Some(texture) => texture.set(image, egui::TextureOptions::LINEAR),
@@ -134,13 +329,19 @@ impl DesktopApp {
                 ))
             }
         }
+        raster.shown = self.texture.as_ref().map(|texture| ViewTexture {
+            id: texture.id(),
+            size: texture.resolution(),
+        });
         raster.last_draw_time = started.elapsed();
         raster.last_draw_moving = moving_preview;
         raster.last_target_size = full_size;
         if self.smoke_mode {
             self.last_fb_hash = self.fb.fnv1a_hash();
+            raster.drawn_pixels = self.fb.rasterized_pixels;
         }
         raster.theme = Some(theme);
+        raster.background = Some(settled.background);
         self.render_dirty = false;
     }
 }

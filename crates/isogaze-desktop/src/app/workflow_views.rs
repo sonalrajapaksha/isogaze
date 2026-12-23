@@ -2,6 +2,13 @@ use super::*;
 
 impl DesktopTabViewer<'_> {
     pub(super) fn ui_plot(&mut self, ui: &mut egui::Ui) {
+        self.ui_field_charts(ui);
+        if self.active_dataset.is_some()
+            && self.committed_workflow.is_none()
+            && self.time_series.is_none()
+        {
+            return;
+        }
         let hook_ctx = HookContext {
             source_path: self.source_path,
             opened_source: self.opened_source,
@@ -25,7 +32,7 @@ impl DesktopTabViewer<'_> {
             return;
         }
         ui.heading("Linked Plot");
-        ui.label("Interactive charts and brushing are unavailable for this workflow.");
+        ui.label("No workflow history has been computed.");
         if let Some(series) = self.time_series {
             ui.separator();
             ui.strong(format!(

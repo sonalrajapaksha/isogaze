@@ -7,17 +7,25 @@ use thiserror::Error;
 pub mod adapter;
 pub mod admission;
 pub mod autosave;
+mod bounded_xml;
 pub mod catalog;
+pub mod chart;
 pub mod confinement;
 pub mod execution;
 pub mod export;
+pub mod filters;
+pub mod flow;
 pub mod footprint;
+pub mod formats;
+pub mod formula;
 pub mod gpu;
 pub mod graph;
+mod graph_memory;
 pub mod journal;
 pub mod multiblock_cache;
 mod multiblock_index;
 pub mod operators;
+pub mod partition;
 pub mod project;
 pub mod project_lock;
 pub mod publication;
@@ -36,7 +44,18 @@ pub mod workflow;
 
 pub const SCHEMA_VERSION: u32 = 1;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    schemars::JsonSchema,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum Association {
     Point,
     Cell,
@@ -226,6 +245,10 @@ pub enum DataError {
     CellCountMismatch,
     #[error("unsupported VTK cell type {0}")]
     UnsupportedCellType(u8),
+    #[error(
+        "quadratic VTK cell type {0} requires higher-order geometry and fields, which Isogaze cannot preserve in a linear dataset"
+    )]
+    QuadraticCellType(u8),
     #[error("VTK cell type {cell_type} has {actual} points, expected {expected}")]
     InvalidCellArity {
         cell_type: u8,
@@ -296,6 +319,7 @@ impl Dataset {
                 12 => Some(8), // hexahedron
                 13 => Some(6), // wedge
                 14 => Some(5), // pyramid
+                quadratic @ 21..=27 => return Err(DataError::QuadraticCellType(quadratic)),
                 other => return Err(DataError::UnsupportedCellType(other)),
             };
             if expected.is_some_and(|n| arity != n) || (cells.types[cell_index] == 4 && arity < 2) {

@@ -121,7 +121,7 @@ pub struct CoreWorkflowHooks {
 impl Default for CoreWorkflowHooks {
     fn default() -> Self {
         Self {
-            project_path: "target/isogaze-desktop-preview.isogaze.json".to_string(),
+            project_path: String::new(),
             export_dir: "target/isogaze-desktop-exports".to_string(),
             export_prefix: "phase03".to_string(),
             export_history_csv: true,
@@ -328,12 +328,17 @@ impl DesktopHooks for CoreWorkflowHooks {
             );
         }
 
-        if let Some(snap) = ctx.workflow_outputs {
-            let slice = &snap.output.slice;
+        if let Some(snap) = ctx.workflow_outputs
+            && let Some(slice) = &snap.output.slice
+        {
             let range = slice.value_range();
             let mean = slice.area_weighted_mean();
             ui.separator();
-            ui.strong(format!("Committed slice · {}", slice.field_name,));
+            if slice.field_name.is_empty() {
+                ui.strong("Committed slice");
+            } else {
+                ui.strong(format!("Committed slice · {}", slice.field_name));
+            }
             ui.horizontal_wrapped(|ui| {
                 ui.label(format!("{} polygons", slice.polygons.len()));
                 plot_readout(ui, "Area", Some(slice.area));
@@ -393,8 +398,13 @@ impl DesktopHooks for CoreWorkflowHooks {
                     ui.separator();
                     ui.strong("Workflow Operators (Parity with `isogaze` CLI)");
                     ui.horizontal_wrapped(|ui| {
-                        field_label(ui, "Slice field:", egui::vec2(104.0, Metrics::CONTROL));
-                        ui.text_edit_singleline(&mut proj.slice.field);
+                        let label = field_label(
+                            ui,
+                            "Optional scalar summary",
+                            egui::vec2(150.0, Metrics::CONTROL),
+                        );
+                        ui.text_edit_singleline(&mut proj.slice.field)
+                            .labelled_by(label.id);
                     });
                     ui.horizontal_wrapped(|ui| {
                         field_label(ui, "Normal:", egui::vec2(104.0, Metrics::CONTROL));
@@ -504,31 +514,39 @@ impl DesktopHooks for CoreWorkflowHooks {
                         "Committed Workflow Outputs (rev {})",
                         snap.revision
                     ));
-                    ui.monospace(format!(
-                        "Surface: {} faces, area={:.6}",
-                        o.surface.faces.len(),
-                        o.surface.total_area
-                    ));
-                    ui.monospace(format!(
-                        "Slice '{}': {} polys, area={:.6}, mean={:?}",
-                        o.slice.field_name,
-                        o.slice.polygons.len(),
-                        o.slice.area,
-                        o.slice.area_weighted_mean()
-                    ));
-                    ui.monospace(format!(
-                        "Contour '{}'={:.3}: {} polys, area={:.6}",
-                        o.contour.field_name,
-                        o.contour.isovalue,
-                        o.contour.polygons.len(),
-                        o.contour.area
-                    ));
-                    ui.monospace(format!(
-                        "Threshold '{}': {} cells (skipped_nan={})",
-                        o.threshold.field_name,
-                        o.threshold.selected_cell_indices.len(),
-                        o.threshold.skipped_non_finite
-                    ));
+                    if let Some(surface) = &o.surface {
+                        ui.monospace(format!(
+                            "Surface: {} faces, area={:.6}",
+                            surface.faces.len(),
+                            surface.total_area
+                        ));
+                    }
+                    if let Some(slice) = &o.slice {
+                        ui.monospace(format!(
+                            "Slice '{}': {} polys, area={:.6}, mean={:?}",
+                            slice.field_name,
+                            slice.polygons.len(),
+                            slice.area,
+                            slice.area_weighted_mean()
+                        ));
+                    }
+                    if let Some(contour) = &o.contour {
+                        ui.monospace(format!(
+                            "Contour '{}'={:.3}: {} polys, area={:.6}",
+                            contour.field_name,
+                            contour.isovalue,
+                            contour.polygons.len(),
+                            contour.area
+                        ));
+                    }
+                    if let Some(threshold) = &o.threshold {
+                        ui.monospace(format!(
+                            "Threshold '{}': {} cells (skipped_nan={})",
+                            threshold.field_name,
+                            threshold.selected_cell_indices.len(),
+                            threshold.skipped_non_finite
+                        ));
+                    }
                     ui.monospace(format!(
                         "History '{}': {} samples, sample_mean={:?}, time_mean={:?}",
                         o.history.field_name,
@@ -545,10 +563,23 @@ impl DesktopHooks for CoreWorkflowHooks {
                     ui.text_edit_singleline(&mut self.project_path);
                 });
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Save Project Atomic").clicked() {
-                        actions.push(HookAction::SaveProjectTo(PathBuf::from(
-                            self.project_path.trim(),
-                        )));
+                    let reason = if ctx.dataset.is_none() {
+                        Some("Open a dataset or solved project before saving")
+                    } else if ctx.workflow_project.is_none() {
+                        Some("Projects cannot reopen this kind of source. Its filters cannot be saved")
+                    } else {
+                        None
+                    };
+                    if ui.add_enabled(reason.is_none(), egui::Button::new("Save Project Atomic"))
+                        .on_disabled_hover_text(reason.unwrap_or_default())
+                        .clicked()
+                    {
+                        let path = if ctx.opened_source.is_some() {
+                            self.project_path.trim()
+                        } else {
+                            ""
+                        };
+                        actions.push(HookAction::SaveProjectTo(PathBuf::from(path)));
                     }
                     if ui.button("Safe Reopen & Run").clicked() {
                         actions.push(HookAction::ReopenProjectFrom(PathBuf::from(
@@ -837,11 +868,29 @@ mod tests {
 
         let token = CancellationToken::default();
         let exact_out = execute_workflow(&loaded.project, &source, 1, &token).unwrap();
-        assert!((exact_out.surface.total_area - 18.0).abs() < 1e-12);
-        assert!((exact_out.slice.area - 4.0).abs() < 1e-12);
-        assert!((exact_out.slice.area_weighted_mean().unwrap() - 128.0).abs() < 1e-12);
-        assert!((exact_out.contour.area - 1.0).abs() < 1e-12);
-        assert_eq!(exact_out.threshold.selected_cell_indices.len(), 8);
+        assert!((exact_out.surface.as_ref().unwrap().total_area - 18.0).abs() < 1e-12);
+        assert!((exact_out.slice.as_ref().unwrap().area - 4.0).abs() < 1e-12);
+        assert!(
+            (exact_out
+                .slice
+                .as_ref()
+                .unwrap()
+                .area_weighted_mean()
+                .unwrap()
+                - 128.0)
+                .abs()
+                < 1e-12
+        );
+        assert!((exact_out.contour.as_ref().unwrap().area - 1.0).abs() < 1e-12);
+        assert_eq!(
+            exact_out
+                .threshold
+                .as_ref()
+                .unwrap()
+                .selected_cell_indices
+                .len(),
+            8
+        );
         assert!((exact_out.history.time_weighted_mean().unwrap() - 121.75).abs() < 1e-12);
 
         // Exact export succeeds for Exact outputs and writes 4 verified artifacts.

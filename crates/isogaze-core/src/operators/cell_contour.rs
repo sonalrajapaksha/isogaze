@@ -1,15 +1,12 @@
 use super::{
-    ContourPolygon, ContourResult, OperatorError, add, cell_shape::solid_cells, cross, dot,
-    finite_value, lerp3, lookup_scalar_point_field, norm, scale, sub,
+    ContourPolygon, ContourResult, OperatorError, add,
+    cell_shape::solid_cells,
+    contour_scalar_field, cross,
+    derived::{Blend, DerivedMesh},
+    dot, finite_value, lerp3, lookup_scalar_point_field, norm, scale, sub,
 };
 use crate::Dataset;
 use std::collections::HashSet;
-
-const POINTS_PER_PIECE: usize = 4;
-const VEC_GROWTH: usize = 2;
-const PEAK_BYTES_PER_PIECE: u64 = (VEC_GROWTH
-    * (size_of::<ContourPolygon>() + 2 * POINTS_PER_PIECE * size_of::<[f64; 3]>()))
-    as u64;
 
 #[derive(Clone, Copy)]
 struct Corner {
@@ -23,12 +20,26 @@ pub fn contour_cells(
     scalar_point_field: &str,
     isovalue: f64,
 ) -> Result<ContourResult, OperatorError> {
+    contour_cells_into(
+        dataset,
+        scalar_point_field,
+        isovalue,
+        &mut DerivedMesh::default(),
+    )
+}
+
+pub(super) fn contour_cells_into(
+    dataset: &Dataset,
+    scalar_point_field: &str,
+    isovalue: f64,
+    mesh: &mut DerivedMesh,
+) -> Result<ContourResult, OperatorError> {
     if !isovalue.is_finite() {
         return Err(OperatorError::NonFiniteParameter {
             parameter: "isovalue",
         });
     }
-    let field = lookup_scalar_point_field(dataset, scalar_point_field)?;
+    let field = contour_scalar_field(dataset, scalar_point_field)?;
     let mut polygons = Vec::new();
     let mut shared_faces = HashSet::new();
     let mut range: Option<(f64, f64)> = None;
@@ -52,12 +63,13 @@ pub fn contour_cells(
             below |= corner.value <= isovalue;
         }
         if above && below {
-            for tetrahedron in tetrahedra(&corners, shape.faces) {
+            for tetrahedron in tetrahedra(&corners, |corner| corner.id, shape.faces) {
                 let face = face_on_surface(&tetrahedron, isovalue);
                 if face.is_some_and(|face| shared_faces.contains(&face)) {
                     continue;
                 }
-                if let Some(polygon) = cross_section(cell_index, tetrahedron, isovalue) {
+                if let Some((polygon, blends)) = cross_section(cell_index, tetrahedron, isovalue) {
+                    mesh.polygon(blends, cell_index);
                     polygons.push(polygon);
                     shared_faces.extend(face);
                 }
@@ -91,16 +103,13 @@ pub fn contour_cells(
     })
 }
 
-pub(crate) fn contour_peak_bytes(
-    dataset: &Dataset,
-    scalar_point_field: &str,
-    isovalue: f64,
-) -> u64 {
-    let Ok(field) = lookup_scalar_point_field(dataset, scalar_point_field) else {
-        return 0;
-    };
-    let pieces: u64 = solid_cells(&dataset.cells)
+pub(crate) fn contour_pieces(dataset: &Dataset, field: &str, isovalue: f64) -> u64 {
+    let field = lookup_scalar_point_field(dataset, field).ok();
+    solid_cells(&dataset.cells)
         .filter(|(_, _, ids)| {
+            let Some(field) = field else {
+                return true;
+            };
             let reaches = |side: f64| {
                 ids.iter().any(|&id| {
                     field
@@ -111,33 +120,37 @@ pub(crate) fn contour_peak_bytes(
             };
             reaches(1.0) && reaches(-1.0)
         })
-        .map(|(_, _, ids)| match ids.len() {
-            4 => 1,
-            5 => 2,
-            6 => 3,
-            _ => 6,
-        })
-        .sum();
-    pieces.saturating_mul(PEAK_BYTES_PER_PIECE)
+        .map(|(_, _, ids)| tetrahedron_count(ids.len()))
+        .sum()
 }
 
-fn tetrahedra<'a>(
-    corners: &'a [Corner],
+pub(crate) fn tetrahedron_count(corners: usize) -> u64 {
+    match corners {
+        4 => 1,
+        5 => 2,
+        6 => 3,
+        _ => 6,
+    }
+}
+
+pub(super) fn tetrahedra<'a, T: Copy>(
+    corners: &'a [T],
+    id: impl Fn(&T) -> u64 + Copy + 'a,
     faces: &'static [&'static [usize]],
-) -> impl Iterator<Item = [Corner; 4]> + 'a {
+) -> impl Iterator<Item = [T; 4]> + 'a {
     let apex = corners
         .iter()
         .copied()
-        .min_by_key(|corner| corner.id)
+        .min_by_key(|corner| id(corner))
         .expect("a solid cell has corners");
     faces
         .iter()
-        .filter(move |face| face.iter().all(|&index| corners[index].id != apex.id))
+        .filter(move |face| face.iter().all(|&index| id(&corners[index]) != id(&apex)))
         .flat_map(move |face| {
             let first = face
                 .iter()
                 .enumerate()
-                .min_by_key(|&(_, &index)| corners[index].id)
+                .min_by_key(|&(_, &index)| id(&corners[index]))
                 .map_or(0, |(position, _)| position);
             let around = move |step: usize| corners[face[(first + step) % face.len()]];
             (2..face.len()).map(move |last| [apex, around(0), around(last - 1), around(last)])
@@ -159,13 +172,13 @@ fn cross_section(
     cell_index: usize,
     tetrahedron: [Corner; 4],
     isovalue: f64,
-) -> Option<ContourPolygon> {
+) -> Option<(ContourPolygon, Vec<Blend>)> {
     let touches_from_above = face_on_surface(&tetrahedron, isovalue).is_some()
         && tetrahedron.iter().any(|corner| corner.value > isovalue);
     let (above, below): (Vec<Corner>, Vec<Corner>) = tetrahedron.into_iter().partition(|corner| {
         corner.value > isovalue || (corner.value == isovalue && !touches_from_above)
     });
-    let mut points = match (above.as_slice(), below.as_slice()) {
+    let mut blends = match (above.as_slice(), below.as_slice()) {
         ([one], others) | (others, [one]) => others
             .iter()
             .map(|other| crossing(*one, *other, isovalue))
@@ -175,6 +188,18 @@ fn cross_section(
             .to_vec(),
         _ => return None,
     };
+    let mut points: Vec<_> = blends
+        .iter()
+        .map(|blend: &Blend| {
+            let [from, to] = blend.ends.map(|end| {
+                tetrahedron
+                    .iter()
+                    .find(|corner| corner.id == end)
+                    .map_or([0.0; 3], |corner| corner.position)
+            });
+            lerp3(from, to, blend.share)
+        })
+        .collect();
     let mean = |corners: &[Corner]| {
         let sum = corners
             .iter()
@@ -193,22 +218,26 @@ fn cross_section(
     });
     if dot(doubled_area, upward) < 0.0 {
         points.reverse();
+        blends.reverse();
         doubled_area = scale(doubled_area, -1.0);
     }
     let length = norm(doubled_area);
-    (length > 0.0).then(|| ContourPolygon {
-        cell_index,
-        points,
-        area: 0.5 * length,
-        gradient: gradient(&tetrahedron).unwrap_or_default(),
-        unit_normal: scale(doubled_area, 1.0 / length),
+    (length > 0.0).then(|| {
+        let polygon = ContourPolygon {
+            cell_index,
+            points,
+            area: 0.5 * length,
+            gradient: gradient(&tetrahedron).unwrap_or_default(),
+            unit_normal: scale(doubled_area, 1.0 / length),
+        };
+        (polygon, blends)
     })
 }
 
-fn crossing(a: Corner, b: Corner, isovalue: f64) -> [f64; 3] {
+fn crossing(a: Corner, b: Corner, isovalue: f64) -> Blend {
     let (from, to) = if a.id < b.id { (a, b) } else { (b, a) };
     let share = (isovalue - from.value) / (to.value - from.value);
-    lerp3(from.position, to.position, share)
+    Blend::between(from.id, to.id, share)
 }
 
 fn gradient([origin, a, b, c]: &[Corner; 4]) -> Option<[f64; 3]> {
@@ -229,7 +258,11 @@ fn gradient([origin, a, b, c]: &[Corner; 4]) -> Option<[f64; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Association, CellBlock, Field, NumericBuffer};
+    use crate::{
+        Association, CellBlock, Field, NumericBuffer,
+        execution::estimate_graph_peak_bytes,
+        graph::{GraphRevision, Node, NodeId, Operation},
+    };
     use std::collections::HashMap;
 
     fn grid(kind: u8, across: usize, size: f64, value: impl Fn([f64; 3]) -> f64) -> Dataset {
@@ -492,9 +525,29 @@ mod tests {
                     .iter()
                     .map(|polygon| polygon.points.capacity() * size_of::<[f64; 3]>())
                     .sum::<usize>();
-            let estimate = contour_peak_bytes(&mesh, "f", 0.5);
+            let graph = |value| {
+                let node = |id, operation, inputs| Node {
+                    id: NodeId(id),
+                    operation,
+                    inputs,
+                };
+                let contour = Operation::Contour {
+                    field: "f".into(),
+                    value,
+                };
+                GraphRevision::build(
+                    1,
+                    vec![
+                        node(1, Operation::Source { generation: 1 }, vec![]),
+                        node(2, contour, vec![NodeId(1)]),
+                    ],
+                )
+                .unwrap()
+            };
+            let least = estimate_graph_peak_bytes(&graph(9.0), &mesh);
+            let estimate = estimate_graph_peak_bytes(&graph(0.5), &mesh) - least;
             assert!(held as u64 <= estimate, "{kind}: {held} {estimate}");
-            assert_eq!(contour_peak_bytes(&mesh, "f", 9.0), 0);
+            assert_eq!(contour_pieces(&mesh, "f", 9.0), 0);
         }
     }
 }

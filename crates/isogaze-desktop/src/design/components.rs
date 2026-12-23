@@ -71,13 +71,34 @@ impl Control<'_> {
                     visuals.disabled_alpha = 1.0;
                     widget.noninteractive.weak_bg_fill = colors.chassis;
                 }
-                let outlined = matches!(kind, ControlKind::Key | ControlKind::Secondary)
-                    || (kind == ControlKind::Primary && !enabled);
-                let (base_fill, edge) = match kind {
-                    ControlKind::Primary if primary => (colors.accent, Stroke::NONE),
-                    _ if outlined => (colors.field, Stroke::new(1.0, colors.edge)),
-                    ControlKind::Segment => (colors.chassis, Stroke::NONE),
-                    _ => (egui::Color32::TRANSPARENT, Stroke::NONE),
+                let outlined =
+                    kind == ControlKind::Secondary || (kind == ControlKind::Primary && !enabled);
+                let (base_fill, rest_stroke, hover_stroke) = match kind {
+                    ControlKind::Primary if primary => (colors.accent, Stroke::NONE, Stroke::NONE),
+                    _ if outlined => (
+                        colors.field,
+                        Stroke::new(1.0, colors.divider),
+                        Stroke::new(1.0, colors.edge),
+                    ),
+                    ControlKind::Segment => (
+                        if selected {
+                            colors.field
+                        } else {
+                            colors.chassis
+                        },
+                        if selected {
+                            Stroke::new(1.0, colors.divider)
+                        } else {
+                            Stroke::NONE
+                        },
+                        Stroke::new(1.0, colors.divider),
+                    ),
+                    ControlKind::Key | ControlKind::Quiet => (
+                        egui::Color32::TRANSPARENT,
+                        Stroke::NONE,
+                        Stroke::new(1.0, colors.divider),
+                    ),
+                    _ => (egui::Color32::TRANSPARENT, Stroke::NONE, Stroke::NONE),
                 };
                 widget.inactive.weak_bg_fill = match phase {
                     ControlPhase::Pressed if primary => colors.ink,
@@ -85,10 +106,21 @@ impl Control<'_> {
                     ControlPhase::Pressed if !primary => colors.pressed,
                     _ => base_fill,
                 };
-                widget.inactive.bg_stroke = edge;
-                widget.hovered.bg_stroke = edge;
-                widget.active.bg_stroke = edge;
-                widget.noninteractive.bg_stroke = if outlined { edge } else { Stroke::NONE };
+                widget.inactive.bg_stroke = match phase {
+                    ControlPhase::Hover | ControlPhase::Pressed if !primary => hover_stroke,
+                    _ => rest_stroke,
+                };
+                widget.hovered.bg_stroke = hover_stroke;
+                widget.active.bg_stroke = if primary {
+                    Stroke::NONE
+                } else {
+                    Stroke::new(1.0, colors.edge)
+                };
+                widget.noninteractive.bg_stroke = if outlined {
+                    Stroke::new(1.0, colors.divider)
+                } else {
+                    Stroke::NONE
+                };
                 if primary {
                     widget.hovered.weak_bg_fill = colors.accent;
                     widget.active.weak_bg_fill = colors.ink;
@@ -104,7 +136,9 @@ impl Control<'_> {
                     .wrap_mode(egui::TextWrapMode::Extend)
                     .min_size(Vec2::splat(Metrics::CONTROL));
                 if !enabled && outlined {
-                    button = button.fill(colors.chassis).stroke(edge);
+                    button = button
+                        .fill(colors.chassis)
+                        .stroke(Stroke::new(1.0, colors.divider));
                 }
                 if kind == ControlKind::Tree {
                     button = button.truncate();
@@ -112,15 +146,6 @@ impl Control<'_> {
                 ui.add_enabled(enabled, button)
             })
             .inner;
-        if kind == ControlKind::Key && enabled {
-            let baseline = response.rect.bottom() - 2.0;
-            let pressed = response.is_pointer_button_down_on() || phase == ControlPhase::Pressed;
-            ui.painter().hline(
-                (response.rect.left() + 2.0)..=(response.rect.right() - 2.0),
-                if pressed { baseline - 1.0 } else { baseline },
-                Stroke::new(if pressed { 1.0 } else { 2.0 }, colors.edge),
-            );
-        }
         if selected {
             if kind == ControlKind::Tree {
                 ui.painter().vline(
@@ -128,8 +153,8 @@ impl Control<'_> {
                     response.rect.y_range(),
                     Stroke::new(2.0, colors.accent),
                 );
-            } else {
-                let edge = response.rect.left_bottom() + egui::vec2(4.0, -3.0);
+            } else if kind != ControlKind::Segment {
+                let edge = response.rect.left_bottom() + egui::vec2(4.0, -2.0);
                 ui.painter().hline(
                     edge.x..=(response.rect.right() - 4.0),
                     edge.y,
@@ -158,6 +183,152 @@ pub fn focus_ring(ui: &Ui, response: &Response, colors: Palette) {
     if response.has_focus() {
         paint_focus(ui, response.rect.expand(2.0), colors);
     }
+}
+
+pub fn quiet_menu_button<R>(
+    ui: &mut Ui,
+    title: impl Into<egui::WidgetText>,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> egui::InnerResponse<Option<R>> {
+    let colors = Palette::for_ui(ui);
+    let label_text: egui::WidgetText = title.into();
+    let combined = format!("{}  ▾", label_text.text());
+    ui.scope(|ui| {
+        let widgets = &mut ui.visuals_mut().widgets;
+        widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+        widgets.inactive.bg_stroke = Stroke::NONE;
+        widgets.hovered.bg_stroke = Stroke::new(1.0, colors.divider);
+        ui.menu_button(combined, |ui| {
+            let inner_widgets = &mut ui.visuals_mut().widgets;
+            inner_widgets.inactive.bg_fill = colors.field;
+            inner_widgets.inactive.weak_bg_fill = colors.field;
+            inner_widgets.inactive.bg_stroke = Stroke::new(Metrics::DIVIDER, colors.edge);
+            inner_widgets.hovered.bg_stroke = Stroke::new(Metrics::DIVIDER, colors.edge);
+            add_contents(ui)
+        })
+    })
+    .inner
+}
+
+pub fn menu_item(
+    ui: &mut Ui,
+    label: impl Into<egui::WidgetText>,
+    shortcut: &str,
+    enabled: bool,
+    checked: Option<bool>,
+) -> Response {
+    let colors = Palette::for_ui(ui);
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = egui::vec2(Metrics::GAP, Metrics::UNIT);
+        let widgets = &mut ui.visuals_mut().widgets;
+        for style in [
+            &mut widgets.inactive,
+            &mut widgets.hovered,
+            &mut widgets.active,
+            &mut widgets.open,
+        ] {
+            style.bg_stroke = Stroke::NONE;
+            style.expansion = 0.0;
+        }
+        widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+        widgets.inactive.bg_fill = egui::Color32::TRANSPARENT;
+        let mut item = egui::Button::new(label)
+            .min_size(egui::vec2(ui.available_width(), Metrics::CONTROL - 2.0))
+            .stroke(Stroke::NONE);
+        if !shortcut.is_empty() {
+            item = item.shortcut_text(shortcut);
+        }
+        if let Some(checked) = checked {
+            item = item.selected(checked);
+        }
+        let response = ui.add_enabled(enabled, item);
+        focus_ring(ui, &response, colors);
+        response
+    })
+    .inner
+}
+
+pub fn segmented_control<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    colors: Palette,
+    current: &mut T,
+    options: &[(T, &str)],
+) -> bool {
+    let mut changed = false;
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let height = Metrics::CONTROL - 4.0;
+    let widths: Vec<f32> = options
+        .iter()
+        .map(|&(_, label)| {
+            let w = ui
+                .painter()
+                .layout_no_wrap(label.to_owned(), font.clone(), colors.ink)
+                .size()
+                .x;
+            (w + 16.0).max(48.0)
+        })
+        .collect();
+    let total_w: f32 = widths.iter().sum::<f32>() + 2.0 * options.len().saturating_sub(1) as f32;
+    egui::Frame::new()
+        .fill(colors.chassis)
+        .stroke(Stroke::new(1.0, colors.divider))
+        .corner_radius(Metrics::CORNER)
+        .inner_margin(egui::Margin::same(2))
+        .show(ui, |ui| {
+            ui.allocate_ui_with_layout(
+                Vec2::new(total_w, height),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for (&(value, label), &width) in options.iter().zip(&widths) {
+                        let active = *current == value;
+                        let fg = if active { colors.ink } else { colors.secondary };
+                        let galley =
+                            ui.painter()
+                                .layout_no_wrap(label.to_owned(), font.clone(), fg);
+                        let (rect, resp) =
+                            ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::click());
+                        let fill = if active {
+                            colors.field
+                        } else if resp.is_pointer_button_down_on() {
+                            colors.pressed
+                        } else if resp.hovered() {
+                            colors.hover
+                        } else {
+                            egui::Color32::TRANSPARENT
+                        };
+                        let stroke = if active {
+                            Stroke::new(1.0, colors.divider)
+                        } else {
+                            Stroke::NONE
+                        };
+                        if fill != egui::Color32::TRANSPARENT || stroke != Stroke::NONE {
+                            ui.painter().rect(
+                                rect,
+                                egui::CornerRadius::same(3),
+                                fill,
+                                stroke,
+                                StrokeKind::Inside,
+                            );
+                        }
+                        let text_pos = egui::pos2(
+                            rect.center().x - galley.size().x * 0.5,
+                            rect.center().y - galley.size().y * 0.5,
+                        );
+                        ui.painter().galley(text_pos, galley, fg);
+                        resp.widget_info(|| {
+                            egui::WidgetInfo::selected(egui::Role::RadioButton, true, active, label)
+                        });
+                        focus_ring(ui, &resp, colors);
+                        if resp.clicked() && !active {
+                            *current = value;
+                            changed = true;
+                        }
+                    }
+                },
+            );
+        });
+    changed
 }
 
 pub fn checking_notice(ui: &mut Ui, text: &str) {
@@ -235,8 +406,8 @@ impl<'a> Notice<'a> {
         let (ink, detail) = match self {
             Self::Current(Verdict::Pass) => (colors.pass, "Current result"),
             Self::Current(Verdict::Fail) => (colors.fault, "Current result"),
-            Self::Current(Verdict::Inconclusive) => (colors.accent, "Current result"),
-            Self::OutOfDate(reason) | Self::Unknown(reason) => (colors.accent, reason),
+            Self::Current(Verdict::Inconclusive) => (colors.caution, "Current result"),
+            Self::OutOfDate(reason) | Self::Unknown(reason) => (colors.caution, reason),
             Self::Error(reason) => (colors.fault, reason),
             Self::NoPipeline(reason) | Self::Loading(reason) | Self::Empty(reason) => {
                 (colors.secondary, reason)
@@ -271,8 +442,8 @@ pub fn time_slider(
     enabled: bool,
 ) -> Response {
     ui.scope(|ui| {
-        ui.spacing_mut().slider_rail_height = Metrics::UNIT;
-        ui.visuals_mut().widgets.inactive.bg_fill = colors.edge;
+        ui.spacing_mut().slider_rail_height = 2.0;
+        ui.visuals_mut().widgets.inactive.bg_fill = colors.divider;
         let response = ui.add_enabled(enabled, slider);
         focus_ring(ui, &response, colors);
         response

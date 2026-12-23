@@ -7,18 +7,28 @@ use std::sync::{
     mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError},
 };
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+use crate::{
+    Association,
+    flow::{Seeds, TraceOptions},
+    operators::{Calculator, Clip, Derivative, OperatorError, Warp},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NodeId(pub u64);
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, JsonSchema, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Operation {
     Source {
         generation: u64,
     },
     Surface,
     Slice {
+        #[serde(default)]
         field: String,
         normal: [f64; 3],
         offset: f64,
@@ -35,6 +45,22 @@ pub enum Operation {
     Probe {
         point: [f64; 3],
     },
+    Streamlines {
+        field: String,
+        association: Association,
+        #[serde(default)]
+        seeds: Seeds,
+        #[serde(default)]
+        options: TraceOptions,
+    },
+    Clip(Clip),
+    Calculator(Calculator),
+    Derivative(Derivative),
+    Convert {
+        to: Association,
+    },
+    Integrate,
+    Warp(Warp),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -67,12 +93,22 @@ pub enum PortType {
     Case,
     Solution,
     Report,
+    Filtered,
 }
 
 impl PortType {
+    pub fn satisfies(self, expected: Self) -> bool {
+        self == expected
+            || (expected == Self::Dataset
+                && matches!(
+                    self,
+                    Self::Surface | Self::Slice | Self::Contour | Self::Threshold | Self::Filtered
+                ))
+    }
+
     pub fn label(self) -> &'static str {
         match self {
-            Self::Dataset => "source",
+            Self::Dataset => "dataset",
             Self::Surface => "surface",
             Self::Slice => "slice",
             Self::Contour => "contour",
@@ -83,6 +119,7 @@ impl PortType {
             Self::Case => "case",
             Self::Solution => "solution",
             Self::Report => "report",
+            Self::Filtered => "filtered dataset",
         }
     }
 }
@@ -144,6 +181,13 @@ impl StageOperation {
                 Operation::Contour { .. } => &[PortType::Contour],
                 Operation::Threshold { .. } => &[PortType::Threshold],
                 Operation::Probe { .. } => &[PortType::Probe],
+                Operation::Streamlines { .. }
+                | Operation::Clip(_)
+                | Operation::Calculator(_)
+                | Operation::Derivative(_)
+                | Operation::Convert { .. }
+                | Operation::Integrate
+                | Operation::Warp(_) => &[PortType::Filtered],
             },
             Self::Geometry(stage)
             | Self::Mesh(stage)
@@ -351,7 +395,7 @@ impl GraphRevision {
                         node: stage.id,
                         source_port: input.source,
                     })?;
-                if actual != input.port_type {
+                if !actual.satisfies(input.port_type) {
                     return Err(GraphError::PortTypeMismatch {
                         node: stage.id,
                         source_port: input.source,
@@ -441,13 +485,8 @@ fn topological_order(stages: &[Stage]) -> Result<Vec<usize>, GraphError> {
 
 fn validate_parameters(id: NodeId, operation: &Operation) -> Result<(), GraphError> {
     match operation {
-        Operation::Slice {
-            normal,
-            offset,
-            field,
-        } => {
-            if field.trim().is_empty()
-                || normal.iter().any(|v| !v.is_finite())
+        Operation::Slice { normal, offset, .. } => {
+            if normal.iter().any(|v| !v.is_finite())
                 || !offset.is_finite()
                 || normal.iter().all(|v| *v == 0.0)
             {
@@ -475,9 +514,30 @@ fn validate_parameters(id: NodeId, operation: &Operation) -> Result<(), GraphErr
         Operation::Probe { point } if point.iter().any(|v| !v.is_finite()) => {
             return Err(GraphError::InvalidParameters(id));
         }
+        Operation::Streamlines {
+            field,
+            seeds,
+            options,
+            ..
+        } if field.trim().is_empty()
+            || seeds.validate().is_err()
+            || options.validate().is_err() =>
+        {
+            return Err(GraphError::InvalidParameters(id));
+        }
+        Operation::Clip(clip) => reject(id, clip.validate())?,
+        Operation::Calculator(calculator) => reject(id, calculator.validate())?,
+        Operation::Warp(warp) => reject(id, warp.validate())?,
         _ => {}
     }
     Ok(())
+}
+
+fn reject(node: NodeId, checked: Result<(), OperatorError>) -> Result<(), GraphError> {
+    checked.map_err(|error| GraphError::RefusedParameters {
+        node,
+        reason: error.to_string(),
+    })
 }
 
 struct Signature(u64);
@@ -527,6 +587,29 @@ impl Signature {
                 self.add(field.as_bytes());
                 self.add(&minimum.to_bits().to_le_bytes());
                 self.add(&maximum.to_bits().to_le_bytes());
+            }
+            Operation::Streamlines {
+                field,
+                association,
+                seeds,
+                options,
+            } => {
+                self.add(b"streamlines");
+                self.add(
+                    &serde_json::to_vec(&(field, association, seeds, options))
+                        .expect("streamline parameters are serializable"),
+                );
+            }
+            Operation::Clip(_)
+            | Operation::Calculator(_)
+            | Operation::Derivative(_)
+            | Operation::Convert { .. }
+            | Operation::Integrate
+            | Operation::Warp(_) => {
+                self.add(b"filter");
+                self.add(
+                    &serde_json::to_vec(operation).expect("filter parameters are serializable"),
+                );
             }
             Operation::Probe { point } => {
                 self.add(b"probe");
@@ -597,6 +680,10 @@ pub enum GraphError {
     Cycle(NodeId),
     #[error("source node {0:?} has generation zero")]
     ZeroSourceGeneration(NodeId),
+    #[error("the filters that the project saved cannot be read: {0}")]
+    UnreadableFilters(String),
+    #[error("filter #{} cannot run: {reason}", node.0)]
+    RefusedParameters { node: NodeId, reason: String },
     #[error("node {0:?} has invalid operation parameters")]
     InvalidParameters(NodeId),
     #[error("node {node:?} has {actual} inputs; expected {expected}")]

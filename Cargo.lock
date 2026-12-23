@@ -1476,9 +1476,11 @@ dependencies = [
  "isogaze-core",
  "isogaze-desktop",
  "isogaze-pipeline",
+ "isogaze-render",
  "isogaze-test-support",
  "isogaze-verify",
  "libc",
+ "serde",
  "serde_json",
  "tempfile",
 ]
@@ -1503,12 +1505,15 @@ dependencies = [
 name = "isogaze-core"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "isogaze-test-support",
  "libc",
  "memchr",
  "objc2 0.6.5",
  "objc2-metal 0.3.2",
  "quick-xml 0.38.3",
+ "schemars",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
@@ -1523,10 +1528,13 @@ dependencies = [
  "egui_dock",
  "isogaze-core",
  "isogaze-pipeline",
+ "isogaze-render",
  "isogaze-test-support",
  "isogaze-verify",
  "objc2 0.6.5",
+ "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 
@@ -1543,6 +1551,24 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "isogaze-render"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "epaint_default_fonts",
+ "isogaze-core",
+ "isogaze-test-support",
+ "png",
+ "pollster",
+ "serde_json",
+ "skrifa",
+ "tempfile",
+ "thiserror 2.0.21",
+ "weezl",
+ "wgpu",
 ]
 
 [[package]]

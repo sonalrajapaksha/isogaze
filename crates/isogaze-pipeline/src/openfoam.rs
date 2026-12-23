@@ -382,6 +382,21 @@ pub(crate) fn read(
             (dataset.into(), digest)
         }
     };
+    let dataset = match &setup.mesh {
+        FlowMesh::External(mesh) => {
+            let label = setup.inlet().name.as_str();
+            let patch = crate::RegionName::new("inlet region", label)
+                .ok()
+                .and_then(|name| mesh.patch(&name));
+            if let Some(patch) = patch {
+                let points = inlet_vertices(mesh, patch, &dataset);
+                dataset.with_inlet(label, points)
+            } else {
+                dataset
+            }
+        }
+        FlowMesh::Wedge { .. } => dataset,
+    };
     let mut patches = Vec::new();
     for name in setup.patches.iter().map(|patch| &patch.name) {
         let pressure = metric(log, &format!("areaAverage({name}) of p = "));
@@ -405,16 +420,10 @@ pub(crate) fn read(
             mean_pressure_pa: pressure.map(|p| p * setup.density_kg_m3),
         });
     }
-    let mean_pressure = |name: &str| {
-        patches
-            .iter()
-            .find(|patch| patch.name == name)
-            .and_then(|patch| patch.mean_pressure_pa)
-    };
-    let pressure_drop_pa = mean_pressure(&setup.inlet().name)
-        .zip(mean_pressure(&setup.outlet().name))
-        .map(|(a, b)| a - b)
-        .ok_or_else(|| SolveError::Failed("missing inlet or outlet pressure".into()))?;
+    let pressure_drop_pa =
+        crate::boundary_flow::from_patches(&patches, &setup.inlet().name, &setup.outlet().name)
+            .map(|balance| balance.pressure_drop_pa)
+            .ok_or_else(|| SolveError::Failed("missing inlet or outlet pressure".into()))?;
     Ok((
         dataset,
         Evidence::Pipe {
@@ -605,6 +614,59 @@ pub(crate) fn mesh_quality(log: &str) -> Option<CfdMeshQuality> {
         maximum_aspect_ratio: value("Max aspect ratio =")?,
         centres_behind_boundary: None,
     })
+}
+
+pub(crate) fn inlet_vertices(
+    mesh: &PolyMesh,
+    patch: &crate::polymesh::MeshPatch,
+    dataset: &Dataset,
+) -> Vec<usize> {
+    let mut source: Vec<_> = patch
+        .faces
+        .clone()
+        .flat_map(|face| mesh.faces()[face].iter().copied())
+        .collect();
+    source.sort_unstable();
+    source.dedup();
+    let span = dataset
+        .bounds()
+        .map(|bounds| bounds.map(|[lo, hi]| hi - lo))
+        .unwrap_or_default();
+    let epsilon = span[0].hypot(span[1]).hypot(span[2]) * 1e-6;
+    let same_position =
+        |a: &[f64; 3], b: &[f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() <= epsilon);
+    if dataset.points.len() >= mesh.points().len()
+        && mesh
+            .points()
+            .iter()
+            .zip(dataset.points.iter())
+            .all(|(a, b)| same_position(a, b))
+    {
+        return source;
+    }
+    let mut coordinates: Vec<_> = source
+        .into_iter()
+        .map(|index| mesh.points()[index])
+        .collect();
+    coordinates.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]));
+    let mut matched = vec![None; coordinates.len()];
+    for (index, point) in dataset.points.iter().enumerate() {
+        let first = coordinates.partition_point(|other| other[0] < point[0] - epsilon);
+        let mut candidates = coordinates[first..]
+            .iter()
+            .enumerate()
+            .take_while(|(_, other)| other[0] <= point[0] + epsilon)
+            .filter(|(_, other)| same_position(other, point));
+        if let Some((offset, _)) = candidates.next()
+            && (candidates.next().is_some() || matched[first + offset].replace(index).is_some())
+        {
+            return Vec::new();
+        }
+    }
+    matched
+        .into_iter()
+        .collect::<Option<_>>()
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

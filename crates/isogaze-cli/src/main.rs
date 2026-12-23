@@ -1,6 +1,13 @@
 mod durability;
+mod file_formats;
+mod filters;
+mod parent_lifetime;
+mod partition;
+mod picture;
 mod pipeline;
+mod plugins;
 mod proposal;
+mod script;
 
 use durability::{from_journal, from_lock};
 use isogaze_core::{
@@ -21,13 +28,16 @@ use isogaze_core::{
     },
     admission::{AdmissionError, ProductBudgets},
     catalog::catalog_vtu_ascii,
-    execution::ExecutionError,
+    execution::{ExecutionError, first_failure},
     export::{
         ExportArtifact, ExportError, FigureSpec, OverwritePolicy, export_history_csv,
         export_history_png, export_history_svg, export_slice_csv,
     },
+    formats::{Format, is_extended_vtu, supported_extensions},
     graph::CancellationToken,
-    operators::OperatorError,
+    operators::{
+        CellThreshold, ContourResult, OperatorError, ProbeResult, SliceResult, SurfaceResult,
+    },
     project::{PreviewProject, ProjectError, QualityMode, SourceKind, json_escape},
     publication::PublicationSink,
     recipe::{RecipeError, execute_f_cube_recipe},
@@ -53,7 +63,7 @@ const EXIT_RUNTIME_IO: u8 = 5;
 const EXIT_REFUSED: u8 = 6;
 const EXIT_VERIFICATION_FAILED: u8 = 7;
 
-const USAGE: &str = "usage: isogaze project <safe-open|recover|checkpoint|autosave|relink> <project.json> [options] | verify <result-or-project> [--project <manifest>] | run <project.json> [--out <result.json>] | accept-mesh <project.json> --engineer <name> --reason <text> | proposal list <project.json> | proposal show <project.json> <id> | proposal approve <project.json> <id> --engineer <name> [--reason <text>] | proposal reject <project.json> <id> --engineer <name> --reason <text> | proposal resolve <project.json> <id> --keep <current|approved> --engineer <name> --reason <text> | solve <case.json> [--mesh <polyMesh|mesh.inp>] [--wall-time <seconds>] [--out <result.json>] [--project <manifest>] | mesh <request.json> [--wall-time <seconds>] [--out <mesh.json>] [--export <new-directory>] [--wall <region>]... | case write <case.json> [--mesh <polyMesh|mesh.inp>] --out <directory> | case template <laminar-pipe|linear-cantilever> | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
+const USAGE: &str = "usage: isogaze project <safe-open|recover|checkpoint|autosave|relink> <project.json> [options] | verify <result-or-project> [--project <manifest>] | run <project.json> [--out <result.json>] | accept-mesh <project.json> --engineer <name> --reason <text> | proposal list <project.json> | proposal show <project.json> <id> | proposal approve <project.json> <id> --engineer <name> [--reason <text>] | proposal reject <project.json> <id> --engineer <name> --reason <text> | proposal resolve <project.json> <id> --keep <current|approved> --engineer <name> --reason <text> | solve <case.json> [--mesh <polyMesh|mesh.inp>] [--wall-time <seconds>] [--out <result.json>] [--project <manifest>] | mesh <request.json> [--wall-time <seconds>] [--out <mesh.json>] [--export <new-directory>] [--wall <region>]... | case write <case.json> [--mesh <polyMesh|mesh.inp>] --out <directory> | case template <laminar-pipe|linear-cantilever> | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | script | plugin <install|enable|disable|run> | partition <plan.json> | formats | convert <source> <destination> | inspect <dataset> [--format <fmt>] | validate <dataset> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [--filters <filters.json>] [options] | execute <project.json> [--node-vtu <id>] [options] | export <project.json> [options] | picture <dataset|project.json> --out <file.png> [view options] | movie <dataset|project.json> --out <folder|file.gif|file.mp4> (--orbit | --time-steps | --particles <velocity>) [--frames <n>] [--fps <n>] [view options] (view options: --size <WxH> --field <name|none> --association <point|cell> --component <magnitude|x|y|z> --color-map <name> --range <min,max> --log-scale --background <light|gray|dark|white|black|transparent|#rrggbb> --show <surface|edges|wireframe|points> --camera <yaw,pitch,zoom> --orthographic --opacity <0..1> --node-opacity <id=0..1> --volume <samples> --smooth --occlusion --shadows --traced --samples <n> --time <t> --no-legend --no-axes --processor --overwrite) | benchmark <series.pvd> [--trials <n>]";
 
 #[derive(Debug)]
 struct CliError {
@@ -107,7 +117,8 @@ impl CliError {
             | VtkXmlError::UnsupportedScalarType(_)
             | VtkXmlError::UnsupportedArrayDtype { .. }
             | VtkXmlError::UnsupportedCellsArray(_)
-            | VtkXmlError::UnsupportedFieldData => EXIT_UNSUPPORTED,
+            | VtkXmlError::UnsupportedFieldData
+            | VtkXmlError::Data(isogaze_core::DataError::QuadraticCellType(_)) => EXIT_UNSUPPORTED,
             _ => EXIT_INVALID_INPUT,
         };
         Self {
@@ -151,12 +162,7 @@ impl CliError {
             RecipeError::Cancelled(_) | RecipeError::Execution(ExecutionError::Cancelled) => {
                 EXIT_CANCELLED
             }
-            RecipeError::Execution(ExecutionError::Operator { ref source, .. }) => {
-                classify_operator(source)
-            }
-            RecipeError::Execution(ExecutionError::UnsupportedPortConnection { .. }) => {
-                EXIT_UNSUPPORTED
-            }
+            RecipeError::Execution(ref cause) => classify_execution(cause),
             _ => EXIT_INVALID_INPUT,
         };
         Self {
@@ -216,12 +222,14 @@ impl CliError {
             WorkflowError::Execution(ExecutionError::Cancelled) => {
                 Self::cancelled("graph execution cancelled")
             }
-            WorkflowError::Execution(ExecutionError::Operator { ref source, .. }) => Self {
-                code: classify_operator(source),
+            WorkflowError::Execution(ref cause) => Self {
+                code: classify_execution(cause),
                 message: error.to_string(),
             },
-            WorkflowError::Execution(ExecutionError::UnsupportedPortConnection { .. }) => Self {
-                code: EXIT_UNSUPPORTED,
+            WorkflowError::PartialGraph(ref outputs) => Self {
+                code: first_failure(outputs)
+                    .and_then(|(_, failure)| failure.cause.as_deref())
+                    .map_or(EXIT_INVALID_INPUT, classify_execution),
                 message: error.to_string(),
             },
             other => Self {
@@ -360,11 +368,20 @@ fn classify_vtu(error: &VtkXmlError) -> u8 {
     }
 }
 
+fn classify_execution(error: &ExecutionError) -> u8 {
+    match error {
+        ExecutionError::Operator { source, .. } => classify_operator(source),
+        ExecutionError::UnsupportedPortConnection { .. } => EXIT_UNSUPPORTED,
+        _ => EXIT_INVALID_INPUT,
+    }
+}
+
 fn classify_operator(error: &OperatorError) -> u8 {
     match error {
         OperatorError::UnsupportedCellCount { .. }
         | OperatorError::UnsupportedCellType { .. }
         | OperatorError::UnsupportedHexahedronShape { .. }
+        | OperatorError::CellContourField { .. }
         | OperatorError::UnsupportedNonLinearField { .. } => EXIT_UNSUPPORTED,
         _ => EXIT_INVALID_INPUT,
     }
@@ -409,6 +426,14 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
         "mesh" => mesh(rest),
         "case" => case(rest),
         "demo" if rest.is_empty() => demo(),
+        "plugin" => plugins::run(rest),
+        "partition" if rest.len() == 1 => partition::run(Path::new(&rest[0])),
+        "partition-worker" if rest.is_empty() => partition::worker(false),
+        "partition-worker" if rest == ["--parent-pipe"] => partition::worker(true),
+        "plugin-worker" => plugins::worker(rest),
+        "script" if rest.is_empty() => script::run(),
+        "formats" if rest.is_empty() => file_formats::list(),
+        "convert" if rest.len() == 2 => file_formats::convert(&rest[0], &rest[1]),
         "inspect" if !rest.is_empty() => inspect(rest),
         "validate" if !rest.is_empty() => validate(rest),
         "recipe" if rest.len() == 1 => recipe(&rest[0]),
@@ -417,6 +442,8 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
         "save-project" if !rest.is_empty() => save_project(rest),
         "execute" if !rest.is_empty() => execute_project(rest),
         "export" if !rest.is_empty() => export_project(rest),
+        "picture" if !rest.is_empty() => picture::picture(rest),
+        "movie" if !rest.is_empty() => picture::movie(rest),
         "benchmark" if !rest.is_empty() => benchmark(rest),
         _ => Err(CliError::invalid(USAGE)),
     }
@@ -820,7 +847,7 @@ fn inspect(args: &[String]) -> Result<(), CliError> {
                 let raw = take_value(args, &mut i, "--format")?;
                 format_override = Some(AdapterFormat::parse(raw).ok_or_else(|| {
                     CliError::invalid(format!(
-                        "unsupported --format '{raw}'; expected openfoam, openfoam_decomposed, vtkhdf, or exodus"
+                        "unsupported --format '{raw}'; see isogaze formats for available adapters"
                     ))
                 })?);
             }
@@ -859,7 +886,13 @@ fn inspect(args: &[String]) -> Result<(), CliError> {
         return Ok(());
     }
     if SourceKind::from_path(path_ref) == Some(SourceKind::Vtu) {
-        let catalog = catalog_vtu_ascii(path).map_err(CliError::from_vtu)?;
+        let catalog = match catalog_vtu_ascii(path) {
+            Ok(catalog) => catalog,
+            Err(error) if is_extended_vtu(&error) => {
+                return file_formats::report(path, Format::Vtu, false, None);
+            }
+            Err(error) => return Err(CliError::from_vtu(error)),
+        };
         let fields = format_catalog_fields(&catalog.fields);
         println!(
             r#"{{"point_count":{},"cell_count":{},"fields":[{fields}]}}"#,
@@ -903,10 +936,14 @@ fn inspect(args: &[String]) -> Result<(), CliError> {
     if let Some(fmt) = AdapterFormat::detect_from_path(path_ref) {
         return inspect_via_adapter(path_ref, fmt);
     }
+    if let Some(format) = Format::detect(path_ref).filter(|format| format.is_native_mesh()) {
+        return file_formats::report(path, format, false, None);
+    }
     Err(CliError {
         code: EXIT_UNSUPPORTED,
         message: format!(
-            "unsupported source format for '{path}'; supported formats are .vtu, .pvd, .vtm, .foam, .vtkhdf, and .e/.exo/.ex2"
+            "unsupported source format for '{path}'. Supported formats: {}",
+            supported_extensions()
         ),
     })
 }
@@ -1009,7 +1046,7 @@ fn validate(args: &[String]) -> Result<(), CliError> {
                 let raw = take_value(args, &mut i, "--format")?;
                 format_override = Some(AdapterFormat::parse(raw).ok_or_else(|| {
                     CliError::invalid(format!(
-                        "unsupported --format '{raw}'; expected openfoam, openfoam_decomposed, vtkhdf, or exodus"
+                        "unsupported --format '{raw}'; see isogaze formats for available adapters"
                     ))
                 })?);
             }
@@ -1058,9 +1095,13 @@ fn validate(args: &[String]) -> Result<(), CliError> {
 
     if SourceKind::from_path(path_ref) == Some(SourceKind::Vtu) {
         let budgets = product_budgets()?;
-        let _admission = budgets
-            .admit_vtu(path_ref)
-            .map_err(CliError::from_admission)?;
+        let _admission = match budgets.admit_vtu(path_ref) {
+            Ok(admission) => admission,
+            Err(AdmissionError::Vtu(error)) if is_extended_vtu(&error) => {
+                return file_formats::report(path, Format::Vtu, true, projection.as_deref());
+            }
+            Err(error) => return Err(CliError::from_admission(error)),
+        };
         let data = match projection.as_deref() {
             Some(fields) => {
                 let file = File::open(path_ref).map_err(|source| {
@@ -1143,10 +1184,19 @@ fn validate(args: &[String]) -> Result<(), CliError> {
     if let Some(fmt) = AdapterFormat::detect_from_path(path_ref) {
         return validate_via_adapter(path_ref, fmt, block, object_kind, time, projection);
     }
+    if let Some(format) = Format::detect(path_ref).filter(|format| format.is_native_mesh()) {
+        if block.is_some() || object_kind.is_some() || (time.is_some() && format != Format::Frd) {
+            return Err(CliError::invalid(
+                "block, object and time selection are unsupported for this mesh",
+            ));
+        }
+        return file_formats::report_at(path, format, true, projection.as_deref(), time);
+    }
     Err(CliError {
         code: EXIT_UNSUPPORTED,
         message: format!(
-            "unsupported source format for '{path}'; supported formats are .vtu, .pvd, .vtm, .foam, .vtkhdf, and .e/.exo/.ex2"
+            "unsupported source format for '{path}'. Supported formats: {}",
+            supported_extensions()
         ),
     })
 }
@@ -1188,7 +1238,7 @@ fn validate_via_adapter(
                     .map_err(CliError::from_adapter)?;
                 block = catalog.default_block;
             }
-            AdapterFormat::VtkHdf => {}
+            AdapterFormat::VtkHdf | AdapterFormat::Compatibility(_) => {}
         }
     }
     let request = AdapterRequest {
@@ -1415,6 +1465,7 @@ fn save_project(args: &[String]) -> Result<(), CliError> {
     let mut threshold_max: Option<f64> = None;
     let mut probe_point: Option<[f64; 3]> = None;
     let mut history_field: Option<String> = None;
+    let mut filters: Option<String> = None;
 
     let mut i = 1;
     while i < args.len() {
@@ -1502,6 +1553,9 @@ fn save_project(args: &[String]) -> Result<(), CliError> {
             "--history-field" => {
                 history_field = Some(take_value(args, &mut i, "--history-field")?.to_string());
             }
+            "--filters" => {
+                filters = Some(take_value(args, &mut i, "--filters")?.to_string());
+            }
             other => return Err(CliError::invalid(format!("unknown flag '{other}'"))),
         }
         i += 1;
@@ -1575,6 +1629,9 @@ fn save_project(args: &[String]) -> Result<(), CliError> {
     if let Some(f) = history_field {
         project.history_field = f;
     }
+    if let Some(path) = filters {
+        filters::store_filters(&mut project, &path)?;
+    }
 
     let lock = ProjectLock::try_acquire(&out_path).map_err(from_lock)?;
     settle_pending_edit(lock.project_path()).map_err(from_journal)?;
@@ -1598,6 +1655,7 @@ fn execute_project(args: &[String]) -> Result<(), CliError> {
     let mut revision = 1_u64;
     let mut strict_fingerprint = true;
     let mut cancel_before_run = false;
+    let mut node_vtu = None;
 
     let mut i = 1;
     while i < args.len() {
@@ -1607,6 +1665,12 @@ fn execute_project(args: &[String]) -> Result<(), CliError> {
             }
             "--allow-changed-source" => strict_fingerprint = false,
             "--cancel-before-run" => cancel_before_run = true,
+            "--node-vtu" => {
+                node_vtu = Some(parse_u64_arg(
+                    take_value(args, &mut i, "--node-vtu")?,
+                    "--node-vtu",
+                )?);
+            }
             other => return Err(CliError::invalid(format!("unknown flag '{other}'"))),
         }
         i += 1;
@@ -1617,10 +1681,37 @@ fn execute_project(args: &[String]) -> Result<(), CliError> {
         token.cancel();
     }
     let budgets = product_budgets()?;
-    let (loaded, _source, outputs, _admission) =
-        run_project_file_admitted(project_path, revision, strict_fingerprint, &token, &budgets)
-            .map_err(CliError::from_workflow)?;
+    let (loaded, _source, outputs, _admission) = match run_project_file_admitted(
+        project_path,
+        revision,
+        strict_fingerprint,
+        &token,
+        &budgets,
+    ) {
+        Ok(run) => run,
+        Err(WorkflowError::PartialGraph(outputs)) => {
+            if let Some(node) = node_vtu {
+                return Err(filters::partial_vtu_error(&outputs, node));
+            }
+            println!(
+                "{}",
+                serde_json::json!({
+                    "project": project_path,
+                    "revision": revision,
+                    "status": "partial",
+                    "filters": filters::graph_json(&outputs),
+                })
+            );
+            return Err(CliError::from_workflow(WorkflowError::PartialGraph(
+                outputs,
+            )));
+        }
+        Err(error) => return Err(CliError::from_workflow(error)),
+    };
 
+    if let Some(node) = node_vtu {
+        return filters::print_node_vtu(&outputs, node);
+    }
     println!(
         "{}",
         format_workflow_json(
@@ -1850,6 +1941,11 @@ fn benchmark(args: &[String]) -> Result<(), CliError> {
 
     // B12 preview subset: exact outputs from the executed workflow.
     let out = &committed.output;
+    let (Some(surface), Some(slice), Some(contour), Some(threshold)) =
+        (&out.surface, &out.slice, &out.contour, &out.threshold)
+    else {
+        return Err(CliError::from_workflow(WorkflowError::UnexpectedOutputs));
+    };
     println!(
         r#"{{"status":"passed","source":"{}","trials":{},"b02_catalog_subset":{{"frames":{},"fields":{},"median_ms":{:.4},"p95_ms":{:.4},"gate_p95_le_100ms":{}}},"b09_cancel_subset":{{"p95_ms":{:.4},"gate_p95_le_100ms":{},"prior_output_preserved":{}}},"b12_exact_subset":{{"surface_faces":{},"surface_area":{},"slice_polygons":{},"slice_area":{},"slice_area_mean":{},"contour_area":{},"threshold_selected":{},"history_samples":{},"history_sample_mean":{},"history_time_weighted_mean":{}}}}}"#,
         json_escape(path),
@@ -1862,18 +1958,99 @@ fn benchmark(args: &[String]) -> Result<(), CliError> {
         b09_p95_ms,
         b09_p95_ms <= 100.0,
         prior_preserved,
-        out.surface.faces.len(),
-        fmt_json_f64(out.surface.total_area),
-        out.slice.polygons.len(),
-        fmt_json_f64(out.slice.area),
-        json_optional_f64_short(out.slice.area_weighted_mean()),
-        fmt_json_f64(out.contour.area),
-        out.threshold.selected_cell_indices.len(),
+        surface.faces.len(),
+        fmt_json_f64(surface.total_area),
+        slice.polygons.len(),
+        fmt_json_f64(slice.area),
+        json_optional_f64_short(slice.area_weighted_mean()),
+        fmt_json_f64(contour.area),
+        threshold.selected_cell_indices.len(),
         out.history.samples.len(),
         json_optional_f64_short(out.history.sample_mean()),
         json_optional_f64_short(out.history.time_weighted_mean()),
     );
     Ok(())
+}
+
+fn null_json() -> String {
+    "null".into()
+}
+
+fn surface_json(surface: &SurfaceResult) -> String {
+    format!(
+        r#"{{"boundary_faces":{},"area":{}}}"#,
+        surface.faces.len(),
+        fmt_json_f64(surface.total_area)
+    )
+}
+
+fn slice_json(slice: &SliceResult) -> String {
+    let range = match slice.value_range() {
+        Some((lo, hi)) => format!("[{},{}]", fmt_json_f64(lo), fmt_json_f64(hi)),
+        None => null_json(),
+    };
+    format!(
+        r#"{{"field":"{}","polygon_count":{},"point_count":{},"area":{},"value_range":{range},"area_weighted_mean":{}}}"#,
+        json_escape(&slice.field_name),
+        slice.polygons.len(),
+        slice.points.len(),
+        fmt_json_f64(slice.area),
+        json_optional_f64_short(slice.area_weighted_mean())
+    )
+}
+
+fn contour_json(contour: &ContourResult) -> String {
+    let centroid = match contour.centroid() {
+        Some(point) => format!("[{}]", point.map(fmt_json_f64).join(",")),
+        None => null_json(),
+    };
+    format!(
+        r#"{{"field":"{}","isovalue":{},"polygon_count":{},"area":{},"centroid":{centroid}}}"#,
+        json_escape(&contour.field_name),
+        fmt_json_f64(contour.isovalue),
+        contour.polygons.len(),
+        fmt_json_f64(contour.area)
+    )
+}
+
+fn threshold_json(threshold: &CellThreshold) -> String {
+    let selected = threshold
+        .selected_cell_indices
+        .iter()
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        r#"{{"field":"{}","selected_count":{},"selected_cell_indices":[{selected}],"skipped_non_finite":{}}}"#,
+        json_escape(&threshold.field_name),
+        threshold.selected_cell_indices.len(),
+        threshold.skipped_non_finite
+    )
+}
+
+fn probe_json(probe: &ProbeResult) -> String {
+    let fields = probe
+        .fields
+        .iter()
+        .map(|field| {
+            let values: Vec<_> = field.values.iter().map(|v| fmt_json_f64(*v)).collect();
+            format!(
+                r#"{{"name":"{}","association":"{}","dtype":"{:?}","components":{},"interpolated":{},"values":[{}]}}"#,
+                json_escape(&field.name),
+                assoc_str(field.source_association),
+                field.source_dtype,
+                field.components,
+                field.interpolated_from_points,
+                values.join(","),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        r#"{{"cell_index":{},"point":[{}],"fields":[{fields}]}}"#,
+        probe.cell_index,
+        probe.point.map(fmt_json_f64).join(",")
+    )
 }
 
 fn format_workflow_json(
@@ -1894,35 +2071,6 @@ fn format_workflow_json(
                 fmt_json_f64(s.value),
             )
         })
-        .collect::<Vec<_>>()
-        .join(",");
-    let probe_fields = outputs
-        .probe
-        .fields
-        .iter()
-        .map(|f| {
-            let vals = f
-                .values
-                .iter()
-                .map(|v| fmt_json_f64(*v))
-                .collect::<Vec<_>>()
-                .join(",");
-            format!(
-                r#"{{"name":"{}","association":"{}","dtype":"{:?}","components":{},"interpolated":{},"values":[{vals}]}}"#,
-                json_escape(&f.name),
-                assoc_str(f.source_association),
-                f.source_dtype,
-                f.components,
-                f.interpolated_from_points,
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(",");
-    let selected_cells = outputs
-        .threshold
-        .selected_cell_indices
-        .iter()
-        .map(usize::to_string)
         .collect::<Vec<_>>()
         .join(",");
     let display_range = match outputs.display_field_range {
@@ -1947,24 +2095,10 @@ fn format_workflow_json(
         ),
         None => "null".to_string(),
     };
-    let slice_range = match outputs.slice.value_range() {
-        Some((lo, hi)) => format!("[{},{}]", fmt_json_f64(lo), fmt_json_f64(hi)),
-        None => "null".to_string(),
-    };
-    let contour_centroid = match outputs.contour.centroid() {
-        Some([x, y, z]) => format!(
-            "[{},{},{}]",
-            fmt_json_f64(x),
-            fmt_json_f64(y),
-            fmt_json_f64(z)
-        ),
-        None => "null".to_string(),
-    };
-
     let mut out = String::new();
     let _ = write!(
         out,
-        r#"{{"status":"passed","project":"{}","name":"{}","source_path":"{}","source_fingerprint_matches":{},"revision":{},"graph_signature":{},"frame_index":{},"physical_time":{},"source_generation":{},"quality":"{}","bounds":{bounds_json},"display":{{"field":"{}","association":"{}","range":{display_range}}},"outputs":{{"surface":{{"boundary_faces":{},"area":{}}},"slice":{{"field":"{}","polygon_count":{},"point_count":{},"area":{},"value_range":{slice_range},"area_weighted_mean":{}}},"contour":{{"field":"{}","isovalue":{},"polygon_count":{},"area":{},"centroid":{contour_centroid}}},"threshold":{{"field":"{}","selected_count":{},"selected_cell_indices":[{selected_cells}],"skipped_non_finite":{}}},"probe":{{"cell_index":{},"point":[{},{},{}],"fields":[{probe_fields}]}},"history":{{"field":"{}","sample_mean":{},"time_weighted_mean":{},"trapezoidal_integral":{},"samples":[{history_samples}]}}}}}}"#,
+        r#"{{"status":"passed","project":"{}","name":"{}","source_path":"{}","source_fingerprint_matches":{},"revision":{},"graph_signature":{},"frame_index":{},"physical_time":{},"source_generation":{},"quality":"{}","bounds":{bounds_json},"display":{{"field":"{}","association":"{}","range":{display_range}}},"outputs":{{"surface":{},"slice":{},"contour":{},"threshold":{},"probe":{},"history":{{"field":"{}","sample_mean":{},"time_weighted_mean":{},"trapezoidal_integral":{},"samples":[{history_samples}]}},"filters":{}}}}}"#,
         json_escape(project_path),
         json_escape(&project.name),
         json_escape(&project.source_path),
@@ -1977,28 +2111,25 @@ fn format_workflow_json(
         outputs.quality.as_str(),
         json_escape(&outputs.display_field),
         assoc_str(outputs.display_association),
-        outputs.surface.faces.len(),
-        fmt_json_f64(outputs.surface.total_area),
-        json_escape(&outputs.slice.field_name),
-        outputs.slice.polygons.len(),
-        outputs.slice.points.len(),
-        fmt_json_f64(outputs.slice.area),
-        json_optional_f64_short(outputs.slice.area_weighted_mean()),
-        json_escape(&outputs.contour.field_name),
-        fmt_json_f64(outputs.contour.isovalue),
-        outputs.contour.polygons.len(),
-        fmt_json_f64(outputs.contour.area),
-        json_escape(&outputs.threshold.field_name),
-        outputs.threshold.selected_cell_indices.len(),
-        outputs.threshold.skipped_non_finite,
-        outputs.probe.cell_index,
-        fmt_json_f64(outputs.probe.point[0]),
-        fmt_json_f64(outputs.probe.point[1]),
-        fmt_json_f64(outputs.probe.point[2]),
+        outputs
+            .surface
+            .as_deref()
+            .map_or_else(null_json, surface_json),
+        outputs.slice.as_deref().map_or_else(null_json, slice_json),
+        outputs
+            .contour
+            .as_deref()
+            .map_or_else(null_json, contour_json),
+        outputs
+            .threshold
+            .as_deref()
+            .map_or_else(null_json, threshold_json),
+        outputs.probe.as_ref().map_or_else(null_json, probe_json),
         json_escape(&outputs.history.field_name),
         json_optional_f64_short(outputs.history.sample_mean()),
         json_optional_f64_short(outputs.history.time_weighted_mean()),
         json_optional_f64_short(outputs.history.trapezoidal_time_integral()),
+        filters::filters_json(outputs),
     );
     out
 }

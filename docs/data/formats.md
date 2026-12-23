@@ -18,3 +18,107 @@ All entries are targets. Before advertising a variant, record producer and forma
 | TIFF stacks / NRRD / NIfTI / DICOM / SEG-Y / LAS / LAZ / PDB | Outside initial release. | P1 selected non-clinical research formats, P2 validated volume, earth science and molecular packs. |
 
 For each promised writer test reimport into Isogaze and an independent compatible reader. For time formats test physical times, missing references, shared topology and field absence. A format with unsupported variants can still be offered with an exact capability list. Never infer support for an entire family from one fixture. See the committed [Phase 02 static fixtures](phase-02-fixtures.md), [Phase 02 time series](phase-02-time-series.md), and [Phase 03 OpenFOAM-derived VTK fixture](phase-03-openfoam-vtk.md) for current verified subsets and explicit rejections.
+
+## Formats available in this build
+
+Run `isogaze formats` for the registry used by the CLI and desktop open dialog.
+Use `isogaze convert INPUT OUTPUT` to write a dataset by file extension.
+
+| Extensions | Verified subset | Writer |
+| --- | --- | --- |
+| .vtu | Serial ASCII and bounded binary unstructured linear cells | ASCII VTU with typed point and cell fields |
+| .vtk | Legacy polygonal and unstructured grids in ASCII or big-endian binary | |
+| .frd | ASCII and little-endian binary linear CalculiX meshes and nodal result steps | |
+| .vtp | Points, lines, triangles and quads | ASCII VTP with typed point and cell fields |
+| .vti, .vtr, .vts | Image, rectilinear and structured grids decoded to explicit linear cells | |
+| .pvtu, .pvtp, .pvti, .pvtr, .pvts | Relative single-piece serial leaves with matching field schemas and explicit ghost ownership | |
+| .pvd, .vtm | Relative VTU time frames and multiblock leaves | |
+| .foam, .vtkhdf, .e, .exo, .ex2 | VTK adapter subsets in [the adapter evidence](phase-04-vtk-adapter.md) | |
+| .case | EnSight Gold ASCII single static geometry part | |
+| .cgns | CGNS HDF5 static tetrahedral zone | |
+| .cas | Fluent ASCII case with a linear tetrahedral volume and triangular wall zone | |
+| .tec | Tecplot ASCII FEPOINT triangle zone with point data | |
+| .p3d | PLOT3D ASCII single-block XYZ geometry | |
+| .xdmf, .xmf | XDMF 2 inline XML triangle | |
+| .nc | Classic NetCDF coordinate grid and scalar variable using VTK's coordinate interpretation | |
+| .png, .jpg, .bmp, .tiff, .ppm, .tga | Static 2D raster point samples via VTK, decoded as pixel quads | |
+| .mha, .nii, .nrrd, .mrc | Static 3D raster point samples via VTK, decoded as hexahedra | |
+| .byu, .facet, .mni | Static triangle surfaces via VTK | |
+| .xyz | ASCII XYZ point vertices via VTK | |
+| .ucd | AVS UCD ASCII triangle via VTK | |
+| .geojson | Planar polygon geometry via VTK. Generated string feature IDs are discarded. | |
+| .gltf | Static embedded triangle geometry with identity transforms via VTK. Material metadata is excluded from the dataset. | |
+| .vtpd, .vtpc | VTK XML partition dataset and collection via VTK, selecting a static leaf | |
+| .json | Isogaze project and solver result open | |
+| .stl | ASCII single solid and little-endian binary triangles | ASCII triangles |
+| .obj | XYZ vertices, triangles, quads, polylines and point cells. Texture coordinates, normals, groups and materials are discarded. External material files are never opened. | |
+| .ply | ASCII and binary 1.0 XYZ vertices with optional triangle or quad faces | ASCII geometry |
+| .off | Plain ASCII XYZ geometry with triangle or quad faces | |
+| .csv, .tsv | Unquoted numeric columns with case-insensitive X, Y and Z headers. Other columns become scalar point fields. | CSV XYZ coordinates |
+| .msh | Gmsh ASCII 2.2 and 4.1 explicit linear elements. Entity tags and result fields are discarded. | |
+| .inp | Flat Abaqus or CalculiX meshes with explicit nodes and supported linear elements. Solver definitions and sets are discarded. A node without a Z value lies at Z = 0. A node section with `INPUT` or `SYSTEM` is refused. | |
+
+Text files can start with a UTF-8 byte order mark.
+
+The new native mesh readers allow up to 16 MiB per file, 500,000 points and
+2,000,000 connectivity indices. Point tables allow up to 64 columns and
+2,000,000 numeric values. STL retains three points per facet. Surface writers
+discard scientific arrays, and the CSV writer discards fields and topology.
+
+Native VTK XML accepts inline ASCII, inline base64, appended base64 and
+appended raw arrays with 32-bit or 64-bit headers in either byte order. VTK
+9.7.2 generated the compatibility fixtures. The reader uses flate2
+(MIT or Apache-2.0) to decode VTK zlib blocks under a checked 32 MiB array
+budget. Other compression backends, triangle strips and nonempty dataset
+field metadata are outside the supported subset. A parallel manifest can
+reference up to 128 distinct leaves inside its directory. It shares a 16 MiB
+input budget and a 24 MiB decoded leaf budget across the collection. A positive
+`GhostLevel` requires a per-leaf scalar byte `vtkGhostType` cell array.
+Cells with the VTK `DUPLICATECELL` bit are removed, along with points used
+only by those cells. Other ghost cell bits and multiple serial pieces are
+unsupported. The reader reconciles shared points when the leaves supply
+global point IDs, including declarations in `PPointData GlobalIds`. Without
+IDs, point identities remain local to each piece.
+
+The additional VTK adapter entries require filesystem confinement. The
+adapter assigns numeric labels to nonempty leaves and defaults to leaf 0.
+Use `isogaze inspect FILE` to list the labels, then
+`isogaze validate FILE --block LABEL` to select a different leaf. The
+generated compatibility fixtures exercise static reads. The worker decodes
+the full dataset before projecting arrays or selecting a leaf.
+
+### CalculiX FRD result steps
+
+FRD files can contain short or long ASCII records and little-endian binary
+records. Geometry is shared across steps. The reader exposes nodal result
+names from CalculiX, including `DISP`, `STRESS`, `TOSTRAIN` or `MESTRAIN`,
+`NDTEMP` and `FORC`. It computes `DISP magnitude`, `FORC magnitude` and
+`STRESS von Mises` as separate scalar fields. Missing nodal samples are NaN.
+Modal results open as one frame for each mode. Other `1P`
+header records are skipped.
+The supported mesh elements are linear. CalculiX reports total nodal forces
+in `FORC`; the values at constrained degrees of freedom give reactions when
+no prescribed load also acts there.
+
+The desktop exposes solver result times in its timeline. `isogaze inspect`
+lists steps, increments, times and fields. `isogaze validate FILE --time T`
+selects an exact stored time. Python accepts the zero-based `frame` option.
+The default frame is the first saved result.
+
+The two fixtures in `fixtures/frd` were generated offline with CalculiX 2.23.
+The input uses an elastic tetrahedron and two known loads and temperatures.
+For the binary fixture, replace `NODE FILE` with `NODE OUTPUT` and `EL FILE`
+with `ELEMENT OUTPUT` in the input before invoking CalculiX.
+
+The registry contains 22 native dataset families and 29 adapter-backed
+families, counting format aliases and variants under their reader.
+Isogaze project and result JSON is a separate entry.
+
+### Quadratic cell refusal
+
+Native VTK readers report an unsupported quadratic cell for types 21 through
+27. The current dataset model and its analysis operators share one linear
+topology. Replacing the imported curved elements with subdivisions there
+would change the geometry and interpolation seen by scientific filters.
+A separate display representation and higher-order source model are needed
+before these inputs can be opened safely.

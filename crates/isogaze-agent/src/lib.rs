@@ -45,6 +45,7 @@ record!(FieldArgs {
 });
 record!(SliceArgs {
     path: PathBuf,
+    #[serde(default)]
     field: String,
     normal: [f64; 3],
     offset: f64
@@ -65,6 +66,14 @@ record!(ProbeArgs {
     point: [f64; 3]
 });
 record!(SourceArgs { path: PathBuf });
+record!(FilterStep {
+    operation: isogaze_core::graph::Operation,
+    input: Option<usize>
+});
+record!(ChainArgs {
+    path: PathBuf,
+    steps: Vec<FilterStep>
+});
 record!(HistoryArgs {
     path: PathBuf,
     field: String,
@@ -247,6 +256,7 @@ tools! {
     Threshold: ThresholdArgs, "operator_threshold", Bounded, None, ThresholdResult;
     Probe: ProbeArgs, "operator_probe", Bounded, None, ProbeResult;
     Surface: SourceArgs, "operator_surface", Bounded, None, SurfaceResult;
+    Chain: ChainArgs, "operator_chain", Bounded, None, ChainResult;
     History: HistoryArgs, "series_history", Long, None, JobHandle;
     Project: ProjectArgs, "project_read", Instant, None, ProjectResult;
     Verify: VerifyArgs, "verify_run", Bounded, WritesOutputs, isogaze_verify::VerificationReport;

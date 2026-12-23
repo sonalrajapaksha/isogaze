@@ -8,6 +8,8 @@
 | [ADR 0004. Supervised process filesystem isolation](0004-supervised-process-filesystem-isolation.md) | Accepted 22 December 2026 from prototype evidence | Phase 06 |
 | [ADR 0005. Solver versions and distribution](0005-solver-versions-and-distribution.md) | Accepted 22 December 2026 from Docker reference runs | Phase 06 |
 | [ADR 0006. gmsh version and distribution](0006-gmsh-version-and-distribution.md) | Accepted 22 December 2026 from Docker runs on arm64 and emulated amd64 | Phase 07 |
+| [ADR 0007. Drawing with the graphics card](0007-gpu-rendering.md) | Accepted 24 December 2026 from tests and measurements on an Apple M2 | ParaView parity |
+| [ADR 0008. Partitioned execution](0008-partitioned-execution.md) | Accepted for the bounded stdio subset with local process parity | Phase 11 |
 
 | Open decision | Evidence needed | Required by |
 | --- | --- | --- |

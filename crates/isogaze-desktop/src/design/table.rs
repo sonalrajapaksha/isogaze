@@ -184,7 +184,6 @@ pub fn field_label(ui: &mut Ui, caption: &str, size: egui::Vec2) -> egui::Respon
         ink,
     );
     let position = pos2(slot.left(), slot.center().y - galley.size().y / 2.0);
-    painter.galley(position + vec2(0.29, 0.0), galley.clone(), ink);
     painter.galley(position, galley, ink);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, caption));
     response
@@ -196,8 +195,6 @@ pub fn emphasis_label(ui: &mut Ui, label: &str, size: f32) -> egui::Response {
     let ink = ui.visuals().text_color();
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font, ink);
     let (rect, response) = ui.allocate_exact_size(galley.size() + vec2(1.0, 0.0), Sense::hover());
-    ui.painter()
-        .galley(rect.min + vec2(0.29, 0.0), galley.clone(), ink);
     ui.painter().galley(rect.min, galley, ink);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label));
     response
