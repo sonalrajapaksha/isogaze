@@ -82,7 +82,7 @@ pub(crate) fn format_number(value: f64) -> String {
         return "0".to_owned();
     }
     let abs = value.abs();
-    if (1e-3..1e4).contains(&abs) {
+    if (1e-3..1e5).contains(&abs) {
         let digits = 4usize;
         let magnitude = abs.log10().floor() as isize;
         let decimals = (digits as isize - 1 - magnitude).max(0) as usize;
@@ -320,8 +320,11 @@ mod tests {
     fn numbers_avoid_scientific_in_common_engineering_range() {
         assert_eq!(format_number(0.01682), "0.01682");
         assert_eq!(format_number(0.0), "0");
+        assert_eq!(format_number(13.5), "13.5");
         assert_eq!(format_number(170.26), "170.3");
         assert_eq!(format_number(100.0), "100");
+        assert_eq!(format_number(50000.0), "50000");
+        assert_eq!(format_number(0.001), "0.001");
         assert_eq!(format_number(6.68e-5), "6.68e-5");
         assert_eq!(format_number(125000.0), "1.25e5");
     }
