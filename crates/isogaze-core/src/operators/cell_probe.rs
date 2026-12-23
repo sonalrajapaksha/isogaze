@@ -2,6 +2,7 @@ use super::{
     OperatorError, ProbeResult, ProbedField, add, cell_shape::solid_cells, cross, dot,
     lookup_scalar_point_field, norm, probe_hex, scale, sub,
 };
+pub(crate) use crate::shape::solid_corner_functions as shape_functions;
 use crate::{Association, Dataset, Field};
 
 const INSIDE_TOLERANCE: f64 = 1e-9;
@@ -221,57 +222,4 @@ fn solve([a, b, c]: [[f64; 3]; 3], target: [f64; 3]) -> Option<[f64; 3]> {
         dot(a, cross(target, c)) / volume,
         dot(a, cross(b, target)) / volume,
     ])
-}
-
-pub(crate) fn shape_functions(corner_count: usize, [r, s, t]: [f64; 3]) -> (Weights, Slopes) {
-    let mut weights = [0.0; MAX_CORNERS];
-    let mut slopes = [[0.0; 3]; MAX_CORNERS];
-    let (r0, s0, t0) = (1.0 - r, 1.0 - s, 1.0 - t);
-    let base = [
-        (r0 * s0, [-s0, -r0]),
-        (r * s0, [s0, -r]),
-        (r * s, [s, r]),
-        (r0 * s, [-s, r0]),
-    ];
-    match corner_count {
-        4 => {
-            weights[..4].copy_from_slice(&[1.0 - r - s - t, r, s, t]);
-            slopes[..4].copy_from_slice(&[
-                [-1.0, -1.0, -1.0],
-                [1.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0],
-                [0.0, 0.0, 1.0],
-            ]);
-        }
-        5 => {
-            for (index, (weight, [dr, ds])) in base.into_iter().enumerate() {
-                weights[index] = weight * t0;
-                slopes[index] = [dr * t0, ds * t0, -weight];
-            }
-            weights[4] = t;
-            slopes[4] = [0.0, 0.0, 1.0];
-        }
-        6 => {
-            let triangle = [
-                (1.0 - r - s, [-1.0, -1.0]),
-                (r, [1.0, 0.0]),
-                (s, [0.0, 1.0]),
-            ];
-            for (index, (weight, [dr, ds])) in triangle.into_iter().enumerate() {
-                weights[index] = weight * t0;
-                slopes[index] = [dr * t0, ds * t0, -weight];
-                weights[index + 3] = weight * t;
-                slopes[index + 3] = [dr * t, ds * t, weight];
-            }
-        }
-        _ => {
-            for (index, (weight, [dr, ds])) in base.into_iter().enumerate() {
-                weights[index] = weight * t0;
-                slopes[index] = [dr * t0, ds * t0, -weight];
-                weights[index + 4] = weight * t;
-                slopes[index + 4] = [dr * t, ds * t, weight];
-            }
-        }
-    }
-    (weights, slopes)
 }
