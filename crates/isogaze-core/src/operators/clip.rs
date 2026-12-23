@@ -173,6 +173,7 @@ impl Clip {
         };
         let output = if self.whole_cells {
             let mut cells = pieces.parents;
+            cells.sort_unstable();
             cells.dedup();
             extract_cells(dataset, &cells)?
         } else {

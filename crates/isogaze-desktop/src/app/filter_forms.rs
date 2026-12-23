@@ -4,6 +4,7 @@ use isogaze_core::operators::{
     Calculator, Clip, ClipShape, ClipSide, Derivative, DerivativeKind, Warp, WarpBy,
 };
 
+pub(super) const DEFORMED_SHAPE: &str = "deformed_shape";
 const LABEL: egui::Vec2 = egui::vec2(115.0, Metrics::CONTROL);
 const DRAG_STEPS: f64 = 200.0;
 const DISPLACEMENT_WORDS: [&str; 2] = ["displacement", "deformation"];
@@ -518,5 +519,121 @@ mod tests {
                 assert!(!piece.cells.types.is_empty());
             }
         }
+    }
+
+    struct Beam(PathBuf);
+
+    impl Beam {
+        fn write() -> Self {
+            let folder = std::env::temp_dir().join(format!(
+                "isogaze-beam-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            std::fs::create_dir_all(&folder).unwrap();
+            let (long, wide) = (10_i32, 2_i32);
+            let mut points = String::new();
+            let mut shifts = String::new();
+            let mut stresses = String::new();
+            for x in 0..=long {
+                for y in 0..=wide {
+                    for z in 0..=wide {
+                        points += &format!("{x} {y} {z} ");
+                        stresses += &format!("{} ", (long - x) * (z - 1).abs());
+                        shifts += &format!("0 0 {} ", -1e-5 * f64::from(x * x));
+                    }
+                }
+            }
+            let id = |x: i32, y: i32, z: i32| z + (wide + 1) * (y + (wide + 1) * x);
+            let mut corners = String::new();
+            for x in 0..long {
+                for y in 0..wide {
+                    for z in 0..wide {
+                        for z in [z, z + 1] {
+                            for (x, y) in [(x, y), (x + 1, y), (x + 1, y + 1), (x, y + 1)] {
+                                corners += &format!("{} ", id(x, y, z));
+                            }
+                        }
+                    }
+                }
+            }
+            let cells = long * wide * wide;
+            let offsets: String = (1..=cells).map(|cell| format!("{} ", cell * 8)).collect();
+            let types = "12 ".repeat(cells as usize);
+            let count = (long + 1) * (wide + 1) * (wide + 1);
+            std::fs::write(
+                folder.join("beam.vtu"),
+                format!(
+                    r#"<?xml version="1.0"?>
+<VTKFile type="UnstructuredGrid" version="1.0" byte_order="LittleEndian"><UnstructuredGrid>
+<Piece NumberOfPoints="{count}" NumberOfCells="{cells}">
+<PointData><DataArray type="Float64" Name="displacement_m" NumberOfComponents="3" format="ascii">{shifts}</DataArray>
+<DataArray type="Float64" Name="von_mises_pa" format="ascii">{stresses}</DataArray></PointData>
+<CellData></CellData>
+<Points><DataArray type="Float64" Name="Points" NumberOfComponents="3" format="ascii">{points}</DataArray></Points>
+<Cells><DataArray type="Int64" Name="connectivity" format="ascii">{corners}</DataArray>
+<DataArray type="Int64" Name="offsets" format="ascii">{offsets}</DataArray>
+<DataArray type="UInt8" Name="types" format="ascii">{types}</DataArray></Cells>
+</Piece></UnstructuredGrid></VTKFile>"#
+                ),
+            )
+            .unwrap();
+            Self(folder)
+        }
+    }
+
+    impl Drop for Beam {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn run(app: &mut DesktopApp, filter: &str) {
+        app.add_default_filter(filter);
+        app.run_pipeline_with_options(
+            RenderQuality::Exact,
+            None,
+            Duration::ZERO,
+            "Run Exact".into(),
+        );
+        crate::app::tests::wait_desktop_idle(app, 15);
+        app.rebuild_render_snapshot();
+    }
+
+    #[test]
+    fn one_click_bends_the_model_and_keeps_the_original_outline() {
+        let beam = Beam::write();
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".into(),
+            false,
+        );
+        app.open_path(beam.0.join("beam.vtu"), Duration::ZERO);
+        crate::app::tests::wait_desktop_idle(&mut app, 15);
+        let straight = app.active_dataset.clone().unwrap();
+        assert_eq!(
+            displacement_field(&straight).as_deref(),
+            Some("displacement_m")
+        );
+        app.add_default_filter("slice");
+        run(&mut app, DEFORMED_SHAPE);
+        let shown = Arc::clone(&app.render_snapshot.as_ref().unwrap().dataset);
+        let largest = straight
+            .points
+            .iter()
+            .zip(shown.points.iter())
+            .map(|(from, to)| from[2] - to[2])
+            .fold(0.0, f64::max);
+        let diagonal = (100.0_f64 + 4.0 + 4.0).sqrt();
+        assert!((largest - 0.1 * diagonal).abs() < 1e-9, "{largest}");
+        let outlines = app.undeformed_outlines();
+        assert_eq!(outlines.len(), 1);
+        assert_eq!(outlines[0].cells.types.len(), 4 * (10 + 2 + 2));
+        let again = app.undeformed_outlines();
+        assert!(Arc::ptr_eq(&outlines[0], &again[0]));
+        run(&mut app, "clip");
+        assert!(app.undeformed_outlines().is_empty());
     }
 }

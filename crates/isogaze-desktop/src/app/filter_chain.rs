@@ -121,6 +121,14 @@ pub(super) fn nearest_dataset(
 
 impl DesktopApp {
     pub(super) fn add_default_filter(&mut self, id: &str) {
+        let id = if id == filter_forms::DEFORMED_SHAPE {
+            if let Some(source) = self.outline.source_node_id() {
+                self.outline.select_node(source);
+            }
+            "warp"
+        } else {
+            id
+        };
         let input = self
             .outline
             .input_for_new_filter()
@@ -299,7 +307,14 @@ impl DesktopApp {
                 Some((row.node.id, Arc::clone(dataset)))
             })
             .collect();
-        let Some((base, shown)) = visible.first().cloned() else {
+        let is_model = |(id, _): &&(NodeId, Arc<Dataset>)| {
+            committed
+                .output
+                .get(id)
+                .is_none_or(|output| !belongs_to_the_main_picture(output))
+        };
+        let main = visible.iter().find(is_model).or_else(|| visible.first());
+        let Some((base, shown)) = main.cloned() else {
             return Picture {
                 shown: Some(Arc::new(without_cells(&source))),
                 ..Picture::default()
@@ -309,7 +324,7 @@ impl DesktopApp {
             shown: Some(shown),
             ..Picture::default()
         };
-        for (id, dataset) in visible.into_iter().skip(1) {
+        for (id, dataset) in visible.into_iter().filter(|(id, _)| *id != base) {
             match committed.output.get(&id) {
                 Some(output)
                     if belongs_to_the_main_picture(output)

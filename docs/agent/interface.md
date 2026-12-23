@@ -35,7 +35,7 @@ Phase 05 exposes the capabilities the core already has. Later phases add pipelin
 | `dataset_validate` | bounded | none | `validate` CLI path |
 | `field_stats` | long | none | Native field streaming or adapter decode, with admission budgets |
 | `operator_slice`, `operator_contour`, `operator_threshold`, `operator_probe`, `operator_surface` | bounded | none | `graph::Operation`, `execution::execute_graph_admitted` |
-| `operator_chain` | bounded | none | Up to 256 filters in one graph. Each step has an `operation` and an optional `input`: 0 is the file, 1 is the first step. Without an input, a step uses the step before it |
+| `operator_chain` | bounded | none | Up to 256 filters in one graph. Each step has an `operation` and an optional `input`: 0 is the file, 1 is the first step. Without an input, a step uses the step before it. The kinds include `clip`, `calculator`, `derivative`, `convert`, `integrate` and `warp`. [Methods](../science/operators.md#clipping-field-maths-and-bent-shapes) |
 | `series_history` | long | none | `vtk_series` point history |
 | `project_read` | instant | none | `project::LoadedProject` |
 | `export_result` | long | writes-outputs | `export` with atomic commit |
