@@ -26,6 +26,7 @@ mod particles;
 mod projection;
 mod smooth;
 mod software;
+mod streamlines;
 mod text;
 mod traced;
 mod volume;
@@ -39,7 +40,7 @@ use mesh::{Coloring, MESH_EDGE, MeshRequest, PLAIN_COLOR};
 pub use movie::{Movie, MovieFormat, Scene, orbit, write_picture};
 pub use painter::{MOST_PICTURE_SIDE, Painter, Picture, PictureError, PictureRequest};
 pub use particles::{PARTICLE_FIELD, Particles};
-pub use projection::{Projection, Tile};
+pub use projection::{Projection, Tile, world_projection};
 pub use smooth::MOST_SMOOTH_TRIANGLES;
 pub use software::{
     Framebuffer, PickResult, draw_axes, hash_bytes, pick_primitive, render_on_background,
@@ -463,7 +464,33 @@ impl RenderSnapshot {
         color_transfer: impl Into<ColorTransfer>,
         show_velocity_glyphs: bool,
     ) -> Arc<Self> {
-        let bounds = dataset_bounds(&dataset).unwrap_or(DatasetBounds {
+        let frame = dataset_bounds(&dataset);
+        Self::build_in_frame(
+            frame,
+            dataset,
+            outputs,
+            project_revision,
+            quality,
+            active_field,
+            vector_display,
+            color_transfer,
+            show_velocity_glyphs,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_in_frame(
+        frame: Option<DatasetBounds>,
+        dataset: Arc<Dataset>,
+        outputs: Option<&GraphOutputs>,
+        project_revision: u64,
+        quality: RenderQuality,
+        active_field: Option<(Association, String)>,
+        vector_display: VectorDisplay,
+        color_transfer: impl Into<ColorTransfer>,
+        show_velocity_glyphs: bool,
+    ) -> Arc<Self> {
+        let bounds = frame.unwrap_or(DatasetBounds {
             min: [0.0; 3],
             max: [0.0; 3],
             centroid: [0.0; 3],
@@ -498,7 +525,23 @@ impl RenderSnapshot {
             .map(|stats| [stats.min, stats.max]);
         let visible_range = field_ref
             .filter(|_| color_transfer.range_mode == RangeMode::Visible)
-            .and_then(|field| visible_range(&dataset, field, vector_display, stride));
+            .and_then(|field| {
+                let slices = if stride == 1 && color_transfer.visible_cut {
+                    outputs
+                        .into_iter()
+                        .flat_map(|outputs| outputs.values())
+                        .filter_map(|output| match output {
+                            ExecutionOutput::Slice(slice) if !slice.is_empty() => {
+                                Some(&slice.result)
+                            }
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                } else {
+                    Vec::new()
+                };
+                visible_range(&dataset, field, vector_display, stride, &slices)
+            });
         let color_domain = color_transfer.domain(data_range, visible_range);
 
         let to_rel = |pt: [f64; 3]| -> [f32; 3] {
@@ -710,28 +753,58 @@ fn visible_range(
     field: &Field,
     display: VectorDisplay,
     stride: usize,
+    slices: &[&isogaze_core::operators::SliceResult],
 ) -> Option<[f64; 2]> {
     let mut range = [f64::INFINITY, f64::NEG_INFINITY];
-    let mut include = |index| {
-        let value = evaluate_tuple_scalar(field, index, display);
+    let mut include = |value: f64| {
         if value.is_finite() {
             range[0] = range[0].min(value);
             range[1] = range[1].max(value);
         }
     };
+    let inside = |point: [f64; 3]| {
+        slices.iter().all(|slice| {
+            let along = |vector: [f64; 3]| {
+                slice
+                    .unit_normal
+                    .into_iter()
+                    .zip(vector)
+                    .map(|(a, b)| a * b)
+                    .sum::<f64>()
+            };
+            along(point) <= slice.plane.offset / along(slice.plane.normal)
+        })
+    };
     for cell in (0..dataset.cells.types.len()).step_by(stride) {
+        let start = if cell == 0 {
+            0
+        } else {
+            dataset.cells.offsets[cell - 1] as usize
+        };
+        let end = dataset.cells.offsets[cell] as usize;
+        let points = dataset.cells.connectivity[start..end]
+            .iter()
+            .map(|&i| i as usize);
         match field.association {
-            Association::Cell => include(cell),
-            Association::Point => {
-                let start = if cell == 0 {
-                    0
-                } else {
-                    dataset.cells.offsets[cell - 1] as usize
-                };
-                let end = dataset.cells.offsets[cell] as usize;
-                for &index in &dataset.cells.connectivity[start..end] {
-                    include(index as usize);
+            Association::Cell => {
+                if points.clone().any(|i| inside(dataset.points[i])) {
+                    include(evaluate_tuple_scalar(field, cell, display));
                 }
+            }
+            Association::Point => {
+                for i in points.filter(|&i| inside(dataset.points[i])) {
+                    include(evaluate_tuple_scalar(field, i, display));
+                }
+            }
+        }
+    }
+    for slice in slices
+        .iter()
+        .filter(|slice| field.association == Association::Point && slice.field_name == field.name)
+    {
+        for (&point, &value) in slice.points.iter().zip(&slice.values) {
+            if inside(point) {
+                include(value);
             }
         }
     }

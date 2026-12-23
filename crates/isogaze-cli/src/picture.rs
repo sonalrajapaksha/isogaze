@@ -397,6 +397,7 @@ impl Options {
             snapshot = snapshot
                 .cut_open(outputs)
                 .show_contours(outputs, &mut outlines)
+                .show_streamlines(outputs, &mut outlines, false)
                 .with_filter_outputs(outputs);
         }
         if hides_model {
@@ -698,17 +699,15 @@ fn with_particles(
         return Ok(Arc::clone(model));
     };
     let radius = f64::from(model.radius);
+    let mut colors = ColorTransfer::from(ColorMap::Plasma);
+    colors.range_mode = RangeMode::Custom;
+    colors.custom_range = flow.speeds();
     let style = Style {
         paint: Paint::Field {
             association: Association::Point,
             name: PARTICLE_FIELD.into(),
             display: VectorDisplay::Magnitude,
-            colors: ColorTransfer {
-                preset: ColorMap::Plasma,
-                range_mode: RangeMode::Custom,
-                custom_range: flow.speeds(),
-                ..ColorTransfer::default()
-            },
+            colors,
         },
         lines: LineLook::Tubes {
             radius: 0.003 * radius,

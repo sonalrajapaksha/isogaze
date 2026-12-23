@@ -42,6 +42,12 @@ impl DesktopTabViewer<'_> {
         };
         let mut edited = selected_node.clone();
         emphasis_label(ui, &node_summary(&selected_node), Metrics::SECTION);
+        self.ui_filter_input(ui, selected_node.id);
+        edited.inputs = self
+            .outline
+            .input_of(selected_node.id)
+            .into_iter()
+            .collect();
 
         match &mut edited.operation {
             Operation::Source { generation } => {
@@ -145,6 +151,24 @@ impl DesktopTabViewer<'_> {
                     ui.label("Max:");
                     ui.add(egui::DragValue::new(maximum).speed(0.5));
                 });
+            }
+            Operation::Streamlines {
+                field,
+                association,
+                seeds,
+                options,
+            } => {
+                let mesh = edited
+                    .inputs
+                    .first()
+                    .and_then(|id| {
+                        self.committed_outputs
+                            .and_then(|snapshot| snapshot.output.get(id))
+                            .and_then(ExecutionOutput::dataset)
+                            .map(Arc::as_ref)
+                    })
+                    .or(self.active_dataset.map(Arc::as_ref));
+                super::streamlines::settings(ui, mesh, association, field, seeds, options);
             }
             Operation::Probe { point } => {
                 ui.horizontal_wrapped(|ui| {

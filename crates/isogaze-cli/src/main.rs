@@ -1,9 +1,12 @@
 mod durability;
 mod file_formats;
 mod filters;
+mod partition;
 mod picture;
 mod pipeline;
+mod plugins;
 mod proposal;
+mod script;
 
 use durability::{from_journal, from_lock};
 use isogaze_core::{
@@ -29,7 +32,7 @@ use isogaze_core::{
         ExportArtifact, ExportError, FigureSpec, OverwritePolicy, export_history_csv,
         export_history_png, export_history_svg, export_slice_csv,
     },
-    formats::{Format, supported_extensions},
+    formats::{Format, is_extended_vtu, supported_extensions},
     graph::CancellationToken,
     operators::OperatorError,
     project::{PreviewProject, ProjectError, QualityMode, SourceKind, json_escape},
@@ -57,7 +60,7 @@ const EXIT_RUNTIME_IO: u8 = 5;
 const EXIT_REFUSED: u8 = 6;
 const EXIT_VERIFICATION_FAILED: u8 = 7;
 
-const USAGE: &str = "usage: isogaze project <safe-open|recover|checkpoint|autosave|relink> <project.json> [options] | verify <result-or-project> [--project <manifest>] | run <project.json> [--out <result.json>] | accept-mesh <project.json> --engineer <name> --reason <text> | proposal list <project.json> | proposal show <project.json> <id> | proposal approve <project.json> <id> --engineer <name> [--reason <text>] | proposal reject <project.json> <id> --engineer <name> --reason <text> | proposal resolve <project.json> <id> --keep <current|approved> --engineer <name> --reason <text> | solve <case.json> [--mesh <polyMesh|mesh.inp>] [--wall-time <seconds>] [--out <result.json>] [--project <manifest>] | mesh <request.json> [--wall-time <seconds>] [--out <mesh.json>] [--export <new-directory>] [--wall <region>]... | case write <case.json> [--mesh <polyMesh|mesh.inp>] --out <directory> | case template <laminar-pipe|linear-cantilever> | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | formats | convert <source> <destination> | inspect <dataset> [--format <fmt>] | validate <dataset> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [--filters <filters.json>] [options] | execute <project.json> [options] | export <project.json> [options] | picture <dataset|project.json> --out <file.png> [view options] | movie <dataset|project.json> --out <folder|file.gif|file.mp4> (--orbit | --time-steps | --particles <velocity>) [--frames <n>] [--fps <n>] [view options] (view options: --size <WxH> --field <name|none> --association <point|cell> --component <magnitude|x|y|z> --color-map <name> --range <min,max> --background <light|dark|clear|#rrggbb> --show <surface|edges|wireframe|points> --camera <yaw,pitch,zoom> --orthographic --opacity <0..1> --node-opacity <id=0..1> --volume <samples> --smooth --occlusion --shadows --traced --samples <n> --time <t> --no-legend --no-axes --processor --overwrite) | benchmark <series.pvd> [--trials <n>]";
+const USAGE: &str = "usage: isogaze project <safe-open|recover|checkpoint|autosave|relink> <project.json> [options] | verify <result-or-project> [--project <manifest>] | run <project.json> [--out <result.json>] | accept-mesh <project.json> --engineer <name> --reason <text> | proposal list <project.json> | proposal show <project.json> <id> | proposal approve <project.json> <id> --engineer <name> [--reason <text>] | proposal reject <project.json> <id> --engineer <name> --reason <text> | proposal resolve <project.json> <id> --keep <current|approved> --engineer <name> --reason <text> | solve <case.json> [--mesh <polyMesh|mesh.inp>] [--wall-time <seconds>] [--out <result.json>] [--project <manifest>] | mesh <request.json> [--wall-time <seconds>] [--out <mesh.json>] [--export <new-directory>] [--wall <region>]... | case write <case.json> [--mesh <polyMesh|mesh.inp>] --out <directory> | case template <laminar-pipe|linear-cantilever> | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | script | plugin <install|enable|disable|run> | partition <plan.json> | formats | convert <source> <destination> | inspect <dataset> [--format <fmt>] | validate <dataset> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [--filters <filters.json>] [options] | execute <project.json> [options] | export <project.json> [options] | picture <dataset|project.json> --out <file.png> [view options] | movie <dataset|project.json> --out <folder|file.gif|file.mp4> (--orbit | --time-steps | --particles <velocity>) [--frames <n>] [--fps <n>] [view options] (view options: --size <WxH> --field <name|none> --association <point|cell> --component <magnitude|x|y|z> --color-map <name> --range <min,max> --background <light|dark|clear|#rrggbb> --show <surface|edges|wireframe|points> --camera <yaw,pitch,zoom> --orthographic --opacity <0..1> --node-opacity <id=0..1> --volume <samples> --smooth --occlusion --shadows --traced --samples <n> --time <t> --no-legend --no-axes --processor --overwrite) | benchmark <series.pvd> [--trials <n>]";
 
 #[derive(Debug)]
 struct CliError {
@@ -413,6 +416,10 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
         "mesh" => mesh(rest),
         "case" => case(rest),
         "demo" if rest.is_empty() => demo(),
+        "plugin" => plugins::run(rest),
+        "partition" if rest.len() == 1 => partition::run(Path::new(&rest[0])),
+        "partition-worker" if rest.is_empty() => partition::worker(),
+        "script" if rest.is_empty() => script::run(),
         "formats" if rest.is_empty() => file_formats::list(),
         "convert" if rest.len() == 2 => file_formats::convert(&rest[0], &rest[1]),
         "inspect" if !rest.is_empty() => inspect(rest),
@@ -828,7 +835,7 @@ fn inspect(args: &[String]) -> Result<(), CliError> {
                 let raw = take_value(args, &mut i, "--format")?;
                 format_override = Some(AdapterFormat::parse(raw).ok_or_else(|| {
                     CliError::invalid(format!(
-                        "unsupported --format '{raw}'; expected openfoam, openfoam_decomposed, vtkhdf, or exodus"
+                        "unsupported --format '{raw}'; see isogaze formats for available adapters"
                     ))
                 })?);
             }
@@ -867,7 +874,13 @@ fn inspect(args: &[String]) -> Result<(), CliError> {
         return Ok(());
     }
     if SourceKind::from_path(path_ref) == Some(SourceKind::Vtu) {
-        let catalog = catalog_vtu_ascii(path).map_err(CliError::from_vtu)?;
+        let catalog = match catalog_vtu_ascii(path) {
+            Ok(catalog) => catalog,
+            Err(error) if is_extended_vtu(&error) => {
+                return file_formats::report(path, Format::Vtu, false, None);
+            }
+            Err(error) => return Err(CliError::from_vtu(error)),
+        };
         let fields = format_catalog_fields(&catalog.fields);
         println!(
             r#"{{"point_count":{},"cell_count":{},"fields":[{fields}]}}"#,
@@ -1021,7 +1034,7 @@ fn validate(args: &[String]) -> Result<(), CliError> {
                 let raw = take_value(args, &mut i, "--format")?;
                 format_override = Some(AdapterFormat::parse(raw).ok_or_else(|| {
                     CliError::invalid(format!(
-                        "unsupported --format '{raw}'; expected openfoam, openfoam_decomposed, vtkhdf, or exodus"
+                        "unsupported --format '{raw}'; see isogaze formats for available adapters"
                     ))
                 })?);
             }
@@ -1070,9 +1083,13 @@ fn validate(args: &[String]) -> Result<(), CliError> {
 
     if SourceKind::from_path(path_ref) == Some(SourceKind::Vtu) {
         let budgets = product_budgets()?;
-        let _admission = budgets
-            .admit_vtu(path_ref)
-            .map_err(CliError::from_admission)?;
+        let _admission = match budgets.admit_vtu(path_ref) {
+            Ok(admission) => admission,
+            Err(AdmissionError::Vtu(error)) if is_extended_vtu(&error) => {
+                return file_formats::report(path, Format::Vtu, true, projection.as_deref());
+            }
+            Err(error) => return Err(CliError::from_admission(error)),
+        };
         let data = match projection.as_deref() {
             Some(fields) => {
                 let file = File::open(path_ref).map_err(|source| {
@@ -1209,7 +1226,7 @@ fn validate_via_adapter(
                     .map_err(CliError::from_adapter)?;
                 block = catalog.default_block;
             }
-            AdapterFormat::VtkHdf => {}
+            AdapterFormat::VtkHdf | AdapterFormat::Compatibility(_) => {}
         }
     }
     let request = AdapterRequest {

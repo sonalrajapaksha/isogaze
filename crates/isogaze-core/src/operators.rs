@@ -53,12 +53,14 @@ mod section;
 pub use cell_contour::contour_cells;
 pub(crate) use cell_contour::contour_pieces;
 pub use cell_probe::probe;
+pub(crate) use cell_probe::shape_functions;
 pub use cell_slice::slice_cells;
 pub(crate) use cell_slice::sliced_cells;
 pub use cell_surface::extract_surface;
 pub use model_outline::model_outline;
 pub use section::{contour_with_dataset, slice};
 
+pub(crate) use derived::gathered_field;
 use derived::{Blend, DerivedMesh};
 
 /// VTK cell type identifier for a linear 8-node hexahedron (`VTK_HEXAHEDRON`).

@@ -21,6 +21,7 @@ pub enum SourceKind {
     Exodus,
     SolverResult,
     NativeMesh(Format),
+    VtkCompatibility(Format),
 }
 
 impl SourceKind {
@@ -33,7 +34,7 @@ impl SourceKind {
             Self::VtkHdf => "VTKHDF Dataset (.vtkhdf via VTK adapter)",
             Self::Exodus => "Exodus II Dataset (.e/.exo via VTK adapter)",
             Self::SolverResult => "Isogaze project or solver result (.json)",
-            Self::NativeMesh(format) => format.label(),
+            Self::NativeMesh(format) | Self::VtkCompatibility(format) => format.label(),
         }
     }
 }
@@ -48,6 +49,7 @@ pub fn classify_source_path(path: &Path) -> Result<SourceKind, String> {
         Some(Format::VtkHdf) => Ok(SourceKind::VtkHdf),
         Some(Format::Exodus) => Ok(SourceKind::Exodus),
         Some(Format::Json) => Ok(SourceKind::SolverResult),
+        Some(format) if format.adapter_name().is_some() => Ok(SourceKind::VtkCompatibility(format)),
         Some(format) => Ok(SourceKind::NativeMesh(format)),
         None => Err(format!(
             "Unsupported format for '{}'. Supported formats: {}",
@@ -307,7 +309,7 @@ mod tests {
             classify_source_path(Path::new("case/result.json")),
             Ok(SourceKind::SolverResult)
         );
-        assert!(classify_source_path(Path::new("case/mesh.cgns")).is_err());
+        assert!(classify_source_path(Path::new("case/mesh.unknown")).is_err());
         assert!(classify_source_path(Path::new("case/noext")).is_err());
     }
 

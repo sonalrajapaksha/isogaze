@@ -201,6 +201,7 @@ pub struct ColorTransfer {
     pub range_mode: RangeMode,
     pub custom_range: [f64; 2],
     pub all_time_range: Option<[f64; 2]>,
+    pub(crate) visible_cut: bool,
 }
 
 impl Default for ColorTransfer {
@@ -217,6 +218,7 @@ impl Default for ColorTransfer {
             range_mode: RangeMode::Data,
             custom_range: [0.0, 1.0],
             all_time_range: None,
+            visible_cut: false,
         }
     }
 }
@@ -266,6 +268,11 @@ impl ColorDomain {
 }
 
 impl ColorTransfer {
+    pub fn with_visible_cut(mut self, cut_open: bool) -> Self {
+        self.visible_cut = cut_open;
+        self
+    }
+
     pub fn domain(&self, data: Option<[f64; 2]>, visible: Option<[f64; 2]>) -> ColorDomain {
         let requested = match self.range_mode {
             RangeMode::Data => data,
@@ -446,23 +453,7 @@ fn interpolate(a: Rgb, b: Rgb, t: f64) -> Rgb {
     })
 }
 
-pub fn field_unit(name: &str) -> Option<&'static str> {
-    [
-        ("_kg_m3", "kg/m³"),
-        ("_kg_s", "kg/s"),
-        ("_m_s2", "m/s²"),
-        ("_m_s", "m/s"),
-        ("_pa_s", "Pa·s"),
-        ("_pa", "Pa"),
-        ("_m2", "m²"),
-        ("_m3", "m³"),
-        ("_s", "s"),
-        ("_m", "m"),
-        ("_k", "K"),
-    ]
-    .into_iter()
-    .find_map(|(suffix, unit)| name.ends_with(suffix).then_some(unit))
-}
+pub use isogaze_core::chart::field_unit;
 
 #[cfg(test)]
 mod tests {

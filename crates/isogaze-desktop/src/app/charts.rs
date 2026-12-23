@@ -1,0 +1,706 @@
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+
+use isogaze_core::{
+    admission::ProductBudgets,
+    chart::{Chart, ChartField, ChartKind, ChartSample, Marks, build_chart},
+    export::{ChartExport, ChartFormat, FigureSpec, export_chart},
+    graph::CancellationToken,
+    resources::{Lease, Resources},
+};
+
+use super::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Kind {
+    #[default]
+    Line,
+    Histogram,
+    Scatter,
+    Time,
+    Bars,
+}
+
+impl Kind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Line => "Line profile",
+            Self::Histogram => "Histogram",
+            Self::Scatter => "Scatter",
+            Self::Time => "Time history",
+            Self::Bars => "Mean bars",
+        }
+    }
+}
+
+struct ChartResult {
+    chart: Chart,
+    _lease: Lease,
+}
+
+type ChartJob = (
+    CancellationToken,
+    Receiver<Result<Arc<ChartResult>, String>>,
+);
+
+type ExportJob = (CancellationToken, Receiver<Result<String, String>>);
+
+pub(super) struct ChartPanel {
+    kind: Kind,
+    start: [f64; 3],
+    end: [f64; 3],
+    count: usize,
+    bins: usize,
+    cell: Option<usize>,
+    x: Option<ChartField>,
+    fields: Vec<ChartField>,
+    log: [bool; 2],
+    title: String,
+    export_path: String,
+    source_path: Option<PathBuf>,
+    marker: Option<[f64; 3]>,
+    result: Option<Arc<ChartResult>>,
+    pending: Option<ChartJob>,
+    exporting: Option<ExportJob>,
+    message: String,
+}
+
+impl Default for ChartPanel {
+    fn default() -> Self {
+        Self {
+            kind: Kind::Line,
+            start: [0.0; 3],
+            end: [1.0; 3],
+            count: 128,
+            bins: 24,
+            cell: None,
+            x: None,
+            fields: Vec::new(),
+            log: [false; 2],
+            title: String::new(),
+            export_path: String::new(),
+            source_path: None,
+            marker: None,
+            result: None,
+            pending: None,
+            exporting: None,
+            message: String::new(),
+        }
+    }
+}
+
+impl Drop for ChartPanel {
+    fn drop(&mut self) {
+        if let Some((cancel, _)) = &self.pending {
+            cancel.cancel();
+        }
+        if let Some((cancel, _)) = &self.exporting {
+            cancel.cancel();
+        }
+    }
+}
+
+impl ChartPanel {
+    pub(super) fn marker(&self, source: Option<&PathBuf>) -> Option<[f64; 3]> {
+        (self.source_path.as_ref() == source)
+            .then_some(self.marker)
+            .flatten()
+    }
+
+    fn kind(&self) -> ChartKind {
+        match self.kind {
+            Kind::Line => ChartKind::Line {
+                start: self.start,
+                end: self.end,
+                count: self.count,
+            },
+            Kind::Histogram => ChartKind::Histogram { bins: self.bins },
+            Kind::Scatter => ChartKind::Scatter,
+            Kind::Time => ChartKind::Time {
+                point: self.start,
+                cell: self.cell,
+            },
+            Kind::Bars => ChartKind::MeanBars,
+        }
+    }
+
+    fn reset_source(&mut self, source: Option<&PathBuf>, mesh: &Dataset) {
+        if self.source_path.as_ref() == source && self.x.is_some() {
+            return;
+        }
+        if let Some((cancel, _)) = self.pending.take() {
+            cancel.cancel();
+        }
+        self.source_path = source.cloned();
+        self.result = None;
+        self.marker = None;
+        self.message.clear();
+        self.cell = None;
+        self.fields.clear();
+        self.x = mesh.fields.first().map(|field| ChartField {
+            association: field.association,
+            name: field.name.clone(),
+        });
+        if let Some(bounds) = mesh.bounds() {
+            self.start = bounds.map(|[lo, hi]| lo.midpoint(hi));
+            self.end = self.start;
+            let axis = (0..3)
+                .max_by(|&a, &b| {
+                    (bounds[a][1] - bounds[a][0]).total_cmp(&(bounds[b][1] - bounds[b][0]))
+                })
+                .unwrap();
+            self.start[axis] = bounds[axis][0];
+            self.end[axis] = bounds[axis][1];
+        }
+    }
+
+    fn plot(
+        &mut self,
+        mesh: Arc<Dataset>,
+        time: Option<Arc<TimeSeries>>,
+        budget: Result<Arc<ProductBudgets>, String>,
+        ctx: egui::Context,
+    ) {
+        let kind = self.kind();
+        let x = self.x.clone();
+        let fields = self.fields.clone();
+        let count = match kind {
+            ChartKind::Line { count, .. } => count,
+            ChartKind::Time { .. } => time.as_ref().map_or(0, |time| time.frames.len()),
+            ChartKind::Histogram { bins } => bins,
+            ChartKind::MeanBars => 1,
+            ChartKind::Scatter => mesh.points.len().max(mesh.cells.types.len()),
+        };
+        let data_bytes = (count as u64)
+            .saturating_mul(fields.len() as u64)
+            .saturating_mul(std::mem::size_of::<ChartSample>() as u64)
+            .saturating_mul(2);
+        let locator_bytes = match kind {
+            ChartKind::Line { .. } | ChartKind::Time { cell: None, .. } => {
+                let cells = time.as_ref().map_or(mesh.cells.types.len(), |series| {
+                    series
+                        .frames
+                        .iter()
+                        .map(|frame| frame.dataset.cells.types.len())
+                        .max()
+                        .unwrap_or(0)
+                });
+                cells as u64 * 256
+            }
+            _ => 0,
+        };
+        self.result = None;
+        self.marker = None;
+        let (tx, rx) = mpsc::channel();
+        let token = CancellationToken::default();
+        let cancelled = token.clone();
+        self.pending = Some((token, rx));
+        self.message.clear();
+        std::thread::spawn(move || {
+            let result = (|| {
+                let budget = budget?;
+                let lease = budget
+                    .reserve(
+                        Resources {
+                            memory: data_bytes,
+                            ..Default::default()
+                        },
+                        "chart samples",
+                    )
+                    .map_err(|e| e.to_string())?;
+                let _locator = budget
+                    .reserve(
+                        Resources {
+                            memory: locator_bytes,
+                            ..Default::default()
+                        },
+                        "chart cell locator",
+                    )
+                    .map_err(|e| e.to_string())?;
+                let chart = build_chart(kind, &mesh, time.as_deref(), x.as_ref(), &fields, || {
+                    cancelled.is_cancelled()
+                })
+                .map_err(|e| e.to_string())?;
+                Ok(Arc::new(ChartResult {
+                    chart,
+                    _lease: lease,
+                }))
+            })();
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+    }
+
+    fn poll(&mut self) {
+        if let Some((_, rx)) = &self.pending {
+            match rx.try_recv() {
+                Ok(Ok(result)) => {
+                    self.result = Some(result);
+                    self.pending = None;
+                }
+                Ok(Err(error)) => {
+                    self.message = error;
+                    self.pending = None;
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.message = "Chart calculation ended without a result.".into();
+                    self.pending = None;
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+        if let Some((_, rx)) = &self.exporting {
+            match rx.try_recv() {
+                Ok(Ok(message) | Err(message)) => {
+                    self.message = message;
+                    self.exporting = None;
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.message = "Chart export ended without a result.".into();
+                    self.exporting = None;
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+    }
+
+    fn export(&mut self, format: ChartFormat, context: &DesktopTabViewer<'_>, ui: &egui::Ui) {
+        let Some(result) = &self.result else { return };
+        let result = Arc::clone(result);
+        let chart = &result.chart;
+        let path = PathBuf::from(self.export_path.trim()).with_extension(format.extension());
+        let source_path = context.source_path.cloned().unwrap_or_default();
+        let source_sha256 = context
+            .opened_source
+            .map_or(String::new(), |source| source.sha256().to_owned());
+        let budget = context.budgets.clone();
+        let title = if self.title.is_empty() {
+            chart.title.clone()
+        } else {
+            self.title.clone()
+        };
+        let mut spec = FigureSpec::default_history(&chart.y_label);
+        spec.title = title;
+        spec.y_label = axis_label(&chart.y_label, self.log[1]);
+        spec.x_label = axis_label(&chart.x_label, self.log[0]);
+        let log_axes = self.log;
+        let ctx = ui.ctx().clone();
+        let (tx, rx) = mpsc::channel();
+        let token = CancellationToken::default();
+        let cancel = token.clone();
+        self.exporting = Some((token, rx));
+        std::thread::spawn(move || {
+            let chart = &result.chart;
+            let result = (|| {
+                let budget = budget?;
+                let sample_count: usize =
+                    chart.series.iter().map(|series| series.samples.len()).sum();
+                let memory = (sample_count as u64)
+                    .saturating_mul(512)
+                    .saturating_add(8 * 1024 * 1024);
+                let _lease = budget
+                    .reserve(
+                        Resources {
+                            memory,
+                            disk: memory,
+                            ..Default::default()
+                        },
+                        "chart export",
+                    )
+                    .map_err(|e| e.to_string())?;
+                let artifact = export_chart(
+                    ChartExport {
+                        chart,
+                        spec: &spec,
+                        log_axes,
+                        source_path: &source_path,
+                        source_sha256: &source_sha256,
+                    },
+                    format,
+                    path,
+                    &cancel,
+                )
+                .map_err(|e| e.to_string())?;
+                Ok(format!("Saved {}", artifact.path.display()))
+            })();
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+    }
+}
+
+impl DesktopTabViewer<'_> {
+    pub(super) fn ui_field_charts(&mut self, ui: &mut egui::Ui) {
+        let Some(mesh) = self.active_dataset else {
+            return;
+        };
+        let mut panel = std::mem::take(self.chart_panel);
+        panel.reset_source(self.source_path, mesh);
+        panel.poll();
+        ui.collapsing("Field charts", |ui| {
+            panel.controls(ui, self, mesh);
+            if let Some(result) = &panel.result {
+                ui.horizontal_wrapped(|ui| {
+                    ui.checkbox(&mut panel.log[0], "Log X");
+                    ui.checkbox(&mut panel.log[1], "Log Y");
+                    let label = ui.label("Chart title");
+                    ui.text_edit_singleline(&mut panel.title)
+                        .labelled_by(label.id);
+                });
+                let title = if panel.title.is_empty() {
+                    &result.chart.title
+                } else {
+                    &panel.title
+                };
+                if let Some(value) = draw(
+                    ui,
+                    &result.chart,
+                    title,
+                    panel.log,
+                    self.time_display.displayed_time,
+                ) {
+                    panel.marker = value.position;
+                    if let Some(time) = value.time {
+                        self.actions
+                            .hook_actions
+                            .push(HookAction::SeekPhysicalTime(time));
+                    }
+                }
+                ui.horizontal_wrapped(|ui| {
+                    let label = ui.label("Export path");
+                    ui.text_edit_singleline(&mut panel.export_path)
+                        .labelled_by(label.id);
+                    if let Some((cancel, _)) = &panel.exporting
+                        && ui.button("Cancel export").clicked()
+                    {
+                        cancel.cancel();
+                    }
+                    for format in [ChartFormat::Csv, ChartFormat::Svg, ChartFormat::Png] {
+                        let enabled =
+                            panel.exporting.is_none() && !panel.export_path.trim().is_empty();
+                        if ui
+                            .add_enabled(
+                                enabled,
+                                egui::Button::new(format!(
+                                    "Save {}",
+                                    format.extension().to_uppercase()
+                                )),
+                            )
+                            .clicked()
+                        {
+                            panel.export(format, self, ui);
+                        }
+                    }
+                });
+            }
+            if !panel.message.is_empty() {
+                ui.label(&panel.message);
+            }
+        });
+        *self.chart_panel = panel;
+    }
+}
+
+impl ChartPanel {
+    fn controls(&mut self, ui: &mut egui::Ui, context: &DesktopTabViewer<'_>, mesh: &Arc<Dataset>) {
+        egui::ComboBox::from_label("Chart type")
+            .selected_text(self.kind.label())
+            .show_ui(ui, |ui| {
+                for kind in [
+                    Kind::Line,
+                    Kind::Histogram,
+                    Kind::Scatter,
+                    Kind::Time,
+                    Kind::Bars,
+                ] {
+                    ui.selectable_value(&mut self.kind, kind, kind.label());
+                }
+            });
+        if matches!(self.kind, Kind::Line | Kind::Time) {
+            let pick = context.last_pick.as_ref();
+            coordinates(
+                ui,
+                if self.kind == Kind::Line {
+                    "Start"
+                } else {
+                    "Sample point"
+                },
+                &mut self.start,
+                pick,
+            );
+            if self.kind == Kind::Line {
+                coordinates(ui, "End", &mut self.end, pick);
+                let label = ui.label("Samples");
+                ui.add(egui::DragValue::new(&mut self.count).range(2..=16_384))
+                    .labelled_by(label.id);
+            } else {
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(pick.is_some(), egui::Button::new("Use picked cell"))
+                        .clicked()
+                    {
+                        self.cell = pick.map(|pick| pick.cell_id as usize);
+                    }
+                    if let Some(cell) = self.cell
+                        && ui
+                            .button(format!("Use point (cell {cell} selected)"))
+                            .clicked()
+                    {
+                        self.cell = None;
+                    }
+                });
+            }
+        }
+        if self.kind == Kind::Histogram {
+            let label = ui.label("Bins");
+            ui.add(egui::DragValue::new(&mut self.bins).range(1..=512))
+                .labelled_by(label.id);
+        }
+        if self.kind == Kind::Scatter {
+            egui::ComboBox::from_label("X field")
+                .selected_text(self.x.as_ref().map_or("Select field", |f| f.name.as_str()))
+                .show_ui(ui, |ui| {
+                    for field in mesh.fields.iter() {
+                        let key = ChartField {
+                            association: field.association,
+                            name: field.name.clone(),
+                        };
+                        ui.selectable_value(
+                            &mut self.x,
+                            Some(key),
+                            format!("{} ({:?})", field.name, field.association),
+                        );
+                    }
+                });
+        }
+        if self.fields.is_empty()
+            && let Some((association, name)) = context.active_field.as_ref()
+        {
+            self.fields.push(ChartField {
+                association: *association,
+                name: name.clone(),
+            });
+        }
+        ui.menu_button("Series fields", |ui| {
+            for field in mesh.fields.iter() {
+                let key = ChartField {
+                    association: field.association,
+                    name: field.name.clone(),
+                };
+                let mut selected = self.fields.contains(&key);
+                let label = format!("{} ({:?})", field.name, field.association);
+                if ui.checkbox(&mut selected, label).changed() {
+                    if selected && self.fields.len() < 8 {
+                        self.fields.push(key);
+                    } else if !selected {
+                        self.fields.retain(|field| *field != key);
+                    }
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            for field in &self.fields {
+                ui.label(&field.name);
+            }
+            if self.pending.is_some() {
+                if ui.button("Cancel chart").clicked()
+                    && let Some((cancel, _)) = self.pending.take()
+                {
+                    cancel.cancel();
+                }
+                ui.spinner();
+            } else if ui
+                .add_enabled(!self.fields.is_empty(), egui::Button::new("Plot"))
+                .clicked()
+            {
+                self.plot(
+                    Arc::clone(mesh),
+                    context.time_series.cloned(),
+                    context.budgets.clone(),
+                    ui.ctx().clone(),
+                );
+            }
+        });
+    }
+}
+
+fn coordinates(ui: &mut egui::Ui, name: &str, point: &mut [f64; 3], pick: Option<&PickResult>) {
+    ui.horizontal(|ui| {
+        ui.label(name);
+        for (axis, value) in ["X", "Y", "Z"].into_iter().zip(point.iter_mut()) {
+            let response = ui.add(
+                egui::DragValue::new(value)
+                    .speed(0.01)
+                    .prefix(format!("{axis} ")),
+            );
+            label_accesskit_node(ui.ctx(), response.id, &format!("{name} {axis}"));
+        }
+        if ui
+            .add_enabled(
+                pick.is_some(),
+                egui::Button::new(format!("Use pick for {name}")),
+            )
+            .clicked()
+            && let Some(pick) = pick
+        {
+            *point = pick.world_centroid_f64;
+        }
+    });
+}
+
+fn axis_label(label: &str, log: bool) -> String {
+    if log {
+        format!("{label} (log)")
+    } else {
+        label.to_owned()
+    }
+}
+
+fn draw(
+    ui: &mut egui::Ui,
+    chart: &Chart,
+    title: &str,
+    log: [bool; 2],
+    current: Option<f64>,
+) -> Option<ChartSample> {
+    let axes = match chart.axes(log[0], log[1]) {
+        Ok(axes) => axes,
+        Err(error) => {
+            ui.colored_label(super::chrome::panel_palette(ui).fault, error.to_string());
+            return None;
+        }
+    };
+    ui.strong(title);
+    ui.horizontal_wrapped(|ui| {
+        for series in &chart.series {
+            ui.colored_label(color(series.color), &series.name);
+        }
+    });
+    let (response, painter) = ui.allocate_painter(
+        egui::vec2(ui.available_width().max(140.0), 245.0),
+        egui::Sense::click(),
+    );
+    let area = egui::Rect::from_min_max(
+        response.rect.min + egui::vec2(54.0, 13.0),
+        response.rect.max - egui::vec2(15.0, 45.0),
+    );
+    let palette = super::chrome::panel_palette(ui);
+    let font = egui::FontId::monospace(10.0);
+    let project = |x, y| {
+        egui::pos2(
+            area.left() + axes[0].fraction(x).clamp(0.0, 1.0) as f32 * area.width(),
+            area.bottom() - axes[1].fraction(y).clamp(0.0, 1.0) as f32 * area.height(),
+        )
+    };
+    for tick in 0..=4 {
+        let t = tick as f64 / 4.0;
+        let x = area.left() + t as f32 * area.width();
+        let y = area.bottom() - t as f32 * area.height();
+        painter.vline(x, area.y_range(), (1.0, palette.divider));
+        painter.hline(area.x_range(), y, (1.0, palette.divider));
+        painter.text(
+            egui::pos2(x, area.bottom() + 3.0),
+            egui::Align2::CENTER_TOP,
+            crate::review_text::number(axes[0].value(t)),
+            font.clone(),
+            palette.ink,
+        );
+        painter.text(
+            egui::pos2(area.left() - 3.0, y),
+            egui::Align2::RIGHT_CENTER,
+            crate::review_text::number(axes[1].value(t)),
+            font.clone(),
+            palette.ink,
+        );
+    }
+    painter.text(
+        egui::pos2(area.center().x, response.rect.bottom() - 4.0),
+        egui::Align2::CENTER_BOTTOM,
+        axis_label(&chart.x_label, log[0]),
+        font.clone(),
+        palette.ink,
+    );
+    painter.text(
+        egui::pos2(area.left(), area.top() - 3.0),
+        egui::Align2::LEFT_BOTTOM,
+        axis_label(&chart.y_label, log[1]),
+        font,
+        palette.ink,
+    );
+    if chart.series.iter().any(|series| {
+        series
+            .samples
+            .first()
+            .is_some_and(|sample| sample.time.is_some())
+    }) && let Some(time) = current.filter(|time| !log[0] || *time > 0.0)
+    {
+        painter.vline(
+            project(time, axes[1].value(0.0)).x,
+            area.y_range(),
+            (1.0, palette.accent),
+        );
+    }
+    let hover = response.hover_pos().filter(|point| area.contains(*point));
+    let mut nearest = None;
+    let mut best = 18.0_f32;
+    for series in &chart.series {
+        let mut previous = None;
+        let stroke = (1.5, color(series.color));
+        let stride = series.samples.len().div_ceil(30_000).max(1);
+        for (i, sample) in series.samples.iter().enumerate() {
+            if !sample.x.is_finite() || !sample.y.is_finite() {
+                previous = None;
+                continue;
+            }
+            let p = project(sample.x, sample.y);
+            if let Some(hover) = hover {
+                let distance = hover.distance(p);
+                if distance < best {
+                    best = distance;
+                    nearest = Some((&series.name, *sample, p));
+                }
+            }
+            if !i.is_multiple_of(stride) && i + 1 != series.samples.len() {
+                continue;
+            }
+            match chart.marks {
+                Marks::Line => {
+                    if let Some(previous) = previous {
+                        painter.line_segment([previous, p], stroke);
+                    } else {
+                        painter.circle_filled(p, 2.0, color(series.color));
+                    }
+                    previous = Some(p);
+                }
+                Marks::Points => {
+                    painter.circle_filled(p, 2.0, color(series.color));
+                }
+                Marks::Bars => {
+                    let baseline = if log[1] { axes[1].value(0.0) } else { 0.0 };
+                    let lo = project(sample.x - sample.width * 0.45, baseline);
+                    let hi = project(sample.x + sample.width * 0.45, sample.y);
+                    painter.rect_filled(
+                        egui::Rect::from_two_pos(lo, hi),
+                        0.0,
+                        color(series.color).gamma_multiply(0.65),
+                    );
+                }
+            }
+        }
+    }
+    if let Some((name, sample, position)) = nearest {
+        painter.circle_stroke(position, 5.0, (1.25, palette.ink));
+        let clicked = response.clicked();
+        response.on_hover_text(format!(
+            "{name}\n{} = {}\n{} = {}",
+            chart.x_label, sample.x, chart.y_label, sample.y
+        ));
+        if clicked {
+            return Some(sample);
+        }
+    }
+    None
+}
+
+fn color([r, g, b]: [u8; 3]) -> egui::Color32 {
+    egui::Color32::from_rgb(r, g, b)
+}

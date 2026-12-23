@@ -85,15 +85,7 @@ impl InsideView {
 }
 
 impl DesktopApp {
-    pub(super) fn show_inside(
-        &mut self,
-        snapshot: Arc<RenderSnapshot>,
-        outputs: Option<&GraphOutputs>,
-    ) -> Arc<RenderSnapshot> {
-        let snapshot = match outputs {
-            Some(outputs) => snapshot.with_filter_outputs(outputs),
-            None => snapshot,
-        };
+    pub(super) fn show_inside(&mut self, snapshot: Arc<RenderSnapshot>) -> Arc<RenderSnapshot> {
         let snapshot = if self.inside.opacities.source == 0.0 {
             snapshot.with_model_outline(&mut self.outline_cache)
         } else {
@@ -209,12 +201,13 @@ impl DesktopTabViewer<'_> {
             let mut rebuilds = percent(ui, "Model surface", &mut self.inside.opacities.source);
             if let Some(outputs) = self.committed_outputs {
                 for (&node, output) in outputs.output.iter() {
-                    let usual = match output {
-                        ExecutionOutput::Slice(_) | ExecutionOutput::Contour(_) => 1.0,
-                        ExecutionOutput::Source(_) | ExecutionOutput::Probe(_) => continue,
-                        _ => 0.0,
-                    };
-                    let share = self.inside.opacities.nodes.entry(node).or_insert(usual);
+                    let is_layer = !matches!(output, ExecutionOutput::Source(_))
+                        && output.kind() != "streamlines"
+                        && output.dataset().is_some();
+                    if !is_layer {
+                        continue;
+                    }
+                    let share = self.inside.opacities.nodes.entry(node).or_insert(1.0);
                     rebuilds |= percent(ui, &format!("#{} {}", node.0, output.kind()), share);
                 }
             }

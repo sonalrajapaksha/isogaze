@@ -27,6 +27,9 @@ use crate::{
     workflow::WorkflowOutputs,
 };
 
+mod chart;
+pub use chart::{ChartExport, ChartFormat, export_chart};
+
 static STAGING_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Export destination overwrite contract.
@@ -43,6 +46,9 @@ pub enum ExportFormat {
     SliceCsv,
     HistorySvg,
     HistoryPng,
+    ChartCsv,
+    ChartSvg,
+    ChartPng,
 }
 
 impl ExportFormat {
@@ -52,6 +58,9 @@ impl ExportFormat {
             Self::SliceCsv => "csv-slice",
             Self::HistorySvg => "svg-figure",
             Self::HistoryPng => "png-figure",
+            Self::ChartCsv => "csv-chart",
+            Self::ChartSvg => "svg-chart",
+            Self::ChartPng => "png-chart",
         }
     }
 }
@@ -489,12 +498,17 @@ fn verify_format_header(format: ExportFormat, bytes: &[u8]) -> Result<(), String
                 return Err("missing expected slice CSV header".to_string());
             }
         }
-        ExportFormat::HistorySvg => {
+        ExportFormat::ChartCsv => {
+            if !bytes.starts_with(b"series,x,y,bar_width,") {
+                return Err("missing expected chart CSV header".to_string());
+            }
+        }
+        ExportFormat::HistorySvg | ExportFormat::ChartSvg => {
             if !bytes.starts_with(b"<?xml") || !bytes.windows(4).any(|w| w == b"<svg") {
                 return Err("missing expected XML/SVG header".to_string());
             }
         }
-        ExportFormat::HistoryPng => {
+        ExportFormat::HistoryPng | ExportFormat::ChartPng => {
             const PNG_SIG: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
             if !bytes.starts_with(&PNG_SIG) {
                 return Err("missing PNG signature".to_string());
@@ -903,12 +917,46 @@ impl RgbCanvas {
     }
 }
 
+pub fn write_rgb_png(
+    path: &Path,
+    width: u32,
+    height: u32,
+    rgb: &[u8],
+    provenance: &ExportProvenance,
+) -> Result<(), ExportError> {
+    let expected = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(3));
+    if width == 0 || height == 0 || expected != Some(rgb.len()) {
+        return Err(ExportError::InvalidFigureSpec {
+            reason: "RGB buffer does not match its dimensions".into(),
+        });
+    }
+    crate::sidecar::write_atomic(path, &encode_png(width, height, 96, rgb, provenance)).map_err(
+        |source| ExportError::Io {
+            path: path.to_path_buf(),
+            source,
+        },
+    )
+}
+
 fn encode_png(
     width: u32,
     height: u32,
     dpi: u32,
     rgb: &[u8],
     provenance: &ExportProvenance,
+) -> Vec<u8> {
+    encode_png_with_labels(width, height, dpi, rgb, provenance, None)
+}
+
+fn encode_png_with_labels(
+    width: u32,
+    height: u32,
+    dpi: u32,
+    rgb: &[u8],
+    provenance: &ExportProvenance,
+    labels: Option<[&str; 3]>,
 ) -> Vec<u8> {
     let mut out = Vec::with_capacity(rgb.len() + 256);
     out.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
@@ -942,6 +990,16 @@ fn encode_png(
         &provenance.revision.to_string(),
     );
     write_png_text(&mut out, "Isogaze-Source-SHA256", &provenance.source_sha256);
+
+    if let Some([title, x_label, y_label]) = labels {
+        for (key, value) in [("Title", title), ("X axis", x_label), ("Y axis", y_label)] {
+            let value: String = value
+                .chars()
+                .filter(|ch| ch.is_ascii() && !ch.is_control())
+                .collect();
+            write_png_text(&mut out, key, &value);
+        }
+    }
 
     // Build unfiltered PNG scanlines (filter byte 0 + RGB row).
     let row_bytes = width as usize * 3;

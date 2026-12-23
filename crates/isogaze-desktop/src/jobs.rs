@@ -22,17 +22,18 @@ use isogaze_core::{
     adapter::{
         AdapterConfig, AdapterError, AdapterFormat, AdapterRequest, inspect_adapter, read_adapter,
     },
-    admission::{ProductBudgets, SourceAdmission, SourceEstimate},
+    admission::{AdmissionError, ProductBudgets, SourceAdmission, SourceEstimate},
     catalog::{FieldCatalogEntry, VtuCatalog, catalog_vtu_ascii},
+    execution::estimate_graph_peak_bytes,
     export::{ExportArtifact, ExportError},
-    formats::{DECODE_RESERVATION, read_mesh},
+    formats::{DECODE_RESERVATION, Format, is_extended_vtu, read_mesh},
     graph::{CancellationToken, GraphRevision, SubmitError, bounded_job_queue},
     project::PreviewProject,
     publication::{
         GraphOutputs, PublicationError, PublicationSink, PublicationTicket, PublishedSnapshot,
         execute_ticket_and_publish,
     },
-    resources::{ResourceError, Resources},
+    resources::{Lease, ResourceError, Resources},
     vtk_multiblock::{MultiblockCatalog, MultiblockError},
     vtk_series::{SourceGeneration, TimeSeries, catalog_vtu_series},
     workflow::{
@@ -256,6 +257,7 @@ enum WorkerCommand {
         quality: RenderQuality,
         time_frame: Option<(usize, u64)>,
         artificial_delay: Duration,
+        budgets: Result<Arc<ProductBudgets>, String>,
     },
     RunWorkflow {
         job_id: u64,
@@ -264,6 +266,7 @@ enum WorkerCommand {
         ticket: PublicationTicket,
         time_frame: Option<(usize, u64)>,
         artificial_delay: Duration,
+        budgets: Result<Arc<ProductBudgets>, String>,
     },
     RunExport {
         job_id: u64,
@@ -303,6 +306,35 @@ fn panic_text(panic: &(dyn std::any::Any + Send)) -> &str {
         .map(String::as_str)
         .or_else(|| panic.downcast_ref::<&str>().copied())
         .unwrap_or("no details")
+}
+
+fn displayed_dataset(
+    project: &PreviewProject,
+    source: &OpenedSource,
+) -> Result<Arc<Dataset>, String> {
+    let frame = project
+        .selected_time
+        .and_then(|time| source.nearest_frame_index(time))
+        .unwrap_or(project.selected_frame_index);
+    source
+        .frame_dataset(frame)
+        .ok_or_else(|| format!("frame index {frame} out of range"))
+}
+
+fn reserve_for_graph(
+    budgets: &Result<Arc<ProductBudgets>, String>,
+    graph: &GraphRevision,
+    dataset: &Dataset,
+) -> Result<Lease, String> {
+    budgets
+        .as_ref()
+        .map_err(|error| format!("refused: resource budgets are unavailable: {error}"))?
+        .budget()
+        .try_reserve(Resources {
+            memory: estimate_graph_peak_bytes(graph, dataset),
+            ..Resources::default()
+        })
+        .map_err(|error| error.to_string())
 }
 
 /// Bounded worker coordinator owning `PublicationSink` instances and job history.
@@ -517,6 +549,7 @@ impl JobManager {
             quality,
             time_frame,
             artificial_delay,
+            budgets: self.budgets.clone(),
         };
         if let Err(err) = self.submit(cmd) {
             cancellation.cancel();
@@ -550,13 +583,7 @@ impl JobManager {
         artificial_delay: Duration,
     ) -> Result<u64, String> {
         project.validate().map_err(|e| e.to_string())?;
-        let frame_idx = project
-            .selected_time
-            .and_then(|t| source.nearest_frame_index(t))
-            .unwrap_or(project.selected_frame_index);
-        let dataset = source
-            .frame_dataset(frame_idx)
-            .ok_or_else(|| format!("frame index {frame_idx} out of range"))?;
+        let dataset = displayed_dataset(&project, &source)?;
         let rev = self
             .next_workflow_revision
             .max(self.authoritative_workflow_revision().saturating_add(1));
@@ -579,6 +606,7 @@ impl JobManager {
             ticket,
             time_frame,
             artificial_delay,
+            budgets: self.budgets.clone(),
         };
         if let Err(err) = self.submit(cmd) {
             cancellation.cancel();
@@ -1091,10 +1119,21 @@ fn handle_command(
                 return;
             }
 
+            let (kind, vtu_admission) = if kind == SourceKind::VtuAscii {
+                match budgets.admit_vtu(&path) {
+                    Err(AdmissionError::Vtu(error)) if is_extended_vtu(&error) => {
+                        (SourceKind::NativeMesh(Format::Vtu), None)
+                    }
+                    admission => (kind, Some(admission)),
+                }
+            } else {
+                (kind, None)
+            };
+
             match kind {
                 SourceKind::VtuAscii | SourceKind::PvdCollection => {
                     let admitted = match kind {
-                        SourceKind::VtuAscii => budgets.admit_vtu(&path),
+                        SourceKind::VtuAscii => vtu_admission.expect("VTU source was sized"),
                         _ => budgets.admit_pvd_series(&path),
                     };
                     let admission = match admitted {
@@ -1345,7 +1384,10 @@ fn handle_command(
                         }
                     }
                 }
-                SourceKind::OpenFoam | SourceKind::VtkHdf | SourceKind::Exodus => {
+                SourceKind::OpenFoam
+                | SourceKind::VtkHdf
+                | SourceKind::Exodus
+                | SourceKind::VtkCompatibility(_) => {
                     let Some(format) = AdapterFormat::detect_from_path(&path) else {
                         event_tx.send(JobEvent::Failed {
                             job_id,
@@ -1482,6 +1524,7 @@ fn handle_command(
             quality,
             time_frame,
             artificial_delay,
+            budgets,
         } => {
             let revision = graph.revision;
             event_tx.send(JobEvent::Stage {
@@ -1492,6 +1535,17 @@ fn handle_command(
                 event_tx.send(JobEvent::Cancelled { job_id, revision });
                 return;
             }
+            let _memory = match reserve_for_graph(&budgets, &graph, &dataset) {
+                Ok(lease) => lease,
+                Err(error) => {
+                    event_tx.send(JobEvent::Failed {
+                        job_id,
+                        revision,
+                        error,
+                    });
+                    return;
+                }
+            };
             match execute_ticket_and_publish(sink, &ticket, &graph, dataset) {
                 Ok(snapshot) => {
                     event_tx.send(JobEvent::Stage {
@@ -1527,6 +1581,7 @@ fn handle_command(
             ticket,
             time_frame,
             artificial_delay,
+            budgets,
         } => {
             let revision = ticket.revision();
             let quality = from_core_quality(project.quality);
@@ -1538,6 +1593,22 @@ fn handle_command(
                 event_tx.send(JobEvent::Cancelled { job_id, revision });
                 return;
             }
+            let reserved = displayed_dataset(&project, &source).and_then(|dataset| {
+                let graph = build_workflow_graph(&project, dataset.source_generation, revision)
+                    .map_err(|error| error.to_string())?;
+                reserve_for_graph(&budgets, &graph, &dataset)
+            });
+            let _memory = match reserved {
+                Ok(lease) => lease,
+                Err(error) => {
+                    event_tx.send(JobEvent::Failed {
+                        job_id,
+                        revision,
+                        error,
+                    });
+                    return;
+                }
+            };
             match execute_workflow(&project, &source, revision, ticket.cancellation()) {
                 Ok(outputs) => match workflow_sink.publish_ticket(&ticket, outputs) {
                     Ok(snapshot) => {

@@ -60,6 +60,9 @@ fn node_bytes(operation: &Operation, source: &Dataset, source_bytes: u64, tuples
     let own = match operation {
         Operation::Source { .. } => return 0,
         Operation::Probe { .. } => 0,
+        Operation::Streamlines { seeds, options, .. } => {
+            crate::flow::streamline_peak_bytes(source, *seeds, *options)
+        }
         Operation::Surface => {
             let faces: u64 = source
                 .cells

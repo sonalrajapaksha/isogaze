@@ -1,23 +1,33 @@
+mod geometry;
+mod graph;
 mod integrator;
 mod locator;
 mod temporal;
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::{Association, CellBlock, DataError, Dataset, Field, NumericBuffer};
+use crate::{
+    Association, CellBlock, DataError, Dataset, Field, NumericBuffer, operators::gathered_field,
+};
+pub use geometry::{TraceDisplay, trace_geometry_at};
+pub(crate) use graph::{execute_streamlines, streamline_peak_bytes};
 use integrator::integrate;
 pub use locator::{CellLocator, CellSample, Point};
 use locator::{add, norm, scale, sub};
 pub use temporal::{FlowFrame, TemporalFlow};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TraceDirection {
     Forward,
     Backward,
     Both,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, JsonSchema, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TraceOptions {
     pub direction: TraceDirection,
     pub tolerance: f64,
@@ -43,7 +53,7 @@ impl Default for TraceOptions {
 }
 
 impl TraceOptions {
-    fn validate(self) -> Result<(), FlowError> {
+    pub(crate) fn validate(self) -> Result<(), FlowError> {
         if [
             self.tolerance,
             self.max_time,
@@ -63,7 +73,8 @@ impl TraceOptions {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, JsonSchema, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Seeds {
     Point(Point),
     Line {
@@ -85,6 +96,37 @@ pub enum Seeds {
     Inlet {
         samples: [usize; 2],
     },
+}
+
+impl Seeds {
+    fn count(self) -> usize {
+        match self {
+            Self::Point(_) => 1,
+            Self::Line { samples, .. } | Self::Sphere { samples, .. } => samples,
+            Self::Plane {
+                samples: [u, v], ..
+            }
+            | Self::Inlet { samples: [u, v] } => u.saturating_mul(v),
+        }
+    }
+
+    pub(crate) fn validate(self) -> Result<(), FlowError> {
+        let finite = |point: Point| point.iter().all(|value| value.is_finite());
+        let coordinates = match self {
+            Self::Point(point) => finite(point),
+            Self::Line { start, end, .. } => finite(start) && finite(end),
+            Self::Plane { origin, u, v, .. } => finite(origin) && finite(u) && finite(v),
+            Self::Sphere { center, radius, .. } => {
+                finite(center) && radius.is_finite() && radius > 0.0
+            }
+            Self::Inlet { .. } => true,
+        };
+        if coordinates && (1..=4096).contains(&self.count()) {
+            Ok(())
+        } else {
+            Err(FlowError::InvalidSeeds)
+        }
+    }
 }
 
 impl Default for Seeds {
@@ -119,7 +161,30 @@ pub struct Trace {
     pub forward_stop: Option<StopReason>,
 }
 
-#[derive(Debug, Error)]
+impl Trace {
+    pub fn position_at(&self, time: f64) -> Option<Point> {
+        let forward = self.points.first()?.time <= self.points.last()?.time;
+        let upper = self.points.partition_point(|point| {
+            if forward {
+                point.time < time
+            } else {
+                point.time > time
+            }
+        });
+        let next = self.points.get(upper)?;
+        if next.time == time {
+            return Some(next.position);
+        }
+        let previous = self.points.get(upper.checked_sub(1)?)?;
+        let share = (time - previous.time) / (next.time - previous.time);
+        Some(add(
+            previous.position,
+            scale(sub(next.position, previous.position), share),
+        ))
+    }
+}
+
+#[derive(Debug, Error, PartialEq)]
 pub enum FlowError {
     #[error("flow tracing needs tetrahedra, hexahedra, wedges or pyramids")]
     NoSolidCells,
@@ -252,17 +317,7 @@ fn seed_points(
     velocity: &Velocity<'_>,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Vec<Point>, FlowError> {
-    let count = match seeds {
-        Seeds::Point(_) => 1,
-        Seeds::Line { samples, .. } | Seeds::Sphere { samples, .. } => samples,
-        Seeds::Plane {
-            samples: [u, v], ..
-        }
-        | Seeds::Inlet { samples: [u, v] } => u.saturating_mul(v),
-    };
-    if !(1..=4096).contains(&count) {
-        return Err(FlowError::InvalidSeeds);
-    }
+    seeds.validate()?;
     let points = match seeds {
         Seeds::Point(point) => vec![point],
         Seeds::Line {
@@ -302,9 +357,6 @@ fn seed_points(
             radius,
             samples,
         } => {
-            if !radius.is_finite() || radius <= 0.0 {
-                return Err(FlowError::InvalidSeeds);
-            }
             let angle = std::f64::consts::PI * (3.0 - 5.0_f64.sqrt());
             (0..samples)
                 .map(|i| {
@@ -393,21 +445,13 @@ fn trace_dataset(
 ) -> Result<Dataset, FlowError> {
     let mut points = Vec::new();
     let mut offsets = Vec::new();
+    let mut source_cells = Vec::new();
     let mut field_values = vec![Vec::new(); mesh.fields.len()];
     let mut times = Vec::new();
     let mut speeds = Vec::new();
     for trace in traces.iter().filter(|trace| trace.points.len() >= 2) {
         let seed_cell = locator.locate(trace.seed).ok_or(FlowError::InvalidSeeds)?;
-        for (i, field) in mesh
-            .fields
-            .iter()
-            .enumerate()
-            .filter(|(_, field)| field.association == Association::Cell)
-        {
-            field_values[i].extend(
-                (0..field.components).map(|c| seed_cell.component(field, c).unwrap_or(f64::NAN)),
-            );
-        }
+        source_cells.push(seed_cell.cell_index);
         for point in &trace.points {
             if points.len().is_multiple_of(256) && cancelled() {
                 return Err(FlowError::Cancelled);
@@ -440,11 +484,12 @@ fn trace_dataset(
         .fields
         .iter()
         .zip(field_values)
-        .map(|(field, values)| Field {
-            name: field.name.clone(),
-            association: field.association,
-            components: field.components,
-            values: NumericBuffer::F64(values.into()),
+        .map(|(field, values)| match field.association {
+            Association::Cell => gathered_field(field, &source_cells),
+            Association::Point => Field {
+                values: NumericBuffer::F64(values.into()),
+                ..field.clone()
+            },
         })
         .collect();
     for (base, values) in [("trace_time_s", times), ("trace_speed_m_s", speeds)] {

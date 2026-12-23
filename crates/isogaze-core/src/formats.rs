@@ -1,7 +1,11 @@
+mod legacy;
 mod mesh;
+mod parallel;
 mod writer;
+mod xml;
+mod xml_payload;
 
-use std::fs::File;
+use std::fs::OpenOptions;
 use std::io::{self, Read};
 use std::path::Path;
 
@@ -19,11 +23,29 @@ const MAX_INDICES: usize = 2_000_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     Vtu,
+    Vtk,
+    Frd,
+    Vtp,
+    Vti,
+    Vtr,
+    Vts,
+    Pvtu,
+    Pvtp,
+    Pvti,
+    Pvtr,
+    Pvts,
     Pvd,
     Vtm,
     OpenFoam,
     VtkHdf,
     Exodus,
+    Ensight,
+    Cgns,
+    Fluent,
+    Tecplot,
+    Plot3d,
+    Xdmf,
+    Netcdf,
     Json,
     Stl,
     Obj,
@@ -37,6 +59,32 @@ pub enum Format {
 
 pub const FORMATS: &[(Format, &str, &[&str], bool)] = &[
     (Format::Vtu, "VTK XML UnstructuredGrid", &["vtu"], true),
+    (Format::Vtk, "Legacy VTK", &["vtk"], false),
+    (Format::Frd, "CalculiX FRD", &["frd"], false),
+    (Format::Vtp, "VTK XML PolyData", &["vtp"], true),
+    (Format::Vti, "VTK XML ImageData", &["vti"], false),
+    (Format::Vtr, "VTK XML RectilinearGrid", &["vtr"], false),
+    (Format::Vts, "VTK XML StructuredGrid", &["vts"], false),
+    (
+        Format::Pvtu,
+        "Parallel VTK XML UnstructuredGrid",
+        &["pvtu"],
+        false,
+    ),
+    (Format::Pvtp, "Parallel VTK XML PolyData", &["pvtp"], false),
+    (Format::Pvti, "Parallel VTK XML ImageData", &["pvti"], false),
+    (
+        Format::Pvtr,
+        "Parallel VTK XML RectilinearGrid",
+        &["pvtr"],
+        false,
+    ),
+    (
+        Format::Pvts,
+        "Parallel VTK XML StructuredGrid",
+        &["pvts"],
+        false,
+    ),
     (Format::Pvd, "ParaView time series", &["pvd"], false),
     (Format::Vtm, "VTK XML multiblock", &["vtm"], false),
     (Format::OpenFoam, "OpenFOAM via VTK", &["foam"], false),
@@ -47,6 +95,13 @@ pub const FORMATS: &[(Format, &str, &[&str], bool)] = &[
         &["e", "exo", "ex2"],
         false,
     ),
+    (Format::Ensight, "EnSight via VTK", &["case"], false),
+    (Format::Cgns, "CGNS via VTK", &["cgns"], false),
+    (Format::Fluent, "Fluent via VTK", &["cas"], false),
+    (Format::Tecplot, "Tecplot via VTK", &["tec"], false),
+    (Format::Plot3d, "PLOT3D via VTK", &["p3d"], false),
+    (Format::Xdmf, "XDMF via VTK", &["xdmf", "xmf"], false),
+    (Format::Netcdf, "NetCDF via VTK", &["nc"], false),
     (Format::Json, "Isogaze project or result", &["json"], false),
     (Format::Stl, "STL", &["stl"], true),
     (Format::Obj, "Wavefront OBJ", &["obj"], false),
@@ -77,10 +132,34 @@ impl Format {
         FORMATS.iter().find(|entry| entry.0 == self).unwrap().1
     }
 
+    pub fn adapter_name(self) -> Option<&'static str> {
+        match self {
+            Self::Ensight => Some("ensight"),
+            Self::Cgns => Some("cgns"),
+            Self::Fluent => Some("fluent"),
+            Self::Tecplot => Some("tecplot"),
+            Self::Plot3d => Some("plot3d"),
+            Self::Xdmf => Some("xdmf"),
+            Self::Netcdf => Some("netcdf"),
+            _ => None,
+        }
+    }
+
     pub fn is_native_mesh(self) -> bool {
         matches!(
             self,
-            Self::Stl
+            Self::Vtk
+                | Self::Frd
+                | Self::Pvtu
+                | Self::Pvtp
+                | Self::Pvti
+                | Self::Pvtr
+                | Self::Pvts
+                | Self::Vtp
+                | Self::Vti
+                | Self::Vtr
+                | Self::Vts
+                | Self::Stl
                 | Self::Obj
                 | Self::Ply
                 | Self::Off
@@ -118,17 +197,37 @@ pub enum FormatError {
 }
 
 pub fn read_mesh(path: &Path, format: Format, generation: u64) -> Result<Dataset, FormatError> {
-    let file = File::open(path)?;
+    if matches!(
+        format,
+        Format::Pvtu | Format::Pvtp | Format::Pvti | Format::Pvtr | Format::Pvts
+    ) {
+        return dataset(parallel::read(path, format, generation)?, generation);
+    }
+    read_mesh_bytes(&read_bounded(path, INPUT_LIMIT)?, format, generation)
+}
+
+fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, FormatError> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
     let metadata = file.metadata()?;
     if !metadata.is_file() {
         return Err(FormatError::Malformed("expected a regular input file"));
     }
-    if metadata.len() > INPUT_LIMIT as u64 {
+    if metadata.len() > limit as u64 {
         return Err(FormatError::Limit);
     }
     let mut bytes = Vec::new();
-    file.take(INPUT_LIMIT as u64 + 1).read_to_end(&mut bytes)?;
-    read_mesh_bytes(&bytes, format, generation)
+    file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err(FormatError::Limit);
+    }
+    Ok(bytes)
 }
 
 pub fn read_mesh_bytes(
@@ -141,17 +240,22 @@ pub fn read_mesh_bytes(
     }
     let mesh = match format {
         Format::Stl => mesh::stl(bytes)?,
+        Format::Ply => mesh::ply(bytes)?,
+        Format::Vtk => legacy::parse(bytes)?,
+        Format::Vtu | Format::Vtp | Format::Vti | Format::Vtr | Format::Vts => {
+            xml::parse(bytes, format)?
+        }
         _ => {
             let input = std::str::from_utf8(bytes)
                 .map_err(|_| FormatError::Unsupported("expected text input"))?;
             match format {
                 Format::Obj => mesh::obj(input)?,
                 Format::Off => mesh::off(input)?,
-                Format::Ply => mesh::ply(input)?,
                 Format::Csv => mesh::table(input, ',')?,
                 Format::Tsv => mesh::table(input, '\t')?,
                 Format::Msh => mesh::gmsh(input)?,
                 Format::Inp => mesh::inp(input)?,
+                Format::Frd => mesh::frd(input)?,
                 _ => {
                     return Err(FormatError::Unsupported(
                         "no native mesh reader for this format",
@@ -160,6 +264,10 @@ pub fn read_mesh_bytes(
             }
         }
     };
+    dataset(mesh, generation)
+}
+
+fn dataset(mesh: Mesh, generation: u64) -> Result<Dataset, FormatError> {
     Dataset::new(
         generation,
         mesh.points,
@@ -216,4 +324,14 @@ impl Mesh {
             indices,
         )
     }
+}
+
+pub fn is_extended_vtu(error: &crate::vtk_xml::VtkXmlError) -> bool {
+    use crate::vtk_xml::VtkXmlError;
+    matches!(
+        error,
+        VtkXmlError::UnsupportedCompression(_)
+            | VtkXmlError::UnsupportedAppendedData
+            | VtkXmlError::UnsupportedFormat { .. }
+    )
 }

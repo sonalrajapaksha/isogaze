@@ -102,7 +102,15 @@ fn uniform_cell_velocity_traces_both_directions_to_exits() {
     let mesh = one_cell(
         HEX.to_vec(),
         12,
-        vec![velocity(Association::Cell, [[1., 0., 0.]])],
+        vec![
+            velocity(Association::Cell, [[1., 0., 0.]]),
+            Field {
+                name: "element_id".into(),
+                association: Association::Cell,
+                components: 1,
+                values: NumericBuffer::U64(vec![u64::MAX].into()),
+            },
+        ],
     );
     let (output, report) = streamlines(
         &mesh,
@@ -117,6 +125,13 @@ fn uniform_cell_velocity_traces_both_directions_to_exits() {
     assert_eq!(trace.forward_stop, Some(StopReason::LeftMesh));
     assert_eq!(trace.backward_stop, Some(StopReason::LeftMesh));
     assert_eq!(&*output.cells.types, &[4]);
+    assert_eq!(
+        output
+            .field(Association::Cell, "element_id")
+            .unwrap()
+            .values,
+        NumericBuffer::U64(vec![u64::MAX].into()),
+    );
     assert_eq!(
         output
             .field(Association::Cell, "velocity_m_s")
@@ -170,6 +185,7 @@ fn rotation_closes_with_fifth_order_convergence() {
     let errors = [32, 64, 128].map(rotation_error);
     for pair in errors.windows(2) {
         let order = (pair[0] / pair[1]).log2();
+        eprintln!("Rotation observed order {order:.3}, errors {pair:?}");
         assert!(
             (4.7..5.3).contains(&order),
             "order {order}, errors {errors:?}"
@@ -221,10 +237,9 @@ fn poiseuille_error(cells: usize) -> f64 {
 fn poiseuille_has_second_order_spatial_convergence() {
     let errors = [4, 8, 16].map(poiseuille_error);
     for pair in errors.windows(2) {
-        assert!(
-            ((pair[0] / pair[1]).log2() - 2.0).abs() < 1e-9,
-            "{errors:?}"
-        );
+        let order = (pair[0] / pair[1]).log2();
+        eprintln!("Poiseuille observed order {order:.3}, errors {pair:?}");
+        assert!((order - 2.0).abs() < 1e-9, "{errors:?}");
     }
 }
 
@@ -312,4 +327,126 @@ fn posts_demo_inlet_defaults() {
         output.points.len()
     );
     assert!(output.cells.types.len() >= 16 && output.points.len() >= 1000);
+}
+
+#[test]
+fn graph_chains_streamlines_and_preserves_cell_fields() {
+    use isogaze_core::{
+        execution::{estimate_graph_peak_bytes, execute_graph_admitted},
+        graph::{CancellationToken, GraphRevision, Node, NodeId, Operation},
+        resources::{Budget, Resources},
+    };
+    use std::sync::Arc;
+    let mesh = Arc::new(one_cell(
+        HEX.to_vec(),
+        12,
+        vec![
+            velocity(Association::Cell, [[1., 0., 0.]]),
+            Field {
+                name: "region".into(),
+                association: Association::Cell,
+                components: 1,
+                values: NumericBuffer::U8(vec![7].into()),
+            },
+        ],
+    ));
+    let threshold = || Operation::Threshold {
+        field: "region".into(),
+        minimum: 7.0,
+        maximum: 7.0,
+    };
+    let graph = GraphRevision::build(
+        1,
+        vec![
+            Node {
+                id: NodeId(1),
+                operation: Operation::Source { generation: 1 },
+                inputs: vec![],
+            },
+            Node {
+                id: NodeId(2),
+                operation: threshold(),
+                inputs: vec![NodeId(1)],
+            },
+            Node {
+                id: NodeId(3),
+                operation: Operation::Streamlines {
+                    field: "velocity_m_s".into(),
+                    association: Association::Cell,
+                    seeds: Seeds::Point([0.5; 3]),
+                    options: TraceOptions::default(),
+                },
+                inputs: vec![NodeId(2)],
+            },
+            Node {
+                id: NodeId(4),
+                operation: threshold(),
+                inputs: vec![NodeId(3)],
+            },
+        ],
+    )
+    .unwrap();
+    let estimate = estimate_graph_peak_bytes(&graph, &mesh);
+    let budget = Budget::new(Resources {
+        memory: estimate,
+        ..Default::default()
+    });
+    let output = execute_graph_admitted(
+        &graph,
+        mesh,
+        1,
+        &CancellationToken::default(),
+        &budget,
+        estimate,
+    )
+    .unwrap();
+    assert_eq!(output.outputs[&NodeId(3)].kind(), "streamlines");
+    let result = output.outputs[&NodeId(4)].dataset().unwrap();
+    assert_eq!(&*result.cells.types, &[4]);
+    assert_eq!(
+        result
+            .field(Association::Cell, "region")
+            .unwrap()
+            .values
+            .value_f64(0),
+        Some(7.0)
+    );
+    assert!(budget.used().memory > 0);
+}
+
+#[test]
+fn temporal_geometry_returns_points_and_lines_at_requested_time() {
+    use isogaze_core::flow::{Trace, TraceDisplay, TracePoint, trace_geometry_at};
+    let trace = |start: f64, end: f64| Trace {
+        seed: [0.0; 3],
+        points: [start, end]
+            .into_iter()
+            .map(|time| TracePoint {
+                position: [time - start, 0.0, 0.0],
+                time,
+                speed: 1.0,
+            })
+            .collect(),
+        backward_stop: None,
+        forward_stop: Some(StopReason::LeftMesh),
+    };
+    let releases = vec![
+        vec![trace(0.0, 2.0)],
+        vec![trace(0.5, 1.25)],
+        vec![trace(1.0, 2.5)],
+    ];
+    let particles = trace_geometry_at(1, &releases, 1.5, TraceDisplay::Particles).unwrap();
+    assert_eq!(&*particles.cells.types, &[1]);
+    assert_eq!(&*particles.points, &[[1.5, 0.0, 0.0]]);
+    let path = trace_geometry_at(1, &releases, 1.5, TraceDisplay::Pathlines).unwrap();
+    assert_eq!(&*path.cells.types, &[4, 1]);
+    assert_eq!(
+        &*path.points,
+        &[[0.0, 0.0, 0.0], [1.5, 0.0, 0.0], [1.5, 0.0, 0.0]]
+    );
+    let streak = trace_geometry_at(1, &releases, 1.5, TraceDisplay::Streaklines).unwrap();
+    assert_eq!(&*streak.cells.types, &[1, 1]);
+    assert_eq!(&*streak.points, &[[1.5, 0.0, 0.0], [0.5, 0.0, 0.0]]);
+    let exited = trace_geometry_at(1, &releases, 2.25, TraceDisplay::Particles).unwrap();
+    assert!(exited.points.is_empty());
 }

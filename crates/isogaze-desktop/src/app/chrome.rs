@@ -221,6 +221,7 @@ impl DesktopApp {
                             }
                         }
                     });
+                    ui.menu_button("Macros", |ui| self.show_macros(ui));
                     let panels = ui.menu_button("Panels", |ui| {
                         for pane in DockPane::ALL {
                             if ui.button(pane.title()).clicked() {
@@ -255,6 +256,7 @@ impl DesktopApp {
                             .clicked()
                         {
                             self.outline.redo();
+                            self.rebuild_render_snapshot();
                         }
                         ui.separator();
                         ui.strong("Add Filter");
@@ -273,6 +275,7 @@ impl DesktopApp {
                         .clicked()
                     {
                         self.outline.undo();
+                        self.rebuild_render_snapshot();
                     }
                     if ui_control(
                         ui,

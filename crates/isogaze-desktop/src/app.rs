@@ -30,7 +30,10 @@ use crate::native_open::{
     open_dataset_dialog_async,
 };
 use crate::notices::Message;
-use crate::outline::{FILTER_CATALOG, NodeStatus, PipelineOutline, node_summary, search_filters};
+use crate::outline::{
+    FILTER_CATALOG, NodeStatus, PipelineOutline, gives_dataset, node_summary, replaces_input,
+    search_filters,
+};
 use crate::pipeline_status_panel::{PipelineStatusAction, PipelineStatusState};
 use crate::project_persistence::ProjectFile;
 use crate::project_review::{EngineerDecision, ReviewedProject};
@@ -51,15 +54,20 @@ use crate::workspace::{
 
 mod arrivals;
 mod catalog_view;
+mod charts;
 mod chrome;
 mod color_controls;
 mod dialogs;
+mod filter_chain;
+mod flow_view;
 mod inside;
 mod inspector;
+mod macros;
 mod persistence;
 mod pipeline_view;
 mod project_notices;
 mod shown_run;
+mod streamlines;
 mod transport;
 mod viewport;
 mod viewport_raster;
@@ -235,6 +243,7 @@ pub struct DesktopApp {
     time_input_text: String,
 
     source_path: Option<PathBuf>,
+    macro_state: macros::MacroState,
     source_kind: Option<SourceKind>,
     opened_source: Option<Arc<OpenedSource>>,
     active_admission: Option<Arc<isogaze_core::admission::SourceAdmission>>,
@@ -257,10 +266,13 @@ pub struct DesktopApp {
     colormap: ColorTransfer,
     color_editor: color_controls::ColorEditor,
     inside: inside::InsideView,
+    chart_panel: charts::ChartPanel,
+    flow_view: flow_view::FlowView,
     representation: RepresentationMode,
     show_velocity_glyphs: bool,
     cut_open: bool,
     contours_inside: bool,
+    streamlines_inside: bool,
     outline_cache: OutlineCache,
     fit_next_picture: bool,
     shown_run: Option<shown_run::ShownRun>,
@@ -401,6 +413,7 @@ impl DesktopApp {
             time_input_text: "0.0".to_string(),
 
             source_path: None,
+            macro_state: macros::MacroState::default(),
             source_kind: None,
             opened_source: None,
             active_admission: None,
@@ -423,10 +436,13 @@ impl DesktopApp {
             colormap: ColorTransfer::default(),
             color_editor: color_controls::ColorEditor::default(),
             inside: inside::InsideView::default(),
+            chart_panel: charts::ChartPanel::default(),
+            flow_view: flow_view::FlowView::default(),
             representation: RepresentationMode::SurfaceWithEdges,
             show_velocity_glyphs: false,
             cut_open: true,
             contours_inside: true,
+            streamlines_inside: true,
             outline_cache: OutlineCache::default(),
             fit_next_picture: false,
             shown_run: None,
@@ -775,7 +791,7 @@ impl DesktopApp {
                     path,
                     kind,
                     opened_source,
-                    default_project,
+                    mut default_project,
                     dataset,
                     time_series,
                     admission,
@@ -813,12 +829,19 @@ impl DesktopApp {
                         self.time.clear_series();
                         self.catalog.set_from_dataset(&label, &dataset, None);
                     }
-                    if opened_source.is_none() && !keeps_view {
+                    if !keeps_view {
                         self.outline = PipelineOutline::new();
                     }
                     self.outline
                         .sync_source_generation(dataset.source_generation);
 
+                    if self.resume_macro_source(
+                        &path,
+                        dataset.source_generation,
+                        &mut default_project,
+                    ) {
+                        continue;
+                    }
                     if let Some(reopened) = self.source_loaded(default_project) {
                         let time_frame = reopened
                             .selected_time
@@ -864,41 +887,14 @@ impl DesktopApp {
                     // Mirror shared-core workflow outputs into GraphOutputs so 3D slice/contour
                     // overlays and Inspector reflect the exact committed workflow revision.
                     if let Some(ds) = wf_ds {
-                        let mut mirrored = BTreeMap::new();
-                        mirrored.insert(NodeId(1), ExecutionOutput::Source(Arc::clone(&ds)));
-                        mirrored.insert(
-                            NodeId(2),
-                            ExecutionOutput::Surface(snapshot.output.surface.clone()),
-                        );
-                        mirrored.insert(
-                            NodeId(3),
-                            ExecutionOutput::Slice(snapshot.output.slice.clone()),
-                        );
-                        mirrored.insert(
-                            NodeId(4),
-                            ExecutionOutput::Contour(snapshot.output.contour.clone()),
-                        );
-                        mirrored.insert(
-                            NodeId(5),
-                            ExecutionOutput::Threshold(snapshot.output.threshold.clone()),
-                        );
-                        mirrored.insert(
-                            NodeId(6),
-                            ExecutionOutput::Probe(snapshot.output.probe.clone()),
-                        );
+                        let mirrored =
+                            filter_chain::mirrored_outputs(Arc::clone(&ds), &snapshot.output);
                         self.committed_outputs = Some(PublishedSnapshot {
                             revision: snapshot.revision,
                             graph_signature: snapshot.graph_signature,
                             output: Arc::new(mirrored),
                         });
-                        if let Ok(graph) = isogaze_core::workflow::build_workflow_graph(
-                            &project,
-                            ds.source_generation,
-                            snapshot.revision,
-                        ) {
-                            self.outline.replace_draft_nodes(graph.nodes().to_vec());
-                            self.outline.mark_committed(graph);
-                        }
+                        self.restore_outline(&project, ds.source_generation, snapshot.revision);
                         self.replace_display_dataset(ds);
                     }
 
@@ -1033,6 +1029,8 @@ impl DesktopApp {
                             self.camera.reset_to_bounds(snap.radius);
                         }
                     }
+                    self.record_macro_step();
+                    self.advance_macro();
                     self.view_committed();
                     self.status_banner = Some((
                         format!("Committed rev {} ({})", snapshot.revision, quality.label()),
@@ -1040,6 +1038,7 @@ impl DesktopApp {
                     ));
                 }
                 JobEvent::Cancelled { revision, .. } => {
+                    self.macro_state.stop_replay();
                     self.outline.mark_cancelled(revision);
                     self.status_banner = Some((
                         format!(
@@ -1053,6 +1052,7 @@ impl DesktopApp {
                 JobEvent::Failed {
                     revision, error, ..
                 } => {
+                    self.macro_state.stop_replay();
                     self.outline.mark_failed(revision, error.clone());
                     self.status_banner = Some((error, true));
                     self.show_model_without_filters();
@@ -1143,19 +1143,20 @@ impl DesktopApp {
     }
 
     fn rebuild_render_snapshot(&mut self) {
-        let Some(ds) = self.active_dataset.clone() else {
+        let filter_chain::Picture {
+            shown: Some(ds),
+            cuts,
+            layers,
+        } = self.picture()
+        else {
             return;
         };
         let color_transfer = self.resolved_color_transfer(&ds);
         let rev = self.committed_outputs.as_ref().map_or(0, |s| s.revision);
-        let outputs = self
-            .committed_outputs
-            .as_ref()
-            .map(|snapshot| Arc::clone(&snapshot.output));
-        let outs = outputs.as_deref();
-        let snap = RenderSnapshot::build(
+        let snap = RenderSnapshot::build_in_frame(
+            self.active_dataset.as_deref().and_then(dataset_bounds),
             Arc::clone(&ds),
-            outs,
+            Some(&cuts),
             rev,
             self.committed_quality,
             self.active_field.clone(),
@@ -1164,17 +1165,37 @@ impl DesktopApp {
             self.show_velocity_glyphs,
         )
         .with_opacities(self.inside.opacities.clone());
-        let snap = match outs {
-            Some(outputs) if self.cut_open => snap.cut_open(outputs),
-            _ => snap,
+        let snap = if self.cut_open {
+            snap.cut_open(&cuts)
+        } else {
+            snap
         };
-        let snap = match outs {
-            Some(outputs) if self.contours_inside => {
-                snap.show_contours(outputs, &mut self.outline_cache)
-            }
-            _ => snap,
+        let snap = if self.contours_inside {
+            snap.show_contours(&cuts, &mut self.outline_cache)
+        } else {
+            snap
         };
-        let snap = self.show_inside(snap, outs);
+        let snap = snap.show_streamlines(&cuts, &mut self.outline_cache, self.streamlines_inside);
+        let snap = filter_chain::with_layers(snap, layers, &self.inside.opacities);
+        let source_generation = snap.source_generation;
+        let snap = if let Some(geometry) = self.flow_view.displayed_geometry(
+            self.time.display_state().displayed_time,
+            self.time.series(),
+            source_generation,
+        ) {
+            let cut_open = self.cut_open
+                && cuts.values().any(
+                    |output| matches!(output, ExecutionOutput::Slice(slice) if !slice.is_empty()),
+                );
+            snap.with_temporal_flow(
+                Arc::new(geometry),
+                &mut self.outline_cache,
+                self.streamlines_inside && !cut_open,
+            )
+        } else {
+            snap
+        };
+        let snap = self.show_inside(snap);
         self.active_field = snap.active_field.clone();
         self.render_snapshot = Some(snap);
         self.last_pick = None;
@@ -1182,7 +1203,7 @@ impl DesktopApp {
     }
 
     fn cycle_active_field(&mut self) {
-        let Some(ds) = &self.active_dataset else {
+        let Some(ds) = self.render_snapshot.as_ref().map(|shown| &shown.dataset) else {
             return;
         };
         if ds.fields.is_empty() {
@@ -1208,69 +1229,6 @@ impl DesktopApp {
         self.review_sidebar_active = false;
         self.review_sidebar_auto = false;
         self.review_sidebar_fraction = None;
-    }
-
-    fn add_default_filter(&mut self, id: &str) {
-        let default_point_scalar = self
-            .active_dataset
-            .as_ref()
-            .and_then(|d| {
-                d.fields
-                    .iter()
-                    .find(|f| f.association == Association::Point && f.components == 1)
-                    .map(|f| f.name.clone())
-            })
-            .unwrap_or_else(|| "pressure".to_string());
-        let default_cell_scalar = self
-            .active_dataset
-            .as_ref()
-            .and_then(|d| {
-                d.fields
-                    .iter()
-                    .find(|f| f.association == Association::Cell && f.components == 1)
-                    .map(|f| f.name.clone())
-            })
-            .unwrap_or_else(|| "pressure".to_string());
-        let bounds = self.active_dataset.as_ref().and_then(|d| dataset_bounds(d));
-        let center = bounds.map_or([0.5, 0.5, 0.5], |b| b.centroid);
-        let across = bounds.map_or(0, |b| thinnest_axis(&b));
-
-        let middle = self
-            .active_dataset
-            .as_ref()
-            .and_then(|dataset| dataset.field(Association::Point, &default_point_scalar))
-            .map(|field| field_stats(field, self.vector_display))
-            .map(|stats| 0.5 * (stats.min + stats.max))
-            .filter(|middle| middle.is_finite())
-            .unwrap_or_default();
-
-        let op = match id {
-            "surface" => Operation::Surface,
-            "slice" => Operation::Slice {
-                field: default_point_scalar,
-                normal: std::array::from_fn(|axis| f64::from(u8::from(axis == across))),
-                offset: center[across],
-            },
-            "contour" => Operation::Contour {
-                field: default_point_scalar,
-                value: middle,
-            },
-            "threshold" => Operation::Threshold {
-                field: default_cell_scalar,
-                minimum: 0.0,
-                maximum: 200.0,
-            },
-            "probe" => Operation::Probe { point: center },
-            _ => return,
-        };
-        match self.outline.add_filter(op) {
-            Ok(_) => {
-                self.inspector_tab = InspectorTab::Parameters;
-            }
-            Err(err) => {
-                self.status_banner = Some((err.to_string(), true));
-            }
-        }
     }
 
     fn run_shared_workflow(
@@ -1448,6 +1406,10 @@ impl DesktopApp {
                     if let Some(i) = self.time.display_state().displayed_index {
                         project.selected_frame_index = i;
                     }
+                    if let Err(error) = self.keep_added_filters(&mut project) {
+                        self.status_banner = Some((error, true));
+                        continue;
+                    }
                     self.run_shared_workflow(
                         project,
                         time_frame,
@@ -1573,9 +1535,11 @@ impl DesktopApp {
             }
             PaletteCommand::UndoGraph => {
                 self.outline.undo();
+                self.rebuild_render_snapshot();
             }
             PaletteCommand::RedoGraph => {
                 self.outline.redo();
+                self.rebuild_render_snapshot();
             }
             PaletteCommand::CycleActiveField => self.cycle_active_field(),
             PaletteCommand::ToggleVelocityGlyphs => {
@@ -2374,10 +2338,14 @@ struct DesktopTabViewer<'a> {
     colormap: &'a mut ColorTransfer,
     color_editor: &'a mut color_controls::ColorEditor,
     inside: &'a mut inside::InsideView,
+    chart_panel: &'a mut charts::ChartPanel,
+    flow_view: &'a mut flow_view::FlowView,
+    budgets: Result<Arc<isogaze_core::admission::ProductBudgets>, String>,
     representation: &'a mut RepresentationMode,
     show_velocity_glyphs: &'a mut bool,
     cut_open: &'a mut bool,
     contours_inside: &'a mut bool,
+    streamlines_inside: &'a mut bool,
     render_snapshot: Option<&'a Arc<RenderSnapshot>>,
     texture: Option<viewport_raster::ViewTexture>,
     software_reason: Option<&'a str>,
@@ -2477,6 +2445,7 @@ impl eframe::App for DesktopApp {
         self.poll_native_open();
         self.poll_job_events();
         self.settle_volume();
+        self.poll_color_range(&ctx);
         self.tick_autosave(now);
         self.watch_projects(&ctx);
         self.guard_close(&ctx);
@@ -2545,10 +2514,14 @@ impl eframe::App for DesktopApp {
                     colormap: &mut self.colormap,
                     color_editor: &mut self.color_editor,
                     inside: &mut self.inside,
+                    chart_panel: &mut self.chart_panel,
+                    flow_view: &mut self.flow_view,
+                    budgets: self.jobs.budgets_result(),
                     representation: &mut self.representation,
                     show_velocity_glyphs: &mut self.show_velocity_glyphs,
                     cut_open: &mut self.cut_open,
                     contours_inside: &mut self.contours_inside,
+                    streamlines_inside: &mut self.streamlines_inside,
                     render_snapshot: self.render_snapshot.as_ref(),
                     texture: self.viewport_raster.shown,
                     software_reason: self.viewport_raster.software_reason.as_deref(),
@@ -3341,7 +3314,7 @@ mod tests {
         );
         let committed_rev = app.committed_outputs.as_ref().unwrap().revision;
 
-        app.open_path(dir.join("unsupported.cgns"), Duration::ZERO);
+        app.open_path(dir.join("unsupported.unknown"), Duration::ZERO);
         assert!(
             app.status_banner
                 .as_ref()

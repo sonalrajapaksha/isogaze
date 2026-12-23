@@ -24,7 +24,17 @@ A solid mesh is drawn as its outer faces only. A face that two cells share is ne
 
 **Slice** in the desktop cuts through the middle of the model, across its thinnest direction. The normal and offset can be changed in the Inspector. After **Run Exact**, the view hides the side that the normal points to and colors the cut with the displayed field. With several slices, only the part behind all of them stays. **View > Cut open at slices** shows the whole model again, with the outline of each slice on it. A preview shows the outlines only, because it draws a sample of the cells.
 
-A slice accepts tetrahedra, hexahedra, wedges and pyramids, also mixed in one mesh. Lines and surface cells in the same mesh are left out. Values on the plane are interpolated along the cell edges, which is exact for a linear field and for cells with flat faces. A cell with a bent face is an approximation. A face that two cells share on the plane counts once. Probe and surface extraction still need hexahedra that are aligned with the axes.
+A slice accepts tetrahedra, hexahedra, wedges and pyramids, also mixed in one mesh. Lines and surface cells in the same mesh are left out. Values on the plane are interpolated along the cell edges, which is exact for a linear field and for cells with flat faces. A cell with a bent face is an approximation. A face that two cells share on the plane counts once. Probe and surface extraction accept the same cells.
+
+## Chains of filters in the view
+
+A new filter takes the node that is selected in the Pipeline panel. When a probe is selected, the new filter takes the input of the probe. The panel lists each filter below its input, and **Input** in the Inspector changes the input. A node cannot take its own result or that of a filter that depends on it. **Remove** gives the input of the removed node to the filters that used it. Undo brings the node back.
+
+**Hide** and **Show** change what the view draws. The first visible node is the main picture: the legend, the fields in the menu and the view modes belong to it. Its slices and contours cut it open or stand inside it. Every other visible node is a layer over it in the same color range. A layer that does not have the displayed field has one plain color. Lines are 2.5 pixels wide. The camera frame stays that of the source, so the view does not move when a node is hidden.
+
+A surface or a threshold hides its input, because it shows the same shape or a part of it. The input stays visible until the filter has run. Opening another dataset starts a new outline.
+
+A saved project keeps the added filters, their inputs and the hidden nodes. [Storage format](../runtime/graph.md#chains-of-filters)
 
 ## Surfaces of equal value
 
@@ -39,7 +49,8 @@ A face between two cells that has the chosen value at every corner counts once. 
 Choose a preset from the color-map menu. Color settings control the scale,
 range, reversal, discrete steps, and colors for missing, below-range and
 above-range values. Data range includes all tuples in the displayed dataset.
-Visible data uses the tuples represented by the render sample. All time
+Visible data uses the tuples represented by the render sample, including the
+retained side and matching cut samples when a slice opens the model. All time
 steps combines the finite bounds of the selected field and component across
 loaded frames. Custom range uses the entered bounds. A logarithmic scale
 requires strictly positive bounds and data; otherwise the legend reports the
@@ -51,3 +62,16 @@ settings, edit a preset's color points or share the map as versioned JSON
 through a file or the clipboard. JSON includes the stops, reversal, steps,
 and the three special colors. The plot range and scale belong to the data
 view and stay local to it.
+
+## Following the flow
+
+Click **Streamlines** in the viewport to trace an inlet grid in both
+directions. The filter prefers `velocity_m_s`, then `velocity` or `U`,
+then the first three-component field. The Inspector lets you choose a
+different velocity field, seed geometry, direction, and integration limits.
+The filter publishes polylines that can feed another filter. The committed
+output lists why the traces stopped.
+
+By default, the viewport shows streamlines through the model outline.
+Use **View > See streamlines inside** to restore the solid skin. Choose a
+color field in the viewport to color lines by that field.
