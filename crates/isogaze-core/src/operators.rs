@@ -71,7 +71,9 @@ pub use cell_surface::extract_surface;
 pub use clip::{Clip, ClipShape, ClipSide};
 pub use convert::convert;
 pub use derivative::{Derivative, DerivativeKind};
-pub use integrate::integrate;
+pub use integrate::{
+    IntegralSamples, collect_integral_samples, combine_integral_samples, integrate,
+};
 pub use model_outline::{model_outline, outline_dataset};
 pub use section::{contour_with_dataset, slice};
 pub use warp::{Warp, WarpBy};
