@@ -20,5 +20,5 @@ tempfile = "3"
 isogaze-desktop = { path = "../isogaze-desktop" }
 isogaze-test-support = { path = "../isogaze-test-support" }
 
-[target.'cfg(unix)'.dev-dependencies]
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
