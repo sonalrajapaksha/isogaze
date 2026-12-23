@@ -918,6 +918,7 @@ mod tests {
         );
         crate::app::tests::wait_desktop_idle(app, 15);
         app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
     }
 
     #[test]

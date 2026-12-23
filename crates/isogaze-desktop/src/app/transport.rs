@@ -26,6 +26,7 @@ impl DesktopApp {
                             format!("{} — {}", active.label, active.state.label()),
                         );
                         if ui_control(ui, "Cancel [X]", ControlKind::Quiet, true).clicked() {
+                            self.picture_work.cancel();
                             self.jobs.request_cancel();
                         }
                     } else if let Some((msg, is_err)) = &self.status_banner

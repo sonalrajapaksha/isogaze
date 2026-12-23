@@ -1008,6 +1008,7 @@ mod tests {
         app.active_field = Some((Association::Point, "uv".into()));
         app.vector_display = VectorDisplay::Z;
         app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
         assert_eq!(app.vector_display, VectorDisplay::Magnitude);
         let snapshot = app.render_snapshot.as_ref().unwrap();
         let expected = 18.0_f64.sqrt();
@@ -1036,6 +1037,7 @@ mod tests {
         let slice = app.outline.selected_node().unwrap();
         app.inside.opacities.nodes.insert(slice, 0.0);
         app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
         assert_eq!(app.inside.opacities.nodes.get(&slice), Some(&0.0));
         open_and_discard(&mut app, "f-mesh.vtu");
         assert!(app.inside.opacities.nodes.is_empty());
@@ -1045,6 +1047,7 @@ mod tests {
         app.inside.opacities.nodes.insert(slice, 0.0);
         app.outline.remove_node(slice).unwrap();
         app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
         app.run_pipeline_with_options(RenderQuality::Exact, None, Duration::ZERO, "removed".into());
         wait_desktop_idle(&mut app, 20);
         assert!(app.inside.opacities.nodes.is_empty());
@@ -1057,6 +1060,7 @@ mod tests {
         let later = NodeId(41);
         app.inside.opacities.nodes.insert(later, 0.25);
         app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
         assert_eq!(app.inside.opacities.nodes.get(&later), Some(&0.25));
         app.add_default_filter("slice");
         wait_desktop_idle(&mut app, 20);
@@ -1084,6 +1088,7 @@ mod tests {
             }
             app.active_field.clone_from(&chosen);
             app.rebuild_render_snapshot();
+            app.wait_for_the_picture();
             wait_desktop_idle(&mut app, 20);
             app.run_pipeline_with_options(
                 RenderQuality::Exact,

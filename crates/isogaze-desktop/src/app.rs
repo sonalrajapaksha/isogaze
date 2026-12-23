@@ -70,6 +70,7 @@ mod model_tree;
 mod persistence;
 mod picture_export;
 mod picture_view;
+mod picture_work;
 mod pipeline_view;
 mod project_notices;
 mod right_drawer;
@@ -89,6 +90,7 @@ mod work_areas;
 mod workflow_views;
 
 use persistence::{OpeningProject, ProjectSession, UnsavedChoice};
+use picture_work::CameraFit;
 
 #[derive(Debug, Clone)]
 pub struct DesktopConfig {
@@ -297,7 +299,8 @@ pub struct DesktopApp {
     cut_open: bool,
     contours_inside: bool,
     streamlines_inside: bool,
-    outline_cache: OutlineCache,
+    outline_cache: Arc<Mutex<OutlineCache>>,
+    picture_work: picture_work::PictureWork,
     undeformed: BTreeMap<NodeId, Arc<Dataset>>,
     fit_next_picture: bool,
     shown_run: Option<shown_run::ShownRun>,
@@ -378,7 +381,7 @@ impl DesktopApp {
         let mut app = Self::new_internal(config, hooks, wgpu_available, wgpu_adapter_summary, true);
         if let Some(window) = &cc.wgpu_render_state {
             match viewport_raster::GpuView::new(window) {
-                Ok(view) => app.viewport_raster.gpu = Some(view),
+                Ok(view) => app.use_graphics_card(view),
                 Err(error) => app.viewport_raster.software_reason = Some(error.to_string()),
             }
         }
@@ -479,7 +482,8 @@ impl DesktopApp {
             cut_open: true,
             contours_inside: true,
             streamlines_inside: true,
-            outline_cache: OutlineCache::default(),
+            outline_cache: Arc::default(),
+            picture_work: picture_work::PictureWork::default(),
             undeformed: BTreeMap::new(),
             fit_next_picture: false,
             shown_run: None,
@@ -858,7 +862,7 @@ impl DesktopApp {
                     self.replace_display_dataset(dataset.clone());
                     self.committed_outputs = None;
                     self.undeformed.clear();
-                    self.outline_cache = OutlineCache::default();
+                    self.outline_cache = Arc::default();
                     let keeps_view = std::mem::take(&mut self.keep_view);
                     self.fit_next_picture |= !keeps_view;
                     self.active_field = self
@@ -937,7 +941,6 @@ impl DesktopApp {
                         .as_ref()
                         .and_then(|s| s.frame_dataset(frame_idx))
                         .or_else(|| self.active_dataset.clone());
-                    let had_prior = self.render_snapshot.is_some();
                     let fits = std::mem::take(&mut self.fit_next_picture);
 
                     self.workflow_project = Some(project.clone());
@@ -977,12 +980,11 @@ impl DesktopApp {
                     self.view_committed();
                     self.keep_listed_opacities();
                     self.show_pending_field();
-                    self.rebuild_render_snapshot();
-                    if (fits || !had_prior)
-                        && let Some(snap) = &self.render_snapshot
-                    {
-                        self.fit_camera_to_radius(snap.radius, false);
-                    }
+                    self.order_picture(CameraFit {
+                        wanted: fits,
+                        if_first: true,
+                        keeps_saved_camera: false,
+                    });
                     self.status_banner = Some((
                         format!(
                             "Committed workflow rev {} ({})",
@@ -1067,7 +1069,6 @@ impl DesktopApp {
                         })
                         .or_else(|| self.active_dataset.clone());
 
-                    let had_prior = self.render_snapshot.is_some();
                     let fits = std::mem::take(&mut self.fit_next_picture);
                     if let Some((project, _)) = workflow
                         && let Some(dataset) = &committed_ds
@@ -1103,13 +1104,11 @@ impl DesktopApp {
                     if let Some(ds) = committed_ds {
                         self.replace_display_dataset(ds);
                         self.show_pending_field();
-                        self.rebuild_render_snapshot();
-                        if (fits || !had_prior)
-                            && !self.has_saved_camera()
-                            && let Some(snap) = &self.render_snapshot
-                        {
-                            self.fit_camera_to_radius(snap.radius, false);
-                        }
+                        self.order_picture(CameraFit {
+                            wanted: fits,
+                            if_first: true,
+                            keeps_saved_camera: true,
+                        });
                     }
                     self.advance_macro();
                     self.view_committed();
@@ -1193,12 +1192,11 @@ impl DesktopApp {
         if self.committed_outputs.is_some() || self.active_dataset.is_none() {
             return;
         }
-        self.rebuild_render_snapshot();
-        if std::mem::take(&mut self.fit_next_picture)
-            && let Some(snapshot) = &self.render_snapshot
-        {
-            self.fit_camera_to_radius(snapshot.radius, false);
-        }
+        let fits = std::mem::take(&mut self.fit_next_picture);
+        self.order_picture(CameraFit {
+            wanted: fits,
+            ..CameraFit::default()
+        });
     }
 
     pub(super) fn fit_camera_to_radius(&mut self, radius: f32, force_margin: bool) {
@@ -1242,59 +1240,6 @@ impl DesktopApp {
             delay,
             format!("Seek t={resolved_time:.3} (frame {})", frame_idx + 1),
         );
-    }
-
-    fn rebuild_render_snapshot(&mut self) {
-        let Some(source) = self.active_dataset.clone() else {
-            return;
-        };
-        let outputs = self
-            .committed_outputs
-            .as_ref()
-            .map(|committed| Arc::clone(&committed.output));
-        let mut look = self.scene_look();
-        let shown = filter_chain::chosen_layers(
-            &look.outline,
-            &source,
-            outputs.as_deref(),
-            look.field.as_ref(),
-        );
-        if let Some(mesh) = &shown.shown {
-            let lacks_component = self
-                .active_field
-                .as_ref()
-                .and_then(|(association, name)| mesh.field(*association, name))
-                .is_some_and(|field| {
-                    field.components > 1 && !self.vector_display.fits(field.components)
-                });
-            if lacks_component {
-                self.vector_display = VectorDisplay::Magnitude;
-                look.display = self.vector_display;
-            }
-            look.colors = self.resolved_color_transfer(mesh, &look);
-        }
-        let flow = self.flow_view.displayed_geometry(
-            self.time.display_state().displayed_time,
-            self.time.series(),
-            source.source_generation,
-        );
-        let Some(snap) = look.build(&source, shown, flow, &mut self.outline_cache) else {
-            return;
-        };
-        let snap = filter_chain::with_outlines(snap, self.undeformed_outlines());
-        let snap = self.show_inside(snap);
-        let snap = self.picture_view.finish(snap);
-        if self
-            .render_snapshot
-            .as_ref()
-            .is_some_and(|prior| !Arc::ptr_eq(&prior.dataset, &snap.dataset))
-        {
-            self.focus_marker = None;
-        }
-        self.active_field = snap.active_field.clone();
-        self.render_snapshot = Some(snap);
-        self.last_pick = None;
-        self.render_dirty = true;
     }
 
     fn cycle_active_field(&mut self) {
@@ -1636,6 +1581,7 @@ impl DesktopApp {
                 "Run Preview".to_string(),
             ),
             PaletteCommand::CancelActiveJob => {
+                self.picture_work.cancel();
                 self.jobs.request_cancel();
             }
             PaletteCommand::UndoGraph => {
@@ -1940,6 +1886,7 @@ impl DesktopApp {
                     && self.viewport_raster.shown.is_some()
                     && self.opened_source.is_some()
                     && !self.jobs.has_active_job()
+                    && !self.picture_work.is_busy()
                 {
                     if let Some(btn_id) = self.a11y.dock_button_id {
                         ctx.memory_mut(|m| m.request_focus(btn_id));
@@ -1955,6 +1902,7 @@ impl DesktopApp {
                     };
                     self.active_field = Some((Association::Point, p_name.to_string()));
                     self.rebuild_render_snapshot();
+                    self.wait_for_the_picture();
                     self.refresh_texture(ctx);
                     self.smoke_pressure_hash = self.last_fb_hash;
                     if self.render_snapshot.is_some() {
@@ -1993,6 +1941,7 @@ impl DesktopApp {
                 self.active_field = Some((Association::Point, u_name.to_string()));
                 self.show_velocity_glyphs = true;
                 self.rebuild_render_snapshot();
+                self.wait_for_the_picture();
                 self.refresh_texture(ctx);
                 self.smoke_velocity_hash = self.last_fb_hash;
                 self.camera.orbit(0.35, 0.14);
@@ -2509,6 +2458,7 @@ struct DesktopTabViewer<'a> {
     color_editor: &'a mut color_controls::ColorEditor,
     inside: &'a mut inside::InsideView,
     picture_view: &'a mut picture_view::PictureView,
+    picture_state: Option<picture_work::PictureState>,
     chart_panel: &'a mut charts::ChartPanel,
     flow_view: &'a mut flow_view::FlowView,
     steady_playback: &'a mut steady_flow::SteadyPlayback,
@@ -2614,6 +2564,7 @@ impl eframe::App for DesktopApp {
         self.handle_dropped_files(&ctx);
         self.poll_native_open();
         self.poll_job_events();
+        self.receive_picture();
         self.settle_volume();
         self.settle_picture();
         self.ui_picture_export(&ctx);
@@ -2622,7 +2573,9 @@ impl eframe::App for DesktopApp {
         self.watch_projects(&ctx);
         self.guard_close(&ctx);
 
-        if let Some((idx, resolved, req_id)) = self.time.tick_playback(dt) {
+        if !self.picture_work.is_busy()
+            && let Some((idx, resolved, req_id)) = self.time.tick_playback(dt)
+        {
             self.seek_to_time_frame(idx, resolved, req_id, Duration::ZERO);
         }
 
@@ -2698,6 +2651,7 @@ impl eframe::App for DesktopApp {
                 texture: view_texture,
                 inside: &mut self.inside,
                 picture_view: &mut self.picture_view,
+                picture_state: self.picture_work.state(),
                 last_pick: &mut self.last_pick,
                 focus_marker: &mut self.focus_marker,
                 key_answers_cache: &mut self.key_answers_cache,
@@ -2787,6 +2741,7 @@ impl eframe::App for DesktopApp {
             );
         }
         if actions.cancel_job {
+            self.picture_work.cancel();
             self.jobs.request_cancel();
         }
         if actions.reset_camera
@@ -2851,7 +2806,11 @@ impl eframe::App for DesktopApp {
             self.apply_hook_actions(actions.hook_actions);
         }
 
-        if self.jobs.has_active_job() || self.time.playing || self.native_open_rx.is_some() {
+        if self.jobs.has_active_job()
+            || self.picture_work.is_busy()
+            || self.time.playing
+            || self.native_open_rx.is_some()
+        {
             ctx.request_repaint_after(Duration::from_millis(12));
         } else if self.session.file.is_some() {
             ctx.request_repaint_after(Duration::from_secs(1));
@@ -3472,17 +3431,21 @@ mod tests {
 
     pub(super) fn wait_desktop_idle(app: &mut DesktopApp, timeout_secs: u64) {
         let deadline = Instant::now() + Duration::from_secs(timeout_secs);
-        while (app.jobs.has_active_job() || app.multiblock_browser.is_busy())
-            && Instant::now() < deadline
-        {
+        loop {
             app.poll_job_events();
-            std::thread::sleep(Duration::from_millis(5));
+            app.receive_picture();
+            if !(app.jobs.has_active_job()
+                || app.multiblock_browser.is_busy()
+                || app.picture_work.is_busy())
+            {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "desktop jobs did not settle within {timeout_secs}s"
+            );
+            std::thread::sleep(Duration::from_millis(2));
         }
-        app.poll_job_events();
-        assert!(
-            !app.jobs.has_active_job() && !app.multiblock_browser.is_busy(),
-            "desktop jobs did not settle within {timeout_secs}s"
-        );
     }
 
     #[test]
@@ -3616,7 +3579,13 @@ mod tests {
         assert_eq!(app.multiblock_browser.leaf_count(), 0);
         assert!(app.multiblock_browser.snapshot().is_none());
         let held_by_source = app.active_admission.as_ref().unwrap().reserved;
-        assert_eq!(budgets.held(), held_by_source);
+        assert_eq!(
+            budgets.held(),
+            isogaze_core::resources::Resources {
+                memory: held_by_source.memory + app.picture_work.held().memory,
+                ..held_by_source
+            }
+        );
 
         app.open_path(vtm.clone(), Duration::ZERO);
         wait_desktop_idle(&mut app, 10);
@@ -3624,7 +3593,13 @@ mod tests {
         wait_desktop_idle(&mut app, 10);
         assert!(app.active_dataset.as_ref().unwrap().cells.types.len() > 1);
         let leaf_reserved = app.active_admission.as_ref().unwrap().reserved;
-        assert_eq!(budgets.held(), leaf_reserved);
+        assert_eq!(
+            budgets.held(),
+            isogaze_core::resources::Resources {
+                memory: leaf_reserved.memory + app.picture_work.held().memory,
+                ..leaf_reserved
+            }
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -3706,6 +3681,7 @@ mod tests {
 
         app.cut_open = false;
         app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
         let whole = app.render_snapshot.clone().unwrap();
         assert_eq!(whole.triangles.len(), snapshot.triangles.len());
         std::fs::remove_dir_all(folder).unwrap();

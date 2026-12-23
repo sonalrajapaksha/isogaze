@@ -1,5 +1,7 @@
 use super::*;
-use crate::render::{Opacities, OpacityCurve, OutlineCache, VolumeGrid, VolumeRequest};
+use crate::render::{
+    Opacities, OpacityCurve, OutlineCache, SnapshotRequest, VolumeGrid, VolumeRequest,
+};
 use crate::render::{TimeStep, whole_range};
 use isogaze_core::{
     admission::ProductBudgets,
@@ -67,6 +69,7 @@ impl SceneLook {
         chosen: filter_chain::Picture,
         flow: Option<Dataset>,
         outlines: &mut OutlineCache,
+        cancellation: &CancellationToken,
     ) -> Option<Arc<RenderSnapshot>> {
         let filter_chain::Picture {
             shown: Some(mesh),
@@ -86,17 +89,18 @@ impl SceneLook {
         } else {
             self.display
         };
-        let mut snapshot = RenderSnapshot::build_in_frame(
-            dataset_bounds(source),
-            mesh,
-            Some(&cuts),
-            self.revision,
-            self.quality,
-            self.field.clone(),
-            display,
-            self.colors.clone(),
-            self.shows_glyphs,
-        )
+        let mut snapshot = SnapshotRequest {
+            frame: dataset_bounds(source),
+            dataset: mesh,
+            outputs: Some(&cuts),
+            project_revision: self.revision,
+            quality: self.quality,
+            active_field: self.field.clone(),
+            vector_display: display,
+            color_transfer: self.colors.clone(),
+            show_velocity_glyphs: self.shows_glyphs,
+        }
+        .build(cancellation)?
         .with_opacities(self.opacities.clone());
         if self.cut_open {
             snapshot = snapshot.cut_open(&cuts);
@@ -209,7 +213,7 @@ impl SceneLook {
             filter_chain::chosen_layers(&self.outline, source, outputs, self.field.as_ref());
         let mut outlines = OutlineCache::default();
         let mut snapshot = self
-            .build(source, chosen, None, &mut outlines)
+            .build(source, chosen, None, &mut outlines, cancellation)
             .ok_or("There is nothing to show at this time step")?;
         if let Some(outputs) = outputs {
             let before = filter_chain::outlines_before_warp(&self.outline, outputs);

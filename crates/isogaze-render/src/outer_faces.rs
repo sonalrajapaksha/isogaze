@@ -55,7 +55,11 @@ pub(crate) struct OuterFace {
     pub(crate) face: u8,
 }
 
-pub(crate) fn outer_faces(cells: &CellBlock, stride: usize) -> Vec<OuterFace> {
+pub(crate) fn outer_faces(
+    cells: &CellBlock,
+    stride: usize,
+    is_stopped: &(dyn Fn() -> bool + Sync),
+) -> Vec<OuterFace> {
     let stride = stride.max(1);
     let face_count: usize = cells
         .types
@@ -66,10 +70,20 @@ pub(crate) fn outer_faces(cells: &CellBlock, stride: usize) -> Vec<OuterFace> {
     if face_count == 0 {
         return Vec::new();
     }
-    outer_faces_in_bands(cells, stride, face_count.div_ceil(FACES_PER_BAND))
+    outer_faces_in_bands(
+        cells,
+        stride,
+        face_count.div_ceil(FACES_PER_BAND),
+        is_stopped,
+    )
 }
 
-fn outer_faces_in_bands(cells: &CellBlock, stride: usize, bands: usize) -> Vec<OuterFace> {
+fn outer_faces_in_bands(
+    cells: &CellBlock,
+    stride: usize,
+    bands: usize,
+    is_stopped: &(dyn Fn() -> bool + Sync),
+) -> Vec<OuterFace> {
     let point_end = cells
         .connectivity
         .iter()
@@ -81,7 +95,7 @@ fn outer_faces_in_bands(cells: &CellBlock, stride: usize, bands: usize) -> Vec<O
     let work = || {
         loop {
             let band = next_band.fetch_add(1, Ordering::Relaxed);
-            if band >= bands {
+            if band >= bands || is_stopped() {
                 break;
             }
             let faces = unshared_faces(
@@ -204,10 +218,13 @@ pub(crate) mod tests {
     fn a_box_keeps_only_its_six_sides_for_any_number_of_bands() {
         let mesh = box_of_hexahedra([7, 5, 3], 1.0);
         let expected = 2 * (7 * 5 + 5 * 3 + 3 * 7);
-        let whole = outer_faces(&mesh.cells, 1);
+        let whole = outer_faces(&mesh.cells, 1, &|| false);
         assert_eq!(whole.len(), expected);
         for bands in [2, 7, 40] {
-            assert_eq!(outer_faces_in_bands(&mesh.cells, 1, bands), whole);
+            assert_eq!(
+                outer_faces_in_bands(&mesh.cells, 1, bands, &|| false),
+                whole
+            );
         }
     }
 
@@ -218,6 +235,6 @@ pub(crate) mod tests {
             offsets: vec![8, 13, 17].into(),
             connectivity: vec![0, 1, 2, 3, 4, 5, 6, 7, 4, 5, 6, 7, 8, 5, 6, 8, 9].into(),
         };
-        assert_eq!(outer_faces(&cells, 1).len(), 6 + 5 + 4 - 4);
+        assert_eq!(outer_faces(&cells, 1, &|| false).len(), 6 + 5 + 4 - 4);
     }
 }

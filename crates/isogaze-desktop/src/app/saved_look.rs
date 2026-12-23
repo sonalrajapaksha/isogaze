@@ -108,7 +108,8 @@ impl DesktopApp {
             smooth: self.picture_view.is_smooth,
             occlusion: self.picture_view.lighting.occlusion,
             shadows: self.picture_view.lighting.shadows,
-            camera: self.shown_run.is_some().then(|| self.camera.into()),
+            camera: (self.shown_run.is_some() && !self.camera_is_not_fitted_yet())
+                .then(|| self.camera.into()),
         };
         let json = serde_json::to_string(&look).map_err(|error| error.to_string())?;
         project
