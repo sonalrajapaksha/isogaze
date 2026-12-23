@@ -152,6 +152,14 @@ impl DesktopApp {
             Ok(_) => {
                 self.inspector_tab = InspectorTab::Parameters;
                 self.rebuild_render_snapshot();
+                if self.active_dataset.is_some() {
+                    self.run_pipeline_with_options(
+                        RenderQuality::Exact,
+                        None,
+                        Duration::ZERO,
+                        format!("Run {id}"),
+                    );
+                }
             }
             Err(error) => self.status_banner = Some((error.to_string(), true)),
         }

@@ -15,7 +15,7 @@ use thiserror::Error;
 use crate::{CellBlock, DataError, Dataset, Field};
 
 pub use frd::FrdFrame;
-pub use writer::write_dataset;
+pub use writer::{write_dataset, write_vtu};
 
 pub const INPUT_LIMIT: usize = 16 * 1024 * 1024;
 pub const DECODE_RESERVATION: u64 = 192 * 1024 * 1024;

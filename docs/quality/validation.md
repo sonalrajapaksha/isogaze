@@ -48,3 +48,98 @@ ISOGAZE_REQUIRE_TEST_TOOLS=1 ISOGAZE_VTK_PYTHON=/path/to/python cargo test --wor
 | `isogaze-desktop` unit tests | VTK | `desktop_normal_open_supports_openfoam_vtkhdf_and_exodus_via_adapter` |
 
 New tests that need a tool call `isogaze_test_support::skip` with the reason.
+
+## Independent VTK comparison
+
+Build the release CLI and run the comparison with Python and VTK 9.7. The
+optional second binary runs the project compatibility check against a project
+saved and executed by `origin/main`.
+
+```sh
+~/.cache/isogaze-ci/vtk/bin/python -B tools/compare_with_vtk.py \
+  --isogaze target/release/isogaze --main-isogaze /path/to/origin-main/isogaze
+```
+
+The script generates and deletes its fixtures in a temporary directory. It uses
+tetrahedra, hexahedra, wedges and pyramids separately, in a mixed mesh, and in an
+affine-sheared mixed mesh. The mesh side lengths are `1e-6`, `1` and `1e3`.
+It compares slice and contour geometry, thresholds, exterior surfaces, probes,
+three clip shapes, gradient, divergence, vorticity, Q-criterion, both field
+conversions, integrals, warp, streamlines and a contour chained onto a slice.
+Each error is the largest difference between the two programs and, where
+an analytic value exists, between either program and that value. The CLI's
+`execute --node-vtu <id>` writes the selected committed mesh to standard output so the script can measure it
+with VTK. A failed workflow writes diagnostics to standard error in this mode.
+
+For lengths, areas and volumes the reported error is divided by the reference
+side length to power one, two or three, respectively. The script compares bounds
+of points referenced by cells. Float observations use a normalized tolerance of
+`3e-6`, with `2e-5` for streamline coordinates and length. Connectivity, cell
+types, field associations, component counts and integer values must agree
+exactly for reader round trips. VTI and VTR voxels are compared after the
+standard voxel-to-hexahedron corner permutation. The reader cases include
+VTU ASCII, inline compressed binary and raw appended binary, VTK legacy ASCII
+and big-endian binary, and appended VTI, VTR, VTS and VTP.
+
+### Expected numerical differences
+
+- Sphere clipping replaces the curved boundary with faces between edge
+  intersections. Isogaze uses the sphere-edge intersection and VTK interpolates
+  its implicit function between endpoint values. At spacings
+  `1/6`, `1/12` and `1/24`, the absolute volume errors against the sphere
+  were `8.412e-3`, `2.045e-3` and `5.187e-4` for Isogaze, and
+  `2.506e-2`, `6.484e-3` and `1.629e-3` for VTK. The gap between the
+  programs fell from `1.664e-2` to `1.111e-3`.
+- For affine data on a pyramid, Isogaze computes the volume mean and VTK
+  computes the vertex mean. The respective apex weights are `1/4` and
+  `1/5`. The separate exact oracles check each answer and the script requires
+  the difference to halve when the mesh spacing halves. For the height
+  field the measured gaps were `0.0125`, `0.00625` and `0.003125` at
+  spacings `1/2`, `1/4` and `1/8`.
+- VTK 9.7.2's box clip returned 555 negatively oriented tetrahedra for the
+  unit-size wedge case. VTK's signed integral was `-0.1231200050`.
+  Summing the magnitudes of the individual cell volumes gives
+  `0.1231200050`, against an analytic box volume of `0.12312` and Isogaze's
+  `0.1231200000`. The comparison uses geometric volume for clips and checks
+  the integration filter separately.
+
+### Reader and CLI behavior
+
+VTK's legacy writer emits cached array ranges after a prior writer has computed
+them. The reader regression uses the emitted `L2_NORM_RANGE` record in binary
+input and verifies that points, topology, vector data and integers beyond
+`2^53` survive. Legacy platform-width `long` is outside the comparison; the
+fixture uses VTK's explicit signed and unsigned 64-bit array types.
+
+The failure checks cover malformed and empty files, missing fields, nonfinite
+arguments and coordinates, a deleted source, a removed graph dependency,
+existing destinations and a read-only destination directory. A valid empty
+contour is represented by a zero-cell dataset and an attempted probe on it
+fails. Thresholding a field with NaN or infinity omits and counts those
+values. The compatibility check compares the surface, slice, contour,
+threshold and probe results for a project created by the baseline CLI.
+
+### Recorded run
+
+VTK 9.7.2 and the release CLI on macOS completed 422 comparisons
+with zero mismatches in both runs. They took 42.1 and 51.0 seconds. The baseline project was produced by a
+release build of `origin/main` at `2720546`.
+
+| Filter or reader group | Largest normalized error |
+| --- | ---: |
+| Slice, contour and contour of slice | `1.53e-14` |
+| Surface, threshold and probe | `2.75e-13` |
+| Plane and box clipping | `2.86e-8` |
+| Sphere clip on the four-division meshes | `5.43e-2` |
+| Gradient, divergence, vorticity and Q-criterion | `1.21e-14` |
+| Point-to-cell and cell-to-point conversion | `1.99e-8` |
+| Length, area, volume and normal flow integrals | `2.21e-13` |
+| Vector warp | `0` |
+| Uniform-velocity streamlines | `1.80e-8` |
+| Reader round trips | `8.47e-16` |
+
+The clip cases use the retained inside region. The run does not cover outside
+or whole-cell clips, nonlinear derivative convergence, solver-specific file
+formats or changing topology in time. The CLI under test had no way to
+request a logarithmic color scale, so the constant-field log case was not
+exercised.
