@@ -65,6 +65,7 @@ impl DesktopTabViewer<'_> {
             }
 
             self.ui_color_controls(ui, ctx);
+            self.ui_temporal_flow(ui);
 
             let rep_resp = egui::ComboBox::from_id_salt("rep_combo")
                 .selected_text(self.representation.label())
@@ -257,6 +258,21 @@ impl DesktopTabViewer<'_> {
                         .unwrap_or(f32::NAN),
                 )
                 .paint(&painter, axis, palette, &[&labels[0], &labels[1]], font);
+            }
+            if let Some(world) = self.chart_panel.marker(self.source_path)
+                && let Some(snapshot) = self.render_snapshot
+                && let Some([x, y]) = crate::render::world_projection(
+                    self.camera,
+                    snapshot.origin_f64,
+                    [resp.rect.width(), resp.rect.height()],
+                )(world)
+            {
+                let position = resp.rect.min + egui::vec2(x, y);
+                ui.painter_at(resp.rect)
+                    .circle_stroke(position, 7.0, (2.0, palette.accent));
+            }
+            if let Some(snapshot) = self.render_snapshot {
+                self.paint_temporal_flow(ui, resp.rect, snapshot);
             }
             let [width, height] = tex.resolution();
             if width >= 80 && height >= 80 {

@@ -8,6 +8,7 @@ pub mod adapter;
 pub mod admission;
 pub mod autosave;
 pub mod catalog;
+pub mod chart;
 pub mod confinement;
 pub mod execution;
 pub mod export;

@@ -119,6 +119,29 @@ pub struct Trace {
     pub forward_stop: Option<StopReason>,
 }
 
+impl Trace {
+    pub fn position_at(&self, time: f64) -> Option<Point> {
+        let forward = self.points.first()?.time <= self.points.last()?.time;
+        let upper = self.points.partition_point(|point| {
+            if forward {
+                point.time < time
+            } else {
+                point.time > time
+            }
+        });
+        let next = self.points.get(upper)?;
+        if next.time == time {
+            return Some(next.position);
+        }
+        let previous = self.points.get(upper.checked_sub(1)?)?;
+        let share = (time - previous.time) / (next.time - previous.time);
+        Some(add(
+            previous.position,
+            scale(sub(next.position, previous.position), share),
+        ))
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum FlowError {
     #[error("flow tracing needs tetrahedra, hexahedra, wedges or pyramids")]

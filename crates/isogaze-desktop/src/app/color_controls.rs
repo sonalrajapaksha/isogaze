@@ -3,56 +3,109 @@ use std::io::{Read, Write};
 use super::*;
 use crate::render::{ColorMap, ColorStop, RangeMode, default_field_choice};
 
+type Range = Option<[f64; 2]>;
+
 #[derive(Default)]
 pub(super) struct ColorEditor {
     file: String,
     json: String,
     message: String,
-    all_time_cache: Option<(
-        std::sync::Weak<TimeSeries>,
-        (Association, String),
-        VectorDisplay,
-        Option<[f64; 2]>,
-    )>,
+    all_time: Option<AllTimeRange>,
+}
+
+struct AllTimeRange {
+    series: std::sync::Weak<TimeSeries>,
+    association: Association,
+    name: String,
+    display: VectorDisplay,
+    result: Range,
+    pending: Option<std::sync::mpsc::Receiver<Range>>,
+    cancel: isogaze_core::graph::CancellationToken,
+}
+
+impl Drop for AllTimeRange {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
 }
 
 impl DesktopApp {
     pub(super) fn resolved_color_transfer(&mut self, mesh: &Dataset) -> ColorTransfer {
         let mut transfer = self.colormap.clone();
+        transfer.visible_cut = self.cut_open;
         if transfer.range_mode != RangeMode::AllTime {
+            self.color_editor.all_time = None;
             return transfer;
         }
         let Some(series) = self.time.series() else {
+            self.color_editor.all_time = None;
             return transfer;
         };
-        let Some(key) = self
+        let Some((association, name)) = self
             .active_field
             .clone()
             .filter(|(association, name)| mesh.field(*association, name).is_some())
             .or_else(|| default_field_choice(mesh))
         else {
+            self.color_editor.all_time = None;
             return transfer;
         };
         let display = self.vector_display;
-        if let Some((cached, cached_key, cached_display, range)) = &self.color_editor.all_time_cache
-            && std::sync::Weak::ptr_eq(cached, &Arc::downgrade(series))
-            && cached_key == &key
-            && *cached_display == display
+        let series_key = Arc::downgrade(series);
+        if let Some(cache) = &self.color_editor.all_time
+            && std::sync::Weak::ptr_eq(&cache.series, &series_key)
+            && cache.association == association
+            && cache.name == name
+            && cache.display == display
         {
-            transfer.all_time_range = *range;
+            transfer.all_time_range = cache.result;
             return transfer;
         }
-        let range = series
-            .frames
-            .iter()
-            .filter_map(|frame| frame.dataset.field(key.0, &key.1))
-            .map(|field| field_stats(field, display))
-            .filter(|stats| stats.finite_count > 0)
-            .map(|stats| [stats.min, stats.max])
-            .reduce(|[lo, hi], [min, max]| [lo.min(min), hi.max(max)]);
-        transfer.all_time_range = range;
-        self.color_editor.all_time_cache = Some((Arc::downgrade(series), key, display, range));
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let cancel = isogaze_core::graph::CancellationToken::default();
+        let token = cancel.clone();
+        let field = name.clone();
+        let series = Arc::clone(series);
+        std::thread::spawn(move || {
+            let range = series
+                .frames
+                .iter()
+                .take_while(|_| !token.is_cancelled())
+                .filter_map(|frame| frame.dataset.field(association, &field))
+                .map(|field| field_stats(field, display))
+                .filter(|stats| stats.finite_count > 0)
+                .map(|stats| [stats.min, stats.max])
+                .reduce(|[lo, hi], [min, max]| [lo.min(min), hi.max(max)]);
+            let _ = sender.send(range);
+        });
+        self.color_editor.all_time = Some(AllTimeRange {
+            series: series_key,
+            association,
+            name,
+            display,
+            result: None,
+            pending: Some(receiver),
+            cancel,
+        });
         transfer
+    }
+
+    pub(super) fn poll_color_range(&mut self, ctx: &egui::Context) {
+        let Some(cache) = &mut self.color_editor.all_time else {
+            return;
+        };
+        let Some(job) = &cache.pending else { return };
+        match job.try_recv() {
+            Ok(range) => {
+                cache.result = range;
+                cache.pending = None;
+                self.rebuild_render_snapshot();
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(50))
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => cache.pending = None,
+        }
     }
 }
 
@@ -141,7 +194,15 @@ impl DesktopTabViewer<'_> {
             });
             self.actions.rebuild_snapshot |= before != *self.colormap;
         });
-        if let Some(message) = self
+        if self
+            .color_editor
+            .all_time
+            .as_ref()
+            .is_some_and(|cache| cache.pending.is_some())
+        {
+            ui.label("Calculating the all-time range…");
+            ctx.request_repaint_after(Duration::from_millis(50));
+        } else if let Some(message) = self
             .render_snapshot
             .and_then(|snap| snap.color_domain.message)
             && self

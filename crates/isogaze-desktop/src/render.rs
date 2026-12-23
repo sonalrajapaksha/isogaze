@@ -390,7 +390,21 @@ impl RenderSnapshot {
             .map(|stats| [stats.min, stats.max]);
         let visible_range = field_ref
             .filter(|_| color_transfer.range_mode == RangeMode::Visible)
-            .and_then(|field| visible_range(&dataset, field, vector_display, stride));
+            .and_then(|field| {
+                let slices = if stride == 1 && color_transfer.visible_cut {
+                    outputs
+                        .into_iter()
+                        .flat_map(|outputs| outputs.values())
+                        .filter_map(|output| match output {
+                            ExecutionOutput::Slice(slice) if !slice.is_empty() => Some(slice),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                } else {
+                    Vec::new()
+                };
+                visible_range(&dataset, field, vector_display, stride, &slices)
+            });
         let color_domain = color_transfer.domain(data_range, visible_range);
 
         let to_rel = |pt: [f64; 3]| -> [f32; 3] {
@@ -747,28 +761,58 @@ fn visible_range(
     field: &Field,
     display: VectorDisplay,
     stride: usize,
+    slices: &[&isogaze_core::operators::SliceResult],
 ) -> Option<[f64; 2]> {
     let mut range = [f64::INFINITY, f64::NEG_INFINITY];
-    let mut include = |index| {
-        let value = evaluate_tuple_scalar(field, index, display);
+    let mut include = |value: f64| {
         if value.is_finite() {
             range[0] = range[0].min(value);
             range[1] = range[1].max(value);
         }
     };
+    let inside = |point: [f64; 3]| {
+        slices.iter().all(|slice| {
+            let along = |vector: [f64; 3]| {
+                slice
+                    .unit_normal
+                    .into_iter()
+                    .zip(vector)
+                    .map(|(a, b)| a * b)
+                    .sum::<f64>()
+            };
+            along(point) <= slice.plane.offset / along(slice.plane.normal)
+        })
+    };
     for cell in (0..dataset.cells.types.len()).step_by(stride) {
+        let start = if cell == 0 {
+            0
+        } else {
+            dataset.cells.offsets[cell - 1] as usize
+        };
+        let end = dataset.cells.offsets[cell] as usize;
+        let points = dataset.cells.connectivity[start..end]
+            .iter()
+            .map(|&i| i as usize);
         match field.association {
-            Association::Cell => include(cell),
-            Association::Point => {
-                let start = if cell == 0 {
-                    0
-                } else {
-                    dataset.cells.offsets[cell - 1] as usize
-                };
-                let end = dataset.cells.offsets[cell] as usize;
-                for &index in &dataset.cells.connectivity[start..end] {
-                    include(index as usize);
+            Association::Cell => {
+                if points.clone().any(|i| inside(dataset.points[i])) {
+                    include(evaluate_tuple_scalar(field, cell, display));
                 }
+            }
+            Association::Point => {
+                for i in points.filter(|&i| inside(dataset.points[i])) {
+                    include(evaluate_tuple_scalar(field, i, display));
+                }
+            }
+        }
+    }
+    for slice in slices
+        .iter()
+        .filter(|slice| field.association == Association::Point && slice.field_name == field.name)
+    {
+        for (&point, &value) in slice.points.iter().zip(&slice.values) {
+            if inside(point) {
+                include(value);
             }
         }
     }
@@ -1123,6 +1167,53 @@ pub fn render_snapshot(
     render_on_background(snapshot, cam, representation, fb, [18, 22, 28], false);
 }
 
+pub(super) fn world_projection(
+    camera: &Camera,
+    origin: [f64; 3],
+    size: [f32; 2],
+) -> impl Fn([f64; 3]) -> Option<[f32; 2]> {
+    let project = camera_projection(camera, size[0], size[1]);
+    move |point| {
+        let [x, y, _] = project(std::array::from_fn(|axis| {
+            (point[axis] - origin[axis]) as f32
+        }))?;
+        Some([x, y])
+    }
+}
+
+fn camera_projection(cam: &Camera, w_f: f32, h_f: f32) -> impl Fn([f32; 3]) -> Option<[f32; 3]> {
+    let eye = [
+        cam.distance * cam.pitch.cos() * cam.yaw.cos(),
+        cam.distance * cam.pitch.cos() * cam.yaw.sin(),
+        cam.distance * cam.pitch.sin(),
+    ];
+    let forward = norm3([-eye[0], -eye[1], -eye[2]]);
+    let right = norm3(cross3(forward, [0.0, 0.0, 1.0]));
+    let up = cross3(right, forward);
+
+    let f = 1.0 / (0.5 * cam.fov_y_rad).tan();
+    let aspect = (w_f / h_f.max(1.0)).max(0.1);
+    let ortho_scale = cam.distance * (0.5 * cam.fov_y_rad).tan();
+    let near = (cam.distance * 0.05).min(0.05);
+
+    move |p: [f32; 3]| -> Option<[f32; 3]> {
+        let rel = sub3(p, eye);
+        let cx = dot3(rel, right);
+        let cy = dot3(rel, up);
+        let cz = dot3(rel, forward);
+        if cz <= near {
+            return None;
+        }
+        let (ndc_x, ndc_y) = match cam.mode {
+            CameraMode::Perspective => ((cx * f / aspect) / cz, (cy * f) / cz),
+            CameraMode::Orthographic => (cx / (ortho_scale * aspect), cy / ortho_scale),
+        };
+        let sx = (ndc_x * 0.5 + 0.5) * w_f;
+        let sy = (0.5 - ndc_y * 0.5) * h_f;
+        Some([sx, sy, cz])
+    }
+}
+
 pub(crate) fn render_on_background(
     snapshot: &RenderSnapshot,
     cam: &Camera,
@@ -1142,45 +1233,16 @@ pub(crate) fn render_on_background(
         return;
     }
 
-    let eye = [
-        cam.distance * cam.pitch.cos() * cam.yaw.cos(),
-        cam.distance * cam.pitch.cos() * cam.yaw.sin(),
-        cam.distance * cam.pitch.sin(),
-    ];
-    let forward = norm3([-eye[0], -eye[1], -eye[2]]);
-    let right = norm3(cross3(forward, [0.0, 0.0, 1.0]));
-    let up = cross3(right, forward);
     let light_dir = norm3([0.45, 0.35, 0.82]);
-
-    let w_f = fb.width as f32;
-    let h_f = fb.height as f32;
-    let f = 1.0 / (0.5 * cam.fov_y_rad).tan();
-    let aspect = (w_f / h_f.max(1.0)).max(0.1);
-    let ortho_scale = cam.distance * (0.5 * cam.fov_y_rad).tan();
-    let near = (cam.distance * 0.05).min(0.05);
     let overlay_scale = (cam.distance * 0.5).min(1.0);
     let least_edge_offset = (cam.distance * 0.0001).min(0.0001);
-
-    let project = |p: [f32; 3]| -> Option<[f32; 3]> {
-        let rel = sub3(p, eye);
-        let cx = dot3(rel, right);
-        let cy = dot3(rel, up);
-        let cz = dot3(rel, forward);
-        if cz <= near {
-            return None;
-        }
-        let (ndc_x, ndc_y) = match cam.mode {
-            CameraMode::Perspective => ((cx * f / aspect) / cz, (cy * f) / cz),
-            CameraMode::Orthographic => (cx / (ortho_scale * aspect), cy / ortho_scale),
-        };
-        let sx = (ndc_x * 0.5 + 0.5) * w_f;
-        let sy = (0.5 - ndc_y * 0.5) * h_f;
-        Some([sx, sy, cz])
-    };
+    let w_f = fb.width as f32;
+    let h_f = fb.height as f32;
+    let project = camera_projection(cam, w_f, h_f);
 
     fb.projected.clear();
     fb.projected
-        .extend(snapshot.vertices.iter().copied().map(project));
+        .extend(snapshot.vertices.iter().copied().map(&project));
 
     let first_solid_triangle = match representation {
         RepresentationMode::Surface | RepresentationMode::SurfaceWithEdges => 0,

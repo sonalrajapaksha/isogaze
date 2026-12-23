@@ -235,7 +235,7 @@ impl<'a> CellLocator<'a> {
         Self::build(mesh, &|| false)
     }
 
-    pub(super) fn build(mesh: &'a Dataset, cancelled: &impl Fn() -> bool) -> Option<Self> {
+    pub(crate) fn build(mesh: &'a Dataset, cancelled: &impl Fn() -> bool) -> Option<Self> {
         let mut cells = Vec::new();
         let mut first = 0;
         for (index, (&kind, &end)) in mesh
