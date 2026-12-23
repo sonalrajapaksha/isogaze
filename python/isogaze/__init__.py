@@ -1,0 +1,154 @@
+import json
+import os
+import subprocess
+import threading
+
+
+class IsogazeError(RuntimeError):
+    pass
+
+
+class Session:
+    def __init__(self, executable="isogaze"):
+        self._lock = threading.RLock()
+        self._process = subprocess.Popen(
+            [os.fspath(executable), "script"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        )
+        self._id = 0
+        self._active = None
+        self._generation = None
+        try:
+            self._request("hello")
+        except BaseException:
+            self.close()
+            raise
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def close(self):
+        with self._lock:
+            if self._process.stdin.closed:
+                return
+            self._process.stdin.close()
+            try:
+                self._process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self._process.kill()
+                self._process.wait()
+            finally:
+                self._process.stdout.close()
+
+    def _request(self, op, **payload):
+        with self._lock:
+            if self._process.stdin.closed:
+                raise IsogazeError("session is closed")
+            self._id += 1
+            message = {"version": 1, "id": self._id, "op": op, **payload}
+            try:
+                self._process.stdin.write(json.dumps(message, allow_nan=False) + "\n")
+                self._process.stdin.flush()
+                response = self._process.stdout.readline()
+            except (BrokenPipeError, OSError) as error:
+                raise IsogazeError("the Isogaze process closed the connection") from error
+            if not response:
+                raise IsogazeError("the Isogaze process ended without a response")
+            result = json.loads(response)
+            if result.get("version") != 1 or result.get("id") not in (None, self._id):
+                raise IsogazeError("unexpected response from Isogaze")
+            if "error" in result:
+                raise IsogazeError(result["error"])
+            return result["result"]
+
+    def open(self, path, *, frame=0):
+        with self._lock:
+            result = self._request("open", path=os.fspath(path), frame=frame)
+            self._generation = result["generation"]
+            self._active = None
+            return Chain(self, self._generation, ())
+
+    def run_project(self, path, *, solver=False):
+        return self._request("run_project", path=os.fspath(path), solver=solver)
+
+    def read_report(self, path):
+        return self._request("read_report", path=os.fspath(path))
+
+    def _select(self, chain):
+        if chain._generation != self._generation:
+            raise IsogazeError("this chain belongs to an earlier source")
+        if chain._filters and self._active != chain._filters:
+            self._request("apply", generation=chain._generation, filters=chain._filters)
+            self._active = chain._filters
+        return chain._filters[-1]["id"] if chain._filters else 1
+
+
+class Chain:
+    def __init__(self, session, generation, filters):
+        self._session = session
+        self._generation = generation
+        self._filters = filters
+
+    def filter(self, kind, **parameters):
+        previous = self._filters[-1]["id"] if self._filters else 1
+        values = json.loads(json.dumps(parameters, allow_nan=False))
+        if {"id", "input", "kind"} & values.keys():
+            raise ValueError("id, input and kind are reserved")
+        node = {"id": 7 + len(self._filters), "input": previous, "kind": kind, **values}
+        return Chain(self._session, self._generation, (*self._filters, node))
+
+    def describe(self):
+        with self._session._lock:
+            node = self._session._select(self)
+            return self._session._request("describe", node=node)
+
+    def array(self, name, *, association=None):
+        with self._session._lock:
+            node = self._session._select(self)
+            values = []
+            offset = 0
+            while True:
+                page = self._session._request(
+                    "array", node=node, array=name, association=association, offset=offset
+                )
+                values.extend(page["values"])
+                if page["end"] == page["length"]:
+                    break
+                offset = page["end"]
+        components = page["components"]
+        try:
+            import numpy as np
+        except ImportError:
+            if components == 1:
+                return values
+            return [values[i:i + components] for i in range(0, len(values), components)]
+        result = np.asarray(values, dtype=page["dtype"].lower())
+        return result if components == 1 else result.reshape(-1, components)
+
+    def save_data(self, path):
+        with self._session._lock:
+            node = self._session._select(self)
+            return self._session._request("save_data", node=node, path=os.fspath(path))
+
+    def save_picture(self, path, *, width=1024, height=768):
+        with self._session._lock:
+            node = self._session._select(self)
+            return self._session._request(
+                "save_picture", node=node, path=os.fspath(path), width=width, height=height
+            )
+
+
+def replay_macro(session, macro):
+    if macro.get("version") != 1:
+        raise IsogazeError("unsupported macro version")
+    result = []
+    for step in macro["steps"]:
+        session.open(step["source"])
+        result.append(session._request("apply", generation=session._generation, filters=step["filters"]))
+    return result

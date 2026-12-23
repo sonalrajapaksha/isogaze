@@ -1,4 +1,4 @@
-use crate::{Association, Dataset, Field};
+use crate::{Association, Dataset, Field, operators::shape_functions};
 
 pub type Point = [f64; 3];
 type Bounds = [[f64; 2]; 3];
@@ -36,36 +36,6 @@ enum Shape {
 }
 
 impl Shape {
-    fn weights(self, [u, v, w]: Point) -> [f64; 8] {
-        let quad = [(1.0 - u) * (1.0 - v), u * (1.0 - v), u * v, (1.0 - u) * v];
-        match self {
-            Self::Tetrahedron => [1.0 - u - v - w, u, v, w, 0.0, 0.0, 0.0, 0.0],
-            Self::Hexahedron => {
-                std::array::from_fn(|i| quad[i % 4] * if i < 4 { 1.0 - w } else { w })
-            }
-            Self::Wedge => [
-                (1.0 - u - v) * (1.0 - w),
-                u * (1.0 - w),
-                v * (1.0 - w),
-                (1.0 - u - v) * w,
-                u * w,
-                v * w,
-                0.0,
-                0.0,
-            ],
-            Self::Pyramid => [
-                quad[0] * (1.0 - w),
-                quad[1] * (1.0 - w),
-                quad[2] * (1.0 - w),
-                quad[3] * (1.0 - w),
-                w,
-                0.0,
-                0.0,
-                0.0,
-            ],
-        }
-    }
-
     fn contains(self, q: Point) -> bool {
         const TOLERANCE: f64 = 1e-9;
         q.iter().all(|v| (-TOLERANCE..=1.0 + TOLERANCE).contains(v))
@@ -96,10 +66,10 @@ impl Cell {
         for (corner, &id) in corners.iter_mut().zip(ids) {
             *corner = local(mesh.points[id as usize]);
         }
-        let mapped = |q| {
+        let weighted_position = |weights: [f64; 8]| {
             corners
                 .into_iter()
-                .zip(self.shape.weights(q))
+                .zip(weights)
                 .fold([0.0; 3], |sum, (corner, weight)| {
                     add(sum, scale(corner, weight))
                 })
@@ -110,7 +80,7 @@ impl Cell {
             weights,
         };
         if matches!(self.shape, Shape::Pyramid) && norm(sub(wanted, corners[4])) <= 1e-12 {
-            return Some(sample(self.shape.weights([0.5, 0.5, 1.0])));
+            return Some(sample(shape_functions(ids.len(), [0.5, 0.5, 1.0]).0));
         }
         let mut q = match self.shape {
             Shape::Tetrahedron => [0.25; 3],
@@ -118,21 +88,18 @@ impl Cell {
             _ => [0.5; 3],
         };
         for _ in 0..24 {
-            let residual = sub(wanted, mapped(q));
-            let [a, b, c] = std::array::from_fn(|axis| {
-                let mut lo = q;
-                let mut hi = q;
-                lo[axis] = 0.0;
-                hi[axis] = 1.0;
-                sub(mapped(hi), mapped(lo))
-            });
+            let (weights, derivatives) = shape_functions(ids.len(), q);
+            let residual = sub(wanted, weighted_position(weights));
+            let distance = norm(residual);
+            let [a, b, c] =
+                std::array::from_fn(|axis| weighted_position(derivatives.map(|d| d[axis])));
             let determinant = dot(a, cross(b, c));
             if determinant.abs() <= 1e-14 * norm(a) * norm(b) * norm(c) || !determinant.is_finite()
             {
                 return None;
             }
-            if norm(residual) <= 1e-12 && self.shape.contains(q) {
-                return Some(sample(self.shape.weights(q)));
+            if distance <= 1e-12 && self.shape.contains(q) {
+                return Some(sample(weights));
             }
             let step = scale(
                 [
@@ -144,7 +111,10 @@ impl Cell {
             );
             q = (0..8)
                 .map(|i| add(q, scale(step, 0.5_f64.powi(i))))
-                .find(|&candidate| norm(sub(wanted, mapped(candidate))) < norm(residual))?;
+                .find(|&candidate| {
+                    let (weights, _) = shape_functions(ids.len(), candidate);
+                    norm(sub(wanted, weighted_position(weights))) < distance
+                })?;
         }
         None
     }

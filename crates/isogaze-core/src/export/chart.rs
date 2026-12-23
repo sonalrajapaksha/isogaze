@@ -86,7 +86,10 @@ pub fn export_chart(
             String::from("series,x,y,bar_width,time,tuple,position_x,position_y,position_z\n");
         for series in &chart.series {
             let name = csv_escape(&series.name);
-            for sample in &series.samples {
+            for (index, sample) in series.samples.iter().enumerate() {
+                if index.is_multiple_of(256) && cancellation.is_cancelled() {
+                    return Err(ExportError::Cancelled);
+                }
                 let [x, y, z] = sample
                     .position
                     .map(|p| p.map(fmt_csv_f64))
@@ -111,7 +114,7 @@ pub fn export_chart(
         }
         csv.into_bytes()
     } else {
-        figure_bytes(chart, spec, log_axes, format, &provenance)?
+        figure_bytes(chart, spec, log_axes, format, &provenance, cancellation)?
     };
     stage_verify_and_commit(
         dest.as_ref(),
@@ -129,6 +132,7 @@ fn figure_bytes(
     [log_x, log_y]: [bool; 2],
     format: ChartFormat,
     provenance: &ExportProvenance,
+    cancellation: &CancellationToken,
 ) -> Result<Vec<u8>, ExportError> {
     let [x_axis, y_axis] =
         chart
@@ -184,7 +188,10 @@ fn figure_bytes(
 
     for series in &chart.series {
         let mut previous = None;
-        for sample in &series.samples {
+        for (index, sample) in series.samples.iter().enumerate() {
+            if index.is_multiple_of(256) && cancellation.is_cancelled() {
+                return Err(ExportError::Cancelled);
+            }
             if !sample.x.is_finite() || !sample.y.is_finite() {
                 previous = None;
                 continue;

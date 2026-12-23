@@ -60,8 +60,13 @@ error tolerance is relative to the solid-domain diagonal and the step's
 displacement. Time and arc length limits apply independently in each travel
 direction. A trace approaching an exit ends at its last accepted sample.
 Close features below the step size and discontinuities in cell data can
-affect the result. The tests check fifth-order convergence in solid rotation
-and second-order spatial interpolation in sampled Poiseuille flow.
+affect the result. The solid rotation fixture completes one revolution and measures endpoint
+orders of 4.974 and 5.004 as the maximum time step halves. The smallest
+step gives an endpoint error of about `2.49e-10` in the fixture's coordinate
+units. The Poiseuille fixture doubles the number of cells across the flow
+and measures second-order spatial interpolation on both refinements.
+The test output reports the order as the base-two logarithm of consecutive
+errors.
 
 The inlet option infers the dominant mean flow axis and places a grid of
 seeds just inside the upstream side of the solid bounds. Supply explicit
