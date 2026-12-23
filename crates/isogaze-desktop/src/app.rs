@@ -79,6 +79,7 @@ mod saved_look;
 mod scene;
 mod shown_run;
 mod slice_handle;
+mod smoke_capture;
 mod steady_flow;
 mod streamlines;
 mod toolbar;
@@ -191,6 +192,7 @@ pub fn run_desktop(config: DesktopConfig, hooks: Box<dyn DesktopHooks>) -> efram
             wgpu_setup: eframe::egui_wgpu::WgpuSetup::CreateNew(
                 eframe::egui_wgpu::WgpuSetupCreateNew {
                     device_descriptor: Arc::new(crate::render::gpu::device_descriptor),
+                    native_adapter_selector: smoke_capture::software_adapter_selector(),
                     ..eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle()
                 },
             ),
@@ -2327,10 +2329,12 @@ impl DesktopApp {
                 if let Some(tmp) = &self.smoke_temp_dir {
                     let _ = std::fs::remove_dir_all(tmp);
                 }
-                self.smoke_finished = true;
                 self.smoke_step = 8;
                 self.print_smoke_report(channel_pvd.as_deref());
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                if !self.capture_smoke_picture(ctx) {
+                    self.smoke_finished = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
             }
             _ => {}
         }

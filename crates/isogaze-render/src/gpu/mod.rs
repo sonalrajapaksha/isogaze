@@ -188,6 +188,7 @@ struct Targets {
 }
 
 pub struct GpuRenderer {
+    software_backend: Option<wgpu::Backend>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipelines: Arc<Pipelines>,
@@ -223,18 +224,34 @@ pub fn device_descriptor(adapter: &wgpu::Adapter) -> wgpu::DeviceDescriptor<'sta
     }
 }
 
+pub fn requests_software_adapter() -> bool {
+    std::env::var_os("ISOGAZE_SOFTWARE_GPU").is_some_and(|value| value == "1")
+}
+
 impl GpuRenderer {
+    pub(crate) fn software_backend(&self) -> Option<wgpu::Backend> {
+        self.software_backend
+    }
+
     pub fn without_window() -> Result<Self, GpuError> {
         let instance =
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let software = requests_software_adapter();
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: software,
             ..Default::default()
         }))
         .map_err(|error| GpuError::NoDevice(error.to_string()))?;
-        if adapter.get_info().device_type == wgpu::DeviceType::Cpu {
+        let is_software = adapter.get_info().device_type == wgpu::DeviceType::Cpu;
+        if is_software && !software {
             return Err(GpuError::NoDevice(
                 "only a software driver was found".into(),
+            ));
+        }
+        if software && !is_software {
+            return Err(GpuError::NoDevice(
+                "no software graphics adapter was found".into(),
             ));
         }
         let (device, queue) =
@@ -260,7 +277,15 @@ impl GpuRenderer {
         let lost = Arc::clone(&is_lost);
         device.set_device_lost_callback(move |_, _| lost.store(true, Ordering::Release));
         let pipelines = Arc::new(guarded(&device, || Ok(Pipelines::new(&device)))?);
-        Ok(Self::with_pipelines(device, queue, pipelines, is_lost))
+        let info = adapter.get_info();
+        let software_backend = (info.device_type == wgpu::DeviceType::Cpu).then_some(info.backend);
+        Ok(Self::with_pipelines(
+            device,
+            queue,
+            pipelines,
+            is_lost,
+            software_backend,
+        ))
     }
 
     fn with_pipelines(
@@ -268,6 +293,7 @@ impl GpuRenderer {
         queue: wgpu::Queue,
         pipelines: Arc<Pipelines>,
         is_lost: Arc<AtomicBool>,
+        software_backend: Option<wgpu::Backend>,
     ) -> Self {
         let frame = scene::frame_buffer::<Frame>(&device);
         let light = scene::frame_buffer::<Frame>(&device);
@@ -280,6 +306,7 @@ impl GpuRenderer {
             }),
         });
         Self {
+            software_backend,
             device,
             queue,
             pipelines,
