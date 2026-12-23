@@ -1,4 +1,4 @@
-use isogaze_core::shape::{Element, MAX_NODES, element, is_quadratic};
+use isogaze_core::shape::{Element, element, is_quadratic};
 use std::collections::HashMap;
 
 const QUADRATIC: [u8; 9] = [21, 22, 23, 24, 25, 26, 27, 28, 29];
@@ -429,61 +429,98 @@ fn neighbours_give_the_same_weights_on_a_shared_face() {
 }
 
 #[test]
+fn every_node_has_its_own_place() {
+    for kind in ALL {
+        let element = element(kind).unwrap();
+        for node in 0..element.nodes {
+            let weights = element.functions(element.node_place(node)).weights;
+            for (other, weight) in weights.iter().enumerate() {
+                assert_eq!(*weight, f64::from(u8::from(other == node)), "{kind} {node}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_cell_that_its_middle_nodes_turn_over_is_found() {
+    let mut random = Random(29);
+    for kind in QUADRATIC {
+        let element = element(kind).unwrap();
+        let edge = element.edges[0];
+        let [a, b] = edge.ends;
+        for size in [1e-6, 1.0, 1e3] {
+            for _ in 0..20 {
+                assert!(!element.is_turned(&curved(element, &mut random, size, 0.0)));
+                assert!(
+                    !element.is_turned(&curved(element, &mut random, size, 0.05)),
+                    "{kind}"
+                );
+            }
+            for (share, turned) in [(0.25, false), (0.3, false), (0.2, true), (0.85, true)] {
+                let mut nodes = curved(element, &mut random, size, 0.0);
+                nodes[edge.middle.unwrap()] =
+                    std::array::from_fn(|x| nodes[a][x] + share * (nodes[b][x] - nodes[a][x]));
+                assert_eq!(element.is_turned(&nodes), turned, "{kind} {share}");
+            }
+        }
+    }
+}
+
+#[test]
 fn the_reported_error_and_range_hold_for_every_middle_node() {
     let mut random = Random(23);
     for kind in QUADRATIC {
         let shape = element(kind).unwrap();
-        for trial in 0..shape.nodes + 20 {
-            let mut values = [0.0; MAX_NODES];
-            for (node, value) in values.iter_mut().enumerate().take(shape.nodes) {
-                *value = if trial < shape.nodes {
-                    f64::from(u8::from(node == trial))
-                } else {
-                    random.next() - 0.5
-                };
-            }
-            let values = &values[..shape.nodes];
-            let at = |place: [f64; 3]| -> f64 {
-                let weights = shape.functions(place).weights;
-                values.iter().zip(weights).map(|(v, w)| v * w).sum()
-            };
-            let [low, high] = shape.range(values);
-            for level in 0..=2 {
+        let scale = |t: f64| if shape.corners == 5 { 1.0 - t } else { 1.0 };
+        for trial in 0..shape.nodes + 30 {
+            let values: Vec<f64> = (0..shape.nodes)
+                .map(|node| {
+                    if trial < shape.nodes {
+                        f64::from(u8::from(node == trial))
+                    } else if trial < shape.nodes + 10 && node >= shape.corners {
+                        0.0
+                    } else {
+                        random.next() - 0.5
+                    }
+                })
+                .collect();
+            let [low, high] = shape.range(&values);
+            for level in 0..=4 {
                 let split = shape.split(level);
-                let bound = shape.straight_error(values, level);
-                for piece in &split.pieces {
-                    let flat = element(piece.cell_type).unwrap();
-                    for place in places(flat, &mut random).into_iter().take(8) {
-                        let weights = flat.functions(place).weights;
+                let bound = shape.flat_error(&values, level);
+                let step = split.pieces.len().div_ceil(80);
+                for piece in split.pieces.iter().rev().step_by(step) {
+                    for _ in 0..6 {
+                        let mut shares: Vec<f64> =
+                            piece.places.iter().map(|_| random.next().powi(4)).collect();
+                        let sum: f64 = shares.iter().sum();
+                        shares.iter_mut().for_each(|share| *share /= sum);
                         let mut inside = [0.0; 3];
                         let mut straight = 0.0;
-                        for (&corner, weight) in piece.places.iter().zip(weights) {
+                        for (&corner, share) in piece.places.iter().zip(shares) {
                             let corner = &split.places[corner];
-                            let scale = if shape.corners == 5 {
-                                1.0 - corner.at[2]
-                            } else {
-                                1.0
-                            };
-                            inside[0] += weight * corner.at[0] * scale;
-                            inside[1] += weight * corner.at[1] * scale;
-                            inside[2] += weight * corner.at[2];
-                            straight += weight
-                                * corner
-                                    .weights
-                                    .iter()
-                                    .map(|&(node, w)| w * values[node])
-                                    .sum::<f64>();
+                            let width = scale(corner.at[2]);
+                            inside[0] += share * corner.at[0] * width;
+                            inside[1] += share * corner.at[1] * width;
+                            inside[2] += share * corner.at[2];
+                            let value: f64 = corner
+                                .weights
+                                .iter()
+                                .map(|&(node, w)| w * values[node])
+                                .sum();
+                            straight += share * value;
                         }
-                        if shape.corners == 5 {
-                            let width = 1.0 - inside[2];
+                        let width = scale(inside[2]);
+                        if width > 0.0 {
                             inside[0] /= width;
                             inside[1] /= width;
                         }
-                        let exact = at(inside);
+                        let weights = shape.functions(inside).weights;
+                        let exact: f64 = values.iter().zip(weights).map(|(v, w)| v * w).sum();
+                        let miss = (exact - straight).abs();
                         assert!(
-                            (exact - straight).abs() <= bound + 1e-12,
-                            "{kind} {trial} {level}: {} > {bound}",
-                            (exact - straight).abs()
+                            miss <= bound + 1e-12,
+                            "{kind} {trial} {level}: {miss} > {bound}"
                         );
                         assert!(exact >= low - 1e-12 && exact <= high + 1e-12, "{kind}");
                     }
