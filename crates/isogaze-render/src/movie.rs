@@ -16,6 +16,9 @@ use std::{
 
 const MOST_FRAMES: usize = 10_000;
 
+pub const DEFAULT_MOVIE_FPS: u32 = 30;
+pub const DEFAULT_MOVIE_SECONDS: u32 = 5;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MovieFormat {
     Folder,

@@ -31,6 +31,8 @@ mod text;
 mod traced;
 mod volume;
 
+pub mod appearance;
+
 pub use colors::{ColorDomain, ColorMap, ColorStop, ColorTransfer, RangeMode, field_unit};
 pub use contour::OutlineCache;
 pub use encode::png_bytes;
@@ -38,7 +40,10 @@ pub use layers::{Layer, LayerError, LineLook, Paint, Style};
 pub use legend::draw_axis_lines;
 pub use look::Opacities;
 use mesh::{Coloring, MESH_EDGE, MeshRequest, PLAIN_COLOR};
-pub use movie::{Movie, MovieFormat, Scene, find_ffmpeg, orbit, write_picture};
+pub use movie::{
+    DEFAULT_MOVIE_FPS, DEFAULT_MOVIE_SECONDS, Movie, MovieFormat, Scene, find_ffmpeg, orbit,
+    write_picture,
+};
 pub use painter::{MOST_PICTURE_SIDE, Painter, Picture, PictureError, PictureRequest};
 pub use particles::{
     PARTICLE_FIELD, Particles, TimeStep, opacity_around_particles, step_at, whole_range,
@@ -141,7 +146,7 @@ impl Default for ViewStyle {
         Self {
             representation: RepresentationMode::Surface,
             opacity: 1.0,
-            background: [18, 22, 28, 255],
+            background: appearance::LIGHT_VIEWPORT,
             moving: false,
             line_scale: 1.0,
             lighting: Lighting::default(),
@@ -192,6 +197,7 @@ pub struct Camera {
     pub pitch: f32,
     pub distance: f32,
     pub fov_y_rad: f32,
+    pub screen_offset: [f32; 2],
     pub mode: CameraMode,
 }
 
@@ -202,6 +208,7 @@ impl Default for Camera {
             pitch: 0.50,
             distance: 3.1,
             fov_y_rad: 45.0_f32.to_radians(),
+            screen_offset: [0.0; 2],
             mode: CameraMode::Perspective,
         }
     }
@@ -223,6 +230,7 @@ impl Camera {
         self.yaw = 0.65;
         self.pitch = 0.50;
         self.distance = radius * 2.4;
+        self.screen_offset = [0.0; 2];
     }
 
     pub fn fit_to_picture(&mut self, radius: f32, [width, height]: [usize; 2]) {

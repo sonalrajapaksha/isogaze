@@ -70,9 +70,9 @@ impl OutlinePen for Outline {
     }
 }
 
-fn outline(text: &str, size: f32, at: [f32; 2]) -> (Outline, f32) {
+fn outline(text: &str, size: f32, at: [f32; 2], font: &[u8]) -> (Outline, f32) {
     let mut outline = Outline::default();
-    let Ok(font) = FontRef::new(epaint_default_fonts::HACK_REGULAR) else {
+    let Ok(font) = FontRef::new(font) else {
         return (outline, 0.0);
     };
     let size = Size::new(size);
@@ -96,7 +96,11 @@ fn outline(text: &str, size: f32, at: [f32; 2]) -> (Outline, f32) {
 }
 
 pub(crate) fn text_width(text: &str, size: f32) -> f32 {
-    outline(text, size, [0.0; 2]).1
+    outline(text, size, [0.0; 2], epaint_default_fonts::HACK_REGULAR).1
+}
+
+pub(crate) fn label_width(text: &str, size: f32) -> f32 {
+    outline(text, size, [0.0; 2], epaint_default_fonts::UBUNTU_LIGHT).1
 }
 
 impl Picture {
@@ -128,7 +132,40 @@ impl Picture {
     }
 
     pub(crate) fn write(&mut self, text: &str, size: f32, baseline: [f32; 2], color: [u8; 3]) {
-        let (outline, _) = outline(text, size, baseline);
+        self.write_with_font(
+            text,
+            size,
+            baseline,
+            color,
+            epaint_default_fonts::HACK_REGULAR,
+        );
+    }
+
+    pub(crate) fn write_label(
+        &mut self,
+        text: &str,
+        size: f32,
+        baseline: [f32; 2],
+        color: [u8; 3],
+    ) {
+        self.write_with_font(
+            text,
+            size,
+            baseline,
+            color,
+            epaint_default_fonts::UBUNTU_LIGHT,
+        );
+    }
+
+    fn write_with_font(
+        &mut self,
+        text: &str,
+        size: f32,
+        baseline: [f32; 2],
+        color: [u8; 3],
+        font: &[u8],
+    ) {
+        let (outline, _) = outline(text, size, baseline, font);
         let low = outline.segments.iter().flatten().map(|point| point[1]);
         let (top, bottom) = low.fold((f32::MAX, f32::MIN), |(top, bottom), y| {
             (top.min(y), bottom.max(y))

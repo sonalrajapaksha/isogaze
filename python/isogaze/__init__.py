@@ -1,6 +1,9 @@
 import json
 import os
+from pathlib import Path
+import shutil
 import subprocess
+import tempfile
 import threading
 
 
@@ -11,8 +14,10 @@ class IsogazeError(RuntimeError):
 class Session:
     def __init__(self, executable="isogaze"):
         self._lock = threading.RLock()
+        self._executable = shutil.which(executable) or os.fspath(executable)
+        self._executable = os.path.abspath(self._executable)
         self._process = subprocess.Popen(
-            [os.fspath(executable), "script"],
+            [self._executable, "script"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             text=True,
@@ -139,12 +144,33 @@ class Chain:
             node = self._session._select(self)
             return self._session._request("save_data", node=node, path=os.fspath(path))
 
-    def save_picture(self, path, *, width=1024, height=768):
+    def save_picture(self, path, *, width=1920, height=1080, background="gray"):
         with self._session._lock:
             node = self._session._select(self)
             return self._session._request(
-                "save_picture", node=node, path=os.fspath(path), width=width, height=height
+                "save_picture", node=node, path=os.fspath(path), width=width, height=height,
+                background=background,
             )
+
+    def save_movie(
+        self, path, *, velocity=None, width=1920, height=1080,
+        fps=None, frames=None, background="gray", color_map=None,
+    ):
+        with tempfile.TemporaryDirectory(prefix="isogaze-movie-") as directory:
+            source = Path(directory) / "scene.vtu"
+            self.save_data(source)
+            command = [
+                self._session._executable, "movie", os.fspath(source), "--out", os.fspath(path),
+                "--size", f"{width}x{height}", "--background", background,
+            ]
+            command.extend(["--orbit"] if velocity is None else ["--particles", velocity])
+            for flag, value in [("--fps", fps), ("--frames", frames), ("--color-map", color_map)]:
+                if value is not None:
+                    command.extend([flag, str(value)])
+            result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
+            if result.returncode:
+                raise IsogazeError(result.stderr.strip())
+            return json.loads(result.stdout)
 
 
 def replay_macro(session, macro):

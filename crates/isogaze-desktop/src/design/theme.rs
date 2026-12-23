@@ -2,6 +2,7 @@ use eframe::egui::{
     self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, Stroke,
     Style, TextStyle, Vec2, Visuals, epaint::Shadow, style::WidgetVisuals,
 };
+use isogaze_render::appearance::{DARK_PANEL, DARK_VIEWPORT, LIGHT_PANEL, LIGHT_VIEWPORT};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -34,8 +35,8 @@ impl ViewportBackground {
 
     pub const fn rgba(self, theme: Theme) -> [u8; 4] {
         match (self, theme) {
-            (Self::NeutralGray, Theme::Light) => [0xc8, 0xca, 0xcd, 0xff],
-            (Self::NeutralGray, Theme::Dark) => [0x52, 0x55, 0x5a, 0xff],
+            (Self::NeutralGray, Theme::Light) => LIGHT_VIEWPORT,
+            (Self::NeutralGray, Theme::Dark) => DARK_VIEWPORT,
             (Self::White, _) => [0xff, 0xff, 0xff, 0xff],
             (Self::Black, _) => [0x00, 0x00, 0x00, 0xff],
         }
@@ -226,6 +227,10 @@ impl Palette {
     }
 }
 
+const fn color32([red, green, blue]: [u8; 3]) -> Color32 {
+    Color32::from_rgb(red, green, blue)
+}
+
 const fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
@@ -235,14 +240,14 @@ impl Theme {
         match self {
             Self::Light => Palette {
                 chassis: rgb(0xebebeb),
-                panel: rgb(0xf5f5f5),
+                panel: color32(LIGHT_PANEL.panel),
                 field: rgb(0xffffff),
                 hover: rgb(0xe5e5e5),
                 pressed: rgb(0xdcdcdc),
                 selected: rgb(0xe3edf8),
-                ink: rgb(0x1a1a1a),
-                secondary: rgb(0x525252),
-                divider: rgb(0xd4d4d4),
+                ink: color32(LIGHT_PANEL.ink),
+                secondary: color32(LIGHT_PANEL.secondary),
+                divider: color32(LIGHT_PANEL.divider),
                 edge: rgb(0x6b6b6b),
                 accent: rgb(0x0a5fb4),
                 pass: rgb(0x186638),
@@ -251,14 +256,14 @@ impl Theme {
             },
             Self::Dark => Palette {
                 chassis: rgb(0x1a1a1a),
-                panel: rgb(0x222222),
+                panel: color32(DARK_PANEL.panel),
                 field: rgb(0x161616),
                 hover: rgb(0x2c2c2c),
                 pressed: rgb(0x353535),
                 selected: rgb(0x1e3046),
-                ink: rgb(0xf0f0f0),
-                secondary: rgb(0xa8a8a8),
-                divider: rgb(0x383838),
+                ink: color32(DARK_PANEL.ink),
+                secondary: color32(DARK_PANEL.secondary),
+                divider: color32(DARK_PANEL.divider),
                 edge: rgb(0x858585),
                 accent: rgb(0x6cb0f5),
                 pass: rgb(0x6bd492),

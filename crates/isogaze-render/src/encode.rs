@@ -54,7 +54,8 @@ const BUCKETS: usize = 32 * 32 * 32;
 
 pub(crate) struct Gif {
     size: [usize; 2],
-    delay: u16,
+    frame: u32,
+    rate: u32,
     bytes: Vec<u8>,
 }
 
@@ -151,7 +152,8 @@ impl Gif {
         bytes.extend(b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00");
         Self {
             size,
-            delay: (100.0 / f64::from(frames_per_second)).round().max(2.0) as u16,
+            frame: 0,
+            rate: frames_per_second.clamp(1, 50),
             bytes,
         }
     }
@@ -159,7 +161,10 @@ impl Gif {
     pub(crate) fn add(&mut self, picture: &Picture) -> Result<(), PictureError> {
         let (colors, place) = palette_of(&picture.rgba);
         self.bytes.extend([0x21, 0xf9, 4, 0b0000_1001]);
-        self.bytes.extend(self.delay.to_le_bytes());
+        let tick = |frame| (frame * 100 + self.rate / 2) / self.rate;
+        let delay = tick(self.frame + 1) - tick(self.frame);
+        self.frame += 1;
+        self.bytes.extend((delay as u16).to_le_bytes());
         self.bytes.extend([CLEAR as u8, 0, 0x2c, 0, 0, 0, 0]);
         for side in self.size {
             self.bytes.extend((side as u16).to_le_bytes());
@@ -276,6 +281,24 @@ pub(crate) mod tests {
                 assert!(found[3] == 0 || is_close, "{found:?} {wanted:?}");
             }
         }
+    }
+
+    #[test]
+    fn thirty_fps_gif_preserves_five_seconds() {
+        let picture = Picture {
+            size: [1, 1],
+            rgba: vec![200, 202, 205, 255],
+        };
+        let mut gif = Gif::new(picture.size, 30);
+        let mut duration = 0;
+        for _ in 0..150 {
+            let start = gif.bytes.len();
+            gif.add(&picture).unwrap();
+            let delay = u16::from_le_bytes(gif.bytes[start + 4..start + 6].try_into().unwrap());
+            assert!((3..=4).contains(&delay));
+            duration += delay;
+        }
+        assert_eq!(duration, 500);
     }
 
     #[test]

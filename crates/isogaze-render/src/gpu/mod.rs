@@ -672,6 +672,7 @@ impl GpuRenderer {
             distance: 2.0 * snapshot.radius,
             mode: CameraMode::Orthographic,
             fov_y_rad: 2.0 * 0.55_f32.atan(),
+            screen_offset: [0.0; 2],
         };
         let size = [SHADOW_SIDE; 2];
         let projection = Projection::new(&camera, snapshot.radius, size.map(|side| side as usize));

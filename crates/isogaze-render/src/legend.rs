@@ -1,6 +1,9 @@
 use crate::{
-    Association, Camera, RenderSnapshot, ViewStyle, axis_markers, field_unit, painter::Picture,
-    text::text_width,
+    Association, Camera, RenderSnapshot, ViewStyle,
+    appearance::{DARK_PANEL, LIGHT_PANEL},
+    axis_markers, field_unit,
+    painter::Picture,
+    text::{label_width, text_width},
 };
 
 const LETTER: f32 = 14.0;
@@ -27,14 +30,80 @@ pub(crate) fn scale_of(size: [usize; 2]) -> f32 {
     (size[0].min(size[1]) as f32 / 900.0).max(0.6)
 }
 
+fn field_title(name: &str) -> String {
+    let unit = field_unit(name);
+    let name = name.rsplit('.').next().unwrap_or(name);
+    let base = match name {
+        "U" => "Velocity".into(),
+        "p" => "Pressure".into(),
+        "mag(U)" => "Speed".into(),
+        _ => {
+            let suffix = unit.map(|unit| {
+                format!(
+                    "_{}",
+                    unit.to_lowercase()
+                        .replace(['/', '·'], "_")
+                        .replace('²', "2")
+                        .replace('³', "3")
+                )
+            });
+            let base = suffix
+                .as_deref()
+                .and_then(|suffix| name.strip_suffix(suffix))
+                .unwrap_or(name);
+            let text = base.replace(['_', '-'], " ");
+            let mut chars = text.chars();
+            chars.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(chars).collect()
+            })
+        }
+    };
+    unit.map_or_else(|| base.clone(), |unit| format!("{base} ({unit})"))
+}
+
+fn rounded_panel(
+    picture: &mut Picture,
+    [left, top]: [f32; 2],
+    [width, height]: [f32; 2],
+    radius: f32,
+    color: [u8; 3],
+) {
+    let radius = radius.ceil() as usize;
+    picture.fill(
+        [left, top + radius as f32],
+        [width, height - 2.0 * radius as f32],
+        color,
+    );
+    for row in 0..radius {
+        let rise = radius as f32 - row as f32 - 0.5;
+        let inset = radius as f32 - ((radius as f32).powi(2) - rise.powi(2)).sqrt();
+        picture.fill(
+            [left + inset, top + row as f32],
+            [width - 2.0 * inset, 1.0],
+            color,
+        );
+        picture.fill(
+            [left + inset, top + height - row as f32 - 1.0],
+            [width - 2.0 * inset, 1.0],
+            color,
+        );
+    }
+}
+
 pub(crate) fn draw_legend(picture: &mut Picture, snapshot: &RenderSnapshot, style: &ViewStyle) {
-    let scale = scale_of(picture.size);
-    let letter = LETTER * scale;
     let [width, height] = picture.size.map(|side| side as f32);
-    let (ink, panel) = if style.has_light_background() || style.background[3] == 0 {
-        ([34, 34, 31], [248, 246, 239])
+    if width < 80.0 || height < 60.0 {
+        return;
+    }
+    let scale = scale_of(picture.size)
+        .min(width / 270.0)
+        .min(height / 208.0);
+    let letter = LETTER * scale;
+    let caption = 11.0 * scale;
+    let colors = if style.has_light_background() || style.background[3] == 0 {
+        LIGHT_PANEL
     } else {
-        ([241, 238, 228], [34, 35, 31])
+        DARK_PANEL
     };
     let mut notes = Vec::new();
     if let Some(volume) = &snapshot.volume {
@@ -44,46 +113,77 @@ pub(crate) fn draw_legend(picture: &mut Picture, snapshot: &RenderSnapshot, styl
         notes.push("Preview, not every cell is shown".into());
     }
     let margin = 16.0 * scale;
+    let border = scale.max(1.0);
     for (index, note) in notes.iter().enumerate() {
         let top = margin + 1.8 * letter * index as f32;
-        let wide = text_width(note, letter) + 12.0 * scale;
-        picture.fill([margin, top], [wide, 1.6 * letter], panel);
-        let baseline = [margin + 6.0 * scale, top + 1.15 * letter];
-        picture.write(note, letter, baseline, ink);
+        let wide = label_width(note, caption) + 12.0 * scale;
+        rounded_panel(
+            picture,
+            [margin, top],
+            [wide, 1.6 * letter],
+            4.0 * scale,
+            colors.panel,
+        );
+        let baseline = [margin + 6.0 * scale, top + 1.05 * letter];
+        picture.write_label(note, caption, baseline, colors.secondary);
     }
     let Some(stats) = &snapshot.field_stats else {
         return;
     };
     let domain = snapshot.color_domain;
-    let unit = field_unit(&stats.field_name).unwrap_or(match stats.association {
+    let title = field_title(&stats.field_name);
+    let values = match stats.association {
         Association::Point => "point values",
         Association::Cell => "cell values",
-    });
-    let kind = if domain.log { "log" } else { "linear" };
-    let title = format!("{} [{unit}, {kind}]", stats.field_name);
+    };
+    let scale_type = if domain.log {
+        "Log scale"
+    } else {
+        "Linear scale"
+    };
+    let subtitle = format!("{scale_type}  ·  {values}");
     let labels = [0.0, 0.5, 1.0].map(|share| number(domain.value(share)));
-    let label_widths: f32 = labels.iter().map(|label| text_width(label, letter)).sum();
-    let bar = text_width(&title, letter)
-        .max(label_widths + 2.0 * letter)
-        .max(240.0 * scale);
+    let label_widths: f32 = labels.iter().map(|label| text_width(label, caption)).sum();
+    let bar = label_width(&title, letter)
+        .max(label_width(&subtitle, caption))
+        .max(label_widths + 2.0 * caption)
+        .max(204.0 * scale);
     let pad = 10.0 * scale;
-    let size = [bar + 2.0 * pad, 4.4 * letter + 2.0 * pad];
+    let size = [bar + 2.0 * pad, 4.15 * letter + 2.0 * pad];
     let corner = [width - size[0] - margin, height - size[1] - margin];
-    picture.fill(corner, size, panel);
+    let radius = 4.0 * scale;
+    rounded_panel(picture, corner, size, radius, colors.divider);
+    rounded_panel(
+        picture,
+        corner.map(|side| side + border),
+        size.map(|side| side - 2.0 * border),
+        (radius - border).max(0.0),
+        colors.panel,
+    );
     let left = corner[0] + pad;
     let top = corner[1] + pad;
-    picture.write(&title, letter, [left, top + letter], ink);
-    let bar_top = top + 1.6 * letter;
+    picture.write_label(&title, letter, [left, top + letter], colors.ink);
+    picture.write_label(
+        &subtitle,
+        caption,
+        [left, top + 2.0 * letter],
+        colors.secondary,
+    );
+    let bar_top = top + 2.45 * letter;
     for step in 0..BAR_STEPS {
         let share = step as f64 / (BAR_STEPS - 1) as f64;
         let color = snapshot.scalar_color(domain.value(share));
         let from = (left + bar * step as f32 / BAR_STEPS as f32).round();
         let to = (left + bar * (step + 1) as f32 / BAR_STEPS as f32).round();
-        picture.fill([from, bar_top.round()], [to - from, letter.round()], color);
+        picture.fill(
+            [from, bar_top.round()],
+            [to - from, (0.72 * letter).round()],
+            color,
+        );
     }
     for (share, label) in [0.0, 0.5, 1.0].into_iter().zip(&labels) {
-        let at = left + share * (bar - text_width(label, letter));
-        picture.write(label, letter, [at, bar_top + 2.3 * letter], ink);
+        let at = left + share * (bar - text_width(label, caption));
+        picture.write(label, caption, [at, top + 4.03 * letter], colors.ink);
     }
 }
 
@@ -129,7 +229,14 @@ fn mark_axes(picture: &mut Picture, camera: &Camera, style: &ViewStyle, has_lett
 
 #[cfg(test)]
 mod tests {
-    use super::number;
+    use super::{field_title, number};
+
+    #[test]
+    fn known_fields_show_their_units() {
+        assert_eq!(field_title("speed_m_s"), "Speed (m/s)");
+        assert_eq!(field_title("pressure_pa"), "Pressure (Pa)");
+        assert_eq!(field_title("velocity_m_s2"), "Velocity (m/s²)");
+    }
 
     #[test]
     fn numbers_keep_four_digits() {
