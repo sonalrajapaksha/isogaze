@@ -572,6 +572,26 @@ fn picture(
         RepresentationMode::Surface,
         &mut framebuffer,
     );
+    write_picture(
+        path,
+        &framebuffer.rgb,
+        width,
+        height,
+        &dataset,
+        source,
+        generation,
+    )
+}
+
+pub(super) fn write_picture(
+    path: &Path,
+    rgb: &[u8],
+    width: u32,
+    height: u32,
+    dataset: &Dataset,
+    source: &Path,
+    generation: u64,
+) -> Result<(), CliError> {
     let provenance = ExportProvenance {
         software_version: env!("CARGO_PKG_VERSION").into(),
         schema_version: dataset.schema_version,
@@ -591,5 +611,5 @@ fn picture(
         sample_count: dataset.cells.types.len(),
         warnings: vec![],
     };
-    write_rgb_png(path, width, height, &framebuffer.rgb, &provenance).map_err(issue)
+    write_rgb_png(path, width, height, rgb, &provenance).map_err(issue)
 }

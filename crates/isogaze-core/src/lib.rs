@@ -23,6 +23,7 @@ pub mod journal;
 pub mod multiblock_cache;
 mod multiblock_index;
 pub mod operators;
+pub mod partition;
 pub mod project;
 pub mod project_lock;
 pub mod publication;
