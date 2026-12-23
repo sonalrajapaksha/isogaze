@@ -2,12 +2,18 @@ use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 use eframe::egui;
+
+use crate::design::{
+    CellKind, Column, Control, ControlKind, ControlState, Metrics, Palette, ReviewCell,
+    emphasis_label, review_table,
+};
 use isogaze_pipeline::ResultCurrency;
 use isogaze_verify::{Verdict, VerificationReport};
 
 use crate::project_review::ReviewedProject;
 use crate::review_text::{
-    Status, Tone, clean, currency_notice, difference, number, verdict_status, with_unit,
+    Status, Tone, clean, compact_number, currency_notice, difference, number, readable_name,
+    verdict_status, with_unit,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -366,8 +372,8 @@ impl ComparisonPanelState {
     pub fn ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> ComparisonPanelAction {
         let mut action = ComparisonPanelAction::None;
 
+        emphasis_label(ui, "Iteration Comparison", Metrics::HEADING);
         ui.horizontal_wrapped(|ui| {
-            ui.heading("Iteration Comparison");
             for (text, name, chosen) in [
                 (
                     "Swap A <-> B",
@@ -385,7 +391,11 @@ impl ComparisonPanelState {
                     ComparisonPanelAction::UseCurrentProject(ComparisonSlot::Candidate),
                 ),
             ] {
-                let button = ui.button(text);
+                let button = Control {
+                    label: text,
+                    state: ControlState::Ready,
+                }
+                .show_kind(ui, Palette::for_ui(ui), ControlKind::Quiet);
                 ctx.accesskit_node_builder(button.id, |node| node.set_label(name));
                 if button.clicked() {
                     action = chosen;
@@ -415,8 +425,25 @@ impl ComparisonPanelState {
             self.baseline.snapshot.as_ref().map(|a| &*a.project_path),
             self.candidate.snapshot.as_ref().map(|b| &*b.project_path),
         );
-        draw_slot_summary(ui, ComparisonSlot::Baseline, &self.baseline, &names[0]);
-        draw_slot_summary(ui, ComparisonSlot::Candidate, &self.candidate, &names[1]);
+        if ui.available_width() >= 680.0 {
+            ui.columns(2, |columns| {
+                draw_slot_summary(
+                    &mut columns[0],
+                    ComparisonSlot::Baseline,
+                    &self.baseline,
+                    &names[0],
+                );
+                draw_slot_summary(
+                    &mut columns[1],
+                    ComparisonSlot::Candidate,
+                    &self.candidate,
+                    &names[1],
+                );
+            });
+        } else {
+            draw_slot_summary(ui, ComparisonSlot::Baseline, &self.baseline, &names[0]);
+            draw_slot_summary(ui, ComparisonSlot::Candidate, &self.candidate, &names[1]);
+        }
 
         ui.separator();
         let (Some(a), Some(b)) = (&self.baseline.snapshot, &self.candidate.snapshot) else {
@@ -441,20 +468,18 @@ impl ComparisonPanelState {
                 if rows.is_empty() {
                     ui.weak(format!("No changes in {} inputs.", new.len()));
                 }
-                for row in &rows {
-                    draw_input_row(ui, ctx, row);
-                }
+                draw_input_table(ui, &rows);
             }
             (old, new) => {
                 for (letter, inputs) in [("A", old), ("B", new)] {
                     if let Err(error) = inputs {
                         ui.colored_label(
-                            Tone::Bad.color(),
+                            Tone::Bad.color_for(ui),
                             format!("[{letter} INPUTS NOT READ] {}", clean(error)),
                         );
                     }
                 }
-                ui.colored_label(Tone::Caution.color(), "The inputs were not compared.");
+                ui.colored_label(Tone::Caution.color_for(ui), "The inputs were not compared.");
             }
         }
 
@@ -464,9 +489,7 @@ impl ComparisonPanelState {
         if rows.is_empty() {
             ui.weak("No verification results available to compare.");
         }
-        for row in &rows {
-            draw_result_row(ui, ctx, row, a, b);
-        }
+        draw_result_table(ui, &rows, a, b);
     }
 }
 
@@ -483,13 +506,19 @@ fn draw_path_row(
             .add(
                 egui::TextEdit::singleline(&mut slot.path_input)
                     .desired_width(260.0)
+                    .align(egui::Align2::RIGHT_CENTER)
                     .hint_text("path of a project.json"),
             )
             .labelled_by(label.id);
         ctx.accesskit_node_builder(edit.id, |node| {
             node.set_label(format!("Iteration {letter} project path"));
         });
-        let load = ui.button(format!("Load {letter}"));
+        let label = format!("Load {letter}");
+        let load = Control {
+            label: &label,
+            state: ControlState::Ready,
+        }
+        .show_kind(ui, Palette::for_ui(ui), ControlKind::Secondary);
         ctx.accesskit_node_builder(load.id, |node| {
             node.set_label(format!("Load iteration {letter} project"));
         });
@@ -539,16 +568,19 @@ fn draw_slot_summary(ui: &mut egui::Ui, slot: ComparisonSlot, state: &SlotState,
     };
     ui.label(path);
     if let Some(notice) = currency_notice(&snapshot.currency) {
-        ui.colored_label(notice.tone.color(), notice.text);
+        ui.colored_label(notice.tone.color_for(ui), notice.text);
     }
     match &snapshot.report {
         Ok(report) => {
             let verdict = verdict_status(report.verdict, &snapshot.currency);
-            ui.colored_label(verdict.tone.color(), format!("Verdict: {}", verdict.text));
+            ui.colored_label(
+                verdict.tone.color_for(ui),
+                format!("Verdict: {}", verdict.text),
+            );
         }
         Err(error) => {
             ui.colored_label(
-                Tone::Bad.color(),
+                Tone::Bad.color_for(ui),
                 format!("[MISSING REPORT] {}", clean(error)),
             );
         }
@@ -596,60 +628,149 @@ fn result_status(status: ResultCompareStatus) -> Status {
     }
 }
 
-fn draw_input_row(ui: &mut egui::Ui, ctx: &egui::Context, row: &InputDiffRow) {
-    let status = input_status(row.status);
-    let name = ui.label(format!("Parameter: {}", row.label));
-    ctx.accesskit_node_builder(name.id, |node| {
-        node.set_label(format!("Input {}, status {:?}", row.label, row.status));
-    });
-    ui.indent(name.id, |ui| {
-        ui.label(format!("Old (A): {}", row.old.as_deref().unwrap_or("none")));
-        ui.label(format!("New (B): {}", row.new.as_deref().unwrap_or("none")));
-        ui.label(format!(
-            "Delta: {}",
-            row.delta.as_deref().unwrap_or("not a number")
-        ));
-        ui.colored_label(status.tone.color(), format!("Status: {}", status.text));
-    });
+fn column<'a>(label: &'a str, fraction: f32, kind: CellKind) -> Column<'a> {
+    Column {
+        label,
+        fraction,
+        kind,
+    }
 }
 
-fn draw_result_row(
+fn short_status(status: &Status) -> String {
+    let text = status
+        .text
+        .strip_prefix('[')
+        .and_then(|text| text.split_once(']'))
+        .map_or(status.text.as_str(), |(short, _)| short);
+    readable_name(&text.to_lowercase())
+}
+
+fn draw_input_table(ui: &mut egui::Ui, inputs: &[InputDiffRow]) {
+    if inputs.is_empty() {
+        return;
+    }
+    let rows: Vec<_> = inputs
+        .iter()
+        .map(|row| {
+            let status = input_status(row.status);
+            [
+                ReviewCell::text(clean(&row.label))
+                    .detail(format!("Input {}, status {:?}", row.label, row.status)),
+                ReviewCell::text(row.old.as_deref().unwrap_or("—")),
+                ReviewCell::text(row.new.as_deref().unwrap_or("—")),
+                ReviewCell::text(row.delta.as_deref().unwrap_or("—")),
+                ReviewCell::text(short_status(&status))
+                    .detail(status.text)
+                    .color(status.tone.color_for(ui)),
+            ]
+        })
+        .collect();
+    review_table(
+        ui,
+        &[
+            column("Parameter", 1.8, CellKind::Label),
+            column("Old (A)", 1.0, CellKind::Text),
+            column("New (B)", 1.0, CellKind::Text),
+            column("Delta", 1.0, CellKind::Text),
+            column("Status", 1.0, CellKind::Text),
+        ],
+        &rows,
+        None,
+        None,
+    );
+}
+
+fn draw_result_table(
     ui: &mut egui::Ui,
-    ctx: &egui::Context,
-    row: &ResultDiffRow,
+    results: &[ResultDiffRow],
     a: &IterationSnapshot,
     b: &IterationSnapshot,
 ) {
-    let name = format!("{} · {}", clean(&row.definition_id), clean(&row.quantity));
-    let status = result_status(row.status);
-    let label = ui.label(&name);
-    ctx.accesskit_node_builder(label.id, |node| {
-        node.set_label(format!("Result {name}, status {:?}", row.status));
-    });
-    ui.indent(label.id, |ui| {
-        for (letter, metric, side) in [("A", &row.old, a), ("B", &row.new, b)] {
-            let Some(metric) = metric else {
-                ui.colored_label(Tone::Caution.color(), format!("{letter}: [MISSING]"));
-                continue;
+    if results.is_empty() {
+        return;
+    }
+    let rows: Vec<_> = results
+        .iter()
+        .map(|row| {
+            let status = result_status(row.status);
+            let side = |metric: Option<&ResultMetric>, snapshot: &IterationSnapshot| {
+                let Some(metric) = metric else {
+                    return ReviewCell::text("—");
+                };
+                let verdict = verdict_status(metric.verdict, &snapshot.currency);
+                ReviewCell::text(
+                    metric
+                        .value
+                        .map_or_else(|| "—".into(), |value| compact_number(value, &[])),
+                )
+                .detail(format!(
+                    "{} · {}",
+                    metric.value.map_or_else(
+                        || "No value".into(),
+                        |value| with_unit(&number(value), &metric.unit)
+                    ),
+                    verdict.text
+                ))
+                .color(if snapshot.currency.is_current() {
+                    Palette::for_ui(ui).ink
+                } else {
+                    Tone::Caution.color_for(ui)
+                })
             };
-            let value = metric.value.map_or_else(
-                || "no value".into(),
-                |value| with_unit(&number(value), &metric.unit),
-            );
-            let verdict = verdict_status(metric.verdict, &side.currency);
-            ui.colored_label(
-                verdict.tone.color(),
-                format!("{letter}: {value} — {}", verdict.text),
-            );
-        }
-        let unit = row.new.as_ref().map_or("", |metric| &metric.unit);
-        let delta = row.delta.map_or_else(
-            || "not available".into(),
-            |delta| with_unit(&difference(delta), unit),
-        );
-        ui.label(format!("Difference: {delta}"));
-        ui.colored_label(status.tone.color(), format!("Status: {}", status.text));
-    });
+            let unit = match (&row.old, &row.new) {
+                (Some(old), Some(new)) if old.unit != new.unit => {
+                    format!("{} / {}", clean(&old.unit), clean(&new.unit))
+                }
+                (old, new) => old
+                    .as_ref()
+                    .or(new.as_ref())
+                    .map_or_else(String::new, |value| clean(&value.unit)),
+            };
+            [
+                ReviewCell::text(readable_name(&row.quantity)).semantic(format!(
+                    "Result {} · {}, status {:?}",
+                    row.definition_id, row.quantity, row.status
+                )),
+                side(row.old.as_ref(), a),
+                side(row.new.as_ref(), b),
+                ReviewCell::text(row.delta.map_or_else(|| "—".into(), difference)),
+                ReviewCell::text(unit),
+                ReviewCell::text(short_status(&status))
+                    .detail(status.text)
+                    .color(status.tone.color_for(ui)),
+            ]
+        })
+        .collect();
+    review_table(
+        ui,
+        &[
+            column("Quantity", 1.8, CellKind::Label),
+            column(
+                if a.currency.is_current() {
+                    "A"
+                } else {
+                    "A · earlier"
+                },
+                1.0,
+                CellKind::Decimal(4),
+            ),
+            column(
+                if b.currency.is_current() {
+                    "B"
+                } else {
+                    "B · earlier"
+                },
+                1.0,
+                CellKind::Decimal(4),
+            ),
+            column("Difference", 1.05, CellKind::Decimal(4)),
+            column("Unit", 0.6, CellKind::Unit),
+            column("Status", 1.1, CellKind::Text),
+        ],
+        &rows,
+        None,
+        None,
+    );
 }
 
 #[cfg(test)]
