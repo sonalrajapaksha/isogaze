@@ -1553,11 +1553,16 @@ name = "isogaze-render"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "epaint_default_fonts",
  "isogaze-core",
  "isogaze-test-support",
+ "png",
  "pollster",
  "serde_json",
+ "skrifa",
+ "tempfile",
  "thiserror 2.0.21",
+ "weezl",
  "wgpu",
 ]
 
