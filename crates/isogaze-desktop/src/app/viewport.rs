@@ -70,7 +70,6 @@ impl DesktopTabViewer<'_> {
 
             self.ui_color_controls(ui, ctx);
             self.ui_temporal_flow(ui);
-            self.ui_steady_playback(ui);
 
             let rep_resp = egui::ComboBox::from_id_salt("rep_combo")
                 .selected_text(self.representation.label())
@@ -99,16 +98,29 @@ impl DesktopTabViewer<'_> {
                 if ui_control(ui, "Slice", ControlKind::Key, true).clicked() {
                     self.actions.add_filter = Some("slice");
                 }
-                let can_trace = self.active_dataset.is_some_and(|mesh| {
-                    super::streamlines::velocity_field(mesh).is_some()
-                        && mesh
-                            .cells
-                            .types
-                            .iter()
-                            .any(|kind| matches!(kind, 10 | 12..=14))
-                });
+                let selected = self.outline.selected_node_ref();
+                let rerun = selected
+                    .is_some_and(|node| matches!(node.operation, Operation::Streamlines { .. }));
+                let trace_input = selected
+                    .and_then(|node| {
+                        self.committed_outputs
+                            .and_then(|snapshot| snapshot.output.get(&node.id))
+                            .and_then(ExecutionOutput::dataset)
+                    })
+                    .or(self.active_dataset);
+                let can_trace = rerun
+                    || trace_input.is_some_and(|mesh| {
+                        super::streamlines::velocity_field(mesh).is_some()
+                            && mesh
+                                .cells
+                                .types
+                                .iter()
+                                .any(|kind| matches!(kind, 10 | 12..=14))
+                    });
                 if ui_control(ui, "Streamlines", ControlKind::Key, can_trace).clicked() {
-                    self.actions.add_filter = Some("streamlines");
+                    if !rerun {
+                        self.actions.add_filter = Some("streamlines");
+                    }
                     self.actions.run_quality = Some(RenderQuality::Exact);
                 }
                 if ui_control(ui, "Reset [R]", ControlKind::Key, true).clicked() {
@@ -167,12 +179,6 @@ impl DesktopTabViewer<'_> {
                 "Preview"
             })
             .on_hover_text(format!("Sampling stride: {stride}"));
-            if self
-                .render_snapshot
-                .is_some_and(|snap| snap.visible_color_range_is_sampled())
-            {
-                ui.label("Visible range (sampled preview)");
-            }
             if self.showing_last_completed {
                 ui.colored_label(palette.accent, "Last completed run");
             } else if self.is_stale {
@@ -206,6 +212,15 @@ impl DesktopTabViewer<'_> {
             }
         });
 
+        ui.horizontal_wrapped(|ui| {
+            self.ui_steady_playback(ui);
+            if self
+                .render_snapshot
+                .is_some_and(|snap| snap.visible_color_range_is_sampled())
+            {
+                ui.label("Visible range (sampled preview)");
+            }
+        });
         self.ui_color_settings(ui);
 
         if let Some(tex) = self.texture {
