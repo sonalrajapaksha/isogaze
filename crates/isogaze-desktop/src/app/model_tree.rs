@@ -85,16 +85,27 @@ impl DesktopTabViewer<'_> {
                 }
                 for row in &outline_rows {
                     let is_selected = Some(row.node.id) == selected;
-                    let drawn = gives_dataset(&row.node.operation);
                     let status = self.outline.node_status(row.node.id);
+                    let failed = matches!(status, NodeStatus::Failed | NodeStatus::Skipped);
+                    let drawn = gives_dataset(&row.node.operation) && !failed;
                     let title = wording::clean_node_label(
                         &row.node,
                         &nodes_snapshot,
                         source_name.as_deref(),
                     );
-                    let tooltip = wording::clean_node_tooltip(
-                        &row.node,
-                        self.active_dataset.map(Arc::as_ref),
+                    let failure = self
+                        .committed_outputs
+                        .and_then(|snapshot| snapshot.output.get(&row.node.id))
+                        .and_then(ExecutionOutput::failure)
+                        .filter(|_| failed);
+                    let tooltip = failure.map_or_else(
+                        || {
+                            wording::clean_node_tooltip(
+                                &row.node,
+                                self.active_dataset.map(Arc::as_ref),
+                            )
+                        },
+                        |failure| failure.reason.clone(),
                     );
 
                     let row_h = 26.0;
@@ -202,7 +213,9 @@ impl DesktopTabViewer<'_> {
                         );
                     }
 
-                    label_accesskit_node(&ctx, row_resp.id, &title);
+                    let label = status_text
+                        .map_or_else(|| title.clone(), |status| format!("{title}, {status}"));
+                    label_accesskit_node(&ctx, row_resp.id, &label);
                     if row_resp.on_hover_text(tooltip).clicked() && !eye_clicked {
                         to_select = Some(row.node.id);
                     }
@@ -289,6 +302,18 @@ impl DesktopTabViewer<'_> {
             });
         });
 
+        if let Some(node) = self.outline.selected_node_ref()
+            && matches!(
+                self.outline.node_status(node.id),
+                NodeStatus::Failed | NodeStatus::Skipped
+            )
+            && let Some(failure) = self
+                .committed_outputs
+                .and_then(|snapshot| snapshot.output.get(&node.id))
+                .and_then(ExecutionOutput::failure)
+        {
+            ui.label(&failure.reason);
+        }
         ui.add_space(Metrics::UNIT);
 
         egui::ScrollArea::vertical()
@@ -348,14 +373,16 @@ impl DesktopTabViewer<'_> {
                     .render_snapshot
                     .map(|s| s.dataset.as_ref())
                     .or(self.active_dataset.map(Arc::as_ref));
-                ui_scalar_field_picker(
-                    ui,
-                    "slice_field_combo",
-                    "Field",
-                    field,
-                    ds,
-                    Association::Point,
-                );
+                if !field.is_empty() {
+                    ui_scalar_field_picker(
+                        ui,
+                        "slice_field_combo",
+                        "Scalar summary",
+                        field,
+                        ds,
+                        Association::Point,
+                    );
+                }
                 ui.horizontal(|ui| {
                     ui.label("Axis");
                     for (label, axis) in [
@@ -821,6 +848,19 @@ impl DesktopTabViewer<'_> {
             for (node_id, output) in snap.output.iter() {
                 let name = wording::node_label_by_id(*node_id, all_nodes, source_name);
                 match output {
+                    ExecutionOutput::Failed(failure) => {
+                        let status = if failure.upstream.is_some() {
+                            "Skipped"
+                        } else {
+                            "Failed"
+                        };
+                        let color = if failure.upstream.is_some() {
+                            palette.secondary
+                        } else {
+                            palette.fault
+                        };
+                        ui.colored_label(color, format!("{name} · {status} · {}", failure.reason));
+                    }
                     ExecutionOutput::Source(ds) => {
                         ui.weak(format!("{name}: {} cells", ds.cells.types.len()));
                     }
@@ -858,9 +898,6 @@ impl DesktopTabViewer<'_> {
                     }
                     ExecutionOutput::Probe(p) => {
                         ui.weak(format!("{name}: {} fields sampled", p.fields.len()));
-                    }
-                    ExecutionOutput::Failed(failure) => {
-                        ui.colored_label(palette.fault, format!("{name}: {}", failure.reason));
                     }
                 }
             }

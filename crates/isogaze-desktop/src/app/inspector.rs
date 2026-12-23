@@ -364,14 +364,19 @@ impl DesktopTabViewer<'_> {
                     }
                     ExecutionOutput::Slice(s) => {
                         ui.label(format!(
-                            "#{} Slice '{}' (Interpolated): {} pts, area={:.6}, range={:?}, area_mean={:?}",
+                            "#{} Slice · {} points · Area {:.6}",
                             node_id.0,
-                            s.field_name,
                             s.points.len(),
-                            s.area,
-                            s.value_range(),
-                            s.area_weighted_mean()
+                            s.area
                         ));
+                        if !s.field_name.is_empty() {
+                            ui.label(format!(
+                                "{} · Range {:?} · Area-weighted mean {:?}",
+                                s.field_name,
+                                s.value_range(),
+                                s.area_weighted_mean()
+                            ));
+                        }
                     }
                     ExecutionOutput::Contour(c) => {
                         ui.label(format!(

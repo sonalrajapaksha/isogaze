@@ -7,6 +7,7 @@ use super::{Icon, Metrics, Palette, focus_ring, paint_icon};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrustState<'a> {
     CheckedCurrent,
+    CheckedWithWarnings(&'a str),
     NotChecked(&'a str),
     OutOfDate(&'a str),
     Failed(&'a str),
@@ -16,6 +17,8 @@ impl<'a> TrustState<'a> {
     pub fn summary(self) -> String {
         match self {
             Self::CheckedCurrent => "Checked, up to date".to_owned(),
+            Self::CheckedWithWarnings("") => "Checked, with warnings".to_owned(),
+            Self::CheckedWithWarnings(reason) => format!("Checked, with warnings: {reason}"),
             Self::NotChecked("") => "Not checked".to_owned(),
             Self::NotChecked(reason) => format!("Not checked: {reason}"),
             Self::OutOfDate("") => "Out of date".to_owned(),
@@ -28,8 +31,8 @@ impl<'a> TrustState<'a> {
     pub const fn icon(self) -> Icon {
         match self {
             Self::CheckedCurrent => Icon::Check,
+            Self::CheckedWithWarnings(_) | Self::OutOfDate(_) => Icon::Warning,
             Self::NotChecked(_) => Icon::Info,
-            Self::OutOfDate(_) => Icon::Warning,
             Self::Failed(_) => Icon::Error,
         }
     }
@@ -37,8 +40,8 @@ impl<'a> TrustState<'a> {
     pub const fn tone_color(self, colors: Palette) -> Color32 {
         match self {
             Self::CheckedCurrent => colors.pass,
+            Self::CheckedWithWarnings(_) | Self::OutOfDate(_) => colors.caution,
             Self::NotChecked(_) => colors.secondary,
-            Self::OutOfDate(_) => colors.caution,
             Self::Failed(_) => colors.fault,
         }
     }
@@ -54,7 +57,7 @@ pub fn paint_trust_line(
     let text = state.summary();
     let font = egui::TextStyle::Small.resolve(ui.style());
     let icon_size = 14.0;
-    let pad_x = Metrics::GAP;
+    let pad_x = 10.0;
     let icon_gap = 6.0;
     let max_text_width = (max_width - pad_x * 2.0 - icon_size - icon_gap).max(40.0);
     let galley = ui

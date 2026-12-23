@@ -84,8 +84,8 @@ impl DesktopTabViewer<'_> {
                 && resp.rect.width() >= 240.0
                 && resp.rect.height() >= 120.0
             {
-                let origin = resp.rect.right_bottom() - egui::vec2(226.0, 88.0);
-                let box_rect = egui::Rect::from_min_size(origin, egui::vec2(214.0, 76.0));
+                let origin = resp.rect.right_bottom() - egui::vec2(230.0, 96.0);
+                let box_rect = egui::Rect::from_min_size(origin, egui::vec2(218.0, 84.0));
                 let painter = ui.painter_at(resp.rect);
                 painter.rect(
                     box_rect,
@@ -95,21 +95,22 @@ impl DesktopTabViewer<'_> {
                     egui::StrokeKind::Inside,
                 );
                 let left = origin.x + 12.0;
-                let width = 190.0;
+                let width = 194.0;
                 let mut title_font = egui::TextStyle::Body.resolve(ui.style());
                 title_font.size = Metrics::BODY;
+                let sub_font = egui::TextStyle::Small.resolve(ui.style());
                 let mut mono_font = egui::TextStyle::Monospace.resolve(ui.style());
                 mono_font.size = Metrics::CAPTION;
                 let field_title = wording::field_display_name(&stats.field_name);
                 painter.text(
-                    origin + egui::vec2(12.0, 6.0),
+                    origin + egui::vec2(12.0, 8.0),
                     egui::Align2::LEFT_TOP,
                     &field_title,
                     title_font,
                     palette.ink,
                 );
                 painter.text(
-                    origin + egui::vec2(12.0, 22.0),
+                    origin + egui::vec2(12.0, 24.0),
                     egui::Align2::LEFT_TOP,
                     format!(
                         "{} · {}",
@@ -123,11 +124,11 @@ impl DesktopTabViewer<'_> {
                             Association::Cell => "Cell",
                         }
                     ),
-                    mono_font.clone(),
+                    sub_font,
                     palette.secondary,
                 );
                 let bar_rect = egui::Rect::from_min_size(
-                    egui::pos2(left, origin.y + 39.0),
+                    egui::pos2(left, origin.y + 42.0),
                     egui::vec2(width, 8.0),
                 );
                 for index in 0..32 {
@@ -159,7 +160,7 @@ impl DesktopTabViewer<'_> {
                     .and_then(|pick| pick.field_value_f64)
                     .filter(|value| value.is_finite());
                 let axis = egui::Rect::from_min_size(
-                    egui::pos2(left, origin.y + 49.0),
+                    egui::pos2(left, origin.y + 52.0),
                     egui::vec2(width, 24.0),
                 );
                 let [min, max] = snap.color_domain.range;
@@ -237,27 +238,37 @@ impl DesktopTabViewer<'_> {
                 } else {
                     Theme::Light
                 };
-                let (_, axes) = crate::render::axis_markers(
+                let (triad_origin, axes) = crate::render::axis_markers(
                     self.camera,
                     width,
                     height,
                     self.viewport_background.is_light(design_theme),
                 );
+                let origin_pt = egui::pos2(
+                    resp.rect.left() + triad_origin[0] * resp.rect.width() / width as f32,
+                    resp.rect.top() + triad_origin[1] * resp.rect.height() / height as f32,
+                );
                 let mut font = egui::TextStyle::Monospace.resolve(ui.style());
                 font.size = Metrics::CAPTION;
                 let painter = ui.painter_at(resp.rect);
                 for (label, (end, color)) in ["X", "Y", "Z"].into_iter().zip(axes) {
-                    let point = egui::pos2(
+                    let tip = egui::pos2(
                         resp.rect.left() + end[0] * resp.rect.width() / width as f32,
                         resp.rect.top() + end[1] * resp.rect.height() / height as f32,
                     );
-                    let point = point.clamp(
-                        resp.rect.min + egui::vec2(4.0, 4.0),
-                        resp.rect.max - egui::vec2(4.0, 4.0),
+                    let delta = tip - origin_pt;
+                    let push = if delta.length_sq() > 1e-4 {
+                        delta.normalized() * 7.0
+                    } else {
+                        egui::Vec2::ZERO
+                    };
+                    let point = (tip + push).clamp(
+                        resp.rect.min + egui::vec2(8.0, 8.0),
+                        resp.rect.max - egui::vec2(8.0, 8.0),
                     );
                     painter.text(
                         point,
-                        egui::Align2::CENTER_BOTTOM,
+                        egui::Align2::CENTER_CENTER,
                         label,
                         font.clone(),
                         egui::Color32::from_rgb(color[0], color[1], color[2]),
@@ -326,7 +337,7 @@ impl DesktopTabViewer<'_> {
             (isogaze_pipeline::ResultCurrency::Current, Ok(report)) => match report.verdict {
                 isogaze_verify::Verdict::Pass => TrustState::CheckedCurrent,
                 isogaze_verify::Verdict::Fail => TrustState::Failed("verification failed"),
-                isogaze_verify::Verdict::Warn => TrustState::OutOfDate("verification warnings"),
+                isogaze_verify::Verdict::Warn => TrustState::CheckedWithWarnings(""),
                 isogaze_verify::Verdict::NotApplicable => TrustState::NotChecked("no checks apply"),
             },
             (isogaze_pipeline::ResultCurrency::OutOfDate(reason), _) => {
