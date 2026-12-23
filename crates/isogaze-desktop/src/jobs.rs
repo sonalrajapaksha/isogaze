@@ -31,7 +31,7 @@ use isogaze_core::{
         GraphOutputs, PublicationError, PublicationSink, PublicationTicket, PublishedSnapshot,
         execute_ticket_and_publish,
     },
-    resources::ResourceError,
+    resources::{ResourceError, Resources},
     vtk_multiblock::{MultiblockCatalog, MultiblockError},
     vtk_series::{SourceGeneration, TimeSeries, catalog_vtu_series},
     workflow::{
@@ -40,7 +40,7 @@ use isogaze_core::{
     },
 };
 
-use isogaze_pipeline::{ProjectEvidence, Proposal};
+use isogaze_pipeline::{ProjectEvidence, Proposal, read_solver_result};
 
 use crate::comparison_panel::{ComparisonSlot, IterationSnapshot};
 use crate::hooks::ExportRequest;
@@ -56,6 +56,8 @@ use crate::project_review::{
 use crate::render::RenderQuality;
 use crate::session::{Arrival, FromSession, SessionId, Sessions};
 use crate::workflow_bridge::{from_core_quality, run_export_bundle};
+
+const RESULT_MEMORY_PER_BYTE: u64 = 8;
 
 /// Explicit import/compute/export pipeline stages surfaced in the Tasks drawer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1259,6 +1261,59 @@ fn handle_command(
                                 job_id,
                                 revision,
                                 error: err.to_string(),
+                            });
+                        }
+                    }
+                }
+                SourceKind::SolverResult => {
+                    let bytes_read = std::fs::metadata(&path).map_or(0, |found| found.len());
+                    let what = path.display().to_string();
+                    let read = budgets
+                        .reserve(
+                            Resources {
+                                memory: bytes_read.saturating_mul(RESULT_MEMORY_PER_BYTE),
+                                disk: 0,
+                                shared: 0,
+                            },
+                            &what,
+                        )
+                        .map_err(|error| error.to_string())
+                        .and_then(|_reading| {
+                            let dataset =
+                                read_solver_result(&path).map_err(|error| error.to_string())?;
+                            let admission = budgets
+                                .admit_estimate(SourceEstimate::from_dataset(&dataset), 1, &what)
+                                .map_err(|error| error.to_string())?;
+                            Ok((dataset, admission))
+                        });
+                    if cancellation.is_cancelled() {
+                        event_tx.send(JobEvent::Cancelled { job_id, revision });
+                        return;
+                    }
+                    match read {
+                        Ok((dataset, admission)) => {
+                            event_tx.send(JobEvent::CatalogDiscovered {
+                                job_id,
+                                path: path.clone(),
+                                catalog: catalog_from_dataset(&dataset),
+                            });
+                            event_tx.send(JobEvent::SourceLoaded {
+                                job_id,
+                                path,
+                                kind,
+                                opened_source: None,
+                                default_project: None,
+                                dataset: Arc::new(dataset),
+                                time_series: None,
+                                admission: Some(Arc::new(admission)),
+                                bytes_read,
+                            });
+                        }
+                        Err(error) => {
+                            event_tx.send(JobEvent::Failed {
+                                job_id,
+                                revision,
+                                error,
                             });
                         }
                     }

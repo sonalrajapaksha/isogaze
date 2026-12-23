@@ -9,6 +9,8 @@
 
 use std::{collections::HashMap, sync::Arc};
 
+mod cut;
+
 use isogaze_core::{
     Association, Dataset, Field, VtkDtype, execution::ExecutionOutput, publication::GraphOutputs,
 };
@@ -166,6 +168,17 @@ pub struct DatasetBounds {
     pub max: [f64; 3],
     pub centroid: [f64; 3],
     pub radius: f32,
+}
+
+pub fn thinnest_axis(bounds: &DatasetBounds) -> usize {
+    let extent = |axis: usize| bounds.max[axis] - bounds.min[axis];
+    (1..3).fold(0, |thinnest, axis| {
+        if extent(axis) < extent(thinnest) * 0.99 {
+            axis
+        } else {
+            thinnest
+        }
+    })
 }
 
 /// Computes `f64` axis-aligned bounds and centroid of `dataset`.
@@ -662,7 +675,7 @@ impl RenderSnapshot {
                                     overlay_edges.push(RenderSegment {
                                         a,
                                         b,
-                                        color: [255, 96, 64],
+                                        color: SLICE_OUTLINE,
                                     });
                                 }
                             }
@@ -723,7 +736,13 @@ fn select_vector_field<'a>(dataset: &'a Dataset, active: Option<&'a Field>) -> O
     {
         return Some(f);
     }
-    for name in ["velocity", "U", "grad_pressure"] {
+    for name in [
+        "velocity",
+        "velocity_m_s",
+        "U",
+        "displacement_m",
+        "grad_pressure",
+    ] {
         if let Some(f) = dataset.field(Association::Point, name)
             && f.components == 3
         {
@@ -1357,6 +1376,8 @@ fn draw_point_marker(fb: &mut Framebuffer, s: [f32; 3], color: [u8; 3]) {
         }
     }
 }
+
+const SLICE_OUTLINE: [u8; 3] = [255, 96, 64];
 
 type AxisEndpoint = ([f32; 3], [u8; 3]);
 

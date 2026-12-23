@@ -132,6 +132,9 @@ impl DesktopTabViewer<'_> {
                 {
                     self.actions.rebuild_snapshot = true;
                 }
+                if ui.checkbox(self.cut_open, "Cut open at slices").changed() {
+                    self.actions.rebuild_snapshot = true;
+                }
 
                 if ui.button("Cancel [X]").clicked() {
                     self.actions.cancel_job = true;

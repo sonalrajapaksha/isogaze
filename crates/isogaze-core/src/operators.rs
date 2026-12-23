@@ -4,7 +4,7 @@
 //! These operators implement the initial exact analytic reference slice for Phase 02 rather than a
 //! general unstructured-mesh operator suite:
 //!
-//! - **Supported geometry** (`extract_hex_surface`, `slice_hex`, `contour_hex`, `probe_hex`,
+//! - **Supported geometry** (`extract_hex_surface`, `contour_hex`, `probe_hex`,
 //!   `probe_point_scalar`): a single cell (`cells.types.len() == 1`) of type `VTK_HEXAHEDRON` (`12`)
 //!   whose 8 vertices follow the canonical axis-aligned VTK ordering on `[x0, x1] x [y0, y1] x [z0, z1]`
 //!   with strictly positive extents `dx, dy, dz > GEOMETRY_TOL`:
@@ -40,6 +40,9 @@ use thiserror::Error;
 use crate::{Association, Dataset, Field, VtkDtype};
 
 pub mod balance;
+mod cell_slice;
+
+pub use cell_slice::slice_cells;
 
 /// VTK cell type identifier for a linear 8-node hexahedron (`VTK_HEXAHEDRON`).
 pub const VTK_HEXAHEDRON: u8 = 12;
@@ -88,6 +91,8 @@ pub enum OperatorError {
         "cell {cell_index} has unsupported VTK cell type {cell_type}; only VTK_HEXAHEDRON (12) is supported"
     )]
     UnsupportedCellType { cell_index: usize, cell_type: u8 },
+    #[error("the mesh cannot be sliced: {reason}")]
+    UnsupportedSliceMesh { reason: String },
     #[error("unsupported hexahedron geometry: {reason}")]
     UnsupportedHexahedronShape { reason: String },
     #[error("field name must not be empty")]
@@ -490,7 +495,13 @@ pub fn slice_hex(
     plane: Plane,
     scalar_point_field: &str,
 ) -> Result<SliceResult, OperatorError> {
-    let hexes = CanonicalHex::all_from_dataset(dataset)?;
+    let hexes = match CanonicalHex::all_from_dataset(dataset) {
+        Err(
+            OperatorError::UnsupportedCellType { .. }
+            | OperatorError::UnsupportedHexahedronShape { .. },
+        ) => return slice_cells(dataset, plane, scalar_point_field),
+        hexes => hexes?,
+    };
     let (unit_normal, normal_len) = validate_plane(plane)?;
     let field = lookup_scalar_point_field(dataset, scalar_point_field)?;
 
@@ -512,11 +523,13 @@ pub fn slice_hex(
             continue;
         }
 
-        let (points, values, area) = intersect_hex_with_signed_level(
+        let (points, values, area) = intersect_cell_with_signed_level(
             &hex.vertices,
             &signed_distances,
+            &HEX_EDGES,
             Some(&vertex_values),
             unit_normal,
+            Tolerance::CANONICAL,
         );
         if area > 0.0 && points.len() >= 3 {
             total_area += area;
@@ -615,8 +628,14 @@ pub fn contour_hex(
             continue;
         }
 
-        let (points, _, area) =
-            intersect_hex_with_signed_level(&hex.vertices, &signed_distances, None, unit_normal);
+        let (points, _, area) = intersect_cell_with_signed_level(
+            &hex.vertices,
+            &signed_distances,
+            &HEX_EDGES,
+            None,
+            unit_normal,
+            Tolerance::CANONICAL,
+        );
         if area > 0.0 && points.len() >= 3 {
             if polygons.is_empty() {
                 first_gradient = Some((gradient, unit_normal));
@@ -1106,34 +1125,49 @@ fn trilinear_weights([u, v, w]: [f64; 3]) -> [f64; 8] {
     ]
 }
 
-fn intersect_hex_with_signed_level(
-    vertices: &[[f64; 3]; 8],
-    signed_distances: &[f64; 8],
-    vertex_scalars: Option<&[f64; 8]>,
+#[derive(Clone, Copy)]
+struct Tolerance {
+    length: f64,
+    area: f64,
+}
+
+impl Tolerance {
+    const CANONICAL: Self = Self {
+        length: GEOMETRY_TOL,
+        area: GEOMETRY_TOL,
+    };
+}
+
+fn intersect_cell_with_signed_level(
+    vertices: &[[f64; 3]],
+    signed_distances: &[f64],
+    edges: &[[usize; 2]],
+    vertex_scalars: Option<&[f64]>,
     unit_normal: [f64; 3],
+    tolerance: Tolerance,
 ) -> (Vec<[f64; 3]>, Vec<f64>, f64) {
     let mut hits: Vec<([f64; 3], f64)> = Vec::new();
     let push_unique = |hits: &mut Vec<([f64; 3], f64)>, pt: [f64; 3], val: f64| {
         if !hits
             .iter()
-            .any(|(existing, _)| norm(sub(*existing, pt)) <= GEOMETRY_TOL)
+            .any(|(existing, _)| norm(sub(*existing, pt)) <= tolerance.length)
         {
             hits.push((pt, val));
         }
     };
 
-    for i in 0..8 {
-        if signed_distances[i].abs() <= GEOMETRY_TOL {
+    for i in 0..vertices.len() {
+        if signed_distances[i].abs() <= tolerance.length {
             let val = vertex_scalars.map_or(0.0, |s| s[i]);
             push_unique(&mut hits, vertices[i], val);
         }
     }
 
-    for [a, b] in HEX_EDGES {
+    for &[a, b] in edges {
         let da = signed_distances[a];
         let db = signed_distances[b];
-        let crosses =
-            (da > GEOMETRY_TOL && db < -GEOMETRY_TOL) || (da < -GEOMETRY_TOL && db > GEOMETRY_TOL);
+        let crosses = (da > tolerance.length && db < -tolerance.length)
+            || (da < -tolerance.length && db > tolerance.length);
         if crosses {
             let t = da / (da - db);
             let pt = lerp3(vertices[a], vertices[b], t);
@@ -1155,7 +1189,7 @@ fn intersect_hex_with_signed_level(
     for (p, _) in &hits {
         let dir = sub(*p, centroid);
         let len = norm(dir);
-        if len > GEOMETRY_TOL {
+        if len > tolerance.length {
             basis_u = Some(scale(dir, 1.0 / len));
             break;
         }
@@ -1189,7 +1223,7 @@ fn intersect_hex_with_signed_level(
                 unit_normal,
             );
     }
-    if area <= GEOMETRY_TOL {
+    if area <= tolerance.area {
         return (Vec::new(), Vec::new(), 0.0);
     }
 

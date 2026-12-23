@@ -17,6 +17,7 @@ pub enum SourceKind {
     OpenFoam,
     VtkHdf,
     Exodus,
+    SolverResult,
 }
 
 impl SourceKind {
@@ -28,6 +29,7 @@ impl SourceKind {
             Self::OpenFoam => "OpenFOAM Case (.foam via VTK adapter)",
             Self::VtkHdf => "VTKHDF Dataset (.vtkhdf via VTK adapter)",
             Self::Exodus => "Exodus II Dataset (.e/.exo via VTK adapter)",
+            Self::SolverResult => "Isogaze project or solver result (.json)",
         }
     }
 }
@@ -45,12 +47,13 @@ pub fn classify_source_path(path: &Path) -> Result<SourceKind, String> {
         Some("foam") => Ok(SourceKind::OpenFoam),
         Some("vtkhdf") => Ok(SourceKind::VtkHdf),
         Some("e" | "exo" | "ex2") => Ok(SourceKind::Exodus),
+        Some("json") => Ok(SourceKind::SolverResult),
         Some(other) => Err(format!(
-            "Unsupported format '.{other}' for '{}'; supported formats are .vtu, .pvd, .vtm, .foam, .vtkhdf, and .e/.exo/.ex2",
+            "Unsupported format '.{other}' for '{}'; supported formats are .vtu, .pvd, .vtm, .foam, .vtkhdf, .e/.exo/.ex2, and .json",
             path.display()
         )),
         None => Err(format!(
-            "Cannot detect format for '{}'; expected .vtu, .pvd, .vtm, .foam, .vtkhdf, or .e/.exo/.ex2",
+            "Cannot detect format for '{}'; expected .vtu, .pvd, .vtm, .foam, .vtkhdf, .e/.exo/.ex2, or .json",
             path.display()
         )),
     }
@@ -140,7 +143,7 @@ pub fn discover_workspace_fixtures() -> Vec<PathBuf> {
 #[cfg(target_os = "macos")]
 fn run_native_file_dialog(initial_dir: Option<&Path>) -> NativeOpenResult {
     let mut script = String::from(
-        "try\nset chosen to choose file of type {\"vtu\", \"pvd\", \"vtm\", \"foam\", \"vtkhdf\", \"e\", \"exo\", \"ex2\"} with prompt \"Open Isogaze dataset (.vtu, .pvd, .vtm, .foam, .vtkhdf, .e)\"",
+        "try\nset chosen to choose file of type {\"vtu\", \"pvd\", \"vtm\", \"foam\", \"vtkhdf\", \"e\", \"exo\", \"ex2\", \"json\"} with prompt \"Open Isogaze dataset (.vtu, .pvd, .vtm, .foam, .vtkhdf, .e, .json)\"",
     );
     if let Some(dir) = initial_dir
         && dir.is_dir()
@@ -172,9 +175,9 @@ fn run_native_file_dialog(initial_dir: Option<&Path>) -> NativeOpenResult {
     let mut zenity = Command::new("zenity");
     zenity
         .arg("--file-selection")
-        .arg("--title=Open Isogaze Dataset (.vtu / .pvd / .vtm / .foam / .vtkhdf / .e)")
+        .arg("--title=Open Isogaze Dataset (.vtu / .pvd / .vtm / .foam / .vtkhdf / .e / .json)")
         .arg(
-            "--file-filter=Supported datasets | *.vtu *.pvd *.vtm *.foam *.vtkhdf *.e *.exo *.ex2",
+            "--file-filter=Supported datasets | *.vtu *.pvd *.vtm *.foam *.vtkhdf *.e *.exo *.ex2 *.json",
         );
     if let Some(dir) = initial_dir
         && dir.is_dir()
@@ -201,7 +204,7 @@ fn run_native_file_dialog(initial_dir: Option<&Path>) -> NativeOpenResult {
             .map(|d| d.display().to_string())
             .unwrap_or_else(|| ".".to_string()),
     );
-    kdialog.arg("*.vtu *.pvd *.vtm *.foam *.vtkhdf *.e *.exo *.ex2 | Supported datasets");
+    kdialog.arg("*.vtu *.pvd *.vtm *.foam *.vtkhdf *.e *.exo *.ex2 *.json | Supported datasets");
     match kdialog.output() {
         Ok(out) if out.status.success() => {
             let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -231,7 +234,7 @@ fn run_native_file_dialog(initial_dir: Option<&Path>) -> NativeOpenResult {
         "Add-Type -AssemblyName System.Windows.Forms; \
          $d = New-Object System.Windows.Forms.OpenFileDialog; \
          $d.Title = 'Open Isogaze Dataset'; \
-         $d.Filter = 'Supported Datasets (*.vtu;*.pvd;*.vtm;*.foam;*.vtkhdf;*.e;*.exo;*.ex2)|*.vtu;*.pvd;*.vtm;*.foam;*.vtkhdf;*.e;*.exo;*.ex2|All files (*.*)|*.*'; \
+         $d.Filter = 'Supported Datasets (*.vtu;*.pvd;*.vtm;*.foam;*.vtkhdf;*.e;*.exo;*.ex2;*.json)|*.vtu;*.pvd;*.vtm;*.foam;*.vtkhdf;*.e;*.exo;*.ex2;*.json|All files (*.*)|*.*'; \
          {init_line} \
          if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ Write-Output $d.FileName }}"
     );
@@ -289,6 +292,10 @@ mod tests {
         assert_eq!(
             classify_source_path(Path::new("case/cube.e")),
             Ok(SourceKind::Exodus)
+        );
+        assert_eq!(
+            classify_source_path(Path::new("case/result.json")),
+            Ok(SourceKind::SolverResult)
         );
         assert!(classify_source_path(Path::new("case/mesh.cgns")).is_err());
         assert!(classify_source_path(Path::new("case/noext")).is_err());
