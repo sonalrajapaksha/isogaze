@@ -120,6 +120,6 @@ cargo run --locked -p isogaze -- benchmark fixtures/phase-03/openfoam-channel/ch
 
 ## Explicit Phase 03 Limits
 
-- Supported geometry for surface/slice/contour/probe: one or more canonical axis-aligned `VTK_HEXAHEDRON` (`12`) cells with shared vertex topology. Non-hex cells, skewed hexes, and non-linear scalar contours fail with typed `OperatorError` values rather than silently approximating.
+- Supported geometry for surface/probe: one or more canonical axis-aligned `VTK_HEXAHEDRON` (`12`) cells with shared vertex topology. Other cells fail with a typed `OperatorError`. [Slices](../visualization/viewport.md#cutting-a-model-open) and [contours](../visualization/viewport.md#surfaces-of-equal-value) also accept tetrahedra, wedges, pyramids and skewed hexahedra, and interpolate a field that is not linear.
 - Supported VTK subset: serial single-`<Piece>` uncompressed ASCII `.vtu` and single-part (`part="0"`), empty-group (`group=""`) local relative `.pvd` collections. Binary, appended, compressed, multi-piece, and native decomposed OpenFOAM case directories remain deferred to Phase 04.
 - PNG figure export writes uncompressed RFC 1951 stored blocks inside valid RFC 1950 zlib streams to keep core zero-dependency during Phase 03; lossless DEFLATE compression can replace stored blocks when large raster output size warrants a dependency decision.

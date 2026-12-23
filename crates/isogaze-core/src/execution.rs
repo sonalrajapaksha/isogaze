@@ -27,7 +27,7 @@ use crate::{
     },
     operators::{
         CellThreshold, ContourResult, OperatorError, Plane, ProbeResult, SliceResult,
-        SurfaceResult, contour_hex, extract_hex_surface, probe_hex, slice_hex, threshold_cells,
+        SurfaceResult, contour, extract_hex_surface, probe_hex, slice_hex, threshold_cells,
     },
     resources::{Budget, Lease, ResourceError, Resources},
 };
@@ -308,7 +308,7 @@ fn execute_analysis(
             Ok(ExecutionOutput::Slice(result))
         }
         Operation::Contour { field, value } => {
-            let result = contour_hex(dataset, field, *value)
+            let result = contour(dataset, field, *value)
                 .map_err(|source| ExecutionError::Operator { node, source })?;
             Ok(ExecutionOutput::Contour(result))
         }

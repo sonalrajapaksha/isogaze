@@ -57,6 +57,7 @@ mod inspector;
 mod persistence;
 mod pipeline_view;
 mod project_notices;
+mod shown_run;
 mod transport;
 mod viewport;
 mod viewport_raster;
@@ -246,7 +247,10 @@ pub struct DesktopApp {
     representation: RepresentationMode,
     show_velocity_glyphs: bool,
     cut_open: bool,
+    contours_inside: bool,
     fit_next_picture: bool,
+    shown_run: Option<shown_run::ShownRun>,
+    keep_view: bool,
     render_snapshot: Option<Arc<RenderSnapshot>>,
     render_dirty: bool,
     fb: Framebuffer,
@@ -397,7 +401,10 @@ impl DesktopApp {
             representation: RepresentationMode::SurfaceWithEdges,
             show_velocity_glyphs: false,
             cut_open: true,
+            contours_inside: true,
             fit_next_picture: false,
+            shown_run: None,
+            keep_view: false,
             render_snapshot: None,
             render_dirty: true,
             fb: Framebuffer::new(560, 400),
@@ -541,12 +548,9 @@ impl DesktopApp {
         );
         let solution = project.inspection.finished_solution();
         self.pipeline_status
-            .apply_inspection(project.path, Ok(project.inspection));
-        if open_in_viewer
-            && has_pipeline
-            && let Some(solution) = solution
-        {
-            self.load_source(solution, Duration::ZERO, None);
+            .apply_inspection(project.path.clone(), Ok(project.inspection));
+        if has_pipeline {
+            self.show_run(&project.path, solution, open_in_viewer);
         }
         if open_in_viewer && !has_pipeline {
             let loaded = project.loaded;
@@ -758,7 +762,8 @@ impl DesktopApp {
                     self.active_admission = admission;
                     self.recent_sources.push(path.clone());
                     self.replace_display_dataset(dataset.clone());
-                    self.fit_next_picture = true;
+                    let keeps_view = std::mem::take(&mut self.keep_view);
+                    self.fit_next_picture = !keeps_view;
                     self.active_field = self
                         .active_field
                         .clone()
@@ -775,7 +780,7 @@ impl DesktopApp {
                         self.time.clear_series();
                         self.catalog.set_from_dataset(&label, &dataset, None);
                     }
-                    if opened_source.is_none() {
+                    if opened_source.is_none() && !keeps_view {
                         self.outline = PipelineOutline::new();
                     }
                     self.outline
@@ -1107,6 +1112,10 @@ impl DesktopApp {
             Some(outputs) if self.cut_open => snap.cut_open(outputs),
             _ => snap,
         };
+        let snap = match outs {
+            Some(outputs) if self.contours_inside => snap.show_contours(outputs),
+            _ => snap,
+        };
         self.active_field = snap.active_field.clone();
         self.render_snapshot = Some(snap);
         self.last_pick = None;
@@ -1167,6 +1176,15 @@ impl DesktopApp {
         let center = bounds.map_or([0.5, 0.5, 0.5], |b| b.centroid);
         let across = bounds.map_or(0, |b| thinnest_axis(&b));
 
+        let middle = self
+            .active_dataset
+            .as_ref()
+            .and_then(|dataset| dataset.field(Association::Point, &default_point_scalar))
+            .map(|field| field_stats(field, self.vector_display))
+            .map(|stats| 0.5 * (stats.min + stats.max))
+            .filter(|middle| middle.is_finite())
+            .unwrap_or_default();
+
         let op = match id {
             "surface" => Operation::Surface,
             "slice" => Operation::Slice {
@@ -1176,7 +1194,7 @@ impl DesktopApp {
             },
             "contour" => Operation::Contour {
                 field: default_point_scalar,
-                value: 135.0,
+                value: middle,
             },
             "threshold" => Operation::Threshold {
                 field: default_cell_scalar,
@@ -2298,6 +2316,7 @@ struct DesktopTabViewer<'a> {
     representation: &'a mut RepresentationMode,
     show_velocity_glyphs: &'a mut bool,
     cut_open: &'a mut bool,
+    contours_inside: &'a mut bool,
     render_snapshot: Option<&'a Arc<RenderSnapshot>>,
     texture: Option<&'a egui::TextureHandle>,
     last_pick: &'a mut Option<PickResult>,
@@ -2464,6 +2483,7 @@ impl eframe::App for DesktopApp {
                     representation: &mut self.representation,
                     show_velocity_glyphs: &mut self.show_velocity_glyphs,
                     cut_open: &mut self.cut_open,
+                    contours_inside: &mut self.contours_inside,
                     render_snapshot: self.render_snapshot.as_ref(),
                     texture: self.texture.as_ref(),
                     last_pick: &mut self.last_pick,
@@ -3189,7 +3209,7 @@ mod tests {
         assert_eq!(ctx.memory(|m| m.focused()), Some(origin_id));
     }
 
-    fn wait_desktop_idle(app: &mut DesktopApp, timeout_secs: u64) {
+    pub(super) fn wait_desktop_idle(app: &mut DesktopApp, timeout_secs: u64) {
         let deadline = Instant::now() + Duration::from_secs(timeout_secs);
         while (app.jobs.has_active_job() || app.multiblock_browser.is_busy())
             && Instant::now() < deadline

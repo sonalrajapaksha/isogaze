@@ -9,6 +9,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
+mod contour;
 mod cut;
 
 use isogaze_core::{
@@ -342,6 +343,7 @@ pub struct RenderSnapshot {
     pub vector_display: VectorDisplay,
     pub colormap: ColorMap,
     pub triangles: Vec<RenderTri>,
+    first_contour_triangle: usize,
     vertices: Vec<[f32; 3]>,
     edges: Vec<RenderEdge>,
     pub glyphs: Vec<RenderSegment>,
@@ -690,7 +692,7 @@ impl RenderSnapshot {
                                     overlay_edges.push(RenderSegment {
                                         a,
                                         b,
-                                        color: [80, 240, 255],
+                                        color: CONTOUR_OUTLINE,
                                     });
                                 }
                             }
@@ -719,6 +721,7 @@ impl RenderSnapshot {
             field_stats: stats,
             vector_display,
             colormap,
+            first_contour_triangle: triangles.len(),
             triangles,
             vertices: positions,
             edges,
@@ -1165,77 +1168,81 @@ pub(crate) fn render_on_background(
     fb.projected
         .extend(snapshot.vertices.iter().copied().map(project));
 
-    if matches!(
-        representation,
-        RepresentationMode::Surface | RepresentationMode::SurfaceWithEdges
-    ) {
-        for (primitive, tri) in snapshot.triangles.iter().enumerate() {
-            let [Some(s0), Some(s1), Some(s2)] = tri.vertices.map(|vertex| fb.projected[vertex])
-            else {
-                continue;
-            };
-            let min_x_f = (s0[0].min(s1[0]).min(s2[0]) - 0.5).ceil().max(0.0);
-            let max_x_f = (s0[0].max(s1[0]).max(s2[0]) - 0.5).floor().min(w_f - 1.0);
-            let min_y_f = (s0[1].min(s1[1]).min(s2[1]) - 0.5).ceil().max(0.0);
-            let max_y_f = (s0[1].max(s1[1]).max(s2[1]) - 0.5).floor().min(h_f - 1.0);
-            if min_x_f > max_x_f || min_y_f > max_y_f {
-                continue;
-            }
-            let area = edge(s0, s1, s2[0], s2[1]);
-            if area.abs() < 1e-4 {
-                continue;
-            }
-            if moving
-                && cam.distance > snapshot.radius
-                && area < 0.0
-                && matches!(
-                    snapshot
-                        .dataset
-                        .cells
-                        .types
-                        .get(tri.source_cell_id as usize),
-                    Some(10 | 12 | 14)
-                )
-            {
-                continue;
-            }
-            let inv_area = 1.0 / area;
-            let (min_x, max_x) = (min_x_f as usize, max_x_f as usize);
-            let (min_y, max_y) = (min_y_f as usize, max_y_f as usize);
+    let first_solid_triangle = match representation {
+        RepresentationMode::Surface | RepresentationMode::SurfaceWithEdges => 0,
+        _ => snapshot.first_contour_triangle,
+    };
+    for (primitive, tri) in snapshot
+        .triangles
+        .iter()
+        .enumerate()
+        .skip(first_solid_triangle)
+    {
+        let [Some(s0), Some(s1), Some(s2)] = tri.vertices.map(|vertex| fb.projected[vertex]) else {
+            continue;
+        };
+        let min_x_f = (s0[0].min(s1[0]).min(s2[0]) - 0.5).ceil().max(0.0);
+        let max_x_f = (s0[0].max(s1[0]).max(s2[0]) - 0.5).floor().min(w_f - 1.0);
+        let min_y_f = (s0[1].min(s1[1]).min(s2[1]) - 0.5).ceil().max(0.0);
+        let max_y_f = (s0[1].max(s1[1]).max(s2[1]) - 0.5).floor().min(h_f - 1.0);
+        if min_x_f > max_x_f || min_y_f > max_y_f {
+            continue;
+        }
+        let area = edge(s0, s1, s2[0], s2[1]);
+        if area.abs() < 1e-4 {
+            continue;
+        }
+        if moving
+            && primitive < snapshot.first_contour_triangle
+            && cam.distance > snapshot.radius
+            && area < 0.0
+            && matches!(
+                snapshot
+                    .dataset
+                    .cells
+                    .types
+                    .get(tri.source_cell_id as usize),
+                Some(10 | 12 | 14)
+            )
+        {
+            continue;
+        }
+        let inv_area = 1.0 / area;
+        let (min_x, max_x) = (min_x_f as usize, max_x_f as usize);
+        let (min_y, max_y) = (min_y_f as usize, max_y_f as usize);
 
-            let diffuse = dot3(tri.normal, light_dir).abs();
-            let shade = 0.38 + 0.62 * diffuse;
-            let shaded = [
-                (tri.color[0] as f32 * shade).min(255.0) as u8,
-                (tri.color[1] as f32 * shade).min(255.0) as u8,
-                (tri.color[2] as f32 * shade).min(255.0) as u8,
-            ];
+        let diffuse = dot3(tri.normal, light_dir).abs();
+        let shade = 0.38 + 0.62 * diffuse;
+        let shaded = [
+            (tri.color[0] as f32 * shade).min(255.0) as u8,
+            (tri.color[1] as f32 * shade).min(255.0) as u8,
+            (tri.color[2] as f32 * shade).min(255.0) as u8,
+        ];
 
-            for py in min_y..=max_y {
-                let fy = py as f32 + 0.5;
-                for px in min_x..=max_x {
-                    let fx = px as f32 + 0.5;
-                    let w0 = edge(s1, s2, fx, fy) * inv_area;
-                    let w1 = edge(s2, s0, fx, fy) * inv_area;
-                    let w2 = edge(s0, s1, fx, fy) * inv_area;
-                    if w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0 {
-                        let z = w0 * s0[2] + w1 * s1[2] + w2 * s2[2];
-                        let idx = py * fb.width + px;
-                        if z < fb.depth[idx] {
-                            if fb.depth[idx].is_infinite() {
-                                fb.rasterized_pixels += 1;
-                            }
-                            fb.depth[idx] = z;
-                            fb.pick_index[idx] = primitive as u32;
-                            #[cfg(test)]
-                            if let Some(legacy) = &mut fb.legacy_picks {
-                                legacy[idx] = Some(tri.source_cell_id);
-                            }
-                            let off = idx * 3;
-                            fb.rgb[off] = shaded[0];
-                            fb.rgb[off + 1] = shaded[1];
-                            fb.rgb[off + 2] = shaded[2];
+        for py in min_y..=max_y {
+            let fy = py as f32 + 0.5;
+            for px in min_x..=max_x {
+                let fx = px as f32 + 0.5;
+                let w0 = edge(s1, s2, fx, fy) * inv_area;
+                let w1 = edge(s2, s0, fx, fy) * inv_area;
+                let w2 = edge(s0, s1, fx, fy) * inv_area;
+                if w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0 {
+                    let z = w0 * s0[2] + w1 * s1[2] + w2 * s2[2];
+                    let idx = py * fb.width + px;
+                    if z < fb.depth[idx] {
+                        if fb.depth[idx].is_infinite() {
+                            fb.rasterized_pixels += 1;
                         }
+                        fb.depth[idx] = z;
+                        fb.pick_index[idx] = primitive as u32;
+                        #[cfg(test)]
+                        if let Some(legacy) = &mut fb.legacy_picks {
+                            legacy[idx] = Some(tri.source_cell_id);
+                        }
+                        let off = idx * 3;
+                        fb.rgb[off] = shaded[0];
+                        fb.rgb[off + 1] = shaded[1];
+                        fb.rgb[off + 2] = shaded[2];
                     }
                 }
             }
@@ -1378,6 +1385,7 @@ fn draw_point_marker(fb: &mut Framebuffer, s: [f32; 3], color: [u8; 3]) {
 }
 
 const SLICE_OUTLINE: [u8; 3] = [255, 96, 64];
+const CONTOUR_OUTLINE: [u8; 3] = [80, 240, 255];
 
 type AxisEndpoint = ([f32; 3], [u8; 3]);
 

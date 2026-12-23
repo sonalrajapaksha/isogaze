@@ -56,18 +56,24 @@ pub struct ProjectInspection {
     pub stages: Vec<StageEntryStatus>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FinishedSolution {
+    pub path: PathBuf,
+    pub signature: String,
+}
+
 impl ProjectInspection {
-    pub fn finished_solution(&self) -> Option<PathBuf> {
-        self.stages
-            .iter()
-            .any(|entry| {
-                entry.stage == StageName::Solve && entry.state == StageInspectionState::Completed
-            })
-            .then(|| {
-                self.store_path
-                    .join(StageName::Solve.directory_name())
-                    .join(SOLUTION)
-            })
+    pub fn finished_solution(&self) -> Option<FinishedSolution> {
+        let solve = self.stages.iter().find(|entry| {
+            entry.stage == StageName::Solve && entry.state == StageInspectionState::Completed
+        })?;
+        Some(FinishedSolution {
+            path: self
+                .store_path
+                .join(StageName::Solve.directory_name())
+                .join(SOLUTION),
+            signature: solve.signature.clone()?,
+        })
     }
 }
 

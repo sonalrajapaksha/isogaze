@@ -1,88 +1,12 @@
 use super::{
-    HEX_EDGES, HEX_OUTWARD_FACES, OperatorError, Plane, SlicePolygon, SliceResult, Tolerance,
-    VTK_HEXAHEDRON, dot, intersect_cell_with_signed_level, lookup_scalar_point_field, norm, sub,
+    OperatorError, Plane, SlicePolygon, SliceResult, Tolerance, cell_shape::solid_cells, dot,
+    finite_value, intersect_cell_with_signed_level, lookup_scalar_point_field, norm, sub,
     validate_plane,
 };
-use crate::{Association, Dataset};
+use crate::Dataset;
 use std::collections::HashSet;
 
-const VTK_TETRA: u8 = 10;
-const VTK_WEDGE: u8 = 13;
-const VTK_PYRAMID: u8 = 14;
 const RELATIVE_TOLERANCE: f64 = 1e-9;
-
-struct CellShape {
-    edges: &'static [[usize; 2]],
-    faces: &'static [&'static [usize]],
-}
-
-const TETRA: CellShape = CellShape {
-    edges: &[[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]],
-    faces: &[&[0, 2, 1], &[0, 1, 3], &[1, 2, 3], &[2, 0, 3]],
-};
-
-const HEXAHEDRON: CellShape = CellShape {
-    edges: &HEX_EDGES,
-    faces: &[
-        &HEX_OUTWARD_FACES[0],
-        &HEX_OUTWARD_FACES[1],
-        &HEX_OUTWARD_FACES[2],
-        &HEX_OUTWARD_FACES[3],
-        &HEX_OUTWARD_FACES[4],
-        &HEX_OUTWARD_FACES[5],
-    ],
-};
-
-const WEDGE: CellShape = CellShape {
-    edges: &[
-        [0, 1],
-        [1, 2],
-        [2, 0],
-        [3, 4],
-        [4, 5],
-        [5, 3],
-        [0, 3],
-        [1, 4],
-        [2, 5],
-    ],
-    faces: &[
-        &[0, 1, 2],
-        &[3, 5, 4],
-        &[0, 3, 4, 1],
-        &[1, 4, 5, 2],
-        &[2, 5, 3, 0],
-    ],
-};
-
-const PYRAMID: CellShape = CellShape {
-    edges: &[
-        [0, 1],
-        [1, 2],
-        [2, 3],
-        [3, 0],
-        [0, 4],
-        [1, 4],
-        [2, 4],
-        [3, 4],
-    ],
-    faces: &[
-        &[0, 3, 2, 1],
-        &[0, 1, 4],
-        &[1, 2, 4],
-        &[2, 3, 4],
-        &[3, 0, 4],
-    ],
-};
-
-fn cell_shape(cell_type: u8) -> Option<&'static CellShape> {
-    match cell_type {
-        VTK_TETRA => Some(&TETRA),
-        VTK_HEXAHEDRON => Some(&HEXAHEDRON),
-        VTK_WEDGE => Some(&WEDGE),
-        VTK_PYRAMID => Some(&PYRAMID),
-        _ => None,
-    }
-}
 
 pub fn slice_cells(
     dataset: &Dataset,
@@ -91,11 +15,7 @@ pub fn slice_cells(
 ) -> Result<SliceResult, OperatorError> {
     let (unit_normal, normal_length) = validate_plane(plane)?;
     let field = lookup_scalar_point_field(dataset, scalar_point_field)?;
-    let bounds = dataset
-        .bounds()
-        .ok_or_else(|| OperatorError::UnsupportedSliceMesh {
-            reason: "the mesh has no finite points".into(),
-        })?;
+    let bounds = dataset.bounds().ok_or(OperatorError::NoSolidCells)?;
     let size = norm(sub(
         bounds.map(|[_, high]| high),
         bounds.map(|[low, _]| low),
@@ -122,22 +42,9 @@ pub fn slice_cells(
         polygons: Vec::new(),
     };
     let mut shared_faces = HashSet::new();
-    let mut solid_cells = 0_usize;
-    let mut start = 0_usize;
-    for (cell_index, (&cell_type, &end)) in dataset
-        .cells
-        .types
-        .iter()
-        .zip(dataset.cells.offsets.iter())
-        .enumerate()
-    {
-        let end = end as usize;
-        let corners = &dataset.cells.connectivity[start..end];
-        start = end;
-        let Some(shape) = cell_shape(cell_type) else {
-            continue;
-        };
-        solid_cells += 1;
+    let mut found_solid_cell = false;
+    for (cell_index, shape, corners) in solid_cells(&dataset.cells) {
+        found_solid_cell = true;
         let cell_distances: Vec<f64> = corners
             .iter()
             .map(|&corner| distances[corner as usize])
@@ -167,17 +74,7 @@ pub fn slice_cells(
             .collect();
         let values = corners
             .iter()
-            .map(|&corner| {
-                field
-                    .values
-                    .value_f64(corner as usize)
-                    .filter(|value| value.is_finite())
-                    .ok_or_else(|| OperatorError::NonFiniteFieldValue {
-                        association: Association::Point,
-                        name: field.name.clone(),
-                        index: corner as usize,
-                    })
-            })
+            .map(|&corner| finite_value(field, corner))
             .collect::<Result<Vec<_>, _>>()?;
         let (points, values, area) = intersect_cell_with_signed_level(
             &vertices,
@@ -199,12 +96,8 @@ pub fn slice_cells(
             });
         }
     }
-    if solid_cells == 0 {
-        return Err(OperatorError::UnsupportedSliceMesh {
-            reason:
-                "a slice needs tetrahedra, hexahedra, wedges or pyramids, and the mesh has none"
-                    .into(),
-        });
+    if !found_solid_cell {
+        return Err(OperatorError::NoSolidCells);
     }
     Ok(slice)
 }
@@ -212,7 +105,7 @@ pub fn slice_cells(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CellBlock, Field, NumericBuffer};
+    use crate::{Association, CellBlock, Field, NumericBuffer};
 
     const CUBE: [[f64; 3]; 8] = [
         [0.0, 0.0, 0.0],
@@ -359,7 +252,7 @@ mod tests {
         };
         assert!(matches!(
             slice_cells(&surface, plane, "speed"),
-            Err(OperatorError::UnsupportedSliceMesh { .. })
+            Err(OperatorError::NoSolidCells)
         ));
     }
 }
