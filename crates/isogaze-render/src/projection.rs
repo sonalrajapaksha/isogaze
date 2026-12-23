@@ -110,6 +110,15 @@ impl Projection {
         }
     }
 
+    pub(crate) fn surface_weights(&self, weights: [f32; 3], depths: [f32; 3]) -> [f32; 3] {
+        match self.mode {
+            CameraMode::Perspective => {
+                std::array::from_fn(|corner| weights[corner] * depths[0] / depths[corner])
+            }
+            CameraMode::Orthographic => weights,
+        }
+    }
+
     pub(crate) fn weighted_depth(&self, weights: [f32; 3], depths: [f32; 3]) -> f32 {
         let blend = |value: fn(f32) -> f32| {
             weights[0] * value(depths[0])

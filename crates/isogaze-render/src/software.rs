@@ -309,6 +309,44 @@ pub(crate) fn render_projected(
     fb.rasterized_pixels = fb.depth.iter().filter(|depth| depth.is_finite()).count();
 }
 
+pub(crate) fn render_lines(
+    snapshot: &RenderSnapshot,
+    projection: &Projection,
+    style: &ViewStyle,
+    fb: &mut Framebuffer,
+) {
+    fb.clear([0; 4]);
+    let projected: Vec<_> = snapshot
+        .vertices
+        .iter()
+        .map(|&vertex| projection.pixel(vertex))
+        .collect();
+    let scene = Scene {
+        snapshot,
+        projection,
+        style,
+        projected: &projected,
+        width: fb.width,
+        height: fb.height,
+        culls_backs: false,
+        march: march_steps(0, false),
+    };
+    let rows = 0..fb.height;
+    let mut put = |pixel: usize, fragment: Fragment| {
+        let nearest = &mut fb.depth[pixel];
+        if fragment.depth <= *nearest {
+            *nearest = fragment.depth;
+            fb.rgb[pixel * 3..pixel * 3 + 3].copy_from_slice(&fragment.color);
+            fb.alpha[pixel] = (fragment.opacity * 255.0).round() as u8;
+        }
+    };
+    for solid in [false, true] {
+        scene.draw_edges(&rows, solid, &mut put);
+        scene.draw_points(&rows, solid, &mut put);
+    }
+    scene.draw_overlays(&rows, &mut put);
+}
+
 struct Scene<'a> {
     snapshot: &'a RenderSnapshot,
     projection: &'a Projection,
@@ -538,7 +576,8 @@ impl Scene<'_> {
                 continue;
             }
             let inverse = 1.0 / area;
-            let color = shade(triangle.color, triangle.normal);
+            let flat_color = shade(triangle.color, triangle.normal);
+            let is_smooth = self.snapshot.smooth_normals.is_some();
             for y in top..bottom {
                 let py = y as f32 + 0.5;
                 for x in left..=right {
@@ -549,10 +588,17 @@ impl Scene<'_> {
                         edge(a, b, px, py) * inverse,
                     ];
                     if weights.iter().all(|&weight| weight >= 0.0) {
+                        let depths = [a[2], b[2], c[2]];
+                        let color = if is_smooth {
+                            let weights = self.projection.surface_weights(weights, depths);
+                            shade(triangle.color, self.snapshot.normal_at(order, weights))
+                        } else {
+                            flat_color
+                        };
                         put(
                             (y - rows.start) * self.width + x,
                             Fragment {
-                                depth: self.projection.weighted_depth(weights, [a[2], b[2], c[2]]),
+                                depth: self.projection.weighted_depth(weights, depths),
                                 color,
                                 opacity,
                                 order: order as u32,

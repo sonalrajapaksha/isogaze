@@ -9,6 +9,7 @@
 
 use std::sync::Arc;
 
+mod bvh;
 mod colors;
 mod contour;
 mod cut;
@@ -18,7 +19,9 @@ mod look;
 mod mesh;
 mod outer_faces;
 mod projection;
+mod smooth;
 mod software;
+mod traced;
 mod volume;
 
 pub use colors::{ColorDomain, ColorMap, ColorStop, ColorTransfer, RangeMode, field_unit};
@@ -27,10 +30,12 @@ pub use layers::{Layer, LayerError, LineLook, Paint, Style};
 pub use look::Opacities;
 use mesh::{Coloring, MESH_EDGE, MeshRequest, PLAIN_COLOR};
 pub use projection::{Projection, Tile};
+pub use smooth::MOST_SMOOTH_TRIANGLES;
 pub use software::{
     Framebuffer, PickResult, draw_axes, hash_bytes, pick_primitive, render_on_background,
     render_snapshot, render_view,
 };
+pub use traced::{StillPicture, TracedModel};
 pub use volume::{MOST_SAMPLES, OpacityCurve, Volume, VolumeError, VolumeGrid, VolumeRequest};
 
 use isogaze_core::{
@@ -95,6 +100,12 @@ impl RepresentationMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Lighting {
+    pub occlusion: bool,
+    pub shadows: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ViewStyle {
     pub representation: RepresentationMode,
@@ -102,6 +113,7 @@ pub struct ViewStyle {
     pub background: [u8; 4],
     pub moving: bool,
     pub line_scale: f32,
+    pub lighting: Lighting,
 }
 
 impl Default for ViewStyle {
@@ -112,6 +124,7 @@ impl Default for ViewStyle {
             background: [18, 22, 28, 255],
             moving: false,
             line_scale: 1.0,
+            lighting: Lighting::default(),
         }
     }
 }
@@ -416,6 +429,7 @@ pub struct RenderSnapshot {
     pub layers: Vec<Layer>,
     pub opacities: Opacities,
     pub volume: Option<Arc<Volume>>,
+    pub(crate) smooth_normals: Option<Arc<Vec<[u32; 3]>>>,
     pub estimated_bytes: usize,
 }
 
@@ -619,6 +633,7 @@ impl RenderSnapshot {
             layers: Vec::new(),
             opacities: Opacities::default(),
             volume: None,
+            smooth_normals: None,
             estimated_bytes,
         })
     }
