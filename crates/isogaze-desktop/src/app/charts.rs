@@ -465,7 +465,12 @@ impl DesktopTabViewer<'_> {
                     egui::vec2(tool_width, height),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
-                        ui.strong(tool.label());
+                        ui.horizontal(|ui| {
+                            ui.strong(tool.label());
+                            if tool == ChartTools::Settings {
+                                panel.plot_button(ui, self, mesh);
+                            }
+                        });
                         egui::ScrollArea::vertical()
                             .id_salt("chart controls")
                             .max_height((height - 23.0).max(70.0))
@@ -678,29 +683,37 @@ impl ChartPanel {
                 }
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             for field in &self.fields {
                 ui.label(wording::field_display_name(&field.name));
             }
-            if self.pending.is_some() {
-                if ui.button("Cancel chart").clicked()
-                    && let Some((cancel, _)) = self.pending.take()
-                {
-                    cancel.cancel();
-                }
-                ui.spinner();
-            } else if ui
-                .add_enabled(!self.fields.is_empty(), egui::Button::new("Plot"))
-                .clicked()
-            {
-                self.plot(
-                    Arc::clone(mesh),
-                    context.time_series.cloned(),
-                    context.budgets.clone(),
-                    ui.ctx().clone(),
-                );
-            }
         });
+    }
+
+    fn plot_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        context: &DesktopTabViewer<'_>,
+        mesh: &Arc<Dataset>,
+    ) {
+        if self.pending.is_some() {
+            if ui.button("Cancel chart").clicked()
+                && let Some((cancel, _)) = self.pending.take()
+            {
+                cancel.cancel();
+            }
+            ui.spinner();
+        } else if ui
+            .add_enabled(!self.fields.is_empty(), egui::Button::new("Plot"))
+            .clicked()
+        {
+            self.plot(
+                Arc::clone(mesh),
+                context.time_series.cloned(),
+                context.budgets.clone(),
+                ui.ctx().clone(),
+            );
+        }
     }
 }
 
