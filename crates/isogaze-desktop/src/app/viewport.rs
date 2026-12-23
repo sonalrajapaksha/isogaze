@@ -110,6 +110,16 @@ impl DesktopTabViewer<'_> {
                     self.actions.add_filter = Some("streamlines");
                     self.actions.run_quality = Some(RenderQuality::Exact);
                 }
+                let bends = shown
+                    .is_some_and(|mesh| super::filter_forms::displacement_field(mesh).is_some());
+                if bends
+                    && ui_control(ui, "Deformed shape", ControlKind::Key, true)
+                        .on_hover_text("Show the bent shape, with the original outline")
+                        .clicked()
+                {
+                    self.actions.add_filter = Some("warp");
+                    self.actions.run_quality = Some(RenderQuality::Exact);
+                }
                 if ui_control(ui, "Reset [R]", ControlKind::Key, true).clicked() {
                     self.actions.reset_camera = true;
                 }

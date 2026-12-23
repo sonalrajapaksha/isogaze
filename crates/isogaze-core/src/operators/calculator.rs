@@ -56,6 +56,16 @@ impl Calculator {
         Ok(Formula::check_words(&self.formula)?)
     }
 
+    pub fn problem(&self, dataset: &Dataset) -> Option<String> {
+        let names = FieldsOf {
+            dataset,
+            association: self.association,
+        };
+        Formula::parse(&self.formula, &names)
+            .err()
+            .map(|error| error.to_string())
+    }
+
     pub fn apply(&self, dataset: &Dataset, stop: &CancellationToken) -> FilterOutput {
         self.validate()?;
         let formula = Formula::parse(

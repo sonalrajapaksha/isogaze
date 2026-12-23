@@ -71,7 +71,7 @@ pub use clip::{Clip, ClipShape, ClipSide};
 pub use convert::convert;
 pub use derivative::{Derivative, DerivativeKind};
 pub use integrate::integrate;
-pub use model_outline::model_outline;
+pub use model_outline::{model_outline, outline_dataset};
 pub use section::{contour_with_dataset, slice};
 pub use warp::{Warp, WarpBy};
 

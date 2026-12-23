@@ -49,6 +49,16 @@ impl DesktopTabViewer<'_> {
             .into_iter()
             .collect();
 
+        let input = edited.inputs.first().and_then(|&id| {
+            super::filter_chain::nearest_dataset(
+                self.outline,
+                self.committed_outputs
+                    .map(|snapshot| snapshot.output.as_ref()),
+                self.active_dataset,
+                id,
+            )
+        });
+
         match &mut edited.operation {
             Operation::Source { generation } => {
                 ui.label(format!("Source generation: {generation}"));
@@ -158,17 +168,25 @@ impl DesktopTabViewer<'_> {
                 seeds,
                 options,
             } => {
-                let mesh = edited
-                    .inputs
-                    .first()
-                    .and_then(|id| {
-                        self.committed_outputs
-                            .and_then(|snapshot| snapshot.output.get(id))
-                            .and_then(ExecutionOutput::dataset)
-                            .map(Arc::as_ref)
-                    })
-                    .or(self.active_dataset.map(Arc::as_ref));
-                super::streamlines::settings(ui, mesh, association, field, seeds, options);
+                super::streamlines::settings(
+                    ui,
+                    input.as_deref(),
+                    association,
+                    field,
+                    seeds,
+                    options,
+                );
+            }
+            operation @ (Operation::Clip(_)
+            | Operation::Calculator(_)
+            | Operation::Derivative(_)
+            | Operation::Convert { .. }
+            | Operation::Integrate
+            | Operation::Warp(_)) => {
+                let context = super::filter_forms::FormContext {
+                    input: input.as_deref(),
+                };
+                super::filter_forms::settings(ui, operation, &context);
             }
             Operation::Probe { point } => {
                 ui.horizontal_wrapped(|ui| {
@@ -197,6 +215,12 @@ impl DesktopTabViewer<'_> {
                 self.actions.run_quality = Some(RenderQuality::Exact);
             }
         });
+        if let Some(output) = self
+            .committed_outputs
+            .and_then(|snapshot| snapshot.output.get(&selected_node.id))
+        {
+            super::filter_forms::results(ui, output);
+        }
     }
 
     fn ui_inspector_data(&mut self, ui: &mut egui::Ui) {
