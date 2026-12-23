@@ -121,8 +121,8 @@ threshold and probe results for a project created by the baseline CLI.
 
 ### Recorded run
 
-VTK 9.7.2 and the release CLI on macOS completed 422 comparisons in
-42.1 seconds with zero mismatches. The baseline project was produced by a
+VTK 9.7.2 and the release CLI on macOS completed 422 comparisons
+with zero mismatches in both runs. They took 42.1 and 51.0 seconds. The baseline project was produced by a
 release build of `origin/main` at `2720546`.
 
 | Filter or reader group | Largest normalized error |
