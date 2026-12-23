@@ -81,7 +81,7 @@ fn draft(reviewed: &ReviewedProject, name: &str) -> Draft {
     project.name = name.into();
     Draft {
         project,
-        source: reviewed.loaded.resolved_source_path.clone(),
+        source: Some(reviewed.loaded.resolved_source_path.clone()),
     }
 }
 

@@ -94,7 +94,7 @@ records. Geometry is shared across steps. The reader exposes nodal result
 names from CalculiX, including `DISP`, `STRESS`, `TOSTRAIN` or `MESTRAIN`,
 `NDTEMP` and `FORC`. It computes `DISP magnitude`, `FORC magnitude` and
 `STRESS von Mises` as separate scalar fields. Missing nodal samples are NaN.
-Modal and buckling results open as one frame for each mode. Other `1P`
+Modal results open as one frame for each mode. Other `1P`
 header records are skipped.
 The supported mesh elements are linear. CalculiX reports total nodal forces
 in `FORC`; the values at constrained degrees of freedom give reactions when
