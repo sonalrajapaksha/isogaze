@@ -8,7 +8,7 @@ pub use components::{
     Control, ControlKind, ControlPhase, ControlState, Notice, ResultCurrency, Verdict,
     checking_notice, focus_ring, measurement, section, time_index, time_slider,
 };
-pub use theme::{DEFAULT_THEME, FontSet, Metrics, Palette, Theme};
+pub use theme::{DEFAULT_THEME, FontSet, Metrics, Palette, Theme, ViewportBackground};
 
 pub use calibration::Calibration;
 pub use table::{
