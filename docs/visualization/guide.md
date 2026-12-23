@@ -13,6 +13,12 @@ isogaze convert fixtures/phase-02/f-cube.vtu "$out/cube-copy.vtu"
 
 The file info lists two CalculiX steps. Open the FRD file in the desktop, move to frame 2 and choose **STRESS von Mises**. Choose **DISP** and **Magnitude** to see the size of the displacement. The solver records step time without a unit. Use the [reader and writer list](../data/formats.md) to choose a format that carries your fields and cell types.
 
+## Save a solved case’s view
+
+Open the solved case’s `project.json`, choose **Results**, and add **Streamlines** and **Clip**. Choose **File → Save** or press **Cmd+S** on macOS (**Ctrl+S** elsewhere). Open the same project again to see the saved filters, visible layers, colors, and camera on the solved result. Saving the view preserves the solver inputs and verification, and a new result runs the same filters. Check the model tree if a filter needs a field the new result lacks.
+
+Isogaze asks before losing view edits and offers an autosaved version after an interruption. If Isogaze cannot reopen a source from a project, such as a multiblock leaf or a format read through the VTK adapter, **Save** is unavailable and Isogaze asks before discarding filters.
+
 ## Inspect, color and cut a model
 
 Open `fixtures/phase-02/f-cube.vtu` and choose **Results**.
