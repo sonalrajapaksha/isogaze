@@ -4085,7 +4085,19 @@ mod tests {
         for cs in shapes {
             collect_text_rects_from_shape(&cs.shape, &mut out);
         }
-        out
+        let mut unique: Vec<(String, egui::Rect)> = Vec::new();
+        for (text, rect) in out {
+            if let Some((_, painted)) = unique.iter_mut().find(|(earlier, painted)| {
+                earlier == &text
+                    && (painted.top() - rect.top()).abs() < 0.01
+                    && ((painted.left() - rect.left()).abs() - 0.29).abs() < 0.03
+            }) {
+                *painted = painted.union(rect);
+            } else {
+                unique.push((text, rect));
+            }
+        }
+        unique
     }
 
     fn assert_no_text_overlaps(rects: &[(String, egui::Rect)], label: &str) {
@@ -4093,20 +4105,14 @@ mod tests {
             for j in (i + 1)..rects.len() {
                 let (a, left) = &rects[i];
                 let (b, right) = &rects[j];
-                if a == b
-                    && (left.top() - right.top()).abs() < 0.01
-                    && ((left.left() - right.left()).abs() - 0.29).abs() < 0.03
-                {
-                    continue;
-                }
                 let inter = left.intersect(*right);
                 assert!(
                     inter.width() <= 1.5 || inter.height() <= 1.5,
                     "{label}: overlapping text {:?} ({:?}) and {:?} ({:?})",
-                    rects[i].0,
-                    rects[i].1,
-                    rects[j].0,
-                    rects[j].1
+                    a,
+                    left,
+                    b,
+                    right
                 );
             }
         }
@@ -4283,6 +4289,7 @@ mod tests {
                 DockPane::AgentReview,
             ] {
                 let ctx = egui::Context::default();
+                ctx.enable_accesskit();
                 let raw = egui::RawInput {
                     screen_rect: Some(screen_rect),
                     ..Default::default()
@@ -4389,6 +4396,16 @@ mod tests {
                                 "{size_name}/{pane:?} missing {req} in {texts:?}"
                             );
                         }
+                        assert!(
+                            out.platform_output
+                                .accesskit_update
+                                .unwrap()
+                                .nodes
+                                .iter()
+                                .any(|(_, node)| node.label() == Some("Maximum size")
+                                    && node.description()
+                                        == Some("Parameter: maximum_size_m · Doc: mesh"))
+                        );
                     }
                     _ => {}
                 }
@@ -4501,12 +4518,16 @@ mod tests {
                     }
                 }
             }
-            let reasons = texts
+            let (details, table): (Vec<_>, Vec<_>) = texts
                 .iter()
                 .filter(|(text, _)| text.contains("within the declared tolerance limit"))
-                .count();
-            if reasons != 4 {
-                cut.push(format!("{width}: {reasons} of 4 reasons are visible"));
+                .partition(|(text, _)| text.starts_with("Reason: "));
+            if table.len() != 4 || details.len() != 1 {
+                cut.push(format!(
+                    "{width}: {} of 4 row reasons and {} of 1 detail reasons are visible",
+                    table.len(),
+                    details.len()
+                ));
             }
         }
         assert!(
@@ -4616,15 +4637,60 @@ mod tests {
             Ok(passing_report()),
             isogaze_pipeline::ResultCurrency::Current,
         );
-        let text = drawn_text(|ui| {
-            let ctx = ui.ctx().clone();
-            panel.ui(ui, &ctx);
-        });
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(720.0, 6000.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    panel.ui(ui, &ctx);
+                });
+            },
+        );
+        output.textures_delta.clear();
+        let rects = collect_text_rects(&output.shapes);
+        let (_, residual) = rects.iter().find(|(text, _)| text == "Residual").unwrap();
+        let (_, value) = rects
+            .iter()
+            .find(|(text, rect)| {
+                text == "1.5"
+                    && (rect.center().y - residual.center().y).abs() <= 3.0
+                    && rect.left() > residual.right()
+            })
+            .expect("1.5 on the residual row");
+        assert!(rects.iter().any(|(text, rect)| {
+            text == "N"
+                && (rect.center().y - residual.center().y).abs() <= 3.0
+                && rect.left() > value.right()
+        }));
+        assert!(
+            output
+                .platform_output
+                .accesskit_update
+                .unwrap()
+                .nodes
+                .iter()
+                .any(|(_, node)| {
+                    [node.label(), node.value(), node.description()]
+                        .into_iter()
+                        .flatten()
+                        .any(|text| text.contains("residual = 1.5 N"))
+                })
+        );
+        let text = rects
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect::<Vec<_>>()
+            .join("\n");
         for shown in [
             "the end of the reason",
             "[1, 2, 3, 4, 5, 6]",
-            "Residual",
-            "1.5",
             "limitation 20.",
         ] {
             assert!(text.contains(shown), "{shown} is missing in {text}");
