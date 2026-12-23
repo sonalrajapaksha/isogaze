@@ -102,7 +102,7 @@ with Session() as session:
     section.save_picture("section.png")
 ```
 
-For the desktop equivalent, search for **Open Macros** in the command palette, start recording, open the cube and run a slice. Stop recording and use **Save macro**, **Replay macro**, or **Export Python**. Replay needs the original source path.
+For the desktop equivalent, search for **Open Macros** in the command palette, start recording, open the cube and run a slice. Stop recording and use **Save macro**, **Replay macro**, or **Export Python**. Replay needs the original source path. A macro holds at most 128 steps with at most 64 filters each. When a step does not fit or cannot be replayed, the recording stops and the Macros panel gives the reason.
 
 ## Process separate mesh pieces
 

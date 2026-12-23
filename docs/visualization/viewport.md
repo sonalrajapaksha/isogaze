@@ -82,7 +82,8 @@ including available cut-face samples. Hidden nodes are excluded. Occluded
 mesh samples contribute, so orbiting keeps the same range. A decimated
 preview labels the range as sampled and omits slice cutaways. All time steps
 combines the finite bounds
-of the selected field and component across loaded frames. Custom range uses the entered bounds. A logarithmic scale
+of the selected field and component across loaded frames, after the filters
+that are shown have run on each frame. Custom range uses the entered bounds. A logarithmic scale
 requires strictly positive bounds and data; otherwise the legend reports the
 refusal and shows the linear scale in use.
 

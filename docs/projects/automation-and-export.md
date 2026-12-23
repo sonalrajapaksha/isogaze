@@ -40,7 +40,12 @@ four subpixel samples to smooth model and feature edges.
 The default CLI and Python background is the desktop's light neutral
 gray. Use `--background dark` for the dark theme's gray, or choose white,
 black, or a custom hex color. Transparent PNG pictures and PNG sequences
-keep their alpha channel. The legend shows the field, known unit, scale,
+keep their alpha channel. MP4 has no alpha channel, so a transparent MP4 is
+refused before anything is written. `--component` accepts only a component
+that the field has, and `--range` takes the minimum first. A picture that a
+script saves names the SHA-256 of its source, the shown field and the
+association in the PNG text entries `Isogaze-Source-SHA256`, `Isogaze-Field`
+and `Isogaze-Association`. An entry without a value is left out. The legend shows the field, known unit, scale,
 and values. Legend, axes, volume notes, and preview notes can be hidden.
 
 | Video | Shows |
