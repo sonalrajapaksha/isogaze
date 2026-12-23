@@ -5,9 +5,9 @@ const VTK_TETRA: u8 = 10;
 const VTK_WEDGE: u8 = 13;
 const VTK_PYRAMID: u8 = 14;
 
-pub(super) struct CellShape {
+pub(crate) struct CellShape {
     pub(super) edges: &'static [[usize; 2]],
-    pub(super) faces: &'static [&'static [usize]],
+    pub(crate) faces: &'static [&'static [usize]],
 }
 
 const TETRA: CellShape = CellShape {
@@ -78,7 +78,7 @@ pub(super) fn cell_shape(cell_type: u8) -> Option<&'static CellShape> {
     }
 }
 
-pub(super) fn solid_cells(
+pub(crate) fn solid_cells(
     cells: &CellBlock,
 ) -> impl Iterator<Item = (usize, &'static CellShape, &[u64])> {
     let mut start = 0_usize;

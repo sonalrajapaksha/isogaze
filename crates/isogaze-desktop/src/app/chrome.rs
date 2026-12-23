@@ -28,6 +28,7 @@ pub(super) fn ui_control(
 
 impl DesktopApp {
     pub(super) fn apply_theme(&self, ctx: &egui::Context) {
+        FontSet::install_system_fonts(ctx);
         for (target, theme) in [
             (egui::Theme::Light, Theme::Light),
             (egui::Theme::Dark, Theme::Dark),

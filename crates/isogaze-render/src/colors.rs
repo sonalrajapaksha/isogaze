@@ -175,7 +175,7 @@ impl RangeMode {
     pub fn label(self) -> &'static str {
         match self {
             Self::Data => "Data",
-            Self::Visible => "Visible data",
+            Self::Visible => "Retained mesh",
             Self::AllTime => "All time steps",
             Self::Custom => "Custom",
         }

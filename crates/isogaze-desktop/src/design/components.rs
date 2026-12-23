@@ -71,13 +71,34 @@ impl Control<'_> {
                     visuals.disabled_alpha = 1.0;
                     widget.noninteractive.weak_bg_fill = colors.chassis;
                 }
-                let outlined = matches!(kind, ControlKind::Key | ControlKind::Secondary)
-                    || (kind == ControlKind::Primary && !enabled);
-                let (base_fill, edge) = match kind {
-                    ControlKind::Primary if primary => (colors.accent, Stroke::NONE),
-                    _ if outlined => (colors.field, Stroke::new(1.0, colors.edge)),
-                    ControlKind::Segment => (colors.chassis, Stroke::NONE),
-                    _ => (egui::Color32::TRANSPARENT, Stroke::NONE),
+                let outlined =
+                    kind == ControlKind::Secondary || (kind == ControlKind::Primary && !enabled);
+                let (base_fill, rest_stroke, hover_stroke) = match kind {
+                    ControlKind::Primary if primary => (colors.accent, Stroke::NONE, Stroke::NONE),
+                    _ if outlined => (
+                        colors.field,
+                        Stroke::new(1.0, colors.divider),
+                        Stroke::new(1.0, colors.edge),
+                    ),
+                    ControlKind::Segment => (
+                        if selected {
+                            colors.field
+                        } else {
+                            colors.chassis
+                        },
+                        if selected {
+                            Stroke::new(1.0, colors.divider)
+                        } else {
+                            Stroke::NONE
+                        },
+                        Stroke::new(1.0, colors.divider),
+                    ),
+                    ControlKind::Key | ControlKind::Quiet => (
+                        egui::Color32::TRANSPARENT,
+                        Stroke::NONE,
+                        Stroke::new(1.0, colors.divider),
+                    ),
+                    _ => (egui::Color32::TRANSPARENT, Stroke::NONE, Stroke::NONE),
                 };
                 widget.inactive.weak_bg_fill = match phase {
                     ControlPhase::Pressed if primary => colors.ink,
@@ -85,10 +106,21 @@ impl Control<'_> {
                     ControlPhase::Pressed if !primary => colors.pressed,
                     _ => base_fill,
                 };
-                widget.inactive.bg_stroke = edge;
-                widget.hovered.bg_stroke = edge;
-                widget.active.bg_stroke = edge;
-                widget.noninteractive.bg_stroke = if outlined { edge } else { Stroke::NONE };
+                widget.inactive.bg_stroke = match phase {
+                    ControlPhase::Hover | ControlPhase::Pressed if !primary => hover_stroke,
+                    _ => rest_stroke,
+                };
+                widget.hovered.bg_stroke = hover_stroke;
+                widget.active.bg_stroke = if primary {
+                    Stroke::NONE
+                } else {
+                    Stroke::new(1.0, colors.edge)
+                };
+                widget.noninteractive.bg_stroke = if outlined {
+                    Stroke::new(1.0, colors.divider)
+                } else {
+                    Stroke::NONE
+                };
                 if primary {
                     widget.hovered.weak_bg_fill = colors.accent;
                     widget.active.weak_bg_fill = colors.ink;
@@ -104,7 +136,9 @@ impl Control<'_> {
                     .wrap_mode(egui::TextWrapMode::Extend)
                     .min_size(Vec2::splat(Metrics::CONTROL));
                 if !enabled && outlined {
-                    button = button.fill(colors.chassis).stroke(edge);
+                    button = button
+                        .fill(colors.chassis)
+                        .stroke(Stroke::new(1.0, colors.divider));
                 }
                 if kind == ControlKind::Tree {
                     button = button.truncate();
@@ -112,15 +146,6 @@ impl Control<'_> {
                 ui.add_enabled(enabled, button)
             })
             .inner;
-        if kind == ControlKind::Key && enabled {
-            let baseline = response.rect.bottom() - 2.0;
-            let pressed = response.is_pointer_button_down_on() || phase == ControlPhase::Pressed;
-            ui.painter().hline(
-                (response.rect.left() + 2.0)..=(response.rect.right() - 2.0),
-                if pressed { baseline - 1.0 } else { baseline },
-                Stroke::new(if pressed { 1.0 } else { 2.0 }, colors.edge),
-            );
-        }
         if selected {
             if kind == ControlKind::Tree {
                 ui.painter().vline(
@@ -128,8 +153,8 @@ impl Control<'_> {
                     response.rect.y_range(),
                     Stroke::new(2.0, colors.accent),
                 );
-            } else {
-                let edge = response.rect.left_bottom() + egui::vec2(4.0, -3.0);
+            } else if kind != ControlKind::Segment {
+                let edge = response.rect.left_bottom() + egui::vec2(4.0, -2.0);
                 ui.painter().hline(
                     edge.x..=(response.rect.right() - 4.0),
                     edge.y,
@@ -235,8 +260,8 @@ impl<'a> Notice<'a> {
         let (ink, detail) = match self {
             Self::Current(Verdict::Pass) => (colors.pass, "Current result"),
             Self::Current(Verdict::Fail) => (colors.fault, "Current result"),
-            Self::Current(Verdict::Inconclusive) => (colors.accent, "Current result"),
-            Self::OutOfDate(reason) | Self::Unknown(reason) => (colors.accent, reason),
+            Self::Current(Verdict::Inconclusive) => (colors.caution, "Current result"),
+            Self::OutOfDate(reason) | Self::Unknown(reason) => (colors.caution, reason),
             Self::Error(reason) => (colors.fault, reason),
             Self::NoPipeline(reason) | Self::Loading(reason) | Self::Empty(reason) => {
                 (colors.secondary, reason)

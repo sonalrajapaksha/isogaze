@@ -3,15 +3,18 @@ use std::path::{Component, Path};
 
 use quick_xml::{Reader, events::Event};
 
-use crate::{Dataset, Field, NumericBuffer};
+use crate::{
+    Association, Dataset, Field, NumericBuffer,
+    partition::{GLOBAL_POINT_ID, join, owned_vtk_cells, vtk_global_ids},
+};
 
-use super::{Format, FormatError, INPUT_LIMIT, Mesh, read_bounded, read_mesh_bytes};
+use super::{Format, FormatError, INPUT_LIMIT, Mesh, dataset, read_bounded, read_mesh_bytes};
 
 const INVALID: FormatError = FormatError::Malformed("invalid VTK parallel manifest");
 const MAX_PIECES: usize = 128;
 const MAX_PARTITION_BYTES: usize = 24 * 1024 * 1024;
 
-pub(super) fn read(path: &Path, format: Format, generation: u64) -> Result<Mesh, FormatError> {
+pub(super) fn read(path: &Path, format: Format, generation: u64) -> Result<Dataset, FormatError> {
     let (kind, child) = match format {
         Format::Pvtu => ("PUnstructuredGrid", Format::Vtu),
         Format::Pvtp => ("PPolyData", Format::Vtp),
@@ -23,14 +26,14 @@ pub(super) fn read(path: &Path, format: Format, generation: u64) -> Result<Mesh,
     let source = path.canonicalize()?;
     let root = source.parent().ok_or(INVALID)?;
     let input = read_bounded(&source, INPUT_LIMIT)?;
-    let names = sources(&input, kind)?;
+    let manifest = sources(&input, kind)?;
     let mut remaining_bytes = INPUT_LIMIT
         .checked_sub(input.len())
         .ok_or(FormatError::Limit)?;
     let mut decoded = 0_usize;
     let mut seen = HashSet::new();
-    let mut partitions = Vec::with_capacity(names.len());
-    for reference in names {
+    let mut partitions = Vec::with_capacity(manifest.names.len());
+    for reference in manifest.names {
         if reference.contains(['\\', ':'])
             || Path::new(&reference)
                 .components()
@@ -64,17 +67,34 @@ pub(super) fn read(path: &Path, format: Format, generation: u64) -> Result<Mesh,
             .checked_add(bytes)
             .filter(|&n| n <= MAX_PARTITION_BYTES)
             .ok_or(FormatError::Limit)?;
-        partitions.push(dataset);
+        partitions.push(vtk_global_ids(
+            owned_vtk_cells(dataset, manifest.ghost_level > 0)?,
+            manifest.global_ids.as_deref(),
+        )?);
     }
-    concatenate(&partitions)
+    if partitions
+        .iter()
+        .any(|part| part.field(Association::Point, GLOBAL_POINT_ID).is_some())
+    {
+        return join(&partitions, generation).map_err(Into::into);
+    }
+    dataset(concatenate(&partitions)?, generation)
 }
 
-fn sources(input: &[u8], expected: &str) -> Result<Vec<String>, FormatError> {
+struct Manifest {
+    names: Vec<String>,
+    ghost_level: u32,
+    global_ids: Option<String>,
+}
+
+fn sources(input: &[u8], expected: &str) -> Result<Manifest, FormatError> {
     let mut reader = Reader::from_reader(input);
     let mut stack: Vec<String> = Vec::new();
     let mut root_seen = false;
     let mut grid_seen = false;
     let mut names = Vec::new();
+    let mut ghost_level = 0;
+    let mut global_ids = None;
     loop {
         let event = reader.read_event().map_err(|_| INVALID)?;
         let empty = matches!(event, Event::Empty(_));
@@ -106,10 +126,8 @@ fn sources(input: &[u8], expected: &str) -> Result<Vec<String>, FormatError> {
                     }
                     (1, Some("VTKFile"), name) if name == expected && !grid_seen && !empty => {
                         grid_seen = true;
-                        if attribute("GhostLevel")?.is_some_and(|level| level != "0") {
-                            return Err(FormatError::Unsupported(
-                                "VTK parallel ghost layers are unsupported",
-                            ));
+                        if let Some(level) = attribute("GhostLevel")? {
+                            ghost_level = level.parse::<u32>().map_err(|_| INVALID)?;
                         }
                     }
                     (2, Some(parent), "Piece") if parent == expected => {
@@ -118,7 +136,10 @@ fn sources(input: &[u8], expected: &str) -> Result<Vec<String>, FormatError> {
                         }
                         names.push(attribute("Source")?.ok_or(INVALID)?);
                     }
-                    (2, Some(parent), "PPointData" | "PCellData" | "PPoints" | "PCoordinates")
+                    (2, Some(parent), "PPointData") if parent == expected => {
+                        global_ids = attribute("GlobalIds")?;
+                    }
+                    (2, Some(parent), "PCellData" | "PPoints" | "PCoordinates")
                         if parent == expected => {}
                     (
                         3,
@@ -144,7 +165,11 @@ fn sources(input: &[u8], expected: &str) -> Result<Vec<String>, FormatError> {
     if !stack.is_empty() || names.is_empty() {
         return Err(INVALID);
     }
-    Ok(names)
+    Ok(Manifest {
+        names,
+        ghost_level,
+        global_ids,
+    })
 }
 
 fn concatenate(partitions: &[Dataset]) -> Result<Mesh, FormatError> {

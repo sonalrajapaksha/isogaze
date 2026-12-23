@@ -10,6 +10,7 @@ impl DesktopTabViewer<'_> {
             .map(|snapshot| &snapshot.dataset)
             .or(self.active_dataset);
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
             if let Some(ds) = shown {
                 let current_label = self
                     .active_field
@@ -206,8 +207,11 @@ impl DesktopTabViewer<'_> {
             }
             match self.software_reason {
                 None if self.wgpu_available => {
-                    ui.weak("Graphics card")
-                        .on_hover_text(self.wgpu_adapter_summary);
+                    ui.add(
+                        egui::Label::new(egui::RichText::new("Graphics card").weak())
+                            .wrap_mode(egui::TextWrapMode::Extend),
+                    )
+                    .on_hover_text(self.wgpu_adapter_summary);
                 }
                 reason => {
                     ui.colored_label(palette.accent, "Drawn by the processor")
@@ -233,7 +237,7 @@ impl DesktopTabViewer<'_> {
                 .render_snapshot
                 .is_some_and(|snap| snap.visible_color_range_is_sampled())
             {
-                ui.label("Visible range (sampled preview)");
+                ui.label("Retained mesh range (sampled preview)");
             }
         });
         self.ui_color_settings(ui);
@@ -336,8 +340,9 @@ impl DesktopTabViewer<'_> {
                 )(world)
             {
                 let position = resp.rect.min + egui::vec2(x, y);
-                ui.painter_at(resp.rect)
-                    .circle_stroke(position, 7.0, (2.0, palette.accent));
+                let painter = ui.painter_at(resp.rect);
+                painter.circle_stroke(position, 7.0, (5.0, palette.panel));
+                painter.circle_stroke(position, 7.0, (2.0, palette.ink));
             }
             if let Some(snapshot) = self.render_snapshot {
                 self.paint_steady_particles(ui, resp.rect, snapshot);

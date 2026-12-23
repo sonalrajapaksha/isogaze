@@ -42,7 +42,7 @@ use isogaze_core::{
     },
 };
 
-use isogaze_pipeline::{ProjectEvidence, Proposal, read_solver_result};
+use isogaze_pipeline::{ProjectEvidence, Proposal, read_solver_result_cancellable};
 
 use crate::comparison_panel::{ComparisonSlot, IterationSnapshot};
 use crate::hooks::ExportRequest;
@@ -1358,7 +1358,7 @@ fn handle_command(
                                 ),
                                 _ => (
                                     Arc::new(
-                                        read_solver_result(&path)
+                                        read_solver_result_cancellable(&path, &cancellation)
                                             .map_err(|error| error.to_string())?,
                                     ),
                                     None,

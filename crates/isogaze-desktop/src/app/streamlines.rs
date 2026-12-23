@@ -1,4 +1,4 @@
-use isogaze_core::flow::{Seeds, TraceDirection, TraceOptions};
+use isogaze_core::flow::{Seeds, TraceDirection, TraceOptions, inlet_label};
 
 use super::*;
 
@@ -94,8 +94,18 @@ pub(super) fn settings(
         });
     match seeds {
         Seeds::Inlet { samples } => {
-            integer(ui, "Inlet columns", &mut samples[0], 1..=64);
-            integer(ui, "Inlet rows", &mut samples[1], 1..=64);
+            if let Some(label) = mesh.and_then(inlet_label) {
+                ui.label(format!("Inlet boundary: {label}"));
+                let mut count = samples[0] * samples[1];
+                integer(ui, "Maximum inlet samples", &mut count, 1..=4096);
+                if count != samples[0] * samples[1] {
+                    *samples = [count, 1];
+                }
+            } else {
+                ui.label("Seeds start just inside the upstream side of the solid bounds, along the dominant mean flow axis.");
+                integer(ui, "Inlet columns", &mut samples[0], 1..=64);
+                integer(ui, "Inlet rows", &mut samples[1], 1..=64);
+            }
         }
         Seeds::Point(seed) => vector(ui, "Seed point", seed),
         Seeds::Line {

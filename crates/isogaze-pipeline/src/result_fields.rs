@@ -16,6 +16,7 @@ struct StoredResult {
 #[derive(Deserialize)]
 struct StoredProvenance {
     case: CaseDocument,
+    mesh_sha256: Option<String>,
 }
 
 pub fn is_solver_result(path: &Path) -> bool {
@@ -30,6 +31,13 @@ pub fn is_solver_result(path: &Path) -> bool {
 }
 
 pub fn read_solver_result(path: &Path) -> Result<Dataset, SolveError> {
+    read_solver_result_cancellable(path, &isogaze_core::graph::CancellationToken::default())
+}
+
+pub fn read_solver_result_cancellable(
+    path: &Path,
+    cancellation: &isogaze_core::graph::CancellationToken,
+) -> Result<Dataset, SolveError> {
     let mut bytes = Vec::new();
     File::open(path)?
         .take(DISK_BYTES + 1)
@@ -42,11 +50,49 @@ pub fn read_solver_result(path: &Path) -> Result<Dataset, SolveError> {
     }
     let stored: StoredResult = serde_json::from_slice(&bytes)
         .map_err(|error| SolveError::Failed(format!("the solver result is unreadable: {error}")))?;
-    let fields = match flow_density(&stored.provenance.case) {
+    let mut fields = match flow_density(&stored.provenance.case) {
         Some(density) => flow_fields(&stored.dataset, density)?,
         None => solid_fields(&stored.dataset)?,
     };
     let solved: &Dataset = &stored.dataset;
+    if flow_density(&stored.provenance.case).is_some() {
+        fields.extend(
+            solved
+                .fields
+                .iter()
+                .filter(|field| {
+                    field.association == Association::Point && field.name.starts_with("flow_inlet:")
+                })
+                .cloned(),
+        );
+    }
+    if matches!(&stored.provenance.case, CaseDocument::Structured(case) if matches!(case.physics, Physics::Pipe { .. }))
+        && isogaze_core::flow::inlet_label(solved).is_none()
+        && let Some([[lo, hi], ..]) = solved.bounds()
+        && lo == 0.0
+        && hi > 0.0
+    {
+        let points: Vec<_> = solved
+            .points
+            .iter()
+            .enumerate()
+            .filter_map(|(i, point)| (point[0].abs() <= hi * 1e-12).then_some(i))
+            .collect();
+        fields.extend(isogaze_core::flow::inlet_point_mask(
+            "inlet",
+            solved.points.len(),
+            &points,
+        ));
+    }
+    if isogaze_core::flow::inlet_label(solved).is_none() {
+        fields.extend(staged_inlet(
+            path,
+            &stored.provenance,
+            solved,
+            bytes.len() as u64,
+            cancellation,
+        ));
+    }
     Dataset::new(
         SOURCE_GENERATION,
         solved.points.to_vec(),
@@ -54,6 +100,66 @@ pub fn read_solver_result(path: &Path) -> Result<Dataset, SolveError> {
         fields,
     )
     .map_err(|error| SolveError::Failed(error.to_string()))
+}
+
+fn staged_inlet(
+    solution_path: &Path,
+    provenance: &StoredProvenance,
+    solved: &Dataset,
+    result_bytes: u64,
+    cancellation: &isogaze_core::graph::CancellationToken,
+) -> Option<Field> {
+    use crate::{
+        FlowCondition,
+        mesh_budget::MeshBudget,
+        polymesh::{FILES, PolyMesh},
+    };
+
+    let CaseDocument::External(case) = &provenance.case else {
+        return None;
+    };
+    let Problem::LaminarPipeFlow(flow) = case.problem() else {
+        return None;
+    };
+    let inlet = flow
+        .boundaries
+        .iter()
+        .find(|boundary| matches!(boundary.condition, FlowCondition::VelocityInlet { .. }))?;
+    let expected = provenance.mesh_sha256.as_deref()?;
+    let path = solution_path.canonicalize().ok()?;
+    let solve = path.parent()?;
+    let root = solve.parent()?;
+    if path.file_name()?.to_str()? != crate::pipeline::SOLUTION
+        || solve.file_name()?.to_str()? != crate::StageName::Solve.directory_name()
+        || !root.file_name()?.to_str()?.ends_with(".stages")
+    {
+        return None;
+    }
+    let directory = root
+        .join("mesh/export/constant/polyMesh")
+        .canonicalize()
+        .ok()?;
+    if !directory.starts_with(root) {
+        return None;
+    }
+    let mut total = 0_u64;
+    for name in FILES {
+        let file = directory.join(name).canonicalize().ok()?;
+        if file.parent()? != directory {
+            return None;
+        }
+        total = total.checked_add(file.metadata().ok()?.len())?;
+    }
+    if total > result_bytes.min(DISK_BYTES) || cancellation.is_cancelled() {
+        return None;
+    }
+    let mut budget = MeshBudget::new(cancellation);
+    let mesh = PolyMesh::read(&directory, &mut budget).ok()?;
+    if mesh.sha256 != expected {
+        return None;
+    }
+    let points = crate::openfoam::inlet_vertices(&mesh, mesh.patch(&inlet.region)?, solved);
+    isogaze_core::flow::inlet_point_mask(inlet.region.as_str(), solved.points.len(), &points)
 }
 
 fn flow_density(case: &CaseDocument) -> Option<f64> {
@@ -277,5 +383,31 @@ mod tests {
         assert!(!is_solver_result(file.path()));
         assert!(read_solver_result(file.path()).is_err());
         assert!(!is_solver_result(Path::new("missing.json")));
+    }
+}
+
+#[cfg(test)]
+mod project_inlet_tests {
+    use super::*;
+
+    #[test]
+    fn a_staged_legacy_result_recovers_its_named_inlet() {
+        let Some(path) = std::env::var_os("ISOGAZE_STAGED_FLOW_DEMO") else {
+            return;
+        };
+        let dataset = read_solver_result(Path::new(&path)).unwrap();
+        use isogaze_core::flow::{Seeds, TraceOptions, inlet_label, streamlines};
+        assert_eq!(inlet_label(&dataset), Some("inlet"));
+        let (lines, traces) = streamlines(
+            &dataset,
+            Association::Point,
+            "velocity_m_s",
+            Seeds::default(),
+            TraceOptions::default(),
+            || false,
+        )
+        .unwrap();
+        assert!(!lines.points.is_empty());
+        assert!(traces.iter().all(|trace| trace.seed[0] < 0.001));
     }
 }

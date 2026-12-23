@@ -31,7 +31,7 @@ Use `isogaze convert INPUT OUTPUT` to write a dataset by file extension.
 | .frd | ASCII and little-endian binary linear CalculiX meshes and nodal result steps | |
 | .vtp | Points, lines, triangles and quads | ASCII VTP with typed point and cell fields |
 | .vti, .vtr, .vts | Image, rectilinear and structured grids decoded to explicit linear cells | |
-| .pvtu, .pvtp, .pvti, .pvtr, .pvts | Relative single-piece serial leaves, concatenated with matching field schemas | |
+| .pvtu, .pvtp, .pvti, .pvtr, .pvts | Relative single-piece serial leaves with matching field schemas and explicit ghost ownership | |
 | .pvd, .vtm | Relative VTU time frames and multiblock leaves | |
 | .foam, .vtkhdf, .e, .exo, .ex2 | VTK adapter subsets in [the adapter evidence](phase-04-vtk-adapter.md) | |
 | .case | EnSight Gold ASCII single static geometry part | |
@@ -70,9 +70,13 @@ appended raw arrays with 32-bit or 64-bit headers in either byte order. VTK
 budget. Other compression backends, triangle strips and nonempty dataset
 field metadata are outside the supported subset. A parallel manifest can
 reference up to 128 distinct leaves inside its directory. It shares a 16 MiB
-input budget and a 24 MiB decoded leaf budget across the collection. Parallel
-ghost layers and multiple serial pieces are unsupported. Point identities are
-local to each piece, including coincident points at piece boundaries.
+input budget and a 24 MiB decoded leaf budget across the collection. A positive
+`GhostLevel` requires a per-leaf scalar byte `vtkGhostType` cell array.
+Cells with the VTK `DUPLICATECELL` bit are removed, along with points used
+only by those cells. Other ghost cell bits and multiple serial pieces are
+unsupported. The reader reconciles shared points when the leaves supply
+global point IDs, including declarations in `PPointData GlobalIds`. Without
+IDs, point identities remain local to each piece.
 
 The additional VTK adapter entries require filesystem confinement. The
 adapter assigns numeric labels to nonempty leaves and defaults to leaf 0.
