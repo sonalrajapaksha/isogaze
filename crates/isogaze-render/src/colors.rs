@@ -268,6 +268,30 @@ impl ColorDomain {
 }
 
 impl ColorTransfer {
+    pub fn validate_picture_log(&self, data: Option<[f64; 2]>) -> Result<(), &'static str> {
+        if !self.log {
+            return Ok(());
+        }
+        let [lo, hi] = data
+            .filter(|[lo, hi]| lo.is_finite() && hi.is_finite())
+            .ok_or("A logarithmic color scale needs a field with finite values.")?;
+        if lo <= 0.0 {
+            return Err("A logarithmic color scale needs field values greater than zero.");
+        }
+        if lo >= hi {
+            return Err("A logarithmic color scale cannot be used for a constant field.");
+        }
+        let [lo, hi] = if self.range_mode == RangeMode::Custom {
+            self.custom_range
+        } else {
+            self.domain(data, data).range
+        };
+        if !lo.is_finite() || !hi.is_finite() || lo <= 0.0 || lo >= hi {
+            return Err("A logarithmic color scale needs positive and increasing range bounds.");
+        }
+        Ok(())
+    }
+
     pub fn with_visible_cut(mut self, cut_open: bool) -> Self {
         self.visible_cut = cut_open;
         self
@@ -545,5 +569,59 @@ mod visible_tests {
         let exact = build(RenderQuality::Exact);
         assert_eq!(exact.color_domain.range, [1.0, 1000.0]);
         assert!(!exact.visible_color_range_is_sampled());
+    }
+}
+
+#[cfg(test)]
+mod picture_log_tests {
+    use super::*;
+
+    #[test]
+    fn picture_log_checks_the_data_and_an_explicit_range() {
+        let mut colors = ColorTransfer {
+            log: true,
+            range_mode: RangeMode::Custom,
+            custom_range: [1., 10.],
+            ..Default::default()
+        };
+        assert!(colors.validate_picture_log(Some([1., 10.])).is_ok());
+        assert!(
+            colors
+                .validate_picture_log(Some([3., 3.]))
+                .unwrap_err()
+                .contains("constant")
+        );
+        assert!(
+            colors
+                .validate_picture_log(Some([0., 3.]))
+                .unwrap_err()
+                .contains("greater than zero")
+        );
+        assert!(
+            colors
+                .validate_picture_log(Some([-1., 3.]))
+                .unwrap_err()
+                .contains("greater than zero")
+        );
+        assert!(
+            colors
+                .validate_picture_log(None)
+                .unwrap_err()
+                .contains("finite")
+        );
+        colors.custom_range = [10., 1.];
+        assert!(
+            colors
+                .validate_picture_log(Some([1., 10.]))
+                .unwrap_err()
+                .contains("bounds")
+        );
+        colors.custom_range = [0., 10.];
+        assert!(
+            colors
+                .validate_picture_log(Some([1., 10.]))
+                .unwrap_err()
+                .contains("bounds")
+        );
     }
 }
