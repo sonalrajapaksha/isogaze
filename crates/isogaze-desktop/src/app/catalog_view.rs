@@ -19,8 +19,8 @@ impl DesktopTabViewer<'_> {
 
         ui.horizontal_wrapped(|ui| {
             for (sort, label) in [
-                (SortOrder::IdAsc, "ID ascending"),
-                (SortOrder::IdDesc, "ID descending"),
+                (SortOrder::IdAsc, "ID asc"),
+                (SortOrder::IdDesc, "ID desc"),
                 (SortOrder::NameAsc, "Name"),
             ] {
                 let control = Control {
@@ -48,17 +48,26 @@ impl DesktopTabViewer<'_> {
         } else {
             "Indexing incomplete"
         };
-        ui.label(format!(
-            "Matched: {} / {} ({idx_badge}) · Sel: {}",
-            probe.total_matched,
-            probe.total_entries,
-            self.catalog.selected_ids().len()
-        ));
+        let viewport_width = ui.clip_rect().right() - ui.cursor().left() - 8.0;
+        ui.allocate_ui_with_layout(
+            egui::vec2(viewport_width.max(1.0), 0.0),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.add(
+                    egui::Label::new(format!(
+                        "Matched: {} / {} ({idx_badge}) · Sel: {}",
+                        probe.total_matched,
+                        probe.total_entries,
+                        self.catalog.selected_ids().len()
+                    ))
+                    .wrap(),
+                );
+            },
+        );
         ui.separator();
 
         let mut drawn = 0usize;
         let row_h = Metrics::CONTROL;
-        let viewport_width = ui.available_width().min(ui.clip_rect().width());
         egui::ScrollArea::vertical()
             .id_salt("catalog_virtual_scroll")
             .auto_shrink([false, false])
@@ -80,12 +89,7 @@ impl DesktopTabViewer<'_> {
                             row.name.clone()
                         };
                         let show_detail = viewport_width > 440.0;
-                        let reserves = if row.field_binding.is_some() {
-                            124.0
-                        } else {
-                            84.0
-                        };
-                        let label_width = (viewport_width - reserves)
+                        let label_width = (viewport_width - 134.0)
                             .clamp(42.0, if show_detail { 190.0 } else { 320.0 });
                         let font = egui::TextStyle::Body.resolve(ui.style());
                         let ink = ui.visuals().text_color();
