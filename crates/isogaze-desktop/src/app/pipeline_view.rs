@@ -67,7 +67,8 @@ impl DesktopTabViewer<'_> {
         emphasis_label(ui, "Execution", Metrics::SECTION);
         let ready = self.active_dataset.is_some();
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.spacing_mut().item_spacing.x = 3.0;
+            ui.spacing_mut().button_padding.x = 6.0;
             ui.menu_button("Add filter", |ui| {
                 let label = ui.label("Filter search:");
                 ui.text_edit_singleline(self.filter_search)

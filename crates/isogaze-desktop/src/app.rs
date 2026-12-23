@@ -2472,12 +2472,13 @@ impl eframe::App for DesktopApp {
                 if folded_bay {
                     dock_style.separator.extra = 20.0;
                 }
-                let tabs_height = dock_style.tab_bar.height;
+                let dock_id = egui::Id::unique("egui_dock::DockArea");
                 DockArea::new(&mut self.dock_state)
+                    .id(dock_id)
                     .style(dock_style)
                     .show_leaf_close_all_buttons(!folded_bay)
                     .show_inside(ui, &mut viewer);
-                self.reveal_active_dock_tabs(ui, tabs_height, !folded_bay);
+                self.reveal_active_dock_tabs(ui, dock_id, !folded_bay);
             });
 
         self.show_modals(&ctx);

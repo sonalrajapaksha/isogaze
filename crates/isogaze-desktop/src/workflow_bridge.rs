@@ -702,7 +702,8 @@ fn draw_history_chart(
     history: &PointScalarHistory,
     displayed_time: Option<f64>,
 ) -> Option<f64> {
-    let desired = egui::vec2(ui.available_width().max(1.0), 210.0);
+    let width = ui.available_width().max(1.0);
+    let desired = egui::vec2(width, if width < 740.0 { 142.0 } else { 210.0 });
     let (outer, resp) = ui.allocate_exact_size(desired, egui::Sense::click());
     let painter = ui.painter_at(outer);
 
