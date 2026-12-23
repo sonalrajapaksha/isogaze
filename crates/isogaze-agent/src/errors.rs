@@ -323,6 +323,7 @@ fn operator_code(error: &OperatorError) -> ErrorCode {
         | OperatorError::UnsupportedCellType { .. }
         | OperatorError::UnsupportedHexahedronShape { .. }
         | OperatorError::CellContourField { .. }
+        | OperatorError::CurvedCell { .. }
         | OperatorError::UnsupportedNonLinearField { .. } => ErrorCode::Unsupported,
         _ => ErrorCode::InvalidInput,
     }

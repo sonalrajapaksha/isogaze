@@ -19,28 +19,26 @@ use std::time::{Duration, Instant};
 
 use isogaze_core::{
     Dataset,
-    adapter::{
-        AdapterConfig, AdapterError, AdapterFormat, AdapterRequest, inspect_adapter, read_adapter,
-    },
     admission::{AdmissionError, ProductBudgets, SourceAdmission, SourceEstimate},
-    catalog::{FieldCatalogEntry, VtuCatalog, catalog_vtu_ascii},
+    catalog::{VtuCatalog, catalog_vtu_ascii},
     execution::{
         ExecutionError, ExecutionOutput, estimate_graph_peak_bytes, execute_graph_partial,
     },
     export::{ExportArtifact, ExportError},
-    formats::{DECODE_RESERVATION, Format, is_extended_vtu, read_frd_frames, read_mesh},
+    formats::{Format, is_extended_vtu},
     graph::{CancellationToken, GraphRevision, NodeId, Operation, SubmitError, bounded_job_queue},
     operators::outline_dataset,
     project::PreviewProject,
+    project_source::SourceSelection,
     publication::{
         GraphOutputs, PublicationError, PublicationSink, PublicationTicket, PublishedSnapshot,
     },
-    resources::{Lease, ResourceError, Resources},
+    resources::{Lease, Resources},
     vtk_multiblock::{MultiblockCatalog, MultiblockError},
-    vtk_series::{SourceGeneration, TimeSeries, catalog_vtu_series},
+    vtk_series::{TimeSeries, catalog_vtu_series},
     workflow::{
         OpenedSource, WorkflowError, WorkflowOutputs, build_workflow_graph,
-        default_project_for_source, execute_workflow, open_source,
+        default_project_for_source, execute_workflow, open_imported_source, open_source,
     },
 };
 
@@ -231,6 +229,11 @@ pub enum JobEvent {
         project_path: PathBuf,
         result: Result<String, String>,
     },
+    SourceRelinked {
+        job_id: u64,
+        project_path: PathBuf,
+        result: Result<String, String>,
+    },
     PictureSaved {
         job_id: u64,
         result: Result<PathBuf, String>,
@@ -255,6 +258,7 @@ enum WorkerCommand {
         job_id: u64,
         revision: u64,
         path: PathBuf,
+        selection: Option<SourceSelection>,
         cancellation: CancellationToken,
         artificial_delay: Duration,
         budgets: Result<Arc<ProductBudgets>, String>,
@@ -549,6 +553,15 @@ impl JobManager {
         path: PathBuf,
         artificial_delay: Duration,
     ) -> Result<u64, SubmitError> {
+        self.submit_open_with_selection(path, artificial_delay, None)
+    }
+
+    pub fn submit_open_with_selection(
+        &mut self,
+        path: PathBuf,
+        artificial_delay: Duration,
+        selection: Option<SourceSelection>,
+    ) -> Result<u64, SubmitError> {
         let job_id = self.next_job_id;
         self.next_job_id += 1;
         let cancellation = CancellationToken::default();
@@ -563,6 +576,7 @@ impl JobManager {
             job_id,
             revision: self.authoritative_revision(),
             path,
+            selection,
             cancellation: cancellation.clone(),
             artificial_delay,
             budgets: self.budgets.clone(),
@@ -789,9 +803,9 @@ impl JobManager {
                     let evidence = Arc::clone(&project.evidence);
                     (project.into(), evidence)
                 }
-                Err(UnreadableProject { error, evidence }) => {
-                    (IterationSnapshot::unreadable(project_path, error), evidence)
-                }
+                Err(UnreadableProject {
+                    error, evidence, ..
+                }) => (IterationSnapshot::unreadable(project_path, error), evidence),
             };
             JobEvent::ComparisonIterationLoaded {
                 job_id,
@@ -975,7 +989,8 @@ impl JobManager {
                 self.finish_record(*job_id, outcome(result), None);
             }
             JobEvent::ProposalDecided { job_id, result, .. }
-            | JobEvent::ProjectRecovered { job_id, result, .. } => {
+            | JobEvent::ProjectRecovered { job_id, result, .. }
+            | JobEvent::SourceRelinked { job_id, result, .. } => {
                 self.finish_record(*job_id, outcome(result), None);
             }
             JobEvent::ProjectSaved { job_id, result } => {
@@ -1049,32 +1064,55 @@ fn file_name(path: &Path) -> String {
         .map_or_else(|| "project".into(), |name| name.to_string_lossy().into())
 }
 
-fn catalog_from_dataset(dataset: &Dataset) -> VtuCatalog {
-    let fields = dataset
-        .fields
-        .iter()
-        .map(|f| {
-            let expected_tuples = match f.association {
-                isogaze_core::Association::Point => dataset.points.len(),
-                isogaze_core::Association::Cell => dataset.cells.types.len(),
-            };
-            FieldCatalogEntry {
-                name: f.name.clone(),
-                association: f.association,
-                dtype: f.values.dtype(),
-                components: f.components,
-                declared_tuples: Some(f.tuple_count()),
-                expected_tuples,
-            }
-        })
-        .collect();
-    VtuCatalog {
-        schema_version: dataset.schema_version,
-        number_of_points: dataset.points.len(),
-        number_of_cells: dataset.cells.types.len(),
-        points: None,
-        cells: None,
-        fields,
+fn load_imported(
+    events: &SessionEvents,
+    (job_id, revision): (u64, u64),
+    path: &Path,
+    kind: SourceKind,
+    selection: Option<&SourceSelection>,
+    budgets: &ProductBudgets,
+    cancellation: &CancellationToken,
+) {
+    events.send(JobEvent::Stage {
+        job_id,
+        stage: JobStage::Decoding,
+    });
+    let opened = open_imported_source(path, selection, budgets, cancellation, 1);
+    if cancellation.is_cancelled() {
+        events.send(JobEvent::Cancelled { job_id, revision });
+        return;
+    }
+    match opened {
+        Ok((source, admission)) => {
+            let dataset = source
+                .frame_dataset(0)
+                .expect("validated source has a first frame");
+            let default_project =
+                default_project_for_source(&source, path.with_extension("isogaze.json"));
+            let time_series = source.series().cloned().map(Arc::new);
+            events.send(JobEvent::CatalogDiscovered {
+                job_id,
+                path: path.to_path_buf(),
+                catalog: source.vtu_catalog().clone(),
+            });
+            events.send(JobEvent::SourceLoaded {
+                job_id,
+                path: path.to_path_buf(),
+                kind,
+                opened_source: Some(Arc::new(source)),
+                default_project: default_project.ok().map(Box::new),
+                dataset,
+                time_series,
+                boundary_flow: None,
+                admission: Some(Arc::new(admission)),
+                bytes_read: std::fs::metadata(path).map_or(0, |metadata| metadata.len()),
+            });
+        }
+        Err(error) => events.send(JobEvent::Failed {
+            job_id,
+            revision,
+            error: format!("{error}; the current source was left unchanged"),
+        }),
     }
 }
 
@@ -1148,6 +1186,7 @@ fn handle_command(
             job_id,
             revision,
             path,
+            selection,
             cancellation,
             artificial_delay,
             budgets,
@@ -1187,6 +1226,27 @@ fn handle_command(
                 return;
             }
 
+            let reads_import = selection.is_some()
+                || matches!(
+                    kind,
+                    SourceKind::NativeMesh(_)
+                        | SourceKind::OpenFoam
+                        | SourceKind::VtkHdf
+                        | SourceKind::Exodus
+                        | SourceKind::VtkCompatibility(_)
+                );
+            if reads_import {
+                load_imported(
+                    event_tx,
+                    (job_id, revision),
+                    &path,
+                    kind,
+                    selection.as_ref(),
+                    &budgets,
+                    &cancellation,
+                );
+                return;
+            }
             let (kind, vtu_admission) = if kind == SourceKind::VtuAscii {
                 match budgets.admit_vtu(&path) {
                     Err(AdmissionError::Vtu(error)) if is_extended_vtu(&error) => {
@@ -1198,6 +1258,18 @@ fn handle_command(
                 (kind, None)
             };
 
+            if kind == SourceKind::NativeMesh(Format::Vtu) {
+                load_imported(
+                    event_tx,
+                    (job_id, revision),
+                    &path,
+                    kind,
+                    None,
+                    &budgets,
+                    &cancellation,
+                );
+                return;
+            }
             match kind {
                 SourceKind::VtuAscii | SourceKind::PvdCollection => {
                     let admitted = match kind {
@@ -1259,12 +1331,7 @@ fn handle_command(
                             let dataset = opened
                                 .frame_dataset(0)
                                 .expect("validated OpenedSource always has frame 0");
-                            let time_series = match &opened {
-                                OpenedSource::Series { series, .. } => {
-                                    Some(Arc::new(series.clone()))
-                                }
-                                OpenedSource::Static { .. } => None,
-                            };
+                            let time_series = opened.series().cloned().map(Arc::new);
                             let default_project = default_project_for_source(
                                 &opened,
                                 path.with_file_name("isogaze-desktop-preview.isogaze.json"),
@@ -1362,7 +1429,7 @@ fn handle_command(
                                 });
                                 return;
                             }
-                            let vtu_catalog = catalog_from_dataset(&dataset);
+                            let vtu_catalog = VtuCatalog::from_dataset(&dataset);
                             event_tx.send(JobEvent::CatalogDiscovered {
                                 job_id,
                                 path: path.clone(),
@@ -1393,87 +1460,40 @@ fn handle_command(
                         }
                     }
                 }
-                SourceKind::SolverResult | SourceKind::NativeMesh(_) => {
+                SourceKind::SolverResult => {
                     let bytes_read = std::fs::metadata(&path).map_or(0, |found| found.len());
                     let what = path.display().to_string();
-                    let memory = match kind {
-                        SourceKind::NativeMesh(_) => DECODE_RESERVATION,
-                        _ => bytes_read.saturating_mul(RESULT_MEMORY_PER_BYTE),
-                    };
-                    let read = budgets
+                    let result = budgets
                         .reserve(
                             Resources {
-                                memory,
-                                disk: 0,
-                                shared: 0,
+                                memory: bytes_read.saturating_mul(RESULT_MEMORY_PER_BYTE),
+                                ..Resources::default()
                             },
                             &what,
                         )
                         .map_err(|error| error.to_string())
                         .and_then(|_reading| {
-                            let (dataset, series, remaining_field_bytes, boundary_flow) = match kind
-                            {
-                                SourceKind::NativeMesh(Format::Frd) => {
-                                    let frames = read_frd_frames(&path, 1)
-                                        .map_err(|error| error.to_string())?;
-                                    let dataset = frames[0].dataset.clone();
-                                    let fields = frames
-                                        .iter()
-                                        .skip(1)
-                                        .map(|frame| {
-                                            SourceEstimate::from_dataset(&frame.dataset).file_bytes
-                                        })
-                                        .sum();
-                                    let series = (frames.len() > 1).then(|| {
-                                        Arc::new(TimeSeries {
-                                            frames: frames
-                                                .into_iter()
-                                                .map(|frame| isogaze_core::vtk_series::Frame {
-                                                    time: frame.time,
-                                                    dataset: frame.dataset,
-                                                })
-                                                .collect(),
-                                        })
-                                    });
-                                    (dataset, series, fields, None)
-                                }
-                                SourceKind::NativeMesh(format) => (
-                                    Arc::new(
-                                        read_mesh(&path, format, 1)
-                                            .map_err(|error| error.to_string())?,
-                                    ),
-                                    None,
-                                    0,
-                                    None,
-                                ),
-                                _ => {
-                                    let view = read_solver_view(&path, &cancellation)
-                                        .map_err(|error| error.to_string())?;
-                                    (
-                                        Arc::new(view.dataset),
-                                        None,
-                                        0,
-                                        view.boundary_flow.map(Arc::new),
-                                    )
-                                }
-                            };
-                            let mut estimate = SourceEstimate::from_dataset(&dataset);
-                            estimate.file_bytes += remaining_field_bytes;
-                            let admission = budgets
-                                .admit_estimate(estimate, 1, &what)
+                            let view = read_solver_view(&path, &cancellation)
                                 .map_err(|error| error.to_string())?;
-                            Ok((dataset, series, admission, boundary_flow))
+                            let admission = budgets
+                                .admit_estimate(
+                                    SourceEstimate::from_dataset(&view.dataset),
+                                    1,
+                                    &what,
+                                )
+                                .map_err(|error| error.to_string())?;
+                            Ok((view, admission))
                         });
                     if cancellation.is_cancelled() {
                         event_tx.send(JobEvent::Cancelled { job_id, revision });
                         return;
                     }
-                    match read {
-                        Ok((dataset, time_series, admission, boundary_flow)) => {
+                    match result {
+                        Ok((view, admission)) => {
                             event_tx.send(JobEvent::CatalogDiscovered {
                                 job_id,
                                 path: path.clone(),
-                                catalog: catalog_from_dataset(&dataset),
+                                catalog: VtuCatalog::from_dataset(&view.dataset),
                             });
                             event_tx.send(JobEvent::SourceLoaded {
                                 job_id,
@@ -1481,153 +1501,21 @@ fn handle_command(
                                 kind,
                                 opened_source: None,
                                 default_project: None,
-                                dataset,
-                                time_series,
-                                boundary_flow,
+                                dataset: Arc::new(view.dataset),
+                                time_series: None,
+                                boundary_flow: view.boundary_flow.map(Arc::new),
                                 admission: Some(Arc::new(admission)),
                                 bytes_read,
                             });
                         }
-                        Err(error) => {
-                            event_tx.send(JobEvent::Failed {
-                                job_id,
-                                revision,
-                                error,
-                            });
-                        }
-                    }
-                }
-                SourceKind::OpenFoam
-                | SourceKind::VtkHdf
-                | SourceKind::Exodus
-                | SourceKind::VtkCompatibility(_) => {
-                    let Some(format) = AdapterFormat::detect_from_path(&path) else {
-                        event_tx.send(JobEvent::Failed {
+                        Err(error) => event_tx.send(JobEvent::Failed {
                             job_id,
                             revision,
-                            error: format!("cannot detect adapter format for {}", path.display()),
-                        });
-                        return;
-                    };
-                    let config = match AdapterConfig::discover_default() {
-                        Ok(cfg) => cfg,
-                        Err(err) => {
-                            event_tx.send(JobEvent::Failed {
-                                job_id,
-                                revision,
-                                error: err.to_string(),
-                            });
-                            return;
-                        }
-                    };
-                    let inspected =
-                        match inspect_adapter(&config, format.as_str(), &path, &cancellation) {
-                            Ok(cat) => cat,
-                            Err(AdapterError::Resource(ResourceError::Cancelled)) => {
-                                event_tx.send(JobEvent::Cancelled { job_id, revision });
-                                return;
-                            }
-                            Err(err) => {
-                                event_tx.send(JobEvent::Failed {
-                                    job_id,
-                                    revision,
-                                    error: err.to_string(),
-                                });
-                                return;
-                            }
-                        };
-                    event_tx.send(JobEvent::Stage {
-                        job_id,
-                        stage: JobStage::Decoding,
-                    });
-                    if !sleep_cancellable(artificial_delay / 2, &cancellation) {
-                        event_tx.send(JobEvent::Cancelled { job_id, revision });
-                        return;
-                    }
-                    let block = inspected.default_block.or_else(|| {
-                        matches!(
-                            format,
-                            AdapterFormat::OpenFoam | AdapterFormat::OpenFoamDecomposed
-                        )
-                        .then(|| "internalMesh".to_string())
-                    });
-                    let request = AdapterRequest {
-                        format: format.as_str().to_string(),
-                        source: path.clone(),
-                        block,
-                        object_kind: None,
-                        time: inspected.times.first().copied(),
-                        fields: None,
-                        extent: None,
-                    };
-                    let authority = SourceGeneration::default();
-                    match read_adapter(
-                        &config,
-                        &request,
-                        budgets.budget(),
-                        &cancellation,
-                        &authority,
-                        authority.current(),
-                    ) {
-                        Ok(result) => {
-                            let render = match budgets.admit_estimate(
-                                SourceEstimate::from_dataset(&result.dataset),
-                                1,
-                                &path.display().to_string(),
-                            ) {
-                                Ok(render) => render,
-                                Err(error) => {
-                                    event_tx.send(JobEvent::Failed {
-                                        job_id,
-                                        revision,
-                                        error: error.to_string(),
-                                    });
-                                    return;
-                                }
-                            };
-                            let vtu_catalog = catalog_from_dataset(&result.dataset);
-                            event_tx.send(JobEvent::CatalogDiscovered {
-                                job_id,
-                                path: path.clone(),
-                                catalog: vtu_catalog,
-                            });
-                            let bytes_read = result.output_bytes;
-                            let dataset = Arc::new(result.dataset);
-                            event_tx.send(JobEvent::SourceLoaded {
-                                job_id,
-                                path,
-                                kind,
-                                opened_source: None,
-                                default_project: None,
-                                dataset,
-                                time_series: None,
-                                boundary_flow: None,
-                                admission: Some(Arc::new(render)),
-                                bytes_read,
-                            });
-                        }
-                        Err(AdapterError::Resource(ResourceError::Cancelled)) => {
-                            event_tx.send(JobEvent::Cancelled { job_id, revision });
-                        }
-                        Err(err) => {
-                            event_tx.send(JobEvent::Failed {
-                                job_id,
-                                revision,
-                                error: if matches!(
-                                    err,
-                                    AdapterError::WorkerMemory { .. }
-                                        | AdapterError::Resource(
-                                            ResourceError::TooLarge | ResourceError::Busy
-                                        )
-                                ) {
-                                    format!("refused: {err}; the current source was left unchanged")
-                                } else {
-                                    err.to_string()
-                                },
-                            });
-                        }
+                            error,
+                        }),
                     }
                 }
+                _ => unreachable!(),
             }
         }
         WorkerCommand::RunGraph {

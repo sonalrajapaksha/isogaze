@@ -128,6 +128,10 @@ pub enum OperatorError {
         "cell {cell_index} has unsupported VTK cell type {cell_type}; only VTK_HEXAHEDRON (12) is supported"
     )]
     UnsupportedCellType { cell_index: usize, cell_type: u8 },
+    #[error(
+        "Cell {cell_index} has curved edges (VTK type {cell_type}), and this filter works only on cells with straight edges"
+    )]
+    CurvedCell { cell_index: usize, cell_type: u8 },
     #[error("the operator needs tetrahedra, hexahedra, wedges or pyramids, and the mesh has none")]
     NoSolidCells,
     #[error("the operator needs lines, surfaces or solids, and the input has only points")]
