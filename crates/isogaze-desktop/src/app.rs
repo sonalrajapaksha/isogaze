@@ -2102,6 +2102,12 @@ impl DesktopApp {
                     && let Some(wf) = self.committed_workflow.clone()
                 {
                     let o = &wf.output;
+                    let (Some(surface), Some(slice), Some(contour), Some(threshold)) =
+                        (&o.surface, &o.slice, &o.contour, &o.threshold)
+                    else {
+                        self.fail_smoke(ctx, "A standard filter gave no result".to_string());
+                        return;
+                    };
                     self.smoke_saved_sig = wf.graph_signature;
                     self.smoke_exact_rev = wf.revision;
                     self.smoke_log.push(format!(
@@ -2109,22 +2115,22 @@ impl DesktopApp {
                         wf.revision,
                         wf.graph_signature,
                         o.physical_time,
-                        o.surface.total_area,
-                        o.slice.polygons.len(),
-                        o.slice.area,
-                        o.slice.area_weighted_mean(),
-                        o.contour.area,
-                        o.threshold.selected_cell_indices.len(),
+                        surface.total_area,
+                        slice.polygons.len(),
+                        slice.area,
+                        slice.area_weighted_mean(),
+                        contour.area,
+                        threshold.selected_cell_indices.len(),
                         o.history.time_weighted_mean(),
                     ));
-                    if (o.surface.total_area - 18.0).abs() > 1e-9
-                        || o.slice.polygons.len() != 8
-                        || (o.slice.area - 4.0).abs() > 1e-9
-                        || o.slice
+                    if (surface.total_area - 18.0).abs() > 1e-9
+                        || slice.polygons.len() != 8
+                        || (slice.area - 4.0).abs() > 1e-9
+                        || slice
                             .area_weighted_mean()
                             .is_none_or(|m| (m - 128.0).abs() > 1e-9)
-                        || (o.contour.area - 1.0).abs() > 1e-9
-                        || o.threshold.selected_cell_indices.len() != 8
+                        || (contour.area - 1.0).abs() > 1e-9
+                        || threshold.selected_cell_indices.len() != 8
                         || o.history
                             .time_weighted_mean()
                             .is_none_or(|m| (m - 121.75).abs() > 1e-9)
@@ -2288,7 +2294,7 @@ impl DesktopApp {
                         "step6_reopen_parity_and_preview_guard: rev={} sig_parity={} slice_mean={:?} preview_export_refused={}",
                         wf.revision,
                         parity,
-                        wf.output.slice.area_weighted_mean(),
+                        wf.output.slice.as_ref().and_then(|slice| slice.area_weighted_mean()),
                         preview_refused
                     ));
                     if !parity || !preview_refused || wf.output.quality != QualityMode::Exact {
@@ -2840,9 +2846,6 @@ impl eframe::App for DesktopApp {
             self.rebuild_render_snapshot();
         } else if actions.mark_render_dirty {
             self.render_dirty = true;
-        }
-        if actions.open_evidence {
-            self.focus_dock_pane(DockPane::VerificationReport);
         }
         if !actions.hook_actions.is_empty() {
             self.apply_hook_actions(actions.hook_actions);
@@ -4482,7 +4485,9 @@ mod tests {
         }
     }
 
-    fn collect_text_rects(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Rect)> {
+    pub(super) fn collect_text_rects(
+        shapes: &[egui::epaint::ClippedShape],
+    ) -> Vec<(String, egui::Rect)> {
         let mut out = Vec::new();
         for cs in shapes {
             collect_text_rects_from_shape(&cs.shape, &mut out);

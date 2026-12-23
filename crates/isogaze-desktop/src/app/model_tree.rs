@@ -848,11 +848,7 @@ impl DesktopTabViewer<'_> {
     }
 
     fn ui_key_answers_block(&mut self, ui: &mut egui::Ui, palette: Palette) {
-        let Some(ds) = self
-            .render_snapshot
-            .map(|s| &s.dataset)
-            .or(self.active_dataset)
-        else {
+        let Some(ds) = self.active_dataset else {
             ui.weak("Open a result to see key measurements.");
             return;
         };

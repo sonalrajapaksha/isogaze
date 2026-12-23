@@ -3,7 +3,7 @@ use std::str::FromStr;
 
 use crate::{Association, Field, NumericBuffer};
 
-use super::{FormatError, MAX_POINTS, Mesh};
+use super::{FormatError, MAX_POINTS, Mesh, without_mark};
 
 const TOKEN: FormatError = FormatError::Malformed("missing or invalid numeric value");
 const INDEX: FormatError = FormatError::Malformed("unknown point index");
@@ -353,7 +353,7 @@ pub(super) fn stl(input: &[u8]) -> Result<Mesh, FormatError> {
             return Ok(mesh);
         }
     }
-    let text = std::str::from_utf8(input)
+    let text = std::str::from_utf8(without_mark(input))
         .map_err(|_| FormatError::Malformed("invalid binary STL length"))?;
     let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
     if !lines
@@ -563,11 +563,18 @@ pub(super) fn inp(input: &str) -> Result<Mesh, FormatError> {
         let mut row = line.split(',').map(str::trim);
         if line.starts_with('*') {
             section = match row.next().unwrap_or("").to_ascii_uppercase().as_str() {
-                "*NODE" if !line.contains('=') => Section::Nodes,
                 "*NODE" => {
-                    return Err(FormatError::Unsupported(
-                        "external or parameterized INP node sections",
-                    ));
+                    let names_a_set = |attribute: &str| {
+                        attribute
+                            .split_once('=')
+                            .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case("NSET"))
+                    };
+                    if !row.all(|attribute| attribute.is_empty() || names_a_set(attribute)) {
+                        return Err(FormatError::Unsupported(
+                            "external or parameterized INP node sections",
+                        ));
+                    }
+                    Section::Nodes
                 }
                 "*ELEMENT" => {
                     let mut kind = None;
@@ -614,7 +621,12 @@ pub(super) fn inp(input: &str) -> Result<Mesh, FormatError> {
             Section::Other => continue,
             Section::Nodes => {
                 let tag = value(&mut row)?;
-                add_node(&mut mesh, &mut nodes, tag, xyz(&mut row)?)?;
+                let [x, y] = [value(&mut row)?, value(&mut row)?];
+                let z = match row.next() {
+                    None | Some("") => 0.0,
+                    Some(token) => token.parse().map_err(|_| TOKEN)?,
+                };
+                add_node(&mut mesh, &mut nodes, tag, [x, y, z])?;
             }
             Section::Elements(kind) => {
                 let _: u64 = value(&mut row)?;

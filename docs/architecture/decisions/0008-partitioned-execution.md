@@ -42,8 +42,9 @@ overlays or axes.
 The bounded protocol uses full VTU transfers. It allows eight partitions,
 dispatches at most two at once, and caps both worker messages and picture
 dimensions. Source mesh and VTU limits still apply. Quadrature terms count
-toward the worker message limit. A broken process can be restarted once
-from its request. Adaptive decomposition, ghost halo exchange, distributed
+toward the worker message limit. A request or reply over that limit of 20 MiB
+is refused at once with the limit in the message. A broken process can be
+restarted once from its request. Adaptive decomposition, ghost halo exchange, distributed
 isosurface ownership, resumable execution and cluster scheduling remain
 outside the implementation.
 

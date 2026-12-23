@@ -530,6 +530,18 @@ mod tests {
     }
 
     #[test]
+    fn the_status_strip_names_the_project_of_a_run_and_not_its_result_file() {
+        let runs = Runs::new("strip");
+        let mut app = started();
+        app.show_run(&runs.project(), runs.finish(1.0), true, None);
+        wait_desktop_idle(&mut app, 15);
+        app.status_banner = None;
+        let text = crate::app::tests::drawn_text(|ui| app.show_time_and_tasks_bars(ui, false));
+        assert!(text.contains("project.json"), "{text}");
+        assert!(!text.contains("solution.json"), "{text}");
+    }
+
+    #[test]
     fn the_same_run_is_not_read_again() {
         let runs = Runs::new("same");
         let mut app = started();

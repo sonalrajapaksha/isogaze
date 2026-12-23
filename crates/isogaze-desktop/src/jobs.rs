@@ -362,10 +362,10 @@ fn workflow_dataset<'a>(
 ) -> Option<&'a Arc<Dataset>> {
     match node.0 {
         1 => Some(source),
-        2 => Some(&outputs.surface.dataset),
-        3 => Some(&outputs.slice.dataset),
-        4 => Some(&outputs.contour.dataset),
-        5 => Some(&outputs.threshold.dataset),
+        2 => outputs.surface.as_ref().map(|output| &output.dataset),
+        3 => outputs.slice.as_ref().map(|output| &output.dataset),
+        4 => outputs.contour.as_ref().map(|output| &output.dataset),
+        5 => outputs.threshold.as_ref().map(|output| &output.dataset),
         _ => outputs.filters.get(&node)?.dataset(),
     }
 }

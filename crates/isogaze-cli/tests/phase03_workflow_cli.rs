@@ -271,7 +271,12 @@ fn execute_returns_successful_branches_and_a_nonzero_exit_for_a_failed_filter() 
         .arg(&project)
         .output()
         .unwrap();
-    assert!(!run.status.success());
+    assert_eq!(run.status.code(), Some(2));
+    let message = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        message.contains("Filter 7 (contour) failed") && message.contains("absent"),
+        "{message}"
+    );
     let result: serde_json::Value = serde_json::from_slice(&run.stdout).unwrap();
     assert_eq!(result["status"], "partial");
     let filters = result["filters"].as_array().unwrap();
@@ -291,4 +296,96 @@ fn execute_returns_successful_branches_and_a_nonzero_exit_for_a_failed_filter() 
     assert!(failed_vtu.stdout.is_empty());
     assert!(String::from_utf8_lossy(&failed_vtu.stderr).contains("absent"));
     fs::remove_dir_all(tmp).unwrap();
+}
+
+fn channel_project_with(name: &str, filters: &str) -> (PathBuf, PathBuf) {
+    let folder = temp_dir(name);
+    let project = folder.join("project.isogaze.json");
+    let chain = folder.join("filters.json");
+    fs::write(&chain, filters).unwrap();
+    let save = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+        .arg("save-project")
+        .arg(channel_pvd())
+        .arg("--out")
+        .arg(&project)
+        .arg("--filters")
+        .arg(&chain)
+        .output()
+        .unwrap();
+    assert!(
+        save.status.success(),
+        "{}",
+        String::from_utf8_lossy(&save.stderr)
+    );
+    (folder, project)
+}
+
+#[test]
+fn an_unsupported_filter_keeps_its_exit_code_when_the_project_runs() {
+    let (folder, project) = channel_project_with(
+        "unsupported",
+        r#"{"nodes":[
+        {"id":7,"input":1,"kind":"calculator","association":"cell","name":"each","formula":"1"},
+        {"id":8,"input":7,"kind":"contour","field":"each","value":1}
+    ]}"#,
+    );
+    let history = folder.join("history.csv");
+    let run = |args: &[&std::ffi::OsStr]| {
+        Command::new(env!("CARGO_BIN_EXE_isogaze"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for args in [
+        vec!["execute".as_ref(), project.as_os_str()],
+        vec![
+            "execute".as_ref(),
+            project.as_os_str(),
+            "--node-vtu".as_ref(),
+            "8".as_ref(),
+        ],
+        vec![
+            "export".as_ref(),
+            project.as_os_str(),
+            "--history-csv".as_ref(),
+            history.as_os_str(),
+        ],
+    ] {
+        let result = run(&args);
+        let message = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(3), "{args:?}: {message}");
+        assert!(
+            message.contains('8') && message.contains("'each'"),
+            "{message}"
+        );
+    }
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn removed_standard_filters_are_empty_in_the_result() {
+    let (folder, project) = channel_project_with("removed", r#"{"removed":[3,4]}"#);
+    let run = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+        .arg("execute")
+        .arg(&project)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let outputs = &serde_json::from_slice::<serde_json::Value>(&run.stdout).unwrap()["outputs"];
+    assert!(outputs["slice"].is_null() && outputs["contour"].is_null());
+    assert_eq!(outputs["surface"]["boundary_faces"], 40);
+    let export = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+        .arg("export")
+        .arg(&project)
+        .arg("--slice-csv")
+        .arg(folder.join("slice.csv"))
+        .output()
+        .unwrap();
+    assert_eq!(export.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&export.stderr).contains("slice"));
+    fs::remove_dir_all(folder).unwrap();
 }

@@ -324,6 +324,81 @@ fn a_project_keeps_its_filter_chain_and_an_older_project_still_opens() {
     assert!(length(line) > 0.5);
 }
 
+fn cube_project(chain: &FilterChain) -> (PreviewProject, isogaze_core::workflow::OpenedSource) {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu");
+    let source = open_source(&path).unwrap();
+    let mut project = default_project_for_source(&source, path.with_file_name("p.json")).unwrap();
+    chain.store(&mut project).unwrap();
+    (project, source)
+}
+
+#[test]
+fn a_standard_filter_that_the_user_removed_does_not_run_and_cannot_fail_the_project() {
+    let chain = |removed: Vec<u64>| FilterChain {
+        nodes: vec![SavedFilter {
+            id: 7,
+            input: 1,
+            operation: Operation::Surface,
+        }],
+        removed,
+        ..FilterChain::default()
+    };
+    let run = |removed: Vec<u64>| {
+        let (mut project, source) = cube_project(&chain(removed));
+        project.contour.field = "absent".into();
+        project.probe_point = [900.0; 3];
+        execute_workflow(&project, &source, 1, &CancellationToken::default())
+            .map(|outputs| outputs.graph_outputs(source.frame_dataset(0).unwrap()))
+    };
+    let outputs = run(vec![4, 6]).unwrap();
+    let ids: Vec<_> = outputs.keys().map(|id| id.0).collect();
+    assert_eq!(ids, [1, 2, 3, 5, 7]);
+    let ids: Vec<_> = run((2..=6).collect()).unwrap().into_keys().collect();
+    assert_eq!(ids, [NodeId(1), NodeId(7)]);
+    assert!(run(vec![2]).is_err());
+}
+
+#[test]
+fn a_filter_on_a_removed_standard_filter_is_refused() {
+    let (project, _) = cube_project(&FilterChain {
+        inputs: [(4, 3)].into(),
+        removed: vec![3],
+        ..FilterChain::default()
+    });
+    let error = build_workflow_graph(&project, 1, 1).unwrap_err();
+    assert!(error.to_string().contains("missing input"), "{error}");
+}
+
+#[test]
+fn a_failed_filter_is_named_with_its_reason() {
+    let filter = |id, input, operation| SavedFilter {
+        id,
+        input,
+        operation,
+    };
+    let (project, source) = cube_project(&FilterChain {
+        nodes: vec![
+            filter(
+                7,
+                1,
+                Operation::Contour {
+                    field: "absent".into(),
+                    value: 1.0,
+                },
+            ),
+            filter(8, 7, Operation::Surface),
+        ],
+        ..FilterChain::default()
+    });
+    let message = execute_workflow(&project, &source, 1, &CancellationToken::default())
+        .unwrap_err()
+        .to_string();
+    for part in ["7", "contour", "absent"] {
+        assert!(message.contains(part), "{message}");
+    }
+}
+
 #[test]
 fn a_plane_alone_cuts_geometry_and_preserves_point_vectors_and_cell_fields() {
     let operation: Operation =

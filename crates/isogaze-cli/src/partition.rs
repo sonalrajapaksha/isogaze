@@ -123,6 +123,13 @@ fn error(error: impl std::fmt::Display) -> CliError {
     CliError::invalid(error.to_string())
 }
 
+fn too_large() -> CliError {
+    error(format!(
+        "The partition message is larger than the limit of {} MiB. Use more and smaller partitions",
+        MAX_MESSAGE / (1024 * 1024)
+    ))
+}
+
 fn read<T: DeserializeOwned>(input: impl BufRead) -> Result<T, CliError> {
     let mut bytes = Vec::new();
     input
@@ -130,18 +137,22 @@ fn read<T: DeserializeOwned>(input: impl BufRead) -> Result<T, CliError> {
         .read_until(b'\n', &mut bytes)
         .map_err(error)?;
     if bytes.len() as u64 > MAX_MESSAGE {
-        return Err(error("partition message exceeds the protocol limit"));
+        return Err(too_large());
     }
     serde_json::from_slice(&bytes).map_err(error)
 }
 
-fn write(output: &mut impl Write, value: &impl Serialize) -> Result<(), CliError> {
-    let bytes = serde_json::to_vec(value).map_err(error)?;
+fn encode(value: &impl Serialize) -> Result<Vec<u8>, CliError> {
+    let mut bytes = serde_json::to_vec(value).map_err(error)?;
     if bytes.len() as u64 >= MAX_MESSAGE {
-        return Err(error("partition message exceeds the protocol limit"));
+        return Err(too_large());
     }
-    output.write_all(&bytes).map_err(error)?;
-    output.write_all(b"\n").map_err(error)?;
+    bytes.push(b'\n');
+    Ok(bytes)
+}
+
+fn write(output: &mut impl Write, message: &[u8]) -> Result<(), CliError> {
+    output.write_all(message).map_err(error)?;
     output.flush().map_err(error)
 }
 
@@ -317,9 +328,11 @@ pub(super) fn worker(parent_pipe: bool) -> Result<(), CliError> {
         })(),
         _ => Err(error("partition-local chains are limited to 64 filters")),
     };
-    let reply = response.unwrap_or_else(|failure| Reply::Failed {
+    let failed = |failure: CliError| Reply::Failed {
         error: failure.message,
-    });
+    };
+    let reply =
+        encode(&response.unwrap_or_else(failed)).or_else(|failure| encode(&failed(failure)))?;
     write(&mut io::stdout().lock(), &reply)
 }
 
@@ -362,6 +375,7 @@ fn process(part: &Partition, work: Work) -> Result<Reply, CliError> {
 
 fn attempt(part: &Partition, request: &Message) -> Result<Reply, WorkerFailure> {
     let interrupted = |error_value: io::Error| WorkerFailure::Interrupted(error(error_value));
+    let request = encode(request).map_err(WorkerFailure::Refused)?;
     let mut command = if let Some(ssh) = &part.ssh {
         let mut command = Command::new(&ssh.command[0]);
         command
@@ -383,24 +397,25 @@ fn attempt(part: &Partition, request: &Message) -> Result<Reply, WorkerFailure> 
         .spawn()
         .map_err(interrupted)?;
     let mut lifeline = child.stdin.take();
+    let mut replies = child.stdout.take().map(io::BufReader::new);
     let outcome = (|| {
         let stdin = lifeline
             .as_mut()
             .ok_or_else(|| error("worker stdin unavailable"))?;
-        write(stdin, request)?;
+        write(stdin, &request)?;
         if part.ssh.is_some() {
             drop(lifeline.take());
         }
-        let stdout = child
-            .stdout
-            .take()
+        let replies = replies
+            .as_mut()
             .ok_or_else(|| error("worker stdout unavailable"))?;
-        read::<Reply>(io::BufReader::new(stdout))
+        read::<Reply>(replies)
     })();
     if outcome.is_err() {
         let _ = child.kill();
     }
     let status = child.wait().map_err(interrupted)?;
+    drop(replies);
     match outcome {
         Ok(Reply::Failed { error: failure }) => Err(WorkerFailure::Refused(error(failure))),
         Ok(reply) if status.success() => Ok(reply),
@@ -658,4 +673,34 @@ pub(super) fn run(path: &Path) -> Result<(), CliError> {
         json!({"points": result.points.len(), "cells": result.cells.types.len(), "statistics": statistics, "surface_integrals": integrals, "local_integral": local_integral, "global_filters": global_filters})
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_that_is_too_large_is_refused_before_a_worker_starts() {
+        let part: Partition = serde_json::from_value(json!({
+            "source": "part.vtu",
+            "ssh": {"command": ["true"], "host": "host", "executable": "isogaze"},
+        }))
+        .unwrap();
+        let request = Message {
+            version: VERSION,
+            work: Work::Raster {
+                vtu: "x".repeat(MAX_MESSAGE as usize),
+                width: 1,
+                height: 1,
+            },
+        };
+        let Err(WorkerFailure::Refused(failure)) = attempt(&part, &request) else {
+            panic!("the request was sent or tried again");
+        };
+        assert!(
+            failure.message.contains("the limit of 20 MiB"),
+            "{}",
+            failure.message
+        );
+    }
 }

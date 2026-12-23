@@ -59,3 +59,27 @@ fn truncations_and_invalid_node_ids_are_rejected() {
         .replace(" -1         2 5.00000E-03", " -1        92 5.00000E-03");
     assert!(read_frd_bytes(text.as_bytes(), 1).is_err());
 }
+
+#[test]
+fn modal_and_user_header_records_do_not_stop_the_results() {
+    let plain = read_frd_bytes(ASCII, 1).unwrap();
+    let text = std::str::from_utf8(ASCII).unwrap();
+    let headers = "    1PGM                1.000000E+00\n    1PGK                2.000000E+03\n    1PHID                         -1\n    1PSUBC                         0\n    1PMODE                         1\n    1PSTEP";
+    let modal = text.replace("    1PSTEP", headers);
+    assert_eq!(read_frd_bytes(modal.as_bytes(), 1).unwrap(), plain);
+    assert!(read_frd_bytes(text.replace("    1PSTEP", "    1XSTEP").as_bytes(), 1).is_err());
+    assert!(read_frd_bytes(format!("    1PSTEP 1 1 1\n{text}").as_bytes(), 1).is_err());
+}
+
+#[test]
+fn two_modes_of_equal_frequency_stay_two_frames() {
+    let text = std::str::from_utf8(ASCII).unwrap();
+    let start = text.find("    1PSTEP").unwrap();
+    let after = start + 1 + text[start + 1..].find("    1PSTEP").unwrap();
+    let (head, block) = (&text[..start], &text[start..after]);
+    let end = " 9999\n";
+    let modes = format!(
+        "{head}    1PMODE                         1\n{block}    1PMODE                         2\n{block}{end}"
+    );
+    assert_eq!(read_frd_bytes(modes.as_bytes(), 1).unwrap().len(), 2);
+}

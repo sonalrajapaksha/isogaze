@@ -85,6 +85,18 @@ pub struct NodeFailure {
     pub filter: &'static str,
     pub reason: String,
     pub upstream: Option<NodeId>,
+    pub cause: Option<Arc<ExecutionError>>,
+}
+
+pub fn first_failure(
+    outputs: &BTreeMap<NodeId, ExecutionOutput>,
+) -> Option<(NodeId, &NodeFailure)> {
+    outputs.iter().find_map(|(&id, output)| {
+        output
+            .failure()
+            .filter(|failure| failure.upstream.is_none())
+            .map(|failure| (id, failure))
+    })
 }
 
 impl ExecutionOutput {
@@ -327,6 +339,7 @@ fn execute_nodes(
                 filter: operation_label(operation),
                 reason: format!("Input node {} did not produce a result", id.0),
                 upstream: Some(id),
+                cause: None,
             })
         } else {
             let input = parent_output
@@ -336,12 +349,13 @@ fn execute_nodes(
                 Err(error) if partial && !matches!(error, ExecutionError::Cancelled) => {
                     ExecutionOutput::Failed(NodeFailure {
                         filter: operation_label(operation),
-                        reason: match error {
+                        reason: match &error {
                             ExecutionError::Operator { source, .. } => source.to_string(),
                             ExecutionError::Flow { source, .. } => source.to_string(),
                             other => other.to_string(),
                         },
                         upstream: None,
+                        cause: Some(Arc::new(error)),
                     })
                 }
                 result => result?,

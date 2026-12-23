@@ -108,7 +108,7 @@ A formula uses field names, numbers and the position `x`, `y`, `z` or `coords`. 
 | `< <= > >= == !=`, `&&`, `\|\|`, `!` | Give 1 for true and 0 for false |
 | `sqrt abs exp ln log10 sin cos tan asin acos atan sinh cosh tanh floor ceil round sign` | Functions of one number. Angles are in radians |
 | `min max atan2 pow` | Functions of two numbers |
-| `if(condition, a, b)` | `a` where the condition is not zero |
+| `if(condition, a, b)` | `a` where the condition is not zero, `b` where it is zero, and no number where the condition is not a number |
 | `vec(a, b, c)`, `dot`, `cross`, `mag`, `unit` | Vectors |
 | `U.x`, `U.0` | One component. A field with other than one or three components needs a number |
 | `pi`, `e` | Constants |

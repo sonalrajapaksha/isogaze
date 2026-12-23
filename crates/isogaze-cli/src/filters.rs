@@ -69,10 +69,10 @@ pub(crate) fn graph_json(outputs: &GraphOutputs) -> Value {
 
 pub(crate) fn print_node_vtu(outputs: &WorkflowOutputs, node: u64) -> Result<(), CliError> {
     let dataset = match node {
-        2 => Some(&outputs.surface.dataset),
-        3 => Some(&outputs.slice.dataset),
-        4 => Some(&outputs.contour.dataset),
-        5 => Some(&outputs.threshold.dataset),
+        2 => outputs.surface.as_ref().map(|output| &output.dataset),
+        3 => outputs.slice.as_ref().map(|output| &output.dataset),
+        4 => outputs.contour.as_ref().map(|output| &output.dataset),
+        5 => outputs.threshold.as_ref().map(|output| &output.dataset),
         _ => outputs
             .filters
             .get(&NodeId(node))
@@ -98,11 +98,15 @@ pub(crate) fn partial_vtu_error(outputs: &GraphOutputs, node: u64) -> CliError {
                 .iter()
                 .find_map(|(&id, output)| output.failure().map(|failure| (id, failure)))
         });
-    CliError::invalid(match failure {
+    let code = failure
+        .and_then(|(_, failure)| failure.cause.as_deref())
+        .map_or(crate::EXIT_INVALID_INPUT, crate::classify_execution);
+    let message = match failure {
         Some((id, failure)) => format!(
             "cannot write node {node} as VTU: node {}: {}",
             id.0, failure.reason
         ),
         None => format!("cannot write node {node} as VTU: the workflow is incomplete"),
-    })
+    };
+    CliError { code, message }
 }

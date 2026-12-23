@@ -56,7 +56,9 @@ Use `isogaze convert INPUT OUTPUT` to write a dataset by file extension.
 | .off | Plain ASCII XYZ geometry with triangle or quad faces | |
 | .csv, .tsv | Unquoted numeric columns with case-insensitive X, Y and Z headers. Other columns become scalar point fields. | CSV XYZ coordinates |
 | .msh | Gmsh ASCII 2.2 and 4.1 explicit linear elements. Entity tags and result fields are discarded. | |
-| .inp | Flat Abaqus or CalculiX meshes with explicit nodes and supported linear elements. Solver definitions and sets are discarded. | |
+| .inp | Flat Abaqus or CalculiX meshes with explicit nodes and supported linear elements. Solver definitions and sets are discarded. A node without a Z value lies at Z = 0. A node section with `INPUT` or `SYSTEM` is refused. | |
+
+Text files can start with a UTF-8 byte order mark.
 
 The new native mesh readers allow up to 16 MiB per file, 500,000 points and
 2,000,000 connectivity indices. Point tables allow up to 64 columns and
@@ -92,6 +94,8 @@ records. Geometry is shared across steps. The reader exposes nodal result
 names from CalculiX, including `DISP`, `STRESS`, `TOSTRAIN` or `MESTRAIN`,
 `NDTEMP` and `FORC`. It computes `DISP magnitude`, `FORC magnitude` and
 `STRESS von Mises` as separate scalar fields. Missing nodal samples are NaN.
+Modal results open as one frame for each mode. Other `1P`
+header records are skipped.
 The supported mesh elements are linear. CalculiX reports total nodal forces
 in `FORC`; the values at constrained degrees of freedom give reactions when
 no prescribed load also acts there.

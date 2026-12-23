@@ -219,26 +219,51 @@ fn openfoam_channel_fixture_matches_analytic_geometry_fields_seams_and_history()
 
     assert_eq!(outputs.frame_index, 2);
     assert_eq!(outputs.physical_time, Some(0.75));
-    assert_eq!(outputs.surface.faces.len(), 40);
-    assert!((outputs.surface.total_area - 18.0).abs() <= TOL);
-    assert_eq!(outputs.slice.polygons.len(), 8);
-    assert!((outputs.slice.area - 4.0).abs() <= TOL);
-    assert!((outputs.slice.area_weighted_mean().unwrap() - 128.0).abs() <= TOL);
-    assert_eq!(outputs.contour.polygons.len(), 4);
-    assert!((outputs.contour.area - 1.0).abs() <= TOL);
+    assert_eq!(outputs.surface.as_ref().unwrap().faces.len(), 40);
+    assert!((outputs.surface.as_ref().unwrap().total_area - 18.0).abs() <= TOL);
+    assert_eq!(outputs.slice.as_ref().unwrap().polygons.len(), 8);
+    assert!((outputs.slice.as_ref().unwrap().area - 4.0).abs() <= TOL);
+    assert!(
+        (outputs
+            .slice
+            .as_ref()
+            .unwrap()
+            .area_weighted_mean()
+            .unwrap()
+            - 128.0)
+            .abs()
+            <= TOL
+    );
+    assert_eq!(outputs.contour.as_ref().unwrap().polygons.len(), 4);
+    assert!((outputs.contour.as_ref().unwrap().area - 1.0).abs() <= TOL);
     assert_eq!(
-        outputs.threshold.selected_cell_indices,
+        outputs.threshold.as_ref().unwrap().selected_cell_indices,
         vec![1, 2, 5, 6, 9, 10, 13, 14]
     );
 
     // Probe preserves Point vs Cell association and dtypes for both p and U.
-    let probed_pt_p = outputs.probe.field(Association::Point, "p").unwrap();
+    let probed_pt_p = outputs
+        .probe
+        .as_ref()
+        .unwrap()
+        .field(Association::Point, "p")
+        .unwrap();
     assert_eq!(probed_pt_p.source_dtype, VtkDtype::Float64);
     assert!((probed_pt_p.values[0] - 128.0).abs() <= TOL);
-    let probed_pt_u = outputs.probe.field(Association::Point, "U").unwrap();
+    let probed_pt_u = outputs
+        .probe
+        .as_ref()
+        .unwrap()
+        .field(Association::Point, "U")
+        .unwrap();
     assert_eq!(probed_pt_u.source_dtype, VtkDtype::Float32);
     assert_eq!(probed_pt_u.values, vec![3.0, 0.0, 0.0]);
-    let probed_cell_u = outputs.probe.field(Association::Cell, "U").unwrap();
+    let probed_cell_u = outputs
+        .probe
+        .as_ref()
+        .unwrap()
+        .field(Association::Cell, "U")
+        .unwrap();
     assert_eq!(probed_cell_u.source_dtype, VtkDtype::Float32);
     assert_eq!(probed_cell_u.values, vec![1.6875, 0.0, 0.0]);
 
