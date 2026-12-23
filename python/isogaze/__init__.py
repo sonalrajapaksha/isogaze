@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import queue
 import shutil
 import subprocess
 import tempfile
@@ -22,7 +23,11 @@ class Session:
             stdout=subprocess.PIPE,
             text=True,
             encoding="utf-8",
+            start_new_session=os.name == "posix",
         )
+        self._replies = queue.SimpleQueue()
+        self._reader = threading.Thread(target=self._read_replies, daemon=True)
+        self._reader.start()
         self._id = 0
         self._active = None
         self._generation = None
@@ -49,7 +54,41 @@ class Session:
                 self._process.kill()
                 self._process.wait()
             finally:
-                self._process.stdout.close()
+                self._reader.join(timeout=2)
+                if not self._reader.is_alive():
+                    self._process.stdout.close()
+
+    def _read_replies(self):
+        try:
+            for line in self._process.stdout:
+                self._replies.put(line)
+        except (OSError, ValueError):
+            pass
+        self._replies.put("")
+
+    def _send(self, message):
+        try:
+            self._process.stdin.write(json.dumps(message, allow_nan=False) + "\n")
+            self._process.stdin.flush()
+        except OSError as error:
+            raise IsogazeError("the Isogaze process closed the connection") from error
+        except KeyboardInterrupt:
+            self._process.kill()
+            raise
+
+    def _receive(self):
+        while True:
+            response = self._replies.get()
+            if not response:
+                self._replies.put("")
+                raise IsogazeError("the Isogaze process ended without a response")
+            result = json.loads(response)
+            answered = result.get("id")
+            if isinstance(answered, int) and answered < self._id:
+                continue
+            if result.get("version") != 1 or answered not in (None, self._id):
+                raise IsogazeError("unexpected response from Isogaze")
+            return result
 
     def _request(self, op, **payload):
         with self._lock:
@@ -57,17 +96,8 @@ class Session:
                 raise IsogazeError("session is closed")
             self._id += 1
             message = {"version": 1, "id": self._id, "op": op, **payload}
-            try:
-                self._process.stdin.write(json.dumps(message, allow_nan=False) + "\n")
-                self._process.stdin.flush()
-                response = self._process.stdout.readline()
-            except (BrokenPipeError, OSError) as error:
-                raise IsogazeError("the Isogaze process closed the connection") from error
-            if not response:
-                raise IsogazeError("the Isogaze process ended without a response")
-            result = json.loads(response)
-            if result.get("version") != 1 or result.get("id") not in (None, self._id):
-                raise IsogazeError("unexpected response from Isogaze")
+            self._send(message)
+            result = self._receive()
             if "error" in result:
                 raise IsogazeError(result["error"])
             return result["result"]
@@ -77,7 +107,13 @@ class Session:
 
     def open(self, path, *, frame=0):
         with self._lock:
-            result = self._request("open", path=os.fspath(path), frame=frame)
+            previous = self._generation, self._active
+            self._generation = self._active = None
+            try:
+                result = self._request("open", path=os.fspath(path), frame=frame)
+            except IsogazeError:
+                self._generation, self._active = previous
+                raise
             self._generation = result["generation"]
             self._active = None
             return Chain(self, self._generation, ())
@@ -92,6 +128,7 @@ class Session:
         if chain._generation != self._generation:
             raise IsogazeError("this chain belongs to an earlier source")
         if chain._filters and self._active != chain._filters:
+            self._active = None
             self._request("apply", generation=chain._generation, filters=chain._filters)
             self._active = chain._filters
         return chain._filters[-1]["id"] if chain._filters else 1

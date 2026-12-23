@@ -1,6 +1,13 @@
+import hashlib
 import os
 import shutil
+import signal
+import stat
+import struct
 import subprocess
+import sys
+import threading
+import time
 from pathlib import Path
 import tempfile
 import unittest
@@ -122,6 +129,94 @@ class Scripting(unittest.TestCase):
                 results = replay_macro(session, {"version": 1, "steps": [{"source": str(CUBE), "filters": filters}]})
                 self.assertEqual([node["node"] for node in results[0]], [7, 8, 9, 10, 11, 12, 13])
                 self.assertAlmostEqual(results[0][4]["measures"]["integral of point pressure"][0], 135)
+
+    def test_picture_names_its_source_and_field(self):
+        with Session(CLI) as session, tempfile.TemporaryDirectory() as temp:
+            picture = Path(temp) / "view.png"
+            session.open(CUBE).save_picture(picture, width=64, height=48)
+            entries = png_text(picture)
+            self.assertEqual(entries["Isogaze-Source-SHA256"], hashlib.sha256(CUBE.read_bytes()).hexdigest())
+            self.assertEqual(entries["Isogaze-Field"], "pressure")
+            self.assertEqual(entries["Isogaze-Association"], "point")
+
+    @unittest.skipIf(os.name == "nt", "the slow program is a POSIX script")
+    def test_an_interrupted_request_does_not_shift_later_replies(self):
+        with tempfile.TemporaryDirectory() as temp:
+            slow = Path(temp) / "isogaze"
+            slow.write_text(SLOW_PROGRAM.format(python=sys.executable))
+            slow.chmod(slow.stat().st_mode | stat.S_IXUSR)
+            with Session(slow) as session:
+                for op in ("read_report", "filter_schema"):
+                    timer = threading.Timer(0.3, os.kill, (os.getpid(), signal.SIGINT))
+                    timer.start()
+                    with self.assertRaises(KeyboardInterrupt):
+                        session._request(op, slow=True)
+                    timer.join()
+                self.assertEqual(session.filter_schema(), 4)
+                time.sleep(0.2)
+                self.assertEqual(session.filter_schema(), 5)
+
+    @unittest.skipIf(os.name == "nt", "process groups are a POSIX feature")
+    def test_an_interrupt_of_the_whole_group_keeps_the_program(self):
+        script = (
+            "import os, signal, sys\n"
+            "from isogaze import Session\n"
+            "with Session(sys.argv[1]) as session:\n"
+            "    session.filter_schema()\n"
+            "    try:\n"
+            "        os.killpg(0, signal.SIGINT)\n"
+            "        signal.pause()\n"
+            "    except KeyboardInterrupt:\n"
+            "        pass\n"
+            "    session.filter_schema()\n"
+            "    print('alive')\n"
+        )
+        ended = subprocess.run(
+            [sys.executable, "-c", script, os.fspath(CLI)],
+            capture_output=True, text=True, start_new_session=True,
+            cwd=Path(__file__).resolve().parent,
+        )
+        self.assertEqual(ended.stdout.strip(), "alive", ended.stderr)
+
+    def test_an_interrupted_filter_run_is_applied_again(self):
+        with Session(CLI) as session:
+            source = session.open(CUBE)
+            surface = source.filter("surface")
+            self.assertEqual(surface.describe()["cells"], 6)
+            request = session._request
+
+            def interrupted(op, **payload):
+                request(op, **payload)
+                raise KeyboardInterrupt
+
+            session._request = interrupted
+            with self.assertRaises(KeyboardInterrupt):
+                source.filter("integrate").describe()
+            session._request = request
+            self.assertEqual(surface.describe()["cells"], 6)
+
+
+SLOW_PROGRAM = """#!{python}
+import json, signal, sys, time
+signal.signal(signal.SIGINT, signal.SIG_IGN)
+for line in sys.stdin:
+    request = json.loads(line)
+    if request.get("slow"):
+        time.sleep(0.6)
+    print(json.dumps({{"version": 1, "id": request["id"], "result": request["id"]}}), flush=True)
+"""
+
+
+def png_text(path):
+    data = path.read_bytes()
+    entries, at = {}, 8
+    while at < len(data):
+        length, = struct.unpack(">I", data[at:at + 4])
+        if data[at + 4:at + 8] == b"tEXt":
+            key, value = data[at + 8:at + 8 + length].split(b"\0")
+            entries[key.decode()] = value.decode("latin-1")
+        at += length + 12
+    return entries
 
 
 if __name__ == "__main__":
