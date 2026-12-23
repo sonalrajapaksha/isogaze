@@ -1,6 +1,9 @@
 use super::chrome::{panel_palette, ui_control};
 use super::*;
-use crate::design::{Calibration, ControlKind, Metrics};
+use crate::design::{
+    Calibration, ControlKind, ControlState, Icon, Metrics, Theme, TrustState, ViewportBackground,
+    icon_label_button, paint_trust_line,
+};
 
 impl DesktopTabViewer<'_> {
     pub(super) fn ui_viewport(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -94,8 +97,17 @@ impl DesktopTabViewer<'_> {
 
             ui.separator();
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                if ui_control(ui, "Slice", ControlKind::Key, true).clicked() {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                if icon_label_button(
+                    ui,
+                    Icon::Slice,
+                    "Slice",
+                    palette,
+                    ControlKind::Key,
+                    ControlState::Ready,
+                )
+                .clicked()
+                {
                     self.actions.add_filter = Some("slice");
                 }
                 let selected = self.outline.selected_node_ref();
@@ -117,16 +129,47 @@ impl DesktopTabViewer<'_> {
                                 .iter()
                                 .any(|kind| matches!(kind, 10 | 12..=14))
                     });
-                if ui_control(ui, "Streamlines", ControlKind::Key, can_trace).clicked() {
+                if icon_label_button(
+                    ui,
+                    Icon::Streamlines,
+                    "Streamlines",
+                    palette,
+                    ControlKind::Key,
+                    if can_trace {
+                        ControlState::Ready
+                    } else {
+                        ControlState::Disabled
+                    },
+                )
+                .clicked()
+                {
                     if !rerun {
                         self.actions.add_filter = Some("streamlines");
                     }
                     self.actions.run_quality = Some(RenderQuality::Exact);
                 }
-                if ui_control(ui, "Reset [R]", ControlKind::Key, true).clicked() {
+                if icon_label_button(
+                    ui,
+                    Icon::FitView,
+                    "Reset [R]",
+                    palette,
+                    ControlKind::Key,
+                    ControlState::Ready,
+                )
+                .clicked()
+                {
                     self.actions.reset_camera = true;
                 }
-                if ui_control(ui, "Pick [P]", ControlKind::Key, true).clicked() {
+                if icon_label_button(
+                    ui,
+                    Icon::Probe,
+                    "Pick [P]",
+                    palette,
+                    ControlKind::Key,
+                    ControlState::Ready,
+                )
+                .clicked()
+                {
                     self.actions.pick_position = Some([0.5, 0.5]);
                 }
             });
@@ -145,6 +188,28 @@ impl DesktopTabViewer<'_> {
                     };
                     self.actions.mark_render_dirty = true;
                 }
+                ui.separator();
+                ui.label(
+                    egui::RichText::new("Background")
+                        .small()
+                        .color(palette.secondary),
+                );
+                ui.horizontal(|ui| {
+                    for bg in ViewportBackground::ALL {
+                        let selected = *self.viewport_background == bg;
+                        let resp = ui.selectable_label(selected, bg.label());
+                        label_accesskit_node(
+                            ctx,
+                            resp.id,
+                            &format!("3D background: {}", bg.label()),
+                        );
+                        if resp.clicked() {
+                            *self.viewport_background = bg;
+                            self.actions.mark_render_dirty = true;
+                        }
+                    }
+                });
+                ui.separator();
                 if ui
                     .checkbox(self.show_velocity_glyphs, "Glyphs [G]")
                     .changed()
@@ -180,31 +245,28 @@ impl DesktopTabViewer<'_> {
             })
             .on_hover_text(format!("Sampling stride: {stride}"));
             if self.showing_last_completed {
-                ui.colored_label(palette.accent, "Last completed run");
+                ui.colored_label(palette.caution, "Last completed run");
             } else if self.is_stale {
-                ui.colored_label(palette.accent, "VIEW OUT OF DATE")
+                ui.colored_label(palette.caution, "Out of date")
                     .on_hover_text(format!(
                         "Showing committed rev {} (pending {} / draft)",
                         self.committed_outputs.map_or(0, |s| s.revision),
                         self.requested_quality.label(),
                     ));
             }
-            match self.software_reason {
-                None if self.wgpu_available => {
-                    ui.weak("Graphics card")
-                        .on_hover_text(self.wgpu_adapter_summary);
-                }
-                reason => {
-                    ui.colored_label(palette.accent, "Drawn by the processor")
-                        .on_hover_text(reason.unwrap_or("No graphics card is available"));
-                }
+            if let Some(reason) = self.software_reason {
+                ui.colored_label(palette.caution, "Software renderer")
+                    .on_hover_text(reason);
+            } else if !self.wgpu_available {
+                ui.colored_label(palette.caution, "Software renderer")
+                    .on_hover_text("No graphics adapter available");
             }
             if let Some(stats) = self
                 .render_snapshot
                 .and_then(|snapshot| snapshot.field_stats.as_ref())
             {
                 if stats.is_constant {
-                    ui.colored_label(palette.accent, "Constant range");
+                    ui.colored_label(palette.caution, "Constant range");
                 }
                 if stats.non_finite_count > 0 {
                     ui.colored_label(palette.fault, format!("NaN/Inf={}", stats.non_finite_count));
@@ -240,23 +302,39 @@ impl DesktopTabViewer<'_> {
                 && resp.rect.width() >= 240.0
                 && resp.rect.height() >= 120.0
             {
-                let origin = resp.rect.right_bottom() - egui::vec2(224.0, 86.0);
-                let box_rect = egui::Rect::from_min_size(origin, egui::vec2(210.0, 72.0));
+                let origin = resp.rect.right_bottom() - egui::vec2(226.0, 88.0);
+                let box_rect = egui::Rect::from_min_size(origin, egui::vec2(214.0, 76.0));
                 let painter = ui.painter_at(resp.rect);
-                painter.rect_filled(box_rect, 0, palette.panel);
-                let left = origin.x + 10.0;
+                painter.rect(
+                    box_rect,
+                    Metrics::CORNER,
+                    palette.panel,
+                    egui::Stroke::new(1.0, palette.divider),
+                    egui::StrokeKind::Inside,
+                );
+                let left = origin.x + 12.0;
                 let width = 190.0;
-                let mut font = egui::TextStyle::Monospace.resolve(ui.style());
-                font.size = 12.0;
+                let mut title_font = egui::TextStyle::Body.resolve(ui.style());
+                title_font.size = Metrics::BODY;
+                let mut mono_font = egui::TextStyle::Monospace.resolve(ui.style());
+                mono_font.size = Metrics::CAPTION;
+                let unit = crate::render::field_unit(&stats.field_name);
+                let heading = match unit {
+                    Some(unit) => format!(
+                        "{} ({unit})",
+                        crate::review_text::readable_parameter(&stats.field_name, Some(unit))
+                    ),
+                    None => crate::review_text::readable_name(&stats.field_name),
+                };
                 painter.text(
-                    origin + egui::vec2(10.0, 4.0),
+                    origin + egui::vec2(12.0, 6.0),
                     egui::Align2::LEFT_TOP,
-                    &stats.field_name,
-                    font.clone(),
+                    heading,
+                    title_font,
                     palette.ink,
                 );
                 painter.text(
-                    origin + egui::vec2(10.0, 19.0),
+                    origin + egui::vec2(12.0, 22.0),
                     egui::Align2::LEFT_TOP,
                     format!(
                         "{} · {}",
@@ -265,29 +343,37 @@ impl DesktopTabViewer<'_> {
                         } else {
                             "Linear"
                         },
-                        crate::render::field_unit(&stats.field_name).unwrap_or(
-                            match stats.association {
-                                Association::Point => "Point values",
-                                Association::Cell => "Cell values",
-                            }
-                        )
+                        match stats.association {
+                            Association::Point => "Point",
+                            Association::Cell => "Cell",
+                        }
                     ),
-                    font.clone(),
+                    mono_font.clone(),
                     palette.secondary,
                 );
-                for index in 0..24 {
-                    let t = index as f64 / 23.0;
+                let bar_rect = egui::Rect::from_min_size(
+                    egui::pos2(left, origin.y + 39.0),
+                    egui::vec2(width, 8.0),
+                );
+                for index in 0..32 {
+                    let t = index as f64 / 31.0;
                     let rgb = snap.scalar_color(snap.color_domain.value(t));
-                    let start = left + width * index as f32 / 24.0;
+                    let start = left + width * index as f32 / 32.0;
                     painter.rect_filled(
                         egui::Rect::from_min_size(
-                            egui::pos2(start, origin.y + 38.0),
-                            egui::vec2(width / 24.0, 7.0),
+                            egui::pos2(start, bar_rect.top()),
+                            egui::vec2(width / 32.0 + 0.5, bar_rect.height()),
                         ),
                         0,
                         egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]),
                     );
                 }
+                painter.rect_stroke(
+                    bar_rect,
+                    0,
+                    egui::Stroke::new(1.0, palette.divider),
+                    egui::StrokeKind::Outside,
+                );
                 let pick = self
                     .last_pick
                     .as_ref()
@@ -298,7 +384,7 @@ impl DesktopTabViewer<'_> {
                     .and_then(|pick| pick.field_value_f64)
                     .filter(|value| value.is_finite());
                 let axis = egui::Rect::from_min_size(
-                    egui::pos2(left, origin.y + 47.0),
+                    egui::pos2(left, origin.y + 49.0),
                     egui::vec2(width, 24.0),
                 );
                 let [min, max] = snap.color_domain.range;
@@ -310,7 +396,25 @@ impl DesktopTabViewer<'_> {
                         .map(|value| snap.color_domain.fraction(value) as f32)
                         .unwrap_or(f32::NAN),
                 )
-                .paint(&painter, axis, palette, &[&labels[0], &labels[1]], font);
+                .paint(
+                    &painter,
+                    axis,
+                    palette,
+                    &[&labels[0], &labels[1]],
+                    mono_font,
+                );
+
+                if resp.rect.width() >= 420.0 {
+                    let trust_state = self.viewport_trust_state();
+                    let trust_anchor =
+                        egui::pos2(box_rect.left() - Metrics::GAP, box_rect.bottom());
+                    let max_trust_width = (box_rect.left() - resp.rect.left() - 96.0).max(120.0);
+                    if paint_trust_line(ui, trust_anchor, max_trust_width, trust_state, palette)
+                        .clicked()
+                    {
+                        self.actions.open_evidence = true;
+                    }
+                }
             }
             if let Some(world) = self.chart_panel.marker(self.source_path)
                 && let Some(snapshot) = self.render_snapshot
@@ -329,11 +433,16 @@ impl DesktopTabViewer<'_> {
             }
             let [width, height] = tex.size;
             if width >= 80 && height >= 80 {
+                let design_theme = if ui.visuals().dark_mode {
+                    Theme::Dark
+                } else {
+                    Theme::Light
+                };
                 let (_, axes) = crate::render::axis_markers(
                     self.camera,
                     width,
                     height,
-                    !ui.visuals().dark_mode,
+                    self.viewport_background.is_light(design_theme),
                 );
                 let mut font = egui::TextStyle::Monospace.resolve(ui.style());
                 font.size = Metrics::CAPTION;
@@ -388,6 +497,36 @@ impl DesktopTabViewer<'_> {
             ui.centered_and_justified(|ui| {
                 ui.label("Open a .vtu or .pvd dataset to render pressure / velocity fields");
             });
+        }
+    }
+
+    fn viewport_trust_state(&self) -> TrustState<'_> {
+        if self.showing_last_completed {
+            return TrustState::OutOfDate("last completed run");
+        }
+        if self.is_stale {
+            return TrustState::OutOfDate("inputs changed");
+        }
+        let Some(shown) = &self.verification_panel.shown else {
+            return TrustState::NotChecked("");
+        };
+        match (&shown.currency, &shown.report) {
+            (isogaze_pipeline::ResultCurrency::Current, Ok(report)) => match report.verdict {
+                isogaze_verify::Verdict::Pass => TrustState::CheckedCurrent,
+                isogaze_verify::Verdict::Fail => TrustState::Failed("verification failed"),
+                isogaze_verify::Verdict::Warn => TrustState::OutOfDate("verification warnings"),
+                isogaze_verify::Verdict::NotApplicable => TrustState::NotChecked("no checks apply"),
+            },
+            (isogaze_pipeline::ResultCurrency::OutOfDate(reason), _) => {
+                TrustState::OutOfDate(reason.as_str())
+            }
+            (isogaze_pipeline::ResultCurrency::Unknown(reason), _) => {
+                TrustState::NotChecked(reason.as_str())
+            }
+            (isogaze_pipeline::ResultCurrency::NoPipeline, _) => {
+                TrustState::NotChecked("no pipeline")
+            }
+            (_, Err(_)) => TrustState::NotChecked("report unreadable"),
         }
     }
 }

@@ -17,19 +17,21 @@ impl Tone {
         let palette = crate::design::Palette::for_ui(ui);
         match self {
             Self::Good => palette.pass,
-            Self::Caution => palette.accent,
+            Self::Caution => palette.caution,
             Self::Bad => palette.fault,
-            Self::Info | Self::Neutral => palette.secondary,
+            Self::Info => palette.accent,
+            Self::Neutral => palette.secondary,
         }
     }
 
     pub fn color(self) -> Color32 {
+        let palette = crate::design::Theme::Dark.palette();
         match self {
-            Self::Good => Color32::from_rgb(95, 200, 130),
-            Self::Caution => Color32::from_rgb(245, 190, 70),
-            Self::Bad => Color32::from_rgb(240, 100, 100),
-            Self::Info => Color32::from_rgb(100, 185, 250),
-            Self::Neutral => Color32::from_rgb(160, 165, 175),
+            Self::Good => palette.pass,
+            Self::Caution => palette.caution,
+            Self::Bad => palette.fault,
+            Self::Info => palette.accent,
+            Self::Neutral => palette.secondary,
         }
     }
 }

@@ -120,18 +120,17 @@ impl DesktopTabViewer<'_> {
                 self.colormap.preset.label()
             })
             .show_ui(ui, |ui| {
+                let palette = super::chrome::panel_palette(ui);
                 for preset in ColorMap::ALL {
-                    if ui
-                        .selectable_label(
-                            self.colormap.custom.is_none() && self.colormap.preset == preset,
-                            preset.label(),
-                        )
-                        .clicked()
-                    {
-                        self.colormap.preset = preset;
-                        self.colormap.custom = None;
-                        self.actions.rebuild_snapshot = true;
-                    }
+                    let selected = self.colormap.custom.is_none() && self.colormap.preset == preset;
+                    ui.horizontal(|ui| {
+                        paint_colormap_swatch(ui, preset, palette);
+                        if ui.selectable_label(selected, preset.label()).clicked() {
+                            self.colormap.preset = preset;
+                            self.colormap.custom = None;
+                            self.actions.rebuild_snapshot = true;
+                        }
+                    });
                 }
             })
             .response;
@@ -368,4 +367,30 @@ impl ColorEditor {
             ui.label(&self.message);
         }
     }
+}
+
+fn paint_colormap_swatch(ui: &mut egui::Ui, preset: ColorMap, palette: crate::design::Palette) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(36.0, 10.0), egui::Sense::hover());
+    let painter = ui.painter();
+    let mut transfer = ColorTransfer::default();
+    transfer.preset = preset;
+    let domain = transfer.domain(Some([0.0, 1.0]), None);
+    let steps = 12;
+    for i in 0..steps {
+        let t = i as f64 / (steps - 1) as f64;
+        let rgb = transfer.lookup(t, domain);
+        let x0 = rect.left() + rect.width() * i as f32 / steps as f32;
+        let w = rect.width() / steps as f32 + 0.5;
+        painter.rect_filled(
+            egui::Rect::from_min_size(egui::pos2(x0, rect.top()), egui::vec2(w, rect.height())),
+            0,
+            egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]),
+        );
+    }
+    painter.rect_stroke(
+        rect,
+        0,
+        egui::Stroke::new(1.0, palette.divider),
+        egui::StrokeKind::Inside,
+    );
 }
