@@ -197,6 +197,10 @@ impl CliError {
     fn from_workflow(error: WorkflowError) -> Self {
         match error {
             WorkflowError::Cancelled => Self::cancelled("workflow cancelled"),
+            WorkflowError::SourceChanged { .. } => Self {
+                code: EXIT_RUNTIME_IO,
+                message: error.to_string(),
+            },
             WorkflowError::UnsupportedSourceExtension { .. } => Self {
                 code: EXIT_UNSUPPORTED,
                 message: error.to_string(),

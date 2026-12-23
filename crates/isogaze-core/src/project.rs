@@ -559,6 +559,12 @@ impl PreviewProject {
 }
 
 impl LoadedProject {
+    pub fn with_opened_source(mut self, sha256: &str) -> Self {
+        self.observed_source_sha256 = sha256.to_owned();
+        self.source_fingerprint_matches = sha256 == self.project.source_sha256;
+        self
+    }
+
     /// Enforces that the resolved source still matches the SHA-256 recorded in the project.
     pub fn verify_source_fingerprint(&self) -> Result<(), ProjectError> {
         if self.source_fingerprint_matches {

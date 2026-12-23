@@ -72,15 +72,18 @@ struct Record {
 
 impl DecidedProposal {
     fn after(mut self, earlier: Vec<Self>) -> Self {
-        for other in earlier {
-            self.warnings.push(format!(
-                "Finished the interrupted decision on proposal {}: {}",
-                other.proposal.id,
-                other.proposal.status.name()
-            ));
-            self.warnings.extend(other.warnings);
-        }
+        self.warnings
+            .extend(earlier.into_iter().flat_map(Self::finished_messages));
         self
+    }
+
+    pub(crate) fn finished_messages(self) -> impl Iterator<Item = String> {
+        let finished = format!(
+            "Finished the interrupted decision on proposal {}: {}",
+            self.proposal.id,
+            self.proposal.status.name()
+        );
+        std::iter::once(finished).chain(self.warnings)
     }
 }
 
@@ -406,7 +409,11 @@ impl ProposalStore {
                 continue;
             }
             let mut audit = Audit::open(&self.manifest, ProposalAction::Recover, &proposal.id)
-                .map_err(ProposalError::Journal)?;
+                .map_err(|source| ProposalError::DecisionNotJournaled {
+                    id: proposal.id.clone(),
+                    state: proposal.status.name(),
+                    source,
+                })?;
             if approved {
                 finished.push(self.finish(record, &mut audit)?);
             } else {

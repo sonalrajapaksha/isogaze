@@ -1085,6 +1085,41 @@ fn the_command_in_a_conflict_works_for_any_project_path() {
 }
 
 #[test]
+fn a_blocked_journal_does_not_deny_a_stored_decision() {
+    for (interrupted, state) in [(false, "rejected"), (true, "approved")] {
+        let fixture = Fixture::new();
+        let proposal = fixture.submit(resize()).unwrap();
+        if interrupted {
+            fixture.interrupt(&proposal, 1);
+        } else {
+            let mut record = fixture.store.record(&proposal.id).unwrap();
+            record.proposal.status = ProposalState::Rejected {
+                decision: decision("A. Engineer", Some("Because")).unwrap(),
+            };
+            record.unjournaled = true;
+            fixture.store.save(&record).unwrap();
+        }
+        let journal = AgentJournal::path_for(&fixture.store.manifest);
+        let held = fs::read(&journal).unwrap_or_default();
+        let _ = fs::remove_file(&journal);
+        fs::create_dir(&journal).unwrap();
+        let stored = fixture.store.read(&proposal.id).unwrap();
+        let blocked = crate::recover_pipeline_project(&fixture.store.manifest, &[]).unwrap();
+        let shown = blocked.failures[0].to_string();
+        assert!(!shown.contains("nothing was decided"), "{shown}");
+        let expected = format!("decision on proposal {} is stored as {state}", proposal.id);
+        assert!(shown.contains(&expected), "{shown}");
+        assert_eq!(fixture.store.read(&proposal.id).unwrap(), stored);
+
+        fs::remove_dir(&journal).unwrap();
+        fs::write(&journal, held).unwrap();
+        let recovered = crate::recover_pipeline_project(&fixture.store.manifest, &[]).unwrap();
+        assert!(recovered.failures.is_empty());
+        assert!(!fixture.store.has_unfinished().unwrap());
+    }
+}
+
+#[test]
 fn project_recovery_adds_a_decision_that_missed_the_journal() {
     let fixture = Fixture::new();
     let proposal = fixture.submit(resize()).unwrap();

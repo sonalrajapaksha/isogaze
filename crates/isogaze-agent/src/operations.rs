@@ -580,9 +580,12 @@ pub(crate) fn export(
     loaded
         .verify_source_fingerprint()
         .map_err(ToolError::project)?;
-    let path = &loaded.project_path;
     let (source, _lease) =
         open_source_admitted(&loaded.resolved_source_path, budget).map_err(ToolError::workflow)?;
+    let loaded = loaded.with_opened_source(source.sha256());
+    loaded
+        .verify_source_fingerprint()
+        .map_err(ToolError::project)?;
     let out = execute_workflow(&loaded.project, &source, 1, token).map_err(ToolError::workflow)?;
     let export_bytes = export_bound(&out, args.format);
     let _export = budget
@@ -595,6 +598,7 @@ pub(crate) fn export(
             "agent export",
         )
         .map_err(ToolError::admission)?;
+    let path = &loaded.project_path;
     let project = &loaded.project;
     let sha = &loaded.observed_source_sha256;
     let dest = args.destination;

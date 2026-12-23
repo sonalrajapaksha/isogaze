@@ -75,7 +75,7 @@ Approval works in this order:
 3. Rename each new file over its target.
 4. Store the final state, then add the journal entry. After a crash between the two, recovery adds the missing entry. It first checks that the last 4 MB of the journal do not hold it yet. If more than 4 MB were written after an entry, or the journal was moved away, the entry can appear a second time.
 
-After a crash, the next `isogaze run`, `isogaze project recover`, relink, approval or rejection finishes the work before it uses the design. `isogaze accept-mesh` does the same. `isogaze project safe-open` only shows it. A decision that finishes the work of another proposal says so in its warnings. A decision is refused while another process writes the project, for example during a run. A file whose staged copy is gone counts as replaced.
+After a crash, the next `isogaze run`, `isogaze project recover`, relink, approval or rejection finishes the work before it uses the design. `isogaze accept-mesh` does the same. `isogaze project safe-open` only shows it. A decision that finishes the work of another proposal says so in its warnings. A decision is refused while another process writes the project, for example during a run. A file whose staged copy is gone counts as replaced. A relink that finished an approval says so under `warnings`, or in the error message if the relink itself is refused.
 
 | Found after the crash | Result |
 | --- | --- |

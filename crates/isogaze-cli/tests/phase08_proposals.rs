@@ -761,6 +761,10 @@ fn a_relink_finishes_a_killed_approval_before_it_compares_the_input() {
     let relink = ["--input", "case", "--target", old.to_str().unwrap()];
     let (code, refused) = killed.design.project("relink", &relink);
     assert_eq!(code, Some(6), "{refused}");
+    assert!(
+        refused.to_string().contains("proposal p-0001: applied"),
+        "{refused}"
+    );
     killed.require_settled("applied", &killed.after);
 }
 
@@ -771,7 +775,12 @@ fn a_source_relink_and_a_mesh_review_finish_a_killed_approval_first() {
     let relink = ["--input", "source", "--target", source.to_str().unwrap()];
     let (code, linked) = killed.design.project("relink", &relink);
     assert_eq!(code, Some(0), "{linked}");
+    let finished = json!(["Finished the interrupted decision on proposal p-0001: applied"]);
+    assert_eq!(linked["warnings"], finished, "{linked}");
     killed.require_settled("applied", &killed.after);
+    let (code, linked) = killed.design.project("relink", &relink);
+    assert_eq!(code, Some(0), "{linked}");
+    assert!(linked.get("warnings").is_none(), "{linked}");
 
     let killed = Killed::approval_with(1..3);
     let (accepted, shown) = terminal::converse(

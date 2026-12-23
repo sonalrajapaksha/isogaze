@@ -429,6 +429,13 @@ fn from_durability(error: PipelineDurabilityError) -> CliError {
         | PipelineDurabilityError::Relink(isogaze_core::relink::RelinkError::Journal(err)) => {
             return from_journal(err);
         }
+        PipelineDurabilityError::AfterFinishedApproval { finished, source } => {
+            let refused = from_durability(*source);
+            return CliError {
+                message: format!("{}. {}", refused.message, finished.join(". ")),
+                ..refused
+            };
+        }
         _ => EXIT_INVALID_INPUT,
     };
     CliError {

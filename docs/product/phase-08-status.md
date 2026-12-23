@@ -265,6 +265,20 @@ An independent review of `6e131aa..0afd0b5` found these defects. Unless a row sa
 | Low | `project recover` did not add a missing journal entry if no approval was interrupted. A decision finished another approval without a message, and a conflict of another proposal was journaled as an interruption of the reviewed one. The command in a conflict message failed for a path with a space or an apostrophe | Fixed |
 | Low | The journal entry of a decision was not synced before the record said that it was there. Found by reading, without a test | Synced |
 
+### Check of the merged design
+
+The check of the merged branch found these defects. A test failed before each change.
+
+| Severity | Defect | Change |
+| --- | --- | --- |
+| Medium | An autosaved version opened on a changed dataset without a warning | The warning compares the project with the dataset that was read, for every way to open a project |
+| Medium | If a dataset was replaced while it was opened, the recorded SHA-256 could belong to other values. A collection of several files had the same defect, and so did the hash in a project run | The files are compared before and after the read. Isogaze reads again, or refuses |
+| Low | A value picked while a new time step was computed stayed on the new picture | A new picture clears the value |
+| Low | A relink finished an interrupted approval without a message | It reports the approval, also if the relink is refused |
+| Low | If the journal could not be written while a stored decision was missing in it, the message said "nothing was decided" | The message names the proposal and its stored state |
+
+The agent export has the same change as the project run, without its own test.
+
 ### B11 soak run
 
 - **Script**: `python3 tools/soak_b11.py --binary <path-to-isogaze> --duration <seconds>` (default `28800` s for 8 hours).

@@ -55,6 +55,14 @@ pub enum ProposalError {
     Damaged { path: PathBuf, reason: String },
     #[error("the agent journal cannot be written, so nothing was decided: {0}")]
     Journal(std::io::Error),
+    #[error(
+        "the decision on proposal {id} is stored as {state}, but the agent journal cannot be written, so the decision is not finished: {source}"
+    )]
+    DecisionNotJournaled {
+        id: ProposalId,
+        state: &'static str,
+        source: std::io::Error,
+    },
     #[error(transparent)]
     Locked(#[from] ProjectLockError),
     #[error(transparent)]

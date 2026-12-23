@@ -692,7 +692,21 @@ fn ensure_unchanged(path: &Path, before: &std::fs::Metadata) -> Result<(), Serie
 }
 
 pub fn catalog_vtu_series(path: impl AsRef<Path>) -> Result<PvdCatalog, SeriesError> {
-    let pvd_path = path.as_ref();
+    let frames = locate_series_frames(path.as_ref())?;
+    let first = frames.first().ok_or(SeriesError::EmptyCollection)?;
+    let reference_frame =
+        catalog_vtu_ascii(&first.resolved_path).map_err(|source| SeriesError::FrameRead {
+            frame_index: 0,
+            file: first.file.clone(),
+            source,
+        })?;
+    Ok(PvdCatalog {
+        frames,
+        reference_frame,
+    })
+}
+
+pub(crate) fn locate_series_frames(pvd_path: &Path) -> Result<Vec<PvdFrameCatalog>, SeriesError> {
     let file = File::open(pvd_path).map_err(|source| SeriesError::Io {
         path: pvd_path.to_path_buf(),
         source,
@@ -752,18 +766,7 @@ pub fn catalog_vtu_series(path: impl AsRef<Path>) -> Result<PvdCatalog, SeriesEr
             resolved_path: canonical_resolved,
         });
     }
-
-    let first = frames.first().ok_or(SeriesError::EmptyCollection)?;
-    let reference_frame =
-        catalog_vtu_ascii(&first.resolved_path).map_err(|source| SeriesError::FrameRead {
-            frame_index: 0,
-            file: first.file.clone(),
-            source,
-        })?;
-    Ok(PvdCatalog {
-        frames,
-        reference_frame,
-    })
+    Ok(frames)
 }
 
 /// Reads a ParaView Collection (`.pvd`) file and loads its local relative `.vtu` frames using

@@ -1,8 +1,10 @@
 //! Unified Phase 03 open -> slice -> plot -> probe/history workflow engine shared by the
 //! desktop UI and headless CLI so both execute identical typed graphs and produce exact parity.
 
+use std::fs::{self, Metadata};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use thiserror::Error;
 
@@ -24,7 +26,7 @@ use crate::{
     publication::{PublicationError, PublicationSink, PublishedSnapshot},
     vtk_series::{
         PointScalarHistory, PvdCatalog, ScalarHistorySample, SeriesError, TimeSeries,
-        catalog_vtu_series, read_vtu_series,
+        catalog_vtu_series, locate_series_frames, read_vtu_series,
     },
     vtk_xml::{VtkXmlError, read_vtu_ascii},
 };
@@ -155,6 +157,10 @@ pub enum WorkflowError {
     Admission(#[from] AdmissionError),
     #[error(transparent)]
     Vtu(#[from] VtkXmlError),
+    #[error(
+        "source {path} changed while it was read; open it again when the program that writes it has finished"
+    )]
+    SourceChanged { path: PathBuf },
     #[error(transparent)]
     Series(#[from] SeriesError),
     #[error(transparent)]
@@ -178,6 +184,61 @@ pub enum WorkflowError {
     Cancelled,
 }
 
+const MAX_SOURCE_READS: usize = 3;
+
+#[derive(PartialEq, Eq)]
+struct FileVersion {
+    path: PathBuf,
+    length: u64,
+    modified: Option<SystemTime>,
+    created: Option<SystemTime>,
+    identity: [i64; 4],
+}
+
+impl FileVersion {
+    fn of(path: &Path) -> Option<Self> {
+        let metadata = fs::metadata(path).ok()?;
+        Some(Self {
+            path: path.to_path_buf(),
+            length: metadata.len(),
+            modified: metadata.modified().ok(),
+            created: metadata.created().ok(),
+            identity: file_identity(&metadata),
+        })
+    }
+}
+
+#[cfg(unix)]
+fn file_identity(metadata: &Metadata) -> [i64; 4] {
+    use std::os::unix::fs::MetadataExt;
+    [
+        metadata.dev().cast_signed(),
+        metadata.ino().cast_signed(),
+        metadata.ctime(),
+        metadata.ctime_nsec(),
+    ]
+}
+
+#[cfg(not(unix))]
+fn file_identity(_: &Metadata) -> [i64; 4] {
+    [0; 4]
+}
+
+fn file_versions(path: &Path, kind: SourceKind) -> Vec<Option<FileVersion>> {
+    let source = FileVersion::of(path);
+    let frames = match kind {
+        SourceKind::Vtu => Vec::new(),
+        SourceKind::Pvd => locate_series_frames(path).unwrap_or_default(),
+    };
+    std::iter::once(source)
+        .chain(
+            frames
+                .iter()
+                .map(|frame| FileVersion::of(&frame.resolved_path)),
+        )
+        .collect()
+}
+
 /// Opens a `.vtu` or `.pvd` source, computes its SHA-256 fingerprint, and populates catalog metadata.
 pub fn open_source(path: impl AsRef<Path>) -> Result<OpenedSource, WorkflowError> {
     let path = path.as_ref();
@@ -186,6 +247,19 @@ pub fn open_source(path: impl AsRef<Path>) -> Result<OpenedSource, WorkflowError
             path: path.to_path_buf(),
         });
     };
+    for _ in 0..MAX_SOURCE_READS {
+        let before = file_versions(path, kind);
+        let read = read_source(path, kind);
+        if before == file_versions(path, kind) {
+            return read;
+        }
+    }
+    Err(WorkflowError::SourceChanged {
+        path: path.to_path_buf(),
+    })
+}
+
+fn read_source(path: &Path, kind: SourceKind) -> Result<OpenedSource, WorkflowError> {
     let sha256 = source_fingerprint(path)?;
     match kind {
         SourceKind::Vtu => {
@@ -541,6 +615,10 @@ pub fn run_project_file_admitted(
         loaded.verify_source_fingerprint()?;
     }
     let (source, admission) = open_source_admitted(&loaded.resolved_source_path, budgets)?;
+    let loaded = loaded.with_opened_source(source.sha256());
+    if strict_fingerprint {
+        loaded.verify_source_fingerprint()?;
+    }
     let outputs = execute_workflow(&loaded.project, &source, revision, cancellation)?;
     Ok((loaded, source, outputs, admission))
 }
@@ -559,6 +637,10 @@ pub fn run_project_file(
         loaded.verify_source_fingerprint()?;
     }
     let source = open_source(&loaded.resolved_source_path)?;
+    let loaded = loaded.with_opened_source(source.sha256());
+    if strict_fingerprint {
+        loaded.verify_source_fingerprint()?;
+    }
     let outputs = execute_workflow(&loaded.project, &source, revision, cancellation)?;
     Ok((loaded, source, outputs))
 }

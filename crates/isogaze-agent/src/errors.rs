@@ -85,6 +85,7 @@ impl ToolError {
             | ProposalError::Abandoned { .. }
             | ProposalError::Damaged { .. }
             | ProposalError::Journal(_)
+            | ProposalError::DecisionNotJournaled { .. }
             | ProposalError::Locked(_)
             | ProposalError::ProjectJournal(_) => ErrorCode::ToolFailed,
         };
@@ -291,6 +292,7 @@ impl ToolError {
             error => Self::new(
                 match error {
                     WorkflowError::Cancelled => ErrorCode::Cancelled,
+                    WorkflowError::SourceChanged { .. } => ErrorCode::SourceChanged,
                     WorkflowError::UnsupportedSourceExtension { .. } => ErrorCode::Unsupported,
                     WorkflowError::UnexpectedOutputs | WorkflowError::Publication(_) => {
                         ErrorCode::ToolFailed

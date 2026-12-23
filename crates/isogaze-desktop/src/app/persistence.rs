@@ -1738,6 +1738,52 @@ mod tests {
     }
 
     #[test]
+    fn an_autosave_warns_about_a_dataset_that_changed_before_it_opened() {
+        for changes in [false, true] {
+            let folder = Folder::new("changed-autosave-dataset");
+            let file = folder.save("saved");
+            autosave_project(&file, folder.draft("rescued"), None).unwrap();
+            let mut app = opened(&folder);
+            assert!(offers(&app, NoticeAction::OpenAutosave));
+            let dataset = folder.0.join("cube.vtu");
+            if changes {
+                let solved_again = std::fs::read_to_string(&dataset)
+                    .unwrap()
+                    .replace("135.0", "136.0");
+                std::fs::write(&dataset, solved_again).unwrap();
+            }
+            follow(&mut app, NoticeAction::OpenAutosave);
+            settle(&mut app);
+            assert_eq!(shown_name(&app), "rescued");
+            assert!(app.committed_workflow.is_some());
+            let source = app.opened_source.as_ref().unwrap().sha256();
+            let warnings = app.messages.iter().filter(|message| {
+                message.is_error
+                    && message.text.contains("changed after the project was saved")
+                    && message.text.contains(source)
+            });
+            assert_eq!(warnings.count(), usize::from(changes));
+        }
+    }
+
+    #[test]
+    fn a_pick_in_the_old_picture_does_not_survive_a_time_step() {
+        let folder = Folder::new("pick-during-seek");
+        folder.save("saved");
+        let mut app = opened(&folder);
+        let series = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase-02/time-series/f-time.pvd");
+        app.open_path(series, Duration::ZERO);
+        settle(&mut app);
+        let (index, time, request) = app.time.request_index(1).unwrap();
+        app.seek_to_time_frame(index, time, request, Duration::from_millis(300));
+        app.pick_viewport(&egui::Context::default(), [0.5, 0.5]);
+        assert!(app.last_pick.is_some());
+        settle(&mut app);
+        assert!(app.last_pick.is_none());
+    }
+
+    #[test]
     fn work_like_the_discarded_work_counts_as_unsaved_again() {
         let folder = Folder::new("discarded-again");
         folder.save("saved");

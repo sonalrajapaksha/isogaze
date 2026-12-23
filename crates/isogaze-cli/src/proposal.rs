@@ -70,6 +70,7 @@ pub(crate) fn proposal_error(error: ProposalError) -> CliError {
         },
         ProposalError::Io(_)
         | ProposalError::Journal(_)
+        | ProposalError::DecisionNotJournaled { .. }
         | ProposalError::Damaged { .. }
         | ProposalError::Interrupted { .. } => CliError {
             code: EXIT_RUNTIME_IO,
