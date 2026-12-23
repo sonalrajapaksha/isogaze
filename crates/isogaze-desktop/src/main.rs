@@ -43,9 +43,20 @@ fn main() -> eframe::Result {
     let viewport_size = args
         .windows(2)
         .find(|w| w[0] == "--size")
-        .and_then(|w| w[1].split_once('x'))
-        .and_then(|(w, h)| Some([w.parse::<f32>().ok()?, h.parse::<f32>().ok()?]))
+        .and_then(|w| {
+            let (w_str, h_str) = w[1].split_once('x')?;
+            Some([w_str.parse::<f32>().ok()?, h_str.parse::<f32>().ok()?])
+        })
         .unwrap_or_else(|| DesktopConfig::default().viewport_size);
+    let initial_theme =
+        args.windows(2)
+            .find(|w| w[0] == "--theme")
+            .and_then(|w| match w[1].as_str() {
+                "dark" => Some(isogaze_desktop::workspace::ThemePreference::Dark),
+                "light" => Some(isogaze_desktop::workspace::ThemePreference::Light),
+                "system" => Some(isogaze_desktop::workspace::ThemePreference::System),
+                _ => None,
+            });
 
     let config = DesktopConfig {
         initial_source,
@@ -55,6 +66,7 @@ fn main() -> eframe::Result {
         smoke_mode,
         audit_events,
         viewport_size,
+        initial_theme,
         ..DesktopConfig::default()
     };
 

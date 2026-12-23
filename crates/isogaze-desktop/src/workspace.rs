@@ -99,8 +99,16 @@ impl LayoutPreset {
 /// Builds a [`DockState<DockPane>`] for `preset`.
 pub fn build_dock_state(preset: LayoutPreset) -> DockState<DockPane> {
     match preset {
-        LayoutPreset::Workstation | LayoutPreset::DefaultSplit => {
-            let mut center = vec![
+        LayoutPreset::Workstation => {
+            let mut ds = DockState::new(vec![DockPane::Viewport]);
+            let tree = ds.main_surface_mut();
+            let [right, left] = tree.split_left(NodeIndex::root(), 0.21, vec![DockPane::Pipeline]);
+            tree[left].set_tab_bar_hidden(true);
+            tree[right].set_tab_bar_hidden(true);
+            ds
+        }
+        LayoutPreset::DefaultSplit => {
+            let center = vec![
                 DockPane::Viewport,
                 DockPane::Plot,
                 DockPane::PipelineStatus,
@@ -108,25 +116,14 @@ pub fn build_dock_state(preset: LayoutPreset) -> DockState<DockPane> {
                 DockPane::IterationComparison,
                 DockPane::AgentReview,
             ];
-            if preset == LayoutPreset::Workstation {
-                center.extend([DockPane::Analysis, DockPane::Inspector]);
-            }
             let mut ds = DockState::new(center);
             let tree = ds.main_surface_mut();
-            if preset == LayoutPreset::DefaultSplit {
-                let [center, _] = tree.split_left(
-                    NodeIndex::root(),
-                    0.20,
-                    vec![DockPane::Catalog, DockPane::Pipeline],
-                );
-                tree.split_right(center, 0.76, vec![DockPane::Inspector, DockPane::Analysis]);
-            } else {
-                tree.split_left(
-                    NodeIndex::root(),
-                    0.18,
-                    vec![DockPane::Pipeline, DockPane::Catalog],
-                );
-            }
+            let [center, _] = tree.split_left(
+                NodeIndex::root(),
+                0.20,
+                vec![DockPane::Catalog, DockPane::Pipeline],
+            );
+            tree.split_right(center, 0.76, vec![DockPane::Inspector, DockPane::Analysis]);
             ds
         }
         LayoutPreset::BottomInspector => {
@@ -199,8 +196,17 @@ pub enum PaletteCommand {
     ExportExact,
     AddSurfaceFilter,
     AddSliceFilter,
+    AddClipFilter,
     AddContourFilter,
     AddThresholdFilter,
+    AddStreamlinesFilter,
+    AddCalculatorFilter,
+    AddDerivativeFilter,
+    AddCellToPointFilter,
+    AddPointToCellFilter,
+    AddIntegrateFilter,
+    AddWarpVectorFilter,
+    AddWarpScalarFilter,
     AddProbeFilter,
     RunExactGraph,
     RunExactWorkflow,
@@ -278,6 +284,12 @@ pub const COMMAND_PALETTE_ENTRIES: &[CommandPaletteEntry] = &[
         keywords: "filter slice plane cut cross-section",
     },
     CommandPaletteEntry {
+        command: PaletteCommand::AddClipFilter,
+        label: "Add Filter: Clip (Plane, Box, or Sphere)",
+        shortcut: "",
+        keywords: "filter clip cut trim plane box sphere",
+    },
+    CommandPaletteEntry {
         command: PaletteCommand::AddContourFilter,
         label: "Add Filter: Isosurface Contour",
         shortcut: "",
@@ -288,6 +300,54 @@ pub const COMMAND_PALETTE_ENTRIES: &[CommandPaletteEntry] = &[
         label: "Add Filter: Cell Threshold",
         shortcut: "",
         keywords: "filter threshold mask range",
+    },
+    CommandPaletteEntry {
+        command: PaletteCommand::AddStreamlinesFilter,
+        label: "Add Filter: Streamlines",
+        shortcut: "",
+        keywords: "filter streamlines flow velocity trace inlet",
+    },
+    CommandPaletteEntry {
+        command: PaletteCommand::AddCalculatorFilter,
+        label: "Add Filter: Field Calculator",
+        shortcut: "",
+        keywords: "filter calculator formula expression compute math",
+    },
+    CommandPaletteEntry {
+        command: PaletteCommand::AddDerivativeFilter,
+        label: "Add Filter: Gradient / Divergence / Vorticity / Q-criterion",
+        shortcut: "",
+        keywords: "filter derivative gradient divergence vorticity q-criterion curl",
+    },
+    CommandPaletteEntry {
+        command: PaletteCommand::AddCellToPointFilter,
+        label: "Add Filter: Convert Cell Values to Points",
+        shortcut: "",
+        keywords: "filter convert cell to point average smooth",
+    },
+    CommandPaletteEntry {
+        command: PaletteCommand::AddPointToCellFilter,
+        label: "Add Filter: Convert Point Values to Cells",
+        shortcut: "",
+        keywords: "filter convert point to cell average",
+    },
+    CommandPaletteEntry {
+        command: PaletteCommand::AddIntegrateFilter,
+        label: "Add Filter: Integrate Variables",
+        shortcut: "",
+        keywords: "filter integrate integral average volume area flux flow",
+    },
+    CommandPaletteEntry {
+        command: PaletteCommand::AddWarpVectorFilter,
+        label: "Add Filter: Warp by Vector (Deformed Shape)",
+        shortcut: "",
+        keywords: "filter warp vector deformed shape displacement bend",
+    },
+    CommandPaletteEntry {
+        command: PaletteCommand::AddWarpScalarFilter,
+        label: "Add Filter: Warp by Scalar",
+        shortcut: "",
+        keywords: "filter warp scalar displace height",
     },
     CommandPaletteEntry {
         command: PaletteCommand::AddProbeFilter,
@@ -450,9 +510,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_layout_presets_retain_all_six_dock_panes() {
+    fn all_layout_presets_retain_expected_dock_panes() {
+        let ws = build_dock_state(LayoutPreset::Workstation);
+        assert_eq!(ws.iter_all_tabs().count(), 2);
+        assert!(ws.find_tab(&DockPane::Viewport).is_some());
+        assert!(ws.find_tab(&DockPane::Pipeline).is_some());
         for preset in [
-            LayoutPreset::Workstation,
             LayoutPreset::DefaultSplit,
             LayoutPreset::BottomInspector,
             LayoutPreset::CompactConstrained,
