@@ -478,7 +478,11 @@ fn filtered(
 fn needs_straight_cells(operation: &Operation) -> bool {
     !matches!(
         operation,
-        Operation::Source { .. } | Operation::Calculator(_) | Operation::Warp(_)
+        Operation::Source { .. }
+            | Operation::Calculator(_)
+            | Operation::Warp(_)
+            | Operation::Probe { .. }
+            | Operation::Streamlines { .. }
     )
 }
 

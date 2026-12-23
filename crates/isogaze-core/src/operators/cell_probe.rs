@@ -1,9 +1,13 @@
 use super::{
-    OperatorError, ProbeResult, ProbedField, add, cell_shape::solid_cells, cross, dot,
+    OperatorError, ProbeResult, ProbedField, add, cell_shape::cell_shape, cross, dot,
     lookup_scalar_point_field, norm, probe_hex, scale, sub,
 };
 pub(crate) use crate::shape::solid_corner_functions as shape_functions;
-use crate::{Association, Dataset, Field};
+use crate::{
+    Association, Dataset, Field,
+    flow::curved,
+    shape::{self, MAX_NODES},
+};
 
 const INSIDE_TOLERANCE: f64 = 1e-9;
 const RESIDUAL_TOLERANCE: f64 = 1e-10;
@@ -16,7 +20,7 @@ type Slopes = [[f64; 3]; MAX_CORNERS];
 pub(super) struct Location {
     pub(super) cell: usize,
     pub(super) corners: Vec<u64>,
-    pub(super) weights: Weights,
+    pub(super) weights: [f64; MAX_NODES],
     pub(super) parametric: [f64; 3],
 }
 
@@ -99,9 +103,32 @@ pub(super) fn locate(dataset: &Dataset, point: [f64; 3]) -> Result<Location, Ope
         return Err(OperatorError::NonFiniteParameter { parameter: "point" });
     }
     let mut found_solid = false;
-    for (cell, _, corners) in solid_cells(&dataset.cells) {
-        found_solid = true;
-        if let Some((parametric, weights)) = locate_in_cell(dataset, corners, point) {
+    let mut start = 0;
+    for (cell, (&kind, &end)) in dataset
+        .cells
+        .types
+        .iter()
+        .zip(dataset.cells.offsets.iter())
+        .enumerate()
+    {
+        let end = end as usize;
+        let corners = &dataset.cells.connectivity[std::mem::replace(&mut start, end)..end];
+        let sample = if let Some(element) =
+            shape::element(kind).filter(|element| element.is_quadratic() && element.dimension == 3)
+        {
+            found_solid = true;
+            curved::sample(element, dataset, corners, point)
+        } else if cell_shape(kind).is_some() {
+            found_solid = true;
+            locate_in_cell(dataset, corners, point).map(|(at, weights)| {
+                let mut all = [0.0; MAX_NODES];
+                all[..MAX_CORNERS].copy_from_slice(&weights);
+                (at, all)
+            })
+        } else {
+            None
+        };
+        if let Some((parametric, weights)) = sample {
             return Ok(Location {
                 cell,
                 corners: corners.to_vec(),

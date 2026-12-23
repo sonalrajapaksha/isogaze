@@ -1,4 +1,5 @@
 mod boundary;
+pub(crate) mod curved;
 mod geometry;
 mod graph;
 pub use boundary::{BoundaryFlow, FlowOpening, boundary_flow};

@@ -1,4 +1,10 @@
-use crate::{Association, Dataset, Field, operators::shape_functions};
+use crate::{
+    Association, Dataset, Field,
+    operators::shape_functions,
+    shape::{self, Element, MAX_NODES},
+};
+
+use super::curved;
 
 pub type Point = [f64; 3];
 type Bounds = [[f64; 2]; 3];
@@ -33,6 +39,7 @@ enum Shape {
     Hexahedron,
     Wedge,
     Pyramid,
+    Curved(&'static Element),
 }
 
 impl Shape {
@@ -59,6 +66,14 @@ struct Cell {
 impl Cell {
     fn locate<'a>(&self, mesh: &'a Dataset, point: Point) -> Option<CellSample<'a>> {
         let ids = &mesh.cells.connectivity[self.first..self.end];
+        if let Shape::Curved(element) = self.shape {
+            let (_, weights) = curved::sample(element, mesh, ids, point)?;
+            return Some(CellSample {
+                cell_index: self.index,
+                ids,
+                weights,
+            });
+        }
         let origin = mesh.points[ids[0] as usize];
         let local = |p| scale(sub(p, origin), 1.0 / self.size);
         let wanted = local(point);
@@ -74,10 +89,10 @@ impl Cell {
                     add(sum, scale(corner, weight))
                 })
         };
-        let sample = |weights| CellSample {
+        let sample = |weights: [f64; 8]| CellSample {
             cell_index: self.index,
             ids,
-            weights,
+            weights: std::array::from_fn(|i| weights.get(i).copied().unwrap_or(0.0)),
         };
         if matches!(self.shape, Shape::Pyramid) && norm(sub(wanted, corners[4])) <= 1e-12 {
             return Some(sample(shape_functions(ids.len(), [0.5, 0.5, 1.0]).0));
@@ -225,16 +240,26 @@ impl<'a> CellLocator<'a> {
                 12 => Shape::Hexahedron,
                 13 => Shape::Wedge,
                 14 => Shape::Pyramid,
-                _ => continue,
+                _ => match shape::element(kind) {
+                    Some(element) if element.is_quadratic() && element.dimension == 3 => {
+                        Shape::Curved(element)
+                    }
+                    _ => continue,
+                },
             };
             let ids = &mesh.cells.connectivity[start..end];
             let origin = mesh.points[ids[0] as usize];
-            let bounds = ids.iter().fold(origin.map(|x| [x, x]), |bounds, &id| {
-                std::array::from_fn(|axis| {
-                    let x = mesh.points[id as usize][axis];
-                    [bounds[axis][0].min(x), bounds[axis][1].max(x)]
-                })
-            });
+            let bounds = match shape {
+                Shape::Curved(element) => {
+                    curved::bounds(element, &curved::coordinates(mesh, ids)[..ids.len()])
+                }
+                _ => ids.iter().fold(origin.map(|x| [x, x]), |bounds, &id| {
+                    std::array::from_fn(|axis| {
+                        let x = mesh.points[id as usize][axis];
+                        [bounds[axis][0].min(x), bounds[axis][1].max(x)]
+                    })
+                }),
+            };
             let size = norm(std::array::from_fn(|axis| span(bounds, axis)));
             if size.is_finite() && size > 0.0 {
                 cells.push(Cell {
@@ -271,7 +296,7 @@ impl<'a> CellLocator<'a> {
 pub struct CellSample<'a> {
     pub cell_index: usize,
     ids: &'a [u64],
-    weights: [f64; 8],
+    weights: [f64; MAX_NODES],
 }
 
 impl CellSample<'_> {
