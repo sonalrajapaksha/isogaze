@@ -165,6 +165,7 @@ pub enum JobEvent {
     WorkflowCommitted {
         job_id: u64,
         project: Box<PreviewProject>,
+        read_sha256: String,
         snapshot: PublishedSnapshot<WorkflowOutputs>,
         quality: RenderQuality,
         time_frame: Option<(usize, u64)>,
@@ -1461,6 +1462,7 @@ fn handle_command(
                         event_tx.send(JobEvent::WorkflowCommitted {
                             job_id,
                             project,
+                            read_sha256: source.sha256().to_owned(),
                             snapshot,
                             quality,
                             time_frame,
