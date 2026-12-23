@@ -40,7 +40,12 @@ A minimal plan joins two local inputs with explicitly assigned global point IDs.
 ```
 
 Set `filters` to a chain of cell thresholds using the saved filter schema.
-Use `global_filters` for other filters after shared point reconciliation.
+Use `global_filters` for filters that need neighbors, including gradients,
+streamlines and contouring a slice. These run on the joined dataset and
+use the serial operators. A plan putting them in `filters` is refused before
+any workers start. Input partitions can contain explicitly flagged VTK
+duplicate ghost cells. Workers remove them before filtering, and points
+used only by those cells are discarded.
 These chains each start from source node 1. The final node must produce
 a dataset. Use `surface_integrals` for selected scalar fields on a surface
 and `picture` with `path`, `width` and `height` for a depth-composited PNG.

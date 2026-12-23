@@ -20,8 +20,114 @@ pub enum PartitionError {
     FieldSchema,
     #[error("partitions must own distinct cells")]
     DuplicateCell,
+    #[error("VTK ghost layers require a scalar UInt8 cell field named vtkGhostType")]
+    GhostOwnership,
+    #[error("VTK ghost cell flags other than DUPLICATECELL are unsupported")]
+    GhostFlags,
+    #[error("cannot retain owned VTK cells: {0}")]
+    GhostExtraction(#[source] crate::operators::OperatorError),
+    #[error("VTK global point IDs need a nonnegative scalar integer array")]
+    InvalidGlobalIds,
     #[error(transparent)]
     Data(#[from] DataError),
+}
+
+pub fn owned_vtk_cells(
+    mut dataset: Dataset,
+    require_mask: bool,
+) -> Result<Dataset, PartitionError> {
+    const GHOSTS: &str = "vtkGhostType";
+    let mask = dataset.field(Association::Cell, GHOSTS);
+    match mask {
+        Some(Field {
+            components: 1,
+            values: NumericBuffer::U8(flags),
+            ..
+        }) => {
+            if flags.iter().any(|flag| flag & !1 != 0) {
+                return Err(PartitionError::GhostFlags);
+            }
+            if flags.contains(&1) {
+                let owned: Vec<_> = flags
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, &flag)| (flag == 0).then_some(index))
+                    .collect();
+                dataset = crate::operators::select_cells(&dataset, &owned)
+                    .map_err(PartitionError::GhostExtraction)?;
+            }
+        }
+        Some(_) => return Err(PartitionError::GhostOwnership),
+        None if require_mask && !dataset.cells.types.is_empty() => {
+            return Err(PartitionError::GhostOwnership);
+        }
+        None => {}
+    }
+    dataset.fields = dataset
+        .fields
+        .iter()
+        .filter(|field| field.name != GHOSTS)
+        .cloned()
+        .collect();
+    Ok(dataset)
+}
+
+pub fn vtk_global_ids(
+    mut dataset: Dataset,
+    declared: Option<&str>,
+) -> Result<Dataset, PartitionError> {
+    let source_name = declared.unwrap_or_else(|| {
+        if dataset.field(Association::Point, GLOBAL_POINT_ID).is_some() {
+            GLOBAL_POINT_ID
+        } else {
+            "vtkGlobalPointIds"
+        }
+    });
+    let Some(field) = dataset.field(Association::Point, source_name) else {
+        if declared.is_some() {
+            return Err(PartitionError::InvalidGlobalIds);
+        }
+        return Ok(dataset);
+    };
+    if field.components != 1 {
+        return Err(PartitionError::InvalidGlobalIds);
+    }
+    let values = match &field.values {
+        NumericBuffer::U64(_) if source_name == GLOBAL_POINT_ID => return Ok(dataset),
+        NumericBuffer::U64(values) => values.clone(),
+        NumericBuffer::I64(values) => values
+            .iter()
+            .copied()
+            .map(|id| u64::try_from(id).map_err(|_| PartitionError::InvalidGlobalIds))
+            .collect::<Result<_, _>>()?,
+        NumericBuffer::U32(values) => values.iter().map(|&id| u64::from(id)).collect(),
+        NumericBuffer::I32(values) => values
+            .iter()
+            .copied()
+            .map(|id| u64::try_from(id).map_err(|_| PartitionError::InvalidGlobalIds))
+            .collect::<Result<_, _>>()?,
+        _ => return Err(PartitionError::InvalidGlobalIds),
+    };
+    let canonical = Field {
+        name: GLOBAL_POINT_ID.into(),
+        association: Association::Point,
+        components: 1,
+        values: NumericBuffer::U64(values),
+    };
+    let mut fields = dataset.fields.to_vec();
+    if let Some(index) = fields
+        .iter()
+        .position(|field| field.association == Association::Point && field.name == GLOBAL_POINT_ID)
+    {
+        if source_name != GLOBAL_POINT_ID && fields[index].values != canonical.values {
+            return Err(PartitionError::InvalidGlobalIds);
+        }
+        fields[index] = canonical;
+    } else {
+        fields.push(canonical);
+    }
+    dataset.fields = fields.into();
+    Ok(dataset)
 }
 
 pub fn join(parts: &[Dataset], generation: u64) -> Result<Dataset, PartitionError> {

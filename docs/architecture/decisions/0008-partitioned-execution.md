@@ -13,6 +13,8 @@ Start with disjoint owned linear cells and explicit UInt64 `global_point_id`
 point fields. Join shared points by identifier. Require identical coordinates
 and typed point values at repeated IDs, and reject duplicate cells and schema
 mismatches. Coincident points with different IDs remain independent.
+Workers remove VTK cells with the duplicate-cell ghost bit before running
+a local filter and refuse unknown ghost cell bits.
 
 A partition-local threshold chain can run before the join. Filters that need
 neighborhoods or a shared surface execute after the join. The coordinator

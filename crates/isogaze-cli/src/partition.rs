@@ -10,7 +10,7 @@ use isogaze_core::{
     formats::{Format, INPUT_LIMIT, read_mesh_bytes, write_dataset},
     graph::{CancellationToken, NodeId, Operation},
     operators::extract_surface,
-    partition::{join, surface_integral},
+    partition::{join, owned_vtk_cells, surface_integral, vtk_global_ids},
     resources::Resources,
     sidecar::read_regular,
     vtk_stream::FieldStats,
@@ -203,30 +203,38 @@ fn apply(dataset: Arc<Dataset>, filters: Vec<SavedFilter>) -> Result<Arc<Dataset
         .ok_or_else(|| error("partition graph output must contain a dataset"))
 }
 
-fn local_filters(filters: &[SavedFilter]) -> bool {
+fn validate_local_filters(filters: &[SavedFilter]) -> Result<(), CliError> {
     let mut previous = 1;
-    filters.iter().all(|filter| {
-        let allowed = filter.id >= 7
-            && filter.input == previous
-            && matches!(filter.operation, Operation::Threshold { .. });
+    for filter in filters {
+        if filter.id < 7 || filter.input != previous {
+            return Err(error(
+                "partition-local filters must form a threshold chain starting at source node 1",
+            ));
+        }
+        if !matches!(filter.operation, Operation::Threshold { .. }) {
+            return Err(error(
+                "only threshold can execute on isolated partitions, because other filters can need neighbors across boundaries; place those filters in global_filters to run on the joined mesh",
+            ));
+        }
         previous = filter.id;
-        allowed
-    })
+    }
+    Ok(())
 }
 
 pub(super) fn worker() -> Result<(), CliError> {
     let request: Message = read(io::stdin().lock())?;
     let response = match request.work {
         _ if request.version != VERSION => Err(error("unsupported partition protocol version")),
-        Work::Filter { source, filters } if filters.len() <= 64 && local_filters(&filters) => {
-            (|| {
-                let budgets = product_budgets()?;
-                let (dataset, _admission) =
-                    script::open(&source, 0, &budgets, &CancellationToken::default())?;
-                let result = apply(dataset, filters)?;
-                Ok(Reply::Mesh { vtu: vtu(&result)? })
-            })()
-        }
+        Work::Filter { source, filters } if filters.len() <= 64 => (|| {
+            validate_local_filters(&filters)?;
+            let budgets = product_budgets()?;
+            let (dataset, _admission) =
+                script::open(&source, 0, &budgets, &CancellationToken::default())?;
+            let owned = owned_vtk_cells(dataset.as_ref().clone(), false).map_err(error)?;
+            let owned = vtk_global_ids(owned, None).map_err(error)?;
+            let result = apply(Arc::new(owned), filters)?;
+            Ok(Reply::Mesh { vtu: vtu(&result)? })
+        })(),
         Work::Raster { vtu, width, height } => (|| {
             let budgets = product_budgets()?;
             dims(width, height)?;
@@ -447,7 +455,6 @@ pub(super) fn run(path: &Path) -> Result<(), CliError> {
         || plan.partitions.len() > MAX_PARTITIONS
         || plan.filters.len() > 64
         || plan.global_filters.len() > 64
-        || !local_filters(&plan.filters)
         || plan
             .partitions
             .iter()
@@ -457,6 +464,7 @@ pub(super) fn run(path: &Path) -> Result<(), CliError> {
             "invalid partition plan, launch configuration or local filter chain",
         ));
     }
+    validate_local_filters(&plan.filters)?;
     let budgets = product_budgets()?;
     let _lease = budgets
         .reserve(
