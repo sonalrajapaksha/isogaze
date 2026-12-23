@@ -151,6 +151,15 @@ Version 1 stored those pieces. It wrote each face twice, repeated each value for
 
 If the mesh alone shows that the result cannot fit, the solve is refused before it starts, with the size it would need. A stored `solve` stage from before this change is still read.
 
+The desktop opens a result file directly. A project with a `pipeline` entry opens with its solved result in the 3D view while the `solve` stage is up to date. An outdated result is not opened. After a new run, open the project again to see the new result. The desktop derives these fields when it reads the file and does not change the file:
+
+| Result | Fields in the desktop |
+| --- | --- |
+| Flow | `speed_m_s`, `pressure_pa` and `velocity_m_s`. Pressure is the kinematic pressure of the solver multiplied by the density of the case |
+| Solid | `von_mises_stress_pa`, `displacement_magnitude_m` and the fields of the solver |
+
+A flow result has one value for each cell. The point fields with the same names are the mean of the cells around each point, so at a wall the speed is that of the nearest cells and not zero. Read a cell field for the solved value.
+
 ### Wall time
 
 A mesher or solver run may take 120 s by default. `--wall-time <seconds>` on `isogaze mesh` and `isogaze solve`, `wall_time_s` in a [pipeline entry](#run-a-project) and `wall_time_s` in the MCP tools accept whole seconds from 1 to 3,600. A run that reaches its limit is stopped, and the error names the limit.

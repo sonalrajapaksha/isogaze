@@ -38,7 +38,7 @@ use crate::proposal_review_panel::{ProposalReviewAction, ProposalReviewState};
 use crate::render::{
     Camera, CameraMode, ColorMap, Framebuffer, PickResult, RenderQuality, RenderSnapshot,
     RepresentationMode, VectorDisplay, dataset_bounds, default_field_choice, field_stats,
-    map_scalar_color, render_on_background,
+    map_scalar_color, render_on_background, thinnest_axis,
 };
 use crate::review_text::{Tone, clean};
 use crate::time::{TimeController, TimeInterpolationMode, TimeSeekMode};
@@ -245,6 +245,8 @@ pub struct DesktopApp {
     colormap: ColorMap,
     representation: RepresentationMode,
     show_velocity_glyphs: bool,
+    cut_open: bool,
+    fit_next_picture: bool,
     render_snapshot: Option<Arc<RenderSnapshot>>,
     render_dirty: bool,
     fb: Framebuffer,
@@ -394,6 +396,8 @@ impl DesktopApp {
             colormap: ColorMap::Viridis,
             representation: RepresentationMode::SurfaceWithEdges,
             show_velocity_glyphs: false,
+            cut_open: true,
+            fit_next_picture: false,
             render_snapshot: None,
             render_dirty: true,
             fb: Framebuffer::new(560, 400),
@@ -475,6 +479,7 @@ impl DesktopApp {
             .extension()
             .and_then(|e| e.to_str())
             .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+            && !isogaze_pipeline::is_solver_result(&path)
         {
             self.open_pipeline_project(path);
             return;
@@ -534,8 +539,15 @@ impl DesktopApp {
             project.report,
             project.inspection.currency.clone(),
         );
+        let solution = project.inspection.finished_solution();
         self.pipeline_status
             .apply_inspection(project.path, Ok(project.inspection));
+        if open_in_viewer
+            && has_pipeline
+            && let Some(solution) = solution
+        {
+            self.load_source(solution, Duration::ZERO, None);
+        }
         if open_in_viewer && !has_pipeline {
             let loaded = project.loaded;
             self.load_source(
@@ -746,6 +758,7 @@ impl DesktopApp {
                     self.active_admission = admission;
                     self.recent_sources.push(path.clone());
                     self.replace_display_dataset(dataset.clone());
+                    self.fit_next_picture = true;
                     self.active_field = self
                         .active_field
                         .clone()
@@ -803,6 +816,7 @@ impl DesktopApp {
                         .and_then(|s| s.frame_dataset(frame_idx))
                         .or_else(|| self.active_dataset.clone());
                     let had_prior = self.render_snapshot.is_some();
+                    let fits = std::mem::take(&mut self.fit_next_picture);
 
                     self.workflow_project = Some(project.clone());
                     self.committed_workflow = Some(snapshot.clone());
@@ -867,7 +881,9 @@ impl DesktopApp {
 
                     self.view_committed();
                     self.rebuild_render_snapshot();
-                    if !had_prior && let Some(snap) = &self.render_snapshot {
+                    if (fits || !had_prior)
+                        && let Some(snap) = &self.render_snapshot
+                    {
                         self.camera.reset_to_bounds(snap.radius);
                     }
                     self.status_banner = Some((
@@ -951,6 +967,7 @@ impl DesktopApp {
                         .or_else(|| self.active_dataset.clone());
 
                     let had_prior = self.render_snapshot.is_some();
+                    let fits = std::mem::take(&mut self.fit_next_picture);
                     self.outline.mark_committed(graph);
                     self.committed_outputs = Some(snapshot.clone());
                     self.committed_quality = quality;
@@ -971,7 +988,9 @@ impl DesktopApp {
                     if let Some(ds) = committed_ds {
                         self.replace_display_dataset(ds);
                         self.rebuild_render_snapshot();
-                        if !had_prior && let Some(snap) = &self.render_snapshot {
+                        if (fits || !had_prior)
+                            && let Some(snap) = &self.render_snapshot
+                        {
                             self.camera.reset_to_bounds(snap.radius);
                         }
                     }
@@ -1084,6 +1103,10 @@ impl DesktopApp {
             self.colormap,
             self.show_velocity_glyphs,
         );
+        let snap = match outs {
+            Some(outputs) if self.cut_open => snap.cut_open(outputs),
+            _ => snap,
+        };
         self.active_field = snap.active_field.clone();
         self.render_snapshot = Some(snap);
         self.last_pick = None;
@@ -1140,19 +1163,16 @@ impl DesktopApp {
                     .map(|f| f.name.clone())
             })
             .unwrap_or_else(|| "pressure".to_string());
-        let center = self
-            .active_dataset
-            .as_ref()
-            .and_then(|d| dataset_bounds(d))
-            .map(|b| b.centroid)
-            .unwrap_or([0.5, 0.5, 0.5]);
+        let bounds = self.active_dataset.as_ref().and_then(|d| dataset_bounds(d));
+        let center = bounds.map_or([0.5, 0.5, 0.5], |b| b.centroid);
+        let across = bounds.map_or(0, |b| thinnest_axis(&b));
 
         let op = match id {
             "surface" => Operation::Surface,
             "slice" => Operation::Slice {
                 field: default_point_scalar,
-                normal: [1.0, 0.0, 0.0],
-                offset: center[0],
+                normal: std::array::from_fn(|axis| f64::from(u8::from(axis == across))),
+                offset: center[across],
             },
             "contour" => Operation::Contour {
                 field: default_point_scalar,
@@ -2277,6 +2297,7 @@ struct DesktopTabViewer<'a> {
     colormap: &'a mut ColorMap,
     representation: &'a mut RepresentationMode,
     show_velocity_glyphs: &'a mut bool,
+    cut_open: &'a mut bool,
     render_snapshot: Option<&'a Arc<RenderSnapshot>>,
     texture: Option<&'a egui::TextureHandle>,
     last_pick: &'a mut Option<PickResult>,
@@ -2442,6 +2463,7 @@ impl eframe::App for DesktopApp {
                     colormap: &mut self.colormap,
                     representation: &mut self.representation,
                     show_velocity_glyphs: &mut self.show_velocity_glyphs,
+                    cut_open: &mut self.cut_open,
                     render_snapshot: self.render_snapshot.as_ref(),
                     texture: self.texture.as_ref(),
                     last_pick: &mut self.last_pick,
@@ -3324,6 +3346,88 @@ mod tests {
         assert_eq!(budgets.held(), leaf_reserved);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_solver_result_opens_in_the_viewer_and_a_slice_opens_the_model() {
+        let folder =
+            std::env::temp_dir().join(format!("isogaze-solver-result-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("result.json");
+        let case = include_str!("../../../fixtures/phase06/pipe.json");
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"schema_version": 1, "provenance": {{"solver": "open_foam", "case": {case}}},
+                "dataset": {{"schema_version": 1, "source_generation": 9940885449638813150,
+                "points": [[0,0,0],[4,0,0],[4,2,0],[0,2,0],[0,0,1],[4,0,1],[4,2,1],[0,2,1]],
+                "cells": {{"types": [13, 13], "offsets": [6, 12],
+                "connectivity": [0,1,2,4,5,6,0,2,3,4,6,7]}},
+                "fields": [
+                {{"name": "p", "association": "cell", "components": 1, "values": [1, 2]}},
+                {{"name": "U", "association": "cell", "components": 3, "values": [1,0,0,2,0,0]}}
+                ]}}}}"#
+            ),
+        )
+        .unwrap();
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".to_string(),
+            false,
+        );
+        let cube =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu");
+        app.open_path(cube, Duration::ZERO);
+        wait_desktop_idle(&mut app, 15);
+        app.open_path(path.clone(), Duration::ZERO);
+        wait_desktop_idle(&mut app, 15);
+        assert_eq!(
+            app.source_path.as_ref(),
+            Some(&path),
+            "{:?}",
+            app.status_banner
+        );
+        assert_eq!(app.source_kind, Some(SourceKind::SolverResult));
+        assert_eq!(
+            app.active_field,
+            Some((Association::Point, "speed_m_s".to_string()))
+        );
+        let snapshot = app.render_snapshot.clone().unwrap();
+        let mut fitted = Camera::default();
+        fitted.reset_to_bounds(snapshot.radius);
+        assert_eq!(app.camera.distance, fitted.distance);
+
+        app.add_default_filter("slice");
+        app.run_pipeline_with_options(
+            RenderQuality::Exact,
+            None,
+            Duration::ZERO,
+            "Slice".to_string(),
+        );
+        wait_desktop_idle(&mut app, 15);
+        let slice = app
+            .committed_outputs
+            .as_ref()
+            .unwrap()
+            .output
+            .values()
+            .find_map(|output| match output {
+                ExecutionOutput::Slice(slice) => Some(slice.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no slice: {:?}", app.status_banner));
+        assert_eq!(slice.unit_normal, [0.0, 0.0, 1.0]);
+        assert!((slice.area - 8.0).abs() < 1e-9);
+        let opened = app.render_snapshot.clone().unwrap();
+        assert_ne!(opened.triangles.len(), snapshot.triangles.len());
+
+        app.cut_open = false;
+        app.rebuild_render_snapshot();
+        let whole = app.render_snapshot.clone().unwrap();
+        assert_eq!(whole.triangles.len(), snapshot.triangles.len());
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
