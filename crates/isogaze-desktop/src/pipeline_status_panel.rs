@@ -10,7 +10,7 @@ use isogaze_pipeline::{
     ProjectInspection, ResultCurrency, StageEntryStatus, StageInspectionState, StageName,
 };
 
-use crate::review_text::{Tone, clean, currency_notice, stage_status};
+use crate::review_text::{Tone, capitalize_reason, clean, currency_notice, stage_status};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PipelineStatusAction {
@@ -132,9 +132,7 @@ impl PipelineStatusState {
                             .map_or(status.text.as_str(), |(_, text)| text);
                         let signature = entry.signature.as_deref().unwrap_or("None");
                         let reason = stage_reason(entry);
-                        let preview = reason
-                            .as_deref()
-                            .unwrap_or("")
+                        let preview = capitalize_reason(reason.as_deref().unwrap_or(""))
                             .chars()
                             .take(85)
                             .collect::<String>();
@@ -217,7 +215,7 @@ impl PipelineStatusState {
                     });
                     ui.label(format!("Reuse: {}", reuse_label(&stage.state)));
                     if let Some(reason) = stage_reason(stage) {
-                        ui.label(reason);
+                        ui.label(capitalize_reason(&reason));
                     }
                 }
             });

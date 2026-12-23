@@ -88,7 +88,7 @@ pub fn currency_notice(currency: &ResultCurrency) -> Option<Status> {
     Some(Status::new(text, Tone::Caution))
 }
 
-fn capitalize_reason(reason: &str) -> String {
+pub(crate) fn capitalize_reason(reason: &str) -> String {
     let reason = clean(reason);
     let mut chars = reason.chars();
     chars.next().map_or_else(String::new, |first| {
