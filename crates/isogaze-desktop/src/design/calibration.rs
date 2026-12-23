@@ -40,16 +40,16 @@ impl Calibration {
         font.size = 11.0;
         let ticks = u16::from(self.divisions) * u16::from(self.minor);
         if self.draw_rail {
-            painter.hline(rect.x_range(), rect.top(), Stroke::new(1.0, p.edge));
+            painter.hline(rect.x_range(), rect.top(), Stroke::new(1.0, p.divider));
         }
         for tick in 0..=ticks {
             let x = rect.left() + rect.width() * f32::from(tick) / f32::from(ticks);
             let major = tick % u16::from(self.minor) == 0;
-            let length = if major { 8.0 } else { 4.0 };
+            let length = if major { 5.0 } else { 3.0 };
             painter.vline(
                 x,
                 rect.top()..=rect.top() + length,
-                Stroke::new(1.0, p.edge),
+                Stroke::new(1.0, if major { p.edge } else { p.divider }),
             );
             if major && let Some(label) = labels.get(usize::from(tick / u16::from(self.minor))) {
                 let align = if tick == 0 {
@@ -60,7 +60,7 @@ impl Calibration {
                     Align2::CENTER_TOP
                 };
                 painter.text(
-                    pos2(x, rect.top() + 12.0),
+                    pos2(x, rect.top() + 8.0),
                     align,
                     label,
                     font.clone(),

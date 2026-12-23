@@ -2,7 +2,7 @@ use super::chrome::{panel_palette, ui_control};
 use super::*;
 use crate::design::{
     Calibration, CellKind, Column, ControlKind, Icon, Metrics, ReviewCell, emphasis_label,
-    icon_button, review_table, time_slider,
+    icon_button, quiet_menu_button, review_table, time_slider,
 };
 
 impl DesktopApp {
@@ -203,24 +203,34 @@ impl DesktopApp {
                         let requested = state.requested_time.unwrap_or(displayed);
                         let calculix = self.source_kind
                             == Some(SourceKind::NativeMesh(isogaze_core::formats::Format::Frd));
-                        ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
                             let shown_time = if calculix {
                                 format!("{displayed:.3}")
                             } else {
                                 format!("{displayed:.3} s")
                             };
-                            let label =
-                                ui.label(egui::RichText::new(shown_time).monospace().size(22.0));
+                            let label = ui.label(
+                                egui::RichText::new(shown_time)
+                                    .size(Metrics::BODY)
+                                    .color(colors.ink),
+                            );
                             if calculix {
                                 label.on_hover_text(
                                     "CalculiX step time. The result file does not specify units.",
                                 );
                             }
                             let index = state.displayed_index.map_or(0, |number| number + 1);
-                            ui.monospace(format!("Step {index} of {}", state.frame_count));
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Step {index} of {}",
+                                    state.frame_count
+                                ))
+                                .small()
+                                .color(colors.secondary),
+                            );
                         });
                         ui.separator();
-                        if icon_button(ui, Icon::StepBack, "First step", colors, false).clicked()
+                        if icon_button(ui, Icon::StepFirst, "First step", colors, false).clicked()
                             && let Some((index, time, request)) = self.time.request_index(0)
                         {
                             self.seek_to_time_frame(index, time, request, Duration::ZERO);
@@ -247,7 +257,7 @@ impl DesktopApp {
                             self.seek_to_time_frame(index, time, request, Duration::ZERO);
                         }
                         let last_idx = state.frame_count.saturating_sub(1);
-                        if icon_button(ui, Icon::StepForward, "Last step", colors, false).clicked()
+                        if icon_button(ui, Icon::StepLast, "Last step", colors, false).clicked()
                             && let Some((index, time, request)) = self.time.request_index(last_idx)
                         {
                             self.seek_to_time_frame(index, time, request, Duration::ZERO);
@@ -353,7 +363,7 @@ impl DesktopApp {
                                 rect,
                                 colors,
                                 &labels,
-                                egui::TextStyle::Monospace.resolve(ui.style()),
+                                egui::TextStyle::Small.resolve(ui.style()),
                             );
                         });
                         let edit = ui
@@ -373,7 +383,7 @@ impl DesktopApp {
                         {
                             self.seek_to_time_frame(index, time, request, Duration::ZERO);
                         }
-                        ui.menu_button("Time settings", |ui| {
+                        quiet_menu_button(ui, "Time", |ui| {
                             ui.checkbox(&mut self.time.looping, "Loop");
                             ui.horizontal(|ui| {
                                 ui.selectable_value(

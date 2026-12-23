@@ -24,8 +24,10 @@ pub enum Icon {
     ViewZ,
     Play,
     Pause,
+    StepFirst,
     StepBack,
     StepForward,
+    StepLast,
     EyeOpen,
     EyeClosed,
     ChevronRight,
@@ -66,8 +68,10 @@ impl Icon {
         Self::ViewZ,
         Self::Play,
         Self::Pause,
+        Self::StepFirst,
         Self::StepBack,
         Self::StepForward,
+        Self::StepLast,
         Self::EyeOpen,
         Self::EyeClosed,
         Self::ChevronRight,
@@ -108,8 +112,10 @@ impl Icon {
             Self::ViewZ => "Z axis view",
             Self::Play => "Play",
             Self::Pause => "Pause",
-            Self::StepBack => "Step back",
-            Self::StepForward => "Step forward",
+            Self::StepFirst => "First frame",
+            Self::StepBack => "Previous frame",
+            Self::StepForward => "Next frame",
+            Self::StepLast => "Last frame",
             Self::EyeOpen => "Hide item",
             Self::EyeClosed => "Show item",
             Self::ChevronRight => "Expand",
@@ -277,13 +283,19 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line((5.5, 3.0), (5.5, 13.0));
             line((10.5, 3.0), (10.5, 13.0));
         }
+        Icon::StepFirst => {
+            line((3.5, 3.5), (3.5, 12.5));
+            closed(&[(12.0, 3.5), (6.0, 8.0), (12.0, 12.5)]);
+        }
         Icon::StepBack => {
-            line((4.0, 3.5), (4.0, 12.5));
-            closed(&[(12.0, 3.5), (6.5, 8.0), (12.0, 12.5)]);
+            closed(&[(11.5, 3.5), (5.0, 8.0), (11.5, 12.5)]);
         }
         Icon::StepForward => {
-            closed(&[(4.0, 3.5), (9.5, 8.0), (4.0, 12.5)]);
-            line((12.0, 3.5), (12.0, 12.5));
+            closed(&[(4.5, 3.5), (11.0, 8.0), (4.5, 12.5)]);
+        }
+        Icon::StepLast => {
+            closed(&[(4.0, 3.5), (10.0, 8.0), (4.0, 12.5)]);
+            line((12.5, 3.5), (12.5, 12.5));
         }
         Icon::EyeOpen => {
             poly(&[(1.5, 8.0), (4.5, 4.5), (8.0, 3.8), (11.5, 4.5), (14.5, 8.0)]);
