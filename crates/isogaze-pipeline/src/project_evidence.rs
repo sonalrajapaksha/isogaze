@@ -66,13 +66,16 @@ impl ProjectEvidence {
             .chain(input_paths(project_path, project))
             .collect();
         let mut trees = vec![store, ProposalStore::path_for(project_path)];
+        let mut directories = Vec::new();
         if let Some(overrides) = overrides {
             let directory = overrides.directory().to_path_buf();
             read_whole.extend(files_below(&directory));
+            directories.push(directory.clone());
             trees.push(directory);
         }
         let mut files = read_whole.clone();
         files.insert(journal_path_for(project_path));
+        files.extend(directories);
         Self {
             held_by_another: is_held(project_path),
             stamps: stamps(&files, &trees),
@@ -260,5 +263,24 @@ mod tests {
         assert!(same_project(&path, &project).unwrap());
         project.name = "another".into();
         assert!(!same_project(&path, &project).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn overrides_that_others_may_now_write_are_noticed() {
+        use std::os::unix::fs::PermissionsExt;
+        let (directory, path, project) = project();
+        let overrides = directory.path().join("overrides");
+        fs::create_dir(&overrides).unwrap();
+        let allow = |mode| {
+            fs::set_permissions(&overrides, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        allow(0o700);
+        let store = OverrideStore::new(overrides.clone(), Vec::new());
+        let evidence = ProjectEvidence::collect(&path, &project, Some(&store));
+        assert!(!evidence.has_changed());
+        allow(0o777);
+        assert!(evidence.has_changed());
+        assert!(evidence.doubt().is_some());
     }
 }

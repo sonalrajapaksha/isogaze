@@ -914,7 +914,7 @@ fn pending_proposals_are_limited() {
     for proposal in &listed[..2] {
         fixture
             .store
-            .reject(&proposal, "A. Engineer", "Not needed")
+            .reject(proposal, "A. Engineer", "Not needed")
             .unwrap();
     }
     let accepted = std::thread::scope(|scope| {
