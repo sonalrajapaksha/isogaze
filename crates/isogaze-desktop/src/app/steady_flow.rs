@@ -37,10 +37,20 @@ impl SteadyPlayback {
 
 impl DesktopTabViewer<'_> {
     fn latest_streamlines(&self) -> Option<Arc<Dataset>> {
-        let (_, output) = self.committed_outputs?.output.iter().rev().find(|(_, output)| {
-            matches!(output, ExecutionOutput::Filtered(filter) if filter.filter == "streamlines" && !filter.dataset.cells.types.is_empty())
-        })?;
-        output.dataset().cloned()
+        let outputs = &self.committed_outputs?.output;
+        self.outline
+            .rows()
+            .into_iter()
+            .rev()
+            .filter(|row| row.visible)
+            .find_map(|row| match outputs.get(&row.node.id) {
+                Some(ExecutionOutput::Filtered(filter))
+                    if filter.filter == "streamlines" && !filter.dataset.cells.types.is_empty() =>
+                {
+                    Some(Arc::clone(&filter.dataset))
+                }
+                _ => None,
+            })
     }
 
     pub(super) fn ui_steady_playback(&mut self, ui: &mut egui::Ui) {
