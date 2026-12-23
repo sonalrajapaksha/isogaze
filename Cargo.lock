@@ -1525,6 +1525,7 @@ dependencies = [
  "isogaze-pipeline",
  "isogaze-test-support",
  "isogaze-verify",
+ "objc2 0.6.5",
  "serde_json",
  "thiserror 2.0.21",
 ]

@@ -4,6 +4,7 @@ use crate::project_persistence::{
     AutosaveRefusal, Draft, ProjectFile, ProjectHealth, SaveError, SaveRequest, SavedProject,
     WaitingAutosave,
 };
+use crate::quit;
 use isogaze_core::project::ManifestExtensions;
 
 const AUTOSAVE_AFTER: Duration = Duration::from_secs(15);
@@ -623,17 +624,23 @@ impl DesktopApp {
     }
 
     pub(super) fn guard_close(&mut self, ctx: &egui::Context) {
-        if ctx.input(|input| input.viewport().close_requested())
-            && !self.smoke_mode
-            && !self.session.may_close
-        {
+        quit::set_work_at_risk(!self.smoke_mode && self.has_work_at_risk());
+        let closing = ctx.input(|input| input.viewport().close_requested());
+        let quitting = quit::take_request();
+        if (closing || quitting) && !self.smoke_mode && !self.session.may_close {
             self.request(Leaving::Close);
-            if !self.session.may_close {
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            }
-        } else if self.session.may_close {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+        if self.session.may_close {
+            if !closing {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        } else if closing && !self.smoke_mode {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+    }
+
+    fn has_work_at_risk(&self) -> bool {
+        self.session.save.is_some() || self.has_unsaved_work()
     }
 
     pub(super) fn show_notices(&mut self, ui: &mut egui::Ui) {

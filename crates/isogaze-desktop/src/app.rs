@@ -278,6 +278,7 @@ impl DesktopApp {
         hooks: Box<dyn DesktopHooks>,
     ) -> Self {
         cc.egui_ctx.enable_accesskit();
+        crate::quit::install(&cc.egui_ctx);
 
         let (wgpu_available, wgpu_adapter_summary) = match &cc.wgpu_render_state {
             Some(rs) => {
@@ -2216,6 +2217,10 @@ impl DesktopApp {
             return;
         }
         ctx.request_repaint();
+        if !crate::quit::is_installed() {
+            self.fail_smoke(ctx, "quitting does not ask about unsaved work".into());
+            return;
+        }
 
         if self.startup_instant.elapsed() > Duration::from_secs(30) {
             self.fail_smoke(
