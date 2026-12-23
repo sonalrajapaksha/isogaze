@@ -748,6 +748,9 @@ fn coordinates(ui: &mut egui::Ui, name: &str, point: &mut [f64; 3], pick: Option
 }
 
 fn friendly_label(label: &str) -> String {
+    if label == "Distance" {
+        return "Distance (m)".to_owned();
+    }
     let raw = label.split_once(" (").map_or(label, |(raw, _)| raw);
     if raw.contains('_') || matches!(raw, "p" | "U" | "T") {
         wording::field_display_name(raw)
@@ -814,8 +817,7 @@ fn draw(
         egui::Stroke::new(1.0, palette.divider),
         egui::StrokeKind::Outside,
     );
-    let mut font = egui::TextStyle::Monospace.resolve(ui.style());
-    font.size = crate::design::Metrics::CAPTION;
+    let font = egui::TextStyle::Small.resolve(ui.style());
     if response.dragged() {
         let delta = response.drag_delta();
         view.pan([

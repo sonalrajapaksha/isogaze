@@ -267,8 +267,17 @@ impl DesktopTabViewer<'_> {
                             ui.new_child(egui::UiBuilder::new().max_rect(menu_rect).layout(
                                 egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
                             ));
+                        child.spacing_mut().interact_size = egui::vec2(20.0, 20.0);
+                        child.spacing_mut().button_padding = egui::vec2(2.0, 0.0);
+                        let widgets = &mut child.visuals_mut().widgets;
+                        widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+                        widgets.inactive.bg_stroke = egui::Stroke::NONE;
+                        widgets.hovered.bg_stroke = egui::Stroke::new(1.0, palette.divider);
                         let menu_resp = child
-                            .menu_button("...", |ui| {
+                            .menu_button("…", |ui| {
+                                let inner = &mut ui.visuals_mut().widgets;
+                                inner.inactive.weak_bg_fill = palette.field;
+                                inner.inactive.bg_stroke = egui::Stroke::new(1.0, palette.edge);
                                 if ui
                                     .add_enabled(can_up, egui::Button::new("Move up"))
                                     .clicked()

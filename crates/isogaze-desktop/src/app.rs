@@ -4646,14 +4646,7 @@ mod tests {
                         }
                     }
                     DockPane::VerificationReport => {
-                        for req in [
-                            "Reload Report",
-                            "Check",
-                            "Verdict",
-                            "Value",
-                            "Limit",
-                            "Reason",
-                        ] {
+                        for req in ["Reload Report", "Check", "Pass", "Value", "Limit", "Reason"] {
                             let found = rects.iter().find(|(t, _)| t.contains(req));
                             assert!(
                                 found.is_some(),
@@ -4927,18 +4920,24 @@ mod tests {
                     },
                 );
             }
-            for text in [
-                drawn_text(|ui| {
-                    let ctx = ui.ctx().clone();
-                    report_panel.ui(ui, &ctx);
-                }),
-                drawn_text(|ui| {
-                    let ctx = ui.ctx().clone();
-                    comparison.ui(ui, &ctx);
-                }),
-            ] {
-                assert_eq!(text.contains("PASS"), plain, "{currency:?}: {text}");
-            }
+            let report_text = drawn_text(|ui| {
+                let ctx = ui.ctx().clone();
+                report_panel.ui(ui, &ctx);
+            });
+            assert_eq!(
+                report_text.contains("Checked, all checks passed"),
+                plain,
+                "{currency:?}: {report_text}"
+            );
+            let comparison_text = drawn_text(|ui| {
+                let ctx = ui.ctx().clone();
+                comparison.ui(ui, &ctx);
+            });
+            assert_eq!(
+                comparison_text.contains("PASS"),
+                plain,
+                "{currency:?}: {comparison_text}"
+            );
         }
     }
 
