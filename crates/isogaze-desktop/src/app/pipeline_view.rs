@@ -188,7 +188,7 @@ impl DesktopTabViewer<'_> {
                         let color = match status {
                             NodeStatus::Committed => palette.pass,
                             NodeStatus::Dirty | NodeStatus::Stale => palette.accent,
-                            NodeStatus::Running => palette.secondary,
+                            NodeStatus::Running | NodeStatus::Skipped => palette.secondary,
                             NodeStatus::Failed => palette.fault,
                         };
                         [

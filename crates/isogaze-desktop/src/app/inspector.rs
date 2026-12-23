@@ -334,6 +334,17 @@ impl DesktopTabViewer<'_> {
             ui.heading("Committed Graph Outputs");
             for (node_id, output) in snap.output.iter() {
                 match output {
+                    ExecutionOutput::Failed(failure) => {
+                        let status = if failure.upstream.is_some() {
+                            "Skipped"
+                        } else {
+                            "Failed"
+                        };
+                        ui.label(format!(
+                            "#{} {} ({status}): {}",
+                            node_id.0, failure.filter, failure.reason
+                        ));
+                    }
                     ExecutionOutput::Source(ds) => {
                         ui.label(format!(
                             "#{} Source: {} cells (Stored)",

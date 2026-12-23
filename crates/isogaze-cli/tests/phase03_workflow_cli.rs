@@ -236,3 +236,59 @@ fn cli_end_to_end_open_save_execute_export_matches_core_parity_and_exit_codes() 
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn execute_returns_successful_branches_and_a_nonzero_exit_for_a_failed_filter() {
+    let tmp = temp_dir("partial");
+    let project = tmp.join("project.isogaze.json");
+    let filters = tmp.join("filters.json");
+    fs::write(
+        &filters,
+        r#"{"nodes":[
+        {"id":7,"input":1,"kind":"contour","field":"absent","value":1},
+        {"id":8,"input":7,"kind":"surface"},
+        {"id":9,"input":1,"kind":"surface"}
+    ]}"#,
+    )
+    .unwrap();
+    let executable = env!("CARGO_BIN_EXE_isogaze");
+    let save = Command::new(executable)
+        .arg("save-project")
+        .arg(channel_pvd())
+        .arg("--out")
+        .arg(&project)
+        .arg("--filters")
+        .arg(&filters)
+        .output()
+        .unwrap();
+    assert!(
+        save.status.success(),
+        "{}",
+        String::from_utf8_lossy(&save.stderr)
+    );
+    let run = Command::new(executable)
+        .arg("execute")
+        .arg(&project)
+        .output()
+        .unwrap();
+    assert!(!run.status.success());
+    let result: serde_json::Value = serde_json::from_slice(&run.stdout).unwrap();
+    assert_eq!(result["status"], "partial");
+    let filters = result["filters"].as_array().unwrap();
+    let node = |id| filters.iter().find(|node| node["id"] == id).unwrap();
+    assert_eq!(node(7)["status"], "failed");
+    assert!(node(7)["reason"].as_str().unwrap().contains("absent"));
+    assert_eq!(node(8)["status"], "skipped");
+    assert_eq!(node(8)["upstream"], 7);
+    assert!(node(9)["area"].as_f64().unwrap() > 0.0);
+    let failed_vtu = Command::new(executable)
+        .arg("execute")
+        .arg(&project)
+        .args(["--node-vtu", "7"])
+        .output()
+        .unwrap();
+    assert_eq!(failed_vtu.status.code(), Some(2));
+    assert!(failed_vtu.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&failed_vtu.stderr).contains("absent"));
+    fs::remove_dir_all(tmp).unwrap();
+}

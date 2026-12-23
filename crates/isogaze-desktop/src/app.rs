@@ -992,6 +992,7 @@ impl DesktopApp {
                 JobEvent::GraphCommitted {
                     graph,
                     snapshot,
+                    workflow,
                     quality,
                     time_frame,
                     ..
@@ -1007,7 +1008,19 @@ impl DesktopApp {
 
                     let had_prior = self.render_snapshot.is_some();
                     let fits = std::mem::take(&mut self.fit_next_picture);
+                    if let Some((project, _)) = workflow
+                        && let Some(dataset) = &committed_ds
+                    {
+                        self.restore_outline(
+                            &project,
+                            dataset.source_generation,
+                            snapshot.revision,
+                        );
+                        self.workflow_project = Some(*project);
+                        self.committed_workflow = None;
+                    }
                     self.outline.mark_committed(graph);
+                    let failures = self.outline.mark_node_failures(&snapshot.output);
                     self.committed_outputs = Some(snapshot.clone());
                     self.committed_quality = quality;
                     if let Some((frame_idx, req_id)) = time_frame
@@ -1037,8 +1050,14 @@ impl DesktopApp {
                     self.advance_macro();
                     self.view_committed();
                     self.status_banner = Some((
-                        format!("Committed rev {} ({})", snapshot.revision, quality.label()),
-                        false,
+                        if failures == 0 {
+                            format!("Committed rev {} ({})", snapshot.revision, quality.label())
+                        } else {
+                            format!(
+                                "{failures} filters failed or were skipped. See Inspector for details."
+                            )
+                        },
+                        failures != 0,
                     ));
                 }
                 JobEvent::Cancelled { revision, .. } => {

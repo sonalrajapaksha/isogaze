@@ -294,9 +294,22 @@ impl Session {
                 path,
                 solver: false,
             } => {
-                let (_, _, outputs, _admission) =
-                    run_project_file_admitted(path, 1, true, &self.cancellation, &self.budgets)
-                        .map_err(issue)?;
+                let (_, _, outputs, _admission) = match run_project_file_admitted(
+                    path,
+                    1,
+                    true,
+                    &self.cancellation,
+                    &self.budgets,
+                ) {
+                    Ok(run) => run,
+                    Err(isogaze_core::workflow::WorkflowError::PartialGraph(outputs)) => {
+                        return Ok(json!({
+                            "status": "partial",
+                            "filters": outputs.iter().map(|(id, output)| describe_output(*id, output)).collect::<Vec<_>>(),
+                        }));
+                    }
+                    Err(error) => return Err(issue(error)),
+                };
                 Ok(json!({
                     "frame": outputs.frame_index,
                     "time": outputs.physical_time,
@@ -492,6 +505,15 @@ pub(super) fn describe_output(id: NodeId, output: &ExecutionOutput) -> Value {
                 .iter()
                 .map(|measure| (measure.name.clone(), json!(measure.values)))
                 .collect()
+        }
+        ExecutionOutput::Failed(failure) => {
+            data["status"] = json!(if failure.upstream.is_some() {
+                "skipped"
+            } else {
+                "failed"
+            });
+            data["reason"] = json!(failure.reason);
+            data["upstream"] = json!(failure.upstream.map(|id| id.0));
         }
         ExecutionOutput::Source(_) | ExecutionOutput::Threshold(_) => {}
     }

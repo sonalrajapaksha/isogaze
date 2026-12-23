@@ -19,7 +19,7 @@ use thiserror::Error;
 
 use crate::{
     Dataset,
-    execution::{ExecutionError, ExecutionOutput, execute_graph},
+    execution::{ExecutionError, ExecutionOutput, execute_graph, execute_graph_partial},
     graph::{CancellationToken, GraphRevision, NodeId, may_publish},
 };
 
@@ -315,6 +315,25 @@ pub fn execute_ticket_and_publish(
     graph: &GraphRevision,
     source: Arc<Dataset>,
 ) -> Result<PublishedSnapshot<GraphOutputs>, PublicationError> {
+    execute_ticket(sink, ticket, graph, source, false)
+}
+
+pub fn execute_partial_ticket_and_publish(
+    sink: &PublicationSink<GraphOutputs>,
+    ticket: &PublicationTicket,
+    graph: &GraphRevision,
+    source: Arc<Dataset>,
+) -> Result<PublishedSnapshot<GraphOutputs>, PublicationError> {
+    execute_ticket(sink, ticket, graph, source, true)
+}
+
+fn execute_ticket(
+    sink: &PublicationSink<GraphOutputs>,
+    ticket: &PublicationTicket,
+    graph: &GraphRevision,
+    source: Arc<Dataset>,
+    partial: bool,
+) -> Result<PublishedSnapshot<GraphOutputs>, PublicationError> {
     let authoritative = sink.authoritative_revision()?;
     if graph.revision != ticket.revision() {
         return Err(PublicationError::StaleRevision {
@@ -335,7 +354,12 @@ pub fn execute_ticket_and_publish(
             authoritative_revision: authoritative,
         });
     }
-    let outputs = execute_graph(graph, source, authoritative, ticket.cancellation())?;
+    let execute = if partial {
+        execute_graph_partial
+    } else {
+        execute_graph
+    };
+    let outputs = execute(graph, source, authoritative, ticket.cancellation())?;
     sink.publish_ticket(ticket, outputs)
 }
 

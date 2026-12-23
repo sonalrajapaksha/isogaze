@@ -79,6 +79,14 @@ pub enum ExecutionOutput {
     Threshold(Filtered<CellThreshold>),
     Probe(ProbeResult),
     Filtered(Filtered<FilterResult>),
+    Failed(NodeFailure),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NodeFailure {
+    pub filter: &'static str,
+    pub reason: String,
+    pub upstream: Option<NodeId>,
 }
 
 impl ExecutionOutput {
@@ -92,6 +100,14 @@ impl ExecutionOutput {
             Self::Threshold(_) => "threshold",
             Self::Probe(_) => "probe",
             Self::Filtered(output) => output.filter,
+            Self::Failed(failure) => failure.filter,
+        }
+    }
+
+    pub fn failure(&self) -> Option<&NodeFailure> {
+        match self {
+            Self::Failed(failure) => Some(failure),
+            _ => None,
         }
     }
 
@@ -103,7 +119,7 @@ impl ExecutionOutput {
             Self::Contour(output) => Some(&output.dataset),
             Self::Threshold(output) => Some(&output.dataset),
             Self::Filtered(output) => Some(&output.dataset),
-            Self::Probe(_) => None,
+            Self::Probe(_) | Self::Failed(_) => None,
         }
     }
 }
@@ -175,6 +191,33 @@ pub fn execute_graph_admitted(
     budget: &Budget,
     peak_memory: u64,
 ) -> Result<AdmittedExecution, ExecutionError> {
+    admit_execution(
+        graph,
+        source,
+        authoritative_revision,
+        cancellation,
+        budget,
+        peak_memory,
+        execute_graph,
+    )
+}
+
+type ExecuteGraph = fn(
+    &GraphRevision,
+    Arc<Dataset>,
+    u64,
+    &CancellationToken,
+) -> Result<BTreeMap<NodeId, ExecutionOutput>, ExecutionError>;
+
+fn admit_execution(
+    graph: &GraphRevision,
+    source: Arc<Dataset>,
+    authoritative_revision: u64,
+    cancellation: &CancellationToken,
+    budget: &Budget,
+    peak_memory: u64,
+    execute: ExecuteGraph,
+) -> Result<AdmittedExecution, ExecutionError> {
     ensure_publishable(graph.revision, authoritative_revision, cancellation)?;
     reject_unsupported(graph)?;
     let lease = budget.try_reserve(Resources {
@@ -182,7 +225,7 @@ pub fn execute_graph_admitted(
         disk: 0,
         ..Resources::default()
     })?;
-    let outputs = execute_graph(graph, source, authoritative_revision, cancellation)?;
+    let outputs = execute(graph, source, authoritative_revision, cancellation)?;
     Ok(AdmittedExecution {
         outputs,
         _lease: lease,
@@ -203,16 +246,50 @@ pub fn execute_graph(
     execute_graph_with_observer(graph, source, authoritative_revision, cancellation, |_| {})
 }
 
+pub fn execute_graph_partial(
+    graph: &GraphRevision,
+    source: Arc<Dataset>,
+    authoritative_revision: u64,
+    cancellation: &CancellationToken,
+) -> Result<BTreeMap<NodeId, ExecutionOutput>, ExecutionError> {
+    execute_nodes(
+        graph,
+        source,
+        authoritative_revision,
+        cancellation,
+        true,
+        |_| {},
+    )
+}
+
 fn execute_graph_with_observer<F>(
     graph: &GraphRevision,
     source: Arc<Dataset>,
     authoritative_revision: u64,
     cancellation: &CancellationToken,
-    mut on_node_executed: F,
+    on_node_executed: F,
 ) -> Result<BTreeMap<NodeId, ExecutionOutput>, ExecutionError>
 where
     F: FnMut(NodeId),
 {
+    execute_nodes(
+        graph,
+        source,
+        authoritative_revision,
+        cancellation,
+        false,
+        on_node_executed,
+    )
+}
+
+fn execute_nodes(
+    graph: &GraphRevision,
+    source: Arc<Dataset>,
+    authoritative_revision: u64,
+    cancellation: &CancellationToken,
+    partial: bool,
+    mut on_node_executed: impl FnMut(NodeId),
+) -> Result<BTreeMap<NodeId, ExecutionOutput>, ExecutionError> {
     ensure_publishable(graph.revision, authoritative_revision, cancellation)?;
 
     reject_unsupported(graph)?;
@@ -243,19 +320,74 @@ where
                 kind: stage.operation.kind(),
             });
         };
-        let input = stage
-            .inputs
-            .first()
-            .and_then(|input| outputs.get(&input.source.stage))
-            .and_then(ExecutionOutput::dataset)
-            .unwrap_or(&source);
-        let output = execute_analysis(stage.id, operation, input, cancellation)?;
+        let parent = stage.inputs.first().map(|input| input.source.stage);
+        let parent_output = parent.and_then(|id| outputs.get(&id));
+        let output = if let Some(id) =
+            parent.filter(|_| parent_output.and_then(ExecutionOutput::failure).is_some())
+        {
+            ExecutionOutput::Failed(NodeFailure {
+                filter: operation_label(operation),
+                reason: format!("Input node {} did not produce a result", id.0),
+                upstream: Some(id),
+            })
+        } else {
+            let input = parent_output
+                .and_then(ExecutionOutput::dataset)
+                .unwrap_or(&source);
+            match execute_analysis(stage.id, operation, input, cancellation) {
+                Err(error) if partial && !matches!(error, ExecutionError::Cancelled) => {
+                    ExecutionOutput::Failed(NodeFailure {
+                        filter: operation_label(operation),
+                        reason: error.to_string(),
+                        upstream: None,
+                    })
+                }
+                result => result?,
+            }
+        };
         outputs.insert(stage.id, output);
         on_node_executed(stage.id);
     }
 
     ensure_publishable(graph.revision, authoritative_revision, cancellation)?;
     Ok(outputs)
+}
+
+fn operation_label(operation: &Operation) -> &'static str {
+    match operation {
+        Operation::Source { .. } => "source",
+        Operation::Surface => "surface",
+        Operation::Slice { .. } => "slice",
+        Operation::Contour { .. } => "contour",
+        Operation::Threshold { .. } => "threshold",
+        Operation::Probe { .. } => "probe",
+        Operation::Streamlines { .. } => "streamlines",
+        Operation::Clip(_) => "clip",
+        Operation::Calculator(_) => "calculator",
+        Operation::Derivative(_) => "gradient",
+        Operation::Convert { .. } => "convert",
+        Operation::Integrate => "integrate",
+        Operation::Warp(_) => "warp",
+    }
+}
+
+pub fn execute_graph_partial_admitted(
+    graph: &GraphRevision,
+    source: Arc<Dataset>,
+    authoritative_revision: u64,
+    cancellation: &CancellationToken,
+    budget: &Budget,
+    peak_memory: u64,
+) -> Result<AdmittedExecution, ExecutionError> {
+    admit_execution(
+        graph,
+        source,
+        authoritative_revision,
+        cancellation,
+        budget,
+        peak_memory,
+        execute_graph_partial,
+    )
 }
 
 fn ensure_publishable(
