@@ -256,35 +256,114 @@ def _voxels_to_hexahedra(grid):
     return out
 
 
+COMPAT_READERS = {
+    'ensight': ('vtkIOEnSight', 'vtkGenericEnSightReader', 'SetCaseFileName'),
+    'cgns': ('vtkIOCGNSReader', 'vtkCGNSReader', 'SetFileName'),
+    'fluent': ('vtkIOGeometry', 'vtkFLUENTReader', 'SetFileName'),
+    'tecplot': ('vtkIOGeometry', 'vtkTecplotReader', 'SetFileName'),
+    'plot3d': ('vtkIOParallel', 'vtkMultiBlockPLOT3DReader', 'SetXYZFileName'),
+    'xdmf': ('vtkIOXdmf2', 'vtkXdmfReader', 'SetFileName'),
+    'netcdf': ('vtkIONetCDF', 'vtkNetCDFCFReader', 'SetFileName'),
+}
+
+
+def _leaves(data):
+    if data is None:
+        raise RuntimeError('reader returned no data')
+    if not data.IsA('vtkCompositeDataSet'):
+        return [data] if data.IsA('vtkDataSet') and data.GetNumberOfCells() else []
+    iterator = data.NewIterator()
+    iterator.SkipEmptyNodesOn()
+    iterator.InitTraversal()
+    leaves = []
+    while not iterator.IsDoneWithTraversal():
+        leaf = iterator.GetCurrentDataObject()
+        if leaf.IsA('vtkDataSet') and leaf.GetNumberOfCells():
+            leaves.append(leaf)
+        iterator.GoToNextItem()
+    return leaves
+
+
+def _single_leaf(data, block):
+    if block is None and data is not None and not data.IsA('vtkCompositeDataSet'):
+        return data
+    leaves = _leaves(data)
+    if block is None and len(leaves) == 1:
+        return leaves[0]
+    if block is not None:
+        try:
+            index = int(block)
+        except ValueError as exc:
+            raise Unsupported('block must be a zero-based leaf number') from exc
+        if 0 <= index < len(leaves):
+            return leaves[index]
+    raise Unsupported(f'select one nonempty leaf by number from {list(range(len(leaves)))}')
+
+
+def _compat(request):
+    from importlib import import_module
+    from vtkmodules.vtkCommonCore import vtkVersion
+
+    kind = request['format']
+    if request.get('time') is not None or 'times' in request or 'extent' in request or 'object_kind' in request:
+        raise Unsupported(f'{kind} supports static block and array selection')
+    module, class_name, set_filename = COMPAT_READERS[kind]
+    try:
+        cls = getattr(import_module(f'vtkmodules.{module}'), class_name)
+    except (ImportError, AttributeError) as exc:
+        raise Unsupported(f'the installed VTK build lacks {class_name}') from exc
+    reader = cls()
+    errors = []
+    reader.AddObserver('ErrorEvent', lambda *_: errors.append('VTK reader reported an error'))
+    source = os.path.realpath(request['source'])
+    if not os.path.isfile(source):
+        raise FileNotFoundError(source)
+    getattr(reader, set_filename)(source)
+    if kind == 'plot3d':
+        reader.BinaryFileOff()
+    reader.Update()
+    if reader.GetErrorCode() or errors:
+        raise RuntimeError(f'VTK read failed ({reader.GetErrorCode()}): {errors}')
+    leaves = _leaves(reader.GetOutputDataObject(0))
+    if not leaves:
+        raise Unsupported('reader found no nonempty mesh blocks')
+    if len(leaves) > 256:
+        raise Unsupported('more than 256 nonempty blocks')
+    result = {
+        'status': 'ok', 'backend': 'VTK', 'version': vtkVersion.GetVTKVersion(),
+        'format': kind, 'times': [], 'blocks': [str(i) for i in range(len(leaves))],
+        'default_block': '0', 'selective_path': 'vtk_full_read',
+    }
+    if request.get('inspect_only'):
+        data = leaves[0]
+    else:
+        block = request.get('block', '0')
+        data = _single_leaf(reader.GetOutputDataObject(0), block)
+        destination = os.path.realpath(request['output'])
+        if source == destination or os.path.exists(destination):
+            raise Unsupported('output must be a new file distinct from the source')
+        result.update(_extract_and_write_dataset(reader, kind, request, None, destination, None, block))
+    result['available_arrays'] = {
+        association: [attributes.GetArrayName(i) for i in range(attributes.GetNumberOfArrays())]
+        for association, attributes in [('point', data.GetPointData()), ('cell', data.GetCellData())]
+    }
+    return result
+
+
 def _extract_and_write_dataset(reader, kind, request, time_value, output_path, object_kind, block):
     from vtkmodules.vtkIOXML import vtkXMLUnstructuredGridWriter
     from vtkmodules.vtkFiltersCore import vtkAppendFilter
 
-    data = reader.GetOutputDataObject(0)
-    if data is None:
-        raise RuntimeError('reader returned no data')
-    if data.IsA('vtkCompositeDataSet'):
-        iterator = data.NewIterator()
-        iterator.SkipEmptyNodesOn()
-        iterator.InitTraversal()
-        leaves = []
-        while not iterator.IsDoneWithTraversal():
-            leaf = iterator.GetCurrentDataObject()
-            if leaf.GetNumberOfCells():
-                leaves.append(leaf)
-            iterator.GoToNextItem()
-        if len(leaves) != 1:
-            raise Unsupported(f'expected one nonempty selected leaf, got {len(leaves)}')
-        data = leaves[0]
+    data = _single_leaf(reader.GetOutputDataObject(0), block if kind in COMPAT_READERS else None)
     original_type = data.GetClassName()
-    if (kind in ('openfoam', 'openfoam_decomposed') and data.IsA('vtkPolyData')) or (kind == 'vtkhdf' and (data.IsA('vtkImageData') or data.IsA('vtkPolyData'))):
+    if (kind in ('openfoam', 'openfoam_decomposed') and data.IsA('vtkPolyData')) or (kind == 'vtkhdf' and (data.IsA('vtkImageData') or data.IsA('vtkPolyData'))) or (kind in COMPAT_READERS and not data.IsA('vtkUnstructuredGrid')):
         convert = vtkAppendFilter()
         convert.AddInputData(data)
         convert.Update()
         data = convert.GetOutput()
     if not data.IsA('vtkUnstructuredGrid'):
         raise Unsupported(f'unsupported output type {data.GetClassName()}')
-    if original_type == 'vtkImageData':
+    if original_type in ('vtkImageData', 'vtkRectilinearGrid'):
         data = _voxels_to_hexahedra(data)
     field_data = data.GetFieldData()
     metadata = {}
@@ -302,7 +381,7 @@ def _extract_and_write_dataset(reader, kind, request, time_value, output_path, o
     for i in range(field_data.GetNumberOfArrays()):
         array = field_data.GetAbstractArray(i)
         name = array.GetName()
-        supported = (kind == 'exodus' and name in ('ElementBlockIds', 'Title')) or (kind == 'vtkhdf' and name == 'Time' and array.GetNumberOfValues() == 1)
+        supported = (kind == 'exodus' and name in ('ElementBlockIds', 'Title')) or (kind == 'vtkhdf' and name == 'Time' and array.GetNumberOfValues() == 1) or (kind == 'cgns' and name in ('Base/Zone', 'ispatch', 'issurface'))
         if not supported or array.GetNumberOfComponents() != 1:
             raise Unsupported(f'unsupported dataset field data: {name}')
         metadata[name] = [array.GetVariantValue(j).ToString() for j in range(array.GetNumberOfValues())]
@@ -437,6 +516,8 @@ def inspect_source(request):
 
 
 def run(request):
+    if request['format'] in COMPAT_READERS:
+        return _compat(request)
     if request.get('inspect_only'):
         return inspect_source(request)
 

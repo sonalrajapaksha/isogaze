@@ -1338,7 +1338,10 @@ fn handle_command(
                         }
                     }
                 }
-                SourceKind::OpenFoam | SourceKind::VtkHdf | SourceKind::Exodus => {
+                SourceKind::OpenFoam
+                | SourceKind::VtkHdf
+                | SourceKind::Exodus
+                | SourceKind::VtkCompatibility(_) => {
                     let Some(format) = AdapterFormat::detect_from_path(&path) else {
                         event_tx.send(JobEvent::Failed {
                             job_id,

@@ -39,6 +39,13 @@ pub enum Format {
     OpenFoam,
     VtkHdf,
     Exodus,
+    Ensight,
+    Cgns,
+    Fluent,
+    Tecplot,
+    Plot3d,
+    Xdmf,
+    Netcdf,
     Json,
     Stl,
     Obj,
@@ -88,6 +95,13 @@ pub const FORMATS: &[(Format, &str, &[&str], bool)] = &[
         &["e", "exo", "ex2"],
         false,
     ),
+    (Format::Ensight, "EnSight via VTK", &["case"], false),
+    (Format::Cgns, "CGNS via VTK", &["cgns"], false),
+    (Format::Fluent, "Fluent via VTK", &["cas"], false),
+    (Format::Tecplot, "Tecplot via VTK", &["tec"], false),
+    (Format::Plot3d, "PLOT3D via VTK", &["p3d"], false),
+    (Format::Xdmf, "XDMF via VTK", &["xdmf", "xmf"], false),
+    (Format::Netcdf, "NetCDF via VTK", &["nc"], false),
     (Format::Json, "Isogaze project or result", &["json"], false),
     (Format::Stl, "STL", &["stl"], true),
     (Format::Obj, "Wavefront OBJ", &["obj"], false),
@@ -116,6 +130,19 @@ impl Format {
 
     pub fn label(self) -> &'static str {
         FORMATS.iter().find(|entry| entry.0 == self).unwrap().1
+    }
+
+    pub fn adapter_name(self) -> Option<&'static str> {
+        match self {
+            Self::Ensight => Some("ensight"),
+            Self::Cgns => Some("cgns"),
+            Self::Fluent => Some("fluent"),
+            Self::Tecplot => Some("tecplot"),
+            Self::Plot3d => Some("plot3d"),
+            Self::Xdmf => Some("xdmf"),
+            Self::Netcdf => Some("netcdf"),
+            _ => None,
+        }
     }
 
     pub fn is_native_mesh(self) -> bool {

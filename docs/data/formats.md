@@ -34,6 +34,13 @@ Use `isogaze convert INPUT OUTPUT` to write a dataset by file extension.
 | .pvtu, .pvtp, .pvti, .pvtr, .pvts | Relative single-piece serial leaves, concatenated with matching field schemas | |
 | .pvd, .vtm | Relative VTU time frames and multiblock leaves | |
 | .foam, .vtkhdf, .e, .exo, .ex2 | VTK adapter subsets in [the adapter evidence](phase-04-vtk-adapter.md) | |
+| .case | EnSight Gold ASCII single static geometry part | |
+| .cgns | CGNS HDF5 static tetrahedral zone | |
+| .cas | Fluent ASCII case with a linear tetrahedral volume and triangular wall zone | |
+| .tec | Tecplot ASCII FEPOINT triangle zone with point data | |
+| .p3d | PLOT3D ASCII single-block XYZ geometry | |
+| .xdmf, .xmf | XDMF 2 inline XML triangle | |
+| .nc | Classic NetCDF coordinate grid and scalar variable using VTK's coordinate interpretation | |
 | .json | Isogaze project and solver result open | |
 | .stl | ASCII single solid and little-endian binary triangles | ASCII triangles |
 | .obj | XYZ vertices, triangles, quads, polylines and point cells. Texture coordinates, normals, groups and materials are discarded. External material files are never opened. | |
@@ -58,3 +65,10 @@ reference up to 128 distinct leaves inside its directory. It shares a 16 MiB
 input budget and a 24 MiB decoded leaf budget across the collection. Parallel
 ghost layers and multiple serial pieces are unsupported. Point identities are
 local to each piece, including coincident points at piece boundaries.
+
+The additional VTK adapter entries require filesystem confinement. The
+adapter assigns numeric labels to nonempty leaves and defaults to leaf 0.
+Use `isogaze inspect FILE` to list the labels, then
+`isogaze validate FILE --block LABEL` to select a different leaf. The
+generated compatibility fixtures exercise static reads. The worker decodes
+the full dataset before projecting arrays or selecting a leaf.

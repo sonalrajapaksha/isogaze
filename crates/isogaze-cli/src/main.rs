@@ -824,7 +824,7 @@ fn inspect(args: &[String]) -> Result<(), CliError> {
                 let raw = take_value(args, &mut i, "--format")?;
                 format_override = Some(AdapterFormat::parse(raw).ok_or_else(|| {
                     CliError::invalid(format!(
-                        "unsupported --format '{raw}'; expected openfoam, openfoam_decomposed, vtkhdf, or exodus"
+                        "unsupported --format '{raw}'; see isogaze formats for available adapters"
                     ))
                 })?);
             }
@@ -1023,7 +1023,7 @@ fn validate(args: &[String]) -> Result<(), CliError> {
                 let raw = take_value(args, &mut i, "--format")?;
                 format_override = Some(AdapterFormat::parse(raw).ok_or_else(|| {
                     CliError::invalid(format!(
-                        "unsupported --format '{raw}'; expected openfoam, openfoam_decomposed, vtkhdf, or exodus"
+                        "unsupported --format '{raw}'; see isogaze formats for available adapters"
                     ))
                 })?);
             }
@@ -1215,7 +1215,7 @@ fn validate_via_adapter(
                     .map_err(CliError::from_adapter)?;
                 block = catalog.default_block;
             }
-            AdapterFormat::VtkHdf => {}
+            AdapterFormat::VtkHdf | AdapterFormat::Compatibility(_) => {}
         }
     }
     let request = AdapterRequest {
