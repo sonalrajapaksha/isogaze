@@ -193,18 +193,18 @@ impl SliceDragState {
         }
 
         let active = self.dragging.is_some() || hovered;
-        let stroke_color = if active { palette.accent } else { palette.ink };
-        painter.line_segment([center_pos, handle_pos], (2.0, stroke_color));
-        painter.circle_filled(center_pos, 4.0, stroke_color);
-        painter.circle_filled(handle_pos, if active { 7.5 } else { 6.0 }, palette.field);
+        let stroke_color = if active { palette.accent } else { palette.edge };
+        painter.line_segment([center_pos, handle_pos], (1.0, stroke_color));
+        painter.circle_filled(center_pos, 2.5, stroke_color);
+        painter.circle_filled(handle_pos, if active { 5.5 } else { 4.5 }, palette.field);
         painter.circle_stroke(
             handle_pos,
-            if active { 7.5 } else { 6.0 },
-            (2.0, stroke_color),
+            if active { 5.5 } else { 4.5 },
+            (1.5, stroke_color),
         );
 
         let label = wording::format_with_unit(offset, Some("m"));
-        let font = egui::TextStyle::Monospace.resolve(ui.style());
+        let font = egui::TextStyle::Small.resolve(ui.style());
         let galley = painter.layout_no_wrap(label, font, palette.ink);
         let pill_pos = handle_pos + egui::vec2(10.0, -galley.size().y * 0.5 - 3.0);
         let pill_rect = egui::Rect::from_min_size(pill_pos, galley.size() + egui::vec2(10.0, 6.0));
@@ -212,7 +212,14 @@ impl SliceDragState {
         painter.rect_stroke(
             pill_rect,
             3.0,
-            (1.0, stroke_color),
+            (
+                1.0,
+                if active {
+                    palette.accent
+                } else {
+                    palette.divider
+                },
+            ),
             egui::StrokeKind::Inside,
         );
         painter.galley(pill_pos + egui::vec2(5.0, 3.0), galley, palette.ink);

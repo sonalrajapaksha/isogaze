@@ -87,20 +87,28 @@ impl eframe::App for Gallery {
         self.theme.install(&ctx, &FontSet::default());
         ui.set_style(self.theme.style(&FontSet::default()));
         if self.capture_dir.is_none() {
-            ui.horizontal_wrapped(|ui| {
-                egui::ComboBox::from_id_salt("gallery_screen")
-                    .selected_text(self.screen.title())
-                    .show_ui(ui, |ui| {
-                        for screen in preview::Screen::ALL
-                            .into_iter()
-                            .chain([preview::Screen::Grid])
-                        {
-                            ui.selectable_value(&mut self.screen, screen, screen.title());
-                        }
+            egui::Panel::top("gallery_controls")
+                .frame(
+                    egui::Frame::new()
+                        .fill(self.theme.palette().chassis)
+                        .inner_margin(egui::Margin::symmetric(12, 6)),
+                )
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        egui::ComboBox::from_id_salt("gallery_screen")
+                            .selected_text(self.screen.title())
+                            .show_ui(ui, |ui| {
+                                for screen in preview::Screen::ALL
+                                    .into_iter()
+                                    .chain([preview::Screen::Grid])
+                                {
+                                    ui.selectable_value(&mut self.screen, screen, screen.title());
+                                }
+                            });
+                        ui.selectable_value(&mut self.theme, Theme::Light, "Light");
+                        ui.selectable_value(&mut self.theme, Theme::Dark, "Dark");
                     });
-                ui.selectable_value(&mut self.theme, Theme::Light, "Light");
-                ui.selectable_value(&mut self.theme, Theme::Dark, "Dark");
-            });
+                });
         }
         if self.capture_dir.is_none()
             && let Some(screen) = ctx.data_mut(|data| {

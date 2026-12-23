@@ -2,7 +2,7 @@ use super::chrome::{panel_palette, ui_control};
 use super::slice_handle::SliceHandleEvent;
 use super::wording;
 use super::*;
-use crate::design::{Calibration, ControlKind, Metrics, Theme, TrustState, paint_trust_line};
+use crate::design::{Calibration, ControlKind, Metrics, Theme, TrustState, paint_trust_row};
 
 impl DesktopTabViewer<'_> {
     pub(super) fn ui_viewport(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -81,11 +81,16 @@ impl DesktopTabViewer<'_> {
 
             if let Some(snap) = self.render_snapshot
                 && let Some(stats) = &snap.field_stats
-                && resp.rect.width() >= 240.0
-                && resp.rect.height() >= 120.0
+                && resp.rect.width() >= 248.0
+                && resp.rect.height() >= 140.0
             {
-                let origin = resp.rect.right_bottom() - egui::vec2(230.0, 96.0);
-                let box_rect = egui::Rect::from_min_size(origin, egui::vec2(218.0, 84.0));
+                let is_log = snap.color_domain.log;
+                let legend_h = if is_log { 86.0 } else { 72.0 };
+                let trust_h = Metrics::CONTROL;
+                let total_h = legend_h + trust_h;
+                let box_w = 224.0;
+                let origin = resp.rect.right_bottom() - egui::vec2(box_w + 12.0, total_h + 12.0);
+                let box_rect = egui::Rect::from_min_size(origin, egui::vec2(box_w, total_h));
                 let painter = ui.painter_at(resp.rect);
                 painter.rect(
                     box_rect,
@@ -95,12 +100,10 @@ impl DesktopTabViewer<'_> {
                     egui::StrokeKind::Inside,
                 );
                 let left = origin.x + 12.0;
-                let width = 194.0;
+                let width = box_w - 24.0;
                 let mut title_font = egui::TextStyle::Body.resolve(ui.style());
                 title_font.size = Metrics::BODY;
-                let sub_font = egui::TextStyle::Small.resolve(ui.style());
-                let mut mono_font = egui::TextStyle::Monospace.resolve(ui.style());
-                mono_font.size = Metrics::CAPTION;
+                let small_font = egui::TextStyle::Small.resolve(ui.style());
                 let field_title = wording::field_display_name(&stats.field_name);
                 painter.text(
                     origin + egui::vec2(12.0, 8.0),
@@ -109,28 +112,20 @@ impl DesktopTabViewer<'_> {
                     title_font,
                     palette.ink,
                 );
-                painter.text(
-                    origin + egui::vec2(12.0, 24.0),
-                    egui::Align2::LEFT_TOP,
-                    format!(
-                        "{} · {}",
-                        if snap.color_domain.log {
-                            "Log"
-                        } else {
-                            "Linear"
-                        },
-                        match stats.association {
-                            Association::Point => "Point",
-                            Association::Cell => "Cell",
-                        }
-                    ),
-                    sub_font,
-                    palette.secondary,
-                );
-                let bar_rect = egui::Rect::from_min_size(
-                    egui::pos2(left, origin.y + 42.0),
-                    egui::vec2(width, 8.0),
-                );
+                let bar_y = if is_log {
+                    painter.text(
+                        origin + egui::vec2(12.0, 24.0),
+                        egui::Align2::LEFT_TOP,
+                        "Log scale",
+                        small_font.clone(),
+                        palette.secondary,
+                    );
+                    origin.y + 42.0
+                } else {
+                    origin.y + 28.0
+                };
+                let bar_rect =
+                    egui::Rect::from_min_size(egui::pos2(left, bar_y), egui::vec2(width, 8.0));
                 for index in 0..32 {
                     let t = index as f64 / 31.0;
                     let rgb = snap.scalar_color(snap.color_domain.value(t));
@@ -160,11 +155,11 @@ impl DesktopTabViewer<'_> {
                     .and_then(|pick| pick.field_value_f64)
                     .filter(|value| value.is_finite());
                 let axis = egui::Rect::from_min_size(
-                    egui::pos2(left, origin.y + 52.0),
-                    egui::vec2(width, 24.0),
+                    egui::pos2(left, bar_rect.bottom() + 2.0),
+                    egui::vec2(width, 28.0),
                 );
                 let [min, max] = snap.color_domain.range;
-                let labels = [wording::format_number(min), wording::format_number(max)];
+                let labels = crate::review_text::range_labels(min, max);
                 Calibration::new(
                     1,
                     10,
@@ -177,19 +172,16 @@ impl DesktopTabViewer<'_> {
                     axis,
                     palette,
                     &[&labels[0], &labels[1]],
-                    mono_font,
+                    small_font,
                 );
 
-                if resp.rect.width() >= 420.0 {
-                    let trust_state = self.viewport_trust_state();
-                    let trust_anchor =
-                        egui::pos2(box_rect.left() - Metrics::GAP, box_rect.bottom());
-                    let max_trust_width = (box_rect.left() - resp.rect.left() - 96.0).max(120.0);
-                    if paint_trust_line(ui, trust_anchor, max_trust_width, trust_state, palette)
-                        .clicked()
-                    {
-                        self.actions.open_evidence = true;
-                    }
+                let trust_rect = egui::Rect::from_min_size(
+                    egui::pos2(box_rect.left() + 1.0, box_rect.top() + legend_h),
+                    egui::vec2(box_rect.width() - 2.0, trust_h - 1.0),
+                );
+                let trust_state = self.viewport_trust_state();
+                if paint_trust_row(ui, trust_rect, trust_state, palette).clicked() {
+                    self.actions.open_evidence = true;
                 }
             }
 
@@ -248,8 +240,7 @@ impl DesktopTabViewer<'_> {
                     resp.rect.left() + triad_origin[0] * resp.rect.width() / width as f32,
                     resp.rect.top() + triad_origin[1] * resp.rect.height() / height as f32,
                 );
-                let mut font = egui::TextStyle::Monospace.resolve(ui.style());
-                font.size = Metrics::CAPTION;
+                let font = egui::TextStyle::Small.resolve(ui.style());
                 let painter = ui.painter_at(resp.rect);
                 for (label, (end, color)) in ["X", "Y", "Z"].into_iter().zip(axes) {
                     let tip = egui::pos2(

@@ -52,10 +52,10 @@ Every foreground token (`ink`, `secondary`, `accent`, `pass`, `caution`, `fault`
 
 ## 3D viewport background, axes, legend, and plots
 
-- **3D background (`ViewportBackground`):** Defaults to neutral gray (`#C8CACD` in Light, `#52555A` in Dark) so both dark and light ends of every scientific color map remain visible, verified across all 13 `ColorMap::ALL` presets by `colormap_endpoints_stay_visible_on_neutral_3d_backgrounds`. Users can switch to **White** (`#FFFFFF`) or **Black** (`#000000`) from the viewport `View` menu.
+- **3D background (`ViewportBackground`):** Defaults to **Auto** (`#CECECE` in Light, `#333333` in Dark — pure neutral grays with `R == G == B`) so both dark and light ends of every scientific color map remain visible, verified across all 13 `ColorMap::ALL` presets by `colormap_endpoints_stay_visible_on_neutral_3d_backgrounds`. Users can switch between **Auto**, **Gray** (`#C8C8C8` / `#333333`), **White** (`#FFFFFF`), and **Black** (`#000000`) from the `View` menu, and the choice is persisted across sessions.
 - **Axis triad:** Keeps the standard engineering X red, Y green, Z blue convention, adapting lightness to the active 3D background.
 - **Color map previews:** Every color map selector displays a 36 × 10 sampled swatch beside the preset name.
-- **Calibrated legend:** Framed in `panel` with a 1-point `divider` border and 4-point radius, showing the human-readable field name and unit, linear/log scale, 32-step color bar, tabular min/max labels, and the live probe marker on the same calibrated rule.
+- **Calibrated legend and trust line:** Joined into one quiet bottom-right card (`panel` fill, 1-point `divider` border, 4-point radius) sharing the same edges. The upper section displays the human-readable field name and unit, `"Log scale"` only when non-linear, a 32-step color bar, and calibrated min/max endpoints in a single unified notation using the interface font; the lower row separated by a 1-point `divider` displays the clickable trust state.
 - **Plots:** Rendered on a `field` canvas framed by `divider`, with 1-point `divider` gridlines, 11-point tabular monospace ticks in `secondary`, and crisp 1.5-point data strokes.
 
 ## Hand-drawn icon set

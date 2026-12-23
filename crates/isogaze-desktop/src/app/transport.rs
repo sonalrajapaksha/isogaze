@@ -1,8 +1,8 @@
 use super::chrome::{panel_palette, ui_control};
 use super::*;
 use crate::design::{
-    Calibration, CellKind, Column, ControlKind, Metrics, ReviewCell, emphasis_label, review_table,
-    time_slider,
+    Calibration, CellKind, Column, ControlKind, Icon, Metrics, ReviewCell, emphasis_label,
+    icon_button, review_table, time_slider,
 };
 
 impl DesktopApp {
@@ -203,39 +203,60 @@ impl DesktopApp {
                         let requested = state.requested_time.unwrap_or(displayed);
                         let calculix = self.source_kind
                             == Some(SourceKind::NativeMesh(isogaze_core::formats::Format::Frd));
-                        ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
                             let shown_time = if calculix {
                                 format!("{displayed:.3}")
                             } else {
                                 format!("{displayed:.3} s")
                             };
-                            let label =
-                                ui.label(egui::RichText::new(shown_time).monospace().size(22.0));
+                            let label = ui.label(
+                                egui::RichText::new(shown_time)
+                                    .size(Metrics::BODY)
+                                    .color(colors.ink),
+                            );
                             if calculix {
                                 label.on_hover_text(
                                     "CalculiX step time. The result file does not specify units.",
                                 );
                             }
                             let index = state.displayed_index.map_or(0, |number| number + 1);
-                            ui.monospace(format!("Frame {index} / {}", state.frame_count));
+                            ui.label(
+                                egui::RichText::new(format!("{index} / {}", state.frame_count))
+                                    .small()
+                                    .color(colors.secondary),
+                            );
                         });
                         ui.separator();
-                        if ui_control(ui, "|<", ControlKind::Key, true).clicked()
+                        if icon_button(ui, Icon::StepFirst, "First frame", colors, false).clicked()
                             && let Some((index, time, request)) = self.time.request_index(0)
                         {
                             self.seek_to_time_frame(index, time, request, Duration::ZERO);
                         }
-                        if ui_control(ui, "< [", ControlKind::Key, true).clicked()
+                        if icon_button(ui, Icon::StepBack, "Previous frame [", colors, false)
+                            .clicked()
                             && let Some((index, time, request)) = self.time.step(-1)
                         {
                             self.seek_to_time_frame(index, time, request, Duration::ZERO);
                         }
-                        let play = if self.time.playing { "Pause" } else { "Play" };
-                        if ui_control(ui, play, ControlKind::Key, true).clicked() {
+                        let (play_icon, play_tip) = if self.time.playing {
+                            (Icon::Pause, "Pause [Space]")
+                        } else {
+                            (Icon::Play, "Play [Space]")
+                        };
+                        if icon_button(ui, play_icon, play_tip, colors, self.time.playing).clicked()
+                        {
                             self.time.playing = !self.time.playing;
                         }
-                        if ui_control(ui, "> ]", ControlKind::Key, true).clicked()
+                        if icon_button(ui, Icon::StepForward, "Next frame ]", colors, false)
+                            .clicked()
                             && let Some((index, time, request)) = self.time.step(1)
+                        {
+                            self.seek_to_time_frame(index, time, request, Duration::ZERO);
+                        }
+                        if icon_button(ui, Icon::StepLast, "Last frame", colors, false).clicked()
+                            && state.frame_count > 0
+                            && let Some((index, time, request)) =
+                                self.time.request_index(state.frame_count - 1)
                         {
                             self.seek_to_time_frame(index, time, request, Duration::ZERO);
                         }
@@ -340,7 +361,7 @@ impl DesktopApp {
                                 rect,
                                 colors,
                                 &labels,
-                                egui::TextStyle::Monospace.resolve(ui.style()),
+                                egui::TextStyle::Small.resolve(ui.style()),
                             );
                         });
                         let edit = ui.add(

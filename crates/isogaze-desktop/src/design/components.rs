@@ -191,14 +191,82 @@ pub fn quiet_menu_button<R>(
     add_contents: impl FnOnce(&mut Ui) -> R,
 ) -> egui::InnerResponse<Option<R>> {
     let colors = Palette::for_ui(ui);
+    let label_text: egui::WidgetText = title.into();
+    let combined = format!("{}  ▾", label_text.text());
     ui.scope(|ui| {
         let widgets = &mut ui.visuals_mut().widgets;
         widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
         widgets.inactive.bg_stroke = Stroke::NONE;
         widgets.hovered.bg_stroke = Stroke::new(1.0, colors.divider);
-        ui.menu_button(title, add_contents)
+        ui.menu_button(combined, add_contents)
     })
     .inner
+}
+
+pub fn segmented_control<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    colors: Palette,
+    current: &mut T,
+    options: &[(T, &str)],
+) -> bool {
+    let mut changed = false;
+    egui::Frame::new()
+        .fill(colors.chassis)
+        .stroke(Stroke::new(1.0, colors.divider))
+        .corner_radius(Metrics::CORNER)
+        .inner_margin(egui::Margin::same(2))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for &(value, label) in options {
+                    let active = *current == value;
+                    let font = egui::TextStyle::Small.resolve(ui.style());
+                    let fg = if active { colors.ink } else { colors.secondary };
+                    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, fg);
+                    let width = (galley.size().x + 16.0).max(48.0);
+                    let height = Metrics::CONTROL - 4.0;
+                    let (rect, resp) =
+                        ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::click());
+                    let fill = if active {
+                        colors.field
+                    } else if resp.is_pointer_button_down_on() {
+                        colors.pressed
+                    } else if resp.hovered() {
+                        colors.hover
+                    } else {
+                        egui::Color32::TRANSPARENT
+                    };
+                    let stroke = if active {
+                        Stroke::new(1.0, colors.divider)
+                    } else {
+                        Stroke::NONE
+                    };
+                    if fill != egui::Color32::TRANSPARENT || stroke != Stroke::NONE {
+                        ui.painter().rect(
+                            rect,
+                            egui::CornerRadius::same(3),
+                            fill,
+                            stroke,
+                            StrokeKind::Inside,
+                        );
+                    }
+                    let text_pos = egui::pos2(
+                        rect.center().x - galley.size().x * 0.5,
+                        rect.center().y - galley.size().y * 0.5,
+                    );
+                    ui.painter().galley(text_pos, galley, fg);
+                    resp.widget_info(|| {
+                        egui::WidgetInfo::selected(egui::Role::RadioButton, true, active, label)
+                    });
+                    focus_ring(ui, &resp, colors);
+                    if resp.clicked() && !active {
+                        *current = value;
+                        changed = true;
+                    }
+                }
+            });
+        });
+    changed
 }
 
 pub fn checking_notice(ui: &mut Ui, text: &str) {
@@ -312,8 +380,8 @@ pub fn time_slider(
     enabled: bool,
 ) -> Response {
     ui.scope(|ui| {
-        ui.spacing_mut().slider_rail_height = Metrics::UNIT;
-        ui.visuals_mut().widgets.inactive.bg_fill = colors.edge;
+        ui.spacing_mut().slider_rail_height = 2.0;
+        ui.visuals_mut().widgets.inactive.bg_fill = colors.divider;
         let response = ui.add_enabled(enabled, slider);
         focus_ring(ui, &response, colors);
         response

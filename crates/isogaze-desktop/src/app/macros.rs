@@ -74,11 +74,31 @@ impl DesktopApp {
         }
         let mut open = true;
         egui::Window::new("Macros")
-            .open(&mut open)
+            .title_bar(false)
             .collapsible(false)
             .resizable(false)
             .default_width(370.0)
-            .show(ctx, |ui| self.show_macro_controls(ui));
+            .show(ctx, |ui| {
+                let colors = crate::design::Palette::for_ui(ui);
+                ui.horizontal(|ui| {
+                    crate::design::emphasis_label(ui, "Macros", crate::design::Metrics::SECTION);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if crate::design::icon_button(
+                            ui,
+                            crate::design::Icon::Close,
+                            "Close Macros",
+                            colors,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            open = false;
+                        }
+                    });
+                });
+                ui.separator();
+                self.show_macro_controls(ui);
+            });
         self.macro_state.open = open;
     }
 
