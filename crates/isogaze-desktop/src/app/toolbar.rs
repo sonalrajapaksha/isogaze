@@ -66,6 +66,10 @@ impl DesktopApp {
                             }
                         }
                         ui.separator();
+                        if ui.button("Save picture or video…").clicked() {
+                            self.picture_export.is_open = true;
+                            ui.close();
+                        }
                         if ui.button("Macros…").clicked() {
                             self.toggle_macros();
                             ui.close();
