@@ -4,11 +4,12 @@ use crate::{
     outer_faces::{corners_of, faces_of, outer_faces},
     shaded_triangle,
 };
-use isogaze_core::{Association, Dataset, Field};
+use isogaze_core::{Association, Dataset, Field, graph::CancellationToken};
 
 pub(crate) const PLAIN_COLOR: [u8; 3] = [155, 175, 198];
 pub(crate) const MESH_EDGE: [u8; 3] = [32, 38, 48];
 const NOT_USED: u32 = u32::MAX;
+const CELLS_BETWEEN_CHECKS: usize = 1 << 14;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Coloring<'a> {
@@ -92,6 +93,7 @@ pub(crate) struct MeshRequest<'a> {
     pub(crate) opacity: u8,
     pub(crate) line_width: u8,
     pub(crate) layer: u32,
+    pub(crate) cancellation: Option<&'a CancellationToken>,
 }
 
 impl MeshRequest<'_> {
@@ -103,10 +105,17 @@ impl MeshRequest<'_> {
             origin: self.origin,
             vertex_of: vec![NOT_USED; self.dataset.points.len()],
         };
-        let outer = outer_faces(cells, self.stride);
+        let is_stopped = || {
+            self.cancellation
+                .is_some_and(CancellationToken::is_cancelled)
+        };
+        let outer = outer_faces(cells, self.stride, &is_stopped);
         let mut remaining = outer.iter().peekable();
         let mut sides = Vec::new();
         for cell in (0..cells.types.len()).step_by(self.stride) {
+            if cell.is_multiple_of(CELLS_BETWEEN_CHECKS) && is_stopped() {
+                return mesh;
+            }
             let kind = cells.types[cell];
             let shape = faces_of(kind);
             if !shape.is_empty() {
@@ -152,6 +161,9 @@ impl MeshRequest<'_> {
                     }
                 }
             }
+        }
+        if is_stopped() {
+            return mesh;
         }
         sides.sort_unstable();
         sides.dedup();
@@ -243,6 +255,7 @@ mod tests {
             opacity: 255,
             line_width: crate::ONE_PIXEL,
             layer: 0,
+            cancellation: None,
         }
         .build();
         let faces = 2 * (4 * 3 + 3 * 2 + 2 * 4);

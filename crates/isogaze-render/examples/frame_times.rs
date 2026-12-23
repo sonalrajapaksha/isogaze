@@ -1,4 +1,6 @@
-use isogaze_core::{Association, CellBlock, Dataset, Field, NumericBuffer};
+use isogaze_core::{
+    Association, CellBlock, Dataset, Field, NumericBuffer, graph::CancellationToken,
+};
 use isogaze_render::{
     Camera, ColorMap, Framebuffer, RenderQuality, RenderSnapshot, RepresentationMode,
     VectorDisplay, ViewStyle, gpu::GpuRenderer, render_view,
@@ -65,6 +67,106 @@ fn milliseconds(time: Duration) -> f64 {
     1000.0 * time.as_secs_f64()
 }
 
+fn show_from_a_worker(
+    window: &mut GpuRenderer,
+    snapshot: &Arc<RenderSnapshot>,
+    camera: &Camera,
+    style: &ViewStyle,
+) {
+    let small = RenderSnapshot::build(
+        Arc::new(grid([20; 3])),
+        None,
+        1,
+        RenderQuality::Exact,
+        None,
+        VectorDisplay::Magnitude,
+        ColorMap::Viridis,
+        false,
+    );
+    window.draw(&small, camera, style, SIZE, 0..1).unwrap();
+    window.wait().unwrap();
+    let mut loader = window.loader();
+    let source = Arc::clone(&snapshot.dataset);
+    let field = snapshot.active_field.clone();
+    let started = Instant::now();
+    let worker = std::thread::spawn(move || {
+        let started = Instant::now();
+        let snapshot = RenderSnapshot::build(
+            source,
+            None,
+            1,
+            RenderQuality::Exact,
+            field,
+            VectorDisplay::Magnitude,
+            ColorMap::Viridis,
+            false,
+        );
+        let built = started.elapsed();
+        let snapshot = snapshot.with_simpler();
+        let thinned = started.elapsed();
+        let loaded = loader
+            .load(&snapshot, &CancellationToken::default())
+            .unwrap();
+        println!(
+            "in the worker: build {:.0} ms, simpler model {:.0} ms, upload and timing {:.0} ms",
+            milliseconds(built),
+            milliseconds(thinned - built),
+            milliseconds(started.elapsed() - thinned),
+        );
+        loaded
+    });
+    let mut holds = Vec::new();
+    while !worker.is_finished() {
+        let from = Instant::now();
+        window.draw(&small, camera, style, SIZE, 0..1).unwrap();
+        let sent = from.elapsed();
+        window.wait().unwrap();
+        holds.push((from.elapsed(), sent, from - started));
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    println!(
+        "window during that: {} frames in {:.0} ms",
+        holds.len(),
+        milliseconds(started.elapsed()),
+    );
+    holds.sort_by(|a, b| b.cmp(a));
+    for (whole, sent, at) in holds.iter().take(3) {
+        println!(
+            "  hold of {:.1} ms at {:.0} ms, {:.1} ms of it before the graphics card had the work",
+            milliseconds(*whole),
+            milliseconds(*at),
+            milliseconds(*sent),
+        );
+    }
+    let loaded = worker.join().unwrap();
+    let shown = Arc::clone(loaded.snapshot());
+    let cost = loaded.turning_cost.of(style, false);
+    let started = Instant::now();
+    window.show_loaded(loaded).unwrap();
+    println!(
+        "taking over the picture: {:.1} ms",
+        milliseconds(started.elapsed())
+    );
+    println!(
+        "expected time of a full frame while turning: {:.1} ms",
+        milliseconds(cost),
+    );
+    for (name, shown) in [
+        ("first full frame", Some(&shown)),
+        ("first simpler frame", shown.for_turning()),
+    ] {
+        let Some(shown) = shown else { continue };
+        let started = Instant::now();
+        window.draw(shown, camera, style, SIZE, 0..1).unwrap();
+        window.wait().unwrap();
+        println!(
+            "{name}: {:.1} ms, {} triangles",
+            milliseconds(started.elapsed()),
+            shown.triangles.len()
+        );
+    }
+}
+
 fn main() {
     let mut arguments = std::env::args().skip(1);
     let kind = arguments.next().unwrap_or_else(|| "solid".into());
@@ -109,8 +211,10 @@ fn main() {
     match GpuRenderer::without_window() {
         Err(error) => println!("no graphics card: {error}"),
         Ok(mut gpu) => {
-            let started = Instant::now();
             let surface = style(RepresentationMode::Surface, true);
+            show_from_a_worker(&mut gpu, &snapshot, &camera, &surface);
+            let mut gpu = GpuRenderer::without_window().unwrap();
+            let started = Instant::now();
             gpu.draw(&snapshot, &camera, &surface, SIZE, 0..1).unwrap();
             gpu.wait().unwrap();
             println!("first frame: {:.0} ms", milliseconds(started.elapsed()));
