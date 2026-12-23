@@ -896,12 +896,16 @@ pub struct PickResult {
 }
 
 /// CPU Z-buffered framebuffer + cell-ID pick buffer uploaded as a `wgpu` texture in `eframe`.
+const NO_PICK: u32 = u32::MAX;
+
 pub struct Framebuffer {
     pub width: usize,
     pub height: usize,
     pub rgb: Vec<u8>,
     pub depth: Vec<f32>,
-    pub pick_cell_id: Vec<Option<u64>>,
+    pick_index: Vec<u32>,
+    #[cfg(test)]
+    legacy_picks: Option<Vec<Option<u64>>>,
     pub rasterized_pixels: usize,
 }
 
@@ -913,8 +917,23 @@ impl Framebuffer {
             height,
             rgb: vec![0; count * 3],
             depth: vec![f32::INFINITY; count],
-            pick_cell_id: vec![None; count],
+            pick_index: vec![NO_PICK; count],
+            #[cfg(test)]
+            legacy_picks: None,
             rasterized_pixels: 0,
+        }
+    }
+
+    pub(crate) fn resize(&mut self, width: usize, height: usize) {
+        let pixels = width * height;
+        self.width = width;
+        self.height = height;
+        self.rgb.resize(3 * pixels, 0);
+        self.depth.resize(pixels, f32::INFINITY);
+        self.pick_index.resize(pixels, NO_PICK);
+        #[cfg(test)]
+        if let Some(legacy) = &mut self.legacy_picks {
+            legacy.resize(pixels, None);
         }
     }
 
@@ -925,7 +944,11 @@ impl Framebuffer {
             px[2] = bg[2];
         }
         self.depth.fill(f32::INFINITY);
-        self.pick_cell_id.fill(None);
+        self.pick_index.fill(NO_PICK);
+        #[cfg(test)]
+        if let Some(legacy) = &mut self.legacy_picks {
+            legacy.fill(None);
+        }
         self.rasterized_pixels = 0;
     }
 
@@ -934,8 +957,27 @@ impl Framebuffer {
         if x >= self.width || y >= self.height {
             return None;
         }
-        let cell_id = self.pick_cell_id[y * self.width + x]?;
-        let cell_idx = cell_id as usize;
+        let cell_id = self.source_cell_at(snapshot, y * self.width + x)?;
+        Self::pick_cell(snapshot, cell_id)
+    }
+
+    fn source_cell_at(&self, snapshot: &RenderSnapshot, pixel: usize) -> Option<u64> {
+        let index = self.pick_index[pixel];
+        if index == NO_PICK {
+            return None;
+        }
+        let index = index as usize;
+        if let Some(triangle) = snapshot.triangles.get(index) {
+            return Some(triangle.source_cell_id);
+        }
+        snapshot
+            .points
+            .get(index - snapshot.triangles.len())
+            .map(|point| point.source_cell_id)
+    }
+
+    fn pick_cell(snapshot: &RenderSnapshot, cell_id: u64) -> Option<PickResult> {
+        let cell_idx = usize::try_from(cell_id).ok()?;
         if cell_idx >= snapshot.dataset.cells.types.len() {
             return None;
         }
@@ -1031,7 +1073,25 @@ pub fn render_snapshot(
     representation: RepresentationMode,
     fb: &mut Framebuffer,
 ) {
-    fb.clear([18, 22, 28]);
+    render_on_background(snapshot, cam, representation, fb, [18, 22, 28]);
+}
+
+pub(crate) fn render_on_background(
+    snapshot: &RenderSnapshot,
+    cam: &Camera,
+    representation: RepresentationMode,
+    fb: &mut Framebuffer,
+    background: [u8; 3],
+) {
+    fb.clear(background);
+    if snapshot
+        .triangles
+        .len()
+        .saturating_add(snapshot.points.len())
+        >= NO_PICK as usize
+    {
+        return;
+    }
 
     let eye = [
         cam.distance * cam.pitch.cos() * cam.yaw.cos(),
@@ -1070,7 +1130,7 @@ pub fn render_snapshot(
         representation,
         RepresentationMode::Surface | RepresentationMode::SurfaceWithEdges
     ) {
-        for tri in &snapshot.triangles {
+        for (primitive, tri) in snapshot.triangles.iter().enumerate() {
             let (Some(s0), Some(s1), Some(s2)) =
                 (project(tri.p[0]), project(tri.p[1]), project(tri.p[2]))
             else {
@@ -1117,7 +1177,11 @@ pub fn render_snapshot(
                                 fb.rasterized_pixels += 1;
                             }
                             fb.depth[idx] = z;
-                            fb.pick_cell_id[idx] = Some(tri.source_cell_id);
+                            fb.pick_index[idx] = primitive as u32;
+                            #[cfg(test)]
+                            if let Some(legacy) = &mut fb.legacy_picks {
+                                legacy[idx] = Some(tri.source_cell_id);
+                            }
                             let off = idx * 3;
                             fb.rgb[off] = shaded[0];
                             fb.rgb[off + 1] = shaded[1];
@@ -1140,15 +1204,17 @@ pub fn render_snapshot(
         };
         for seg in &snapshot.edges {
             if let (Some(a), Some(b)) = (project(seg.a), project(seg.b)) {
-                draw_line(fb, a, b, wire_override.unwrap_or(seg.color), -0.005);
+                let screen_span = (a[0] - b[0]).abs().max((a[1] - b[1]).abs()).max(1.0);
+                let face_offset = ((a[2] - b[2]).abs() / screen_span * 0.75).max(0.0001);
+                draw_line(fb, a, b, wire_override.unwrap_or(seg.color), -face_offset);
             }
         }
     }
 
     if representation == RepresentationMode::Points || snapshot.triangles.is_empty() {
-        for pt in &snapshot.points {
+        for (primitive, pt) in snapshot.points.iter().enumerate() {
             if let Some(s) = project(pt.p) {
-                draw_point(fb, s, pt.color, pt.source_cell_id);
+                draw_point(fb, s, pt, (snapshot.triangles.len() + primitive) as u32);
             }
         }
     }
@@ -1199,7 +1265,7 @@ fn draw_line(fb: &mut Framebuffer, a: [f32; 3], b: [f32; 3], color: [u8; 3], z_b
     }
 }
 
-fn draw_point(fb: &mut Framebuffer, s: [f32; 3], color: [u8; 3], cell_id: u64) {
+fn draw_point(fb: &mut Framebuffer, s: [f32; 3], point: &RenderPoint, primitive: u32) {
     let cx = s[0].round() as isize;
     let cy = s[1].round() as isize;
     for dy in -2..=2 {
@@ -1215,11 +1281,15 @@ fn draw_point(fb: &mut Framebuffer, s: [f32; 3], color: [u8; 3], cell_id: u64) {
                     fb.rasterized_pixels += 1;
                 }
                 fb.depth[idx] = s[2];
-                fb.pick_cell_id[idx] = Some(cell_id);
+                fb.pick_index[idx] = primitive;
+                #[cfg(test)]
+                if let Some(legacy) = &mut fb.legacy_picks {
+                    legacy[idx] = Some(point.source_cell_id);
+                }
                 let off = idx * 3;
-                fb.rgb[off] = color[0];
-                fb.rgb[off + 1] = color[1];
-                fb.rgb[off + 2] = color[2];
+                fb.rgb[off] = point.color[0];
+                fb.rgb[off + 1] = point.color[1];
+                fb.rgb[off + 2] = point.color[2];
             }
         }
     }
@@ -1354,6 +1424,88 @@ mod tests {
         let pick_v = fb.pick(&snap_velocity, 160, 120).expect("center hit");
         assert_eq!(pick_v.field_name.as_deref(), Some("velocity"));
         assert!(pick_v.vector_value_f64.is_some());
+    }
+
+    #[test]
+    fn mesh_edge_pixels_are_continuous_and_nearer_surfaces_occlude_them() {
+        let mut fb = Framebuffer::new(32, 8);
+        let color = [17, 23, 29];
+        for y in 0..fb.height {
+            for x in 0..fb.width {
+                let z = 3.0 + (x as f32 + 0.5) * 0.01;
+                fb.depth[y * fb.width + x] = if (14..20).contains(&x) { z - 0.5 } else { z };
+            }
+        }
+        draw_line(&mut fb, [1.0, 4.0, 3.01], [30.0, 4.0, 3.30], color, -0.0075);
+        for x in 1..=30 {
+            let offset = (4 * fb.width + x) * 3;
+            assert_eq!(fb.rgb[offset..offset + 3] == color, !(14..20).contains(&x));
+        }
+    }
+
+    #[test]
+    fn compact_picking_matches_legacy_for_every_pixel_and_keeps_wide_ids() {
+        let wide_id = u64::from(u32::MAX) + 17;
+        let mut fb = Framebuffer::new(560, 400);
+        fb.legacy_picks = Some(vec![None; fb.width * fb.height]);
+        for fixture in [F_MESH, F_CUBE] {
+            for (field, glyphs, representation, wide_ids) in [
+                (
+                    "pressure",
+                    false,
+                    RepresentationMode::SurfaceWithEdges,
+                    false,
+                ),
+                (
+                    "velocity",
+                    true,
+                    RepresentationMode::SurfaceWithEdges,
+                    false,
+                ),
+                ("velocity", true, RepresentationMode::Points, false),
+                ("pressure", false, RepresentationMode::Surface, true),
+                ("pressure", false, RepresentationMode::Points, true),
+            ] {
+                let dataset = Arc::new(parse_vtu_ascii(fixture, 1).unwrap());
+                let mut snapshot = RenderSnapshot::build(
+                    dataset,
+                    None,
+                    1,
+                    RenderQuality::Exact,
+                    Some((Association::Point, field.into())),
+                    VectorDisplay::Magnitude,
+                    ColorMap::Viridis,
+                    glyphs,
+                );
+                if wide_ids {
+                    let snapshot = Arc::make_mut(&mut snapshot);
+                    for triangle in &mut snapshot.triangles {
+                        triangle.source_cell_id = wide_id;
+                    }
+                    for point in &mut snapshot.points {
+                        point.source_cell_id = wide_id;
+                    }
+                }
+                let mut camera = Camera::default();
+                camera.reset_to_bounds(snapshot.radius);
+                render_snapshot(&snapshot, &camera, representation, &mut fb);
+                let legacy = fb.legacy_picks.as_ref().unwrap();
+                assert!(
+                    legacy
+                        .iter()
+                        .flatten()
+                        .any(|&id| !wide_ids || id == wide_id)
+                );
+                for (pixel, &expected) in legacy.iter().enumerate() {
+                    assert_eq!(fb.source_cell_at(&snapshot, pixel), expected);
+                    if expected.is_some() {
+                        let old = expected.and_then(|id| Framebuffer::pick_cell(&snapshot, id));
+                        let new = fb.pick(&snapshot, pixel % fb.width, pixel / fb.width);
+                        assert_eq!(new, old);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
