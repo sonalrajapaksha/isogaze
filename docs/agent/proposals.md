@@ -73,7 +73,7 @@ Approval works in this order:
 1. Write the new content of each file beside it, as `.<file name>.<proposal ID>`. If one cannot be written, the approval is refused and no input changes.
 2. Store the `approved` state with the old and new content of each file. If this reports an error, Isogaze reads the record again. An approval that was stored is reported as interrupted, not as refused.
 3. Rename each new file over its target.
-4. Store the final state, then add the journal entry. After a crash between the two, recovery adds the missing entry. It first checks that the last 4 MB of the journal do not hold it yet.
+4. Store the final state, then add the journal entry. After a crash between the two, recovery adds the missing entry. It first checks that the last 4 MB of the journal do not hold it yet. If more than 4 MB were written after an entry, or the journal was moved away, the entry can appear a second time.
 
 After a crash, the next `isogaze run`, `isogaze project recover`, relink, approval or rejection finishes the work before it uses the design. `isogaze accept-mesh` does the same. `isogaze project safe-open` only shows it. A decision that finishes the work of another proposal says so in its warnings. A decision is refused while another process writes the project, for example during a run. A file whose staged copy is gone counts as replaced.
 
@@ -106,7 +106,7 @@ Continue with one of these commands. Each shows the state of every input and ask
 - `--keep current` changes no input and closes the proposal as `abandoned`.
 - `--keep approved` stores the versions, writes the approved content to every input and closes the proposal as `applied`.
 
-The choice `--keep approved` is stored with the content that you reviewed before the first file is written. If the command is interrupted, `isogaze project recover` or the next run finishes that choice. If an input changed again meanwhile, nothing is overwritten and you choose again.
+The choice `--keep approved` is stored with the content that you reviewed before the first file is written. If the command is interrupted, `isogaze project recover` or the next run finishes that choice. If an input was changed to new content meanwhile, nothing is overwritten and you choose again. An input that was only put back to the content you reviewed is replaced again, and its earlier content stays in the `.before` file.
 
 If an input changes while you decide, the command refuses and you review the conflict again. You can also undo your edits by hand and run `isogaze project recover`.
 
