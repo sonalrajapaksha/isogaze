@@ -227,7 +227,10 @@ mod tests {
         let (small, large) = (ink(40.0), ink(80.0));
         assert!(small > 100.0);
         assert!((large / small - 4.0).abs() < 0.05, "{small} {large}");
-        assert!((label_width("1234", 20.0) - label_width("12", 20.0) - label_width("34", 20.0)).abs() < 1e-3);
+        assert!(
+            (label_width("1234", 20.0) - label_width("12", 20.0) - label_width("34", 20.0)).abs()
+                < 1e-3
+        );
     }
 
     #[test]

@@ -172,3 +172,12 @@ old mesh's jagged open side as supplied. The regression test renders the
 same cube with and without a saved project slice and requires different
 pictures. The new demonstration uses the full pipe with a diametral
 slice and the orbit camera above it.
+
+In the posts demonstration, the decoded background was exactly
+`#CECECE` and ten samples across the legend differed from the source
+PNG by no more than three levels per RGB channel. Both MP4
+demonstrations ran for 150 frames at 30 frames per second. The
+1440 × 810 GIF held its 150 frames for exactly five seconds and was
+8,301,527 bytes. The ray-traced still was 3840 × 2160 at 24 samples per
+pixel. The report checks flat palette colors separately from edges where
+H.264 stores shared chroma samples.

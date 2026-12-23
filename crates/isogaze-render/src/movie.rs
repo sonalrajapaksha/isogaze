@@ -165,7 +165,11 @@ impl Encoder {
                 "tv",
             ])
             .args(["-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p"])
-            .args(["-movflags", "+faststart", "-f", "mp4"])
+            .args([
+                "-x264-params",
+                "colorprim=bt709:transfer=bt709:colormatrix=bt709",
+            ])
+            .args(["-movflags", "+faststart+write_colr", "-f", "mp4"])
             .arg(staging.0.join("movie.mp4"))
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -486,9 +490,11 @@ mod tests {
         encoder.add(&picture).unwrap();
         std::fs::write(&path, encoder.finish().unwrap()).unwrap();
         let output = Command::new(ffmpeg)
-            .args(["-v", "error", "-i"])
+            .args(["-hide_banner", "-i"])
             .arg(&path)
             .args([
+                "-vf",
+                "showinfo",
                 "-frames:v",
                 "1",
                 "-f",
@@ -499,11 +505,16 @@ mod tests {
             ])
             .output()
             .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let diagnostic = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{diagnostic}");
+        for tag in [
+            "color_range:tv",
+            "color_space:bt709",
+            "color_primaries:bt709",
+            "color_trc:bt709",
+        ] {
+            assert!(diagnostic.contains(tag), "{diagnostic}");
+        }
         assert_eq!(output.stdout.len(), 3 * size[0] * size[1]);
         for (index, original) in patches.into_iter().enumerate() {
             let x = (2 * index + 1) * size[0] / (2 * patches.len());
