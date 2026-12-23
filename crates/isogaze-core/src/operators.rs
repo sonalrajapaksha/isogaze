@@ -37,18 +37,29 @@ use std::collections::{BTreeMap, HashSet};
 
 use thiserror::Error;
 
-use crate::{Association, Dataset, Field, VtkDtype};
+use crate::{Association, DataError, Dataset, Field, VtkDtype};
 
 pub mod balance;
 mod cell_contour;
+mod cell_probe;
 mod cell_shape;
 mod cell_slice;
+mod cell_surface;
+mod derived;
+mod flat_section;
 mod model_outline;
+mod section;
 
 pub use cell_contour::contour_cells;
-pub(crate) use cell_contour::contour_peak_bytes;
+pub(crate) use cell_contour::contour_pieces;
+pub use cell_probe::probe;
 pub use cell_slice::slice_cells;
+pub(crate) use cell_slice::sliced_cells;
+pub use cell_surface::extract_surface;
 pub use model_outline::model_outline;
+pub use section::{contour_with_dataset, slice};
+
+use derived::{Blend, DerivedMesh};
 
 /// VTK cell type identifier for a linear 8-node hexahedron (`VTK_HEXAHEDRON`).
 pub const VTK_HEXAHEDRON: u8 = 12;
@@ -99,6 +110,16 @@ pub enum OperatorError {
     UnsupportedCellType { cell_index: usize, cell_type: u8 },
     #[error("the operator needs tetrahedra, hexahedra, wedges or pyramids, and the mesh has none")]
     NoSolidCells,
+    #[error("the operator needs lines, surfaces or solids, and the input has only points")]
+    OnlyPoints,
+    #[error("a surface needs solid cells, triangles or quads, and the input has none")]
+    NoSurface,
+    #[error(
+        "the input lies in the plane of the slice; move or turn the plane so that it crosses the input"
+    )]
+    LiesInPlane,
+    #[error("the result is not a valid dataset: {0}")]
+    InvalidOutput(#[from] DataError),
     #[error("unsupported hexahedron geometry: {reason}")]
     UnsupportedHexahedronShape { reason: String },
     #[error("field name must not be empty")]
@@ -501,11 +522,29 @@ pub fn slice_hex(
     plane: Plane,
     scalar_point_field: &str,
 ) -> Result<SliceResult, OperatorError> {
+    let mut mesh = DerivedMesh::default();
+    match slice_hex_into(dataset, plane, scalar_point_field, &mut mesh)? {
+        HexSlice::Sliced(result) => Ok(result),
+        HexSlice::NeedsGeneralCells => slice_cells(dataset, plane, scalar_point_field),
+    }
+}
+
+enum HexSlice {
+    Sliced(SliceResult),
+    NeedsGeneralCells,
+}
+
+fn slice_hex_into(
+    dataset: &Dataset,
+    plane: Plane,
+    scalar_point_field: &str,
+    mesh: &mut DerivedMesh,
+) -> Result<HexSlice, OperatorError> {
     let hexes = match CanonicalHex::all_from_dataset(dataset) {
         Err(
             OperatorError::UnsupportedCellType { .. }
             | OperatorError::UnsupportedHexahedronShape { .. },
-        ) => return slice_cells(dataset, plane, scalar_point_field),
+        ) => return Ok(HexSlice::NeedsGeneralCells),
         hexes => hexes?,
     };
     let (unit_normal, normal_len) = validate_plane(plane)?;
@@ -515,6 +554,7 @@ pub fn slice_hex(
     let mut all_points = Vec::new();
     let mut all_values = Vec::new();
     let mut total_area = 0.0;
+    let tolerance = Tolerance::for_boxes(&hexes);
     let mut seen_coplanar_faces: HashSet<[usize; 4]> = HashSet::new();
 
     for hex in &hexes {
@@ -523,21 +563,29 @@ pub fn slice_hex(
             (dot(plane.normal, hex.vertices[i]) - plane.offset) / normal_len
         });
 
-        if let Some(face_key) = coplanar_face_key(hex, &signed_distances)
+        if let Some(face_key) = coplanar_face_key(hex, &signed_distances, tolerance.length)
             && !seen_coplanar_faces.insert(face_key)
         {
             continue;
         }
 
-        let (points, values, area) = intersect_cell_with_signed_level(
+        let (hits, area) = intersect_cell_with_signed_level(
             &hex.vertices,
             &signed_distances,
             &HEX_EDGES,
             Some(&vertex_values),
             unit_normal,
-            Tolerance::CANONICAL,
+            tolerance,
         );
-        if area > 0.0 && points.len() >= 3 {
+        if area > 0.0 && hits.len() >= 3 {
+            add_section(
+                mesh,
+                &hits,
+                &hex.point_indices.map(|id| id as u64),
+                hex.cell_index,
+            );
+            let points: Vec<_> = hits.iter().map(|hit| hit.position).collect();
+            let values: Vec<_> = hits.iter().map(|hit| hit.value).collect();
             total_area += area;
             all_points.extend_from_slice(&points);
             all_values.extend_from_slice(&values);
@@ -550,7 +598,7 @@ pub fn slice_hex(
         }
     }
 
-    Ok(SliceResult {
+    Ok(HexSlice::Sliced(SliceResult {
         plane,
         unit_normal,
         field_name: field.name.clone(),
@@ -560,7 +608,7 @@ pub fn slice_hex(
         values: all_values,
         area: total_area,
         polygons,
-    })
+    }))
 }
 
 /// (3) Extracts exact planar scalar contour polygons across one or more canonical axis-aligned
@@ -570,6 +618,16 @@ pub fn contour_hex(
     dataset: &Dataset,
     scalar_point_field: &str,
     isovalue: f64,
+) -> Result<ContourResult, OperatorError> {
+    let mut mesh = DerivedMesh::default();
+    contour_hex_into(dataset, scalar_point_field, isovalue, &mut mesh)
+}
+
+fn contour_hex_into(
+    dataset: &Dataset,
+    scalar_point_field: &str,
+    isovalue: f64,
+    mesh: &mut DerivedMesh,
 ) -> Result<ContourResult, OperatorError> {
     if !isovalue.is_finite() {
         return Err(OperatorError::NonFiniteParameter {
@@ -584,6 +642,7 @@ pub fn contour_hex(
     let mut total_area = 0.0;
     let mut first_gradient: Option<([f64; 3], [f64; 3])> = None;
     let mut any_non_zero_gradient = false;
+    let tolerance = Tolerance::for_boxes(&hexes);
     let mut seen_coplanar_faces: HashSet<[usize; 4]> = HashSet::new();
 
     for hex in &hexes {
@@ -628,21 +687,28 @@ pub fn contour_hex(
         let signed_distances: [f64; 8] =
             std::array::from_fn(|i| (vertex_values[i] - isovalue) / grad_len);
 
-        if let Some(face_key) = coplanar_face_key(hex, &signed_distances)
+        if let Some(face_key) = coplanar_face_key(hex, &signed_distances, tolerance.length)
             && !seen_coplanar_faces.insert(face_key)
         {
             continue;
         }
 
-        let (points, _, area) = intersect_cell_with_signed_level(
+        let (hits, area) = intersect_cell_with_signed_level(
             &hex.vertices,
             &signed_distances,
             &HEX_EDGES,
             None,
             unit_normal,
-            Tolerance::CANONICAL,
+            tolerance,
         );
-        if area > 0.0 && points.len() >= 3 {
+        if area > 0.0 && hits.len() >= 3 {
+            add_section(
+                mesh,
+                &hits,
+                &hex.point_indices.map(|id| id as u64),
+                hex.cell_index,
+            );
+            let points: Vec<_> = hits.iter().map(|hit| hit.position).collect();
             if polygons.is_empty() {
                 first_gradient = Some((gradient, unit_normal));
             }
@@ -768,6 +834,17 @@ pub fn threshold_cells(
     })
 }
 
+pub fn threshold_with_dataset(
+    dataset: &Dataset,
+    scalar_cell_field: &str,
+    minimum: f64,
+    maximum: f64,
+) -> Result<(CellThreshold, Dataset), OperatorError> {
+    let selected = threshold_cells(dataset, scalar_cell_field, minimum, maximum)?;
+    let cells = derived::extract_cells(dataset, &selected.selected_cell_indices)?;
+    Ok((selected, cells))
+}
+
 /// (5) Probes all point and cell fields at a point inside (or on the boundary of) one or more
 /// canonical `VTK_HEXAHEDRON` cells, using deterministic lowest-cell-index ownership on shared
 /// boundaries, exact trilinear interpolation for `Point` fields, and preserving field associations.
@@ -835,12 +912,21 @@ pub fn probe_point_scalar(
     scalar_point_field: &str,
     point: [f64; 3],
 ) -> Result<ScalarPointProbe, OperatorError> {
-    let hexes = CanonicalHex::all_from_dataset(dataset)?;
-    let (hex, parametric_coords) = locate_hex(&hexes, point)?;
     let field = lookup_scalar_point_field(dataset, scalar_point_field)?;
-    let vertex_values = extract_hex_scalar_values(field, hex)?;
-    let weights = trilinear_weights(parametric_coords);
-    let interpolated_value = vertex_values.iter().zip(weights).map(|(v, w)| v * w).sum();
+    let (parametric_coords, interpolated_value) = match CanonicalHex::all_from_dataset(dataset) {
+        Err(
+            OperatorError::UnsupportedCellType { .. }
+            | OperatorError::UnsupportedHexahedronShape { .. },
+        ) => cell_probe::interpolate_scalar(dataset, scalar_point_field, point)?,
+        hexes => {
+            let hexes = hexes?;
+            let (hex, parametric_coords) = locate_hex(&hexes, point)?;
+            let vertex_values = extract_hex_scalar_values(field, hex)?;
+            let weights = trilinear_weights(parametric_coords);
+            let value = vertex_values.iter().zip(weights).map(|(v, w)| v * w).sum();
+            (parametric_coords, value)
+        }
+    };
 
     Ok(ScalarPointProbe {
         field_name: field.name.clone(),
@@ -1046,11 +1132,15 @@ fn locate_hex(
     })
 }
 
-fn coplanar_face_key(hex: &CanonicalHex, signed_distances: &[f64; 8]) -> Option<[usize; 4]> {
+fn coplanar_face_key(
+    hex: &CanonicalHex,
+    signed_distances: &[f64; 8],
+    tolerance: f64,
+) -> Option<[usize; 4]> {
     for local_face in HEX_OUTWARD_FACES {
         if local_face
             .iter()
-            .all(|&v| signed_distances[v].abs() <= GEOMETRY_TOL)
+            .all(|&v| signed_distances[v].abs() <= tolerance)
         {
             let mut key = [
                 hex.point_indices[local_face[0]],
@@ -1170,6 +1260,24 @@ impl Tolerance {
         length: GEOMETRY_TOL,
         area: GEOMETRY_TOL,
     };
+
+    fn for_boxes(hexes: &[CanonicalHex]) -> Self {
+        let smallest = hexes
+            .iter()
+            .flat_map(CanonicalHex::extents)
+            .fold(1.0, f64::min);
+        Self {
+            length: Self::CANONICAL.length * smallest,
+            area: Self::CANONICAL.area * smallest * smallest,
+        }
+    }
+}
+
+struct Hit {
+    position: [f64; 3],
+    value: f64,
+    ends: [usize; 2],
+    share: f64,
 }
 
 fn intersect_cell_with_signed_level(
@@ -1179,21 +1287,29 @@ fn intersect_cell_with_signed_level(
     vertex_scalars: Option<&[f64]>,
     unit_normal: [f64; 3],
     tolerance: Tolerance,
-) -> (Vec<[f64; 3]>, Vec<f64>, f64) {
-    let mut hits: Vec<([f64; 3], f64)> = Vec::new();
-    let push_unique = |hits: &mut Vec<([f64; 3], f64)>, pt: [f64; 3], val: f64| {
+) -> (Vec<Hit>, f64) {
+    let mut hits: Vec<Hit> = Vec::new();
+    let push_unique = |hits: &mut Vec<Hit>, hit: Hit| {
         if !hits
             .iter()
-            .any(|(existing, _)| norm(sub(*existing, pt)) <= tolerance.length)
+            .any(|existing| norm(sub(existing.position, hit.position)) <= tolerance.length)
         {
-            hits.push((pt, val));
+            hits.push(hit);
         }
     };
 
     for i in 0..vertices.len() {
         if signed_distances[i].abs() <= tolerance.length {
             let val = vertex_scalars.map_or(0.0, |s| s[i]);
-            push_unique(&mut hits, vertices[i], val);
+            push_unique(
+                &mut hits,
+                Hit {
+                    position: vertices[i],
+                    value: val,
+                    ends: [i, i],
+                    share: 0.0,
+                },
+            );
         }
     }
 
@@ -1206,22 +1322,31 @@ fn intersect_cell_with_signed_level(
             let t = da / (da - db);
             let pt = lerp3(vertices[a], vertices[b], t);
             let val = vertex_scalars.map_or(0.0, |s| s[a] + t * (s[b] - s[a]));
-            push_unique(&mut hits, pt, val);
+            push_unique(
+                &mut hits,
+                Hit {
+                    position: pt,
+                    value: val,
+                    ends: [a, b],
+                    share: t,
+                },
+            );
         }
     }
 
     if hits.len() < 3 {
-        return (Vec::new(), Vec::new(), 0.0);
+        return (Vec::new(), 0.0);
     }
 
     let n = hits.len() as f64;
-    let centroid = hits.iter().fold([0.0; 3], |acc, (p, _)| {
+    let centroid = hits.iter().fold([0.0; 3], |acc, hit| {
+        let p = hit.position;
         [acc[0] + p[0] / n, acc[1] + p[1] / n, acc[2] + p[2] / n]
     });
 
     let mut basis_u = None;
-    for (p, _) in &hits {
-        let dir = sub(*p, centroid);
+    for hit in &hits {
+        let dir = sub(hit.position, centroid);
         let len = norm(dir);
         if len > tolerance.length {
             basis_u = Some(scale(dir, 1.0 / len));
@@ -1229,39 +1354,40 @@ fn intersect_cell_with_signed_level(
         }
     }
     let Some(e1) = basis_u else {
-        return (Vec::new(), Vec::new(), 0.0);
+        return (Vec::new(), 0.0);
     };
     let e2 = cross(unit_normal, e1);
 
-    hits.sort_by(|(pa, _), (pb, _)| {
-        let ra = sub(*pa, centroid);
-        let rb = sub(*pb, centroid);
+    hits.sort_by(|a, b| {
+        let ra = sub(a.position, centroid);
+        let rb = sub(b.position, centroid);
         let angle_a = dot(ra, e2).atan2(dot(ra, e1));
         let angle_b = dot(rb, e2).atan2(dot(rb, e1));
         angle_a.total_cmp(&angle_b)
     });
 
-    let points: Vec<[f64; 3]> = hits.iter().map(|(p, _)| *p).collect();
-    let values: Vec<f64> = if vertex_scalars.is_some() {
-        hits.iter().map(|(_, v)| *v).collect()
-    } else {
-        Vec::new()
-    };
-
-    let p0 = points[0];
+    let p0 = hits[0].position;
     let mut area = 0.0;
-    for i in 1..(points.len() - 1) {
+    for i in 1..(hits.len() - 1) {
         area += 0.5
             * dot(
-                cross(sub(points[i], p0), sub(points[i + 1], p0)),
+                cross(sub(hits[i].position, p0), sub(hits[i + 1].position, p0)),
                 unit_normal,
             );
     }
     if area <= tolerance.area {
-        return (Vec::new(), Vec::new(), 0.0);
+        return (Vec::new(), 0.0);
     }
 
-    (points, values, area)
+    (hits, area)
+}
+
+fn add_section(mesh: &mut DerivedMesh, hits: &[Hit], corners: &[u64], cell: usize) {
+    mesh.polygon(
+        hits.iter()
+            .map(|hit| Blend::between(corners[hit.ends[0]], corners[hit.ends[1]], hit.share)),
+        cell,
+    );
 }
 
 fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {

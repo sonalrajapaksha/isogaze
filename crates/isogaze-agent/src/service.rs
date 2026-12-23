@@ -478,6 +478,13 @@ impl Agent {
                 provenance.push(self.0.project.path().display().to_string());
                 operations::export(project.loaded()?, args, budget, token, id)?
             }
+            ToolArgs::Chain(args) => {
+                provenance.push(args.path.display().to_string());
+                let (data, generation) =
+                    operations::chain(args, adapter, budget, token, &mut warnings)?;
+                generations.push(generation);
+                data
+            }
             args => {
                 let (path, operation) = match args {
                     ToolArgs::Slice(args) => {

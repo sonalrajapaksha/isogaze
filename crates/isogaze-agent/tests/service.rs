@@ -71,6 +71,16 @@ fn fixture_tools_return_summary_values_and_journal_requests() {
         let job = agent.call("export_result",json!({"destination":root.join("slice.csv"),"format":"slice_csv"})).await.unwrap();
         assert_eq!(complete(&agent,job).await["status"],"exported");
         assert!(root.join("slice.csv").is_file());
+        let chain = agent.call("operator_chain",json!({"path":cube,"steps":[
+            {"operation":{"kind":"slice","field":"pressure","normal":[0,0,1],"offset":0.5}},
+            {"operation":{"kind":"contour","field":"pressure","value":135}},
+            {"operation":{"kind":"surface"},"input":0}
+        ]})).await.unwrap();
+        let steps = chain.data["steps"].as_array().unwrap();
+        assert_eq!((&steps[1]["filter"],&steps[1]["cell_count"]),(&json!("contour"),&json!(2)));
+        assert_eq!(steps[2]["result"]["boundary_faces"],6);
+        let later = agent.call("operator_chain",json!({"path":cube,"steps":[{"operation":{"kind":"surface"},"input":3}]})).await.unwrap_err();
+        assert_eq!(later.code,ErrorCode::InvalidInput);
         let bad = agent.call("operator_slice",json!({"path":cube})).await.unwrap_err();
         assert_eq!(bad.code,ErrorCode::InvalidInput);
     });

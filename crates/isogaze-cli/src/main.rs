@@ -1,5 +1,6 @@
 mod durability;
 mod file_formats;
+mod filters;
 mod pipeline;
 mod proposal;
 
@@ -55,7 +56,7 @@ const EXIT_RUNTIME_IO: u8 = 5;
 const EXIT_REFUSED: u8 = 6;
 const EXIT_VERIFICATION_FAILED: u8 = 7;
 
-const USAGE: &str = "usage: isogaze project <safe-open|recover|checkpoint|autosave|relink> <project.json> [options] | verify <result-or-project> [--project <manifest>] | run <project.json> [--out <result.json>] | accept-mesh <project.json> --engineer <name> --reason <text> | proposal list <project.json> | proposal show <project.json> <id> | proposal approve <project.json> <id> --engineer <name> [--reason <text>] | proposal reject <project.json> <id> --engineer <name> --reason <text> | proposal resolve <project.json> <id> --keep <current|approved> --engineer <name> --reason <text> | solve <case.json> [--mesh <polyMesh|mesh.inp>] [--wall-time <seconds>] [--out <result.json>] [--project <manifest>] | mesh <request.json> [--wall-time <seconds>] [--out <mesh.json>] [--export <new-directory>] [--wall <region>]... | case write <case.json> [--mesh <polyMesh|mesh.inp>] --out <directory> | case template <laminar-pipe|linear-cantilever> | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | formats | convert <source> <destination> | inspect <dataset> [--format <fmt>] | validate <dataset> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
+const USAGE: &str = "usage: isogaze project <safe-open|recover|checkpoint|autosave|relink> <project.json> [options] | verify <result-or-project> [--project <manifest>] | run <project.json> [--out <result.json>] | accept-mesh <project.json> --engineer <name> --reason <text> | proposal list <project.json> | proposal show <project.json> <id> | proposal approve <project.json> <id> --engineer <name> [--reason <text>] | proposal reject <project.json> <id> --engineer <name> --reason <text> | proposal resolve <project.json> <id> --keep <current|approved> --engineer <name> --reason <text> | solve <case.json> [--mesh <polyMesh|mesh.inp>] [--wall-time <seconds>] [--out <result.json>] [--project <manifest>] | mesh <request.json> [--wall-time <seconds>] [--out <mesh.json>] [--export <new-directory>] [--wall <region>]... | case write <case.json> [--mesh <polyMesh|mesh.inp>] --out <directory> | case template <laminar-pipe|linear-cantilever> | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | formats | convert <source> <destination> | inspect <dataset> [--format <fmt>] | validate <dataset> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [--filters <filters.json>] [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
 
 #[derive(Debug)]
 struct CliError {
@@ -1432,6 +1433,7 @@ fn save_project(args: &[String]) -> Result<(), CliError> {
     let mut threshold_max: Option<f64> = None;
     let mut probe_point: Option<[f64; 3]> = None;
     let mut history_field: Option<String> = None;
+    let mut filters: Option<String> = None;
 
     let mut i = 1;
     while i < args.len() {
@@ -1519,6 +1521,9 @@ fn save_project(args: &[String]) -> Result<(), CliError> {
             "--history-field" => {
                 history_field = Some(take_value(args, &mut i, "--history-field")?.to_string());
             }
+            "--filters" => {
+                filters = Some(take_value(args, &mut i, "--filters")?.to_string());
+            }
             other => return Err(CliError::invalid(format!("unknown flag '{other}'"))),
         }
         i += 1;
@@ -1591,6 +1596,9 @@ fn save_project(args: &[String]) -> Result<(), CliError> {
     }
     if let Some(f) = history_field {
         project.history_field = f;
+    }
+    if let Some(path) = filters {
+        filters::store_filters(&mut project, &path)?;
     }
 
     let lock = ProjectLock::try_acquire(&out_path).map_err(from_lock)?;
@@ -1981,7 +1989,7 @@ fn format_workflow_json(
     let mut out = String::new();
     let _ = write!(
         out,
-        r#"{{"status":"passed","project":"{}","name":"{}","source_path":"{}","source_fingerprint_matches":{},"revision":{},"graph_signature":{},"frame_index":{},"physical_time":{},"source_generation":{},"quality":"{}","bounds":{bounds_json},"display":{{"field":"{}","association":"{}","range":{display_range}}},"outputs":{{"surface":{{"boundary_faces":{},"area":{}}},"slice":{{"field":"{}","polygon_count":{},"point_count":{},"area":{},"value_range":{slice_range},"area_weighted_mean":{}}},"contour":{{"field":"{}","isovalue":{},"polygon_count":{},"area":{},"centroid":{contour_centroid}}},"threshold":{{"field":"{}","selected_count":{},"selected_cell_indices":[{selected_cells}],"skipped_non_finite":{}}},"probe":{{"cell_index":{},"point":[{},{},{}],"fields":[{probe_fields}]}},"history":{{"field":"{}","sample_mean":{},"time_weighted_mean":{},"trapezoidal_integral":{},"samples":[{history_samples}]}}}}}}"#,
+        r#"{{"status":"passed","project":"{}","name":"{}","source_path":"{}","source_fingerprint_matches":{},"revision":{},"graph_signature":{},"frame_index":{},"physical_time":{},"source_generation":{},"quality":"{}","bounds":{bounds_json},"display":{{"field":"{}","association":"{}","range":{display_range}}},"outputs":{{"surface":{{"boundary_faces":{},"area":{}}},"slice":{{"field":"{}","polygon_count":{},"point_count":{},"area":{},"value_range":{slice_range},"area_weighted_mean":{}}},"contour":{{"field":"{}","isovalue":{},"polygon_count":{},"area":{},"centroid":{contour_centroid}}},"threshold":{{"field":"{}","selected_count":{},"selected_cell_indices":[{selected_cells}],"skipped_non_finite":{}}},"probe":{{"cell_index":{},"point":[{},{},{}],"fields":[{probe_fields}]}},"history":{{"field":"{}","sample_mean":{},"time_weighted_mean":{},"trapezoidal_integral":{},"samples":[{history_samples}]}},"filters":{}}}}}"#,
         json_escape(project_path),
         json_escape(&project.name),
         json_escape(&project.source_path),
@@ -2016,6 +2024,7 @@ fn format_workflow_json(
         json_optional_f64_short(outputs.history.sample_mean()),
         json_optional_f64_short(outputs.history.time_weighted_mean()),
         json_optional_f64_short(outputs.history.trapezoidal_time_integral()),
+        filters::filters_json(outputs),
     );
     out
 }

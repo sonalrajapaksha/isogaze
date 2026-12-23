@@ -123,6 +123,16 @@ record!(SurfaceResult {
     area: f64,
 });
 
+record!(StepResult {
+    step: usize,
+    filter: String,
+    point_count: Option<usize>,
+    cell_count: Option<usize>,
+    result: serde_json::Value,
+});
+
+record!(ChainResult { steps: Vec<StepResult> });
+
 record!(ProjectResult {
     schema_version: u32,
     name: String,

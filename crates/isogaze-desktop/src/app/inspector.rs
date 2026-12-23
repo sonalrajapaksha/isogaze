@@ -54,7 +54,7 @@ impl DesktopTabViewer<'_> {
                 }
             }
             Operation::Surface => {
-                ui.label("Extracts outward boundary faces of a canonical VTK_HEXAHEDRON.");
+                ui.label("The outer faces of the solid cells, with their area.");
             }
             Operation::Slice {
                 field,
@@ -321,6 +321,18 @@ impl DesktopTabViewer<'_> {
                             t.selected_cell_indices.len(),
                             t.skipped_non_finite
                         ));
+                    }
+                    ExecutionOutput::Filtered(f) => {
+                        ui.label(format!(
+                            "#{} {} (Computed): {} points, {} cells",
+                            node_id.0,
+                            f.filter,
+                            f.dataset.points.len(),
+                            f.dataset.cells.types.len()
+                        ));
+                        for measure in &f.measures {
+                            ui.monospace(format!("   {}: {:?}", measure.name, measure.values));
+                        }
                     }
                     ExecutionOutput::Probe(p) => {
                         ui.label(format!(
