@@ -108,6 +108,8 @@ pub struct PipelineRelinkOutcome {
     pub observed_sha256: String,
     pub content_changed: bool,
     pub invalidated_stages: Vec<StageName>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -158,6 +160,12 @@ pub enum PipelineDurabilityError {
         expected: Option<String>,
         observed: String,
         affected_stages: Vec<StageName>,
+    },
+    #[error("{source}. {}", finished.join(". "))]
+    AfterFinishedApproval {
+        finished: Vec<String>,
+        #[source]
+        source: Box<Self>,
     },
 }
 
@@ -462,7 +470,29 @@ pub fn relink_pipeline_input(
     }
 
     settle_pending_edit(project_path)?;
-    finish_interrupted_approvals(project_path)?;
+    let finished: Vec<String> = finish_interrupted_approvals(project_path)?
+        .into_iter()
+        .flat_map(DecidedProposal::finished_messages)
+        .collect();
+    match relink_settled_input(project_path, input, candidate_path, decision) {
+        Ok(outcome) => Ok(PipelineRelinkOutcome {
+            warnings: finished,
+            ..outcome
+        }),
+        Err(error) if finished.is_empty() => Err(error),
+        Err(error) => Err(PipelineDurabilityError::AfterFinishedApproval {
+            finished,
+            source: Box::new(error),
+        }),
+    }
+}
+
+fn relink_settled_input(
+    project_path: &Path,
+    input: PipelineInputKind,
+    candidate_path: &Path,
+    decision: RelinkDecision,
+) -> Result<PipelineRelinkOutcome, PipelineDurabilityError> {
     if input == PipelineInputKind::Source {
         let outcome = relink_preview_source(project_path, candidate_path, decision)?;
         return Ok(PipelineRelinkOutcome {
@@ -473,6 +503,7 @@ pub fn relink_pipeline_input(
             observed_sha256: outcome.observed_sha256,
             content_changed: outcome.content_changed,
             invalidated_stages: Vec::new(),
+            warnings: Vec::new(),
         });
     }
 
@@ -546,6 +577,7 @@ pub fn relink_pipeline_input(
                 observed_sha256,
                 content_changed,
                 invalidated_stages,
+                warnings: Vec::new(),
             })
         }
         PipelineInputKind::CaseDocument => {
@@ -590,6 +622,7 @@ pub fn relink_pipeline_input(
                 observed_sha256,
                 content_changed,
                 invalidated_stages,
+                warnings: Vec::new(),
             })
         }
         PipelineInputKind::Geometry => {
@@ -680,6 +713,7 @@ pub fn relink_pipeline_input(
                 observed_sha256,
                 content_changed,
                 invalidated_stages,
+                warnings: Vec::new(),
             })
         }
         PipelineInputKind::Source => unreachable!(),
