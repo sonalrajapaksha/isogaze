@@ -1,5 +1,7 @@
 # Live review 3
 
+[Proposal session integration](proposal-session-merge.md)
+
 ## Release camera measurements
 
 The native WGPU runner loads the same source and sends the same 240 camera inputs on all three builds. It starts after 240 warm-up frames and alternates 15-frame left, up, right and down runs. The logical window is 1280 × 800. The timing starts before `DesktopApp::ui` and includes the software raster and texture submission to egui. It excludes GPU presentation. The baseline uses a temporary source archive of `a830d7f` with the benchmark example added. The reference application source is untouched. The stage 2 control uses a separate archive of `523e825`. Runner source and raw logs are in the handoff under `reviews/live-review-3/`.
