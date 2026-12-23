@@ -58,6 +58,7 @@ mod pipeline_view;
 mod project_notices;
 mod transport;
 mod viewport;
+mod viewport_raster;
 mod workflow_views;
 
 use persistence::{OpeningProject, ProjectSession, UnsavedChoice};
@@ -245,7 +246,7 @@ pub struct DesktopApp {
     fb: Framebuffer,
     texture: Option<egui::TextureHandle>,
     last_fb_hash: u64,
-    last_render_theme: Option<egui::Theme>,
+    viewport_raster: viewport_raster::ViewportRaster,
     last_pick: Option<PickResult>,
     wgpu_adapter_summary: String,
     wgpu_available: bool,
@@ -391,7 +392,7 @@ impl DesktopApp {
             fb: Framebuffer::new(560, 400),
             texture: None,
             last_fb_hash: 0,
-            last_render_theme: None,
+            viewport_raster: viewport_raster::ViewportRaster::default(),
             last_pick: None,
             wgpu_adapter_summary,
             wgpu_available,
@@ -1091,51 +1092,6 @@ impl DesktopApp {
         self.render_dirty = true;
     }
 
-    fn refresh_texture(&mut self, ctx: &egui::Context) {
-        let Some(snapshot) = &self.render_snapshot else {
-            return;
-        };
-        let theme = ctx.theme();
-        if !self.render_dirty && self.texture.is_some() && self.last_render_theme == Some(theme) {
-            return;
-        }
-        let palette = match theme {
-            egui::Theme::Dark => crate::design::Theme::Dark.palette(),
-            egui::Theme::Light => crate::design::Theme::Light.palette(),
-        };
-        let color = palette.field;
-        render_on_background(
-            snapshot,
-            &self.camera,
-            self.representation,
-            &mut self.fb,
-            [color.r(), color.g(), color.b()],
-        );
-        self.last_fb_hash = self.fb.fnv1a_hash();
-        let image = egui::ColorImage::from_rgb([self.fb.width, self.fb.height], &self.fb.rgb);
-        match &mut self.texture {
-            Some(texture) => texture.set(image, egui::TextureOptions::NEAREST),
-            None => {
-                self.texture = Some(ctx.load_texture(
-                    "isogaze_vtk_viewport",
-                    image,
-                    egui::TextureOptions::NEAREST,
-                ));
-            }
-        }
-        self.last_render_theme = Some(theme);
-        self.render_dirty = false;
-    }
-
-    fn pick_viewport(&mut self, ctx: &egui::Context, position: [f32; 2]) {
-        self.refresh_texture(ctx);
-        if let Some(snapshot) = &self.render_snapshot {
-            let x = (position[0] * self.fb.width as f32) as usize;
-            let y = (position[1] * self.fb.height as f32) as usize;
-            self.last_pick = self.fb.pick(snapshot, x, y);
-        }
-    }
-
     fn cycle_active_field(&mut self) {
         let Some(ds) = &self.active_dataset else {
             return;
@@ -1742,6 +1698,7 @@ impl DesktopApp {
         }
         if orbit_delta != (0.0, 0.0) {
             self.camera.orbit(orbit_delta.0, orbit_delta.1);
+            self.viewport_raster.last_motion = Some(Instant::now());
             self.render_dirty = true;
             if self.audit_events {
                 println!(
@@ -1752,6 +1709,7 @@ impl DesktopApp {
         }
         if let Some(f) = zoom_factor {
             self.camera.zoom(f);
+            self.viewport_raster.last_motion = Some(Instant::now());
             self.render_dirty = true;
             if self.audit_events {
                 println!("[OS_KEY] zoom dist={:.2}", self.camera.distance);
@@ -2289,6 +2247,8 @@ struct PendingUiActions {
     cancel_job: bool,
     reset_camera: bool,
     pick_position: Option<[f32; 2]>,
+    view_pixels: Option<[usize; 2]>,
+    camera_moving: bool,
     rebuild_snapshot: bool,
     mark_render_dirty: bool,
     hook_actions: Vec<HookAction>,
@@ -2531,6 +2491,15 @@ impl eframe::App for DesktopApp {
         {
             self.camera.reset_to_bounds(snap.radius);
             self.render_dirty = true;
+        }
+        if let Some(pixels) = actions.view_pixels
+            && self.viewport_raster.physical_size != pixels
+        {
+            self.viewport_raster.physical_size = pixels;
+            ctx.request_repaint();
+        }
+        if actions.camera_moving {
+            self.viewport_raster.last_motion = Some(now);
         }
         if let Some(position) = actions.pick_position {
             self.pick_viewport(&ctx, position);

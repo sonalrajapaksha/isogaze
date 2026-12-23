@@ -179,6 +179,11 @@ impl DesktopTabViewer<'_> {
                     .alt_text("VTK 3D viewport")
                     .sense(egui::Sense::click_and_drag()),
             );
+            let density = ui.pixels_per_point();
+            self.actions.view_pixels = Some([
+                (resp.rect.width() * density).round().max(1.0) as usize,
+                (resp.rect.height() * density).round().max(1.0) as usize,
+            ]);
             if let Some(snap) = self.render_snapshot
                 && let Some(stats) = &snap.field_stats
                 && resp.rect.width() >= 240.0
@@ -281,6 +286,7 @@ impl DesktopTabViewer<'_> {
                 let delta = resp.drag_delta();
                 if delta != egui::Vec2::ZERO {
                     self.camera.orbit(delta.x * 0.01, delta.y * 0.01);
+                    self.actions.camera_moving = true;
                     self.actions.mark_render_dirty = true;
                 }
             }
@@ -289,6 +295,7 @@ impl DesktopTabViewer<'_> {
                 if scroll_y.abs() > 0.1 {
                     let factor = if scroll_y > 0.0 { 0.92 } else { 1.08 };
                     self.camera.zoom(factor);
+                    self.actions.camera_moving = true;
                     self.actions.mark_render_dirty = true;
                 }
             }
