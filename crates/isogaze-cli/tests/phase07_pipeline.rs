@@ -679,6 +679,14 @@ fn a_result_is_current_only_with_proof_for_every_stage_and_the_shown_report() {
     restore(project.stage("record.json"), damage, &|| {
         assert_unknown(&project, "stage record cannot be read")
     });
+    let record = project.stage("record.json");
+    let elsewhere = project.path("record-elsewhere.json");
+    fs::rename(&record, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &record).unwrap();
+    assert_unknown(&project, "stage record cannot be read");
+    fs::remove_file(&record).unwrap();
+    fs::rename(&elsewhere, &record).unwrap();
+    assert_eq!(inspected(&project), ResultCurrency::Current);
     restore(project.stage("record.json"), remove, &|| {
         assert_out_of_date(&project, "geometry stage has not finished")
     });

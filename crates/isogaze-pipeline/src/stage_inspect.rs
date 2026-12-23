@@ -5,27 +5,14 @@ use crate::{
         REPORT, SOLUTION, case_signature_inputs, geometry_signature_inputs, mesh_signature_inputs,
         solve_signature_inputs, verify_signature_inputs,
     },
-    stage_store::{StageRecord, StageSignature, read_json, tree_sha256},
+    stage_store::{StageRecord, StageSignature, read_json, stored_stages, tree_sha256},
 };
 use isogaze_core::{graph::CancellationToken, journal::require_settled, project::PreviewProject};
 use isogaze_verify::{ReportError, Verdict, VerificationReport};
-use serde::Deserialize;
 use std::{
-    fs::File,
-    io::{self, Read},
+    io,
     path::{Path, PathBuf},
 };
-
-const RECORD_VERSION: u32 = 1;
-const RECORD_FILE: &str = "record.json";
-const RECORD_BYTES: u64 = 64 * 1024;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StoredRecord {
-    version: u32,
-    stages: Vec<StageRecord>,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResultCurrency {
@@ -145,7 +132,7 @@ fn inspect_stages(
     stages: &mut [StageEntryStatus],
     doubt: &mut Option<ResultCurrency>,
 ) {
-    let records = stored_records(store_path).unwrap_or_else(|error| {
+    let records = stored_stages(store_path).unwrap_or_else(|error| {
         doubt.get_or_insert(ResultCurrency::Unknown(format!(
             "the stage record cannot be read: {error}"
         )));
@@ -202,24 +189,6 @@ fn inspect_stages(
             }
         };
     }
-}
-
-fn stored_records(store_path: &Path) -> Result<Vec<StageRecord>, SolveError> {
-    let mut bytes = Vec::new();
-    match File::open(store_path.join(RECORD_FILE)) {
-        Ok(file) => file.take(RECORD_BYTES).read_to_end(&mut bytes)?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error.into()),
-    };
-    let stored: StoredRecord =
-        serde_json::from_slice(&bytes).map_err(|error| SolveError::Failed(error.to_string()))?;
-    if stored.version != RECORD_VERSION {
-        return Err(SolveError::Unsupported(format!(
-            "stage record version {}",
-            stored.version
-        )));
-    }
-    Ok(stored.stages)
 }
 
 fn cannot_check(error: &SolveError) -> ResultCurrency {

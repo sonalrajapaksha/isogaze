@@ -201,7 +201,7 @@ pub(crate) struct StageRecord {
     pub artifact_sha256: String,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StoreRecord {
     version: u32,
@@ -409,9 +409,8 @@ impl StageStore {
     }
 
     pub fn inspect_intact(root: &Path) -> Vec<StageName> {
-        let stored = read_record(root);
-        stored
-            .stages
+        stored_stages(root)
+            .unwrap_or_default()
             .into_iter()
             .zip(StageName::ALL)
             .take_while(|(record, stage)| {
@@ -448,7 +447,7 @@ impl StageStore {
         names
     }
 
-    pub(crate) fn describe_active_run(root: &Path) -> Option<String> {
+    pub fn describe_active_run(root: &Path) -> Option<String> {
         let path = root.join(ACTIVE_STAGING_FILE);
         path.symlink_metadata().ok()?;
         Some(match read_active_run(&path) {
@@ -468,9 +467,8 @@ impl StageStore {
     }
 
     pub(crate) fn intact(&self) -> Vec<StageRecord> {
-        let stored = read_record(&self.root);
-        stored
-            .stages
+        stored_stages(&self.root)
+            .unwrap_or_default()
             .into_iter()
             .zip(StageName::ALL)
             .take_while(|(record, stage)| {
@@ -538,13 +536,19 @@ impl StageStore {
     }
 }
 
-fn read_record(root: &Path) -> StoreRecord {
-    read_regular(&root.join(RECORD_FILE), RECORD_BYTES)
-        .ok()
-        .flatten()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .filter(|record: &StoreRecord| record.version == RECORD_VERSION)
-        .unwrap_or_default()
+pub(crate) fn stored_stages(root: &Path) -> Result<Vec<StageRecord>, SolveError> {
+    let Some(bytes) = read_regular(&root.join(RECORD_FILE), RECORD_BYTES)? else {
+        return Ok(Vec::new());
+    };
+    let stored: StoreRecord =
+        serde_json::from_slice(&bytes).map_err(|error| SolveError::Failed(error.to_string()))?;
+    if stored.version != RECORD_VERSION {
+        return Err(SolveError::Unsupported(format!(
+            "stage record version {}",
+            stored.version
+        )));
+    }
+    Ok(stored.stages)
 }
 
 fn is_valid_run_dir_name(name: &str) -> bool {
