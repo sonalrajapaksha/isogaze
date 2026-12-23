@@ -450,6 +450,7 @@ impl DesktopApp {
             self.render_dirty = true;
         }
 
+        self.ui_appearance(ui);
         ui.menu_button("View", |ui| {
             if ui.button("Fit view [R]").clicked() {
                 if let Some(snap) = &self.render_snapshot {

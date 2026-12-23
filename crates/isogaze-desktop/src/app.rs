@@ -62,14 +62,18 @@ mod dialogs;
 mod filter_chain;
 mod filter_forms;
 mod flow_view;
+mod inside;
 mod inspector;
 mod key_answers;
 mod macros;
 mod model_tree;
 mod persistence;
+mod picture_export;
+mod picture_view;
 mod pipeline_view;
 mod project_notices;
 mod right_drawer;
+mod scene;
 mod shown_run;
 mod slice_handle;
 mod steady_flow;
@@ -278,6 +282,9 @@ pub struct DesktopApp {
     vector_display: VectorDisplay,
     colormap: ColorTransfer,
     color_editor: color_controls::ColorEditor,
+    inside: inside::InsideView,
+    picture_view: picture_view::PictureView,
+    picture_export: picture_export::PictureExport,
     chart_panel: charts::ChartPanel,
     flow_view: flow_view::FlowView,
     steady_playback: steady_flow::SteadyPlayback,
@@ -454,6 +461,9 @@ impl DesktopApp {
             vector_display: VectorDisplay::Magnitude,
             colormap: ColorTransfer::default(),
             color_editor: color_controls::ColorEditor::default(),
+            inside: inside::InsideView::default(),
+            picture_view: picture_view::PictureView::default(),
+            picture_export: picture_export::PictureExport::default(),
             chart_panel: charts::ChartPanel::default(),
             flow_view: flow_view::FlowView::default(),
             steady_playback: steady_flow::SteadyPlayback::default(),
@@ -956,6 +966,8 @@ impl DesktopApp {
                         false,
                     ));
                 }
+                JobEvent::VolumeSampled { job_id, result } => self.receive_volume(job_id, result),
+                JobEvent::PictureSaved { job_id, result } => self.picture_saved(job_id, result),
                 JobEvent::ExportCompleted { artifacts, .. } => {
                     let count = artifacts.len();
                     self.last_export_artifacts = artifacts;
@@ -1190,58 +1202,29 @@ impl DesktopApp {
     }
 
     fn rebuild_render_snapshot(&mut self) {
-        let filter_chain::Picture {
-            shown: Some(ds),
-            cuts,
-            layers,
-        } = self.picture()
-        else {
+        let Some(source) = self.active_dataset.clone() else {
             return;
         };
-        let color_transfer = self.resolved_color_transfer(&ds);
-        let rev = self.committed_outputs.as_ref().map_or(0, |s| s.revision);
-        let snap = RenderSnapshot::build_in_frame(
-            self.active_dataset.as_deref().and_then(dataset_bounds),
-            Arc::clone(&ds),
-            Some(&cuts),
-            rev,
-            self.committed_quality,
-            self.active_field.clone(),
-            self.vector_display,
-            color_transfer,
-            self.show_velocity_glyphs,
-        );
-        let snap = if self.cut_open {
-            snap.cut_open(&cuts)
-        } else {
-            snap
-        };
-        let snap = if self.contours_inside {
-            snap.show_contours(&cuts, &mut self.outline_cache)
-        } else {
-            snap
-        };
-        let snap = snap.show_streamlines(&cuts, &mut self.outline_cache, self.streamlines_inside);
-        let snap = filter_chain::with_layers(snap, layers);
-        let snap = filter_chain::with_outlines(snap, self.undeformed_outlines());
-        let source_generation = snap.source_generation;
-        let snap = if let Some(geometry) = self.flow_view.displayed_geometry(
+        let outputs = self
+            .committed_outputs
+            .as_ref()
+            .map(|committed| Arc::clone(&committed.output));
+        let mut look = self.scene_look();
+        let shown = filter_chain::chosen_layers(&look.outline, &source, outputs.as_deref());
+        if let Some(mesh) = &shown.shown {
+            look.colors = self.resolved_color_transfer(mesh);
+        }
+        let flow = self.flow_view.displayed_geometry(
             self.time.display_state().displayed_time,
             self.time.series(),
-            source_generation,
-        ) {
-            let cut_open = self.cut_open
-                && cuts.values().any(
-                    |output| matches!(output, ExecutionOutput::Slice(slice) if !slice.is_empty()),
-                );
-            snap.with_temporal_flow(
-                Arc::new(geometry),
-                &mut self.outline_cache,
-                self.streamlines_inside && !cut_open,
-            )
-        } else {
-            snap
+            source.source_generation,
+        );
+        let Some(snap) = look.build(&source, shown, flow, &mut self.outline_cache) else {
+            return;
         };
+        let snap = filter_chain::with_outlines(snap, self.undeformed_outlines());
+        let snap = self.show_inside(snap);
+        let snap = self.picture_view.finish(snap);
         self.active_field = snap.active_field.clone();
         self.render_snapshot = Some(snap);
         self.last_pick = None;
@@ -2438,6 +2421,8 @@ struct DesktopTabViewer<'a> {
     vector_display: &'a mut VectorDisplay,
     colormap: &'a mut ColorTransfer,
     color_editor: &'a mut color_controls::ColorEditor,
+    inside: &'a inside::InsideView,
+    picture_view: &'a picture_view::PictureView,
     chart_panel: &'a mut charts::ChartPanel,
     flow_view: &'a mut flow_view::FlowView,
     steady_playback: &'a mut steady_flow::SteadyPlayback,
@@ -2542,6 +2527,9 @@ impl eframe::App for DesktopApp {
         self.handle_dropped_files(&ctx);
         self.poll_native_open();
         self.poll_job_events();
+        self.settle_volume();
+        self.settle_picture();
+        self.ui_picture_export(&ctx);
         self.poll_color_range(&ctx);
         self.tick_autosave(now);
         self.watch_projects(&ctx);
@@ -2571,6 +2559,7 @@ impl eframe::App for DesktopApp {
         let mut actions = PendingUiActions::default();
 
         {
+            let view_texture = self.picture_view.shown().or(self.viewport_raster.shown);
             let mut viewer = DesktopTabViewer {
                 catalog: &mut self.catalog,
                 multiblock_browser: &mut self.multiblock_browser,
@@ -2617,7 +2606,9 @@ impl eframe::App for DesktopApp {
                 viewport_background: &mut self.viewport_background,
                 cut_open: &mut self.cut_open,
                 render_snapshot: self.render_snapshot.as_ref(),
-                texture: self.viewport_raster.shown,
+                texture: view_texture,
+                inside: &self.inside,
+                picture_view: &self.picture_view,
                 last_pick: &mut self.last_pick,
                 focus_marker: &mut self.focus_marker,
                 slice_drag: &mut self.slice_drag,

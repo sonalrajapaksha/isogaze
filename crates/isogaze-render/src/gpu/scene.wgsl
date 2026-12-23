@@ -1,18 +1,3 @@
-struct Frame {
-    eye_near: vec4<f32>,
-    forward_far: vec4<f32>,
-    right_scale: vec4<f32>,
-    up_scale: vec4<f32>,
-    picture_offset: vec4<f32>,
-    target_line_opacity: vec4<f32>,
-    lifts: vec4<f32>,
-    wire: vec4<f32>,
-    flags: vec4<u32>,
-    counts: vec4<u32>,
-    axis_points: array<vec4<f32>, 4>,
-    axis_colors: array<vec4<f32>, 3>,
-}
-
 struct Triangle {
     a: u32,
     b: u32,
@@ -42,6 +27,7 @@ struct Surface {
     @location(0) @interpolate(flat, either) color: vec4<f32>,
     @location(1) @interpolate(flat, either) normal: vec3<f32>,
     @location(2) @interpolate(flat, either) order: u32,
+    @location(3) smooth_normal: vec3<f32>,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -49,6 +35,8 @@ struct Surface {
 @group(0) @binding(2) var<storage, read> triangles: array<Triangle>;
 @group(0) @binding(3) var<storage, read> lines: array<Line>;
 @group(0) @binding(4) var<storage, read> points: array<Point>;
+
+@group(0) @binding(5) var<storage, read> corner_normals: array<u32>;
 
 @group(1) @binding(0) var solid_depth: texture_depth_2d;
 @group(1) @binding(1) var last_depth: texture_2d<f32>;
@@ -62,6 +50,16 @@ override WANTED: u32 = SOLID;
 const CULLED: vec4<f32> = vec4<f32>(2.0, 2.0, 2.0, 1.0);
 const LIGHT: vec3<f32> = vec3<f32>(0.450586, 0.350456, 0.821068);
 const AMBIENT: f32 = 0.38;
+
+fn sign_of(value: vec2<f32>) -> vec2<f32> {
+    return select(vec2<f32>(1.0), vec2<f32>(-1.0), value < vec2<f32>(0.0));
+}
+
+fn corner_normal(index: u32) -> vec3<f32> {
+    let part = unpack2x16snorm(corner_normals[index]);
+    let z = 1.0 - abs(part.x) - abs(part.y);
+    return normalize(vec3<f32>(part - max(-z, 0.0) * sign_of(part), z));
+}
 
 fn position_of(vertex: u32) -> vec3<f32> {
     let at = vertex * 3u;
@@ -145,6 +143,10 @@ fn triangle_vertex(@builtin(vertex_index) index: u32) -> Surface {
         return hidden();
     }
     out.normal = vec3<f32>(triangle.normal_x, triangle.normal_y, triangle.normal_z);
+    out.smooth_normal = out.normal;
+    if frame.model.w > 0.0 {
+        out.smooth_normal = corner_normal(index);
+    }
     let first = position_of(triangle.a);
     if frame.flags.w == 1u && triangle.flags == 1u && WANTED == SOLID {
         var toward = frame.eye_near.xyz - first;
@@ -292,7 +294,7 @@ fn axis_vertex(@builtin(vertex_index) index: u32) -> Surface {
 }
 
 fn lit(in: Surface) -> vec4<f32> {
-    let light = AMBIENT + (1.0 - AMBIENT) * abs(dot(in.normal, LIGHT));
+    let light = AMBIENT + (1.0 - AMBIENT) * abs(dot(normalize(in.smooth_normal), LIGHT));
     return vec4<f32>(floor(in.color.rgb * 255.0 * light + 0.001) / 255.0, in.color.a);
 }
 
@@ -300,6 +302,9 @@ fn lit(in: Surface) -> vec4<f32> {
 fn solid_triangle(in: Surface) -> @location(0) vec4<f32> {
     return vec4<f32>(lit(in).rgb, 1.0);
 }
+
+@fragment
+fn depth_only() {}
 
 @fragment
 fn solid_plain(in: Surface) -> @location(0) vec4<f32> {

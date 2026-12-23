@@ -325,79 +325,77 @@ impl DesktopApp {
             .filter_map(|id| self.undeformed.get(&id).cloned())
             .collect()
     }
+}
 
-    pub(super) fn picture(&self) -> Picture {
-        let Some(source) = self.active_dataset.clone() else {
-            return Picture::default();
-        };
-        let Some(committed) = &self.committed_outputs else {
-            return Picture {
-                shown: Some(source),
-                ..Picture::default()
-            };
-        };
-        let rows = self.outline.rows();
-        let waits_for_a_run = |id: NodeId| {
-            rows.iter().any(|row| {
-                row.visible
-                    && row.node.inputs.contains(&id)
-                    && replaces_input(&row.node.operation)
-                    && committed
-                        .output
-                        .get(&row.node.id)
-                        .and_then(ExecutionOutput::dataset)
-                        .is_none()
-            })
-        };
-        let visible: Vec<(NodeId, Arc<Dataset>)> = rows
-            .iter()
-            .filter(|row| row.visible || waits_for_a_run(row.node.id))
-            .filter_map(|row| {
-                let dataset = if row.node.inputs.is_empty() {
-                    &source
-                } else {
-                    committed.output.get(&row.node.id)?.dataset()?
-                };
-                Some((row.node.id, Arc::clone(dataset)))
-            })
-            .collect();
-        let is_model = |(id, _): &&(NodeId, Arc<Dataset>)| {
-            committed
-                .output
-                .get(id)
-                .is_none_or(|output| !belongs_to_the_main_picture(output))
-        };
-        let main = visible.iter().find(is_model).or_else(|| visible.first());
-        let Some((base, shown)) = main.cloned() else {
-            return Picture {
-                shown: Some(Arc::new(without_cells(&source))),
-                ..Picture::default()
-            };
-        };
-        let mut picture = Picture {
-            shown: Some(shown),
+pub(super) fn chosen_layers(
+    outline: &PipelineOutline,
+    source: &Arc<Dataset>,
+    outputs: Option<&GraphOutputs>,
+) -> Picture {
+    let Some(outputs) = outputs else {
+        return Picture {
+            shown: Some(Arc::clone(source)),
             ..Picture::default()
         };
-        for (id, dataset) in visible.into_iter().filter(|(id, _)| *id != base) {
-            match committed.output.get(&id) {
-                Some(output)
-                    if belongs_to_the_main_picture(output)
-                        && self.outline.input_of(id) == Some(base) =>
-                {
-                    picture.cuts.insert(id, output.clone());
-                }
-                _ => picture.layers.push(dataset),
+    };
+    let rows = outline.rows();
+    let waits_for_a_run = |id: NodeId| {
+        rows.iter().any(|row| {
+            row.visible
+                && row.node.inputs.contains(&id)
+                && replaces_input(&row.node.operation)
+                && outputs
+                    .get(&row.node.id)
+                    .and_then(ExecutionOutput::dataset)
+                    .is_none()
+        })
+    };
+    let visible: Vec<(NodeId, Arc<Dataset>)> = rows
+        .iter()
+        .filter(|row| row.visible || waits_for_a_run(row.node.id))
+        .filter_map(|row| {
+            let dataset = if row.node.inputs.is_empty() {
+                source
+            } else {
+                outputs.get(&row.node.id)?.dataset()?
+            };
+            Some((row.node.id, Arc::clone(dataset)))
+        })
+        .collect();
+    let is_model = |(id, _): &&(NodeId, Arc<Dataset>)| {
+        outputs
+            .get(id)
+            .is_none_or(|output| !belongs_to_the_main_picture(output))
+    };
+    let main = visible.iter().find(is_model).or_else(|| visible.first());
+    let Some((base, shown)) = main.cloned() else {
+        return Picture {
+            shown: Some(Arc::new(without_cells(source))),
+            ..Picture::default()
+        };
+    };
+    let mut picture = Picture {
+        shown: Some(shown),
+        ..Picture::default()
+    };
+    for (id, dataset) in visible.into_iter().filter(|(id, _)| *id != base) {
+        match outputs.get(&id) {
+            Some(output)
+                if belongs_to_the_main_picture(output) && outline.input_of(id) == Some(base) =>
+            {
+                picture.cuts.insert(id, output.clone());
             }
+            _ => picture.layers.push((id, dataset)),
         }
-        picture
     }
+    picture
 }
 
 #[derive(Default)]
 pub(super) struct Picture {
     pub(super) shown: Option<Arc<Dataset>>,
     pub(super) cuts: GraphOutputs,
-    pub(super) layers: Vec<Arc<Dataset>>,
+    pub(super) layers: Vec<(NodeId, Arc<Dataset>)>,
 }
 
 fn belongs_to_the_main_picture(output: &ExecutionOutput) -> bool {
@@ -423,13 +421,18 @@ fn without_cells(dataset: &Dataset) -> Dataset {
 
 pub(super) fn with_layers(
     mut snapshot: Arc<RenderSnapshot>,
-    layers: Vec<Arc<Dataset>>,
+    layers: Vec<(NodeId, Arc<Dataset>)>,
+    opacities: &crate::render::Opacities,
 ) -> Arc<RenderSnapshot> {
     let mut colors = snapshot.color_transfer.clone();
     colors.range_mode = RangeMode::Custom;
     colors.custom_range = snapshot.color_domain.range;
     let radius = f64::from(snapshot.radius);
-    for dataset in layers {
+    for (node, dataset) in layers {
+        let opacity = opacities.nodes.get(&node).copied().unwrap_or(1.0);
+        if opacity <= 0.0 {
+            continue;
+        }
         let field = snapshot
             .active_field
             .clone()
@@ -447,7 +450,7 @@ pub(super) fn with_layers(
             },
             lines: LineLook::Pixels(LINE_PIXELS),
             point_radius: only_points.then_some(radius * POINT_SIZE),
-            ..Style::solid(LAYER_COLOR)
+            opacity,
         };
         snapshot = Arc::clone(&snapshot)
             .with_layer(dataset, style)
@@ -470,6 +473,30 @@ pub(super) fn mirrored_outputs(dataset: Arc<Dataset>, outputs: &WorkflowOutputs)
         (NodeId(6), ExecutionOutput::Probe(outputs.probe.clone())),
     ]);
     mirrored
+}
+
+fn warped_inputs(outline: &PipelineOutline, outputs: &GraphOutputs) -> Vec<Arc<Dataset>> {
+    outline
+        .rows()
+        .iter()
+        .filter(|row| row.visible && matches!(row.node.operation, Operation::Warp(_)))
+        .filter(|row| outputs.contains_key(&row.node.id))
+        .filter_map(|row| outputs.get(row.node.inputs.first()?)?.dataset())
+        .cloned()
+        .collect()
+}
+
+pub(super) fn outlines_before_warp(
+    outline: &PipelineOutline,
+    outputs: &GraphOutputs,
+) -> Vec<Arc<Dataset>> {
+    warped_inputs(outline, outputs)
+        .iter()
+        .filter_map(|input| {
+            isogaze_core::operators::outline_dataset(input, crate::jobs::CREASE_DEGREES).ok()
+        })
+        .map(Arc::new)
+        .collect()
 }
 
 pub(super) fn with_outlines(

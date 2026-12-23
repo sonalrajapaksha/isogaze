@@ -359,6 +359,25 @@ fn stage_verify_and_commit(
     overwrite: OverwritePolicy,
     cancellation: &CancellationToken,
 ) -> Result<ExportArtifact, ExportError> {
+    let sha256 = commit_file(dest, bytes, overwrite, cancellation, |bytes| {
+        verify_format_header(format, bytes)
+    })?;
+    Ok(ExportArtifact {
+        path: dest.to_path_buf(),
+        format,
+        bytes: bytes.len(),
+        sha256,
+        provenance,
+    })
+}
+
+pub fn commit_file(
+    dest: &Path,
+    bytes: &[u8],
+    overwrite: OverwritePolicy,
+    cancellation: &CancellationToken,
+    verify: impl FnOnce(&[u8]) -> Result<(), String>,
+) -> Result<String, ExportError> {
     if cancellation.is_cancelled() {
         return Err(ExportError::Cancelled);
     }
@@ -442,7 +461,7 @@ fn stage_verify_and_commit(
             reason: "staged SHA-256 digest mismatch".to_string(),
         });
     }
-    if let Err(reason) = verify_format_header(format, bytes) {
+    if let Err(reason) = verify(bytes) {
         let _ = fs::remove_file(&temp_path);
         return Err(ExportError::VerificationFailed {
             path: dest.to_path_buf(),
@@ -464,13 +483,7 @@ fn stage_verify_and_commit(
         });
     }
 
-    Ok(ExportArtifact {
-        path: dest.to_path_buf(),
-        format,
-        bytes: bytes.len(),
-        sha256: expected_sha256,
-        provenance,
-    })
+    Ok(expected_sha256)
 }
 
 fn verify_format_header(format: ExportFormat, bytes: &[u8]) -> Result<(), String> {

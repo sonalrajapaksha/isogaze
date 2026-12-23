@@ -9,26 +9,48 @@
 
 use std::sync::Arc;
 
+mod bvh;
 mod colors;
 mod contour;
 mod cut;
+mod encode;
 pub mod gpu;
 mod layers;
+mod legend;
+mod look;
 mod mesh;
+mod movie;
 mod outer_faces;
+mod painter;
+mod particles;
 mod projection;
+mod smooth;
 mod software;
 mod streamlines;
+mod text;
+mod traced;
+mod volume;
 
 pub use colors::{ColorDomain, ColorMap, ColorStop, ColorTransfer, RangeMode, field_unit};
 pub use contour::OutlineCache;
+pub use encode::png_bytes;
 pub use layers::{Layer, LayerError, LineLook, Paint, Style};
+pub use legend::draw_axis_lines;
+pub use look::Opacities;
 use mesh::{Coloring, MESH_EDGE, MeshRequest, PLAIN_COLOR};
+pub use movie::{Movie, MovieFormat, Scene, find_ffmpeg, orbit, write_picture};
+pub use painter::{MOST_PICTURE_SIDE, Painter, Picture, PictureError, PictureRequest};
+pub use particles::{
+    PARTICLE_FIELD, Particles, TimeStep, opacity_around_particles, step_at, whole_range,
+};
 pub use projection::{Projection, Tile, world_projection};
+pub use smooth::MOST_SMOOTH_TRIANGLES;
 pub use software::{
     Framebuffer, PickResult, draw_axes, hash_bytes, pick_primitive, render_on_background,
     render_snapshot, render_view,
 };
+pub use traced::{StillPicture, TracedModel};
+pub use volume::{MOST_SAMPLES, OpacityCurve, Volume, VolumeError, VolumeGrid, VolumeRequest};
 
 use isogaze_core::{
     Association, Dataset, Field, VtkDtype, execution::ExecutionOutput, publication::GraphOutputs,
@@ -92,6 +114,18 @@ impl RepresentationMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Lighting {
+    pub occlusion: bool,
+    pub shadows: bool,
+}
+
+impl Lighting {
+    pub fn is_on(self) -> bool {
+        self.occlusion || self.shadows
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ViewStyle {
     pub representation: RepresentationMode,
@@ -99,6 +133,7 @@ pub struct ViewStyle {
     pub background: [u8; 4],
     pub moving: bool,
     pub line_scale: f32,
+    pub lighting: Lighting,
 }
 
 impl Default for ViewStyle {
@@ -109,6 +144,7 @@ impl Default for ViewStyle {
             background: [18, 22, 28, 255],
             moving: false,
             line_scale: 1.0,
+            lighting: Lighting::default(),
         }
     }
 }
@@ -187,6 +223,12 @@ impl Camera {
         self.yaw = 0.65;
         self.pitch = 0.50;
         self.distance = radius * 2.4;
+    }
+
+    pub fn fit_to_picture(&mut self, radius: f32, [width, height]: [usize; 2]) {
+        let half_view = 0.5 * self.fov_y_rad;
+        let across = (half_view.tan() * width as f32 / height as f32).atan();
+        self.distance = 1.03 * radius / half_view.min(across).sin();
     }
 }
 
@@ -411,6 +453,9 @@ pub struct RenderSnapshot {
     pub overlay_edges: Vec<RenderSegment>,
     pub points: Vec<RenderPoint>,
     pub layers: Vec<Layer>,
+    pub opacities: Opacities,
+    pub volume: Option<Arc<Volume>>,
+    pub(crate) smooth_normals: Option<Arc<Vec<[u32; 3]>>>,
     pub estimated_bytes: usize,
 }
 
@@ -654,6 +699,9 @@ impl RenderSnapshot {
             overlay_edges,
             points,
             layers: Vec::new(),
+            opacities: Opacities::default(),
+            volume: None,
+            smooth_normals: None,
             estimated_bytes,
         })
     }
@@ -673,13 +721,19 @@ impl RenderSnapshot {
     }
 
     pub(crate) fn has_see_through(&self, style: &ViewStyle) -> bool {
-        style.opacity < 1.0
+        style.opacity < 1.0 || self.is_see_through()
+    }
+
+    pub(crate) fn is_see_through(&self) -> bool {
+        let partly = 1..u8::MAX;
+        self.triangles
+            .iter()
+            .any(|triangle| partly.contains(&triangle.opacity))
+            || self.edges.iter().any(|edge| partly.contains(&edge.opacity))
             || self
-                .triangles
+                .points
                 .iter()
-                .any(|triangle| triangle.opacity < u8::MAX)
-            || self.edges.iter().any(|edge| edge.opacity < u8::MAX)
-            || self.points.iter().any(|point| point.opacity < u8::MAX)
+                .any(|point| partly.contains(&point.opacity))
     }
 
     fn shows_edge(&self, kind: EdgeKind, representation: RepresentationMode) -> bool {
