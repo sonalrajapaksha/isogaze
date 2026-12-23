@@ -105,3 +105,12 @@ with `ELEMENT OUTPUT` in the input before invoking CalculiX.
 The registry contains 22 native dataset families and 29 adapter-backed
 families, counting format aliases and variants under their reader.
 Isogaze project and result JSON is a separate entry.
+
+### Quadratic cell refusal
+
+Native VTK readers report an unsupported quadratic cell for types 21 through
+27. The current dataset model and its analysis operators share one linear
+topology. Replacing the imported curved elements with subdivisions there
+would change the geometry and interpolation seen by scientific filters.
+A separate display representation and higher-order source model are needed
+before these inputs can be opened safely.

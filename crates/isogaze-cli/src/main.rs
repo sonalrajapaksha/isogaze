@@ -113,7 +113,8 @@ impl CliError {
             | VtkXmlError::UnsupportedScalarType(_)
             | VtkXmlError::UnsupportedArrayDtype { .. }
             | VtkXmlError::UnsupportedCellsArray(_)
-            | VtkXmlError::UnsupportedFieldData => EXIT_UNSUPPORTED,
+            | VtkXmlError::UnsupportedFieldData
+            | VtkXmlError::Data(isogaze_core::DataError::QuadraticCellType(_)) => EXIT_UNSUPPORTED,
             _ => EXIT_INVALID_INPUT,
         };
         Self {
