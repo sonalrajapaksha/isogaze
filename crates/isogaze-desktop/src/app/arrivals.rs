@@ -238,9 +238,25 @@ impl DesktopApp {
             self.session.open_file(opening.file, opening.autosave);
             opening.project
         });
+        self.warn_about_changed_dataset(reopened.as_ref());
         self.workflow_project = reopened.clone().or(default_project.map(|project| *project));
         self.take_baseline();
         self.check_viewed_health();
         reopened
+    }
+
+    fn warn_about_changed_dataset(&mut self, reopened: Option<&PreviewProject>) {
+        let (Some(project), Some(source)) = (reopened, &self.opened_source) else {
+            return;
+        };
+        if project.source_sha256 != source.sha256() {
+            self.messages.push(Message {
+                text: format!(
+                    "The dataset of this project changed after the project was saved. Saving will record the dataset as it is now ({})",
+                    source.sha256()
+                ),
+                is_error: true,
+            });
+        }
     }
 }

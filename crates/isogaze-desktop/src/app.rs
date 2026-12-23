@@ -550,15 +550,6 @@ impl DesktopApp {
                     autosave: None,
                 }),
             );
-            if !loaded.source_fingerprint_matches {
-                self.messages.push(Message {
-                    text: format!(
-                        "The dataset of this project changed after the project was saved. Saving will record the dataset as it is now ({})",
-                        loaded.observed_source_sha256
-                    ),
-                    is_error: true,
-                });
-            }
         }
     }
 
@@ -1095,6 +1086,7 @@ impl DesktopApp {
         );
         self.active_field = snap.active_field.clone();
         self.render_snapshot = Some(snap);
+        self.last_pick = None;
         self.render_dirty = true;
     }
 
