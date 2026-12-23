@@ -2455,6 +2455,7 @@ impl eframe::App for DesktopApp {
 
         self.update_review_sidebar();
         self.show_top_bar(ui);
+        self.show_macro_panel(&ctx);
         self.show_notices(ui);
         let time_visible = self.dock_state.iter_all_nodes().any(|(_, node)| {
             node.get_leaf()
