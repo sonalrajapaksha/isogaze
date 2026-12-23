@@ -3,11 +3,11 @@ use std::path::PathBuf;
 use eframe::egui;
 
 use crate::design::{
-    CellKind, Column, Control, ControlKind, ControlState, Metrics, Palette, ReviewCell,
-    emphasis_label, review_table,
+    CellKind, Column, Control, ControlKind, ControlState, Icon, Metrics, Palette, ReviewCell,
+    emphasis_label, focus_ring, paint_icon, review_table,
 };
 use isogaze_pipeline::ResultCurrency;
-use isogaze_verify::{Evidence, ReportCheck, ResultKind, VerificationReport};
+use isogaze_verify::{Evidence, ReportCheck, ResultKind, Verdict, VerificationReport};
 use serde_json::Value;
 
 use crate::review_text::{
@@ -127,32 +127,51 @@ fn draw_report(
 ) {
     let overall = verdict_status(report.verdict, currency);
     let palette = Palette::for_ui(ui);
-    let title = match currency {
-        ResultCurrency::Current => short_verdict(report.verdict, currency),
-        ResultCurrency::OutOfDate(_) => "OUT OF DATE".into(),
-        ResultCurrency::Unknown(_) => "NOT CONFIRMED".into(),
-        ResultCurrency::NoPipeline => "NOT CHECKED".into(),
+    let (summary_headline, summary_detail) = report_summary_sentence(report, currency);
+    let overall_icon = match (currency, report.verdict) {
+        (ResultCurrency::Current, Verdict::Pass) => Icon::Check,
+        (ResultCurrency::Current, Verdict::Fail) => Icon::Error,
+        (ResultCurrency::Current, Verdict::Warn) | (ResultCurrency::OutOfDate(_), _) => {
+            Icon::Warning
+        }
+        _ => Icon::Info,
     };
     egui::Frame::new()
         .fill(palette.chassis)
+        .corner_radius(Metrics::CORNER)
         .inner_margin(Metrics::PANEL_INSET)
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            let label = ui.colored_label(
-                overall.tone.color_for(ui),
-                egui::RichText::new(title)
-                    .monospace()
-                    .size(Metrics::HEADING),
-            );
-            ctx.accesskit_node_builder(label.id, |node| {
-                node.set_label(format!("Overall verification verdict: {}", overall.text));
+            ui.horizontal(|ui| {
+                let (icon_rect, _) =
+                    ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+                paint_icon(
+                    ui.painter(),
+                    icon_rect,
+                    overall_icon,
+                    overall.tone.color_for(ui),
+                );
+                let label = ui.colored_label(
+                    overall.tone.color_for(ui),
+                    egui::RichText::new(&summary_headline).size(Metrics::SECTION),
+                );
+                ctx.accesskit_node_builder(label.id, |node| {
+                    node.set_label(format!("Overall verification verdict: {}", overall.text));
+                });
             });
+            if let Some(detail) = &summary_detail {
+                ui.label(egui::RichText::new(detail).small().color(palette.secondary));
+            }
             if let Some(notice) = currency_notice(currency) {
                 let description = notice
                     .text
                     .split_once("] ")
                     .map_or(notice.text.as_str(), |(_, text)| text);
-                ui.label(description);
+                ui.label(
+                    egui::RichText::new(description)
+                        .small()
+                        .color(palette.secondary),
+                );
             }
         });
     if let Some(accepted) = &report.mesh_quality_override {
@@ -308,11 +327,7 @@ fn draw_report(
             );
         });
     } else {
-        let selected = draw_checks(ui);
-        if let Some(check) = report.checks.get(selected) {
-            ui.separator();
-            draw_check_evidence(ui, check);
-        }
+        draw_check_list(ui, ctx, report, currency, selected_check, palette);
     }
     egui::CollapsingHeader::new("Report details").show(ui, |ui| {
         let details = format!(
@@ -334,6 +349,259 @@ fn draw_report(
     }
     for limitation in &report.coverage.limitations {
         ui.weak(format!("• {}", clean(limitation)));
+    }
+}
+
+fn report_summary_sentence(
+    report: &VerificationReport,
+    currency: &ResultCurrency,
+) -> (String, Option<String>) {
+    let failed: Vec<String> = report
+        .checks
+        .iter()
+        .filter(|check| check.outcome.verdict == Verdict::Fail)
+        .map(|check| readable_name(&check.id))
+        .collect();
+    let warned: Vec<String> = report
+        .checks
+        .iter()
+        .filter(|check| check.outcome.verdict == Verdict::Warn)
+        .map(|check| readable_name(&check.id))
+        .collect();
+    let named_issues = || {
+        let mut names = failed.clone();
+        names.extend(warned.iter().cloned());
+        (!names.is_empty()).then(|| names.join(", "))
+    };
+    match currency {
+        ResultCurrency::Current => match report.verdict {
+            Verdict::Pass => ("Checked, all checks passed".to_owned(), None),
+            Verdict::Fail => {
+                let f = failed.len().max(1);
+                let headline = if warned.is_empty() {
+                    format!("Checked, with {f} {}", plural(f, "failure", "failures"))
+                } else {
+                    let w = warned.len();
+                    format!(
+                        "Checked, with {f} {} and {w} {}",
+                        plural(f, "failure", "failures"),
+                        plural(w, "warning", "warnings")
+                    )
+                };
+                (headline, named_issues())
+            }
+            Verdict::Warn => {
+                let w = warned.len().max(1);
+                (
+                    format!("Checked, with {w} {}", plural(w, "warning", "warnings")),
+                    named_issues(),
+                )
+            }
+            Verdict::NotApplicable => ("Checked, no checks apply".to_owned(), None),
+        },
+        ResultCurrency::OutOfDate(_) => ("Out of date".to_owned(), named_issues()),
+        ResultCurrency::Unknown(_) => ("Not confirmed".to_owned(), named_issues()),
+        ResultCurrency::NoPipeline => ("Not checked".to_owned(), named_issues()),
+    }
+}
+
+fn plural<'a>(count: usize, singular: &'a str, plural: &'a str) -> &'a str {
+    if count == 1 { singular } else { plural }
+}
+
+fn verdict_word(verdict: Verdict, currency: &ResultCurrency) -> String {
+    let base = match verdict {
+        Verdict::Pass => "Pass",
+        Verdict::Warn => "Warning",
+        Verdict::Fail => "Fail",
+        Verdict::NotApplicable => "Not applicable",
+    };
+    match currency {
+        ResultCurrency::Current => base.to_owned(),
+        ResultCurrency::OutOfDate(_) => format!("Earlier: {base}"),
+        ResultCurrency::Unknown(_) => format!("Unconfirmed: {base}"),
+        ResultCurrency::NoPipeline => format!("Stored: {base}"),
+    }
+}
+
+fn verdict_icon(verdict: Verdict) -> Icon {
+    match verdict {
+        Verdict::Pass => Icon::Check,
+        Verdict::Warn => Icon::Warning,
+        Verdict::Fail => Icon::Error,
+        Verdict::NotApplicable => Icon::Info,
+    }
+}
+
+fn draw_check_list(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    report: &VerificationReport,
+    currency: &ResultCurrency,
+    selected_check: &mut usize,
+    palette: Palette,
+) {
+    let mut active: Vec<usize> = report
+        .checks
+        .iter()
+        .enumerate()
+        .filter(|(_, check)| check.outcome.verdict != Verdict::NotApplicable)
+        .map(|(index, _)| index)
+        .collect();
+    active.sort_by_key(|&index| match report.checks[index].outcome.verdict {
+        Verdict::Fail => 0_u8,
+        Verdict::Warn => 1,
+        Verdict::Pass => 2,
+        Verdict::NotApplicable => 3,
+    });
+    let not_applicable: Vec<usize> = report
+        .checks
+        .iter()
+        .enumerate()
+        .filter(|(_, check)| check.outcome.verdict == Verdict::NotApplicable)
+        .map(|(index, _)| index)
+        .collect();
+
+    ui.strong("Checks");
+    for index in active {
+        draw_check_row(
+            ui,
+            ctx,
+            &report.checks[index],
+            index,
+            currency,
+            selected_check,
+            palette,
+        );
+    }
+    if !not_applicable.is_empty() {
+        ui.add_space(Metrics::UNIT);
+        egui::CollapsingHeader::new(format!("Not applicable ({})", not_applicable.len()))
+            .id_salt("verification_not_applicable_group")
+            .show(ui, |ui| {
+                for index in not_applicable {
+                    draw_check_row(
+                        ui,
+                        ctx,
+                        &report.checks[index],
+                        index,
+                        currency,
+                        selected_check,
+                        palette,
+                    );
+                }
+            });
+    }
+}
+
+fn draw_check_row(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    check: &ReportCheck,
+    index: usize,
+    currency: &ResultCurrency,
+    selected_check: &mut usize,
+    palette: Palette,
+) {
+    let is_selected = *selected_check == index;
+    let status = verdict_status(check.outcome.verdict, currency);
+    let badge_color = status.tone.color_for(ui);
+    let badge_text = verdict_word(check.outcome.verdict, currency);
+    let name = readable_name(&check.id);
+    let reason = clean(&check.outcome.reason);
+    let avail_w = ui.available_width().max(140.0);
+
+    let body_font = egui::TextStyle::Body.resolve(ui.style());
+    let small_font = egui::TextStyle::Small.resolve(ui.style());
+    let badge_galley = ui
+        .painter()
+        .layout_no_wrap(badge_text, small_font.clone(), badge_color);
+    let badge_block_w = 13.0 + 4.0 + badge_galley.size().x;
+    let name_max_w = (avail_w - 20.0 - badge_block_w - 8.0).max(40.0);
+    let name_galley = ui
+        .painter()
+        .layout(name, body_font, palette.ink, name_max_w);
+    let reason_galley = ui.painter().layout(
+        reason,
+        small_font,
+        palette.secondary,
+        (avail_w - 20.0).max(40.0),
+    );
+    let top_h = name_galley.size().y.max(badge_galley.size().y).max(16.0);
+    let total_h = (8.0 + top_h + 4.0 + reason_galley.size().y + 8.0).max(44.0);
+
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(avail_w, total_h), egui::Sense::click());
+    let fill = if is_selected {
+        palette.selected
+    } else if resp.hovered() {
+        palette.hover
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    if fill != egui::Color32::TRANSPARENT {
+        ui.painter().rect_filled(rect, Metrics::CORNER, fill);
+    }
+    if is_selected {
+        ui.painter().vline(
+            rect.left() + 1.0,
+            rect.y_range(),
+            egui::Stroke::new(2.0, palette.accent),
+        );
+    }
+    ui.painter().hline(
+        rect.x_range(),
+        rect.bottom(),
+        egui::Stroke::new(Metrics::DIVIDER, palette.divider),
+    );
+
+    let top_y = rect.top() + 8.0;
+    ui.painter().galley(
+        egui::pos2(rect.left() + 10.0, top_y),
+        name_galley,
+        palette.ink,
+    );
+    let badge_x = rect.right() - 10.0 - badge_galley.size().x;
+    let icon_rect = egui::Rect::from_center_size(
+        egui::pos2(badge_x - 4.0 - 6.5, top_y + top_h * 0.5),
+        egui::vec2(13.0, 13.0),
+    );
+    paint_icon(
+        ui.painter(),
+        icon_rect,
+        verdict_icon(check.outcome.verdict),
+        badge_color,
+    );
+    ui.painter().galley(
+        egui::pos2(badge_x, top_y + (top_h - badge_galley.size().y) * 0.5),
+        badge_galley,
+        badge_color,
+    );
+    ui.painter().galley(
+        egui::pos2(rect.left() + 10.0, top_y + top_h + 4.0),
+        reason_galley,
+        palette.secondary,
+    );
+
+    let accessible = check_accessible_label(check, currency);
+    ctx.accesskit_node_builder(resp.id, |node| {
+        node.set_label(accessible);
+    });
+    focus_ring(ui, &resp, palette);
+    if resp.clicked() {
+        *selected_check = index;
+    }
+
+    if is_selected {
+        egui::Frame::new()
+            .fill(palette.field)
+            .stroke(egui::Stroke::new(1.0, palette.divider))
+            .corner_radius(Metrics::CORNER)
+            .inner_margin(egui::Margin::same(8))
+            .show(ui, |ui| {
+                ui.set_min_width((avail_w - 18.0).max(100.0));
+                draw_check_evidence(ui, check);
+            });
+        ui.add_space(Metrics::UNIT);
     }
 }
 
