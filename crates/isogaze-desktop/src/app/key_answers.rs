@@ -147,6 +147,7 @@ fn coord_tooltip(pos: Option<[f64; 3]>) -> String {
 pub(crate) fn summarize_dataset(
     dataset: &Dataset,
     active_field: Option<&(Association, String)>,
+    boundary_flow: Option<&isogaze_core::flow::BoundaryFlow>,
 ) -> Vec<KeyAnswer> {
     let mut answers = Vec::new();
 
@@ -169,7 +170,59 @@ pub(crate) fn summarize_dataset(
         });
     }
 
-    if let Some(pressure) = find_field(dataset, &["pressure", "p"], Some(1))
+    if let Some(balance) = boundary_flow {
+        let pressure = (Association::Point, "pressure_pa".to_owned());
+        let velocity = (Association::Point, "velocity_m_s".to_owned());
+        let row = |label: &str, value, unit, exact_tooltip, field_binding| KeyAnswer {
+            label: label.to_owned(),
+            value_text: wording::format_with_unit(value, Some(unit)),
+            exact_tooltip,
+            location: None,
+            field_binding,
+        };
+        answers.push(row(
+            "Pressure drop",
+            balance.pressure_drop_pa,
+            "Pa",
+            format!(
+                "Inlet {}: {} Pa (area-weighted mean)\nOutlet {}: {} Pa (area-weighted mean)",
+                balance.inlet.name,
+                balance.inlet.mean_pressure_pa,
+                balance.outlet.name,
+                balance.outlet.mean_pressure_pa,
+            ),
+            pressure,
+        ));
+        for (label, opening) in [
+            ("Inlet flow", &balance.inlet),
+            ("Outlet flow", &balance.outlet),
+        ] {
+            if let Some(flow) = opening.outward_flow_m3_s {
+                answers.push(row(
+                    label,
+                    flow,
+                    "m³/s",
+                    format!("{}: {flow} m³/s, positive outward", opening.name),
+                    velocity.clone(),
+                ));
+            }
+        }
+        if let Some(net) = balance.net_outward_flow_m3_s {
+            answers.push(row(
+                "Net outward flow",
+                net,
+                "m³/s",
+                match balance.relative_imbalance {
+                    Some(relative) => format!(
+                        "Inlet and outlet sum: {net} m³/s\nRelative imbalance: {}%",
+                        100. * relative
+                    ),
+                    None => format!("Inlet and outlet sum: {net} m³/s"),
+                },
+                velocity,
+            ));
+        }
+    } else if let Some(pressure) = find_field(dataset, &["pressure", "p"], Some(1))
         && let Some(ext) = field_extremes(dataset, pressure, VectorDisplay::Magnitude)
     {
         let unit = field_unit(&pressure.name);

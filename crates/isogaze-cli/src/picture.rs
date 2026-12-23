@@ -290,6 +290,7 @@ impl Options {
                     )?;
                 }
                 "--color-map" => options.colors.preset = color_map(value()?)?,
+                "--log-scale" => options.colors.log = true,
                 "--range" => {
                     options.colors.custom_range = numbers(value()?, flag)?;
                     options.colors.range_mode = RangeMode::Custom;
@@ -396,6 +397,17 @@ impl Options {
         budgets: &ProductBudgets,
     ) -> Result<Arc<RenderSnapshot>, CliError> {
         let shown = self.shown_field(dataset)?;
+        if colors.log {
+            let range = shown
+                .as_ref()
+                .and_then(|(association, name)| dataset.field(*association, name))
+                .map(|field| isogaze_render::field_stats(field, self.component))
+                .filter(|stats| stats.finite_count > 0)
+                .map(|stats| [stats.min, stats.max]);
+            colors
+                .validate_picture_log(range)
+                .map_err(CliError::invalid)?;
+        }
         let mut snapshot = RenderSnapshot::build(
             Arc::clone(dataset),
             outputs,

@@ -265,6 +265,7 @@ pub struct DesktopApp {
     active_admission: Option<Arc<isogaze_core::admission::SourceAdmission>>,
     pending_catalog: Option<VtuCatalog>,
     active_dataset: Option<Arc<Dataset>>,
+    boundary_flow: Option<Arc<isogaze_core::flow::BoundaryFlow>>,
     committed_outputs: Option<PublishedSnapshot<GraphOutputs>>,
     workflow_project: Option<PreviewProject>,
     committed_workflow: Option<PublishedSnapshot<WorkflowOutputs>>,
@@ -444,6 +445,7 @@ impl DesktopApp {
             active_admission: None,
             pending_catalog: None,
             active_dataset: None,
+            boundary_flow: None,
             committed_outputs: None,
             workflow_project: None,
             committed_workflow: None,
@@ -828,6 +830,7 @@ impl DesktopApp {
                     mut default_project,
                     dataset,
                     time_series,
+                    boundary_flow,
                     admission,
                     ..
                 } => {
@@ -839,6 +842,7 @@ impl DesktopApp {
                     }
                     self.source_path = Some(path.clone());
                     self.source_kind = Some(kind);
+                    self.boundary_flow = boundary_flow;
                     self.opened_source = opened_source.clone();
                     self.active_admission = admission;
                     self.recent_sources.push(path.clone());
@@ -2407,6 +2411,7 @@ struct DesktopTabViewer<'a> {
     opened_source: Option<&'a Arc<OpenedSource>>,
     pending_catalog: Option<&'a VtuCatalog>,
     active_dataset: Option<&'a Arc<Dataset>>,
+    boundary_flow: Option<&'a isogaze_core::flow::BoundaryFlow>,
     time_series: Option<&'a Arc<TimeSeries>>,
     time_display: crate::time::TimeDisplayState,
     committed_outputs: Option<&'a PublishedSnapshot<GraphOutputs>>,
@@ -2579,6 +2584,7 @@ impl eframe::App for DesktopApp {
                 opened_source: self.opened_source.as_ref(),
                 pending_catalog: self.pending_catalog.as_ref(),
                 active_dataset: self.active_dataset.as_ref(),
+                boundary_flow: self.boundary_flow.as_deref(),
                 time_series: self.time.series(),
                 time_display,
                 committed_outputs: self.committed_outputs.as_ref(),

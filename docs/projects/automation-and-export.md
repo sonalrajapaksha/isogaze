@@ -15,6 +15,10 @@ Export writes staged output and validates it before commit. Agree on overwrite a
 
 ## Pictures and videos
 
+Use `--log-scale` with a field whose values are positive and vary. A
+constant field, values at or below zero, or invalid range bounds stop the
+export before it writes the output file.
+
 In the desktop, use **File > Save picture or video**. From the command line, use `isogaze picture` and `isogaze movie`. These need no window. The dataset can be a result file or a project. A project is drawn with its filters.
 
 ```sh

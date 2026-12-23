@@ -122,14 +122,16 @@ threshold and probe results for a project created by the baseline CLI.
 ### Recorded run
 
 VTK 9.7.2 and the release CLI on macOS completed 422 comparisons
-with zero mismatches in both runs. They took 42.1 and 51.0 seconds. The baseline project was produced by a
+with zero mismatches in both runs. They took 42.1 and 51.0 seconds. The extended matrix with outside and
+whole-cell clips passed 584 comparisons in 72.2 seconds. The baseline project was produced by a
 release build of `origin/main` at `2720546`.
 
 | Filter or reader group | Largest normalized error |
 | --- | ---: |
 | Slice, contour and contour of slice | `1.53e-14` |
 | Surface, threshold and probe | `2.75e-13` |
-| Plane and box clipping | `2.86e-8` |
+| Plane and box clipping, inside and outside | `1.81e-7` |
+| Whole-cell clipping, all three shapes on both sides | `0` |
 | Sphere clip on the four-division meshes | `5.43e-2` |
 | Gradient, divergence, vorticity and Q-criterion | `1.21e-14` |
 | Point-to-cell and cell-to-point conversion | `1.99e-8` |
@@ -138,8 +140,14 @@ release build of `origin/main` at `2720546`.
 | Uniform-velocity streamlines | `1.80e-8` |
 | Reader round trips | `8.47e-16` |
 
-The clip cases use the retained inside region. The run does not cover outside
-or whole-cell clips, nonlinear derivative convergence, solver-specific file
-formats or changing topology in time. The CLI under test had no way to
-request a logarithmic color scale, so the constant-field log case was not
-exercised.
+Clip comparisons also check the outside region for all three shapes and
+whole cells on each side. Whole-cell checks compare the exact parent cell IDs,
+cell types, and coordinates against the parents of the VTK fragments with
+nonzero volume. The run does not cover nonlinear derivative convergence, solver-specific file
+formats or changing topology in time.
+
+The release picture CLI refused positive constant data, zero or negative
+data, and a range starting at zero with exit code 2 and no output file.
+A positive nonconstant field produced a PNG. A steady particle animation
+from a copy of posts-demo produced 11 distinct decoded frames in each of
+PNG, GIF, and H.264 MP4 at 640 × 420 and 11 frames per second.

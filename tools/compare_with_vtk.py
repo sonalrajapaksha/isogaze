@@ -356,11 +356,16 @@ def point_line_error(data, point, size):
                abs(measure(data, "Length") / size - .2))
 
 
-def vtk_clip(grid, kind, parameters):
+def vtk_clip(grid, kind, parameters, side="inside"):
     if kind == "box":
         low, high = parameters
         bounds = [value for pair in zip(low, high) for value in pair]
-        return filter_vtk("vtkBoxClipDataSet", grid, lambda op: op.SetBoxClip(*bounds))
+        op = vtk.vtkBoxClipDataSet()
+        op.SetInputData(grid)
+        op.GenerateClippedOutputOn()
+        op.SetBoxClip(*bounds)
+        op.Update()
+        return op.GetOutput() if side == "inside" else op.GetClippedOutput()
     if kind == "plane":
         implicit = vtk.vtkPlane()
         implicit.SetNormal(0, 0, 1)
@@ -371,9 +376,33 @@ def vtk_clip(grid, kind, parameters):
         implicit.SetCenter(center)
         implicit.SetRadius(radius)
     return filter_vtk("vtkClipDataSet", grid, lambda op: (
-        op.SetClipFunction(implicit), op.InsideOutOn(),
+        op.SetClipFunction(implicit), op.SetInsideOut(side == "inside"),
         op.SetOutputPointsPrecision(vtk.vtkAlgorithm.DOUBLE_PRECISION)))
 
+
+
+def whole_cell_error(original, retained, expected_clip, size):
+    sizes = filter_vtk("vtkCellSizeFilter", expected_clip)
+    volumes = np.abs(values(sizes.GetCellData(), "Volume"))
+    expected = set(values(sizes.GetCellData(), "cell_id")[volumes > size**3 * 1e-12])
+    actual = values(retained.GetCellData(), "cell_id")
+    if set(actual) != expected or len(actual) != len(expected):
+        raise ValueError(f"whole-cell selection differs: {len(set(actual)-expected)} extra, "
+                         f"{len(expected-set(actual))} missing")
+    assert retained.GetNumberOfCells() == len(actual)
+    indices = {number: i for i, number in enumerate(values(original.GetCellData(), "cell_id"))}
+    cells, kinds = geometry(retained)
+    baseline_cells, baseline_kinds = geometry(original)
+    points = vtk_to_numpy(original.GetPoints().GetData())
+    retained_points = vtk_to_numpy(retained.GetPoints().GetData())
+    peak = 0.
+    for i, number in enumerate(actual):
+        ref = indices[number]
+        if kinds[i] != baseline_kinds[ref]:
+            raise ValueError("a whole cell changed its VTK cell type")
+        peak = max(peak, error(retained_points[list(cells[i])],
+                               points[list(baseline_cells[ref])], size))
+    return peak
 
 def derivatives(data):
     return filter_vtk("vtkGradientFilter", data, lambda op: (
@@ -448,6 +477,18 @@ def check_mesh(stat, binary, directory, shape, size, n, existing_only):
         node(22, "slice", field="p", normal=[1, 0, 0], offset=.6 * size),
         node(23, "integrate", 22),
     ]
+    clip_specs = (
+        ("plane", probe[2], {"normal": [0, 0, 1], "offset": probe[2]}, .37 * blocks),
+        ("box", (lo, hi), {"low": lo.tolist(), "high": hi.tolist()}, np.prod((hi - lo) / size)),
+        ("sphere", (center, radius), {"center": center.tolist(), "radius": radius}, 4/3 * math.pi * .30**3),
+    )
+    clip_variants = {}
+    for i, (kind, parameters, config, enclosed) in enumerate(clip_specs):
+        for j, (side, whole) in enumerate((("outside", False), ("inside", True), ("outside", True))):
+            index = 30 + i * 3 + j
+            more_nodes.append(node(index, "clip", shape={"type": kind, **config},
+                                   side=side, whole_cells=whole))
+            clip_variants[index] = (kind, parameters, enclosed, side, whole)
     stat.test(f"{tag} readers (five VTK encodings)", lambda: reader_error(
         binary, grid, directory, size, ("ascii", "binary", "appended", "legacy", "legacy_ascii")))
     project = new_project(binary, source, directory / "analysis.json",
@@ -510,6 +551,18 @@ def check_mesh(stat, binary, directory, shape, size, n, existing_only):
     stat.test(f"{tag} sphere clip (faceted)", lambda: agreement(
         measure(core_advanced(11), "Volume"), measure(vtk_clip(grid, "sphere", (center, radius)), "Volume"),
         4/3 * math.pi * radius**3, size**3), 1.5 / n**2)
+    for index, (kind, parameters, enclosed, side, whole) in clip_variants.items():
+        reference = vtk_clip(grid, kind, parameters, side)
+        if whole:
+            stat.test(f"{tag} whole {side} {kind}", lambda: whole_cell_error(
+                grid, core_advanced(index), reference, size))
+        elif kind == "sphere":
+            stat.test(f"{tag} outside sphere (faceted)", lambda: agreement(
+                measure(core_advanced(index), "Volume"), measure(reference, "Volume"),
+                (blocks - enclosed) * size**3, size**3), 1.5 / n**2)
+        else:
+            check_geometry(stat, f"{tag} outside {kind}", lambda: core_advanced(index),
+                           lambda: reference, "Volume", blocks - enclosed, size)
     reference_derivatives = derivatives(grid)
     for i, quantity in enumerate(deriv, 12):
         stat.test(f"{tag} {quantity}", lambda: derivative_error(

@@ -1,5 +1,7 @@
+mod boundary;
 mod geometry;
 mod graph;
+pub use boundary::{BoundaryFlow, FlowOpening, boundary_flow};
 mod inlet;
 mod integrator;
 mod locator;

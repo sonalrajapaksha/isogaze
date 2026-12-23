@@ -35,6 +35,23 @@ impl Kind {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChartTools {
+    Settings,
+    Navigation,
+    Export,
+}
+
+impl ChartTools {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Settings => "Chart settings",
+            Self::Navigation => "Navigate chart",
+            Self::Export => "Export chart",
+        }
+    }
+}
+
 struct ChartResult {
     chart: Chart,
     _lease: Lease,
@@ -58,6 +75,7 @@ pub(super) struct ChartPanel {
     fields: Vec<ChartField>,
     log: [bool; 2],
     chart_view: ChartView,
+    tools: Option<ChartTools>,
     title: String,
     export_path: String,
     source_path: Option<PathBuf>,
@@ -81,6 +99,7 @@ impl Default for ChartPanel {
             fields: Vec::new(),
             log: [false; 2],
             chart_view: ChartView::default(),
+            tools: None,
             title: String::new(),
             export_path: String::new(),
             source_path: None,
@@ -128,9 +147,14 @@ impl ChartPanel {
         }
     }
 
-    fn reset_source(&mut self, source: Option<&PathBuf>, mesh: &Dataset) {
+    fn reset_source(
+        &mut self,
+        source: Option<&PathBuf>,
+        mesh: &Dataset,
+        active: Option<&(Association, String)>,
+    ) -> bool {
         if self.source_path.as_ref() == source && self.x.is_some() {
-            return;
+            return false;
         }
         if let Some((cancel, _)) = self.pending.take() {
             cancel.cancel();
@@ -141,7 +165,18 @@ impl ChartPanel {
         self.chart_view = ChartView::default();
         self.message.clear();
         self.cell = None;
+        self.kind = Kind::Line;
         self.fields.clear();
+        if let Some(field) = mesh
+            .field(Association::Point, "speed_m_s")
+            .or_else(|| active.and_then(|(association, name)| mesh.field(*association, name)))
+            .or_else(|| mesh.fields.first())
+        {
+            self.fields.push(ChartField {
+                association: field.association,
+                name: field.name.clone(),
+            });
+        }
         self.x = mesh.fields.first().map(|field| ChartField {
             association: field.association,
             name: field.name.clone(),
@@ -157,6 +192,7 @@ impl ChartPanel {
             self.start[axis] = bounds[axis][0];
             self.end[axis] = bounds[axis][1];
         }
+        !self.fields.is_empty() && mesh.bounds().is_some()
     }
 
     fn plot(
@@ -341,94 +377,176 @@ impl DesktopTabViewer<'_> {
             return;
         };
         let mut panel = std::mem::take(self.chart_panel);
-        panel.reset_source(self.source_path, mesh);
+        if panel.reset_source(self.source_path, mesh, self.active_field.as_ref()) {
+            panel.plot(
+                Arc::clone(mesh),
+                self.time_series.cloned(),
+                self.budgets.clone(),
+                ui.ctx().clone(),
+            );
+        }
         panel.poll();
-        egui::CollapsingHeader::new("Field charts")
-            .default_open(true)
-            .show(ui, |ui| {
-                panel.controls(ui, self, mesh);
-                if let Some(result) = panel.result.clone() {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.checkbox(&mut panel.log[0], "Log X");
-                        ui.checkbox(&mut panel.log[1], "Log Y");
-                        let label = ui.label("Chart title");
-                        ui.text_edit_singleline(&mut panel.title)
-                            .labelled_by(label.id);
-                    });
-                    let title = if panel.title.is_empty() {
-                        &result.chart.title
-                    } else {
-                        &panel.title
-                    };
-                    let marked = panel.chart_view.controls(ui, &result.chart);
-                    let time = self.time_display.displayed_time;
-                    let picked = self.last_pick.as_ref().and_then(|pick| {
-                        nearest_pick(&result.chart, pick.world_centroid_f64, time)
-                    });
-                    if let Some(sample) = picked {
-                        ui.label(format!(
-                            "Nearest sample to 3D pick · {} = {} · {} = {}",
-                            result.chart.x_label, sample.x, result.chart.y_label, sample.y
-                        ));
-                    }
-                    let presentation = Presentation {
-                        log: panel.log,
-                        time,
-                        picked,
-                    };
-                    if let Some(value) = draw(
-                        ui,
-                        &result.chart,
-                        title,
-                        presentation,
-                        &mut panel.chart_view,
-                    )
-                    .or(marked)
-                    {
-                        panel.chart_view.selection = Some(value);
-                        panel.marker = value.position;
-                        if let Some(time) = value.time {
-                            self.actions
-                                .hook_actions
-                                .push(HookAction::SeekPhysicalTime(time));
-                        }
+        let result = panel.result.clone();
+        let time = self.time_display.displayed_time;
+        let picked = result.as_ref().and_then(|result| {
+            self.last_pick
+                .as_ref()
+                .and_then(|pick| nearest_pick(&result.chart, pick.world_centroid_f64, time))
+        });
+        let mut marked = None;
+        let tool_width = if panel.tools.is_some() {
+            (ui.available_width() * 0.33).clamp(195.0, 325.0)
+        } else {
+            0.0
+        };
+        let bounds = ui.clip_rect();
+        let chart_width =
+            (ui.available_width() - tool_width - if tool_width > 0.0 { 16.0 } else { 0.0 })
+                .max(145.0);
+        let height = (bounds.bottom() - ui.cursor().min.y).max(115.0);
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(chart_width, height),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    if let Some(result) = &result {
+                        let title = if panel.title.is_empty() {
+                            &result.chart.title
+                        } else {
+                            &panel.title
+                        };
+                        marked = draw(
+                            ui,
+                            &result.chart,
+                            title,
+                            Presentation {
+                                log: panel.log,
+                                time,
+                                picked,
+                            },
+                            &mut panel.chart_view,
+                        );
+                    } else if panel.pending.is_some() {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(format!("Computing {}", panel.kind.label().to_lowercase()));
+                        });
+                    } else if panel.message.is_empty() {
+                        ui.label("Choose chart settings to plot a field.");
                     }
                     ui.horizontal_wrapped(|ui| {
-                        let label = ui.label("Export path");
-                        ui.text_edit_singleline(&mut panel.export_path)
-                            .labelled_by(label.id);
-                        if let Some((cancel, _)) = &panel.exporting
-                            && ui.button("Cancel export").clicked()
-                        {
-                            cancel.cancel();
-                        }
-                        for format in [ChartFormat::Csv, ChartFormat::Svg, ChartFormat::Png] {
-                            let enabled =
-                                panel.exporting.is_none() && !panel.export_path.trim().is_empty();
+                        for tool in [
+                            ChartTools::Settings,
+                            ChartTools::Navigation,
+                            ChartTools::Export,
+                        ] {
                             if ui
                                 .add_enabled(
-                                    enabled,
-                                    egui::Button::new(format!(
-                                        "Save {}",
-                                        format.extension().to_uppercase()
-                                    )),
+                                    tool == ChartTools::Settings || result.is_some(),
+                                    egui::Button::selectable(
+                                        panel.tools == Some(tool),
+                                        tool.label(),
+                                    ),
                                 )
                                 .clicked()
                             {
-                                panel.export(format, self, ui);
+                                panel.tools = (panel.tools != Some(tool)).then_some(tool);
                             }
                         }
                     });
-                }
-                if !panel.message.is_empty() {
-                    ui.label(&panel.message);
-                }
-            });
+                    if !panel.message.is_empty() {
+                        ui.label(&panel.message);
+                    }
+                },
+            );
+            if let Some(tool) = panel.tools.filter(|_| tool_width > 0.0) {
+                ui.separator();
+                ui.allocate_ui_with_layout(
+                    egui::vec2(tool_width, height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.horizontal(|ui| {
+                            ui.strong(tool.label());
+                            if tool == ChartTools::Settings {
+                                panel.plot_button(ui, self, mesh);
+                            }
+                        });
+                        egui::ScrollArea::vertical()
+                            .id_salt("chart controls")
+                            .max_height((height - 23.0).max(70.0))
+                            .show(ui, |ui| match tool {
+                                ChartTools::Settings => {
+                                    panel.controls(ui, self, mesh);
+                                    ui.horizontal(|ui| {
+                                        ui.checkbox(&mut panel.log[0], "Log X");
+                                        ui.checkbox(&mut panel.log[1], "Log Y");
+                                    });
+                                    let label = ui.label("Chart title");
+                                    ui.text_edit_singleline(&mut panel.title)
+                                        .labelled_by(label.id);
+                                }
+                                ChartTools::Navigation => {
+                                    if let Some(result) = &result {
+                                        marked =
+                                            panel.chart_view.controls(ui, &result.chart).or(marked);
+                                        if let Some(sample) = picked {
+                                            ui.label(format!(
+                                                "Nearest sample to 3D pick · {} = {} · {} = {}",
+                                                friendly_label(&result.chart.x_label),
+                                                sample.x,
+                                                friendly_label(&result.chart.y_label),
+                                                sample.y
+                                            ));
+                                        }
+                                    }
+                                }
+                                ChartTools::Export => panel.export_controls(ui, self),
+                            });
+                    },
+                );
+            }
+        });
+        if let Some(value) = marked {
+            panel.chart_view.selection = Some(value);
+            panel.marker = value.position;
+            if let Some(time) = value.time {
+                self.actions
+                    .hook_actions
+                    .push(HookAction::SeekPhysicalTime(time));
+            }
+        }
         *self.chart_panel = panel;
     }
 }
 
 impl ChartPanel {
+    fn export_controls(&mut self, ui: &mut egui::Ui, context: &DesktopTabViewer<'_>) {
+        let label = ui.label("Export path");
+        ui.text_edit_singleline(&mut self.export_path)
+            .labelled_by(label.id);
+        if let Some((cancel, _)) = &self.exporting
+            && ui.button("Cancel export").clicked()
+        {
+            cancel.cancel();
+        }
+        ui.horizontal_wrapped(|ui| {
+            for format in [ChartFormat::Csv, ChartFormat::Svg, ChartFormat::Png] {
+                let enabled = self.result.is_some()
+                    && self.exporting.is_none()
+                    && !self.export_path.trim().is_empty();
+                if ui
+                    .add_enabled(
+                        enabled,
+                        egui::Button::new(format!("Save {}", format.extension().to_uppercase())),
+                    )
+                    .clicked()
+                {
+                    self.export(format, context, ui);
+                }
+            }
+        });
+    }
+
     fn controls(&mut self, ui: &mut egui::Ui, context: &DesktopTabViewer<'_>, mesh: &Arc<Dataset>) {
         ui.horizontal_wrapped(|ui| {
             for kind in [
@@ -529,7 +647,11 @@ impl ChartPanel {
                             ui.selectable_value(
                                 &mut self.x,
                                 Some(key),
-                                format!("{} ({:?})", field.name, field.association),
+                                format!(
+                                    "{} ({:?})",
+                                    wording::field_display_name(&field.name),
+                                    field.association
+                                ),
                             );
                         }
                     });
@@ -551,7 +673,11 @@ impl ChartPanel {
                     name: field.name.clone(),
                 };
                 let mut selected = self.fields.contains(&key);
-                let label = format!("{} ({:?})", field.name, field.association);
+                let label = format!(
+                    "{} ({:?})",
+                    wording::field_display_name(&field.name),
+                    field.association
+                );
                 if ui.checkbox(&mut selected, label).changed() {
                     if selected && self.fields.len() < 8 {
                         self.fields.push(key);
@@ -561,35 +687,43 @@ impl ChartPanel {
                 }
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             for field in &self.fields {
-                ui.label(&field.name);
-            }
-            if self.pending.is_some() {
-                if ui.button("Cancel chart").clicked()
-                    && let Some((cancel, _)) = self.pending.take()
-                {
-                    cancel.cancel();
-                }
-                ui.spinner();
-            } else if ui
-                .add_enabled(!self.fields.is_empty(), egui::Button::new("Plot"))
-                .clicked()
-            {
-                self.plot(
-                    Arc::clone(mesh),
-                    context.time_series.cloned(),
-                    context.budgets.clone(),
-                    ui.ctx().clone(),
-                );
+                ui.label(wording::field_display_name(&field.name));
             }
         });
+    }
+
+    fn plot_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        context: &DesktopTabViewer<'_>,
+        mesh: &Arc<Dataset>,
+    ) {
+        if self.pending.is_some() {
+            if ui.button("Cancel chart").clicked()
+                && let Some((cancel, _)) = self.pending.take()
+            {
+                cancel.cancel();
+            }
+            ui.spinner();
+        } else if ui
+            .add_enabled(!self.fields.is_empty(), egui::Button::new("Plot"))
+            .clicked()
+        {
+            self.plot(
+                Arc::clone(mesh),
+                context.time_series.cloned(),
+                context.budgets.clone(),
+                ui.ctx().clone(),
+            );
+        }
     }
 }
 
 fn coordinates(ui: &mut egui::Ui, name: &str, point: &mut [f64; 3], pick: Option<&PickResult>) {
     super::model_tree::editable_number_scope(ui, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(name);
             for (axis, value) in ["X", "Y", "Z"].into_iter().zip(point.iter_mut()) {
                 let response = ui.add(
@@ -613,12 +747,18 @@ fn coordinates(ui: &mut egui::Ui, name: &str, point: &mut [f64; 3], pick: Option
     });
 }
 
-fn axis_label(label: &str, log: bool) -> String {
-    if log {
-        format!("{label} (log)")
+fn friendly_label(label: &str) -> String {
+    let raw = label.split_once(" (").map_or(label, |(raw, _)| raw);
+    if raw.contains('_') || matches!(raw, "p" | "U" | "T") {
+        wording::field_display_name(raw)
     } else {
         label.to_owned()
     }
+}
+
+fn axis_label(label: &str, log: bool) -> String {
+    let label = friendly_label(label);
+    if log { format!("{label} (log)") } else { label }
 }
 
 struct Presentation {
@@ -647,13 +787,19 @@ fn draw(
         }
     };
     ui.strong(title);
-    ui.horizontal_wrapped(|ui| {
-        for series in &chart.series {
-            ui.colored_label(color(series.color), &series.name);
-        }
-    });
+    if chart.series.len() > 1 {
+        ui.horizontal_wrapped(|ui| {
+            for series in &chart.series {
+                ui.colored_label(color(series.color), friendly_label(&series.name));
+            }
+        });
+    }
+    let room = ui.clip_rect().bottom() - ui.cursor().min.y;
     let (response, painter) = ui.allocate_painter(
-        egui::vec2(ui.available_width().max(140.0), 245.0),
+        egui::vec2(
+            ui.available_width().max(140.0),
+            (room - 34.0).clamp(110.0, 360.0),
+        ),
         egui::Sense::click_and_drag(),
     );
     let area = egui::Rect::from_min_max(
@@ -798,8 +944,12 @@ fn draw(
         plot.circle_stroke(position, 5.0, (1.25, palette.ink));
         let clicked = response.clicked();
         response.on_hover_text(format!(
-            "{name}\n{} = {}\n{} = {}",
-            chart.x_label, sample.x, chart.y_label, sample.y
+            "{}\n{} = {}\n{} = {}",
+            friendly_label(name),
+            friendly_label(&chart.x_label),
+            sample.x,
+            friendly_label(&chart.y_label),
+            sample.y
         ));
         if clicked {
             return Some(sample);

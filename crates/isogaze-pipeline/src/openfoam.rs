@@ -420,16 +420,10 @@ pub(crate) fn read(
             mean_pressure_pa: pressure.map(|p| p * setup.density_kg_m3),
         });
     }
-    let mean_pressure = |name: &str| {
-        patches
-            .iter()
-            .find(|patch| patch.name == name)
-            .and_then(|patch| patch.mean_pressure_pa)
-    };
-    let pressure_drop_pa = mean_pressure(&setup.inlet().name)
-        .zip(mean_pressure(&setup.outlet().name))
-        .map(|(a, b)| a - b)
-        .ok_or_else(|| SolveError::Failed("missing inlet or outlet pressure".into()))?;
+    let pressure_drop_pa =
+        crate::boundary_flow::from_patches(&patches, &setup.inlet().name, &setup.outlet().name)
+            .map(|balance| balance.pressure_drop_pa)
+            .ok_or_else(|| SolveError::Failed("missing inlet or outlet pressure".into()))?;
     Ok((
         dataset,
         Evidence::Pipe {

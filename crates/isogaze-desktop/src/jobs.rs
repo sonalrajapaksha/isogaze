@@ -44,7 +44,7 @@ use isogaze_core::{
     },
 };
 
-use isogaze_pipeline::{ProjectEvidence, Proposal, read_solver_result_cancellable};
+use isogaze_pipeline::{ProjectEvidence, Proposal, read_solver_view};
 
 use crate::comparison_panel::{ComparisonSlot, IterationSnapshot};
 use crate::hooks::ExportRequest;
@@ -159,6 +159,7 @@ pub enum JobEvent {
         default_project: Option<Box<PreviewProject>>,
         dataset: Arc<Dataset>,
         time_series: Option<Arc<TimeSeries>>,
+        boundary_flow: Option<Arc<isogaze_core::flow::BoundaryFlow>>,
         admission: Option<Arc<SourceAdmission>>,
         bytes_read: u64,
     },
@@ -1278,6 +1279,7 @@ fn handle_command(
                                 default_project: default_project.ok().map(Box::new),
                                 dataset,
                                 time_series,
+                                boundary_flow: None,
                                 admission: Some(Arc::new(admission)),
                                 bytes_read,
                             });
@@ -1376,6 +1378,7 @@ fn handle_command(
                                 default_project: None,
                                 dataset: Arc::new(dataset),
                                 time_series: None,
+                                boundary_flow: None,
                                 admission: Some(Arc::new(admission)),
                                 bytes_read: catalog.manifest_bytes_read,
                             });
@@ -1410,7 +1413,8 @@ fn handle_command(
                         )
                         .map_err(|error| error.to_string())
                         .and_then(|_reading| {
-                            let (dataset, series, remaining_field_bytes) = match kind {
+                            let (dataset, series, remaining_field_bytes, boundary_flow) = match kind
+                            {
                                 SourceKind::NativeMesh(Format::Frd) => {
                                     let frames = read_frd_frames(&path, 1)
                                         .map_err(|error| error.to_string())?;
@@ -1433,7 +1437,7 @@ fn handle_command(
                                                 .collect(),
                                         })
                                     });
-                                    (dataset, series, fields)
+                                    (dataset, series, fields, None)
                                 }
                                 SourceKind::NativeMesh(format) => (
                                     Arc::new(
@@ -1442,29 +1446,32 @@ fn handle_command(
                                     ),
                                     None,
                                     0,
-                                ),
-                                _ => (
-                                    Arc::new(
-                                        read_solver_result_cancellable(&path, &cancellation)
-                                            .map_err(|error| error.to_string())?,
-                                    ),
                                     None,
-                                    0,
                                 ),
+                                _ => {
+                                    let view = read_solver_view(&path, &cancellation)
+                                        .map_err(|error| error.to_string())?;
+                                    (
+                                        Arc::new(view.dataset),
+                                        None,
+                                        0,
+                                        view.boundary_flow.map(Arc::new),
+                                    )
+                                }
                             };
                             let mut estimate = SourceEstimate::from_dataset(&dataset);
                             estimate.file_bytes += remaining_field_bytes;
                             let admission = budgets
                                 .admit_estimate(estimate, 1, &what)
                                 .map_err(|error| error.to_string())?;
-                            Ok((dataset, series, admission))
+                            Ok((dataset, series, admission, boundary_flow))
                         });
                     if cancellation.is_cancelled() {
                         event_tx.send(JobEvent::Cancelled { job_id, revision });
                         return;
                     }
                     match read {
-                        Ok((dataset, time_series, admission)) => {
+                        Ok((dataset, time_series, admission, boundary_flow)) => {
                             event_tx.send(JobEvent::CatalogDiscovered {
                                 job_id,
                                 path: path.clone(),
@@ -1478,6 +1485,7 @@ fn handle_command(
                                 default_project: None,
                                 dataset,
                                 time_series,
+                                boundary_flow,
                                 admission: Some(Arc::new(admission)),
                                 bytes_read,
                             });
@@ -1595,6 +1603,7 @@ fn handle_command(
                                 default_project: None,
                                 dataset,
                                 time_series: None,
+                                boundary_flow: None,
                                 admission: Some(Arc::new(render)),
                                 bytes_read,
                             });

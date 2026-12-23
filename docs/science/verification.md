@@ -558,3 +558,30 @@ the stored solver report when present. A later `verify_run` clears it, so
 the readers return the most recently stored report. A pipeline run that does
 not finish leaves [no current report](../projects/persistence.md#stage-store). The manual `verification_report`
 extension remains bound to the active VTU source fingerprint.
+
+### Named inlet and outlet results
+
+A flow result with named inlet and outlet patches reports the inlet
+area-weighted mean pressure minus the outlet area-weighted mean pressure.
+OpenFOAM measures each mean on the boundary faces and supplies the outward
+volumetric flux through each patch. A negative inlet flux indicates inflow.
+The net outward flow sums those two fluxes. Relative imbalance divides the
+magnitude of the net flux by the larger of the two flux magnitudes. A zero
+flow through both openings has zero net flux and no relative imbalance.
+A result without both named pressure measurements has no pressure drop.
+
+In the fully developed pipe demo, the radius is 5 mm, the length is 0.1 m,
+the mean velocity is 0.002 m/s, and the dynamic viscosity is 0.001 Pa·s.
+Hagen–Poiseuille gives 0.064 Pa. The measured boundary drop is
+0.06398097025 Pa, or 0.030% below theory. The inlet and outlet fluxes are
+−1.567502665e−7 and +1.567502665e−7 m³/s. Their sum is zero at the precision
+of the solver output.
+
+A uniform inlet adds a developing-flow region. Its boundary drop includes
+the entrance loss, and the pressure at the corner where the uniform inlet
+meets a no-slip wall is sensitive to the mesh and boundary condition.
+In the [version 1 wedge study](held-out-accuracy.md#version-1-wedge), the
+gradient from mid-pipe to 90% of its length was 0.10% above the developed
+theory. The full inlet-to-outlet drop was 1.07% higher with the uniform
+inlet and its original pressure condition. The interior drop, when
+available, is a separate measurement.
