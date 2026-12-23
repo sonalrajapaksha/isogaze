@@ -227,9 +227,9 @@ fn gmsh_quadratic_elements_keep_midsides_and_face_nodes_in_vtk_order() {
                 for edge in shape.edges {
                     let [a, b] = edge.ends.map(|id| flatten(points[id]));
                     let center = flatten(points[edge.middle.unwrap()]);
-                    for axis in 0..3 {
+                    for (axis, value) in center.iter().enumerate() {
                         assert!(
-                            (center[axis] - (a[axis] + b[axis]) * 0.5).abs() < 1e-10,
+                            (value - (a[axis] + b[axis]) * 0.5).abs() < 1e-10,
                             "VTK {kind}, edge {:?}, axis {axis}: {center:?}",
                             edge.ends
                         );
@@ -237,14 +237,14 @@ fn gmsh_quadratic_elements_keep_midsides_and_face_nodes_in_vtk_order() {
                 }
                 for face in shape.faces.iter().filter(|face| face.len() == 9) {
                     let center = flatten(points[face[8]]);
-                    for axis in 0..3 {
+                    for (axis, value) in center.iter().enumerate() {
                         let expected = face[..4]
                             .iter()
                             .map(|&node| flatten(points[node])[axis])
                             .sum::<f64>()
                             / 4.0;
                         assert!(
-                            (center[axis] - expected).abs() < 1e-10,
+                            (value - expected).abs() < 1e-10,
                             "VTK {kind}, face {face:?}, axis {axis}"
                         );
                     }
