@@ -20,7 +20,7 @@ use thiserror::Error;
 pub use crate::graph_memory::estimate_graph_peak_bytes;
 
 use crate::{
-    Dataset,
+    Association, Dataset,
     flow::{FlowError, execute_streamlines},
     graph::{
         CancellationToken, GraphError, GraphRevision, NodeId, Operation, StageKind, StageOperation,
@@ -338,7 +338,11 @@ fn execute_nodes(
                 Err(error) if partial && !matches!(error, ExecutionError::Cancelled) => {
                     ExecutionOutput::Failed(NodeFailure {
                         filter: operation_label(operation),
-                        reason: error.to_string(),
+                        reason: match error {
+                            ExecutionError::Operator { source, .. } => source.to_string(),
+                            ExecutionError::Flow { source, .. } => source.to_string(),
+                            other => other.to_string(),
+                        },
                         upstream: None,
                     })
                 }
@@ -364,8 +368,13 @@ fn operation_label(operation: &Operation) -> &'static str {
         Operation::Streamlines { .. } => "streamlines",
         Operation::Clip(_) => "clip",
         Operation::Calculator(_) => "calculator",
-        Operation::Derivative(_) => "gradient",
-        Operation::Convert { .. } => "convert",
+        Operation::Derivative(derivative) => derivative.quantity.name(),
+        Operation::Convert {
+            to: Association::Cell,
+        } => "point_to_cell",
+        Operation::Convert {
+            to: Association::Point,
+        } => "cell_to_point",
         Operation::Integrate => "integrate",
         Operation::Warp(_) => "warp",
     }

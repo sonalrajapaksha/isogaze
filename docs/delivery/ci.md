@@ -23,6 +23,18 @@ Cargo uses three jobs unless `CARGO_BUILD_JOBS` is set, because more can exhaust
 
 **Local CI does not run anything on Windows or on native Linux.** Clippy for Windows finds code that does not compile there, not tests that fail there. Start the GitHub workflow before a release, and after a change to paths, processes, file handling or packaging.
 
+To run the Windows compile and lint check independently during development,
+use the installed target and locked dependency set:
+
+```sh
+cargo clippy --offline --workspace --all-targets --locked \
+  --target x86_64-pc-windows-msvc -- -D warnings
+```
+
+This command uses cached dependencies. The partition and filter changes were
+checked with this command on macOS ARM64. Their process and desktop tests
+ran on macOS. The Windows runner remains the place for native test execution.
+
 ## GitHub Actions
 
 Both workflows start only by hand, because hosted minutes for a private repository are limited. Nothing runs on a pull request or on a push. Start them from the Actions page or with:

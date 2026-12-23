@@ -1,11 +1,9 @@
 use super::*;
 use crate::render::{LineLook, Paint, RangeMode, Style};
 use isogaze_core::filters::{FilterChain, STANDARD_IDS};
-use isogaze_core::operators::outline_dataset;
 use isogaze_core::project::{ContourSpec, SliceSpec, ThresholdSpec};
 
 const FLAT: f64 = 1e-9;
-const CREASE_DEGREES: f64 = 30.0;
 const OUTLINE_COLOR: [u8; 3] = [128, 132, 138];
 const LAYER_COLOR: [u8; 3] = [214, 180, 120];
 const LINE_PIXELS: f32 = 2.5;
@@ -253,26 +251,32 @@ impl DesktopApp {
         }
     }
 
-    pub(super) fn undeformed_outlines(&mut self) -> Vec<Arc<Dataset>> {
+    pub(super) fn undeformed_outlines(&self) -> Vec<Arc<Dataset>> {
         let Some(committed) = &self.committed_outputs else {
             return Vec::new();
         };
-        let inputs = warped_inputs(&self.outline, &committed.output);
-        self.undeformed
-            .retain(|(input, _)| inputs.iter().any(|shown| Arc::ptr_eq(shown, input)));
-        for input in inputs {
-            if self
-                .undeformed
-                .iter()
-                .all(|(known, _)| !Arc::ptr_eq(known, &input))
-                && let Ok(outline) = outline_dataset(&input, CREASE_DEGREES)
-            {
-                self.undeformed.push((input, Arc::new(outline)));
-            }
-        }
-        self.undeformed
-            .iter()
-            .map(|(_, outline)| Arc::clone(outline))
+        let shown: std::collections::BTreeSet<_> = self
+            .outline
+            .rows()
+            .into_iter()
+            .filter(|row| row.visible && matches!(row.node.operation, Operation::Warp(_)))
+            .filter_map(|row| {
+                committed.output.get(&row.node.id)?.dataset()?;
+                let &parent = row.node.inputs.first()?;
+                let committed_parent = self
+                    .outline
+                    .committed_revision()?
+                    .nodes()
+                    .iter()
+                    .find(|node| node.id == row.node.id)?
+                    .inputs
+                    .first()?;
+                (parent == *committed_parent).then_some(parent)
+            })
+            .collect();
+        shown
+            .into_iter()
+            .filter_map(|id| self.undeformed.get(&id).cloned())
             .collect()
     }
 }
@@ -442,7 +446,9 @@ pub(super) fn outlines_before_warp(
 ) -> Vec<Arc<Dataset>> {
     warped_inputs(outline, outputs)
         .iter()
-        .filter_map(|input| outline_dataset(input, CREASE_DEGREES).ok())
+        .filter_map(|input| {
+            isogaze_core::operators::outline_dataset(input, crate::jobs::CREASE_DEGREES).ok()
+        })
         .map(Arc::new)
         .collect()
 }

@@ -8,7 +8,7 @@ mod theme;
 
 pub use components::{
     Control, ControlKind, ControlPhase, ControlState, Notice, ResultCurrency, Verdict,
-    checking_notice, focus_ring, measurement, section, time_index, time_slider,
+    checking_notice, focus_ring, measurement, quiet_menu_button, section, time_index, time_slider,
 };
 pub use icons::{Icon, icon_button, icon_label_button, paint_icon};
 pub use overlays::{HandleVisual, TrustState, paint_trust_line, paint_viewport_handle};

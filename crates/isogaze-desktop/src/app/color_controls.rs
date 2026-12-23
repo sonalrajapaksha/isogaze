@@ -139,7 +139,8 @@ impl DesktopTabViewer<'_> {
         label_accesskit_node(ctx, response.id, "Color map");
         self.a11y.colormap_combo_node = describe_accesskit_node(ctx, response.id);
         if ui
-            .toggle_value(&mut self.color_editor.settings_open, "Color settings")
+            .toggle_value(&mut self.color_editor.settings_open, "Colors")
+            .on_hover_text("Color map and range settings")
             .changed()
             && self.color_editor.settings_open
         {
