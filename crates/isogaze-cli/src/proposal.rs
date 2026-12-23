@@ -1,6 +1,6 @@
 use crate::durability::{from_journal, from_lock};
 use crate::{
-    CliError, EXIT_RUNTIME_IO, USAGE,
+    CliError, EXIT_REFUSED, EXIT_RUNTIME_IO, USAGE,
     pipeline::{at_terminal, confirm},
 };
 use isogaze_core::project::sha256_bytes;
@@ -53,6 +53,10 @@ pub(crate) fn proposal_error(error: ProposalError) -> CliError {
         ProposalError::Project(error) => CliError::from_project(error),
         ProposalError::Locked(error) => from_lock(error),
         ProposalError::ProjectJournal(error) => from_journal(error),
+        ProposalError::Conflict { .. } => CliError {
+            code: EXIT_REFUSED,
+            message: error.to_string(),
+        },
         ProposalError::Io(_)
         | ProposalError::Journal(_)
         | ProposalError::Damaged { .. }

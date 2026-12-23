@@ -1,6 +1,7 @@
 use super::{
     ChangeRequest, Decision, DesignDocument, DesignParameter, Proposal, ProposalDraft,
     ProposalError, ProposalId, ProposalState, Staleness, Submitter,
+    conflict::{ApprovalConflict, ConflictInput, InputState, KeptVersion, Outcome, Target},
     design::{Design, Rewrite},
     rationale,
 };
@@ -13,15 +14,19 @@ use crate::{
 };
 use isogaze_core::{
     journal::settle_pending_edit,
+    project::sha256_file,
     project_lock::ProjectLock,
-    sidecar::{open_regular, read_regular, require_regular_or_missing, sync_directory},
+    sidecar::{
+        keep_copy, open_regular, read_regular, require_regular_or_missing, sync_directory,
+        write_atomic,
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     time::{Duration, SystemTime},
 };
 
@@ -68,6 +73,7 @@ pub enum ProposalAction {
     Approve,
     Reject,
     Recover,
+    Resolve,
 }
 
 impl ProposalAction {
@@ -76,6 +82,7 @@ impl ProposalAction {
             Self::Approve => "proposal_approve",
             Self::Reject => "proposal_reject",
             Self::Recover => "proposal_recover",
+            Self::Resolve => "proposal_resolve",
         }
     }
 }
@@ -110,21 +117,6 @@ impl Audit {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Found {
-    Before,
-    After,
-    Edited,
-}
-
-struct Target<'a> {
-    rewrite: &'a Rewrite,
-    path: PathBuf,
-    staged: PathBuf,
-    replaced: bool,
-    found: Found,
-}
-
 impl ProposalStore {
     pub fn new(project: &Path) -> Result<Self, ProposalError> {
         let manifest = project.canonicalize()?;
@@ -155,7 +147,7 @@ impl ProposalStore {
         }
         for entry in fs::read_dir(&self.root)? {
             let name = entry?.file_name().to_string_lossy().into_owned();
-            if name.starts_with(STAGED_PREFIX) || name == LOCK_FILE {
+            if name.starts_with('.') || name.starts_with(STAGED_PREFIX) || name == LOCK_FILE {
                 continue;
             }
             let read = name
@@ -170,6 +162,14 @@ impl ProposalStore {
         }
         found.proposals.sort_by_key(|proposal| proposal.id.number());
         Ok(found)
+    }
+
+    fn readable(&self) -> Result<Vec<Proposal>, ProposalError> {
+        let listed = self.list()?;
+        match listed.unreadable.into_iter().next() {
+            Some(error) => Err(error),
+            None => Ok(listed.proposals),
+        }
     }
 
     pub fn read(&self, id: &ProposalId) -> Result<Proposal, ProposalError> {
@@ -216,7 +216,7 @@ impl ProposalStore {
             }
         }
         let _writing = self.writing()?;
-        let existing = self.list()?.proposals;
+        let existing = self.readable()?;
         if let Some(unfinished) = existing.iter().find(|proposal| is_approved(proposal)) {
             return Err(ProposalError::ApprovalInProgress(unfinished.id.clone()));
         }
@@ -309,11 +309,8 @@ impl ProposalStore {
                     ));
                 }
                 record.proposal.status = ProposalState::Approved { decision };
-                let staged = self.stage_rewrites(&reviewed.id, &rewrites);
                 record.rewrites = Some(rewrites);
-                staged
-                    .and_then(|()| self.save(&record))
-                    .inspect_err(|_| self.discard_staged(&record.proposal))?;
+                self.store_intent(&record)?;
                 let decided = self.finish(record, audit)?;
                 match decided.proposal.status {
                     ProposalState::Abandoned { ref cause, .. } => Err(ProposalError::Abandoned {
@@ -351,7 +348,7 @@ impl ProposalStore {
     }
 
     pub fn interrupted(&self) -> Result<Vec<Proposal>, ProposalError> {
-        let mut proposals = self.list()?.proposals;
+        let mut proposals = self.readable()?;
         proposals.retain(is_approved);
         Ok(proposals)
     }
@@ -367,7 +364,7 @@ impl ProposalStore {
     fn recover_exclusively(&self) -> Result<Vec<DecidedProposal>, ProposalError> {
         self.remove_abandoned_staging()?;
         let mut finished = Vec::new();
-        for proposal in self.list()?.proposals {
+        for proposal in self.readable()? {
             let record = self.record(&proposal.id)?;
             let approved = is_approved(&proposal);
             if !approved && !record.unjournaled {
@@ -430,7 +427,7 @@ impl ProposalStore {
             .map_err(ProposalError::Journal)?;
         decide(&mut audit).inspect_err(|error| {
             let decision = match error {
-                ProposalError::Interrupted { .. } => "interrupted",
+                ProposalError::Interrupted { .. } | ProposalError::Conflict { .. } => "interrupted",
                 _ => "refused",
             };
             let _ = audit.record(decision, "summary", json!({"message":error.to_string()}));
@@ -446,19 +443,19 @@ impl ProposalStore {
         let rewrites = record.rewrites.take().unwrap_or_default();
         self.write_design(&id, &rewrites)
             .and_then(|cause| {
-                let decision =
-                    record.proposal.status.decision().cloned().ok_or_else(|| {
-                        ProposalError::Invalid("an approval has no decision".into())
-                    })?;
+                let decision = approval_decision(&record)?;
                 record.proposal.status = match cause {
                     Some(cause) => ProposalState::Abandoned { decision, cause },
                     None => ProposalState::Applied { decision },
                 };
                 self.conclude(record, audit)
             })
-            .map_err(|error| ProposalError::Interrupted {
-                id,
-                cause: error.to_string(),
+            .map_err(|error| match error {
+                ProposalError::Conflict { .. } => error,
+                error => ProposalError::Interrupted {
+                    id,
+                    cause: error.to_string(),
+                },
             })
     }
 
@@ -468,8 +465,21 @@ impl ProposalStore {
         audit: &mut Audit,
     ) -> Result<DecidedProposal, ProposalError> {
         record.unjournaled = true;
-        self.save(&record)?;
-        Ok(self.journal_outcome(record, audit))
+        let unsynced = match self.save(&record) {
+            Ok(()) => None,
+            Err(error) => {
+                let stored = self.record(&record.proposal.id);
+                if !stored.is_ok_and(|stored| stored.proposal == record.proposal) {
+                    return Err(error);
+                }
+                Some(format!(
+                    "The decision is stored, but a power failure could still lose it: {error}"
+                ))
+            }
+        };
+        let mut decided = self.journal_outcome(record, audit);
+        decided.warnings.extend(unsynced);
+        Ok(decided)
     }
 
     fn journal_outcome(&self, mut record: Record, audit: &mut Audit) -> DecidedProposal {
@@ -504,46 +514,120 @@ impl ProposalStore {
         id: &ProposalId,
         rewrites: &[Rewrite],
     ) -> Result<Option<String>, ProposalError> {
-        let targets = rewrites
-            .iter()
-            .map(|rewrite| self.inspect(id, rewrite))
-            .collect::<Result<Vec<_>, _>>()?;
-        let edited = |replaced: bool| {
-            targets
-                .iter()
-                .filter(|target| target.found == Found::Edited && target.replaced == replaced)
-                .map(|target| target.rewrite.path.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        let (before, after) = (edited(false), edited(true));
-        if before.is_empty() {
-            for target in targets
-                .iter()
-                .filter(|target| target.found == Found::Before)
-            {
-                if target.replaced {
-                    write_staged(&target.staged, &target.path, &target.rewrite.after)?;
-                }
-                rename(&target.staged, &target.path)?;
+        loop {
+            let targets = self.targets(id, rewrites)?;
+            let written = match Outcome::of(&targets) {
+                Outcome::Finish => finish_design(&targets)?.then_some(None),
+                Outcome::RollBack => roll_back_design(&targets)?.then(|| {
+                    Some(format!(
+                        "{} changed outside Isogaze before the approval was applied, so none of it was kept",
+                        paths_in(&targets, InputState::EditedBeforeReplacement)
+                    ))
+                }),
+                Outcome::Conflict => return Err(self.keep_conflict(id, &targets)?),
+            };
+            if let Some(cause) = written {
+                return Ok(cause);
             }
-            return Ok(None);
         }
-        if !after.is_empty() {
+    }
+
+    fn keep_conflict(
+        &self,
+        id: &ProposalId,
+        targets: &[Target],
+    ) -> Result<ProposalError, ProposalError> {
+        keep_versions(id, targets, true)?;
+        let inputs = targets
+            .iter()
+            .map(|target| format!("{} {}", target.rewrite.path, target.state))
+            .collect::<Vec<_>>()
+            .join(", ");
+        Ok(ProposalError::Conflict {
+            id: id.clone(),
+            project: self.manifest.clone(),
+            inputs,
+        })
+    }
+
+    pub fn conflict(&self, id: &ProposalId) -> Result<ApprovalConflict, ProposalError> {
+        let record = self.record(id)?;
+        if !is_approved(&record.proposal) {
+            return Err(ProposalError::AlreadyDecided {
+                id: id.clone(),
+                state: record.proposal.status.name(),
+            });
+        }
+        let targets = self.targets(id, record.rewrites.as_deref().unwrap_or_default())?;
+        if !matches!(Outcome::of(&targets), Outcome::Conflict) {
             return Err(ProposalError::Invalid(format!(
-                "{before} was edited before the approval replaced it, and {after} was edited afterwards. Put the previous content of {before} back"
+                "the approval of proposal {id} has no conflict, so `isogaze project recover` finishes it"
             )));
         }
-        for target in targets
+        describe_conflict(id, &targets)
+    }
+
+    pub fn resolve(
+        &self,
+        reviewed: &ApprovalConflict,
+        keep: KeptVersion,
+        engineer: &str,
+        reason: &str,
+    ) -> Result<DecidedProposal, ProposalError> {
+        let id = &reviewed.id;
+        self.audited(
+            ProposalAction::Resolve,
+            id,
+            engineer,
+            Some(reason),
+            |audit| {
+                let resolution = decision(engineer, Some(reason))?;
+                let _project = ProjectLock::try_acquire(&self.manifest)?;
+                let _running = self.lock()?;
+                let _writing = self.writing()?;
+                self.readable()?;
+                if self.conflict(id)? != *reviewed {
+                    return Err(ProposalError::ReviewedAnother(id.clone()));
+                }
+                let mut record = self.record(id)?;
+                let rewrites = record.rewrites.take().unwrap_or_default();
+                let mut targets = self.targets(id, &rewrites)?;
+                keep_versions(id, &targets, keep == KeptVersion::Current)?;
+                let decision = approval_decision(&record)?;
+                record.proposal.status = match keep {
+                    KeptVersion::Current => ProposalState::Abandoned {
+                        decision,
+                        cause: format!(
+                            "{} kept the current files: {}",
+                            resolution.engineer,
+                            resolution.reason.unwrap_or_default()
+                        ),
+                    },
+                    KeptVersion::Approved => {
+                        targets.sort_by_key(|target| target.replaced);
+                        for target in targets
+                            .iter()
+                            .filter(|target| target.state != InputState::HoldsApproval)
+                        {
+                            write_atomic(&target.path, target.rewrite.after.as_bytes())?;
+                        }
+                        ProposalState::Applied { decision }
+                    }
+                };
+                self.conclude(record, audit)
+            },
+        )
+    }
+
+    fn targets<'a>(
+        &self,
+        id: &ProposalId,
+        rewrites: &'a [Rewrite],
+    ) -> Result<Vec<Target<'a>>, ProposalError> {
+        rewrites
             .iter()
-            .filter(|target| target.found == Found::After && target.replaced)
-        {
-            write_staged(&target.staged, &target.path, &target.rewrite.before)?;
-            rename(&target.staged, &target.path)?;
-        }
-        Ok(Some(format!(
-            "{before} changed outside Isogaze before the approval was applied, so none of it was kept"
-        )))
+            .map(|rewrite| self.inspect(id, rewrite))
+            .collect()
     }
 
     fn inspect<'a>(
@@ -554,20 +638,48 @@ impl ProposalStore {
         let directory = parent_directory(&self.manifest);
         let path = directory.join(&rewrite.path);
         let staged = staged_path(&path, id);
-        let found = match resolve(Path::new(&rewrite.path), directory) {
-            Ok(_) if holds(&path, &rewrite.after)? => Found::After,
-            Ok(_) if holds(&path, &rewrite.before)? => Found::Before,
-            Ok(_) => Found::Edited,
-            Err(SolveError::Io(error)) if error.kind() == io::ErrorKind::NotFound => Found::Edited,
+        let replaced = !holds(&staged, &rewrite.after)?;
+        let edited = if replaced {
+            InputState::EditedAfterReplacement
+        } else {
+            InputState::EditedBeforeReplacement
+        };
+        let state = match resolve(Path::new(&rewrite.path), directory) {
+            Ok(_) if holds(&path, &rewrite.after)? => InputState::HoldsApproval,
+            Ok(_) if holds(&path, &rewrite.before)? && replaced => InputState::PutBack,
+            Ok(_) if holds(&path, &rewrite.before)? => InputState::NotReplaced,
+            Ok(_) => edited,
+            Err(SolveError::Io(error)) if error.kind() == io::ErrorKind::NotFound => edited,
             Err(error) => return Err(error.into()),
         };
         Ok(Target {
             rewrite,
-            replaced: !holds(&staged, &rewrite.after)?,
             path,
             staged,
-            found,
+            replaced,
+            state,
         })
+    }
+
+    fn store_intent(&self, record: &Record) -> Result<(), ProposalError> {
+        let id = &record.proposal.id;
+        let rewrites = record.rewrites.as_deref().unwrap_or_default();
+        let Err(error) = self
+            .stage_rewrites(id, rewrites)
+            .and_then(|()| self.save(record))
+        else {
+            return Ok(());
+        };
+        match self.record(id) {
+            Ok(stored) if stored.proposal.status == ProposalState::Pending => {
+                self.discard_staged(&record.proposal);
+                Err(error)
+            }
+            _ => Err(ProposalError::Interrupted {
+                id: id.clone(),
+                cause: error.to_string(),
+            }),
+        }
     }
 
     fn stage_rewrites(&self, id: &ProposalId, rewrites: &[Rewrite]) -> Result<(), ProposalError> {
@@ -615,6 +727,15 @@ impl ProposalStore {
         }
         if record.proposal.id != *id || record.rewrites.is_some() != is_approved(&record.proposal) {
             return Err(self.damaged(&name, "its content contradicts its name or state"));
+        }
+        let inputs = record.proposal.inputs.iter().map(|input| &input.path);
+        let rewrites = record
+            .rewrites
+            .iter()
+            .flatten()
+            .map(|rewrite| &rewrite.path);
+        if !inputs.chain(rewrites).all(|path| is_below(path)) {
+            return Err(self.damaged(&name, "it names a file outside the project"));
         }
         Ok(record)
     }
@@ -717,6 +838,120 @@ fn decision(engineer: &str, reason: Option<&str>) -> Result<Decision, ProposalEr
             .map_err(ProposalError::Invalid)?,
         decided_at: utc_time(SystemTime::now()),
     })
+}
+
+fn approval_decision(record: &Record) -> Result<Decision, ProposalError> {
+    record
+        .proposal
+        .status
+        .decision()
+        .cloned()
+        .ok_or_else(|| ProposalError::Invalid("an approval has no decision".into()))
+}
+
+fn is_below(path: &str) -> bool {
+    let mut components = Path::new(path).components().peekable();
+    components.peek().is_some()
+        && components.all(|component| matches!(component, Component::Normal(_)))
+}
+
+fn paths_in(targets: &[Target], state: InputState) -> String {
+    targets
+        .iter()
+        .filter(|target| target.state == state)
+        .map(|target| target.rewrite.path.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn finish_design(targets: &[Target]) -> Result<bool, ProposalError> {
+    for target in targets
+        .iter()
+        .filter(|target| target.state == InputState::NotReplaced)
+    {
+        if !holds(&target.path, &target.rewrite.before)? {
+            return Ok(false);
+        }
+        rename(&target.staged, &target.path)?;
+    }
+    Ok(true)
+}
+
+fn roll_back_design(targets: &[Target]) -> Result<bool, ProposalError> {
+    for target in targets
+        .iter()
+        .filter(|target| target.state == InputState::HoldsApproval && target.replaced)
+    {
+        write_staged(&target.staged, &target.path, &target.rewrite.before)?;
+        if !holds(&target.path, &target.rewrite.after)? {
+            return Ok(false);
+        }
+        rename(&target.staged, &target.path)?;
+    }
+    Ok(true)
+}
+
+fn describe_conflict(
+    id: &ProposalId,
+    targets: &[Target],
+) -> Result<ApprovalConflict, ProposalError> {
+    let inputs = targets
+        .iter()
+        .map(|target| {
+            let sha256 = match sha256_file(&target.path) {
+                Ok(sha256) => Some(sha256),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error),
+            };
+            Ok(ConflictInput {
+                path: target.rewrite.path.clone(),
+                state: target.state,
+                sha256,
+            })
+        })
+        .collect::<io::Result<_>>()?;
+    Ok(ApprovalConflict {
+        id: id.clone(),
+        inputs,
+    })
+}
+
+fn keep_versions(
+    id: &ProposalId,
+    targets: &[Target],
+    current_stays_in_place: bool,
+) -> Result<(), ProposalError> {
+    for target in targets {
+        let version = |kind: &str| {
+            let name = target
+                .path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy();
+            target.path.with_file_name(format!("{name}.{id}.{kind}"))
+        };
+        keep_copy(&version("before"), target.rewrite.before.as_bytes())?;
+        keep_copy(&version("approved"), target.rewrite.after.as_bytes())?;
+        let edited = matches!(
+            target.state,
+            InputState::EditedBeforeReplacement | InputState::EditedAfterReplacement
+        );
+        if !edited {
+            continue;
+        }
+        match fs::metadata(&target.path) {
+            Ok(metadata) if metadata.len() > RECORD_BYTES && current_stays_in_place => {}
+            Ok(_) => {
+                keep_copy(
+                    &version("edited"),
+                    &read_bounded(&target.path, RECORD_BYTES)?,
+                )?;
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
 }
 
 fn staged_path(path: &Path, id: &ProposalId) -> PathBuf {

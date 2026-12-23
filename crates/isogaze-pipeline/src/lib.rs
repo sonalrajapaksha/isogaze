@@ -61,9 +61,10 @@ pub use pipeline::{
 };
 pub use prepared::{CaseSummary, PreparedCase};
 pub use proposal::{
-    ChangeRequest, DecidedProposal, Decision, DesignDocument, DesignParameter, DocumentRevision,
-    ParameterValue, ProjectRevision, Proposal, ProposalAction, ProposalDraft, ProposalError,
-    ProposalId, ProposalList, ProposalState, ProposalStore, ProposedChange, Staleness, Submitter,
+    ApprovalConflict, ChangeRequest, ConflictInput, DecidedProposal, Decision, DesignDocument,
+    DesignParameter, DocumentRevision, InputState, KeptVersion, ParameterValue, ProjectRevision,
+    Proposal, ProposalAction, ProposalDraft, ProposalError, ProposalId, ProposalList,
+    ProposalState, ProposalStore, ProposedChange, Staleness, Submitter,
 };
 pub use quality::AdmittedCase;
 use serde::{Deserialize, Serialize};
