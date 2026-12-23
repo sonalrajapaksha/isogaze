@@ -1,7 +1,9 @@
-use crate::CliError;
+use std::io::{BufWriter, Write};
+
+use crate::{CliError, EXIT_RUNTIME_IO};
 use isogaze_core::{
-    execution::ExecutionOutput, filters::FilterChain, project::PreviewProject,
-    workflow::WorkflowOutputs,
+    execution::ExecutionOutput, filters::FilterChain, formats::write_vtu, graph::NodeId,
+    project::PreviewProject, workflow::WorkflowOutputs,
 };
 use serde_json::{Value, json};
 
@@ -50,4 +52,21 @@ pub(crate) fn filters_json(outputs: &WorkflowOutputs) -> String {
         })
         .collect();
     json!(filters).to_string()
+}
+
+pub(crate) fn print_node_vtu(outputs: &WorkflowOutputs, node: u64) -> Result<(), CliError> {
+    let output = outputs
+        .filters
+        .get(&NodeId(node))
+        .ok_or_else(|| CliError::invalid(format!("node {node} has no output")))?;
+    let dataset = output
+        .dataset()
+        .ok_or_else(|| CliError::invalid(format!("node {node} has no mesh to write")))?;
+    let mut stdout = BufWriter::new(std::io::stdout().lock());
+    write_vtu(&mut stdout, dataset)
+        .and_then(|()| stdout.flush())
+        .map_err(|error| CliError {
+            code: EXIT_RUNTIME_IO,
+            message: format!("cannot write node {node} as VTU: {error}"),
+        })
 }

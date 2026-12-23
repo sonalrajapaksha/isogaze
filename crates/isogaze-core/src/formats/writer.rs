@@ -31,7 +31,7 @@ pub fn write_dataset(path: &Path, format: Format, dataset: &Dataset) -> Result<(
     write_atomic_with(path, |file| {
         let mut output = BufWriter::new(file);
         match format {
-            Format::Vtu => vtu(&mut output, dataset)?,
+            Format::Vtu => write_vtu(&mut output, dataset)?,
             Format::Vtp => vtp(&mut output, dataset)?,
             Format::Stl => stl(&mut output, dataset)?,
             Format::Ply => ply(&mut output, dataset)?,
@@ -100,7 +100,7 @@ fn field_values(
     values!(I8, U8, I16, U16, I32, U32, I64, U64, F32, F64)
 }
 
-fn vtu(output: &mut impl Write, dataset: &Dataset) -> io::Result<()> {
+pub fn write_vtu(output: &mut impl Write, dataset: &Dataset) -> io::Result<()> {
     writeln!(output, "<?xml version=\"1.0\"?>")?;
     writeln!(
         output,
