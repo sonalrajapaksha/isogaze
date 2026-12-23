@@ -121,7 +121,7 @@ pub struct CoreWorkflowHooks {
 impl Default for CoreWorkflowHooks {
     fn default() -> Self {
         Self {
-            project_path: "target/isogaze-desktop-preview.isogaze.json".to_string(),
+            project_path: String::new(),
             export_dir: "target/isogaze-desktop-exports".to_string(),
             export_prefix: "phase03".to_string(),
             export_history_csv: true,
@@ -563,10 +563,23 @@ impl DesktopHooks for CoreWorkflowHooks {
                     ui.text_edit_singleline(&mut self.project_path);
                 });
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Save Project Atomic").clicked() {
-                        actions.push(HookAction::SaveProjectTo(PathBuf::from(
-                            self.project_path.trim(),
-                        )));
+                    let reason = if ctx.dataset.is_none() {
+                        Some("Open a dataset or solved project before saving")
+                    } else if ctx.workflow_project.is_none() {
+                        Some("Projects cannot reopen this kind of source. Its filters cannot be saved")
+                    } else {
+                        None
+                    };
+                    if ui.add_enabled(reason.is_none(), egui::Button::new("Save Project Atomic"))
+                        .on_disabled_hover_text(reason.unwrap_or_default())
+                        .clicked()
+                    {
+                        let path = if ctx.opened_source.is_some() {
+                            self.project_path.trim()
+                        } else {
+                            ""
+                        };
+                        actions.push(HookAction::SaveProjectTo(PathBuf::from(path)));
                     }
                     if ui.button("Safe Reopen & Run").clicked() {
                         actions.push(HookAction::ReopenProjectFrom(PathBuf::from(

@@ -251,7 +251,7 @@ impl DesktopApp {
             return false;
         };
         if path.canonicalize().ok().as_ref() == Some(&step.source) {
-            self.source_loaded(default_project.take());
+            self.source_loaded(default_project.take(), false);
             self.apply_macro_step(step, generation);
             return true;
         }

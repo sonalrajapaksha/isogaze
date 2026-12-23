@@ -73,6 +73,7 @@ mod picture_view;
 mod pipeline_view;
 mod project_notices;
 mod right_drawer;
+mod saved_look;
 mod scene;
 mod shown_run;
 mod slice_handle;
@@ -577,6 +578,7 @@ impl DesktopApp {
     }
 
     fn open_pipeline_project(&mut self, path: PathBuf) {
+        self.session.reopening_solver_autosave = None;
         if self.active_dataset.is_none() {
             self.catalog = VirtualCatalog::new(0, 0);
         }
@@ -632,24 +634,25 @@ impl DesktopApp {
         let solution = project.inspection.finished_solution();
         self.pipeline_status
             .apply_inspection(project.path.clone(), Ok(project.inspection));
+        let loaded = project.loaded;
+        let opening = OpeningProject {
+            project: loaded.project,
+            file: Some(ProjectFile {
+                path: loaded.project_path,
+                digest: project.digest,
+            }),
+            autosave: None,
+        };
         if has_pipeline {
-            self.show_run(&project.path, solution, open_in_viewer);
-        }
-        if open_in_viewer && !has_pipeline {
-            let loaded = project.loaded;
+            let opening = if open_in_viewer {
+                self.opening_solver_project(opening)
+            } else {
+                opening
+            };
+            self.show_run(&project.path, solution, open_in_viewer, Some(opening));
+        } else if open_in_viewer {
             self.open_path_input = loaded.resolved_source_path.display().to_string();
-            self.load_source(
-                loaded.resolved_source_path,
-                Duration::ZERO,
-                Some(OpeningProject {
-                    project: loaded.project,
-                    file: Some(ProjectFile {
-                        path: loaded.project_path,
-                        digest: project.digest,
-                    }),
-                    autosave: None,
-                }),
-            );
+            self.load_source(loaded.resolved_source_path, Duration::ZERO, Some(opening));
         }
     }
 
@@ -883,25 +886,32 @@ impl DesktopApp {
                     ) {
                         continue;
                     }
-                    if let Some(reopened) = self.source_loaded(default_project) {
-                        let time_frame = reopened
-                            .selected_time
-                            .and_then(|t| self.time.request_physical_time(t))
-                            .map(|(idx, _, req_id)| (idx, req_id));
-                        self.run_shared_workflow(
-                            reopened,
-                            time_frame,
-                            Duration::ZERO,
-                            format!("Reopen workflow {label}"),
-                        );
-                    } else {
-                        self.run_pipeline_with_options(
-                            self.requested_quality,
-                            None,
-                            Duration::ZERO,
-                            format!("Commit {label}"),
-                        );
+                    if let Some(project) = self.source_loaded(default_project, keeps_view) {
+                        if kind == SourceKind::SolverResult {
+                            self.restore_solver_outline(&project, dataset.source_generation);
+                            self.pending_field =
+                                Some((project.display_association, project.display_field.clone()));
+                            self.take_baseline();
+                        } else {
+                            let time_frame = project
+                                .selected_time
+                                .and_then(|t| self.time.request_physical_time(t))
+                                .map(|(idx, _, req_id)| (idx, req_id));
+                            self.run_shared_workflow(
+                                project,
+                                time_frame,
+                                Duration::ZERO,
+                                format!("Reopen workflow {label}"),
+                            );
+                            continue;
+                        }
                     }
+                    self.run_pipeline_with_options(
+                        self.requested_quality,
+                        None,
+                        Duration::ZERO,
+                        format!("Commit {label}"),
+                    );
                 }
                 JobEvent::WorkflowCommitted {
                     project,
@@ -1088,6 +1098,7 @@ impl DesktopApp {
                         }
                         self.rebuild_render_snapshot();
                         if (fits || !had_prior)
+                            && !self.has_saved_camera()
                             && let Some(snap) = &self.render_snapshot
                         {
                             self.fit_camera_to_radius(snap.radius, false);
@@ -1342,21 +1353,10 @@ impl DesktopApp {
     }
 
     fn trigger_save_project(&mut self) {
-        if !self.hook_caps.project_save_reopen {
-            self.status_banner = Some((
-                "Project save is disabled until 03C persistence hook is attached".into(),
-                true,
-            ));
-            return;
-        }
-        match self.save_target() {
-            Some(path) => self.save_project_to(path, None, None),
-            None => {
-                self.status_banner = Some((
-                    "Enter a project file in the Analysis panel, then save".into(),
-                    true,
-                ));
-            }
+        if let Some(reason) = self.save_unavailable_reason() {
+            self.status_banner = Some((reason.into(), true));
+        } else if let Some(path) = self.save_target() {
+            self.save_project_to(path, None, None);
         }
     }
 
@@ -1467,7 +1467,13 @@ impl DesktopApp {
                 HookAction::RunExactExport(request) => {
                     self.run_exact_export(request, Duration::ZERO, "Exact Export".to_string());
                 }
-                HookAction::SaveProjectTo(path) => self.save_project_to(path, None, None),
+                HookAction::SaveProjectTo(path) => {
+                    if path.as_os_str().is_empty() {
+                        self.trigger_save_project();
+                    } else {
+                        self.save_project_to(path, None, None);
+                    }
+                }
                 HookAction::ReopenProjectFrom(path) => self.request_open(path),
                 HookAction::SelectField { association, name } => {
                     self.active_field = Some((association, name));
@@ -1705,6 +1711,18 @@ impl DesktopApp {
             }
             if cmd && i.key_pressed(egui::Key::O) {
                 command_to_run = Some(PaletteCommand::OpenDialog);
+                return;
+            }
+            if self.session.question.is_none()
+                && !self.open_modal_open
+                && !self.palette_open
+                && i.events.iter().any(|event| {
+                    matches!(event, egui::Event::Key {
+                        key: egui::Key::S, pressed: true, repeat: false, modifiers, ..
+                    } if modifiers.matches_exact(egui::Modifiers::COMMAND))
+                })
+            {
+                command_to_run = Some(PaletteCommand::SaveProject);
                 return;
             }
             if cmd && i.key_pressed(egui::Key::K) {

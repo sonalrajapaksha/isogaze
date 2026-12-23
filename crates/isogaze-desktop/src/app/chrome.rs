@@ -205,8 +205,8 @@ impl DesktopApp {
                             self.trigger_native_open();
                             ui.close();
                         }
+                        self.show_save_menu_item(ui);
                         for (label, enabled) in [
-                            ("Save", self.hook_caps.project_save_reopen),
                             ("Reopen", self.hook_caps.project_save_reopen),
                             ("Export", self.hook_caps.exact_export),
                         ] {
@@ -215,7 +215,6 @@ impl DesktopApp {
                                 .clicked()
                             {
                                 match label {
-                                    "Save" => self.trigger_save_project(),
                                     "Reopen" => self.trigger_reopen_project(),
                                     _ => self.trigger_exact_export(),
                                 }
@@ -292,18 +291,20 @@ impl DesktopApp {
                         self.outline.undo();
                         self.rebuild_render_snapshot();
                     }
+                    let save_unavailable = self.save_unavailable_reason();
                     if icon_label_button(
                         ui,
                         Icon::Save,
                         "Save",
                         colors,
                         ControlKind::Key,
-                        if self.hook_caps.project_save_reopen {
+                        if save_unavailable.is_none() {
                             ControlState::Ready
                         } else {
                             ControlState::Disabled
                         },
                     )
+                    .on_disabled_hover_text(save_unavailable.unwrap_or_default())
                     .clicked()
                     {
                         self.trigger_save_project();
