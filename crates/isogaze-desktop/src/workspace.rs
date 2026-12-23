@@ -102,7 +102,9 @@ pub fn build_dock_state(preset: LayoutPreset) -> DockState<DockPane> {
         LayoutPreset::Workstation => {
             let mut ds = DockState::new(vec![DockPane::Viewport]);
             let tree = ds.main_surface_mut();
-            tree.split_left(NodeIndex::root(), 0.22, vec![DockPane::Pipeline]);
+            let [right, left] = tree.split_left(NodeIndex::root(), 0.21, vec![DockPane::Pipeline]);
+            tree[left].set_tab_bar_hidden(true);
+            tree[right].set_tab_bar_hidden(true);
             ds
         }
         LayoutPreset::DefaultSplit => {

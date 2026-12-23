@@ -30,8 +30,8 @@ solver pipeline, including its normal authorization and project checks.
 project. A probe returns sample values in `describe()` and has no geometry
 arrays.
 
-In the desktop, use **Macros → Start recording**, open static datasets and
-commit graph changes, then select **Stop recording**. The recording saves
+In the desktop, use **Macros → Start recording**, open supported datasets and
+commit graph changes or select stored result frames, then select **Stop recording**. The recording saves
 committed source and filter snapshots. It includes filter parameters and
 input links. Enter a macro file path and use **Save macro** or **Replay macro**,
 or enter a Python script path and use **Export Python**. Macro replay requires
@@ -48,6 +48,7 @@ over 256 KiB terminates the session after an error.
 | Operation | Arguments |
 | --- | --- |
 | `hello` | Returns version and the scalar array page limit. |
+| `filter_schema` | Returns the graph operation JSON Schema from the running executable. |
 | `open` | `path`, optional PVD `frame` (default 0). Returns source description and session generation. Source node ID is 1. |
 | `apply` | Current `generation` and `filters`, up to 64 saved filter definitions. Each definition includes `id` (7 or higher), `input` (source or preceding filter ID), `kind` and filter parameters. Returns result descriptions. |
 | `describe` | `node` ID. Returns geometry counts, bounds, field schemas and applicable measures or probe values. |
@@ -61,3 +62,24 @@ over 256 KiB terminates the session after an error.
 There is one active source and one result graph per process. A failed open or
 evaluation preserves the previous state. The scalar array page limit is
 500,000 values. Use `end` as the next tuple offset until it equals `length`.
+
+Use `session.filter_schema()` for the exact filter parameter schema supported
+by the running executable. The `source` operation is reserved for `open`.
+A calculator, derivative and integral can form one chain.
+
+```python
+result = (
+    source.filter("calculator", name="twice_pressure",
+                  association="point", formula="pressure * 2")
+    .filter("derivative", field="twice_pressure",
+            association="point", quantity="gradient")
+    .filter("integrate")
+)
+print(result.describe()["measures"])
+```
+
+The same graph operation schema covers `clip`, `convert`, `warp`,
+`streamlines`, and the earlier surface, slice, contour, threshold and probe
+filters. Macro replay retains filter parameters and parent links. Desktop
+replay also restores the recorded frame and layer visibility, and the Python
+export replays the graph on the recorded source frame.

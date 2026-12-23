@@ -5,7 +5,7 @@ use isogaze_core::operators::{
 };
 
 pub(super) const DEFORMED_SHAPE: &str = "deformed_shape";
-const LABEL: egui::Vec2 = egui::vec2(115.0, Metrics::CONTROL);
+const LABEL: egui::Vec2 = egui::vec2(84.0, Metrics::CONTROL);
 const DRAG_STEPS: f64 = 200.0;
 const DISPLACEMENT_WORDS: [&str; 2] = ["displacement", "deformation"];
 
@@ -174,17 +174,21 @@ fn field_choice(
     input: Option<&Dataset>,
     fits: impl Fn(&isogaze_core::Field) -> bool,
 ) {
+    let selected_text = if value.is_empty() {
+        "No matching field".to_owned()
+    } else {
+        super::wording::field_display_name(value)
+    };
     row(ui, label, |ui| {
         egui::ComboBox::from_id_salt(label)
-            .selected_text(if value.is_empty() {
-                "No matching field"
-            } else {
-                value.as_str()
-            })
+            .width((ui.available_width() - 4.0).max(110.0))
+            .selected_text(selected_text)
             .show_ui(ui, |ui| {
                 for field in input.into_iter().flat_map(|mesh| mesh.fields.iter()) {
                     if fits(field) {
-                        ui.selectable_value(value, field.name.clone(), &field.name);
+                        let shown = super::wording::field_display_name(&field.name);
+                        ui.selectable_value(value, field.name.clone(), shown)
+                            .on_hover_text(super::wording::field_tooltip(field));
                     }
                 }
             })
@@ -193,13 +197,13 @@ fn field_choice(
 }
 
 fn place(ui: &mut egui::Ui, label: &str, value: &mut [f64; 3], speed: f64) {
-    ui.horizontal_wrapped(|ui| {
-        field_label(ui, label, LABEL);
-        for (part, axis) in value.iter_mut().zip(["x", "y", "z"]) {
+    ui.label(label);
+    ui.horizontal(|ui| {
+        for (part, axis) in value.iter_mut().zip(["X", "Y", "Z"]) {
             let response = ui.add(
                 egui::DragValue::new(part)
                     .speed(speed)
-                    .prefix(format!("{axis}=")),
+                    .prefix(format!("{axis} ")),
             );
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::SpinButton, true, format!("{label} {axis}"))
@@ -315,16 +319,45 @@ fn clip_settings(ui: &mut egui::Ui, clip: &mut Clip, frame: &Frame) {
     let speed = frame.size / DRAG_STEPS;
     match &mut clip.shape {
         ClipShape::Plane { normal, offset } => {
-            place(ui, "Normal:", normal, 0.05);
-            amount(ui, "Offset:", offset, speed);
+            let palette = crate::design::Palette::for_ui(ui);
+            ui.horizontal(|ui| {
+                ui.label("Axis");
+                for (label, axis) in [
+                    ("X", [1.0, 0.0, 0.0]),
+                    ("Y", [0.0, 1.0, 0.0]),
+                    ("Z", [0.0, 0.0, 1.0]),
+                ] {
+                    let active = (normal[0] - axis[0]).abs() < 1e-3
+                        && (normal[1] - axis[1]).abs() < 1e-3
+                        && (normal[2] - axis[2]).abs() < 1e-3;
+                    let state = if active {
+                        crate::design::ControlState::Selected
+                    } else {
+                        crate::design::ControlState::Ready
+                    };
+                    if (crate::design::Control { label, state })
+                        .show_kind(ui, palette, crate::design::ControlKind::Segment)
+                        .clicked()
+                    {
+                        *normal = axis;
+                        *offset = frame.middle[0] * axis[0]
+                            + frame.middle[1] * axis[1]
+                            + frame.middle[2] * axis[2];
+                    }
+                }
+            });
+            amount(ui, "Offset (m)", offset, speed);
+            ui.collapsing("Plane normal", |ui| {
+                place(ui, "Normal", normal, 0.05);
+            });
         }
         ClipShape::Box { low, high } => {
-            place(ui, "Low corner:", low, speed);
-            place(ui, "High corner:", high, speed);
+            place(ui, "Low corner (m)", low, speed);
+            place(ui, "High corner (m)", high, speed);
         }
         ClipShape::Sphere { center, radius } => {
-            place(ui, "Center:", center, speed);
-            amount(ui, "Radius:", radius, speed);
+            place(ui, "Center (m)", center, speed);
+            amount(ui, "Radius (m)", radius, speed);
             if !clip.whole_cells {
                 ui.weak("The round face is approximate. It gets closer as the mesh becomes finer.");
             }

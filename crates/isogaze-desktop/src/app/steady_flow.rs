@@ -112,11 +112,12 @@ impl DesktopTabViewer<'_> {
         };
         let project =
             crate::render::world_projection(self.camera, snapshot, [rect.width(), rect.height()]);
+        let palette = super::chrome::panel_palette(ui);
         let painter = ui.painter_at(rect);
         for [x, y] in track.positions(time).into_iter().filter_map(project) {
             let position = rect.min + egui::vec2(x, y);
-            painter.circle_filled(position, 4.0, egui::Color32::from_rgb(248, 211, 97));
-            painter.circle_stroke(position, 4.0, (1.0, egui::Color32::from_rgb(23, 30, 42)));
+            painter.circle_filled(position, 4.0, palette.caution);
+            painter.circle_stroke(position, 4.0, (1.0, palette.ink));
         }
     }
 }

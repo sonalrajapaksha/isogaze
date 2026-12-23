@@ -281,6 +281,7 @@ pub struct DesktopApp {
     flow_view: flow_view::FlowView,
     steady_playback: steady_flow::SteadyPlayback,
     representation: RepresentationMode,
+    viewport_background: crate::design::ViewportBackground,
     show_velocity_glyphs: bool,
     cut_open: bool,
     contours_inside: bool,
@@ -455,6 +456,7 @@ impl DesktopApp {
             flow_view: flow_view::FlowView::default(),
             steady_playback: steady_flow::SteadyPlayback::default(),
             representation: RepresentationMode::SurfaceWithEdges,
+            viewport_background: crate::design::ViewportBackground::NeutralGray,
             show_velocity_glyphs: false,
             cut_open: true,
             contours_inside: true,
@@ -2368,6 +2370,7 @@ struct PendingUiActions {
     camera_moving: bool,
     rebuild_snapshot: bool,
     mark_render_dirty: bool,
+    open_evidence: bool,
     hook_actions: Vec<HookAction>,
     pipeline_action: Option<PipelineStatusAction>,
     verification_action: Option<VerificationPanelAction>,
@@ -2401,7 +2404,6 @@ struct DesktopTabViewer<'a> {
     committed_workflow: Option<&'a PublishedSnapshot<WorkflowOutputs>>,
     last_export_artifacts: &'a [ExportArtifact],
     committed_quality: RenderQuality,
-    requested_quality: RenderQuality,
     is_stale: bool,
     showing_last_completed: bool,
     camera: &'a mut Camera,
@@ -2413,19 +2415,14 @@ struct DesktopTabViewer<'a> {
     flow_view: &'a mut flow_view::FlowView,
     steady_playback: &'a mut steady_flow::SteadyPlayback,
     budgets: Result<Arc<isogaze_core::admission::ProductBudgets>, String>,
-    representation: &'a mut RepresentationMode,
-    show_velocity_glyphs: &'a mut bool,
+    viewport_background: &'a mut crate::design::ViewportBackground,
     cut_open: &'a mut bool,
-    contours_inside: &'a mut bool,
-    streamlines_inside: &'a mut bool,
     render_snapshot: Option<&'a Arc<RenderSnapshot>>,
     texture: Option<viewport_raster::ViewTexture>,
-    software_reason: Option<&'a str>,
     last_pick: &'a mut Option<PickResult>,
     focus_marker: &'a mut Option<key_answers::FocusMarker>,
     slice_drag: &'a mut slice_handle::SliceDragState,
     wgpu_adapter_summary: &'a str,
-    wgpu_available: bool,
     a11y: &'a mut A11yAudit,
     hooks: &'a mut dyn DesktopHooks,
     hook_caps: HookCapabilities,
@@ -2532,6 +2529,7 @@ impl eframe::App for DesktopApp {
 
         self.update_review_sidebar();
         self.show_single_toolbar(ui);
+        self.show_macro_panel(&ctx);
         self.show_notices(ui);
         let time_visible = self.area_state.active == work_areas::WorkArea::Results
             && self.dock_state.iter_all_nodes().any(|(_, node)| {
@@ -2572,7 +2570,6 @@ impl eframe::App for DesktopApp {
                 committed_workflow: self.committed_workflow.as_ref(),
                 last_export_artifacts: &self.last_export_artifacts,
                 committed_quality: self.committed_quality,
-                requested_quality: self.requested_quality,
                 is_stale,
                 showing_last_completed: self.committed_outputs.is_some()
                     && self.status_banner.as_ref().is_some_and(|(message, error)| {
@@ -2590,19 +2587,14 @@ impl eframe::App for DesktopApp {
                 flow_view: &mut self.flow_view,
                 steady_playback: &mut self.steady_playback,
                 budgets: self.jobs.budgets_result(),
-                representation: &mut self.representation,
-                show_velocity_glyphs: &mut self.show_velocity_glyphs,
+                viewport_background: &mut self.viewport_background,
                 cut_open: &mut self.cut_open,
-                contours_inside: &mut self.contours_inside,
-                streamlines_inside: &mut self.streamlines_inside,
                 render_snapshot: self.render_snapshot.as_ref(),
                 texture: self.viewport_raster.shown,
-                software_reason: self.viewport_raster.software_reason.as_deref(),
                 last_pick: &mut self.last_pick,
                 focus_marker: &mut self.focus_marker,
                 slice_drag: &mut self.slice_drag,
                 wgpu_adapter_summary: &self.wgpu_adapter_summary,
-                wgpu_available: self.wgpu_available,
                 a11y: &mut self.a11y,
                 hooks: self.hooks.as_mut(),
                 hook_caps: self.hook_caps,
@@ -2649,6 +2641,10 @@ impl eframe::App for DesktopApp {
 
         if actions.open_modal {
             self.open_open_modal(&ctx);
+        }
+        if actions.open_evidence {
+            self.area_state.right_drawer_open = true;
+            self.area_state.right_drawer_tab = work_areas::ReviewTab::Evidence;
         }
 
         if let Some(id) = actions.add_filter {
@@ -2719,6 +2715,9 @@ impl eframe::App for DesktopApp {
             self.rebuild_render_snapshot();
         } else if actions.mark_render_dirty {
             self.render_dirty = true;
+        }
+        if actions.open_evidence {
+            self.focus_dock_pane(DockPane::VerificationReport);
         }
         if !actions.hook_actions.is_empty() {
             self.apply_hook_actions(actions.hook_actions);

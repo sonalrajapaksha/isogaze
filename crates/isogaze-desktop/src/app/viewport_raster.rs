@@ -98,6 +98,7 @@ pub(super) struct ViewportRaster {
     last_draw_moving: bool,
     last_target_size: [usize; 2],
     theme: Option<egui::Theme>,
+    background: Option<[u8; 4]>,
 }
 
 impl Default for ViewportRaster {
@@ -114,6 +115,7 @@ impl Default for ViewportRaster {
             last_draw_moving: false,
             last_target_size: LEGACY_SIZE,
             theme: None,
+            background: None,
         }
     }
 }
@@ -196,14 +198,13 @@ impl DesktopApp {
     }
 
     fn view_style(&self, theme: egui::Theme, moving: bool) -> ViewStyle {
-        let palette = match theme {
-            egui::Theme::Dark => crate::design::Theme::Dark.palette(),
-            egui::Theme::Light => crate::design::Theme::Light.palette(),
+        let design_theme = match theme {
+            egui::Theme::Dark => crate::design::Theme::Dark,
+            egui::Theme::Light => crate::design::Theme::Light,
         };
-        let [red, green, blue, _] = palette.field.to_array();
         ViewStyle {
             representation: self.representation,
-            background: [red, green, blue, u8::MAX],
+            background: self.viewport_background.rgba(design_theme),
             moving,
             ..ViewStyle::default()
         }
@@ -225,6 +226,7 @@ impl DesktopApp {
         let restarts = self.render_dirty
             || raster.shown.is_none()
             || raster.theme != Some(theme)
+            || raster.background != Some(style.background)
             || raster.last_target_size != size
             || raster.last_draw_moving != moving;
         if let Some(until) = sharpening_due {
@@ -237,6 +239,7 @@ impl DesktopApp {
             Ok(shown) => {
                 raster.shown = Some(shown);
                 raster.theme = Some(theme);
+                raster.background = Some(style.background);
                 raster.last_target_size = size;
                 raster.last_draw_moving = moving;
                 self.render_dirty = false;
@@ -289,6 +292,7 @@ impl DesktopApp {
         if !self.render_dirty
             && self.texture.is_some()
             && raster.theme == Some(theme)
+            && raster.background == Some(settled.background)
             && raster.last_target_size == full_size
             && raster.last_draw_moving == moving_preview
         {
@@ -334,6 +338,7 @@ impl DesktopApp {
             raster.drawn_pixels = self.fb.rasterized_pixels;
         }
         raster.theme = Some(theme);
+        raster.background = Some(settled.background);
         self.render_dirty = false;
     }
 }

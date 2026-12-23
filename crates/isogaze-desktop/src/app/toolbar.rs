@@ -5,7 +5,8 @@ use super::work_areas::{WorkArea, chart_split_open, toggle_chart_split};
 use super::wording;
 use super::*;
 use crate::design::{
-    Control, ControlKind, ControlState, Icon, display_shortcut, icon_button, icon_label_button,
+    Control, ControlKind, ControlState, Icon, ViewportBackground, display_shortcut, icon_button,
+    icon_label_button,
 };
 
 impl DesktopApp {
@@ -343,7 +344,7 @@ impl DesktopApp {
                 .unwrap_or_else(|| "Field".to_owned());
             let mut chosen_field = None;
             let field_resp = egui::ComboBox::from_id_salt("viewport_field_combo")
-                .width(if compact { 112.0 } else { 140.0 })
+                .width(if compact { 104.0 } else { 116.0 })
                 .selected_text(current_label)
                 .show_ui(ui, |ui| {
                     for f in ds.fields.iter() {
@@ -404,7 +405,7 @@ impl DesktopApp {
 
         let mut rep_changed = false;
         let rep_resp = egui::ComboBox::from_id_salt("rep_combo")
-            .width(if compact { 104.0 } else { 126.0 })
+            .width(if compact { 98.0 } else { 112.0 })
             .selected_text(self.representation.label())
             .show_ui(ui, |ui| {
                 for rep in [
@@ -465,6 +466,19 @@ impl DesktopApp {
                 self.pick_viewport(ctx, [0.5, 0.5]);
                 ui.close();
             }
+            ui.separator();
+            ui.weak("Background");
+            ui.horizontal(|ui| {
+                for bg in ViewportBackground::ALL {
+                    let selected = self.viewport_background == bg;
+                    let resp = ui.selectable_label(selected, bg.label());
+                    label_accesskit_node(ctx, resp.id, &format!("3D background: {}", bg.label()));
+                    if resp.clicked() {
+                        self.viewport_background = bg;
+                        self.render_dirty = true;
+                    }
+                }
+            });
             ui.separator();
             let mut rebuild = false;
             rebuild |= ui
