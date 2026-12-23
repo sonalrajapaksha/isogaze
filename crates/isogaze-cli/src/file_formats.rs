@@ -2,7 +2,10 @@ use std::path::Path;
 
 use isogaze_core::{
     Association, Dataset,
-    formats::{DECODE_RESERVATION, FORMATS, Format, FormatError, read_mesh, write_dataset},
+    admission::AdmissionError,
+    formats::{
+        DECODE_RESERVATION, FORMATS, Format, FormatError, is_extended_vtu, read_mesh, write_dataset,
+    },
     resources::Resources,
 };
 use serde_json::json;
@@ -34,10 +37,8 @@ pub(super) fn list() -> Result<(), CliError> {
 }
 
 pub(super) fn read(path: &Path, format: Format) -> Result<Dataset, CliError> {
-    if format.is_native_mesh() {
+    if format.is_native_mesh() || format == Format::Vtu {
         read_mesh(path, format, 1).map_err(format_error)
-    } else if format == Format::Vtu {
-        isogaze_core::vtk_xml::read_vtu_ascii(path, 1).map_err(CliError::from_vtu)
     } else {
         Err(CliError {
             code: EXIT_UNSUPPORTED,
@@ -54,21 +55,26 @@ pub(super) fn convert(source: &str, destination: &str) -> Result<(), CliError> {
     let destination_format = Format::detect(destination)
         .ok_or_else(|| CliError::invalid("unknown destination extension"))?;
     let budgets = product_budgets()?;
-    let _reservation = if source_format == Format::Vtu {
-        budgets
-            .admit_vtu(source)
-            .map_err(CliError::from_admission)?
-    } else {
-        budgets
-            .admit_resources(
-                Resources {
-                    memory: DECODE_RESERVATION,
-                    ..Resources::default()
-                },
-                &source.display().to_string(),
-            )
-            .map_err(CliError::from_admission)?
-    };
+    if source_format == Format::Vtu {
+        match budgets.admit_vtu(source) {
+            Ok(_admission) => {
+                let data =
+                    isogaze_core::vtk_xml::read_vtu_ascii(source, 1).map_err(CliError::from_vtu)?;
+                return write_dataset(destination, destination_format, &data).map_err(format_error);
+            }
+            Err(AdmissionError::Vtu(error)) if is_extended_vtu(&error) => {}
+            Err(error) => return Err(CliError::from_admission(error)),
+        }
+    }
+    let _reservation = budgets
+        .reserve(
+            Resources {
+                memory: DECODE_RESERVATION,
+                ..Resources::default()
+            },
+            &source.display().to_string(),
+        )
+        .map_err(CliError::from_admission)?;
     write_dataset(
         destination,
         destination_format,

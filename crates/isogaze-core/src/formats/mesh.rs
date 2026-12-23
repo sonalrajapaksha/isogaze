@@ -546,3 +546,104 @@ pub(super) fn inp(input: &str) -> Result<Mesh, FormatError> {
     }
     Ok(mesh)
 }
+
+pub(super) fn frd(input: &str) -> Result<Mesh, FormatError> {
+    let mut lines = input.lines();
+    let mut mesh = Mesh::default();
+    let mut nodes = HashMap::new();
+    let mut node_block = false;
+    let mut element_block = false;
+    let mut ended = false;
+    while let Some(line) = lines.next() {
+        match line.get(..line.len().min(6)).map(str::trim) {
+            Some("2C") if !node_block && !element_block => {
+                node_block = true;
+                loop {
+                    let line = lines.next().ok_or(TOKEN)?;
+                    if line.trim() == "-3" {
+                        break;
+                    }
+                    if !line.starts_with(" -1") {
+                        return Err(FormatError::Unsupported(
+                            "FRD reader expects long ASCII node records",
+                        ));
+                    }
+                    let tag = line
+                        .get(3..13)
+                        .ok_or(TOKEN)?
+                        .trim()
+                        .parse()
+                        .map_err(|_| TOKEN)?;
+                    let mut point = [0.0; 3];
+                    for (axis, coordinate) in point.iter_mut().enumerate() {
+                        let start = 13 + axis * 12;
+                        *coordinate = line
+                            .get(start..start + 12)
+                            .ok_or(TOKEN)?
+                            .trim()
+                            .parse()
+                            .map_err(|_| TOKEN)?;
+                    }
+                    add_node(&mut mesh, &mut nodes, tag, point)?;
+                }
+            }
+            Some("3C") if node_block && !element_block => {
+                element_block = true;
+                loop {
+                    let line = lines.next().ok_or(TOKEN)?;
+                    if line.trim() == "-3" {
+                        break;
+                    }
+                    let mut element = line
+                        .strip_prefix(" -1")
+                        .ok_or(TOKEN)?
+                        .split_ascii_whitespace();
+                    let _: u64 = value(&mut element)?;
+                    let kind = match value::<u8>(&mut element)? {
+                        1 => (12, 8),
+                        2 => (13, 6),
+                        3 => (10, 4),
+                        7 => (5, 3),
+                        9 => (9, 4),
+                        11 => (3, 2),
+                        _ => return Err(FormatError::Unsupported("unsupported FRD element type")),
+                    };
+                    let mut indices = [0; 8];
+                    let record = lines
+                        .next()
+                        .ok_or(TOKEN)?
+                        .strip_prefix(" -2")
+                        .ok_or(TOKEN)?;
+                    for (index, slot) in indices[..kind.1].iter_mut().enumerate() {
+                        let start = index * 10;
+                        let node = record
+                            .get(start..start + 10)
+                            .ok_or(TOKEN)?
+                            .trim()
+                            .parse()
+                            .map_err(|_| TOKEN)?;
+                        *slot = *nodes.get(&node).ok_or(INDEX)?;
+                    }
+                    if !record
+                        .get(kind.1 * 10..)
+                        .is_some_and(|rest| rest.trim().is_empty())
+                    {
+                        return Err(FormatError::Malformed("FRD connectivity length mismatch"));
+                    }
+                    mesh.cell(kind.0, &indices[..kind.1])?;
+                }
+            }
+            Some("9999") => {
+                ended = true;
+                break;
+            }
+            _ => {}
+        }
+    }
+    if !node_block || !element_block || !ended || mesh.points.is_empty() {
+        return Err(FormatError::Malformed(
+            "missing FRD geometry block or terminator",
+        ));
+    }
+    Ok(mesh)
+}
