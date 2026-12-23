@@ -49,8 +49,13 @@ integration time and `trace_geometry_at` takes physical series time.
 Both return ordinary VTK vertex or polyline datasets that can be attached
 to a render snapshot with `with_temporal_flow`.
 
+Open **Charts** to see a default line profile below the 3D view. The
+profile follows the longest extent through the mesh center and prefers
+the point speed field when present. **Chart settings**, **Navigate chart**,
+and **Export chart** open controls beside the plot.
+
 Use **Zoom in**, **Zoom out**, the four **Pan** buttons, and **Reset chart
-view** to navigate a chart. Drag the plot to pan with a pointer. The chart
+view** in **Navigate chart**. Drag the plot to pan with a pointer. The chart
 retains the full data for export while you navigate. Focus the buttons with
 Tab and activate them with Enter or Space. The previous and next sample
 buttons provide the same value readout as pointer inspection. Choose
