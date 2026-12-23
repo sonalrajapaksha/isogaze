@@ -102,7 +102,15 @@ fn uniform_cell_velocity_traces_both_directions_to_exits() {
     let mesh = one_cell(
         HEX.to_vec(),
         12,
-        vec![velocity(Association::Cell, [[1., 0., 0.]])],
+        vec![
+            velocity(Association::Cell, [[1., 0., 0.]]),
+            Field {
+                name: "element_id".into(),
+                association: Association::Cell,
+                components: 1,
+                values: NumericBuffer::U64(vec![u64::MAX].into()),
+            },
+        ],
     );
     let (output, report) = streamlines(
         &mesh,
@@ -117,6 +125,13 @@ fn uniform_cell_velocity_traces_both_directions_to_exits() {
     assert_eq!(trace.forward_stop, Some(StopReason::LeftMesh));
     assert_eq!(trace.backward_stop, Some(StopReason::LeftMesh));
     assert_eq!(&*output.cells.types, &[4]);
+    assert_eq!(
+        output
+            .field(Association::Cell, "element_id")
+            .unwrap()
+            .values,
+        NumericBuffer::U64(vec![u64::MAX].into()),
+    );
     assert_eq!(
         output
             .field(Association::Cell, "velocity_m_s")
@@ -170,6 +185,7 @@ fn rotation_closes_with_fifth_order_convergence() {
     let errors = [32, 64, 128].map(rotation_error);
     for pair in errors.windows(2) {
         let order = (pair[0] / pair[1]).log2();
+        eprintln!("Rotation observed order {order:.3}, errors {pair:?}");
         assert!(
             (4.7..5.3).contains(&order),
             "order {order}, errors {errors:?}"
@@ -221,10 +237,9 @@ fn poiseuille_error(cells: usize) -> f64 {
 fn poiseuille_has_second_order_spatial_convergence() {
     let errors = [4, 8, 16].map(poiseuille_error);
     for pair in errors.windows(2) {
-        assert!(
-            ((pair[0] / pair[1]).log2() - 2.0).abs() < 1e-9,
-            "{errors:?}"
-        );
+        let order = (pair[0] / pair[1]).log2();
+        eprintln!("Poiseuille observed order {order:.3}, errors {pair:?}");
+        assert!((order - 2.0).abs() < 1e-9, "{errors:?}");
     }
 }
 

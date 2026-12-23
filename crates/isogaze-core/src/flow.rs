@@ -8,7 +8,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::{Association, CellBlock, DataError, Dataset, Field, NumericBuffer};
+use crate::{
+    Association, CellBlock, DataError, Dataset, Field, NumericBuffer, operators::gathered_field,
+};
 pub use geometry::{TraceDisplay, trace_geometry_at};
 pub(crate) use graph::{execute_streamlines, streamline_peak_bytes};
 use integrator::integrate;
@@ -443,21 +445,13 @@ fn trace_dataset(
 ) -> Result<Dataset, FlowError> {
     let mut points = Vec::new();
     let mut offsets = Vec::new();
+    let mut source_cells = Vec::new();
     let mut field_values = vec![Vec::new(); mesh.fields.len()];
     let mut times = Vec::new();
     let mut speeds = Vec::new();
     for trace in traces.iter().filter(|trace| trace.points.len() >= 2) {
         let seed_cell = locator.locate(trace.seed).ok_or(FlowError::InvalidSeeds)?;
-        for (i, field) in mesh
-            .fields
-            .iter()
-            .enumerate()
-            .filter(|(_, field)| field.association == Association::Cell)
-        {
-            field_values[i].extend(
-                (0..field.components).map(|c| seed_cell.component(field, c).unwrap_or(f64::NAN)),
-            );
-        }
+        source_cells.push(seed_cell.cell_index);
         for point in &trace.points {
             if points.len().is_multiple_of(256) && cancelled() {
                 return Err(FlowError::Cancelled);
@@ -490,11 +484,12 @@ fn trace_dataset(
         .fields
         .iter()
         .zip(field_values)
-        .map(|(field, values)| Field {
-            name: field.name.clone(),
-            association: field.association,
-            components: field.components,
-            values: NumericBuffer::F64(values.into()),
+        .map(|(field, values)| match field.association {
+            Association::Cell => gathered_field(field, &source_cells),
+            Association::Point => Field {
+                values: NumericBuffer::F64(values.into()),
+                ..field.clone()
+            },
         })
         .collect();
     for (base, values) in [("trace_time_s", times), ("trace_speed_m_s", speeds)] {
