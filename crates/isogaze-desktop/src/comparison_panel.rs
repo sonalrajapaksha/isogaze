@@ -345,6 +345,18 @@ impl ComparisonPanelState {
         }
     }
 
+    pub fn fail_loading(&mut self, job_id: u64, error: &str) -> bool {
+        for slot in [ComparisonSlot::Baseline, ComparisonSlot::Candidate] {
+            let state = self.slot_mut(slot);
+            if state.pending_job == Some(job_id) {
+                let path = PathBuf::from(&state.path_input);
+                self.set_snapshot(slot, IterationSnapshot::unreadable(path, error.to_owned()));
+                return true;
+            }
+        }
+        false
+    }
+
     pub fn slots_showing(&self, path: &Path) -> Vec<ComparisonSlot> {
         [
             (ComparisonSlot::Baseline, &self.baseline),

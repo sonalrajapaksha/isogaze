@@ -544,32 +544,6 @@ impl DesktopHooks for CoreWorkflowHooks {
         self.synced_source_sha = None;
     }
 
-    fn export_exact(&mut self, ctx: &HookContext<'_>) -> Result<String, String> {
-        let Some(outputs) = ctx.workflow_outputs else {
-            return Err("Run the shared workflow before exporting".to_string());
-        };
-        let Some(project) = ctx.workflow_project else {
-            return Err("No active PreviewProject available for export provenance".to_string());
-        };
-        let Some(source) = ctx.opened_source else {
-            return Err("No opened source available for export provenance".to_string());
-        };
-        let req = self.build_export_request(&outputs.output.history.field_name);
-        if let Some(dir) = Path::new(self.export_dir.trim()).to_str()
-            && !dir.is_empty()
-        {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        let token = CancellationToken::default();
-        let artifacts = run_export_bundle(&outputs.output, project, source.sha256(), &req, &token)
-            .map_err(|e| e.to_string())?;
-        Ok(format!(
-            "Exported {} verified exact artifact(s) to {}",
-            artifacts.len(),
-            self.export_dir
-        ))
-    }
-
     fn default_export_request(&self, ctx: &HookContext<'_>) -> Option<ExportRequest> {
         let field = ctx
             .workflow_outputs

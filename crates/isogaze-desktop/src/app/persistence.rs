@@ -1,6 +1,6 @@
 use super::*;
 use crate::comparison_panel::shown_paths;
-use crate::notices::{Notice, NoticeAction, health_notices, save_notice};
+use crate::notices::{Notice, NoticeAction, closing_notice, health_notices, save_notice};
 use crate::project_persistence::{
     AutosaveRefusal, Draft, ProjectFile, ProjectHealth, SaveError, SaveRequest, SavedProject,
     WaitingAutosave,
@@ -67,6 +67,8 @@ pub(super) struct ProjectSession {
     pub(super) save_problem: Option<(PathBuf, SaveError)>,
     pub(super) own_autosave: Option<u64>,
     pub(super) may_close: bool,
+    closing: bool,
+    recovering: BTreeMap<u64, PathBuf>,
     baseline: Option<PreviewProject>,
     discarded: Option<PreviewProject>,
     undo_due: bool,
@@ -88,6 +90,8 @@ impl ProjectSession {
             reviewed: std::mem::take(&mut self.reviewed),
             save: self.save.take(),
             may_close: self.may_close,
+            closing: self.closing,
+            recovering: std::mem::take(&mut self.recovering),
             ..Default::default()
         }
     }
@@ -187,6 +191,10 @@ impl DesktopApp {
     }
 
     pub(super) fn request(&mut self, leaving: Leaving) {
+        if leaving == Leaving::Close && !self.protected_jobs().is_empty() {
+            self.session.closing = true;
+            return;
+        }
         if let Some(save) = &mut self.session.save {
             save.then = Some(leaving);
         } else if self.has_unsaved_work() {
@@ -396,7 +404,89 @@ impl DesktopApp {
         );
     }
 
+    fn protected_jobs(&self) -> Vec<String> {
+        let save = self.session.save.as_ref().map(|save| &save.job_id);
+        save.into_iter()
+            .chain(self.pending_decisions.keys())
+            .chain(self.session.recovering.keys())
+            .map(|job_id| {
+                self.jobs
+                    .label(*job_id)
+                    .unwrap_or("Earlier work")
+                    .to_owned()
+            })
+            .collect()
+    }
+
+    pub(super) fn close_when_finished(&mut self) {
+        if self.session.closing
+            && !self.session.waits_for_an_answer()
+            && self.protected_jobs().is_empty()
+        {
+            self.session.closing = false;
+            self.request(Leaving::Close);
+        }
+    }
+
+    pub(super) fn settle_project_job(&mut self, event: &JobEvent) {
+        let failed = match event {
+            JobEvent::ProjectRecovered { job_id, result, .. } => {
+                self.session.recovering.remove(job_id);
+                result.is_err()
+            }
+            JobEvent::ProposalDecided { result, .. } => result.is_err(),
+            _ => false,
+        };
+        if failed {
+            self.session.closing = false;
+        }
+    }
+
+    pub(super) fn fail_job(&mut self, job_id: u64, error: &str) -> bool {
+        let failed = || AutosaveRefusal::Failed(error.to_owned());
+        let is = |job: Option<u64>| job == Some(job_id);
+        let checked = [&self.session.viewed, &self.session.reviewed]
+            .into_iter()
+            .find(|check| is(check.job))
+            .map(|check| check.path.clone());
+        if is(self.session.save.as_ref().map(|save| save.job_id)) {
+            self.finish_save(job_id, Err(SaveError::Other(error.to_owned())));
+        } else if is(self
+            .session
+            .autosave
+            .as_ref()
+            .map(|autosave| autosave.job_id))
+        {
+            self.finish_autosave(job_id, Err(failed()));
+        } else if is(self.session.discard.as_ref().map(|(job_id, _)| *job_id)) {
+            self.finish_delete_autosave(job_id, Err(failed()));
+        } else if let Some(path) = self.pending_decisions.get(&job_id).cloned() {
+            self.session.closing = false;
+            self.finish_decision(job_id, path, Err(error.to_owned()));
+        } else if let Some(path) = self.session.recovering.remove(&job_id) {
+            self.session.closing = false;
+            self.finish_recovery(path, Err(error.to_owned()));
+        } else if is(self.latest_inspect_job_id)
+            && let Some(path) = self.active_review_project.clone()
+        {
+            self.show_review_error(path, error.to_owned());
+        } else if is(self.latest_proposals_job_id) {
+            self.proposal_review.apply_load_error(error.to_owned());
+        } else if let Some(path) = checked {
+            let health = ProjectHealth {
+                path: path.unwrap_or_default(),
+                problems: vec![error.to_owned()],
+                ..Default::default()
+            };
+            self.apply_health(job_id, health);
+        } else {
+            return self.comparison_panel.fail_loading(job_id, error);
+        }
+        true
+    }
+
     fn stay(&mut self, instead_of: Option<Leaving>) {
+        self.session.closing = false;
         if let Some(Leaving::ShowLoaded(_)) = instead_of {
             self.give_up_opening();
         }
@@ -609,6 +699,14 @@ impl DesktopApp {
 
     pub(super) fn notices(&self) -> Vec<Notice> {
         let mut notices = Vec::new();
+        let closes_after_the_save = self
+            .session
+            .save
+            .as_ref()
+            .is_some_and(|save| save.then == Some(Leaving::Close));
+        if self.session.closing || closes_after_the_save {
+            notices.push(closing_notice(&self.protected_jobs()));
+        }
         if let Some((path, error)) = &self.session.save_problem {
             notices.push(save_notice(path, error));
         }
@@ -642,8 +740,13 @@ impl DesktopApp {
                 _ => self.check_health(),
             },
             NoticeAction::Recover => {
-                if let Err(error) = self.jobs.submit_recover_project(project.to_path_buf()) {
-                    self.status_banner = Some((error, true));
+                match self.jobs.submit_recover_project(project.to_path_buf()) {
+                    Ok(job_id) => {
+                        self.session
+                            .recovering
+                            .insert(job_id, project.to_path_buf());
+                    }
+                    Err(error) => self.status_banner = Some((error, true)),
                 }
             }
             NoticeAction::OpenAutosave => {
@@ -680,6 +783,13 @@ impl DesktopApp {
                 }
             }
             NoticeAction::CloseSaveProblem => self.session.save_problem = None,
+            NoticeAction::CloseNow => self.session.may_close = true,
+            NoticeAction::StayOpen => {
+                self.session.closing = false;
+                if let Some(save) = &mut self.session.save {
+                    save.then.take_if(|then| *then == Leaving::Close);
+                }
+            }
         }
     }
 
@@ -700,7 +810,7 @@ impl DesktopApp {
     }
 
     fn has_work_at_risk(&self) -> bool {
-        self.session.save.is_some() || self.has_unsaved_work()
+        !self.protected_jobs().is_empty() || self.has_unsaved_work()
     }
 
     pub(super) fn show_notices(&mut self, ui: &mut egui::Ui) {
@@ -1341,5 +1451,118 @@ mod tests {
         autosave(&mut app);
         assert!(!offers(&app, NoticeAction::OpenAutosave));
         assert!(autosave_path_for(&folder.manifest()).exists());
+    }
+
+    #[test]
+    fn a_crashed_job_does_not_lock_the_window() {
+        let folder = Folder::new("crashed-job");
+        folder.save("saved");
+        let mut app = opened(&folder);
+        edit(&mut app, "mine");
+        app.jobs
+            .submit_project_task("Crash".into(), |_| panic!("worker fault"))
+            .unwrap();
+        app.trigger_save_project();
+        settle(&mut app);
+        assert_eq!(folder.stored().name, "mine");
+        app.request(Leaving::Close);
+        settle(&mut app);
+        assert!(app.session.may_close);
+    }
+
+    #[test]
+    fn a_crash_ends_the_work_that_waited_for_the_job() {
+        let folder = Folder::new("crashed-work");
+        folder.save("saved");
+        let mut app = opened(&folder);
+        edit(&mut app, "mine");
+        let crash = |app: &mut DesktopApp| {
+            app.jobs
+                .submit_project_task("Crash".into(), |_| panic!("worker fault"))
+                .unwrap()
+        };
+        let job_id = crash(&mut app);
+        app.session.save = Some(PendingSave {
+            job_id,
+            path: folder.manifest(),
+            view: app.view().unwrap(),
+            then: None,
+        });
+        let recovery = crash(&mut app);
+        app.session.recovering.insert(recovery, folder.manifest());
+        let decision = crash(&mut app);
+        app.pending_decisions.insert(decision, folder.manifest());
+        settle(&mut app);
+        assert!(app.protected_jobs().is_empty());
+        assert!(offers(&app, NoticeAction::SaveAgain));
+        assert!(app.has_unsaved_work());
+        assert!(app.messages.iter().any(|message| message.is_error));
+    }
+
+    #[test]
+    fn closing_waits_for_a_recovery_and_says_so() {
+        let folder = Folder::new("close-recovery");
+        folder.save("saved");
+        let mut app = opened(&folder);
+        follow(&mut app, NoticeAction::Recover);
+        app.request(Leaving::Close);
+        assert!(!app.session.may_close);
+        let notices = app.notices();
+        let waiting = notices
+            .iter()
+            .find(|notice| notice.text.contains("[CLOSING]"));
+        assert!(waiting.unwrap().text.contains("Recover project.json"));
+        follow(&mut app, NoticeAction::StayOpen);
+        settle(&mut app);
+        assert!(!app.session.may_close);
+
+        follow(&mut app, NoticeAction::Recover);
+        app.request(Leaving::Close);
+        settle(&mut app);
+        assert!(app.session.may_close);
+    }
+
+    #[test]
+    fn closing_waits_for_a_decision_and_stays_when_it_fails() {
+        let folder = Folder::new("close-decision");
+        folder.save("saved");
+        let mut app = opened(&folder);
+        let decide = |app: &mut DesktopApp, result: Result<String, String>| {
+            let path = app.session.file.as_ref().unwrap().path.clone();
+            let project_path = path.clone();
+            let job_id = app
+                .jobs
+                .submit_project_task("Approve p-0001".into(), |job_id| {
+                    JobEvent::ProposalDecided {
+                        job_id,
+                        project_path,
+                        result,
+                    }
+                })
+                .unwrap();
+            app.pending_decisions.insert(job_id, path);
+            app.request(Leaving::Close);
+            assert!(!app.session.may_close);
+            assert!(offers(app, NoticeAction::CloseNow));
+            settle(app);
+        };
+        decide(&mut app, Err("the disk is full".into()));
+        assert!(!app.session.may_close);
+        assert!(!offers(&app, NoticeAction::CloseNow));
+        decide(&mut app, Ok("done".into()));
+        assert!(app.session.may_close);
+    }
+
+    #[test]
+    fn a_window_that_waits_can_be_closed_at_once() {
+        let folder = Folder::new("close-now");
+        folder.save("saved");
+        let mut app = opened(&folder);
+        edit(&mut app, "mine");
+        app.trigger_save_project();
+        app.request(Leaving::Close);
+        assert!(!app.session.may_close);
+        follow(&mut app, NoticeAction::CloseNow);
+        assert!(app.session.may_close);
     }
 }

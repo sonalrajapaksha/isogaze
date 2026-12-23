@@ -7,6 +7,14 @@ pub(super) struct Watching {
     watcher: ProjectWatcher,
     evidence: Vec<Arc<ProjectEvidence>>,
     focused: bool,
+    recent_checked: bool,
+    pub(super) missing_sources: Vec<PathBuf>,
+}
+
+impl Watching {
+    pub(super) fn is_missing(&self, path: &Path) -> bool {
+        self.missing_sources.iter().any(|missing| missing == path)
+    }
 }
 
 impl DesktopApp {
@@ -17,6 +25,16 @@ impl DesktopApp {
             self.watching.watcher.check_now();
         }
         self.watching.focused = focused;
+        self.check_recent_sources();
+    }
+
+    fn check_recent_sources(&mut self) {
+        if self.open_modal_open && !self.watching.recent_checked {
+            let paths = self.recent_sources.entries().iter().cloned().collect();
+            self.watching.recent_checked = self.jobs.submit_check_recent(paths).is_ok();
+        } else if !self.open_modal_open {
+            self.watching.recent_checked = false;
+        }
     }
 
     pub(super) fn note_evidence(&mut self, event: &JobEvent) {

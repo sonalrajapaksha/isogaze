@@ -21,6 +21,8 @@ pub enum NoticeAction {
     ReplaceStored,
     OpenStored,
     CloseSaveProblem,
+    CloseNow,
+    StayOpen,
 }
 
 impl NoticeAction {
@@ -34,6 +36,8 @@ impl NoticeAction {
             Self::ReplaceStored => "Replace file with my version",
             Self::OpenStored => "Open the file on disk",
             Self::CloseSaveProblem => "Not now",
+            Self::CloseNow => "Close without waiting",
+            Self::StayOpen => "Stay open",
         }
     }
 }
@@ -103,6 +107,18 @@ pub fn health_notices(health: &ProjectHealth, name: Option<&str>) -> Vec<Notice>
         ));
     }
     notices
+}
+
+pub fn closing_notice(jobs: &[String]) -> Notice {
+    Notice::new(
+        Path::new(""),
+        format!(
+            "[CLOSING] Isogaze closes when this is finished: {}. If you close without waiting, a save can be lost, and an interrupted decision or recovery must be finished when you open the project again.",
+            clean(&jobs.join(", "))
+        ),
+        Tone::Caution,
+        &[NoticeAction::CloseNow, NoticeAction::StayOpen],
+    )
 }
 
 pub fn save_notice(project: &Path, error: &SaveError) -> Notice {

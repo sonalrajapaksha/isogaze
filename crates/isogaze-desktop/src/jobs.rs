@@ -7,6 +7,7 @@
 //! - Immediate cancel acknowledgement (`CancelRequested`) independent of worker drain.
 //! - Prior committed output and export destinations preserved unchanged on cancel or failure.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
@@ -207,6 +208,10 @@ pub enum JobEvent {
         job_id: u64,
         health: Box<ProjectHealth>,
     },
+    RecentSourcesChecked {
+        job_id: u64,
+        missing: Vec<PathBuf>,
+    },
     ProjectRecovered {
         job_id: u64,
         project_path: PathBuf,
@@ -263,6 +268,30 @@ enum WorkerCommand {
         job_id: u64,
         task: Box<dyn FnOnce(u64) -> JobEvent + Send>,
     },
+}
+
+impl WorkerCommand {
+    fn identity(&self) -> (u64, u64) {
+        match self {
+            Self::OpenSource {
+                job_id, revision, ..
+            }
+            | Self::RunExport {
+                job_id, revision, ..
+            } => (*job_id, *revision),
+            Self::RunGraph { job_id, graph, .. } => (*job_id, graph.revision),
+            Self::RunWorkflow { job_id, ticket, .. } => (*job_id, ticket.revision()),
+            Self::Project { job_id, .. } => (*job_id, 0),
+        }
+    }
+}
+
+fn panic_text(panic: &(dyn std::any::Any + Send)) -> &str {
+    panic
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| panic.downcast_ref::<&str>().copied())
+        .unwrap_or("no details")
 }
 
 /// Bounded worker coordinator owning `PublicationSink` instances and job history.
@@ -721,6 +750,15 @@ impl JobManager {
         )
     }
 
+    pub fn submit_check_recent(&mut self, paths: Vec<PathBuf>) -> Result<u64, String> {
+        self.submit_project_task("Check recent files".into(), |job_id| {
+            JobEvent::RecentSourcesChecked {
+                job_id,
+                missing: paths.into_iter().filter(|path| !path.is_file()).collect(),
+            }
+        })
+    }
+
     pub fn submit_recover_project(&mut self, project_path: PathBuf) -> Result<u64, String> {
         self.submit_project_task(format!("Recover {}", file_name(&project_path)), |job_id| {
             JobEvent::ProjectRecovered {
@@ -814,7 +852,8 @@ impl JobManager {
             JobEvent::AutosaveDeleted { job_id, result } => {
                 self.finish_record(*job_id, outcome(result), None);
             }
-            JobEvent::HealthInspected { job_id, .. } => {
+            JobEvent::HealthInspected { job_id, .. }
+            | JobEvent::RecentSourcesChecked { job_id, .. } => {
                 self.finish_record(*job_id, JobState::Completed, None);
             }
             JobEvent::Cancelled { job_id, .. } => {
@@ -936,7 +975,20 @@ fn worker_loop(
                     session,
                     sender: &event_tx,
                 };
-                handle_command(command, &events, &sink, &workflow_sink);
+                let (job_id, revision) = command.identity();
+                let finished = catch_unwind(AssertUnwindSafe(|| {
+                    handle_command(command, &events, &sink, &workflow_sink);
+                }));
+                if let Err(panic) = finished {
+                    let _ = events.send(JobEvent::Failed {
+                        job_id,
+                        revision,
+                        error: format!(
+                            "Isogaze stopped this job because of an internal error: {}",
+                            panic_text(panic.as_ref())
+                        ),
+                    });
+                }
             }
             Err(mpsc::TryRecvError::Empty) => thread::sleep(Duration::from_millis(4)),
             Err(mpsc::TryRecvError::Disconnected) => break,

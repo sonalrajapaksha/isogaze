@@ -6,6 +6,7 @@ impl DesktopApp {
     pub(super) fn next_event(&mut self) -> Option<JobEvent> {
         self.refresh_changed_projects();
         loop {
+            self.close_when_finished();
             self.show_arrived_source();
             self.undo_discarded();
             if let Some(event) = self.session.released.take() {
@@ -17,6 +18,12 @@ impl DesktopApp {
                 Arrival::Late(event) => self.late_event(event),
             };
             if let Some(event) = event {
+                if let JobEvent::Failed { job_id, error, .. } = &event
+                    && self.fail_job(*job_id, error)
+                {
+                    continue;
+                }
+                self.settle_project_job(&event);
                 self.note_evidence(&event);
                 return Some(event);
             }
@@ -74,6 +81,9 @@ impl DesktopApp {
                 None
             }
             JobEvent::Failed { job_id, error, .. } => {
+                if self.fail_job(job_id, &error) {
+                    return None;
+                }
                 let label = self.jobs.label(job_id).unwrap_or("An earlier job");
                 self.report(format!("{label}: {error}"), true);
                 None
@@ -94,6 +104,7 @@ impl DesktopApp {
             | JobEvent::ProposalDecided { .. }
             | JobEvent::AutosaveDeleted { .. }
             | JobEvent::HealthInspected { .. }
+            | JobEvent::RecentSourcesChecked { .. }
             | JobEvent::ProjectRecovered { .. } => Some(event),
         }
     }

@@ -908,6 +908,9 @@ impl DesktopApp {
                 JobEvent::HealthInspected { job_id, health } => {
                     self.apply_health(job_id, *health);
                 }
+                JobEvent::RecentSourcesChecked { missing, .. } => {
+                    self.watching.missing_sources = missing;
+                }
                 JobEvent::ProjectRecovered {
                     project_path,
                     result,
@@ -1303,28 +1306,8 @@ impl DesktopApp {
         };
         if let Some(request) = async_request {
             self.run_exact_export(request, Duration::ZERO, "Exact Export".to_string());
-            return;
-        }
-        let hook_ctx = HookContext {
-            source_path: self.source_path.as_ref(),
-            opened_source: self.opened_source.as_ref(),
-            dataset: self.active_dataset.as_ref(),
-            time_series: self.time.series(),
-            graph_revision: self.outline.committed_revision(),
-            graph_outputs: self.committed_outputs.as_ref().map(|s| &s.output),
-            workflow_project: self.workflow_project.as_ref(),
-            workflow_outputs: self.committed_workflow.as_ref(),
-            last_export_artifacts: &self.last_export_artifacts,
-            active_field: self.active_field.as_ref().map(|(a, n)| (*a, n.as_str())),
-            last_pick: self.last_pick.as_ref(),
-            displayed_time: ts.displayed_time,
-            requested_time: ts.requested_time,
-            is_stale,
-            quality: self.committed_quality,
-        };
-        match self.hooks.export_exact(&hook_ctx) {
-            Ok(msg) => self.status_banner = Some((msg, false)),
-            Err(err) => self.status_banner = Some((err, true)),
+        } else {
+            self.status_banner = Some(("There is nothing to export yet".into(), true));
         }
     }
 
@@ -2093,7 +2076,7 @@ impl DesktopApp {
                         ui.strong("Recent Sources");
                         for path in self.recent_sources.entries() {
                             ui.horizontal(|ui| {
-                                let exists = path.is_file();
+                                let exists = !self.watching.is_missing(path);
                                 if exists {
                                     if ui.button(path.display().to_string()).clicked() {
                                         submit_path = Some(path.clone());
