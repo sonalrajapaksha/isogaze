@@ -479,3 +479,32 @@ fn steady_particles_sample_signed_streamline_time() {
     assert!(playback.positions(last + 0.01).is_empty());
     assert!(playback.positions(f64::NAN).is_empty());
 }
+
+#[test]
+fn inlet_seeds_use_labelled_faces_instead_of_velocity_axis() {
+    use isogaze_core::flow::{inlet_label, inlet_point_mask};
+    for side in [1e-6, 1e3] {
+        let mesh = one_cell(
+            HEX.map(|point| point.map(|v| v * side)).to_vec(),
+            12,
+            vec![
+                velocity(Association::Cell, [[0.01, 1.0, 0.0]]),
+                inlet_point_mask("feed_A", 8, &[0, 3, 4, 7]).unwrap(),
+            ],
+        );
+        assert_eq!(inlet_label(&mesh), Some("feed_A"));
+        let (_, traces) = streamlines(
+            &mesh,
+            Association::Cell,
+            "velocity_m_s",
+            Seeds::default(),
+            TraceOptions::default(),
+            || false,
+        )
+        .unwrap();
+        assert_eq!(traces.len(), 1);
+        let seed = traces[0].seed.map(|x| x / side);
+        assert!((seed[0] - 0.0005).abs() < 1e-12);
+        assert_eq!(&seed[1..], &[0.5, 0.5]);
+    }
+}

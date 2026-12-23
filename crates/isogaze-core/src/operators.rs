@@ -43,6 +43,7 @@ pub mod balance;
 mod cell_contour;
 mod cell_probe;
 mod cell_shape;
+pub(crate) use cell_shape::solid_cells;
 mod cell_slice;
 mod cell_surface;
 mod derived;

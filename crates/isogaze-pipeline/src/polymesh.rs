@@ -9,7 +9,7 @@ use std::{collections::BTreeMap, fmt::Write, fs, ops::Range, path::Path, str::Fr
 mod decompose;
 mod dual;
 
-const FILES: [&str; 6] = [
+pub(crate) const FILES: [&str; 6] = [
     "points",
     "faces",
     "owner",

@@ -254,6 +254,10 @@ impl<'a> CellLocator<'a> {
         Some(Self { mesh, cells, root })
     }
 
+    pub(super) fn mesh(&self) -> &Dataset {
+        self.mesh
+    }
+
     pub fn locate(&self, point: Point) -> Option<CellSample<'a>> {
         self.root.locate(&self.cells, self.mesh, point)
     }

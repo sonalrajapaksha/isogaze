@@ -8,7 +8,10 @@ use isogaze_core::{
     resources::{Lease, Resources},
 };
 
+mod view;
+
 use super::*;
+use view::{ChartView, nearest_pick};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum Kind {
@@ -54,6 +57,7 @@ pub(super) struct ChartPanel {
     x: Option<ChartField>,
     fields: Vec<ChartField>,
     log: [bool; 2],
+    chart_view: ChartView,
     title: String,
     export_path: String,
     source_path: Option<PathBuf>,
@@ -76,6 +80,7 @@ impl Default for ChartPanel {
             x: None,
             fields: Vec::new(),
             log: [false; 2],
+            chart_view: ChartView::default(),
             title: String::new(),
             export_path: String::new(),
             source_path: None,
@@ -133,6 +138,7 @@ impl ChartPanel {
         self.source_path = source.cloned();
         self.result = None;
         self.marker = None;
+        self.chart_view = ChartView::default();
         self.message.clear();
         self.cell = None;
         self.fields.clear();
@@ -190,6 +196,7 @@ impl ChartPanel {
         };
         self.result = None;
         self.marker = None;
+        self.chart_view = ChartView::default();
         let (tx, rx) = mpsc::channel();
         let token = CancellationToken::default();
         let cancelled = token.clone();
@@ -340,7 +347,7 @@ impl DesktopTabViewer<'_> {
             .default_open(true)
             .show(ui, |ui| {
                 panel.controls(ui, self, mesh);
-                if let Some(result) = &panel.result {
+                if let Some(result) = panel.result.clone() {
                     ui.horizontal_wrapped(|ui| {
                         ui.checkbox(&mut panel.log[0], "Log X");
                         ui.checkbox(&mut panel.log[1], "Log Y");
@@ -353,13 +360,32 @@ impl DesktopTabViewer<'_> {
                     } else {
                         &panel.title
                     };
+                    let marked = panel.chart_view.controls(ui, &result.chart);
+                    let time = self.time_display.displayed_time;
+                    let picked = self.last_pick.as_ref().and_then(|pick| {
+                        nearest_pick(&result.chart, pick.world_centroid_f64, time)
+                    });
+                    if let Some(sample) = picked {
+                        ui.label(format!(
+                            "Nearest sample to 3D pick · {} = {} · {} = {}",
+                            result.chart.x_label, sample.x, result.chart.y_label, sample.y
+                        ));
+                    }
+                    let presentation = Presentation {
+                        log: panel.log,
+                        time,
+                        picked,
+                    };
                     if let Some(value) = draw(
                         ui,
                         &result.chart,
                         title,
-                        panel.log,
-                        self.time_display.displayed_time,
-                    ) {
+                        presentation,
+                        &mut panel.chart_view,
+                    )
+                    .or(marked)
+                    {
+                        panel.chart_view.selection = Some(value);
                         panel.marker = value.position;
                         if let Some(time) = value.time {
                             self.actions
@@ -434,6 +460,7 @@ impl ChartPanel {
                     }
                     self.result = None;
                     self.marker = None;
+                    self.chart_view = ChartView::default();
                     if let Some((cancel, _)) = self.pending.take() {
                         cancel.cancel();
                     }
@@ -588,13 +615,24 @@ fn axis_label(label: &str, log: bool) -> String {
     }
 }
 
+struct Presentation {
+    log: [bool; 2],
+    time: Option<f64>,
+    picked: Option<ChartSample>,
+}
+
 fn draw(
     ui: &mut egui::Ui,
     chart: &Chart,
     title: &str,
-    log: [bool; 2],
-    current: Option<f64>,
+    presentation: Presentation,
+    view: &mut ChartView,
 ) -> Option<ChartSample> {
+    let Presentation {
+        log,
+        time: current,
+        picked,
+    } = presentation;
     let axes = match chart.axes(log[0], log[1]) {
         Ok(axes) => axes,
         Err(error) => {
@@ -610,7 +648,7 @@ fn draw(
     });
     let (response, painter) = ui.allocate_painter(
         egui::vec2(ui.available_width().max(140.0), 245.0),
-        egui::Sense::click(),
+        egui::Sense::click_and_drag(),
     );
     let area = egui::Rect::from_min_max(
         response.rect.min + egui::vec2(73.0, 15.0),
@@ -618,12 +656,15 @@ fn draw(
     );
     let palette = super::chrome::panel_palette(ui);
     let font = egui::FontId::monospace(10.0);
-    let project = |x, y| {
-        egui::pos2(
-            area.left() + axes[0].fraction(x).clamp(0.0, 1.0) as f32 * area.width(),
-            area.bottom() - axes[1].fraction(y).clamp(0.0, 1.0) as f32 * area.height(),
-        )
-    };
+    if response.dragged() {
+        let delta = response.drag_delta();
+        view.pan([
+            (-delta.x / area.width()) as f64,
+            (delta.y / area.height()) as f64,
+        ]);
+    }
+    let project = |x, y| view.project([axes[0].fraction(x), axes[1].fraction(y)], area);
+    let plot = painter.with_clip_rect(area);
     for tick in 0..=4 {
         let t = tick as f64 / 4.0;
         let x = area.left() + t as f32 * area.width();
@@ -637,14 +678,14 @@ fn draw(
                 4 => egui::Align2::RIGHT_TOP,
                 _ => egui::Align2::CENTER_TOP,
             },
-            axis_number(axes[0].value(t)),
+            axis_number(axes[0].value(view.fraction(0, t))),
             font.clone(),
             palette.ink,
         );
         painter.text(
             egui::pos2(area.left() - 3.0, y),
             egui::Align2::RIGHT_CENTER,
-            axis_number(axes[1].value(t)),
+            axis_number(axes[1].value(view.fraction(1, t))),
             font.clone(),
             palette.ink,
         );
@@ -670,7 +711,7 @@ fn draw(
             .is_some_and(|sample| sample.time.is_some())
     }) && let Some(time) = current.filter(|time| !log[0] || *time > 0.0)
     {
-        painter.vline(
+        plot.vline(
             project(time, axes[1].value(0.0)).x,
             area.y_range(),
             (1.0, palette.accent),
@@ -689,8 +730,20 @@ fn draw(
                 continue;
             }
             let p = project(sample.x, sample.y);
+            let bar = (chart.marks == Marks::Bars).then(|| {
+                let baseline = if log[1] { axes[1].value(0.0) } else { 0.0 };
+                let lo = project(sample.x - sample.width * 0.45, baseline);
+                let hi = project(sample.x + sample.width * 0.45, sample.y);
+                egui::Rect::from_two_pos(lo, hi)
+            });
             if let Some(hover) = hover {
-                let distance = hover.distance(p);
+                let distance = if let Some(rect) = bar.filter(|bar| bar.intersects(area)) {
+                    hover.distance(hover.clamp(rect.min, rect.max))
+                } else if area.contains(p) {
+                    hover.distance(p)
+                } else {
+                    f32::INFINITY
+                };
                 if distance < best {
                     best = distance;
                     nearest = Some((&series.name, *sample, p));
@@ -702,30 +755,33 @@ fn draw(
             match chart.marks {
                 Marks::Line => {
                     if let Some(previous) = previous {
-                        painter.line_segment([previous, p], stroke);
+                        plot.line_segment([previous, p], stroke);
                     } else {
-                        painter.circle_filled(p, 2.0, color(series.color));
+                        plot.circle_filled(p, 2.0, color(series.color));
                     }
                     previous = Some(p);
                 }
                 Marks::Points => {
-                    painter.circle_filled(p, 2.0, color(series.color));
+                    plot.circle_filled(p, 2.0, color(series.color));
                 }
                 Marks::Bars => {
-                    let baseline = if log[1] { axes[1].value(0.0) } else { 0.0 };
-                    let lo = project(sample.x - sample.width * 0.45, baseline);
-                    let hi = project(sample.x + sample.width * 0.45, sample.y);
-                    painter.rect_filled(
-                        egui::Rect::from_two_pos(lo, hi),
-                        0.0,
-                        color(series.color).gamma_multiply(0.65),
-                    );
+                    if let Some(rect) = bar {
+                        plot.rect_filled(rect, 0.0, color(series.color).gamma_multiply(0.65));
+                    }
                 }
             }
         }
     }
+    for (sample, tint) in [(picked, palette.accent), (view.selection, palette.ink)] {
+        if let Some(sample) = sample
+            && (!log[0] || sample.x > 0.0)
+            && (!log[1] || sample.y > 0.0)
+        {
+            plot.circle_stroke(project(sample.x, sample.y), 6.0, (2.0, tint));
+        }
+    }
     if let Some((name, sample, position)) = nearest {
-        painter.circle_stroke(position, 5.0, (1.25, palette.ink));
+        plot.circle_stroke(position, 5.0, (1.25, palette.ink));
         let clicked = response.clicked();
         response.on_hover_text(format!(
             "{name}\n{} = {}\n{} = {}",
