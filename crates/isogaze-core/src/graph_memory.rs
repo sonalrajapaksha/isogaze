@@ -11,6 +11,11 @@ const WELDED_POINT: u64 = 72;
 const UNPAIRED_FACE: u64 = 100;
 const SLICE_CORNERS: u64 = 6;
 const CONTOUR_CORNERS: u64 = 4;
+const TENSOR: u64 = 72;
+const DIRECTED_EDGE: usize = 48;
+const TETRAHEDRA_IN_A_CELL: u64 = 6;
+const PIECES_IN_A_TETRAHEDRON: u64 = 2;
+const PIECE_CORNERS: u64 = 6;
 
 struct Tuples {
     point: u64,
@@ -91,9 +96,38 @@ fn node_bytes(operation: &Operation, source: &Dataset, source_bytes: u64, tuples
         Operation::Contour { field, value } => contour_pieces(source, field, *value)
             .saturating_mul(tuples.polygon(CONTOUR_CORNERS, size_of::<ContourPolygon>()))
             .saturating_add(distances),
+        Operation::Clip(clip) => clip_bytes(source, source_bytes, tuples, clip.cut_cells(source)),
+        Operation::Calculator(_) | Operation::Warp(_) => source_bytes
+            .saturating_add(source.points.len().max(source.cells.types.len()) as u64 * POSITION),
+        Operation::Derivative(_) => {
+            let largest = source.points.len().max(source.cells.types.len()) as u64;
+            source_bytes
+                .saturating_add(source.cells.connectivity.len() as u64 * 8)
+                .saturating_add(largest * (3 * TENSOR + 2 * POSITION))
+        }
+        Operation::Convert { .. } => {
+            let largest = source.points.len().max(source.cells.types.len()) as u64;
+            source_bytes
+                .saturating_add(source.cells.connectivity.len() as u64 * 8)
+                .saturating_add(largest.saturating_mul(tuples.point + tuples.cell))
+        }
+        Operation::Integrate => source
+            .cells
+            .connectivity
+            .len()
+            .saturating_mul(DIRECTED_EDGE) as u64,
         Operation::Threshold { .. } => source_bytes.saturating_add(distances),
     };
     own.saturating_add(SMALLEST_NODE)
+}
+
+fn clip_bytes(source: &Dataset, source_bytes: u64, tuples: &Tuples, cut: u64) -> u64 {
+    let points = source.points.len() as u64;
+    let whole = 2 * source_bytes + VEC_GROWTH * points * (WELDED_POINT + 8 + tuples.point);
+    let pieces = cut.saturating_mul(TETRAHEDRA_IN_A_CELL * PIECES_IN_A_TETRAHEDRON);
+    whole.saturating_add(pieces.saturating_mul(
+        VEC_GROWTH * (PIECE_CORNERS * 8 + tuples.cell + WELDED_POINT + tuples.point),
+    ))
 }
 
 fn dataset_bytes(dataset: &Dataset) -> u64 {

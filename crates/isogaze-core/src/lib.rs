@@ -16,6 +16,7 @@ pub mod filters;
 pub mod flow;
 pub mod footprint;
 pub mod formats;
+pub mod formula;
 pub mod gpu;
 pub mod graph;
 mod graph_memory;

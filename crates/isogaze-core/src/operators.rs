@@ -40,16 +40,26 @@ use thiserror::Error;
 use crate::{Association, DataError, Dataset, Field, VtkDtype};
 
 pub mod balance;
+mod calculator;
 mod cell_contour;
 mod cell_probe;
 mod cell_shape;
 mod cell_slice;
 mod cell_surface;
+mod clip;
+mod convert;
+mod derivative;
 mod derived;
+mod filter;
 mod flat_section;
+mod integrate;
 mod model_outline;
+mod neighbours;
+mod quadrature;
 mod section;
+mod warp;
 
+pub use calculator::Calculator;
 pub use cell_contour::contour_cells;
 pub(crate) use cell_contour::contour_pieces;
 pub use cell_probe::probe;
@@ -57,8 +67,13 @@ pub(crate) use cell_probe::shape_functions;
 pub use cell_slice::slice_cells;
 pub(crate) use cell_slice::sliced_cells;
 pub use cell_surface::extract_surface;
+pub use clip::{Clip, ClipShape, ClipSide};
+pub use convert::convert;
+pub use derivative::{Derivative, DerivativeKind};
+pub use integrate::integrate;
 pub use model_outline::model_outline;
 pub use section::{contour_with_dataset, slice};
+pub use warp::{Warp, WarpBy};
 
 pub(crate) use derived::gathered_field;
 use derived::{Blend, DerivedMesh};
@@ -124,6 +139,21 @@ pub enum OperatorError {
     InvalidOutput(#[from] DataError),
     #[error("unsupported hexahedron geometry: {reason}")]
     UnsupportedHexahedronShape { reason: String },
+    #[error("cancelled")]
+    Cancelled,
+    #[error("{0}")]
+    InvalidShape(&'static str),
+    #[error("the formula is not valid: {0}")]
+    Formula(#[from] crate::formula::FormulaError),
+    #[error(
+        "{association:?} field '{name}' has {components} component(s); this filter needs {needed}"
+    )]
+    WrongComponents {
+        association: Association,
+        name: String,
+        components: usize,
+        needed: String,
+    },
     #[error("field name must not be empty")]
     EmptyFieldName,
     #[error("missing {association:?} field '{name}'")]
