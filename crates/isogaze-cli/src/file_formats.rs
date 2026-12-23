@@ -15,7 +15,7 @@ use crate::{
     product_budgets, report_resources,
 };
 
-fn format_error(error: FormatError) -> CliError {
+pub(super) fn format_error(error: FormatError) -> CliError {
     let code = match error {
         FormatError::Limit => EXIT_REFUSED,
         FormatError::Io(_) => EXIT_RUNTIME_IO,

@@ -57,6 +57,7 @@ mod color_controls;
 mod dialogs;
 mod flow_view;
 mod inspector;
+mod macros;
 mod persistence;
 mod pipeline_view;
 mod project_notices;
@@ -237,6 +238,7 @@ pub struct DesktopApp {
     time_input_text: String,
 
     source_path: Option<PathBuf>,
+    macro_state: macros::MacroState,
     source_kind: Option<SourceKind>,
     opened_source: Option<Arc<OpenedSource>>,
     active_admission: Option<Arc<isogaze_core::admission::SourceAdmission>>,
@@ -405,6 +407,7 @@ impl DesktopApp {
             time_input_text: "0.0".to_string(),
 
             source_path: None,
+            macro_state: macros::MacroState::default(),
             source_kind: None,
             opened_source: None,
             active_admission: None,
@@ -825,6 +828,9 @@ impl DesktopApp {
                     self.outline
                         .sync_source_generation(dataset.source_generation);
 
+                    if self.resume_macro_source(&path, dataset.source_generation) {
+                        continue;
+                    }
                     if let Some(reopened) = self.source_loaded(default_project) {
                         let time_frame = reopened
                             .selected_time
@@ -1038,6 +1044,8 @@ impl DesktopApp {
                             self.camera.reset_to_bounds(snap.radius);
                         }
                     }
+                    self.record_macro_step();
+                    self.advance_macro();
                     self.view_committed();
                     self.status_banner = Some((
                         format!("Committed rev {} ({})", snapshot.revision, quality.label()),
@@ -1045,6 +1053,7 @@ impl DesktopApp {
                     ));
                 }
                 JobEvent::Cancelled { revision, .. } => {
+                    self.macro_state.stop_replay();
                     self.outline.mark_cancelled(revision);
                     self.status_banner = Some((
                         format!(
@@ -1058,6 +1067,7 @@ impl DesktopApp {
                 JobEvent::Failed {
                     revision, error, ..
                 } => {
+                    self.macro_state.stop_replay();
                     self.outline.mark_failed(revision, error.clone());
                     self.status_banner = Some((error, true));
                     self.show_model_without_filters();

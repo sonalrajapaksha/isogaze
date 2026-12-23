@@ -10,6 +10,7 @@ isogaze-core = { path = "../isogaze-core" }
 isogaze-render = { path = "../isogaze-render" }
 isogaze-pipeline = { path = "../isogaze-pipeline" }
 isogaze-verify = { path = "../isogaze-verify" }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror.workspace = true
 eframe = { version = "=0.38.1", default-features = false, features = ["wgpu", "accesskit", "default_fonts", "wayland", "x11"] }
