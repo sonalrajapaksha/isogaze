@@ -92,6 +92,19 @@ impl DesktopApp {
         }
     }
 
+    pub(super) fn show_save_menu_item(&mut self, ui: &mut egui::Ui) {
+        let shortcut = crate::design::display_shortcut(ui.ctx(), "Ctrl/Cmd+S");
+        let reason = self.save_unavailable_reason();
+        let response = crate::design::menu_item(ui, "Save", &shortcut, reason.is_none(), None);
+        if response
+            .on_disabled_hover_text(reason.unwrap_or_default())
+            .clicked()
+        {
+            self.trigger_save_project();
+            ui.close();
+        }
+    }
+
     pub(super) fn show_unsaved_question(&mut self, ctx: &egui::Context) {
         let Some(leaving) = &self.session.question else {
             return;
@@ -102,6 +115,10 @@ impl DesktopApp {
             ui.set_max_width(420.0);
             emphasis_label(ui, "Unsaved changes", Metrics::HEADING);
             ui.label(question);
+            let reason = self.save_unavailable_reason();
+            if let Some(reason) = reason {
+                ui.label(reason);
+            }
             ui.horizontal_wrapped(|ui| {
                 for (label, option, kind) in [
                     ("Save changes", UnsavedChoice::Save, ControlKind::Primary),
@@ -112,7 +129,8 @@ impl DesktopApp {
                     ),
                     ("Cancel", UnsavedChoice::Cancel, ControlKind::Quiet),
                 ] {
-                    if ui_control(ui, label, kind, true).clicked() {
+                    let enabled = !matches!(option, UnsavedChoice::Save) || reason.is_none();
+                    if ui_control(ui, label, kind, enabled).clicked() {
                         choice = Some(option);
                     }
                 }

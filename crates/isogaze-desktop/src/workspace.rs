@@ -261,8 +261,8 @@ pub const COMMAND_PALETTE_ENTRIES: &[CommandPaletteEntry] = &[
     },
     CommandPaletteEntry {
         command: PaletteCommand::SaveProject,
-        label: "Save Project (.isogaze.json)",
-        shortcut: "",
+        label: "Save Project",
+        shortcut: "Ctrl/Cmd+S",
         keywords: "save project json persist atomic",
     },
     CommandPaletteEntry {

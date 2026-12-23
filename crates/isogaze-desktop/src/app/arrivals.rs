@@ -226,8 +226,14 @@ impl DesktopApp {
         if self.session.waits_for_an_answer() {
             return;
         }
-        let path = path.clone();
-        self.request(Leaving::ShowLoaded(path));
+        if self.refreshes_shown_run() {
+            if self.session.can_refresh_run() {
+                self.show_loaded_source();
+            }
+        } else {
+            let path = path.clone();
+            self.request(Leaving::ShowLoaded(path));
+        }
     }
 
     pub(super) fn show_loaded_source(&mut self) {
@@ -236,7 +242,9 @@ impl DesktopApp {
         };
         self.jobs.show_opening();
         self.show_opening_run();
-        if let Some(OpeningProject { project, .. }) = &self.session.opening {
+        if !self.keep_view
+            && let Some(OpeningProject { project, .. }) = &self.session.opening
+        {
             self.project_name = project.name.clone();
             self.active_field = Some((project.display_association, project.display_field.clone()));
             self.requested_quality = from_core_quality(project.quality);
@@ -247,13 +255,20 @@ impl DesktopApp {
     pub(super) fn source_loaded(
         &mut self,
         default_project: Option<Box<PreviewProject>>,
+        keeps_view: bool,
     ) -> Option<PreviewProject> {
+        if keeps_view {
+            if let Some(opening) = self.session.opening.take() {
+                self.refresh_solver_project(opening);
+            }
+            return None;
+        }
         self.hooks.reset_draft();
         let opening = self
             .session
             .opening
             .take()
-            .filter(|_| self.opened_source.is_some());
+            .filter(|_| self.opened_source.is_some() || self.shown_run.is_some());
         self.session = self.session.next();
         self.committed_workflow = None;
         self.last_export_artifacts.clear();
@@ -264,6 +279,11 @@ impl DesktopApp {
         });
         self.warn_about_changed_dataset(reopened.as_ref());
         self.workflow_project = reopened.clone().or(default_project.map(|project| *project));
+        if let Some(project) = &reopened
+            && self.restore_look(project)
+        {
+            self.fit_next_picture = false;
+        }
         self.take_baseline();
         self.check_viewed_health();
         reopened

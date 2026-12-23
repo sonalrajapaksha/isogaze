@@ -49,18 +49,16 @@ impl DesktopApp {
                             ui.close();
                         }
                         ui.separator();
-                        let save = display_shortcut(&ctx, "Ctrl/Cmd+S");
-                        for (label, shortcut, enabled) in [
-                            ("Save", save.as_ref(), self.hook_caps.project_save_reopen),
-                            ("Reopen", "", self.hook_caps.project_save_reopen),
-                            ("Export…", "", self.hook_caps.exact_export),
+                        self.show_save_menu_item(ui);
+                        for (label, enabled) in [
+                            ("Reopen", self.hook_caps.project_save_reopen),
+                            ("Export…", self.hook_caps.exact_export),
                         ] {
-                            if menu_item(ui, label, shortcut, enabled, None)
+                            if menu_item(ui, label, "", enabled, None)
                                 .on_disabled_hover_text("Unavailable for this workflow")
                                 .clicked()
                             {
                                 match label {
-                                    "Save" => self.trigger_save_project(),
                                     "Reopen" => self.trigger_reopen_project(),
                                     _ => self.trigger_exact_export(),
                                 }
