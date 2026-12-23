@@ -20,7 +20,17 @@ with Session() as session:
     pressure = boundary.array("pressure", association="point")
     boundary.save_data("boundary.vtp")
     boundary.save_picture("boundary.png")
+    boundary.save_movie("boundary-orbit.mp4")
 ```
+
+`save_picture` uses the shared anti-aliased renderer and fits the selected
+chain output. `save_movie` uses the same export settings as the CLI. It
+orbits the selected result by default. Pass `velocity="velocity_m_s"` to
+trace particles through that result. For a time series, use the CLI
+`movie --time-steps` or `movie --particles` directly on the series.
+Both Python methods default to 1920 × 1080 with the light neutral-gray
+background. Pass `background="dark"`, `"white"`, `"black"`, or
+`"transparent"` for other backgrounds. MP4 requires FFmpeg.
 
 Opening another source invalidates chains from the previous source.
 `session.run_project(path)` runs a saved analysis workflow.
@@ -55,7 +65,7 @@ over 256 KiB terminates the session after an error.
 | `describe` | `node` ID. Returns geometry counts, bounds, field schemas and applicable measures or probe values. |
 | `array` | `node`, `array`, optional field `association` (`point` or `cell`). Geometry arrays are `points`, `cell_types`, `offsets` and `connectivity`. Optional tuple `offset` and `limit` select a page. Fields are flat interleaved values. |
 | `save_data` | `node` and `path`. Extension selects the native writer. |
-| `save_picture` | `node`, PNG `path`, `width`, `height` (1 to 2048). The software renderer uses an automatically fitted camera. |
+| `save_picture` | `node`, PNG `path`, `width`, `height` (up to 7680 × 4320), and optional `background`. The software renderer uses an automatically fitted camera with subpixel sampling. |
 | `run_project` | `path`, optional boolean `solver` for explicit solver execution. |
 | `read_report` | Project `path` containing a persisted verification report. |
 | `close` | Ends the session, as does closing standard input. |

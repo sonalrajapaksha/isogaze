@@ -6,7 +6,7 @@ use super::*;
 use super::{key_answers, wording};
 use crate::design::{
     Calibration, Control, ControlKind, ControlState, Icon, Metrics, Palette, emphasis_label,
-    paint_icon,
+    paint_icon, quiet_menu_button, segmented_control,
 };
 use crate::render::field_unit;
 
@@ -78,7 +78,7 @@ impl DesktopTabViewer<'_> {
                 {
                     self.actions.run_quality = Some(RenderQuality::Exact);
                 }
-                ui.menu_button("+ Filter", |ui| {
+                quiet_menu_button(ui, "Filter", |ui| {
                     let label = ui.label("Search filters");
                     ui.text_edit_singleline(self.filter_search)
                         .labelled_by(label.id);
@@ -267,8 +267,17 @@ impl DesktopTabViewer<'_> {
                             ui.new_child(egui::UiBuilder::new().max_rect(menu_rect).layout(
                                 egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
                             ));
+                        child.spacing_mut().interact_size = egui::vec2(20.0, 20.0);
+                        child.spacing_mut().button_padding = egui::vec2(2.0, 0.0);
+                        let widgets = &mut child.visuals_mut().widgets;
+                        widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+                        widgets.inactive.bg_stroke = egui::Stroke::NONE;
+                        widgets.hovered.bg_stroke = egui::Stroke::new(1.0, palette.divider);
                         let menu_resp = child
-                            .menu_button("...", |ui| {
+                            .menu_button("…", |ui| {
+                                let inner = &mut ui.visuals_mut().widgets;
+                                inner.inactive.weak_bg_fill = palette.field;
+                                inner.inactive.bg_stroke = egui::Stroke::new(1.0, palette.edge);
                                 if ui
                                     .add_enabled(can_up, egui::Button::new("Move up"))
                                     .clicked()
@@ -365,24 +374,32 @@ impl DesktopTabViewer<'_> {
             .unwrap_or_else(|| "Properties".to_owned());
 
         ui.horizontal(|ui| {
-            emphasis_label(ui, &selected_label, Metrics::SECTION);
+            let max_title = (ui.available_width() - 124.0).max(40.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(max_title, Metrics::CONTROL),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(&selected_label)
+                                .size(Metrics::SECTION)
+                                .color(palette.ink),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(&selected_label);
+                },
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                for (tab, label) in [
-                    (InspectorTab::Data, "Details"),
-                    (InspectorTab::Parameters, "Settings"),
-                ] {
-                    let state = if *self.inspector_tab == tab {
-                        ControlState::Selected
-                    } else {
-                        ControlState::Ready
-                    };
-                    if (Control { label, state })
-                        .show_kind(ui, palette, ControlKind::Segment)
-                        .clicked()
-                    {
-                        *self.inspector_tab = tab;
-                    }
-                }
+                segmented_control(
+                    ui,
+                    palette,
+                    self.inspector_tab,
+                    &[
+                        (InspectorTab::Parameters, "Settings"),
+                        (InspectorTab::Data, "Details"),
+                    ],
+                );
             });
         });
 
@@ -858,19 +875,29 @@ impl DesktopTabViewer<'_> {
                 ui.painter().rect_filled(rect, 3.0, palette.hover);
             }
             let body_font = egui::TextStyle::Body.resolve(ui.style());
-            let mono_font = egui::TextStyle::Monospace.resolve(ui.style());
-            ui.painter().text(
-                egui::pos2(rect.left() + 4.0, rect.center().y),
+            let val_galley = ui.painter().layout_no_wrap(
+                answer.value_text.clone(),
+                body_font.clone(),
+                if marked { palette.accent } else { palette.ink },
+            );
+            let label_max_w = (rect.width() - val_galley.size().x - 16.0).max(36.0);
+            let label_rect = egui::Rect::from_min_max(
+                egui::pos2(rect.left() + 4.0, rect.top()),
+                egui::pos2(rect.left() + 4.0 + label_max_w, rect.bottom()),
+            );
+            ui.painter_at(label_rect).text(
+                egui::pos2(label_rect.left(), label_rect.center().y),
                 egui::Align2::LEFT_CENTER,
                 &answer.label,
                 body_font,
                 palette.secondary,
             );
-            ui.painter().text(
-                egui::pos2(rect.right() - 4.0, rect.center().y),
-                egui::Align2::RIGHT_CENTER,
-                &answer.value_text,
-                mono_font,
+            ui.painter().galley(
+                egui::pos2(
+                    rect.right() - 4.0 - val_galley.size().x,
+                    rect.center().y - val_galley.size().y * 0.5,
+                ),
+                val_galley,
                 if marked { palette.accent } else { palette.ink },
             );
             if resp.on_hover_text(&answer.exact_tooltip).clicked() {

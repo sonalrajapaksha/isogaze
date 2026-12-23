@@ -1,5 +1,6 @@
 use crate::{
-    LineLook, RenderSnapshot, Style, VectorDisplay, field_stats, is_solid, streamlines::FLOW_COLOR,
+    FieldStats, LineLook, OutlineCache, Paint, RangeMode, RenderSnapshot, Style, VectorDisplay,
+    field_stats, is_solid,
 };
 use isogaze_core::{
     Association, CellBlock, Dataset, Field, NumericBuffer,
@@ -11,9 +12,11 @@ use isogaze_core::{
 use std::sync::Arc;
 
 const SEEDS: usize = 9;
-
-const RELEASES: usize = 6;
-const TRAIL: f64 = 0.06;
+const RELEASES: usize = 3;
+const TRAIL: f64 = 0.065;
+const TRAIL_OPACITY: [f32; 6] = [0.70, 0.55, 0.40, 0.29, 0.17, 0.08];
+const HEAD_RADIUS: f64 = 0.0079;
+const RELEASE_OFFSET: f64 = 0.618_033_988_749_894_9;
 
 fn between(points: &[TracePoint], time: f64) -> Option<([f64; 3], f64)> {
     let next = points.partition_point(|point| point.time < time);
@@ -35,11 +38,12 @@ pub struct Particles {
     traces: Vec<Vec<TracePoint>>,
     span: [f64; 2],
     pub is_steady: bool,
+    speed: FieldStats,
 }
 
-pub const PARTICLE_FIELD: &str = "speed";
+pub const PARTICLE_FIELD: &str = "speed_m_s";
 
-const AROUND_PARTICLES: f32 = 0.2;
+const AROUND_PARTICLES: f32 = 0.13;
 
 pub fn opacity_around_particles(opacity: f32, model: &Dataset) -> f32 {
     let hides_them = model.cells.types.iter().any(|kind| is_solid(*kind));
@@ -72,24 +76,80 @@ pub fn step_at(steps: &[TimeStep], time: f64) -> usize {
 }
 
 impl RenderSnapshot {
+    pub fn particle_shell(self: Arc<Self>, outlines: &mut OutlineCache) -> Arc<Self> {
+        let mut snapshot = Arc::unwrap_or_clone(self);
+        snapshot.volume = None;
+        snapshot.glyphs.clear();
+        for triangle in &mut snapshot.triangles {
+            triangle.color = [153; 3];
+        }
+        for point in &mut snapshot.points {
+            point.color = [128; 3];
+        }
+        for edge in &mut snapshot.edges {
+            edge.color = [128; 3];
+        }
+        snapshot.overlay_edges.clear();
+        Arc::new(snapshot).with_model_outline(outlines)
+    }
+
     pub fn with_particles(
         self: Arc<Self>,
         particles: &Particles,
         time: f64,
     ) -> Result<Arc<Self>, String> {
-        let Some(dataset) = particles.at(time) else {
-            return Ok(self);
+        let mut snapshot = Arc::unwrap_or_clone(self);
+        let radius = f64::from(snapshot.radius);
+        let range = particles.speed_range();
+        let mut colors = snapshot.color_transfer.clone();
+        if colors.range_mode != RangeMode::Custom {
+            colors.range_mode = RangeMode::Custom;
+            colors.custom_range = range;
+        }
+        colors
+            .validate_picture_log(Some(range))
+            .map_err(str::to_owned)?;
+        snapshot.active_field = Some((Association::Point, PARTICLE_FIELD.into()));
+        snapshot.field_stats = Some(particles.speed.clone());
+        snapshot.color_domain = colors.domain(Some(range), None);
+        snapshot.color_transfer = colors.clone();
+        let mut snapshot = Arc::new(snapshot);
+        let paint = Paint::Field {
+            association: Association::Point,
+            name: PARTICLE_FIELD.into(),
+            display: VectorDisplay::Magnitude,
+            colors,
         };
-        let radius = f64::from(self.radius);
-        let style = Style {
-            lines: LineLook::Tubes {
-                radius: 0.003 * radius,
-            },
-            point_radius: Some(0.012 * radius),
-            ..Style::solid(FLOW_COLOR)
-        };
-        self.with_layer(Arc::new(dataset), style)
-            .map_err(|error| error.to_string())
+        let (heads, trails) = particles.geometry(time, radius);
+        for (trail, opacity) in trails.into_iter().zip(TRAIL_OPACITY).rev() {
+            if let Some(dataset) = trail.dataset() {
+                snapshot = snapshot
+                    .with_layer(
+                        Arc::new(dataset),
+                        Style {
+                            paint: paint.clone(),
+                            opacity,
+                            lines: LineLook::Pixels(1.8),
+                            point_radius: None,
+                        },
+                    )
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+        if let Some(dataset) = heads.dataset() {
+            snapshot = snapshot
+                .with_layer(
+                    Arc::new(dataset),
+                    Style {
+                        paint,
+                        opacity: 1.0,
+                        lines: LineLook::Pixels(1.0),
+                        point_radius: Some(HEAD_RADIUS * radius),
+                    },
+                )
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(snapshot)
     }
 }
 
@@ -151,11 +211,39 @@ impl Particles {
         let end = *ends.get(ends.len().checked_sub(1)?)?;
         let usual = ends[ends.len() * 3 / 4];
         let end = if is_steady { usual } else { end };
-        (end > start).then_some(Self {
+        let mut low = f64::INFINITY;
+        let mut high = f64::NEG_INFINITY;
+        let mut count = 0;
+        let mut finite = 0;
+        for point in traces.iter().flatten() {
+            count += 1;
+            if point.speed.is_finite() {
+                finite += 1;
+                low = low.min(point.speed);
+                high = high.max(point.speed);
+            }
+        }
+        (end > start && finite > 0).then_some(Self {
             traces,
             span: [start, end],
             is_steady,
+            speed: FieldStats {
+                field_name: PARTICLE_FIELD.into(),
+                association: Association::Point,
+                dtype: isogaze_core::VtkDtype::Float64,
+                components: 1,
+                tuple_count: count,
+                finite_count: finite,
+                non_finite_count: count - finite,
+                min: low,
+                max: high,
+                is_constant: low == high,
+            },
         })
+    }
+
+    pub fn speed_range(&self) -> [f64; 2] {
+        [self.speed.min, self.speed.max]
     }
 
     pub fn span(&self) -> [f64; 2] {
@@ -163,76 +251,143 @@ impl Particles {
     }
 
     pub fn time(&self, frame: usize, frames: usize) -> f64 {
-        let last = if self.is_steady {
-            frames
+        let intervals = if self.is_steady {
+            frames.saturating_mul(RELEASES)
         } else {
             frames.saturating_sub(1)
         };
-        let share = frame as f64 / last.max(1) as f64;
+        let share = frame as f64 / intervals.max(1) as f64;
         self.span[0] + share * (self.span[1] - self.span[0])
     }
 
-    pub fn at(&self, time: f64) -> Option<Dataset> {
+    fn release_times(&self, time: f64, trace: usize) -> impl Iterator<Item = f64> {
         let [start, end] = self.span;
         let length = end - start;
         let releases = if self.is_steady { RELEASES } else { 1 };
-        let times = (0..releases).map(|release| {
-            let late = time - start + length * release as f64 / releases as f64;
+        (0..releases).map(move |release| {
+            let offset = if self.is_steady {
+                (trace as f64 * RELEASE_OFFSET).fract()
+            } else {
+                0.0
+            };
+            let late = time - start + length * (release as f64 + offset) / releases as f64;
             start
                 + if self.is_steady {
                     late.rem_euclid(length)
                 } else {
                     late
                 }
-        });
-        let mut points = Vec::new();
-        let mut speeds = Vec::new();
-        let mut cells = CellParts::default();
-        for now in times {
-            for trace in &self.traces {
-                let Some((head, speed)) = between(trace, now) else {
+        })
+    }
+
+    fn geometry(
+        &self,
+        time: f64,
+        radius: f64,
+    ) -> (ParticleGeometry, [ParticleGeometry; TRAIL_OPACITY.len()]) {
+        let mut heads = ParticleGeometry::default();
+        let mut trails = std::array::from_fn(|_| ParticleGeometry::default());
+        let spacing_squared = (1.8 * radius * HEAD_RADIUS).powi(2);
+        let width = TRAIL * (self.span[1] - self.span[0]) / trails.len() as f64;
+        for (index, trace) in self.traces.iter().enumerate() {
+            for now in self.release_times(time, index) {
+                let Some(head) = between(trace, now) else {
                     continue;
                 };
-                let from = now - TRAIL * length;
-                let first = points.len() as u64;
-                points.push(head);
-                speeds.push(speed);
-                cells.add(1, first..first + 1);
-                if let Some((tail, speed)) = between(trace, from.max(trace[0].time)) {
-                    points.push(tail);
-                    speeds.push(speed);
+                if heads.points.iter().any(|point| {
+                    (0..3)
+                        .map(|axis| (point[axis] - head.0[axis]).powi(2))
+                        .sum::<f64>()
+                        < spacing_squared
+                }) {
+                    continue;
                 }
-                for point in trace
-                    .iter()
-                    .filter(|point| point.time > from && point.time < now)
-                {
-                    points.push(point.position);
-                    speeds.push(point.speed);
-                }
-                points.push(head);
-                speeds.push(speed);
-                let last = points.len() as u64;
-                if last - first > 2 {
-                    cells.add(4, first + 1..last);
+                heads.add(1, [head]);
+                for (band, trail) in trails.iter_mut().enumerate() {
+                    let finish = now - width * band as f64;
+                    let start = (finish - width).max(trace[0].time);
+                    if finish <= start {
+                        break;
+                    }
+                    let (Some(a), Some(b)) = (between(trace, start), between(trace, finish)) else {
+                        break;
+                    };
+                    let first = trace.partition_point(|point| point.time <= start);
+                    let last = trace.partition_point(|point| point.time < finish);
+                    trail.add(
+                        4,
+                        std::iter::once(a)
+                            .chain(trace[first..last].iter().map(|p| (p.position, p.speed)))
+                            .chain(std::iter::once(b)),
+                    );
                 }
             }
         }
-        if points.is_empty() {
+        (heads, trails)
+    }
+
+    pub fn at(&self, time: f64) -> Option<Dataset> {
+        let length = self.span[1] - self.span[0];
+        let mut geometry = ParticleGeometry::default();
+        for (index, trace) in self.traces.iter().enumerate() {
+            for now in self.release_times(time, index) {
+                let Some(head) = between(trace, now) else {
+                    continue;
+                };
+                geometry.add(1, [head]);
+                let from = (now - TRAIL * length).max(trace[0].time);
+                if from < now
+                    && let Some(tail) = between(trace, from)
+                {
+                    let first = trace.partition_point(|point| point.time <= from);
+                    let last = trace.partition_point(|point| point.time < now);
+                    geometry.add(
+                        4,
+                        std::iter::once(tail)
+                            .chain(trace[first..last].iter().map(|p| (p.position, p.speed)))
+                            .chain(std::iter::once(head)),
+                    );
+                }
+            }
+        }
+        geometry.dataset()
+    }
+}
+
+#[derive(Default)]
+struct ParticleGeometry {
+    points: Vec<[f64; 3]>,
+    speeds: Vec<f64>,
+    cells: CellParts,
+}
+
+impl ParticleGeometry {
+    fn add(&mut self, kind: u8, points: impl IntoIterator<Item = ([f64; 3], f64)>) {
+        let first = self.points.len() as u64;
+        for (position, speed) in points {
+            self.points.push(position);
+            self.speeds.push(speed);
+        }
+        self.cells.add(kind, first..self.points.len() as u64);
+    }
+
+    fn dataset(self) -> Option<Dataset> {
+        if self.points.is_empty() {
             return None;
         }
         Dataset::new(
             1,
-            points,
+            self.points,
             CellBlock {
-                types: cells.types.into(),
-                offsets: cells.offsets.into(),
-                connectivity: cells.connectivity.into(),
+                types: self.cells.types.into(),
+                offsets: self.cells.offsets.into(),
+                connectivity: self.cells.connectivity.into(),
             },
             vec![Field {
                 name: PARTICLE_FIELD.into(),
                 association: Association::Point,
                 components: 1,
-                values: NumericBuffer::F64(speeds.into()),
+                values: NumericBuffer::F64(self.speeds.into()),
             }],
         )
         .ok()
@@ -294,6 +449,57 @@ mod tests {
     }
 
     #[test]
+    fn overlapping_heads_are_reduced_and_trails_cover_contiguous_path_intervals() {
+        let particles = Particles::new(
+            &[trace(0.0, 1.0), trace(0.0001, 1.0), trace(1.0, 1.0)],
+            false,
+        )
+        .unwrap();
+        let (heads, tails) = particles.geometry(0.65, 5.0);
+        assert_eq!(heads.points.len(), 2);
+        assert_eq!(heads.speeds, [10.0, 10.0]);
+        assert!(tails.iter().all(|tail| tail.cells.types == [4, 4]));
+        for pair in tails.windows(2) {
+            let end = (pair[1].cells.offsets[0] - 1) as usize;
+            assert!((pair[0].points[0][0] - pair[1].points[end][0]).abs() < 1e-12);
+        }
+        assert!(TRAIL_OPACITY.windows(2).all(|pair| pair[0] > pair[1]));
+    }
+
+    #[test]
+    fn particles_use_the_active_palette_and_legend_range() {
+        let first = trace(0.0, 1.0);
+        let second = trace(1.0, 2.0);
+        let particles = Particles::new(&[first, second], false).unwrap();
+        let mesh = crate::outer_faces::tests::box_of_hexahedra([1, 1, 1], 20.0);
+        let snapshot = RenderSnapshot::build(
+            Arc::new(mesh),
+            None,
+            1,
+            crate::RenderQuality::Exact,
+            None,
+            VectorDisplay::Magnitude,
+            crate::ColorMap::Magma,
+            false,
+        );
+        let snapshot = snapshot.with_particles(&particles, 0.5).unwrap();
+        let legend = snapshot.field_stats.as_ref().unwrap();
+        assert_eq!(legend.field_name, "speed_m_s");
+        assert_eq!(snapshot.color_domain.range, [10.0, 20.0]);
+        let heads = snapshot.layers.len() as u32;
+        let colors: std::collections::BTreeSet<_> = snapshot
+            .triangles
+            .iter()
+            .filter(|triangle| triangle.layer == heads)
+            .map(|triangle| triangle.color)
+            .collect();
+        assert_eq!(
+            colors,
+            [snapshot.scalar_color(10.0), snapshot.scalar_color(20.0)].into()
+        );
+    }
+
+    #[test]
     fn a_steady_flow_repeats_without_a_jump() {
         let steady = Particles::new(&[trace(0.0, 1.0)], true).unwrap();
         let places = |time: f64| {
@@ -311,6 +517,8 @@ mod tests {
         };
         let [start, end] = steady.span();
         assert_eq!(places(start), places(end));
+        assert_eq!(places(start), places(steady.time(150, 150)));
+        assert_ne!(places(start), places(steady.time(149, 150)));
         assert_eq!(places(start).len(), RELEASES);
         assert_eq!(steady.time(0, 30), start);
         assert!(steady.time(29, 30) < end);

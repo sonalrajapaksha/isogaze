@@ -260,8 +260,12 @@ fn validate_local_filters(filters: &[SavedFilter]) -> Result<(), CliError> {
     Ok(())
 }
 
-pub(super) fn worker() -> Result<(), CliError> {
+pub(super) fn worker(parent_pipe: bool) -> Result<(), CliError> {
     let request: Message = read(io::stdin().lock())?;
+    if parent_pipe {
+        crate::parent_lifetime::on_input_end(|| std::process::exit(1));
+    }
+    crate::parent_lifetime::stop_on_closed_output();
     let response = match request.work {
         _ if request.version != VERSION => Err(error("unsupported partition protocol version")),
         Work::Filter {
@@ -369,19 +373,24 @@ fn attempt(part: &Partition, request: &Message) -> Result<Reply, WorkerFailure> 
     } else {
         Command::new(std::env::current_exe().map_err(interrupted)?)
     };
+    command.arg("partition-worker");
+    if part.ssh.is_none() {
+        command.arg("--parent-pipe");
+    }
     let mut child = command
-        .arg("partition-worker")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .map_err(interrupted)?;
+    let mut lifeline = child.stdin.take();
     let outcome = (|| {
-        let mut stdin = child
-            .stdin
-            .take()
+        let stdin = lifeline
+            .as_mut()
             .ok_or_else(|| error("worker stdin unavailable"))?;
-        write(&mut stdin, request)?;
-        drop(stdin);
+        write(stdin, request)?;
+        if part.ssh.is_some() {
+            drop(lifeline.take());
+        }
         let stdout = child
             .stdout
             .take()

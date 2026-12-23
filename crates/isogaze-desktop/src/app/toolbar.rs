@@ -6,7 +6,7 @@ use super::work_areas::{WorkArea, chart_split_open, toggle_chart_split};
 use super::*;
 use crate::design::{
     Control, ControlKind, ControlState, Icon, ViewportBackground, display_shortcut, icon_button,
-    icon_label_button,
+    icon_label_button, quiet_menu_button,
 };
 
 impl DesktopApp {
@@ -37,7 +37,7 @@ impl DesktopApp {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
 
-                    ui.menu_button("File", |ui| {
+                    quiet_menu_button(ui, "File", |ui| {
                         let shortcut = display_shortcut(&ctx, "Ctrl/Cmd+O");
                         if ui.button(format!("Open… ({shortcut})")).clicked() {
                             self.open_open_modal(&ctx);
@@ -66,7 +66,13 @@ impl DesktopApp {
                             }
                         }
                         ui.separator();
-                        if ui.button("Save picture or video…").clicked() {
+                        if ui
+                            .add_enabled(
+                                self.render_snapshot.is_some(),
+                                egui::Button::new("Save picture or video…"),
+                            )
+                            .clicked()
+                        {
                             self.picture_export.is_open = true;
                             ui.close();
                         }
@@ -143,7 +149,7 @@ impl DesktopApp {
                             self.toggle_command_palette(&ctx);
                         }
 
-                        let panels = ui.menu_button("Panels", |ui| {
+                        let panels = quiet_menu_button(ui, "Panels", |ui| {
                             for area in WorkArea::ALL {
                                 if ui.button(format!("Area: {}", area.label())).clicked() {
                                     self.area_state.active = area;
@@ -330,7 +336,7 @@ impl DesktopApp {
             self.add_default_filter(super::filter_forms::DEFORMED_SHAPE);
         }
 
-        ui.menu_button("Filters", |ui| {
+        quiet_menu_button(ui, "Filters", |ui| {
             for spec in FILTER_CATALOG {
                 let enabled = if spec.id == "streamlines" {
                     can_trace
@@ -454,7 +460,7 @@ impl DesktopApp {
             self.render_dirty = true;
         }
 
-        ui.menu_button("View", |ui| {
+        quiet_menu_button(ui, "View", |ui| {
             if ui.button("Fit view [R]").clicked() {
                 if let Some(snap) = &self.render_snapshot {
                     self.fit_camera_to_radius(snap.radius, true);
@@ -500,6 +506,7 @@ impl DesktopApp {
                     label_accesskit_node(ctx, resp.id, &format!("3D background: {}", bg.label()));
                     if resp.clicked() {
                         self.viewport_background = bg;
+                        bg.save();
                         self.render_dirty = true;
                     }
                 }

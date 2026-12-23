@@ -32,6 +32,18 @@ class Scripting(unittest.TestCase):
             with self.assertRaises(IsogazeError):
                 surface.describe()
 
+    def test_shared_picture_and_movie_defaults(self):
+        with Session(CLI) as session, tempfile.TemporaryDirectory() as temp:
+            source = session.open(CUBE)
+            picture = Path(temp) / "view.png"
+            source.save_picture(picture, width=128, height=96, background="transparent")
+            self.assertEqual(picture.read_bytes()[25], 6)
+            folder = Path(temp) / "orbit"
+            result = source.save_movie(folder, width=128, height=96, frames=3)
+            self.assertEqual(result["frames_per_second"], 30)
+            self.assertEqual(result["size"], [128, 96])
+            self.assertEqual(len(list(folder.glob("frame_*.png"))), 3)
+
     def test_saved_project_and_macro(self):
         with Session(CLI) as session, tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

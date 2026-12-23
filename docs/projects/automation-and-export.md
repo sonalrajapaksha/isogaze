@@ -19,33 +19,48 @@ Use `--log-scale` with a field whose values are positive and vary. A
 constant field, values at or below zero, or invalid range bounds stop the
 export before it writes the output file.
 
-In the desktop, use **Appearance > Save picture or video**. From the command line, use `isogaze picture` and `isogaze movie`. These need no window. The dataset can be a result file or a project. A project is drawn with its filters.
+In the desktop, use **File > Save picture or video**. From the command line, use `isogaze picture` and `isogaze movie`. These need no window. The dataset can be a result file or a project. A project is drawn with its filters.
 
 ```sh
 isogaze picture result.vtu --out view.png --size 3840x2160 --field speed_m_s --background clear
 isogaze picture result.vtu --out inside.png --volume 160 --background dark
 isogaze picture project.json --out still.png --traced --samples 128
-isogaze movie result.vtu --out turn.gif --orbit --frames 72 --fps 24
+isogaze movie result.vtu --out turn.gif --orbit --size 960x540
 isogaze movie series.pvd --out steps --time-steps
 isogaze movie result.vtu --out flow.mp4 --particles velocity_m_s
 ```
 
-A picture is a PNG file with at most 7680 × 4320 pixels. The background can be one color or transparent. The legend, the axes, the volume note and a note on a preview are part of the picture unless they are switched off.
+A picture is a PNG with at most 7680 × 4320 pixels. CLI pictures and
+videos default to 1920 × 1080. Desktop exports default to the current 3D
+view's pixel dimensions. MP4 rounds odd view dimensions up to the next
+even pixel. Exports fit and center the model at the chosen camera angle.
+An orbit holds the same zoom through the turn. Every frame uses at least
+four subpixel samples to smooth model and feature edges.
+
+The default CLI and Python background is the desktop's light neutral
+gray. Use `--background dark` for the dark theme's gray, or choose white,
+black, or a custom hex color. Transparent PNG pictures and PNG sequences
+keep their alpha channel. The legend shows the field, known unit, scale,
+and values. Legend, axes, volume notes, and preview notes can be hidden.
 
 | Video | Shows |
 | --- | --- |
-| Turn around | The camera makes one full turn |
+| Turn around | The camera makes one full turn, in 5 seconds at 30 frames per second by default |
 | Time steps | Each time step once, with the filters of the project or of the desktop view. The color range covers all steps |
-| Moving particles | Particles without mass that start at the inlet, with a tail that shows the last 6 % of the time shown. A longer tail means a faster particle. One time step repeats without a jump, with six releases at equal distances in time. Several time steps give one release that follows the changing flow |
+| Moving particles | Particles without mass travel from the inlet. Color gives speed in m/s using the active map, on a fixed range across the animation. Trails fade with age. The defaults are 5 seconds and 30 frames per second. Steady flow repeats one period of staggered releases. A time series traces one release through the changing flow |
 
-A name that ends in `.gif` gives an animated GIF with at most 256 colors a frame. A name that ends in `.mp4` gives H.264 video. It needs `ffmpeg` on the computer and an even width and height. A name without an ending gives a folder with `frame_00001.png` and so on. When `ffmpeg` is missing or does not start, the command says so and writes nothing.
+A name that ends in `.gif` gives an animated GIF with at most 256 colors a frame. A name that ends in `.mp4` gives H.264 video with tagged BT.709 color. It needs `ffmpeg` on the computer and an even width and height. A name without an ending gives a folder with `frame_00001.png` and so on. When `ffmpeg` is missing or does not start, the command says so and writes nothing.
 
 An existing file is refused unless `--overwrite` or **Replace it if it exists** is given. The result is made beside the destination and moved when it is complete, so a cancelled or failed export leaves the old file. In a folder, only the frames with the same names are replaced. Frames from a longer earlier video stay.
 
 Limits:
 
 - The view centers each time step on its own mesh. A mesh that moves as a whole looks still.
-- Particles use the 9 × 9 grid at the inlet. Other seeds are for streamlines in the desktop.
-- For moving particles, a solid model that is not see-through is drawn at 20 % opacity.
-- A GIF holds times in hundredths of a second, so its speed can differ slightly from the chosen one.
+- The movie seeds a 9 × 9 inlet grid and skips nearly coincident particle
+  heads. The same integration sets the position of each head and its
+  trailing path. Each particle has the same radius, scaled to the model.
+- Particle movies use a neutral shell with feature edges. An opaque solid
+  shell starts at 13% opacity. A manually set opacity is retained.
+- GIF stores delays in hundredths of a second. The exporter distributes
+  rounding across frames, up to an effective 50 frames per second.
 - There is no camera path other than one turn.

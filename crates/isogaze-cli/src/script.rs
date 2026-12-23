@@ -9,7 +9,7 @@ use isogaze_core::{
     execution::{
         AdmittedExecution, ExecutionOutput, estimate_graph_peak_bytes, execute_graph_admitted,
     },
-    export::{ExportProvenance, write_rgb_png},
+    export::{ExportProvenance, OverwritePolicy, write_rgb_png},
     filters::{FIRST_FILTER_ID, FilterChain, SavedFilter},
     formats::{DECODE_RESERVATION, Format, is_extended_vtu, read_mesh, write_dataset},
     graph::{CancellationToken, GraphRevision, Node, NodeId, Operation},
@@ -19,8 +19,8 @@ use isogaze_core::{
     workflow::{open_source_admitted, run_project_file_admitted},
 };
 use isogaze_render::{
-    Camera, ColorMap, Framebuffer, RenderQuality, RenderSnapshot, RepresentationMode,
-    VectorDisplay, render_snapshot,
+    Camera, ColorMap, Painter, PictureRequest, RenderQuality, RenderSnapshot, VectorDisplay,
+    ViewStyle,
 };
 use isogaze_verify::{ReportError, VerificationReport};
 use serde::Deserialize;
@@ -75,6 +75,7 @@ enum Request {
         path: PathBuf,
         width: u32,
         height: u32,
+        background: Option<String>,
     },
     RunProject {
         path: PathBuf,
@@ -243,19 +244,31 @@ impl Session {
                 path,
                 width,
                 height,
+                background,
             } => {
                 let source = self
                     .opened
                     .as_ref()
                     .ok_or_else(|| issue("open a dataset first"))?;
                 let dataset = self.dataset(node)?;
+                let request = PictureRequest {
+                    size: [width as usize, height as usize],
+                    style: ViewStyle {
+                        background: super::picture::background(
+                            background.as_deref().unwrap_or("light"),
+                        )?,
+                        ..ViewStyle::default()
+                    },
+                    ..PictureRequest::default()
+                };
+                request.check().map_err(issue)?;
                 let memory = (dataset.points.len() as u64)
                     .saturating_mul(128)
                     .saturating_add((dataset.cells.types.len() as u64).saturating_mul(1024))
                     .saturating_add(
                         u64::from(width)
                             .saturating_mul(u64::from(height))
-                            .saturating_mul(32),
+                            .saturating_mul(64),
                     );
                 let _lease = self
                     .budgets
@@ -271,9 +284,9 @@ impl Session {
                     dataset.clone(),
                     &source.path,
                     &path,
-                    width,
-                    height,
+                    &request,
                     self.generation,
+                    &self.cancellation,
                 )?;
                 Ok(json!({"path": path}))
             }
@@ -595,13 +608,10 @@ fn picture(
     dataset: Arc<Dataset>,
     source: &Path,
     path: &Path,
-    width: u32,
-    height: u32,
+    request: &PictureRequest,
     generation: u64,
+    cancellation: &CancellationToken,
 ) -> Result<(), CliError> {
-    if !(1..=2048).contains(&width) || !(1..=2048).contains(&height) {
-        return Err(issue("image dimensions must be 1 to 2048 pixels"));
-    }
     let snapshot = RenderSnapshot::build(
         dataset.clone(),
         None,
@@ -614,22 +624,27 @@ fn picture(
     );
     let mut camera = Camera::default();
     camera.reset_to_bounds(snapshot.radius);
-    let mut framebuffer = Framebuffer::new(width as usize, height as usize);
-    render_snapshot(
-        &snapshot,
-        &camera,
-        RepresentationMode::Surface,
-        &mut framebuffer,
-    );
-    write_picture(
-        path,
-        &framebuffer.rgb,
-        width,
-        height,
-        &dataset,
-        source,
-        generation,
-    )
+    camera.frame_picture(&snapshot, request.size, false);
+    let mut painter = Painter::with_processor();
+    let picture = painter
+        .draw(&snapshot, &camera, request, cancellation)
+        .map_err(issue)?;
+    if request.style.background[3] != u8::MAX {
+        return isogaze_render::write_picture(
+            &picture,
+            path,
+            OverwritePolicy::Overwrite,
+            cancellation,
+        )
+        .map_err(issue);
+    }
+    let rgb: Vec<u8> = picture
+        .rgba
+        .chunks_exact(4)
+        .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
+        .collect();
+    let [width, height] = request.size.map(|side| side as u32);
+    write_picture(path, &rgb, width, height, &dataset, source, generation)
 }
 
 pub(super) fn write_picture(

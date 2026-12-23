@@ -151,3 +151,33 @@ data, and a range starting at zero with exit code 2 and no output file.
 A positive nonconstant field produced a PNG. A steady particle animation
 from a copy of posts-demo produced 11 distinct decoded frames in each of
 PNG, GIF, and H.264 MP4 at 640 × 420 and 11 frames per second.
+
+### Export color, framing and the sliced-pipe demo
+
+The MP4 test encodes a frame with the light and dark backgrounds, the
+legend panel, and three Viridis colors. It decodes the H.264 frame back
+to RGB with FFmpeg and checks that every channel at the center of each
+patch differs by at most three levels. The encoder converts to
+limited-range BT.709 and includes the BT.709 matrix, primaries, and
+transfer tags. Chroma is subsampled at sharp color boundaries for
+compatibility with standard H.264 players.
+
+The original orbit used the already-open pipe mesh. VTK and Isogaze
+both measured a center slice of that mesh at 0.00051528365964 m².
+The full pipe gives 0.000999999992549 m² in both programs, within
+8 × 10⁻¹² m² of the 0.001 m² analytic section. The full mesh has
+a straight slice boundary at each end. The export CLI also skipped
+the built-in slice of a saved project, so the earlier movie showed the
+old mesh's jagged open side as supplied. The regression test renders the
+same cube with and without a saved project slice and requires different
+pictures. The new demonstration uses the full pipe with a diametral
+slice and the orbit camera above it.
+
+In the posts demonstration, the decoded background was exactly
+`#CECECE` and ten samples across the legend differed from the source
+PNG by no more than three levels per RGB channel. Both MP4
+demonstrations ran for 150 frames at 30 frames per second. The
+1440 × 810 GIF held its 150 frames for exactly five seconds and was
+8,301,527 bytes. The ray-traced still was 3840 × 2160 at 24 samples per
+pixel. The report checks flat palette colors separately from edges where
+H.264 stores shared chroma samples.

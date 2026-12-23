@@ -47,6 +47,52 @@ impl<'a> TrustState<'a> {
     }
 }
 
+pub fn paint_trust_row(
+    ui: &mut Ui,
+    rect: Rect,
+    state: TrustState<'_>,
+    colors: Palette,
+) -> Response {
+    let text = state.summary();
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let icon_size = 13.0;
+    let pad_x = 12.0;
+    let icon_gap = 6.0;
+    let max_text_width = (rect.width() - pad_x * 2.0 - icon_size - icon_gap).max(40.0);
+    let galley = ui
+        .painter()
+        .layout(text.clone(), font, colors.ink, max_text_width);
+    let response = ui.interact(
+        rect,
+        ui.scope_id().with("viewport_trust_line"),
+        Sense::click(),
+    );
+    let painter = ui.painter();
+    if response.is_pointer_button_down_on() {
+        painter.rect_filled(rect, 0.0, colors.pressed);
+    } else if response.hovered() {
+        painter.rect_filled(rect, 0.0, colors.hover);
+    }
+    painter.hline(rect.x_range(), rect.top(), Stroke::new(1.0, colors.divider));
+    let icon_rect = Rect::from_center_size(
+        pos2(rect.left() + pad_x + icon_size * 0.5, rect.center().y),
+        Vec2::splat(icon_size),
+    );
+    paint_icon(painter, icon_rect, state.icon(), state.tone_color(colors));
+    let text_pos = pos2(
+        icon_rect.right() + icon_gap,
+        rect.center().y - galley.size().y * 0.5,
+    );
+    painter.galley(text_pos, galley, colors.ink);
+    let accessible = format!("Result status: {text}. Click to inspect evidence.");
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &accessible));
+    focus_ring(ui, &response, colors);
+    response
+        .clone()
+        .on_hover_text("Click to inspect mesh, solver, residuals, and verification evidence.");
+    response
+}
+
 pub fn paint_trust_line(
     ui: &mut Ui,
     anchor_right_bottom: Pos2,
@@ -140,26 +186,25 @@ pub fn paint_viewport_handle(ui: &mut Ui, visual: HandleVisual<'_>, colors: Pale
     } else {
         colors.edge
     };
-    let stem = 16.0;
+    let stem = 12.0;
     painter.line_segment(
         [visual.center - dir * stem, visual.center + dir * stem],
-        Stroke::new(1.5, ring_color),
+        Stroke::new(1.0, ring_color),
     );
-    painter.circle_filled(visual.center, 6.0, colors.field);
-    painter.circle_stroke(visual.center, 6.0, Stroke::new(2.0, ring_color));
-    painter.circle_filled(visual.center, 2.0, ring_color);
+    painter.circle_filled(visual.center, 4.5, colors.field);
+    painter.circle_stroke(visual.center, 4.5, Stroke::new(1.5, ring_color));
+    painter.circle_filled(visual.center, 1.5, ring_color);
 
     if !visual.label.is_empty() {
-        let mut font = egui::TextStyle::Monospace.resolve(ui.style());
-        font.size = Metrics::CAPTION;
+        let font = egui::TextStyle::Small.resolve(ui.style());
         let readout = if visual.preview {
             format!("{} · Preview", visual.label)
         } else {
             visual.label.to_owned()
         };
-        let galley = painter.layout_no_wrap(readout.clone(), font, colors.ink);
-        let tag_pos = visual.center + vec2(14.0, -galley.size().y * 0.5 - 4.0);
-        let tag_rect = Rect::from_min_size(tag_pos, galley.size() + vec2(12.0, 6.0));
+        let galley = painter.layout_no_wrap(readout.clone(), font.clone(), colors.ink);
+        let tag_pos = visual.center + vec2(12.0, -galley.size().y * 0.5 - 3.0);
+        let tag_rect = Rect::from_min_size(tag_pos, galley.size() + vec2(10.0, 6.0));
         painter.rect(
             tag_rect,
             Metrics::CORNER,
@@ -178,7 +223,7 @@ pub fn paint_viewport_handle(ui: &mut Ui, visual: HandleVisual<'_>, colors: Pale
             tag_rect.center(),
             Align2::CENTER_CENTER,
             readout,
-            egui::TextStyle::Monospace.resolve(ui.style()),
+            font,
             if visual.preview {
                 colors.caution
             } else {

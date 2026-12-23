@@ -87,6 +87,10 @@ impl PictureRequest {
         Ok(())
     }
 
+    pub fn effective_samples(&self) -> u32 {
+        self.samples.max(4)
+    }
+
     pub fn most_bytes(&self, snapshot: &RenderSnapshot) -> u64 {
         let pixels = (self.size[0] * self.size[1]) as u64;
         let tile = pixels.min((TILE * TILE) as u64);
@@ -194,7 +198,7 @@ impl Painter {
             .moved(part.origin.map(|side| side as f32));
         if let Some(gpu) = &mut self.gpu {
             let mut draw = || -> Result<Option<Vec<u8>>, GpuError> {
-                for sample in 0..request.samples {
+                for sample in 0..request.effective_samples() {
                     if cancellation.is_cancelled() {
                         return Ok(None);
                     }
@@ -224,7 +228,7 @@ impl Painter {
         }
         let mut fb = Framebuffer::new(part.size[0], part.size[1]);
         let mut sums = vec![0.0_f32; 4 * part.size[0] * part.size[1]];
-        for sample in 0..request.samples {
+        for sample in 0..request.effective_samples() {
             if cancellation.is_cancelled() {
                 return Err(PictureError::Cancelled);
             }
@@ -242,7 +246,7 @@ impl Painter {
                 sum[3] += f32::from(alpha);
             }
         }
-        let share = 1.0 / request.samples as f32;
+        let share = 1.0 / request.effective_samples() as f32;
         Ok(straight(
             sums.into_iter()
                 .map(|sum| (sum * share).round() as u8)
@@ -272,7 +276,7 @@ impl Painter {
         let mut still = StillPicture::new(part.size, part.origin);
         let threads = std::thread::available_parallelism().map_or(1, usize::from);
         if let Some((_, model)) = &self.traced {
-            for _ in 0..request.samples {
+            for _ in 0..request.effective_samples() {
                 if !still.add_sample(model, camera, request.size, style, threads, cancellation) {
                     return Err(PictureError::Cancelled);
                 }
@@ -349,7 +353,9 @@ mod tests {
                 let near = |x: usize| i32::from(row[4 * x]);
                 let step = (near(TILE) - near(TILE - 1)).abs();
                 assert!(step < 6, "{step}");
-                rows += usize::from(row[4 * (request.size[0] / 2)] > 40);
+                rows += usize::from(
+                    row[4 * (request.size[0] / 2)].abs_diff(request.style.background[0]) > 20,
+                );
             }
             assert!(rows > 20);
         }
@@ -371,7 +377,7 @@ mod tests {
         let running = CancellationToken::default();
         let mut request = PictureRequest {
             size: [500, 400],
-            samples: 4,
+            samples: 1,
             shows_axes: false,
             shows_legend: false,
             style: ViewStyle {

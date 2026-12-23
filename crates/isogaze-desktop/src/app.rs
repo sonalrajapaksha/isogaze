@@ -472,7 +472,7 @@ impl DesktopApp {
             flow_view: flow_view::FlowView::default(),
             steady_playback: steady_flow::SteadyPlayback::default(),
             representation: RepresentationMode::SurfaceWithEdges,
-            viewport_background: crate::design::ViewportBackground::NeutralGray,
+            viewport_background: crate::design::ViewportBackground::load_saved(),
             show_velocity_glyphs: false,
             cut_open: true,
             contours_inside: true,
@@ -930,8 +930,7 @@ impl DesktopApp {
                     // Mirror shared-core workflow outputs into GraphOutputs so 3D slice/contour
                     // overlays and Inspector reflect the exact committed workflow revision.
                     if let Some(ds) = wf_ds {
-                        let mirrored =
-                            filter_chain::mirrored_outputs(Arc::clone(&ds), &snapshot.output);
+                        let mirrored = snapshot.output.graph_outputs(Arc::clone(&ds));
                         self.committed_outputs = Some(PublishedSnapshot {
                             revision: snapshot.revision,
                             graph_signature: snapshot.graph_signature,
@@ -4676,14 +4675,7 @@ mod tests {
                         }
                     }
                     DockPane::VerificationReport => {
-                        for req in [
-                            "Reload Report",
-                            "Check",
-                            "Verdict",
-                            "Value",
-                            "Limit",
-                            "Reason",
-                        ] {
+                        for req in ["Reload Report", "Check", "Pass", "Value", "Limit", "Reason"] {
                             let found = rects.iter().find(|(t, _)| t.contains(req));
                             assert!(
                                 found.is_some(),
@@ -4957,18 +4949,24 @@ mod tests {
                     },
                 );
             }
-            for text in [
-                drawn_text(|ui| {
-                    let ctx = ui.ctx().clone();
-                    report_panel.ui(ui, &ctx);
-                }),
-                drawn_text(|ui| {
-                    let ctx = ui.ctx().clone();
-                    comparison.ui(ui, &ctx);
-                }),
-            ] {
-                assert_eq!(text.contains("PASS"), plain, "{currency:?}: {text}");
-            }
+            let report_text = drawn_text(|ui| {
+                let ctx = ui.ctx().clone();
+                report_panel.ui(ui, &ctx);
+            });
+            assert_eq!(
+                report_text.contains("Checked, all checks passed"),
+                plain,
+                "{currency:?}: {report_text}"
+            );
+            let comparison_text = drawn_text(|ui| {
+                let ctx = ui.ctx().clone();
+                comparison.ui(ui, &ctx);
+            });
+            assert_eq!(
+                comparison_text.contains("PASS"),
+                plain,
+                "{currency:?}: {comparison_text}"
+            );
         }
     }
 

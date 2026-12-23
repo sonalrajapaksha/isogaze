@@ -15,11 +15,13 @@ use isogaze_core::{
     workflow::{OpenedSource, execute_workflow, open_source_admitted, run_project_file_admitted},
 };
 use isogaze_render::{
-    Camera, CameraMode, ColorMap, ColorTransfer, Lighting, Movie, MovieFormat, Opacities,
-    OpacityCurve, OutlineCache, Painter, Particles, PictureError, PictureRequest, RangeMode,
-    RenderQuality, RenderSnapshot, RepresentationMode, TimeStep, VectorDisplay, ViewStyle,
-    VolumeGrid, VolumeRequest, default_field_choice, find_ffmpeg, opacity_around_particles, orbit,
-    step_at, whole_range, write_picture,
+    Camera, CameraMode, ColorMap, ColorTransfer, DEFAULT_MOVIE_FPS, DEFAULT_MOVIE_SECONDS,
+    Lighting, Movie, MovieFormat, Opacities, OpacityCurve, OutlineCache, Painter, Particles,
+    PictureError, PictureRequest, RangeMode, RenderQuality, RenderSnapshot, RepresentationMode,
+    TimeStep, VectorDisplay, ViewStyle, VolumeGrid, VolumeRequest,
+    appearance::{DARK_VIEWPORT, LIGHT_GRAY_VIEWPORT, LIGHT_VIEWPORT},
+    default_field_choice, find_ffmpeg, opacity_around_particles, orbit, step_at, whole_range,
+    write_picture,
 };
 use serde_json::json;
 
@@ -27,8 +29,6 @@ use crate::{
     CliError, EXIT_CANCELLED, EXIT_RUNTIME_IO, EXIT_UNSUPPORTED, file_formats, parse_f64_arg,
     parse_u32_arg, parse_usize_arg, product_budgets, take_value,
 };
-
-const USUAL_FRAMES: usize = 72;
 
 fn picture_error(error: PictureError) -> CliError {
     let code = match error {
@@ -59,10 +59,15 @@ fn load(path: &str, budgets: &ProductBudgets) -> Result<Loaded, CliError> {
         let (project, source, outputs, admission) =
             run_project_file_admitted(path, 1, true, &CancellationToken::default(), budgets)
                 .map_err(CliError::from_workflow)?;
+        let frames = steps_of(&source);
+        let dataset = frames
+            .get(outputs.frame_index)
+            .ok_or_else(|| CliError::invalid("the project has no selected frame"))?;
+        let graph = outputs.graph_outputs(Arc::clone(&dataset.1));
         return Ok(Loaded {
-            frames: steps_of(&source),
+            frames,
             chosen: outputs.frame_index,
-            outputs: Some(outputs.filters),
+            outputs: Some(graph),
             project: Some((project.project, source)),
             _admission: vec![admission],
         });
@@ -122,9 +127,11 @@ impl Loaded {
         let mut project = project.clone();
         project.selected_frame_index = step;
         project.selected_time = source.frame_time(step);
-        execute_workflow(&project, source, 1, &CancellationToken::default())
-            .map(|outputs| Some(outputs.filters))
-            .map_err(CliError::from_workflow)
+        let outputs = execute_workflow(&project, source, 1, &CancellationToken::default())
+            .map_err(CliError::from_workflow)?;
+        Ok(Some(
+            outputs.graph_outputs(Arc::clone(&self.frames[step].1)),
+        ))
     }
 }
 
@@ -186,12 +193,14 @@ fn share(raw: &str, flag: &str) -> Result<f32, CliError> {
         .ok_or_else(|| CliError::invalid(format!("{flag} needs a number from 0 to 1")))
 }
 
-fn background(raw: &str) -> Result<[u8; 4], CliError> {
+pub(super) fn background(raw: &str) -> Result<[u8; 4], CliError> {
     match raw {
-        "light" => return Ok([255, 253, 248, 255]),
-        "dark" => return Ok([25, 26, 23, 255]),
+        "light" => return Ok(LIGHT_VIEWPORT),
+        "gray" => return Ok(LIGHT_GRAY_VIEWPORT),
+        "dark" => return Ok(DARK_VIEWPORT),
         "white" => return Ok([255; 4]),
-        "clear" => return Ok([0; 4]),
+        "black" => return Ok([0, 0, 0, 255]),
+        "clear" | "transparent" => return Ok([0; 4]),
         _ => {}
     }
     let digits = raw
@@ -199,7 +208,9 @@ fn background(raw: &str) -> Result<[u8; 4], CliError> {
         .filter(|digits| digits.len() == 6 && digits.is_ascii())
         .and_then(|digits| u32::from_str_radix(digits, 16).ok())
         .ok_or_else(|| {
-            CliError::invalid("--background takes light, dark, white, clear, or #rrggbb")
+            CliError::invalid(
+                "--background takes gray, light, dark, white, black, transparent, or #rrggbb",
+            )
         })?;
     let [_, red, green, blue] = digits.to_be_bytes();
     Ok([red, green, blue, 255])
@@ -236,7 +247,6 @@ impl Options {
             source: args[0].clone(),
             out: None,
             request: PictureRequest {
-                size: if is_movie { [960, 720] } else { [1920, 1080] },
                 samples: if is_movie { 4 } else { 16 },
                 style: ViewStyle {
                     background: background("light")?,
@@ -258,7 +268,7 @@ impl Options {
             overwrite: OverwritePolicy::FailIfExists,
             motion: None,
             frames: None,
-            frames_per_second: 24,
+            frames_per_second: DEFAULT_MOVIE_FPS,
         };
         let mut samples = None;
         let mut i = 1;
@@ -395,9 +405,10 @@ impl Options {
         outputs: Option<&GraphOutputs>,
         colors: &ColorTransfer,
         budgets: &ProductBudgets,
+        is_particle_shell: bool,
     ) -> Result<Arc<RenderSnapshot>, CliError> {
         let shown = self.shown_field(dataset)?;
-        if colors.log {
+        if colors.log && !is_particle_shell {
             let range = shown
                 .as_ref()
                 .and_then(|(association, name)| dataset.field(*association, name))
@@ -474,10 +485,9 @@ impl Options {
         }
     }
 
-    fn camera(&self, snapshot: &RenderSnapshot) -> Result<Camera, CliError> {
+    fn camera(&self, snapshot: &RenderSnapshot, turns: bool) -> Result<Camera, CliError> {
         let mut camera = Camera::default();
         camera.reset_to_bounds(snapshot.radius);
-        camera.fit_to_picture(snapshot.radius, self.request.size);
         if self.is_orthographic {
             camera.mode = CameraMode::Orthographic;
         }
@@ -489,7 +499,11 @@ impl Options {
             }
             camera.yaw = yaw.to_radians();
             camera.pitch = pitch.to_radians();
+        }
+        camera.frame_picture(snapshot, self.request.size, turns);
+        if let Some([_, _, zoom]) = self.camera {
             camera.distance /= zoom;
+            camera.center_picture(snapshot, self.request.size);
         }
         Ok(camera)
     }
@@ -528,7 +542,13 @@ pub(super) fn picture(args: &[String]) -> Result<(), CliError> {
         loaded.choose(time)?;
     }
     let (time, dataset) = &loaded.frames[loaded.chosen];
-    let snapshot = options.snapshot(dataset, loaded.outputs.as_ref(), &options.colors, &budgets)?;
+    let snapshot = options.snapshot(
+        dataset,
+        loaded.outputs.as_ref(),
+        &options.colors,
+        &budgets,
+        false,
+    )?;
     let snapshot = options.finish(snapshot);
     let _held = options.reserve(&snapshot, &budgets)?;
     let mut painter = options.painter();
@@ -536,7 +556,7 @@ pub(super) fn picture(args: &[String]) -> Result<(), CliError> {
     let picture = painter
         .draw(
             &snapshot,
-            &options.camera(&snapshot)?,
+            &options.camera(&snapshot, false)?,
             &options.request,
             &running,
         )
@@ -547,7 +567,7 @@ pub(super) fn picture(args: &[String]) -> Result<(), CliError> {
         json!({
             "file": out,
             "size": options.request.size,
-            "samples": options.request.samples,
+            "samples": options.request.effective_samples(),
             "time": time,
             "field": snapshot.active_field.as_ref().map(|(_, name)| name),
             "volume": snapshot.volume.as_ref().map(|volume| volume.grid.label()),
@@ -616,7 +636,9 @@ pub(super) fn movie(args: &[String]) -> Result<(), CliError> {
                 "--time-steps shows each step once, so it takes no --frames",
             ));
         }
-        (_, frames) => frames.unwrap_or(USUAL_FRAMES),
+        (_, frames) => {
+            frames.unwrap_or((DEFAULT_MOVIE_SECONDS * options.frames_per_second) as usize)
+        }
     };
     if matches!(motion, Motion::TimeSteps) && steps < 2 {
         return Err(CliError::invalid("the dataset has only one time step"));
@@ -642,6 +664,12 @@ pub(super) fn movie(args: &[String]) -> Result<(), CliError> {
         }
         _ => None,
     };
+    if let Some(flow) = &flow {
+        options
+            .colors
+            .validate_picture_log(Some(flow.speed_range()))
+            .map_err(CliError::invalid)?;
+    }
     let mut colors = options.colors.clone();
     let shows_time = steps > 1 && !matches!(motion, Motion::Orbit);
     if shows_time && colors.range_mode == RangeMode::Data {
@@ -654,15 +682,38 @@ pub(super) fn movie(args: &[String]) -> Result<(), CliError> {
                 });
     }
     let chosen = &loaded.frames[loaded.chosen].1;
-    let first = options.snapshot(chosen, loaded.outputs.as_ref(), &colors, &budgets)?;
-    let camera = options.camera(&first)?;
+    let mut outlines = OutlineCache::default();
+    let first = options.snapshot(
+        chosen,
+        loaded.outputs.as_ref(),
+        &colors,
+        &budgets,
+        flow.is_some(),
+    )?;
+    let first = if flow.is_some() {
+        first.particle_shell(&mut outlines)
+    } else {
+        first
+    };
+    let camera = options.camera(&first, matches!(motion, Motion::Orbit))?;
     let _held = options.reserve(&first, &budgets)?;
     let still = options.finish(Arc::clone(&first));
     let mut shown = (loaded.chosen, first);
     let mut show_step = |step: usize| -> Result<Arc<RenderSnapshot>, String> {
         if shown.0 != step {
             let snapshot = loaded.outputs_at(step).and_then(|outputs| {
-                options.snapshot(&loaded.frames[step].1, outputs.as_ref(), &colors, &budgets)
+                let snapshot = options.snapshot(
+                    &loaded.frames[step].1,
+                    outputs.as_ref(),
+                    &colors,
+                    &budgets,
+                    flow.is_some(),
+                )?;
+                Ok(if flow.is_some() {
+                    snapshot.particle_shell(&mut outlines)
+                } else {
+                    snapshot
+                })
             });
             shown = (step, snapshot.map_err(|error| error.message)?);
         }
@@ -685,7 +736,11 @@ pub(super) fn movie(args: &[String]) -> Result<(), CliError> {
                     Ok((options.finish(snapshot), camera))
                 }
                 None if shows_time => Ok((options.finish(show_step(frame)?), camera)),
-                None => Ok((Arc::clone(&still), orbit(&camera, frame, frames))),
+                None => {
+                    let mut camera = orbit(&camera, frame, frames);
+                    camera.center_picture(&still, options.request.size);
+                    Ok((Arc::clone(&still), camera))
+                }
             },
             |done| {
                 if done % 10 == 0 || done == frames {

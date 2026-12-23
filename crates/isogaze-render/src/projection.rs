@@ -1,4 +1,4 @@
-use crate::{Camera, CameraMode, cross3, dot3, norm3, sub3};
+use crate::{Camera, CameraMode, RenderSnapshot, cross3, dot3, norm3, sub3};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tile {
@@ -48,7 +48,7 @@ impl Projection {
             near: camera.distance * 0.016,
             far: camera.distance + 8.0 * radius,
             picture,
-            offset: [0.0; 2],
+            offset: std::array::from_fn(|axis| camera.screen_offset[axis] * picture[axis]),
             overlay_scale: camera.distance * 0.32,
             least_edge_offset: camera.distance * 0.000_032,
         }
@@ -132,6 +132,119 @@ impl Projection {
     }
 }
 
+fn frame_points(snapshot: &RenderSnapshot) -> Vec<[f32; 3]> {
+    let mut used = vec![false; snapshot.vertices.len()];
+    for triangle in snapshot
+        .triangles
+        .iter()
+        .filter(|triangle| triangle.opacity > 0)
+    {
+        for vertex in triangle.vertices {
+            used[vertex as usize] = true;
+        }
+    }
+    for edge in snapshot.edges.iter().filter(|edge| edge.opacity > 0) {
+        for vertex in edge.vertices {
+            used[vertex as usize] = true;
+        }
+    }
+    for point in snapshot.points.iter().filter(|point| point.opacity > 0) {
+        used[point.vertex as usize] = true;
+    }
+    snapshot
+        .vertices
+        .iter()
+        .zip(used)
+        .filter_map(|(&point, used)| used.then_some(point))
+        .chain(
+            snapshot
+                .overlay_edges
+                .iter()
+                .flat_map(|edge| [edge.a, edge.b]),
+        )
+        .collect()
+}
+
+fn projected_bounds(projection: &Projection, points: &[[f32; 3]]) -> Option<[[f32; 2]; 2]> {
+    let mut low = [f32::INFINITY; 2];
+    let mut high = [f32::NEG_INFINITY; 2];
+    for &point in points {
+        let [x, y, _] = projection.pixel(point)?;
+        for (axis, value) in [x, y].into_iter().enumerate() {
+            low[axis] = low[axis].min(value);
+            high[axis] = high[axis].max(value);
+        }
+    }
+    (!points.is_empty()).then_some([low, high])
+}
+
+impl Camera {
+    pub fn frame_picture(&mut self, snapshot: &RenderSnapshot, size: [usize; 2], turns: bool) {
+        const FRAME_FRACTION: f32 = 0.84;
+        let points = frame_points(snapshot);
+        let draws = if turns { 24 } else { 1 };
+        let mut distance = snapshot.radius * 0.02;
+        self.screen_offset = [0.0; 2];
+        for step in 0..draws {
+            let mut view = *self;
+            view.yaw += std::f32::consts::TAU * step as f32 / draws as f32;
+            let projection = Projection::new(&view, snapshot.radius, size);
+            let horizontal = projection.focal / (projection.aspect * FRAME_FRACTION);
+            let vertical = projection.focal / FRAME_FRACTION;
+            for &point in &points {
+                let screen = (dot3(point, projection.right).abs() * horizontal)
+                    .max(dot3(point, projection.up).abs() * vertical);
+                let depth = dot3(point, projection.forward);
+                let required = if self.mode == CameraMode::Perspective {
+                    screen - depth
+                } else {
+                    screen
+                };
+                distance = distance.max(required).max(-depth / 0.984);
+            }
+        }
+        if distance.is_finite() && distance > snapshot.radius * 0.02 {
+            self.distance = distance * 1.025;
+        } else {
+            self.fit_to_picture(snapshot.radius, size);
+        }
+        if !turns && points.len() > 1 {
+            let mut near = snapshot.radius * 0.02;
+            let mut far = self.distance;
+            for _ in 0..12 {
+                self.distance = near.midpoint(far);
+                let projection = Projection::new(self, snapshot.radius, size);
+                let inside = projected_bounds(&projection, &points).is_some_and(|[min, max]| {
+                    (0..2).all(|axis| {
+                        max[axis] - min[axis] <= FRAME_FRACTION * projection.picture[axis]
+                    })
+                });
+                if inside {
+                    far = self.distance;
+                } else {
+                    near = self.distance;
+                }
+            }
+            self.distance = far;
+        }
+        self.center_on_points(snapshot.radius, size, &points);
+    }
+
+    pub fn center_picture(&mut self, snapshot: &RenderSnapshot, size: [usize; 2]) {
+        self.center_on_points(snapshot.radius, size, &frame_points(snapshot));
+    }
+
+    fn center_on_points(&mut self, radius: f32, size: [usize; 2], points: &[[f32; 3]]) {
+        self.screen_offset = [0.0; 2];
+        let view = Projection::new(self, radius, size);
+        if let Some([low, high]) = projected_bounds(&view, points) {
+            self.screen_offset = std::array::from_fn(|axis| {
+                0.5 - low[axis].midpoint(high[axis]) / view.picture[axis]
+            });
+        }
+    }
+}
+
 pub fn world_projection(
     camera: &Camera,
     snapshot: &crate::RenderSnapshot,
@@ -152,6 +265,28 @@ pub fn world_projection(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_model_fills_a_centered_frame() {
+        let mesh = crate::outer_faces::tests::box_of_hexahedra([7, 2, 1], 1.0);
+        let parts = crate::smooth::tests::plain(mesh);
+        let size = [1920, 1080];
+        for mode in [CameraMode::Perspective, CameraMode::Orthographic] {
+            let mut camera = Camera {
+                mode,
+                ..Camera::default()
+            };
+            camera.frame_picture(&parts, size, false);
+            let projection = Projection::new(&camera, parts.radius, size);
+            let [low, high] = projected_bounds(&projection, &frame_points(&parts)).unwrap();
+            let mut largest = 0.0_f32;
+            for axis in 0..2 {
+                assert!((low[axis] + high[axis] - size[axis] as f32).abs() < 0.001);
+                largest = largest.max((high[axis] - low[axis]) / size[axis] as f32);
+            }
+            assert!((0.838..=0.841).contains(&largest));
+        }
+    }
 
     #[test]
     fn a_ray_through_a_pixel_reaches_the_point_that_projects_there() {

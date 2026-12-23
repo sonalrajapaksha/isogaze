@@ -45,6 +45,50 @@ fn a_picture_is_written_at_the_asked_size_and_never_replaced_without_leave() {
 }
 
 #[test]
+fn a_saved_project_draws_its_builtin_slice() {
+    let folder = tempfile::tempdir().unwrap();
+    let source = fixture("f-cube.vtu");
+    let project = folder.path().join("slice.json");
+    let created = isogaze(
+        "save-project",
+        &source,
+        &[
+            "--slice-field",
+            "pressure",
+            "--slice-normal",
+            "0,0,1",
+            "--slice-offset",
+            "0.4",
+            "--contour-field",
+            "pressure",
+            "--contour-value",
+            "10000",
+        ],
+        &project,
+    );
+    assert!(created.status.success(), "{}", text(&created));
+
+    let options = [
+        "--processor",
+        "--size",
+        "160x120",
+        "--camera",
+        "65,55,1",
+        "--field",
+        "pressure",
+        "--no-axes",
+        "--no-legend",
+    ];
+    let plain = folder.path().join("plain.png");
+    let sliced = folder.path().join("sliced.png");
+    for (input, output) in [(&source, &plain), (&project, &sliced)] {
+        let result = isogaze("picture", input, &options, output);
+        assert!(result.status.success(), "{}", text(&result));
+    }
+    assert_ne!(fs::read(plain).unwrap(), fs::read(sliced).unwrap());
+}
+
+#[test]
 fn a_volume_names_its_grid() {
     let folder = tempfile::tempdir().unwrap();
     let out = folder.path().join("volume.png");

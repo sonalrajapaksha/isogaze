@@ -2,9 +2,9 @@ use super::{chrome::ui_control, scene::SceneLook, *};
 use crate::design::{ControlKind, Palette};
 use crate::jobs::JobEvent;
 use crate::render::{
-    Lighting, Movie, MovieFormat, Painter, Particles, PictureRequest, RangeMode, TimeStep,
-    default_field_choice, find_ffmpeg, opacity_around_particles, orbit, step_at, whole_range,
-    write_picture,
+    DEFAULT_MOVIE_FPS, DEFAULT_MOVIE_SECONDS, Lighting, Movie, MovieFormat, OutlineCache, Painter,
+    Particles, PictureRequest, RangeMode, TimeStep, default_field_choice, find_ffmpeg,
+    opacity_around_particles, orbit, step_at, whole_range, write_picture,
 };
 use isogaze_core::{graph::CancellationToken, resources::Resources};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -35,6 +35,7 @@ pub(super) enum FileKind {
 pub(super) enum Background {
     AsShown,
     White,
+    Black,
     Clear,
 }
 
@@ -50,6 +51,7 @@ pub(super) struct PictureExport {
     pub(super) subject: Subject,
     pub(super) kind: FileKind,
     pub(super) size: [usize; 2],
+    use_view_size: bool,
     pub(super) background: Background,
     pub(super) shows_legend: bool,
     pub(super) shows_axes: bool,
@@ -70,13 +72,14 @@ impl Default for PictureExport {
             subject: Subject::Picture,
             kind: FileKind::Mp4,
             size: [1920, 1080],
+            use_view_size: true,
             background: Background::AsShown,
             shows_legend: true,
             shows_axes: true,
             is_traced: false,
             samples: 16,
-            seconds: 6.0,
-            frames_per_second: 24,
+            seconds: f64::from(DEFAULT_MOVIE_SECONDS),
+            frames_per_second: DEFAULT_MOVIE_FPS,
             path: String::new(),
             replaces: false,
             running: None,
@@ -186,8 +189,17 @@ impl MovieJob {
         if self.subject == Subject::Particles {
             let opacity = &mut self.look.opacities.source;
             *opacity = opacity_around_particles(*opacity, &self.steps[0].1);
+            if self
+                .look
+                .field
+                .as_ref()
+                .is_none_or(|(_, name)| name != crate::render::PARTICLE_FIELD)
+            {
+                self.look.colors.range_mode = RangeMode::Data;
+            }
         }
         let mut known: Option<(usize, Arc<RenderSnapshot>)> = None;
+        let mut outlines = OutlineCache::default();
         let mut at_step = |step: usize| -> Result<Arc<RenderSnapshot>, String> {
             if let Some((shown, snapshot)) = &known
                 && *shown == step
@@ -195,6 +207,11 @@ impl MovieJob {
                 return Ok(Arc::clone(snapshot));
             }
             let snapshot = self.look.build_step(&self.steps[step].1, cancellation)?;
+            let snapshot = if flow.is_some() {
+                snapshot.particle_shell(&mut outlines)
+            } else {
+                snapshot
+            };
             known = Some((step, Arc::clone(&snapshot)));
             Ok(snapshot)
         };
@@ -212,10 +229,11 @@ impl MovieJob {
                     None if self.subject == Subject::TimeSteps => {
                         Ok((self.finish(at_step(frame)?), self.camera))
                     }
-                    None => Ok((
-                        Arc::clone(&self.snapshot),
-                        orbit(&self.camera, frame, self.frames),
-                    )),
+                    None => {
+                        let mut camera = orbit(&self.camera, frame, self.frames);
+                        camera.center_picture(&self.snapshot, self.request.size);
+                        Ok((Arc::clone(&self.snapshot), camera))
+                    }
                 },
                 |frames| done.store(frames, Ordering::Relaxed),
             )
@@ -253,7 +271,11 @@ impl DesktopApp {
         match export.background {
             Background::AsShown => {}
             Background::White => style.background = [u8::MAX; 4],
+            Background::Black => style.background = [0, 0, 0, 255],
             Background::Clear => style.background = [0; 4],
+        }
+        if export.subject == Subject::Particles {
+            style.representation = crate::render::RepresentationMode::Surface;
         }
         if export.is_traced {
             style.lighting = Lighting {
@@ -261,8 +283,16 @@ impl DesktopApp {
                 shadows: true,
             };
         }
+        let view = self.viewport_raster.physical_size;
+        let mut size = export.size;
+        if export.use_view_size && view.iter().all(|&side| side >= 16) {
+            size = view;
+            if export.subject != Subject::Picture && export.kind == FileKind::Mp4 {
+                size = size.map(|side| side.next_multiple_of(2));
+            }
+        }
         let request = PictureRequest {
-            size: export.size,
+            size,
             style,
             samples: export.samples,
             is_traced: export.is_traced,
@@ -272,9 +302,7 @@ impl DesktopApp {
         request.check().map_err(|error| error.to_string())?;
         let steps = self.time_steps();
         let mut camera = self.camera;
-        let view = self.viewport_raster.physical_size;
-        let shape = |[width, height]: [usize; 2]| width as f32 / height.max(1) as f32;
-        camera.distance *= (shape(view) / shape(export.size)).max(1.0);
+        camera.frame_picture(&snapshot, size, export.subject == Subject::Orbit);
         let frames = export.frames(steps.len());
         let job = MovieJob {
             subject: export.subject,
@@ -367,6 +395,12 @@ impl DesktopApp {
                 .and_then(Path::parent)
                 .unwrap_or(Path::new("."));
             self.picture_export.path = folder.join("isogaze-view.png").display().to_string();
+        }
+        if self.picture_export.use_view_size {
+            let view = self.viewport_raster.physical_size;
+            if view.iter().all(|&side| side >= 16) {
+                self.picture_export.size = view;
+            }
         }
         let steps = self.time.series().map_or(1, |series| series.frames.len());
         let can_flow = self
@@ -515,11 +549,29 @@ impl PictureExport {
         }
         row(ui, "Size", |ui| {
             let most = crate::render::MOST_PICTURE_SIDE;
-            number(ui, "Width", &mut self.size[0], 16..=most, " px");
-            ui.label("×");
-            number(ui, "Height", &mut self.size[1], 16..=most, " px");
+            ui.selectable_value(&mut self.use_view_size, true, "Size of the view");
+            ui.add_enabled_ui(!self.use_view_size, |ui| {
+                number(ui, "Width", &mut self.size[0], 16..=most, " px");
+                ui.label("×");
+                number(ui, "Height", &mut self.size[1], 16..=most, " px");
+            });
             for (name, size) in SIZES {
-                ui.selectable_value(&mut self.size, size, name);
+                if ui
+                    .selectable_label(!self.use_view_size && self.size == size, name)
+                    .clicked()
+                {
+                    self.size = size;
+                    self.use_view_size = false;
+                }
+            }
+            if ui
+                .selectable_label(
+                    !self.use_view_size && !SIZES.iter().any(|(_, size)| *size == self.size),
+                    "Custom",
+                )
+                .clicked()
+            {
+                self.use_view_size = false;
             }
         });
         let can_be_clear = self.subject == Subject::Picture || self.kind == FileKind::Folder;
@@ -530,6 +582,7 @@ impl PictureExport {
             for (background, name) in [
                 (Background::AsShown, "As shown"),
                 (Background::White, "White"),
+                (Background::Black, "Black"),
             ] {
                 ui.selectable_value(&mut self.background, background, name);
             }
@@ -554,7 +607,7 @@ impl PictureExport {
                 ui,
                 "Samples for each pixel",
                 &mut self.samples,
-                1..=1024,
+                4..=1024,
                 " samples",
             );
         });
@@ -590,6 +643,7 @@ mod tests {
     fn pictures_and_movies_are_saved_by_the_worker_and_never_replaced_without_leave() {
         let folder = tempfile::tempdir().unwrap();
         let mut app = opened("time-series/f-time.pvd");
+        app.viewport_raster.physical_size = [132, 84];
         for (subject, kind, name) in [
             (Subject::Picture, FileKind::Mp4, "view.png"),
             (Subject::Orbit, FileKind::Gif, "turn.gif"),
@@ -605,6 +659,7 @@ mod tests {
         assert_eq!(folder.path().join("steps").read_dir().unwrap().count(), 3);
         let path = folder.path().join("view.png");
         let before = std::fs::read(&path).unwrap();
+        assert_eq!(&before[16..24], &[0, 0, 0, 132, 0, 0, 0, 84]);
         asked(&mut app, Subject::Picture, FileKind::Mp4, &path);
         app.picture_export.background = Background::White;
         app.save_picture(egui::Theme::Light).unwrap();

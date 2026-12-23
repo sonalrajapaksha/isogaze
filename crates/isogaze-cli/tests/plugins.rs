@@ -65,7 +65,6 @@ int main(void) {
         )
         .unwrap();
     };
-    fs::write(&plugin, r#"{"version":1,"name":"test-reader","executable":"reader","kind":"reader","parameters":{"secret":"string"},"timeout_ms":500,"memory_mib":256}"#).unwrap();
     let command = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_isogaze"))
             .env("ISOGAZE_PLUGIN_ROOT", root.join("registry"))
@@ -74,6 +73,24 @@ int main(void) {
             .output()
             .unwrap()
     };
+    let install = |name: &str, timeout_ms: u64| {
+        let manifest = serde_json::json!({
+            "version": 1,
+            "name": name,
+            "executable": "reader",
+            "kind": "reader",
+            "parameters": {"secret": "string"},
+            "timeout_ms": timeout_ms,
+            "memory_mib": 256,
+        });
+        fs::write(&plugin, manifest.to_string()).unwrap();
+        let result = command(&["install", plugin.to_str().unwrap()]);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    };
     let fixture = [
         "run",
         "test-reader",
@@ -81,11 +98,7 @@ int main(void) {
         output.to_str().unwrap(),
         params.to_str().unwrap(),
     ];
-    assert!(
-        command(&["install", plugin.to_str().unwrap()])
-            .status
-            .success()
-    );
+    install("test-reader", 60_000);
     parameters(serde_json::json!(private));
     assert!(!command(&fixture).status.success());
     assert!(command(&["enable", "test-reader"]).status.success());
@@ -99,10 +112,21 @@ int main(void) {
         String::from_utf8_lossy(&result.stderr)
     );
     assert!(output.is_file());
-    parameters(serde_json::json!(root.join("wait").join("outside")));
-    let timeout = command(&fixture);
-    assert!(!timeout.status.success());
-    assert!(String::from_utf8_lossy(&timeout.stderr).contains("time limit"));
     assert!(command(&["disable", "test-reader"]).status.success());
     assert!(!command(&fixture).status.success());
+
+    install("time-limited-reader", 500);
+    assert!(command(&["enable", "time-limited-reader"]).status.success());
+    parameters(serde_json::json!(root.join("wait").join("outside")));
+    let unfinished = root.join("unfinished.vtu");
+    let timeout = command(&[
+        "run",
+        "time-limited-reader",
+        input.to_str().unwrap(),
+        unfinished.to_str().unwrap(),
+        params.to_str().unwrap(),
+    ]);
+    assert!(!timeout.status.success());
+    assert!(String::from_utf8_lossy(&timeout.stderr).contains("time limit"));
+    assert!(!unfinished.exists());
 }
