@@ -16,7 +16,7 @@ use isogaze_core::relink::{
 use isogaze_core::safe_open::{
     InputResolution, SafeOpenError, SafeOpenOptions, SafeOpenReport, safe_open,
 };
-use isogaze_core::sidecar::write_atomic;
+use isogaze_core::sidecar::{was_replaced, write_atomic};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -530,16 +530,14 @@ pub fn relink_pipeline_input(
             project
                 .extensions
                 .insert(PIPELINE_EXTENSION, &updated_json)?;
-            append_relink(
+            let invalidated_stages = record_relink(
                 project_path,
                 &project,
-                input.as_str(),
+                input,
                 &previous_path,
                 &new_rel,
                 content_changed,
             )?;
-            checkpoint_atomic(project_path, &project)?;
-            let invalidated_stages = invalidate_if_changed(&store_path, input, content_changed)?;
             Ok(PipelineRelinkOutcome {
                 input,
                 previous_path,
@@ -576,16 +574,14 @@ pub fn relink_pipeline_input(
             project
                 .extensions
                 .insert(PIPELINE_EXTENSION, &updated_json)?;
-            append_relink(
+            let invalidated_stages = record_relink(
                 project_path,
                 &project,
-                input.as_str(),
+                input,
                 &previous_path,
                 &new_rel,
                 content_changed,
             )?;
-            checkpoint_atomic(project_path, &project)?;
-            let invalidated_stages = invalidate_if_changed(&store_path, input, content_changed)?;
             Ok(PipelineRelinkOutcome {
                 input,
                 previous_path,
@@ -655,22 +651,27 @@ pub fn relink_pipeline_input(
             mesh_val["geometry"] = serde_json::Value::String(new_rel.clone());
             let updated_mesh = serde_json::to_string_pretty(&mesh_val)
                 .map_err(|err| PipelineDurabilityError::InvalidPipeline(err.to_string()))?;
-            write_atomic(&mesh_path, updated_mesh.as_bytes()).map_err(|source| {
-                PipelineDurabilityError::Io {
-                    path: mesh_path.clone(),
-                    source,
-                }
-            })?;
-            append_relink(
+            let written = write_atomic(&mesh_path, updated_mesh.as_bytes()).map_err(|source| {
+                let replaced = was_replaced(&source);
+                let path = mesh_path.clone();
+                (replaced, PipelineDurabilityError::Io { path, source })
+            });
+            let unsynced = match written {
+                Err((false, error)) => return Err(error),
+                Err((true, error)) => Some(error),
+                Ok(()) => None,
+            };
+            let invalidated_stages = record_relink(
                 project_path,
                 &project,
-                input.as_str(),
+                input,
                 &previous_path,
                 &new_rel,
                 content_changed,
             )?;
-            checkpoint_atomic(project_path, &project)?;
-            let invalidated_stages = invalidate_if_changed(&store_path, input, content_changed)?;
+            if let Some(error) = unsynced {
+                return Err(error);
+            }
             Ok(PipelineRelinkOutcome {
                 input,
                 previous_path,
@@ -762,11 +763,37 @@ fn finish_interrupted_approvals(
     project_path: &Path,
 ) -> Result<Vec<DecidedProposal>, PipelineDurabilityError> {
     let proposals = ProposalStore::new(project_path)?;
-    if proposals.interrupted()?.is_empty() {
+    if !proposals.has_unfinished()? {
         return Ok(Vec::new());
     }
     let store = StageStore::open(&StageStore::path_for(project_path))?;
     Ok(proposals.recover(&store)?)
+}
+
+fn record_relink(
+    project_path: &Path,
+    project: &PreviewProject,
+    input: PipelineInputKind,
+    previous_path: &str,
+    new_path: &str,
+    content_changed: bool,
+) -> Result<Vec<StageName>, PipelineDurabilityError> {
+    append_relink(
+        project_path,
+        project,
+        input.as_str(),
+        previous_path,
+        new_path,
+        content_changed,
+    )?;
+    let unsynced = match checkpoint_atomic(project_path, project) {
+        Ok(_) => None,
+        Err(error @ JournalError::ManifestNotSynced(_)) => Some(error),
+        Err(error) => return Err(error.into()),
+    };
+    let store_path = StageStore::path_for(project_path);
+    let invalidated = invalidate_if_changed(&store_path, input, content_changed)?;
+    unsynced.map_or(Ok(invalidated), |error| Err(error.into()))
 }
 
 fn accepted_geometry_sha256(

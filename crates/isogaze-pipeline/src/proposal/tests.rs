@@ -947,3 +947,156 @@ fn proposal_ids_cannot_name_another_file() {
     }
     assert_eq!("p-12345".parse::<ProposalId>().unwrap().number(), 12345);
 }
+
+#[cfg(unix)]
+fn with_mode<T>(path: &Path, mode: u32, work: impl FnOnce() -> T) -> T {
+    use std::os::unix::fs::PermissionsExt;
+    let set = |mode| fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    set(mode);
+    let result = work();
+    set(0o700);
+    result
+}
+
+#[cfg(unix)]
+fn half_resolved() -> (Fixture, Proposal, [String; 3], ProposalError) {
+    let fixture = Fixture::new();
+    let before = fixture.design();
+    let proposal = fixture.submit(resize()).unwrap();
+    fixture.interrupt(&proposal, 3);
+    let approved = fixture.design();
+    fixture.write(0, &before[0]);
+    fixture.write(2, "edited by hand");
+    fixture.conflict();
+    let conflict = fixture.store.conflict(&proposal.id).unwrap();
+    drop(ProjectLock::try_acquire(&fixture.store.manifest).unwrap());
+    let error = with_mode(fixture.root.path(), 0o500, || {
+        fixture
+            .store
+            .resolve(&conflict, KeptVersion::Approved, "B. Engineer", "Checked")
+            .unwrap_err()
+    });
+    assert_eq!(
+        fixture.design(),
+        [
+            approved[0].clone(),
+            approved[1].clone(),
+            "edited by hand".into()
+        ],
+        "{error}"
+    );
+    (fixture, proposal, approved, error)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_choice_that_was_cut_short_is_finished_as_the_engineer_chose() {
+    let (fixture, _, approved, error) = half_resolved();
+    assert_eq!(fixture.recover()[0].name(), "applied");
+    assert_eq!(fixture.design(), approved);
+    fixture.require_nothing_staged();
+    assert!(
+        matches!(error, ProposalError::Interrupted { .. }),
+        "{error}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_edit_after_a_choice_was_cut_short_needs_a_new_choice() {
+    for choice in [KeptVersion::Current, KeptVersion::Approved] {
+        let (fixture, proposal, approved, _) = half_resolved();
+        fixture.write(2, "edited again");
+        let found = fixture.design();
+        fixture.conflict();
+        assert_eq!(fixture.design(), found);
+        let conflict = fixture.store.conflict(&proposal.id).unwrap();
+        fixture
+            .store
+            .resolve(&conflict, choice, "B. Engineer", "Checked again")
+            .unwrap();
+        let expected = match choice {
+            KeptVersion::Current => &found,
+            KeptVersion::Approved => &approved,
+        };
+        assert_eq!(&fixture.design(), expected);
+        assert_eq!(fixture.recover(), []);
+    }
+}
+
+#[test]
+fn a_decision_that_reached_the_journal_is_not_repeated_after_a_crash() {
+    let fixture = Fixture::new();
+    let first = fixture.submit(resize()).unwrap();
+    fixture.approve(&first).unwrap();
+    let journal = fixture.journal();
+    let mut record = fixture.store.record(&first.id).unwrap();
+    record.unjournaled = true;
+    fixture.store.save(&record).unwrap();
+    assert_eq!(fixture.recover(), []);
+    assert_eq!(fixture.journal(), journal);
+    assert!(!fixture.store.record(&first.id).unwrap().unjournaled);
+}
+
+#[test]
+fn a_decision_reports_the_other_approval_that_it_finished() {
+    let fixture = Fixture::new();
+    let interrupted = fixture.submit(resize()).unwrap();
+    let other = fixture.submit(vec![velocity(0.002, 0.001)]).unwrap();
+    fixture.interrupt(&interrupted, 1);
+    let rejected = fixture
+        .store
+        .reject(&other, "A. Engineer", "Not needed")
+        .unwrap();
+    let warnings = rejected.warnings.join("\n");
+    assert!(warnings.contains("p-0001: applied"), "{warnings}");
+}
+
+#[test]
+fn a_conflict_of_another_approval_refuses_the_decision_in_the_journal() {
+    let (fixture, _, _, _) = edited_on_both_sides();
+    let other = Fixture::new();
+    let pending = other.submit(vec![velocity(0.002, 0.001)]).unwrap();
+    let mut record = other.store.record(&pending.id).unwrap();
+    record.proposal.id = ProposalId::numbered(2);
+    fixture.store.save(&record).unwrap();
+    let error = fixture.approve(&record.proposal).unwrap_err();
+    assert!(matches!(error, ProposalError::Conflict { .. }), "{error}");
+    assert_eq!(fixture.journal().last().unwrap().1, "refused");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_command_in_a_conflict_works_for_any_project_path() {
+    let project = PathBuf::from("/work/Anna's $HOME pump/project.json");
+    let text = ProposalError::Conflict {
+        id: ProposalId::numbered(1),
+        project: project.clone(),
+        inputs: String::new(),
+    }
+    .to_string();
+    let command = text.split('`').nth(1).unwrap();
+    let printed = std::process::Command::new("/bin/sh")
+        .args(["-c", &command.replace("isogaze", "printf '%s\\n'")])
+        .output()
+        .unwrap();
+    let words = String::from_utf8(printed.stdout).unwrap();
+    assert_eq!(words.lines().nth(2), project.to_str(), "{words}");
+}
+
+#[test]
+fn project_recovery_adds_a_decision_that_missed_the_journal() {
+    let fixture = Fixture::new();
+    let proposal = fixture.submit(resize()).unwrap();
+    let mut record = fixture.store.record(&proposal.id).unwrap();
+    record.proposal.status = ProposalState::Rejected {
+        decision: decision("A. Engineer", Some("Because")).unwrap(),
+    };
+    record.unjournaled = true;
+    fixture.store.save(&record).unwrap();
+    crate::recover_pipeline_project(&fixture.store.manifest, &[]).unwrap();
+    assert_eq!(
+        fixture.journal(),
+        [("proposal_recover".into(), "rejected".into())]
+    );
+}

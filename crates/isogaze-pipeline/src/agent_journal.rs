@@ -75,6 +75,10 @@ impl AgentJournal {
         })
     }
 
+    pub(crate) fn sync(&self) -> io::Result<()> {
+        self.0.sync_all()
+    }
+
     pub fn read_tail(project: &Path, limit: usize) -> io::Result<JournalTail> {
         let mut file = match open_regular(OpenOptions::new().read(true), &Self::path_for(project)) {
             Ok(file) => file,

@@ -18,7 +18,7 @@ use isogaze_core::{
     project_lock::ProjectLock,
     sidecar::{
         keep_copy, open_regular, read_regular, require_regular_or_missing, sync_directory,
-        write_atomic,
+        sync_replaced, write_atomic,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -66,6 +66,22 @@ struct Record {
     rewrites: Option<Vec<Rewrite>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     unjournaled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    approved_over: Option<Vec<ConflictInput>>,
+}
+
+impl DecidedProposal {
+    fn after(mut self, earlier: Vec<Self>) -> Self {
+        for other in earlier {
+            self.warnings.push(format!(
+                "Finished the interrupted decision on proposal {}: {}",
+                other.proposal.id,
+                other.proposal.status.name()
+            ));
+            self.warnings.extend(other.warnings);
+        }
+        self
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,7 +129,8 @@ impl Audit {
             "decision": decision,
         });
         entry[key] = detail;
-        self.journal.append(entry)
+        self.journal.append(entry)?;
+        self.journal.sync()
     }
 }
 
@@ -247,6 +264,7 @@ impl ProposalStore {
                 proposal: proposal.clone(),
                 rewrites: None,
                 unjournaled: false,
+                approved_over: None,
             })?;
             match staged.persist_noclobber(self.file(&proposal.id)) {
                 Ok(_) => break,
@@ -256,7 +274,7 @@ impl ProposalStore {
                 Err(error) => return Err(error.error.into()),
             }
         }
-        sync_directory(&self.root)?;
+        sync_replaced(&self.file(&proposal.id))?;
         Ok(proposal)
     }
 
@@ -277,7 +295,7 @@ impl ProposalStore {
                 settle_pending_edit(project.project_path())?;
                 let _running = self.lock()?;
                 let _writing = self.writing()?;
-                self.recover_exclusively()?;
+                let earlier = self.recover_exclusively()?;
                 let mut record = self.pending(&reviewed.id)?;
                 if record.proposal != *reviewed {
                     return Err(ProposalError::ReviewedAnother(reviewed.id.clone()));
@@ -317,7 +335,7 @@ impl ProposalStore {
                         id: reviewed.id.clone(),
                         cause: cause.clone(),
                     }),
-                    _ => Ok(decided),
+                    _ => Ok(decided.after(earlier)),
                 }
             },
         )
@@ -339,13 +357,13 @@ impl ProposalStore {
                 let _project = ProjectLock::try_acquire(&self.manifest)?;
                 let _running = self.lock()?;
                 let _writing = self.writing()?;
-                self.recover_exclusively()?;
+                let earlier = self.recover_exclusively()?;
                 let mut record = self.pending(&reviewed.id)?;
                 if record.proposal != *reviewed {
                     return Err(ProposalError::ReviewedAnother(reviewed.id.clone()));
                 }
                 record.proposal.status = ProposalState::Rejected { decision };
-                self.conclude(record, audit)
+                Ok(self.conclude(record, audit)?.after(earlier))
             },
         )
     }
@@ -354,6 +372,15 @@ impl ProposalStore {
         let mut proposals = self.readable()?;
         proposals.retain(is_approved);
         Ok(proposals)
+    }
+
+    pub(crate) fn has_unfinished(&self) -> Result<bool, ProposalError> {
+        for proposal in self.readable()? {
+            if is_approved(&proposal) || self.record(&proposal.id)?.unjournaled {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub fn recover(&self, _lock: &StageStore) -> Result<Vec<DecidedProposal>, ProposalError> {
@@ -368,9 +395,14 @@ impl ProposalStore {
         self.remove_abandoned_staging()?;
         let mut finished = Vec::new();
         for proposal in self.readable()? {
-            let record = self.record(&proposal.id)?;
+            let mut record = self.record(&proposal.id)?;
             let approved = is_approved(&proposal);
             if !approved && !record.unjournaled {
+                continue;
+            }
+            if !approved && self.is_journaled(&proposal) {
+                record.unjournaled = false;
+                self.save(&record)?;
                 continue;
             }
             let mut audit = Audit::open(&self.manifest, ProposalAction::Recover, &proposal.id)
@@ -378,10 +410,26 @@ impl ProposalStore {
             if approved {
                 finished.push(self.finish(record, &mut audit)?);
             } else {
-                self.journal_outcome(record, &mut audit);
+                let decided = self.journal_outcome(record, &mut audit);
+                if !decided.warnings.is_empty() {
+                    finished.push(decided);
+                }
             }
         }
         Ok(finished)
+    }
+
+    fn is_journaled(&self, proposal: &Proposal) -> bool {
+        AgentJournal::read_tail(&self.manifest, usize::MAX).is_ok_and(|tail| {
+            tail.entries.iter().any(|entry| {
+                entry.proposal_id.as_deref() == Some(proposal.id.as_str())
+                    && entry.decision == proposal.status.name()
+                    && entry
+                        .summary
+                        .as_ref()
+                        .is_some_and(|summary| summary["state"] == json!(proposal.status))
+            })
+        })
     }
 
     pub(crate) fn replaced_after(&self, document: DesignDocument, sha256: &str) -> bool {
@@ -430,7 +478,12 @@ impl ProposalStore {
             .map_err(ProposalError::Journal)?;
         decide(&mut audit).inspect_err(|error| {
             let decision = match error {
-                ProposalError::Interrupted { .. } | ProposalError::Conflict { .. } => "interrupted",
+                ProposalError::Interrupted { id: stopped, .. }
+                | ProposalError::Conflict { id: stopped, .. }
+                    if stopped == id =>
+                {
+                    "interrupted"
+                }
                 _ => "refused",
             };
             let _ = audit.record(decision, "summary", json!({"message":error.to_string()}));
@@ -444,7 +497,11 @@ impl ProposalStore {
     ) -> Result<DecidedProposal, ProposalError> {
         let id = record.proposal.id.clone();
         let rewrites = record.rewrites.take().unwrap_or_default();
-        self.write_design(&id, &rewrites)
+        let written = match record.approved_over.take() {
+            Some(reviewed) => self.write_approved(&id, &rewrites, &reviewed),
+            None => self.write_design(&id, &rewrites),
+        };
+        written
             .and_then(|cause| {
                 let decision = approval_decision(&record)?;
                 record.proposal.status = match cause {
@@ -535,6 +592,25 @@ impl ProposalStore {
         }
     }
 
+    fn write_approved(
+        &self,
+        id: &ProposalId,
+        rewrites: &[Rewrite],
+        reviewed: &[ConflictInput],
+    ) -> Result<Option<String>, ProposalError> {
+        let targets = self.targets(id, rewrites)?;
+        if !still_reviewed(id, &targets, reviewed)? {
+            return Err(self.keep_conflict(id, &targets)?);
+        }
+        for target in targets
+            .iter()
+            .filter(|target| target.state != InputState::HoldsApproval)
+        {
+            write_atomic(&target.path, target.rewrite.after.as_bytes())?;
+        }
+        Ok(None)
+    }
+
     fn keep_conflict(
         &self,
         id: &ProposalId,
@@ -562,7 +638,11 @@ impl ProposalStore {
             });
         }
         let targets = self.targets(id, record.rewrites.as_deref().unwrap_or_default())?;
-        if !matches!(Outcome::of(&targets), Outcome::Conflict) {
+        let undecided = match &record.approved_over {
+            Some(reviewed) => !still_reviewed(id, &targets, reviewed)?,
+            None => matches!(Outcome::of(&targets), Outcome::Conflict),
+        };
+        if !undecided {
             return Err(ProposalError::Invalid(format!(
                 "the approval of proposal {id} has no conflict, so `isogaze project recover` finishes it"
             )));
@@ -593,31 +673,32 @@ impl ProposalStore {
                     return Err(ProposalError::ReviewedAnother(id.clone()));
                 }
                 let mut record = self.record(id)?;
-                let rewrites = record.rewrites.take().unwrap_or_default();
-                let mut targets = self.targets(id, &rewrites)?;
+                let targets = self.targets(id, record.rewrites.as_deref().unwrap_or_default())?;
                 keep_versions(id, &targets, keep == KeptVersion::Current)?;
-                let decision = approval_decision(&record)?;
-                record.proposal.status = match keep {
-                    KeptVersion::Current => ProposalState::Abandoned {
-                        decision,
-                        cause: format!(
-                            "{} kept the current files: {}",
-                            resolution.engineer,
-                            resolution.reason.unwrap_or_default()
-                        ),
-                    },
-                    KeptVersion::Approved => {
-                        targets.sort_by_key(|target| target.replaced);
-                        for target in targets
-                            .iter()
-                            .filter(|target| target.state != InputState::HoldsApproval)
-                        {
-                            write_atomic(&target.path, target.rewrite.after.as_bytes())?;
-                        }
-                        ProposalState::Applied { decision }
+                match keep {
+                    KeptVersion::Current => {
+                        record.proposal.status = ProposalState::Abandoned {
+                            decision: approval_decision(&record)?,
+                            cause: format!(
+                                "{} kept the current files: {}",
+                                resolution.engineer,
+                                resolution.reason.unwrap_or_default()
+                            ),
+                        };
+                        record.rewrites = None;
+                        record.approved_over = None;
+                        self.conclude(record, audit)
                     }
-                };
-                self.conclude(record, audit)
+                    KeptVersion::Approved => {
+                        record.approved_over = Some(reviewed.inputs.clone());
+                        self.save(&record)
+                            .map_err(|error| ProposalError::Interrupted {
+                                id: id.clone(),
+                                cause: error.to_string(),
+                            })?;
+                        self.finish(record, audit)
+                    }
+                }
             },
         )
     }
@@ -728,7 +809,11 @@ impl ProposalStore {
         if record.version != RECORD_VERSION {
             return Err(self.damaged(&name, "its version is not supported"));
         }
-        if record.proposal.id != *id || record.rewrites.is_some() != is_approved(&record.proposal) {
+        let approved = is_approved(&record.proposal);
+        if record.proposal.id != *id
+            || record.rewrites.is_some() != approved
+            || (record.approved_over.is_some() && !approved)
+        {
             return Err(self.damaged(&name, "its content contradicts its name or state"));
         }
         let inputs = record.proposal.inputs.iter().map(|input| &input.path);
@@ -747,10 +832,9 @@ impl ProposalStore {
         let file = self.file(&record.proposal.id);
         require_regular_or_missing(&file)?;
         self.stage(record)?
-            .persist(file)
+            .persist(&file)
             .map_err(|error| error.error)?;
-        sync_directory(&self.root)?;
-        Ok(())
+        Ok(sync_replaced(&file)?)
     }
 
     fn stage(&self, record: &Record) -> Result<tempfile::NamedTempFile, ProposalError> {
@@ -892,6 +976,20 @@ fn roll_back_design(targets: &[Target]) -> Result<bool, ProposalError> {
         rename(&target.staged, &target.path)?;
     }
     Ok(true)
+}
+
+fn still_reviewed(
+    id: &ProposalId,
+    targets: &[Target],
+    reviewed: &[ConflictInput],
+) -> Result<bool, ProposalError> {
+    let current = describe_conflict(id, targets)?.inputs;
+    Ok(current.iter().all(|input| {
+        input.state == InputState::HoldsApproval
+            || reviewed
+                .iter()
+                .any(|seen| seen.path == input.path && seen.sha256 == input.sha256)
+    }))
 }
 
 fn describe_conflict(
