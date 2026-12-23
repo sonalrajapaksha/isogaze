@@ -167,35 +167,43 @@ fn draw_report(
         .map(|check| {
             let pair = summary_measurement(check);
             let limits = threshold_lines(&check.thresholds);
-            let (value, limit, unit) = if let Some((measurement, limit, direction)) = pair {
-                (
-                    measurement
-                        .value
-                        .map_or_else(|| "—".into(), |value| compact_number(value, &[limit])),
-                    format!("{} {}", direction.mark(), number(limit)),
-                    clean(&measurement.unit),
-                )
-            } else {
-                let count = check
-                    .outcome
-                    .evidence
-                    .iter()
-                    .filter(|item| item.value.is_some())
-                    .count();
-                (
-                    if count == 0 {
-                        "—".into()
-                    } else {
-                        format!("{count} measured")
-                    },
-                    if limits.len() == 1 {
-                        limits[0].chars().take(40).collect()
-                    } else {
-                        format!("{} limits", limits.len())
-                    },
-                    "—".into(),
-                )
-            };
+            let (value, limit, unit, limit_detail) =
+                if let Some((measurement, limit, direction)) = pair {
+                    let (value, bound) = display_pair(measurement.value.unwrap_or(limit), limit);
+                    (
+                        value,
+                        format!("{} {bound}", direction.mark()),
+                        clean(&measurement.unit),
+                        format!(
+                            "{} {} {}\n{}",
+                            direction.mark(),
+                            number(limit),
+                            clean(&measurement.unit),
+                            limits.join("\n")
+                        ),
+                    )
+                } else {
+                    let count = check
+                        .outcome
+                        .evidence
+                        .iter()
+                        .filter(|item| item.value.is_some())
+                        .count();
+                    (
+                        if count == 0 {
+                            "—".into()
+                        } else {
+                            format!("{count} measured")
+                        },
+                        if limits.len() == 1 {
+                            limits[0].chars().take(40).collect()
+                        } else {
+                            format!("{} limits", limits.len())
+                        },
+                        "—".into(),
+                        limits.join("\n"),
+                    )
+                };
             let value =
                 ReviewCell::text(value).detail(evidence_lines(&check.outcome.evidence).join("\n"));
             let reason = clean(&check.outcome.reason);
@@ -211,7 +219,7 @@ fn draw_report(
                     .detail(check_accessible_label(check, currency))
                     .emphasis(),
                 value,
-                ReviewCell::text(limit).detail(limits.join("\n")),
+                ReviewCell::text(limit).detail(limit_detail),
                 ReviewCell::text(unit),
                 ReviewCell::text(summary).detail(reason),
                 ReviewCell::text(short_verdict(check.outcome.verdict, currency))
@@ -425,6 +433,13 @@ fn summary_measurement(check: &ReportCheck) -> Option<(&Evidence, f64, LimitDire
     (limit.is_finite() && matches_verdict).then_some((measurement, limit, direction))
 }
 
+fn display_pair(value: f64, limit: f64) -> (String, String) {
+    let value_label = compact_number(value, &[limit]);
+    let shown_value = value_label.parse().unwrap_or(value);
+    let limit_label = compact_number(limit, &[value, shown_value]);
+    (value_label, limit_label)
+}
+
 fn numeric_limits(thresholds: &Value) -> Vec<f64> {
     fn collect(value: &Value, limits: &mut Vec<f64>) {
         match value {
@@ -574,6 +589,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn compact_bounds_never_make_an_unequal_pair_look_equal() {
+        for (value, limit) in [
+            (0.9999999999, 1.0),
+            (1.0000000001, 1.0),
+            (0.001, 0.0009999999999999992),
+        ] {
+            let (shown_value, shown_limit) = display_pair(value, limit);
+            let shown_value = shown_value.parse::<f64>().unwrap();
+            let shown_limit = shown_limit.parse::<f64>().unwrap();
+            assert_eq!(
+                value.partial_cmp(&limit),
+                shown_value.partial_cmp(&shown_limit)
+            );
+        }
+        assert_eq!(
+            display_pair(1.7642577372983763e-6, 0.0009999999999999992),
+            ("1.76426e-6".into(), "0.001".into())
+        );
+    }
+
+    #[test]
     fn both_solvers_have_an_explicit_policy_for_every_check_and_version() {
         use isogaze_verify::*;
         let mut kinds_seen = [false; 2];
@@ -659,9 +695,12 @@ mod tests {
                 );
                 if let Some((evidence, threshold, direction)) = summary_measurement(&check) {
                     let full_value = evidence.value.unwrap();
-                    let shown_value = compact_number(full_value, &[threshold]).parse().unwrap();
+                    let (shown_value, shown_threshold) = display_pair(full_value, threshold);
                     assert_eq!(
-                        direction.accepts(shown_value, threshold),
+                        direction.accepts(
+                            shown_value.parse().unwrap(),
+                            shown_threshold.parse().unwrap()
+                        ),
                         check.outcome.verdict == Verdict::Pass,
                         "{}",
                         check.id
