@@ -68,7 +68,7 @@ const PYRAMID: CellShape = CellShape {
     ],
 };
 
-fn cell_shape(cell_type: u8) -> Option<&'static CellShape> {
+pub(super) fn cell_shape(cell_type: u8) -> Option<&'static CellShape> {
     match cell_type {
         VTK_TETRA => Some(&TETRA),
         VTK_HEXAHEDRON => Some(&HEXAHEDRON),

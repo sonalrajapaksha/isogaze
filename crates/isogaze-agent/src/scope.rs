@@ -214,6 +214,7 @@ impl ScopedProject {
             ToolArgs::Threshold(args) => (&mut args.path, None),
             ToolArgs::Probe(args) => (&mut args.path, None),
             ToolArgs::Surface(args) => (&mut args.path, None),
+            ToolArgs::Chain(args) => (&mut args.path, None),
             ToolArgs::History(args) => (&mut args.path, None),
             ToolArgs::Solve(args) => {
                 self.allow_process("solver")?;

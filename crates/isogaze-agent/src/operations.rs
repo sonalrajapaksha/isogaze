@@ -10,7 +10,9 @@ use isogaze_core::{
     adapter::{AdapterConfig, AdapterFormat, AdapterRequest, inspect_adapter, read_adapter},
     admission::{ProductBudgets, SourceAdmission, SourceEstimate},
     catalog::{VtuCatalog, catalog_vtu_ascii},
-    execution::{ExecutionOutput, estimate_graph_peak_bytes, execute_graph_admitted},
+    execution::{
+        AdmittedExecution, ExecutionOutput, estimate_graph_peak_bytes, execute_graph_admitted,
+    },
     export::{
         FigureSpec, OverwritePolicy, export_history_csv, export_history_png, export_history_svg,
         export_slice_csv,
@@ -324,14 +326,14 @@ fn dataset_value(path: &Path, data: &Dataset) -> Value {
             "components":field.components,"tuples":field.tuple_count()})).collect::<Vec<_>>()})
 }
 
-pub(crate) fn operator(
+fn run_filters(
     path: &Path,
-    operation: Operation,
+    filters: Vec<Node>,
     config: Option<&AdapterConfig>,
     budget: &ProductBudgets,
     token: &CancellationToken,
     warnings: &mut Vec<String>,
-) -> Result<(Value, u64), ToolError> {
+) -> Result<(AdmittedExecution, u64), ToolError> {
     let (dataset, _lease) = match SourceKind::from_path(path) {
         Some(SourceKind::Vtu) => {
             let lease = budget.admit_vtu(path).map_err(ToolError::admission)?;
@@ -371,27 +373,94 @@ pub(crate) fn operator(
         }
     };
     let generation = dataset.source_generation;
-    let graph = GraphRevision::build(
-        1,
-        vec![
-            Node {
-                id: NodeId(1),
-                operation: Operation::Source { generation },
-                inputs: vec![],
-            },
-            Node {
-                id: NodeId(2),
-                operation,
-                inputs: vec![NodeId(1)],
-            },
-        ],
-    )
-    .map_err(|error| ToolError::new(ErrorCode::InvalidInput, error.to_string()))?;
+    let mut nodes = vec![Node {
+        id: NodeId(1),
+        operation: Operation::Source { generation },
+        inputs: vec![],
+    }];
+    nodes.extend(filters);
+    let graph = GraphRevision::build(1, nodes)
+        .map_err(|error| ToolError::new(ErrorCode::InvalidInput, error.to_string()))?;
     let peak = estimate_graph_peak_bytes(&graph, &dataset);
     let outputs =
         execute_graph_admitted(&graph, Arc::new(dataset), 1, token, budget.budget(), peak)
             .map_err(ToolError::execution)?;
-    let data = match &outputs.outputs[&NodeId(2)] {
+    Ok((outputs, generation))
+}
+
+pub(crate) fn operator(
+    path: &Path,
+    operation: Operation,
+    config: Option<&AdapterConfig>,
+    budget: &ProductBudgets,
+    token: &CancellationToken,
+    warnings: &mut Vec<String>,
+) -> Result<(Value, u64), ToolError> {
+    let filter = Node {
+        id: NodeId(2),
+        operation,
+        inputs: vec![NodeId(1)],
+    };
+    let (outputs, generation) = run_filters(path, vec![filter], config, budget, token, warnings)?;
+    Ok((summary(&outputs.outputs[&NodeId(2)])?, generation))
+}
+
+pub(crate) fn chain(
+    args: crate::ChainArgs,
+    config: Option<&AdapterConfig>,
+    budget: &ProductBudgets,
+    token: &CancellationToken,
+    warnings: &mut Vec<String>,
+) -> Result<(Value, u64), ToolError> {
+    if args.steps.is_empty() || args.steps.len() > SAMPLE_LIMIT {
+        return Err(ToolError::new(
+            ErrorCode::InvalidInput,
+            format!("A chain needs from 1 to {SAMPLE_LIMIT} steps"),
+        ));
+    }
+    let filters = args
+        .steps
+        .into_iter()
+        .enumerate()
+        .map(|(before, step)| {
+            let input = step.input.unwrap_or(before);
+            if input > before {
+                return Err(ToolError::new(
+                    ErrorCode::InvalidInput,
+                    format!(
+                        "Step {} can only use the file (0) or an earlier step",
+                        before + 1
+                    ),
+                ));
+            }
+            Ok(Node {
+                id: NodeId(before as u64 + 2),
+                operation: step.operation,
+                inputs: vec![NodeId(input as u64 + 1)],
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let (outputs, generation) = run_filters(&args.path, filters, config, budget, token, warnings)?;
+    let steps = outputs
+        .outputs
+        .iter()
+        .filter(|(id, _)| **id != NodeId(1))
+        .map(|(id, output)| {
+            let dataset = output.dataset();
+            Ok(crate::StepResult {
+                step: id.0 as usize - 1,
+                filter: output.kind().to_owned(),
+                point_count: dataset.map(|dataset| dataset.points.len()),
+                cell_count: dataset.map(|dataset| dataset.cells.types.len()),
+                result: summary(output)?,
+            })
+        })
+        .collect::<Result<Vec<_>, ToolError>>()?;
+    Ok((json!(crate::ChainResult { steps }), generation))
+}
+
+fn summary(output: &ExecutionOutput) -> Result<Value, ToolError> {
+    Ok(match output {
         ExecutionOutput::Surface(out) => json!(crate::SurfaceResult {
             boundary_faces: out.faces.len(),
             area: out.total_area
@@ -447,14 +516,20 @@ pub(crate) fn operator(
                 })
                 .collect(),
         }),
+        ExecutionOutput::Filtered(out) => json!({
+            "measures": out
+                .measures
+                .iter()
+                .map(|measure| json!({"name": measure.name, "values": measure.values}))
+                .collect::<Vec<_>>(),
+        }),
         ExecutionOutput::Source(_) => {
             return Err(ToolError::new(
                 ErrorCode::ToolFailed,
                 "Operator produced a source",
             ));
         }
-    };
-    Ok((data, generation))
+    })
 }
 
 pub(crate) fn stats(

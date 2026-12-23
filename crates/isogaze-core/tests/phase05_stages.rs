@@ -230,9 +230,14 @@ fn planner_checks_legacy_edges_and_source_generation() {
         operation: Operation::Probe { point: [0.5; 3] },
         inputs: vec![NodeId(2)],
     };
+    let after_probe = Node {
+        id: NodeId(4),
+        operation: Operation::Surface,
+        inputs: vec![NodeId(3)],
+    };
     let previous = GraphRevision::build(1, vec![source(1), surface.clone()]).unwrap();
     let current = GraphRevision::build(2, vec![source(2), surface.clone()]).unwrap();
-    let invalid = GraphRevision::build(3, vec![source(2), surface, probe]).unwrap();
+    let invalid = GraphRevision::build(3, vec![source(2), surface, probe, after_probe]).unwrap();
 
     assert_eq!(
         current.plan(Some(&previous)).unwrap().rerun,
@@ -242,7 +247,7 @@ fn planner_checks_legacy_edges_and_source_generation() {
         invalid.plan(Some(&current)),
         Err(GraphError::PortTypeMismatch {
             expected: PortType::Dataset,
-            actual: PortType::Surface,
+            actual: PortType::Probe,
             ..
         })
     ));

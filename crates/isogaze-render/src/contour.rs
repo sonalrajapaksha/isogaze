@@ -91,12 +91,12 @@ impl RenderSnapshot {
         for polygon in &contour.polygons {
             let color =
                 self.output_color(&contour.field_name, contour.isovalue, polygon.cell_index);
-            let first = self.vertices.len();
+            let first = self.vertices.len() as u32;
             for point in &polygon.points {
                 let vertex = self.relative(*point);
                 self.vertices.push(vertex);
             }
-            for last in 2..polygon.points.len() {
+            for last in 2..polygon.points.len() as u32 {
                 let mut triangle = shaded_triangle(
                     &self.vertices,
                     [first, first + last - 1, first + last],
@@ -138,23 +138,26 @@ impl RenderSnapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::{
+    use crate::{
         Camera, ColorMap, Framebuffer, RenderQuality, RepresentationMode, VectorDisplay,
         render_snapshot,
     };
     use isogaze_core::{
+        execution::Filtered,
         graph::NodeId,
-        operators::{Plane, contour, slice_cells},
+        operators::{Plane, contour_with_dataset, slice},
         vtk_xml::parse_vtu_ascii,
     };
 
-    const F_CUBE: &str = include_str!("../../../../fixtures/phase-02/f-cube.vtu");
+    const F_CUBE: &str = include_str!("../../../fixtures/phase-02/f-cube.vtu");
 
     fn shown(with_slice: bool) -> Arc<RenderSnapshot> {
         let dataset = Arc::new(parse_vtu_ascii(F_CUBE, 1).unwrap());
         let mut outputs = GraphOutputs::from([(
             NodeId(2),
-            ExecutionOutput::Contour(contour(&dataset, "pressure", 135.0).unwrap()),
+            ExecutionOutput::Contour(Filtered::new(
+                contour_with_dataset(&dataset, "pressure", 135.0).unwrap(),
+            )),
         )]);
         if with_slice {
             let plane = Plane {
@@ -163,7 +166,7 @@ mod tests {
             };
             outputs.insert(
                 NodeId(3),
-                ExecutionOutput::Slice(slice_cells(&dataset, plane, "pressure").unwrap()),
+                ExecutionOutput::Slice(Filtered::new(slice(&dataset, plane, "pressure").unwrap())),
             );
         }
         RenderSnapshot::build(
@@ -209,7 +212,7 @@ mod tests {
             triangles
                 .iter()
                 .flat_map(|triangle| triangle.vertices)
-                .map(|vertex| snapshot.vertices[vertex][2])
+                .map(|vertex| snapshot.vertices[vertex as usize][2])
                 .fold(f32::MIN, f32::max)
         };
         let (model, surface) = snapshot.triangles.split_at(snapshot.first_contour_triangle);
@@ -233,7 +236,9 @@ mod tests {
             .collect();
         let outputs = GraphOutputs::from([(
             NodeId(2),
-            ExecutionOutput::Contour(contour(&dataset, "pressure", 135.0).unwrap()),
+            ExecutionOutput::Contour(Filtered::new(
+                contour_with_dataset(&dataset, "pressure", 135.0).unwrap(),
+            )),
         )]);
         let whole = RenderSnapshot::build(
             Arc::new(dataset),
@@ -248,7 +253,14 @@ mod tests {
         let opened = Arc::clone(&whole).show_contours(&outputs, &mut OutlineCache::default());
         assert_eq!(opened.first_contour_triangle, 2);
         assert_eq!(opened.edges.len(), whole.edges.len());
-        assert_eq!(opened.edges.iter().filter(|edge| !edge.is_skin).count(), 5);
+        assert_eq!(
+            opened
+                .edges
+                .iter()
+                .filter(|edge| edge.kind != crate::EdgeKind::Skin)
+                .count(),
+            5
+        );
     }
 
     #[test]
@@ -261,11 +273,13 @@ mod tests {
         let outputs = GraphOutputs::from([
             (
                 NodeId(2),
-                ExecutionOutput::Contour(contour(&dataset, "pressure", 135.0).unwrap()),
+                ExecutionOutput::Contour(Filtered::new(
+                    contour_with_dataset(&dataset, "pressure", 135.0).unwrap(),
+                )),
             ),
             (
                 NodeId(3),
-                ExecutionOutput::Slice(slice_cells(&dataset, plane, "pressure").unwrap()),
+                ExecutionOutput::Slice(Filtered::new(slice(&dataset, plane, "pressure").unwrap())),
             ),
         ]);
         let whole = RenderSnapshot::build(
@@ -294,7 +308,9 @@ mod tests {
                 .into();
             let outputs = GraphOutputs::from([(
                 NodeId(2),
-                ExecutionOutput::Contour(contour(&dataset, "pressure", 135.0).unwrap()),
+                ExecutionOutput::Contour(Filtered::new(
+                    contour_with_dataset(&dataset, "pressure", 135.0).unwrap(),
+                )),
             )]);
             let snapshot = RenderSnapshot::build(
                 Arc::new(dataset),

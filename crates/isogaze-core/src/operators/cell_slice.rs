@@ -1,7 +1,7 @@
 use super::{
-    OperatorError, Plane, SlicePolygon, SliceResult, Tolerance, cell_shape::solid_cells, dot,
-    finite_value, intersect_cell_with_signed_level, lookup_scalar_point_field, norm, sub,
-    validate_plane,
+    OperatorError, Plane, SlicePolygon, SliceResult, Tolerance, add_section,
+    cell_shape::solid_cells, derived::DerivedMesh, dot, finite_value,
+    intersect_cell_with_signed_level, lookup_scalar_point_field, norm, sub, validate_plane,
 };
 use crate::Dataset;
 use std::collections::HashSet;
@@ -13,8 +13,19 @@ pub fn slice_cells(
     plane: Plane,
     scalar_point_field: &str,
 ) -> Result<SliceResult, OperatorError> {
-    let (unit_normal, normal_length) = validate_plane(plane)?;
-    let field = lookup_scalar_point_field(dataset, scalar_point_field)?;
+    slice_cells_into(
+        dataset,
+        plane,
+        scalar_point_field,
+        &mut DerivedMesh::default(),
+    )
+}
+
+pub(super) fn plane_distances(
+    dataset: &Dataset,
+    plane: Plane,
+) -> Result<(Vec<f64>, Tolerance), OperatorError> {
+    let (_, normal_length) = validate_plane(plane)?;
     let bounds = dataset.bounds().ok_or(OperatorError::NoSolidCells)?;
     let size = norm(sub(
         bounds.map(|[_, high]| high),
@@ -29,7 +40,34 @@ pub fn slice_cells(
         .iter()
         .map(|point| (dot(plane.normal, *point) - plane.offset) / normal_length)
         .collect();
+    Ok((distances, tolerance))
+}
 
+pub(crate) fn sliced_cells(dataset: &Dataset, plane: Plane) -> u64 {
+    let Ok((distances, tolerance)) = plane_distances(dataset, plane) else {
+        return 0;
+    };
+    solid_cells(&dataset.cells)
+        .filter(|(_, _, corners)| {
+            let reaches = |side: f64| {
+                corners
+                    .iter()
+                    .any(|&corner| distances[corner as usize] * side >= -tolerance.length)
+            };
+            reaches(1.0) && reaches(-1.0)
+        })
+        .count() as u64
+}
+
+pub(super) fn slice_cells_into(
+    dataset: &Dataset,
+    plane: Plane,
+    scalar_point_field: &str,
+    mesh: &mut DerivedMesh,
+) -> Result<SliceResult, OperatorError> {
+    let (unit_normal, _) = validate_plane(plane)?;
+    let field = lookup_scalar_point_field(dataset, scalar_point_field)?;
+    let (distances, tolerance) = plane_distances(dataset, plane)?;
     let mut slice = SliceResult {
         plane,
         unit_normal,
@@ -76,7 +114,7 @@ pub fn slice_cells(
             .iter()
             .map(|&corner| finite_value(field, corner))
             .collect::<Result<Vec<_>, _>>()?;
-        let (points, values, area) = intersect_cell_with_signed_level(
+        let (hits, area) = intersect_cell_with_signed_level(
             &vertices,
             &cell_distances,
             shape.edges,
@@ -84,7 +122,10 @@ pub fn slice_cells(
             unit_normal,
             tolerance,
         );
-        if points.len() >= 3 {
+        if hits.len() >= 3 {
+            add_section(mesh, &hits, corners, cell_index);
+            let points: Vec<_> = hits.iter().map(|hit| hit.position).collect();
+            let values: Vec<_> = hits.iter().map(|hit| hit.value).collect();
             slice.area += area;
             slice.points.extend_from_slice(&points);
             slice.values.extend_from_slice(&values);

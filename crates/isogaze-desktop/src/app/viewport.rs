@@ -153,8 +153,15 @@ impl DesktopTabViewer<'_> {
                         self.requested_quality.label(),
                     ));
             }
-            if !self.wgpu_available {
-                ui.colored_label(palette.fault, "Device fallback active");
+            match self.software_reason {
+                None if self.wgpu_available => {
+                    ui.weak("Graphics card")
+                        .on_hover_text(self.wgpu_adapter_summary);
+                }
+                reason => {
+                    ui.colored_label(palette.accent, "Drawn by the processor")
+                        .on_hover_text(reason.unwrap_or("No graphics card is available"));
+                }
             }
             if let Some(stats) = self
                 .render_snapshot
@@ -172,7 +179,7 @@ impl DesktopTabViewer<'_> {
         if let Some(tex) = self.texture {
             let avail = ui.available_size().max(egui::vec2(120.0, 120.0));
             let resp = ui.add(
-                egui::Image::new((tex.id(), avail))
+                egui::Image::new((tex.id, avail))
                     .alt_text("VTK 3D viewport")
                     .sense(egui::Sense::click_and_drag()),
             );
@@ -258,7 +265,7 @@ impl DesktopTabViewer<'_> {
                 )
                 .paint(&painter, axis, palette, &[&labels[0], &labels[1]], font);
             }
-            let [width, height] = tex.resolution();
+            let [width, height] = tex.size;
             if width >= 80 && height >= 80 {
                 let (_, axes) = crate::render::axis_markers(
                     self.camera,
