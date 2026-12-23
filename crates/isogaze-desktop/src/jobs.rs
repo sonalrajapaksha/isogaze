@@ -33,8 +33,8 @@ use isogaze_core::{
     vtk_multiblock::{MultiblockCatalog, MultiblockError},
     vtk_series::{SourceGeneration, TimeSeries, catalog_vtu_series},
     workflow::{
-        OpenedSource, WorkflowError, WorkflowOutputs, build_workflow_graph, execute_workflow,
-        open_source,
+        OpenedSource, WorkflowError, WorkflowOutputs, build_workflow_graph,
+        default_project_for_source, execute_workflow, open_source,
     },
 };
 
@@ -52,6 +52,7 @@ use crate::project_review::{
     review_project,
 };
 use crate::render::RenderQuality;
+use crate::session::{Arrival, FromSession, SessionId, Sessions};
 use crate::workflow_bridge::{from_core_quality, run_export_bundle};
 
 /// Explicit import/compute/export pipeline stages surfaced in the Tasks drawer.
@@ -146,6 +147,7 @@ pub enum JobEvent {
         path: PathBuf,
         kind: SourceKind,
         opened_source: Option<Arc<OpenedSource>>,
+        default_project: Option<Box<PreviewProject>>,
         dataset: Arc<Dataset>,
         time_series: Option<Arc<TimeSeries>>,
         admission: Option<Arc<SourceAdmission>>,
@@ -264,8 +266,9 @@ enum WorkerCommand {
 
 /// Bounded worker coordinator owning `PublicationSink` instances and job history.
 pub struct JobManager {
-    submitter: isogaze_core::graph::JobSubmitter<WorkerCommand>,
-    event_rx: Receiver<JobEvent>,
+    submitter: isogaze_core::graph::JobSubmitter<(SessionId, WorkerCommand)>,
+    event_rx: Receiver<FromSession<JobEvent>>,
+    sessions: Sessions,
     sink: Arc<PublicationSink<GraphOutputs>>,
     workflow_sink: Arc<PublicationSink<WorkflowOutputs>>,
     active_cancellation: Option<(u64, CancellationToken)>,
@@ -288,7 +291,8 @@ impl JobManager {
         queue_capacity: usize,
         budgets: Result<Arc<ProductBudgets>, String>,
     ) -> Result<Self, SubmitError> {
-        let (submitter, receiver) = bounded_job_queue::<WorkerCommand>(queue_capacity)?;
+        let (submitter, receiver) =
+            bounded_job_queue::<(SessionId, WorkerCommand)>(queue_capacity)?;
         let (event_tx, event_rx) = mpsc::channel();
         let sink = Arc::new(PublicationSink::<GraphOutputs>::new());
         let workflow_sink = Arc::new(PublicationSink::<WorkflowOutputs>::new());
@@ -303,6 +307,7 @@ impl JobManager {
         Ok(Self {
             submitter,
             event_rx,
+            sessions: Sessions::default(),
             sink,
             workflow_sink,
             active_cancellation: None,
@@ -349,15 +354,42 @@ impl JobManager {
         self.records.iter().rev().find(|r| r.state.is_active())
     }
 
+    fn submit(&self, command: WorkerCommand) -> Result<(), SubmitError> {
+        self.submitter
+            .try_submit((self.sessions.current(), command))
+    }
+
+    pub fn is_opening(&self) -> bool {
+        self.sessions.is_opening()
+    }
+
+    pub fn show_opening(&mut self) {
+        self.sessions.show_opening();
+    }
+
+    pub fn give_up_opening(&mut self) {
+        self.sessions.give_up_opening();
+    }
+
+    pub fn label(&self, job_id: u64) -> Option<&str> {
+        self.records
+            .iter()
+            .find(|record| record.id == job_id)
+            .map(|record| record.label.as_str())
+    }
+
+    pub fn is_active(&self, job_id: u64) -> bool {
+        self.records
+            .iter()
+            .any(|record| record.id == job_id && record.state.is_active())
+    }
+
     /// Submits an async source open job (`.vtu` catalog+payload or `.pvd` series).
     pub fn submit_open_source(
         &mut self,
         path: PathBuf,
         artificial_delay: Duration,
     ) -> Result<u64, SubmitError> {
-        if let Some((_, prev_token)) = self.active_cancellation.take() {
-            prev_token.cancel();
-        }
         let job_id = self.next_job_id;
         self.next_job_id += 1;
         let cancellation = CancellationToken::default();
@@ -376,8 +408,12 @@ impl JobManager {
             artificial_delay,
             budgets: self.budgets.clone(),
         };
-        self.submitter.try_submit(cmd)?;
-        self.active_cancellation = Some((job_id, cancellation));
+        let session = self.sessions.reserve();
+        self.submitter.try_submit((session, cmd))?;
+        self.sessions.expect(session);
+        if let Some((_, previous)) = self.active_cancellation.replace((job_id, cancellation)) {
+            previous.cancel();
+        }
         self.push_record(JobRecord {
             id: job_id,
             label,
@@ -422,7 +458,7 @@ impl JobManager {
             time_frame,
             artificial_delay,
         };
-        if let Err(err) = self.submitter.try_submit(cmd) {
+        if let Err(err) = self.submit(cmd) {
             cancellation.cancel();
             return Err(err.to_string());
         }
@@ -484,7 +520,7 @@ impl JobManager {
             time_frame,
             artificial_delay,
         };
-        if let Err(err) = self.submitter.try_submit(cmd) {
+        if let Err(err) = self.submit(cmd) {
             cancellation.cancel();
             return Err(err.to_string());
         }
@@ -531,7 +567,7 @@ impl JobManager {
             cancellation: cancellation.clone(),
             artificial_delay,
         };
-        self.submitter.try_submit(cmd).map_err(|e| e.to_string())?;
+        self.submit(cmd).map_err(|e| e.to_string())?;
         self.active_cancellation = Some((job_id, cancellation));
         self.push_record(JobRecord {
             id: job_id,
@@ -556,12 +592,11 @@ impl JobManager {
     ) -> Result<u64, String> {
         let job_id = self.next_job_id;
         self.next_job_id += 1;
-        self.submitter
-            .try_submit(WorkerCommand::Project {
-                job_id,
-                task: Box::new(task),
-            })
-            .map_err(|error| error.to_string())?;
+        self.submit(WorkerCommand::Project {
+            job_id,
+            task: Box::new(task),
+        })
+        .map_err(|error| error.to_string())?;
         self.push_record(JobRecord {
             id: job_id,
             label,
@@ -709,78 +744,79 @@ impl JobManager {
         acked
     }
 
-    /// Drains all pending worker events, updating [`JobRecord`] timings and terminal states.
-    pub fn poll_events(&mut self) -> Vec<JobEvent> {
-        let mut events = Vec::new();
-        while let Ok(ev) = self.event_rx.try_recv() {
-            match &ev {
-                JobEvent::Stage { job_id, stage } => {
-                    if let Some(rec) = self.records.iter_mut().find(|r| r.id == *job_id)
-                        && rec.state.is_active()
-                    {
-                        if rec.started_at.is_none() {
-                            let now = Instant::now();
-                            rec.started_at = Some(now);
-                            rec.queue_delay_ms =
-                                Some(now.duration_since(rec.queued_at).as_secs_f64() * 1000.0);
-                        }
-                        rec.state = match rec.state {
-                            JobState::CancelRequested { .. } => {
-                                JobState::CancelRequested { stage: *stage }
-                            }
-                            _ => JobState::Running { stage: *stage },
-                        };
+    pub fn next_event(&mut self) -> Option<Arrival<JobEvent>> {
+        let arrival = self.sessions.receive(self.event_rx.try_recv().ok()?);
+        let (Arrival::Current(event) | Arrival::Opening(event) | Arrival::Late(event)) = &arrival;
+        self.record_event(event);
+        Some(arrival)
+    }
+
+    fn record_event(&mut self, event: &JobEvent) {
+        match event {
+            JobEvent::Stage { job_id, stage } => {
+                if let Some(rec) = self.records.iter_mut().find(|r| r.id == *job_id)
+                    && rec.state.is_active()
+                {
+                    if rec.started_at.is_none() {
+                        let now = Instant::now();
+                        rec.started_at = Some(now);
+                        rec.queue_delay_ms =
+                            Some(now.duration_since(rec.queued_at).as_secs_f64() * 1000.0);
                     }
+                    rec.state = match rec.state {
+                        JobState::CancelRequested { .. } => {
+                            JobState::CancelRequested { stage: *stage }
+                        }
+                        _ => JobState::Running { stage: *stage },
+                    };
                 }
-                JobEvent::SourceLoaded {
-                    job_id, bytes_read, ..
-                } => {
-                    self.finish_record(*job_id, JobState::Completed, Some(*bytes_read));
-                }
-                JobEvent::GraphCommitted { job_id, .. }
-                | JobEvent::WorkflowCommitted { job_id, .. } => {
-                    self.finish_record(*job_id, JobState::Completed, None);
-                }
-                JobEvent::ExportCompleted { job_id, artifacts } => {
-                    let bytes: u64 = artifacts.iter().map(|a| a.bytes as u64).sum();
-                    self.finish_record(*job_id, JobState::Completed, Some(bytes));
-                }
-                JobEvent::ProjectReviewed { job_id, result, .. } => {
-                    self.finish_record(*job_id, outcome(result), None);
-                }
-                JobEvent::ComparisonIterationLoaded { job_id, .. } => {
-                    self.finish_record(*job_id, JobState::Completed, None);
-                }
-                JobEvent::ProposalsLoaded { job_id, result, .. } => {
-                    self.finish_record(*job_id, outcome(result), None);
-                }
-                JobEvent::ProposalDecided { job_id, result, .. }
-                | JobEvent::ProjectRecovered { job_id, result, .. } => {
-                    self.finish_record(*job_id, outcome(result), None);
-                }
-                JobEvent::ProjectSaved { job_id, result } => {
-                    self.finish_record(*job_id, outcome(result), None);
-                }
-                JobEvent::Autosaved { job_id, result } => {
-                    self.finish_record(*job_id, outcome(result), None);
-                }
-                JobEvent::AutosaveDeleted { job_id, result } => {
-                    self.finish_record(*job_id, outcome(result), None);
-                }
-                JobEvent::HealthInspected { job_id, .. } => {
-                    self.finish_record(*job_id, JobState::Completed, None);
-                }
-                JobEvent::Cancelled { job_id, .. } => {
-                    self.finish_record(*job_id, JobState::Cancelled, None);
-                }
-                JobEvent::Failed { job_id, error, .. } => {
-                    self.finish_record(*job_id, JobState::Failed(error.clone()), None);
-                }
-                JobEvent::CatalogDiscovered { .. } => {}
             }
-            events.push(ev);
+            JobEvent::SourceLoaded {
+                job_id, bytes_read, ..
+            } => {
+                self.finish_record(*job_id, JobState::Completed, Some(*bytes_read));
+            }
+            JobEvent::GraphCommitted { job_id, .. }
+            | JobEvent::WorkflowCommitted { job_id, .. } => {
+                self.finish_record(*job_id, JobState::Completed, None);
+            }
+            JobEvent::ExportCompleted { job_id, artifacts } => {
+                let bytes: u64 = artifacts.iter().map(|a| a.bytes as u64).sum();
+                self.finish_record(*job_id, JobState::Completed, Some(bytes));
+            }
+            JobEvent::ProjectReviewed { job_id, result, .. } => {
+                self.finish_record(*job_id, outcome(result), None);
+            }
+            JobEvent::ComparisonIterationLoaded { job_id, .. } => {
+                self.finish_record(*job_id, JobState::Completed, None);
+            }
+            JobEvent::ProposalsLoaded { job_id, result, .. } => {
+                self.finish_record(*job_id, outcome(result), None);
+            }
+            JobEvent::ProposalDecided { job_id, result, .. }
+            | JobEvent::ProjectRecovered { job_id, result, .. } => {
+                self.finish_record(*job_id, outcome(result), None);
+            }
+            JobEvent::ProjectSaved { job_id, result } => {
+                self.finish_record(*job_id, outcome(result), None);
+            }
+            JobEvent::Autosaved { job_id, result } => {
+                self.finish_record(*job_id, outcome(result), None);
+            }
+            JobEvent::AutosaveDeleted { job_id, result } => {
+                self.finish_record(*job_id, outcome(result), None);
+            }
+            JobEvent::HealthInspected { job_id, .. } => {
+                self.finish_record(*job_id, JobState::Completed, None);
+            }
+            JobEvent::Cancelled { job_id, .. } => {
+                self.finish_record(*job_id, JobState::Cancelled, None);
+            }
+            JobEvent::Failed { job_id, error, .. } => {
+                self.finish_record(*job_id, JobState::Failed(error.clone()), None);
+            }
+            JobEvent::CatalogDiscovered { .. } => {}
         }
-        events
     }
 
     fn push_record(&mut self, record: JobRecord) {
@@ -868,15 +904,32 @@ fn sleep_cancellable(duration: Duration, cancel: &CancellationToken) -> bool {
     !cancel.is_cancelled()
 }
 
+struct SessionEvents<'a> {
+    session: SessionId,
+    sender: &'a Sender<FromSession<JobEvent>>,
+}
+
+impl SessionEvents<'_> {
+    fn send(&self, event: JobEvent) -> Result<(), mpsc::SendError<FromSession<JobEvent>>> {
+        self.sender.send(FromSession::new(self.session, event))
+    }
+}
+
 fn worker_loop(
-    receiver: isogaze_core::graph::JobReceiver<WorkerCommand>,
-    event_tx: Sender<JobEvent>,
+    receiver: isogaze_core::graph::JobReceiver<(SessionId, WorkerCommand)>,
+    event_tx: Sender<FromSession<JobEvent>>,
     sink: Arc<PublicationSink<GraphOutputs>>,
     workflow_sink: Arc<PublicationSink<WorkflowOutputs>>,
 ) {
     loop {
         match receiver.try_receive() {
-            Ok(cmd) => handle_command(cmd, &event_tx, &sink, &workflow_sink),
+            Ok((session, command)) => {
+                let events = SessionEvents {
+                    session,
+                    sender: &event_tx,
+                };
+                handle_command(command, &events, &sink, &workflow_sink);
+            }
             Err(mpsc::TryRecvError::Empty) => thread::sleep(Duration::from_millis(4)),
             Err(mpsc::TryRecvError::Disconnected) => break,
         }
@@ -885,7 +938,7 @@ fn worker_loop(
 
 fn handle_command(
     cmd: WorkerCommand,
-    event_tx: &Sender<JobEvent>,
+    event_tx: &SessionEvents,
     sink: &Arc<PublicationSink<GraphOutputs>>,
     workflow_sink: &Arc<PublicationSink<WorkflowOutputs>>,
 ) {
@@ -1000,11 +1053,16 @@ fn handle_command(
                                 }
                                 OpenedSource::Static { .. } => None,
                             };
+                            let default_project = default_project_for_source(
+                                &opened,
+                                path.with_file_name("isogaze-desktop-preview.isogaze.json"),
+                            );
                             let _ = event_tx.send(JobEvent::SourceLoaded {
                                 job_id,
                                 path,
                                 kind,
                                 opened_source: Some(Arc::new(opened)),
+                                default_project: default_project.ok().map(Box::new),
                                 dataset,
                                 time_series,
                                 admission: Some(Arc::new(admission)),
@@ -1102,6 +1160,7 @@ fn handle_command(
                                 path,
                                 kind,
                                 opened_source: None,
+                                default_project: None,
                                 dataset: Arc::new(dataset),
                                 time_series: None,
                                 admission: Some(Arc::new(admission)),
@@ -1218,6 +1277,7 @@ fn handle_command(
                                 path,
                                 kind,
                                 opened_source: None,
+                                default_project: None,
                                 dataset,
                                 time_series: None,
                                 admission: Some(Arc::new(render)),
@@ -1424,15 +1484,20 @@ mod tests {
         graph::{Node, NodeId, Operation},
         project::QualityMode,
         synthetic::unit_cube_pressure,
-        workflow::default_project_for_source,
     };
+
+    fn drain(manager: &mut JobManager) -> Vec<JobEvent> {
+        std::iter::from_fn(|| manager.next_event())
+            .map(|(Arrival::Current(event) | Arrival::Opening(event) | Arrival::Late(event))| event)
+            .collect()
+    }
 
     fn open_and_collect(manager: &mut JobManager, path: PathBuf) -> Vec<JobEvent> {
         manager.submit_open_source(path, Duration::ZERO).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut events = Vec::new();
         while Instant::now() < deadline {
-            events.extend(manager.poll_events());
+            events.extend(drain(manager));
             if events.iter().any(|e| {
                 matches!(
                     e,
@@ -1546,7 +1611,7 @@ mod tests {
 
         let deadline = Instant::now() + Duration::from_secs(2);
         while Instant::now() < deadline {
-            let events = manager.poll_events();
+            let events = drain(&mut manager);
             if events
                 .iter()
                 .any(|e| matches!(e, JobEvent::GraphCommitted { .. }))
@@ -1590,7 +1655,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(2);
         let mut saw_cancel = false;
         while Instant::now() < deadline {
-            for ev in manager.poll_events() {
+            for ev in drain(&mut manager) {
                 if matches!(ev, JobEvent::Cancelled { revision: 2, .. }) {
                     saw_cancel = true;
                 }
@@ -1624,8 +1689,7 @@ mod tests {
 
         let deadline = Instant::now() + Duration::from_secs(3);
         while Instant::now() < deadline {
-            if manager
-                .poll_events()
+            if drain(&mut manager)
                 .iter()
                 .any(|e| matches!(e, JobEvent::WorkflowCommitted { .. }))
             {
@@ -1654,8 +1718,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(3);
         let mut cancelled = false;
         while Instant::now() < deadline {
-            if manager
-                .poll_events()
+            if drain(&mut manager)
                 .iter()
                 .any(|e| matches!(e, JobEvent::Cancelled { revision: 2, .. }))
             {

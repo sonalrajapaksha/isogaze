@@ -20,6 +20,7 @@ pub mod project_review;
 pub mod proposal_review_panel;
 pub mod render;
 pub mod review_text;
+pub mod session;
 pub mod time;
 pub mod verification_panel;
 pub mod workflow_bridge;

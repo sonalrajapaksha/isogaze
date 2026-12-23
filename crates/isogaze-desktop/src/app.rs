@@ -50,6 +50,7 @@ use crate::workspace::{
 };
 
 /// Launch configuration for [`run_desktop`].
+mod arrivals;
 mod persistence;
 
 use persistence::{OpeningProject, ProjectSession, UnsavedChoice};
@@ -456,25 +457,13 @@ impl DesktopApp {
             self.open_pipeline_project(path);
             return;
         }
-        if let Err(err) = classify_source_path(&path) {
-            self.status_banner = Some((err, true));
-            return;
-        }
-        self.open_path_input = path.display().to_string();
-        self.viewer_job_id = None;
-        self.session.opening = None;
-        match self.jobs.submit_open_source(path.clone(), delay) {
-            Ok(_) => {
-                self.status_banner = Some((format!("Loading {}...", path.display()), false));
-            }
-            Err(err) => {
-                self.status_banner = Some((format!("Failed to queue open job: {err}"), true));
-            }
-        }
+        self.load_source(path, delay, None);
     }
 
     fn open_pipeline_project(&mut self, path: PathBuf) {
-        self.catalog = VirtualCatalog::new(0, 0);
+        if self.active_dataset.is_none() {
+            self.catalog = VirtualCatalog::new(0, 0);
+        }
         self.open_path_input = path.display().to_string();
         self.status_banner = Some((format!("Inspecting project {}...", path.display()), false));
         self.review_project(path);
@@ -528,16 +517,17 @@ impl DesktopApp {
             .apply_inspection(project.path, Ok(project.inspection));
         if open_in_viewer && !has_pipeline {
             let loaded = project.loaded;
-            self.open_in_viewer(
+            self.load_source(
                 loaded.resolved_source_path,
-                OpeningProject {
+                Duration::ZERO,
+                Some(OpeningProject {
                     project: loaded.project,
                     file: Some(ProjectFile {
                         path: loaded.project_path,
                         digest: project.digest,
                     }),
                     autosave: None,
-                },
+                }),
             );
             if !loaded.source_fingerprint_matches {
                 self.messages.push(Message {
@@ -705,8 +695,7 @@ impl DesktopApp {
                 format!("Commit {label} leaf"),
             );
         }
-        let events = self.jobs.poll_events();
-        for ev in events {
+        while let Some(ev) = self.next_event() {
             match ev {
                 JobEvent::Stage { .. } => {}
                 JobEvent::CatalogDiscovered { path, catalog, .. } => {
@@ -718,6 +707,7 @@ impl DesktopApp {
                     path,
                     kind,
                     opened_source,
+                    default_project,
                     dataset,
                     time_series,
                     admission,
@@ -757,8 +747,7 @@ impl DesktopApp {
                     self.outline
                         .sync_source_generation(dataset.source_generation);
 
-                    if let Some(reopened) = self.source_loaded() {
-                        self.workflow_project = Some(reopened.clone());
+                    if let Some(reopened) = self.source_loaded(default_project) {
                         let time_frame = reopened
                             .selected_time
                             .and_then(|t| self.time.request_physical_time(t))
@@ -770,15 +759,6 @@ impl DesktopApp {
                             format!("Reopen workflow {label}"),
                         );
                     } else {
-                        if let Some(opened) = &opened_source {
-                            let default_proj_path =
-                                path.with_file_name("isogaze-desktop-preview.isogaze.json");
-                            self.workflow_project =
-                                default_project_for_source(opened, &default_proj_path).ok();
-                        } else {
-                            self.workflow_project = None;
-                            self.committed_workflow = None;
-                        }
                         self.run_pipeline_with_options(
                             self.requested_quality,
                             None,
