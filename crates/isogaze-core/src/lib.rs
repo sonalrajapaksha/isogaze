@@ -33,6 +33,7 @@ pub mod recipe;
 pub mod relink;
 pub mod resources;
 pub mod safe_open;
+pub mod shape;
 pub mod sidecar;
 pub mod synthetic;
 pub mod vtk_bounds;
@@ -245,10 +246,6 @@ pub enum DataError {
     CellCountMismatch,
     #[error("unsupported VTK cell type {0}")]
     UnsupportedCellType(u8),
-    #[error(
-        "quadratic VTK cell type {0} requires higher-order geometry and fields, which Isogaze cannot preserve in a linear dataset"
-    )]
-    QuadraticCellType(u8),
     #[error("VTK cell type {cell_type} has {actual} points, expected {expected}")]
     InvalidCellArity {
         cell_type: u8,
@@ -310,17 +307,12 @@ impl Dataset {
             }
             let arity = offset - previous;
             let expected = match cells.types[cell_index] {
-                1 => Some(1),  // vertex
-                3 => Some(2),  // line
-                4 => None,     // polyline has a variable number of points
-                5 => Some(3),  // triangle
-                9 => Some(4),  // quad
-                10 => Some(4), // tetrahedron
-                12 => Some(8), // hexahedron
-                13 => Some(6), // wedge
-                14 => Some(5), // pyramid
-                quadratic @ 21..=27 => return Err(DataError::QuadraticCellType(quadratic)),
-                other => return Err(DataError::UnsupportedCellType(other)),
+                1 => Some(1),
+                4 => None,
+                kind => match shape::element(kind) {
+                    Some(element) => Some(element.nodes as u64),
+                    None => return Err(DataError::UnsupportedCellType(kind)),
+                },
             };
             if expected.is_some_and(|n| arity != n) || (cells.types[cell_index] == 4 && arity < 2) {
                 return Err(DataError::InvalidCellArity {

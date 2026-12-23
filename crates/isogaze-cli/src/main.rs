@@ -117,8 +117,7 @@ impl CliError {
             | VtkXmlError::UnsupportedScalarType(_)
             | VtkXmlError::UnsupportedArrayDtype { .. }
             | VtkXmlError::UnsupportedCellsArray(_)
-            | VtkXmlError::UnsupportedFieldData
-            | VtkXmlError::Data(isogaze_core::DataError::QuadraticCellType(_)) => EXIT_UNSUPPORTED,
+            | VtkXmlError::UnsupportedFieldData => EXIT_UNSUPPORTED,
             _ => EXIT_INVALID_INPUT,
         };
         Self {
@@ -382,6 +381,7 @@ fn classify_operator(error: &OperatorError) -> u8 {
         | OperatorError::UnsupportedCellType { .. }
         | OperatorError::UnsupportedHexahedronShape { .. }
         | OperatorError::CellContourField { .. }
+        | OperatorError::CurvedCell { .. }
         | OperatorError::UnsupportedNonLinearField { .. } => EXIT_UNSUPPORTED,
         _ => EXIT_INVALID_INPUT,
     }
