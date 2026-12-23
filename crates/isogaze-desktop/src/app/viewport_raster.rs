@@ -203,6 +203,7 @@ impl DesktopApp {
         let [red, green, blue, _] = palette.field.to_array();
         ViewStyle {
             representation: self.representation,
+            opacity: self.inside.whole,
             background: [red, green, blue, u8::MAX],
             moving,
             ..ViewStyle::default()

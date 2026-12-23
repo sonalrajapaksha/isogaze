@@ -87,6 +87,8 @@ impl DesktopTabViewer<'_> {
             label_accesskit_node(ctx, rep_resp.id, "Representation");
             self.a11y.rep_combo_node = describe_accesskit_node(ctx, rep_resp.id);
 
+            self.ui_inside(ui);
+
             ui.separator();
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;

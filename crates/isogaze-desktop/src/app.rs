@@ -54,6 +54,7 @@ mod catalog_view;
 mod chrome;
 mod color_controls;
 mod dialogs;
+mod inside;
 mod inspector;
 mod persistence;
 mod pipeline_view;
@@ -255,6 +256,7 @@ pub struct DesktopApp {
     vector_display: VectorDisplay,
     colormap: ColorTransfer,
     color_editor: color_controls::ColorEditor,
+    inside: inside::InsideView,
     representation: RepresentationMode,
     show_velocity_glyphs: bool,
     cut_open: bool,
@@ -420,6 +422,7 @@ impl DesktopApp {
             vector_display: VectorDisplay::Magnitude,
             colormap: ColorTransfer::default(),
             color_editor: color_controls::ColorEditor::default(),
+            inside: inside::InsideView::default(),
             representation: RepresentationMode::SurfaceWithEdges,
             show_velocity_glyphs: false,
             cut_open: true,
@@ -930,6 +933,7 @@ impl DesktopApp {
                         false,
                     ));
                 }
+                JobEvent::VolumeSampled { job_id, result } => self.receive_volume(job_id, result),
                 JobEvent::ExportCompleted { artifacts, .. } => {
                     let count = artifacts.len();
                     self.last_export_artifacts = artifacts;
@@ -1144,7 +1148,11 @@ impl DesktopApp {
         };
         let color_transfer = self.resolved_color_transfer(&ds);
         let rev = self.committed_outputs.as_ref().map_or(0, |s| s.revision);
-        let outs = self.committed_outputs.as_ref().map(|s| s.output.as_ref());
+        let outputs = self
+            .committed_outputs
+            .as_ref()
+            .map(|snapshot| Arc::clone(&snapshot.output));
+        let outs = outputs.as_deref();
         let snap = RenderSnapshot::build(
             Arc::clone(&ds),
             outs,
@@ -1154,7 +1162,8 @@ impl DesktopApp {
             self.vector_display,
             color_transfer,
             self.show_velocity_glyphs,
-        );
+        )
+        .with_opacities(self.inside.opacities.clone());
         let snap = match outs {
             Some(outputs) if self.cut_open => snap.cut_open(outputs),
             _ => snap,
@@ -1165,6 +1174,7 @@ impl DesktopApp {
             }
             _ => snap,
         };
+        let snap = self.show_inside(snap, outs);
         self.active_field = snap.active_field.clone();
         self.render_snapshot = Some(snap);
         self.last_pick = None;
@@ -2363,6 +2373,7 @@ struct DesktopTabViewer<'a> {
     vector_display: &'a mut VectorDisplay,
     colormap: &'a mut ColorTransfer,
     color_editor: &'a mut color_controls::ColorEditor,
+    inside: &'a mut inside::InsideView,
     representation: &'a mut RepresentationMode,
     show_velocity_glyphs: &'a mut bool,
     cut_open: &'a mut bool,
@@ -2465,6 +2476,7 @@ impl eframe::App for DesktopApp {
         self.handle_dropped_files(&ctx);
         self.poll_native_open();
         self.poll_job_events();
+        self.settle_volume();
         self.tick_autosave(now);
         self.watch_projects(&ctx);
         self.guard_close(&ctx);
@@ -2532,6 +2544,7 @@ impl eframe::App for DesktopApp {
                     vector_display: &mut self.vector_display,
                     colormap: &mut self.colormap,
                     color_editor: &mut self.color_editor,
+                    inside: &mut self.inside,
                     representation: &mut self.representation,
                     show_velocity_glyphs: &mut self.show_velocity_glyphs,
                     cut_open: &mut self.cut_open,

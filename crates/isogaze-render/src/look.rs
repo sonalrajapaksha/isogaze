@@ -59,8 +59,8 @@ impl RenderSnapshot {
                 ExecutionOutput::Filtered(output) => &output.dataset,
                 _ => return snapshot,
             };
-            let opacity = f32::from(snapshot.opacities.of(node)) / 255.0;
-            if opacity == 0.0 || dataset.cells.types.is_empty() {
+            let opacity = snapshot.opacities.nodes.get(&node).copied().unwrap_or(0.0);
+            if opacity <= 0.0 || dataset.cells.types.is_empty() {
                 return snapshot;
             }
             let style = Style {
