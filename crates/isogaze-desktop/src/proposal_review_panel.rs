@@ -1,10 +1,15 @@
 use std::path::PathBuf;
 
 use eframe::egui;
+
+use crate::design::{
+    CellKind, Column, Control, ControlKind, ControlState, Metrics, Palette, ReviewCell,
+    emphasis_label, review_table,
+};
 use isogaze_pipeline::{JournalTail, Proposal, ProposalId, ProposalState, Staleness};
 
 use crate::project_review::{EngineerDecision, LoadedProposals};
-use crate::review_text::{Status, Tone, clean};
+use crate::review_text::{Status, Tone, clean, readable_name};
 
 const RATIONALE_PREVIEW: usize = 400;
 const MAX_JOURNAL_ROWS: usize = 100;
@@ -141,9 +146,17 @@ impl ProposalReviewState {
         let mut action = ProposalReviewAction::None;
 
         ui.horizontal_wrapped(|ui| {
-            ui.heading("Agent Activity & Proposal Review");
+            emphasis_label(ui, "Agent Review", Metrics::HEADING);
             if let Some(path) = &self.project_path {
-                let btn = ui.button("Refresh");
+                let btn = Control {
+                    label: "Refresh",
+                    state: if self.loading {
+                        ControlState::Loading
+                    } else {
+                        ControlState::Ready
+                    },
+                }
+                .show_kind(ui, Palette::for_ui(ui), ControlKind::Secondary);
                 ctx.accesskit_node_builder(btn.id, |node| {
                     node.set_label("Refresh proposals and agent journal");
                 });
@@ -164,13 +177,13 @@ impl ProposalReviewState {
             ui.label("[LOADING] Reading proposals and agent journal...");
         }
         if let Some(err) = &self.error {
-            ui.colored_label(Tone::Bad.color(), format!("[ERROR] {}", clean(err)));
+            ui.colored_label(Tone::Bad.color_for(ui), format!("[ERROR] {}", clean(err)));
         }
         if let Some((msg, is_err)) = &self.decision_banner {
             let color = if *is_err {
-                Tone::Bad.color()
+                Tone::Bad.color_for(ui)
             } else {
-                Tone::Good.color()
+                Tone::Good.color_for(ui)
             };
             ui.colored_label(color, clean(msg));
         }
@@ -180,6 +193,9 @@ impl ProposalReviewState {
             .id_salt("agent_review_main_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                if ui.available_width() < 460.0 {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                }
                 self.render_proposals_column(ui, ctx, &project_path, &mut action);
                 ui.separator();
                 self.render_journal_column(ui, ctx);
@@ -198,7 +214,7 @@ impl ProposalReviewState {
         ui.strong(format!("Proposals ({})", self.proposals.len()));
         for err in &self.unreadable_proposals {
             ui.colored_label(
-                Tone::Bad.color(),
+                Tone::Bad.color_for(ui),
                 format!("[UNREADABLE PROPOSAL] {}", clean(err)),
             );
         }
@@ -213,9 +229,9 @@ impl ProposalReviewState {
             let selected = self.selected_proposal_id.as_ref() == Some(&p.id);
             let state = proposal_state(&p.status);
             ui.horizontal_wrapped(|ui| {
-                ui.colored_label(state.tone.color(), &state.text);
+                ui.colored_label(state.tone.color_for(ui), proposal_short(&p.status));
                 if item.staleness.is_stale() && matches!(p.status, ProposalState::Pending) {
-                    ui.colored_label(Tone::Caution.color(), "[STALE]");
+                    ui.colored_label(Tone::Caution.color_for(ui), "Out of date");
                 }
                 let row = ui.selectable_label(
                     selected,
@@ -255,17 +271,20 @@ impl ProposalReviewState {
 
         ui.separator();
         let p = &selected_item.proposal;
-        let state = proposal_state(&p.status);
-        ui.horizontal_wrapped(|ui| {
-            ui.strong(format!("Proposal {}", p.id));
-            ui.colored_label(state.tone.color(), &state.text);
-        });
+        ui.strong(format!("Proposal {}", p.id));
+        let exact_time = clean(&p.submitted_at);
+        let readable_time = exact_time
+            .strip_suffix('Z')
+            .and_then(|time| time.split_once('T'))
+            .and_then(|(date, time)| time.get(..5).map(|clock| format!("{date} · {clock} UTC")))
+            .unwrap_or_else(|| exact_time.clone());
         ui.weak(format!(
-            "Submitted by {} (request #{}) at {}",
+            "Submitted by {} (request #{}) · {}",
             clean(&p.submitted_by.client),
             p.submitted_by.request_id,
-            clean(&p.submitted_at)
-        ));
+            readable_time,
+        ))
+        .on_hover_text(exact_time);
         if let Some(decision) = p.status.decision() {
             ui.weak(format!(
                 "Decision by {} at {}{}",
@@ -279,12 +298,12 @@ impl ProposalReviewState {
             ));
         }
 
-        ui.strong("Rationale (untrusted text):");
         let preview = rationale_preview(&p.rationale);
-        match &preview {
-            Some(preview) if !self.show_full_rationale => ui.label(preview),
-            _ => ui.label(clean(&p.rationale)),
+        let rationale = match &preview {
+            Some(preview) if !self.show_full_rationale => preview.clone(),
+            _ => clean(&p.rationale),
         };
+        ui.label(format!("Agent rationale: {rationale}"));
         if preview.is_some() {
             let toggle_label = if self.show_full_rationale {
                 "Collapse rationale"
@@ -296,133 +315,189 @@ impl ProposalReviewState {
             }
         }
 
-        ui.strong("Exact Changes:");
-        for change in &p.changes {
-            ui.separator();
-            let unit = change.unit.as_deref().map_or_else(|| "none".into(), clean);
-            ui.label(format!("Doc: {}", change.document));
-            ui.label(format!("Parameter: {}", clean(&change.label)));
-            ui.label(format!("Old: {}", clean(&change.old.to_string())));
-            ui.label(format!("New: {}", clean(&change.new.to_string())));
-            ui.label(format!("Unit: {unit}"));
+        if ui.available_width() >= 760.0 && matches!(p.status, ProposalState::Pending) {
+            ui.columns(2, |columns| {
+                egui::ScrollArea::vertical()
+                    .id_salt("exact_change_rows")
+                    .max_height(310.0)
+                    .show(&mut columns[0], |ui| render_changes(ui, p));
+                self.render_decision(&mut columns[1], ctx, project_path, &selected_item, action);
+            });
+        } else {
+            render_changes(ui, p);
+            if matches!(p.status, ProposalState::Pending) {
+                self.render_decision(ui, ctx, project_path, &selected_item, action);
+            }
+        }
+    }
+
+    fn render_decision(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        project_path: &std::path::Path,
+        selected_item: &ProposalView,
+        action: &mut ProposalReviewAction,
+    ) {
+        let p = &selected_item.proposal;
+        emphasis_label(ui, "Engineer decision", Metrics::SECTION);
+        ui.separator();
+        let is_stale = selected_item.staleness.is_stale();
+        if is_stale {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(format!(
+                        "[STALE PROPOSAL] Changed since submission: {}. Cannot approve; reject instead.",
+                        clean(&selected_item.staleness.to_string())
+                    ))
+                    .color(Tone::Caution.color_for(ui)),
+                )
+                .wrap(),
+            );
         }
 
-        if matches!(p.status, ProposalState::Pending) {
-            ui.separator();
-            let is_stale = selected_item.staleness.is_stale();
-            if is_stale {
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(format!(
-                            "[STALE PROPOSAL] Changed since submission: {}. Cannot approve; reject instead.",
-                            clean(&selected_item.staleness.to_string())
-                        ))
-                        .color(Tone::Caution.color()),
-                    )
-                    .wrap(),
-                );
-            }
-
-            ui.horizontal_wrapped(|ui| {
-                let lbl = ui.label("Engineer:");
-                let eng_edit = ui
-                    .add(
-                        egui::TextEdit::singleline(&mut self.engineer_input)
-                            .desired_width(140.0)
-                            .hint_text("engineer name"),
-                    )
-                    .labelled_by(lbl.id);
-                ctx.accesskit_node_builder(eng_edit.id, |node| {
-                    node.set_label("Engineer name for proposal decision");
-                });
+        ui.horizontal_wrapped(|ui| {
+            let lbl =
+                crate::design::field_label(ui, "Engineer:", egui::vec2(88.0, Metrics::CONTROL));
+            let eng_edit = ui
+                .add(
+                    egui::TextEdit::singleline(&mut self.engineer_input)
+                        .desired_width(140.0)
+                        .hint_text("engineer name"),
+                )
+                .labelled_by(lbl.id);
+            ctx.accesskit_node_builder(eng_edit.id, |node| {
+                node.set_label("Engineer name for proposal decision");
             });
-            ui.horizontal_wrapped(|ui| {
-                let lbl = ui.label("Reason:");
-                let rsn_edit = ui
-                    .add(
-                        egui::TextEdit::singleline(&mut self.decision_reason_input)
-                            .desired_width(220.0)
-                            .hint_text("reason (required to reject)"),
-                    )
-                    .labelled_by(lbl.id);
-                ctx.accesskit_node_builder(rsn_edit.id, |node| {
-                    node.set_label("Decision reason");
-                });
+        });
+        ui.horizontal_wrapped(|ui| {
+            let lbl = crate::design::field_label(ui, "Reason:", egui::vec2(88.0, Metrics::CONTROL));
+            let rsn_edit = ui
+                .add(
+                    egui::TextEdit::singleline(&mut self.decision_reason_input)
+                        .desired_width(220.0)
+                        .hint_text("reason (required to reject)"),
+                )
+                .labelled_by(lbl.id);
+            ctx.accesskit_node_builder(rsn_edit.id, |node| {
+                node.set_label("Decision reason");
             });
+        });
 
-            let unreadable = !self.unreadable_proposals.is_empty();
-            if unreadable {
-                ui.colored_label(
-                    Tone::Bad.color(),
-                    "[DECISIONS BLOCKED] A proposal record cannot be read, so this project may hold an interrupted approval. Restore or repair the file named above, then refresh.",
-                );
-            }
-            if self.decision_in_flight {
-                ui.colored_label(Tone::Info.color(), "[WORKING] Recording a decision...");
-            }
-            let may_decide = !self.loading && !self.decision_in_flight && !unreadable;
-
-            let expected_target = (project_path.to_path_buf(), p.clone(), is_stale);
-            let mut checked =
-                self.confirm_approve && self.confirmed_target.as_ref() == Some(&expected_target);
-            let cb = ui.add_enabled(
-                may_decide && !is_stale,
-                egui::Checkbox::new(
-                    &mut checked,
-                    "I have reviewed the exact changes above and confirm approval",
-                ),
+        let unreadable = !self.unreadable_proposals.is_empty();
+        if unreadable {
+            ui.colored_label(
+                Tone::Bad.color_for(ui),
+                "[DECISIONS BLOCKED] A proposal record cannot be read, so this project may hold an interrupted approval. Restore or repair the file named above, then refresh.",
             );
-            ctx.accesskit_node_builder(cb.id, |node| {
-                node.set_label("Confirm proposal approval");
-            });
-            if cb.changed() {
-                if checked {
-                    self.confirm_approve = true;
-                    self.confirmed_target = Some(expected_target.clone());
-                } else {
-                    self.confirm_approve = false;
-                    self.confirmed_target = None;
-                }
+        }
+        if self.decision_in_flight {
+            ui.colored_label(
+                Tone::Info.color_for(ui),
+                "[WORKING] Recording a decision...",
+            );
+        }
+        let may_decide = !self.loading && !self.decision_in_flight && !unreadable;
+
+        let expected_target = (project_path.to_path_buf(), p.clone(), is_stale);
+        let mut checked =
+            self.confirm_approve && self.confirmed_target.as_ref() == Some(&expected_target);
+        let cb = ui.add_enabled(
+            may_decide && !is_stale,
+            egui::Checkbox::new(
+                &mut checked,
+                "I have reviewed the exact changes above and confirm approval",
+            ),
+        );
+        ctx.accesskit_node_builder(cb.id, |node| {
+            node.set_label("Confirm proposal approval");
+        });
+        if cb.changed() {
+            if checked {
+                self.confirm_approve = true;
+                self.confirmed_target = Some(expected_target.clone());
+            } else {
+                self.confirm_approve = false;
+                self.confirmed_target = None;
             }
+        }
 
-            let has_engineer = !self.engineer_input.trim().is_empty();
-            let reason = (!self.decision_reason_input.trim().is_empty())
-                .then(|| self.decision_reason_input.trim().to_string());
-            let confirmed_exact =
-                self.confirm_approve && self.confirmed_target.as_ref() == Some(&expected_target);
+        let has_engineer = !self.engineer_input.trim().is_empty();
+        let reason = (!self.decision_reason_input.trim().is_empty())
+            .then(|| self.decision_reason_input.trim().to_string());
+        let confirmed_exact =
+            self.confirm_approve && self.confirmed_target.as_ref() == Some(&expected_target);
 
+        let general_block = if self.loading {
+            Some("Wait for proposal loading.")
+        } else if self.decision_in_flight {
+            Some("Wait for the current decision to finish.")
+        } else if unreadable {
+            Some("Repair the unreadable proposal and refresh.")
+        } else {
+            None
+        };
+        let approve_block = general_block.or(if is_stale {
+            Some("A stale proposal cannot be approved.")
+        } else {
+            match (has_engineer, confirmed_exact) {
+                (true, true) => None,
+                (false, true) => Some("Enter the engineer name."),
+                (true, false) => Some("Confirm that you read the exact changes."),
+                (false, false) => Some("Enter the engineer name and confirm the changes."),
+            }
+        });
+        let reject_block = general_block.or(match (has_engineer, reason.is_some()) {
+            (true, true) => None,
+            (false, true) => Some("Enter the engineer name."),
+            (true, false) => Some("Enter a rejection reason."),
+            (false, false) => Some("Enter the engineer name and a rejection reason."),
+        });
+        for (label, accessible, kind, blocked, decision) in [
+            (
+                "Approve Proposal",
+                "Approve selected proposal",
+                ControlKind::Primary,
+                approve_block,
+                Some(EngineerDecision::Approve {
+                    reason: reason.clone(),
+                }),
+            ),
+            (
+                "Reject Proposal",
+                "Reject selected proposal",
+                ControlKind::Secondary,
+                reject_block,
+                reason.map(|reason| EngineerDecision::Reject { reason }),
+            ),
+        ] {
             ui.horizontal_wrapped(|ui| {
-                let approve_enabled = has_engineer && confirmed_exact && !is_stale && may_decide;
-                let approve_btn =
-                    ui.add_enabled(approve_enabled, egui::Button::new("Approve Proposal"));
-                ctx.accesskit_node_builder(approve_btn.id, |node| {
-                    node.set_label("Approve selected proposal");
-                });
-                if approve_btn.clicked() {
-                    *action = ProposalReviewAction::Decide {
-                        project_path: project_path.to_path_buf(),
-                        proposal: Box::new(p.clone()),
-                        engineer: self.engineer_input.trim().to_string(),
-                        decision: EngineerDecision::Approve {
-                            reason: reason.clone(),
-                        },
-                    };
+                let button = Control {
+                    label,
+                    state: if blocked.is_none() {
+                        ControlState::Ready
+                    } else {
+                        ControlState::Disabled
+                    },
                 }
-
-                let reject_enabled = has_engineer && reason.is_some() && may_decide;
-                let reject_btn =
-                    ui.add_enabled(reject_enabled, egui::Button::new("Reject Proposal"));
-                ctx.accesskit_node_builder(reject_btn.id, |node| {
-                    node.set_label("Reject selected proposal");
+                .show_kind(ui, Palette::for_ui(ui), kind);
+                ctx.accesskit_node_builder(button.id, |node| {
+                    node.set_label(accessible);
+                    if let Some(blocked) = blocked {
+                        node.set_description(blocked);
+                    }
                 });
-                if let Some(reason) = reason
-                    && reject_btn.clicked()
+                if let Some(blocked) = blocked {
+                    ui.weak(blocked);
+                }
+                if button.clicked()
+                    && let Some(decision) = decision
                 {
                     *action = ProposalReviewAction::Decide {
                         project_path: project_path.to_path_buf(),
                         proposal: Box::new(p.clone()),
                         engineer: self.engineer_input.trim().to_string(),
-                        decision: EngineerDecision::Reject { reason },
+                        decision,
                     };
                 }
             });
@@ -441,7 +516,7 @@ impl ProposalReviewState {
             }
             if self.journal.unreadable_lines > 0 {
                 ui.colored_label(
-                    Tone::Caution.color(),
+                    Tone::Caution.color_for(ui),
                     format!(
                         "[WARN] {} unreadable journal line(s)",
                         self.journal.unreadable_lines
@@ -491,6 +566,55 @@ pub fn proposal_state(status: &ProposalState) -> Status {
         ProposalState::Applied { .. } => Status::new("[APPLIED] Applied", Tone::Good),
         ProposalState::Rejected { .. } => Status::new("[REJECTED] Rejected", Tone::Bad),
         ProposalState::Abandoned { .. } => Status::new("[ABANDONED] Abandoned", Tone::Neutral),
+    }
+}
+
+fn render_changes(ui: &mut egui::Ui, proposal: &Proposal) {
+    emphasis_label(ui, "Proposed changes", Metrics::SECTION);
+    let rows: Vec<_> = proposal
+        .changes
+        .iter()
+        .map(|change| {
+            [
+                ReviewCell::text(readable_name(&change.label)).detail(format!(
+                    "Parameter: {} · Doc: {}",
+                    clean(&change.label),
+                    change.document
+                )),
+                ReviewCell::text(clean(&change.old.to_string())),
+                ReviewCell::text(clean(&change.new.to_string())).emphasis(),
+                ReviewCell::text(change.unit.as_deref().map_or_else(|| "—".into(), clean)),
+                ReviewCell::text("Agent rationale").detail(clean(&proposal.rationale)),
+            ]
+        })
+        .collect();
+    let column = |label, fraction, kind| Column {
+        label,
+        fraction,
+        kind,
+    };
+    review_table(
+        ui,
+        &[
+            column("Input", 1.6, CellKind::Label),
+            column("Before", 1.0, CellKind::Decimal(4)),
+            column("After", 1.0, CellKind::Decimal(4)),
+            column("Unit", 0.6, CellKind::Unit),
+            column("Rationale", 1.3, CellKind::Text),
+        ],
+        &rows,
+        None,
+        None,
+    );
+}
+
+fn proposal_short(state: &ProposalState) -> &'static str {
+    match state {
+        ProposalState::Pending => "PENDING",
+        ProposalState::Approved { .. } => "APPROVED · awaiting apply",
+        ProposalState::Applied { .. } => "APPLIED",
+        ProposalState::Rejected { .. } => "REJECTED",
+        ProposalState::Abandoned { .. } => "ABANDONED",
     }
 }
 
