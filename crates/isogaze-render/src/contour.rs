@@ -116,10 +116,13 @@ impl RenderSnapshot {
             value
         } else {
             let cells = &self.dataset.cells;
+            let Some(&end) = cells.offsets.get(cell_index) else {
+                return self.scalar_color(f64::NAN);
+            };
             let start = cell_index
                 .checked_sub(1)
                 .map_or(0, |before| cells.offsets[before] as usize);
-            let end = cells.offsets[cell_index] as usize;
+            let end = end as usize;
             self.dataset
                 .field(*association, name)
                 .map_or(f64::NAN, |field| {

@@ -77,14 +77,16 @@ impl DesktopTabViewer<'_> {
                 normal,
                 offset,
             } => {
-                ui.horizontal_wrapped(|ui| {
-                    let lbl = crate::design::field_label(
-                        ui,
-                        "Point scalar field:",
-                        egui::vec2(115.0, Metrics::CONTROL),
-                    );
-                    ui.text_edit_singleline(field).labelled_by(lbl.id);
-                });
+                if !field.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        let lbl = crate::design::field_label(
+                            ui,
+                            "Scalar summary field",
+                            egui::vec2(115.0, Metrics::CONTROL),
+                        );
+                        ui.text_edit_singleline(field).labelled_by(lbl.id);
+                    });
+                }
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Normal:");
                     ui.add(

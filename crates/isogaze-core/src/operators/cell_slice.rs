@@ -1,9 +1,9 @@
 use super::{
-    OperatorError, Plane, SlicePolygon, SliceResult, Tolerance, add_section,
-    cell_shape::solid_cells, derived::DerivedMesh, dot, finite_value,
-    intersect_cell_with_signed_level, lookup_scalar_point_field, norm, sub, validate_plane,
+    OperatorError, Plane, SliceResult, Tolerance, add_section, cell_shape::solid_cells,
+    derived::DerivedMesh, dot, finite_value, intersect_cell_with_signed_level, norm,
+    slice_scalar_field, sub, validate_plane,
 };
-use crate::Dataset;
+use crate::{Dataset, Field};
 use std::collections::HashSet;
 
 const RELATIVE_TOLERANCE: f64 = 1e-9;
@@ -16,7 +16,7 @@ pub fn slice_cells(
     slice_cells_into(
         dataset,
         plane,
-        scalar_point_field,
+        slice_scalar_field(dataset, scalar_point_field)?,
         &mut DerivedMesh::default(),
     )
 }
@@ -62,23 +62,12 @@ pub(crate) fn sliced_cells(dataset: &Dataset, plane: Plane) -> u64 {
 pub(super) fn slice_cells_into(
     dataset: &Dataset,
     plane: Plane,
-    scalar_point_field: &str,
+    field: Option<&Field>,
     mesh: &mut DerivedMesh,
 ) -> Result<SliceResult, OperatorError> {
     let (unit_normal, _) = validate_plane(plane)?;
-    let field = lookup_scalar_point_field(dataset, scalar_point_field)?;
     let (distances, tolerance) = plane_distances(dataset, plane)?;
-    let mut slice = SliceResult {
-        plane,
-        unit_normal,
-        field_name: field.name.clone(),
-        source_association: field.association,
-        source_dtype: field.values.dtype(),
-        points: Vec::new(),
-        values: Vec::new(),
-        area: 0.0,
-        polygons: Vec::new(),
-    };
+    let mut slice = SliceResult::new(plane, unit_normal, field);
     let mut shared_faces = HashSet::new();
     let mut found_solid_cell = false;
     for (cell_index, shape, corners) in solid_cells(&dataset.cells) {
@@ -110,31 +99,25 @@ pub(super) fn slice_cells_into(
             .iter()
             .map(|&corner| dataset.points[corner as usize])
             .collect();
-        let values = corners
-            .iter()
-            .map(|&corner| finite_value(field, corner))
-            .collect::<Result<Vec<_>, _>>()?;
+        let values = field
+            .map(|field| {
+                corners
+                    .iter()
+                    .map(|&corner| finite_value(field, corner))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .transpose()?;
         let (hits, area) = intersect_cell_with_signed_level(
             &vertices,
             &cell_distances,
             shape.edges,
-            Some(&values),
+            values.as_deref(),
             unit_normal,
             tolerance,
         );
         if hits.len() >= 3 {
             add_section(mesh, &hits, corners, cell_index);
-            let points: Vec<_> = hits.iter().map(|hit| hit.position).collect();
-            let values: Vec<_> = hits.iter().map(|hit| hit.value).collect();
-            slice.area += area;
-            slice.points.extend_from_slice(&points);
-            slice.values.extend_from_slice(&values);
-            slice.polygons.push(SlicePolygon {
-                cell_index,
-                points,
-                values,
-                area,
-            });
+            slice.add_polygon(cell_index, &hits, area);
         }
     }
     if !found_solid_cell {
