@@ -1082,6 +1082,44 @@ fn solver_results_match_cli_and_mcp() {
     }
 }
 
+#[test]
+fn a_solver_result_that_the_locked_project_cannot_store_is_not_complete() {
+    let _docker = DOCKER_SOLVES.lock().unwrap();
+    if !solver_available(isogaze_pipeline::Solver::Calculix) {
+        return;
+    }
+    let project = Project::new();
+    authorize_solves(&project);
+    let mut client = solver_client(&project);
+    let path = fixtures().join("phase06/cantilever.json");
+    let destination = project.root.join("unstored.json");
+    let before = fs::read(&project.manifest).unwrap();
+    let lock = isogaze_core::project_lock::ProjectLock::try_acquire(&project.manifest).unwrap();
+    let job = client.tool("solve_run", json!({"path":path,"destination":destination}));
+    let job_id = job["job_id"].clone();
+    let outcome = client.complete_with_timeout(job, Duration::from_secs(120));
+    drop(lock);
+    assert_eq!(outcome["state"], "completed", "{outcome}");
+    let result = &outcome["result"];
+    assert_eq!(result["complete"], false, "{outcome}");
+    let warnings = result["warnings"].to_string();
+    assert!(
+        warnings.contains("Project storage failed") && warnings.contains("locked"),
+        "{warnings}"
+    );
+    assert_eq!(fs::read(&project.manifest).unwrap(), before);
+    let artifact: Value = serde_json::from_slice(&fs::read(&destination).unwrap()).unwrap();
+    assert_eq!(
+        artifact["verification_report"],
+        result["data"]["verification_report"]
+    );
+    let decided = journal(&project)
+        .into_iter()
+        .find(|row| row["request_id"] == job_id && row["decision"] == "allowed")
+        .unwrap();
+    assert_eq!(decided["summary"]["complete"], false, "{decided}");
+}
+
 fn refuse_report_without_force_digest(project: &Project, client: &mut Client, mut artifact: Value) {
     let strip = |report: &mut Value| {
         report["result"]

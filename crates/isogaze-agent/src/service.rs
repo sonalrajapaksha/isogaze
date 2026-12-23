@@ -457,6 +457,7 @@ impl Agent {
                     .expect("verification lock poisoned");
                 if let Err(error) = project.store_solver_report(&result.verification_report, token)
                 {
+                    complete = false;
                     warnings.push(format!(
                         "The result artifact contains its report. Project storage failed ({})",
                         error.message

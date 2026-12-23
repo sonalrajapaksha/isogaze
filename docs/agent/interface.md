@@ -126,8 +126,12 @@ If another program holds the project lock, `verify_run` and `solve_run` wait up 
 3 seconds for it, and a cancellation ends the wait. If the project is still locked,
 `verify_run` returns the computed report with `complete: false` and a warning that
 the report was not stored. The project and `verify_report` keep the earlier state.
-Run `verify_run` again to store the report. A solver result keeps its report in the
-artifact, and the job result has a warning.
+Run `verify_run` again to store the report.
+
+If `solve_run` cannot store its report, for this or another reason, the `result` in
+`job_status` has `complete: false` and a warning with the reason. The solver result
+itself is finished, and the artifact holds the report. The outer `complete` of
+`job_status` only says that the job ended.
 
 ## Mesh and case jobs
 
