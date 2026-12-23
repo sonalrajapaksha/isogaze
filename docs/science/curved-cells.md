@@ -25,7 +25,10 @@ The node order, the faces and the local coordinates (0 to 1) are those of VTK. A
 | `element.locate(nodes, point)` | The local coordinates of a point in a solid cell, or nothing if the point is outside |
 | `element.split(level)` | The cell cut into straight pieces with 2^level parts along each edge. `places` gives each new point as weights of the nodes, and `pieces` lists linear cells of these places. |
 | `element.range(values)` | Two numbers that no value in the cell passes. A quadratic field can be higher than all its nodes. |
-| `element.straight_error(values, level)` | A limit for the difference between the true function and the straight pieces of `split(level)`. It becomes four times smaller with each level. |
+| `element.straight_error(values, level)` | A limit for the difference between the true function and the pieces of `split(level)`, if each piece is drawn with its own linear functions. It becomes four times smaller with each level. In a pyramid it becomes two times smaller, because of the tip. |
+| `element.flat_error(values, level)` | The same limit for pieces that are drawn or cut as flat triangles or tetrahedra |
+| `element.node_place(node)` | The local coordinates of a node |
+| `element.is_turned(nodes)` | True if the middle nodes turn a part of the cell inside out |
 
 The weights at the places on a face are the same numbers, bit by bit, from both cells that share the face. A face that is split as a triangle or quadrilateral gives the same places again. To join the pieces of neighbours, use the node numbers and weights of a place as its key. A place with one weight is a node of the mesh.
 

@@ -1,8 +1,10 @@
 use std::sync::OnceLock;
 
+mod bounds;
 mod locate;
 mod split;
 mod table;
+mod turn;
 
 pub use split::{Piece, Place, Split};
 
@@ -157,7 +159,11 @@ impl Element {
                 for (index, face) in self.faces.iter().enumerate() {
                     let axis = index / 2;
                     let along = Term::axis(at, axis);
-                    let depth = if index.is_multiple_of(2) { along.rest() } else { along };
+                    let depth = if index.is_multiple_of(2) {
+                        along.rest()
+                    } else {
+                        along
+                    };
                     let bend = hills[(axis + 1) % 3]
                         .times(hills[(axis + 2) % 3])
                         .times(depth);
@@ -264,7 +270,11 @@ impl Element {
                 }
             }
             Family::Pyramid if index < 4 => {
-                let (along, side) = if index.is_multiple_of(2) { (r, s) } else { (s, r) };
+                let (along, side) = if index.is_multiple_of(2) {
+                    (r, s)
+                } else {
+                    (s, r)
+                };
                 let far = matches!(index, 1 | 2);
                 let near = across(side, far);
                 let bulge = t.rest().plus(near.rest().times(t).scaled(2.0));
@@ -300,104 +310,6 @@ impl Element {
             }
         }
         tangents
-    }
-
-    pub fn bends(&self, values: &[f64]) -> [f64; MAX_NODES] {
-        let mut bends = [0.0; MAX_NODES];
-        for edge in self.edges {
-            if let Some(middle) = edge.middle {
-                let [a, b] = edge.ends.map(|end| values[end]);
-                bends[middle] = values[middle] - (a + 0.5 * (b - a));
-            }
-        }
-        let mean = |nodes: &[usize]| {
-            let first = values[nodes[0]];
-            let sum: f64 = nodes.iter().map(|&node| values[node] - first).sum();
-            first + sum / nodes.len() as f64
-        };
-        let mut set_face = |face: &[usize]| {
-            let edges: f64 = face[4..8].iter().map(|&node| bends[node]).sum();
-            bends[face[8]] = values[face[8]] - mean(&face[..4]) - 0.5 * edges;
-        };
-        match self.nodes {
-            9 => set_face(&[0, 1, 2, 3, 4, 5, 6, 7, 8]),
-            27 => {
-                for face in self.faces {
-                    set_face(face);
-                }
-                let edges: f64 = bends[8..20].iter().sum();
-                let faces: f64 = bends[20..26].iter().sum();
-                bends[26] =
-                    values[26] - mean(&[0, 1, 2, 3, 4, 5, 6, 7]) - 0.25 * edges - 0.5 * faces;
-            }
-            _ => {}
-        }
-        bends
-    }
-
-    pub fn range(&self, values: &[f64]) -> [f64; 2] {
-        let mut range = [f64::INFINITY, f64::NEG_INFINITY];
-        for &value in &values[..self.corners] {
-            range = [range[0].min(value), range[1].max(value)];
-        }
-        if !self.is_quadratic() {
-            return range;
-        }
-        let bends = self.bends(values);
-        let edge_nodes = self.corners..self.corners + self.edges.len();
-        let (edge_sum, face_sum) = match self.family {
-            Family::Line => (1.0, 0.0),
-            Family::Triangle => (4.0 / 3.0, 0.0),
-            Family::Tetrahedron => (1.5, 0.0),
-            Family::Quad => (2.0, 1.0),
-            Family::Wedge => (7.0 / 3.0, 0.0),
-            Family::Pyramid | Family::Hexahedron => (3.0, 3.0),
-        };
-        let mut widen = |nodes: std::ops::Range<usize>, most: f64| {
-            let (low, high) = bends[nodes]
-                .iter()
-                .fold((0.0_f64, 0.0_f64), |(low, high), &bend| {
-                    (low.min(bend), high.max(bend))
-                });
-            range = [range[0] + most * low, range[1] + most * high];
-        };
-        widen(edge_nodes.clone(), edge_sum);
-        match self.nodes {
-            9 => widen(8..9, face_sum),
-            27 => {
-                widen(20..26, face_sum);
-                widen(26..27, 1.0);
-            }
-            _ => {}
-        }
-        range
-    }
-
-    pub fn straight_error(&self, values: &[f64], level: u32) -> f64 {
-        if !self.is_quadratic() {
-            return 0.0;
-        }
-        let bends = self.bends(values).map(f64::abs);
-        let largest = |nodes: &[usize]| nodes.iter().fold(0.0_f64, |sum, &n| sum.max(bends[n]));
-        let edges = match self.family {
-            Family::Quad => largest(&[4, 6]) + largest(&[5, 7]),
-            Family::Hexahedron => {
-                largest(&[8, 10, 12, 14]) + largest(&[9, 11, 13, 15]) + largest(&[16, 17, 18, 19])
-            }
-            Family::Pyramid => 2.0 * bends[5..13].iter().sum::<f64>(),
-            _ => bends[self.corners..self.corners + self.edges.len()]
-                .iter()
-                .sum(),
-        };
-        let inner = match self.nodes {
-            9 => 2.0 * bends[8],
-            27 => {
-                let pairs = largest(&[20, 21]) + largest(&[22, 23]) + largest(&[24, 25]);
-                2.0 * pairs + 3.0 * bends[26]
-            }
-            _ => 0.0,
-        };
-        (edges + inner) / f64::from(1_u32 << (2 * level))
     }
 
     pub fn split(&'static self, level: u32) -> &'static Split {
