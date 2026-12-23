@@ -26,7 +26,7 @@ use isogaze_core::{
     catalog::{FieldCatalogEntry, VtuCatalog, catalog_vtu_ascii},
     execution::estimate_graph_peak_bytes,
     export::{ExportArtifact, ExportError},
-    formats::{DECODE_RESERVATION, Format, is_extended_vtu, read_mesh},
+    formats::{DECODE_RESERVATION, Format, is_extended_vtu, read_frd_frames, read_mesh},
     graph::{CancellationToken, GraphRevision, SubmitError, bounded_job_queue},
     project::PreviewProject,
     publication::{
@@ -1341,23 +1341,61 @@ fn handle_command(
                         )
                         .map_err(|error| error.to_string())
                         .and_then(|_reading| {
-                            let dataset = match kind {
-                                SourceKind::NativeMesh(format) => {
-                                    read_mesh(&path, format, 1).map_err(|error| error.to_string())
+                            let (dataset, series, remaining_field_bytes) = match kind {
+                                SourceKind::NativeMesh(Format::Frd) => {
+                                    let frames = read_frd_frames(&path, 1)
+                                        .map_err(|error| error.to_string())?;
+                                    let dataset = frames[0].dataset.clone();
+                                    let fields = frames
+                                        .iter()
+                                        .skip(1)
+                                        .map(|frame| {
+                                            SourceEstimate::from_dataset(&frame.dataset).file_bytes
+                                        })
+                                        .sum();
+                                    let series = (frames.len() > 1).then(|| {
+                                        Arc::new(TimeSeries {
+                                            frames: frames
+                                                .into_iter()
+                                                .map(|frame| isogaze_core::vtk_series::Frame {
+                                                    time: frame.time,
+                                                    dataset: frame.dataset,
+                                                })
+                                                .collect(),
+                                        })
+                                    });
+                                    (dataset, series, fields)
                                 }
-                                _ => read_solver_result(&path).map_err(|error| error.to_string()),
-                            }?;
+                                SourceKind::NativeMesh(format) => (
+                                    Arc::new(
+                                        read_mesh(&path, format, 1)
+                                            .map_err(|error| error.to_string())?,
+                                    ),
+                                    None,
+                                    0,
+                                ),
+                                _ => (
+                                    Arc::new(
+                                        read_solver_result(&path)
+                                            .map_err(|error| error.to_string())?,
+                                    ),
+                                    None,
+                                    0,
+                                ),
+                            };
+                            let mut estimate = SourceEstimate::from_dataset(&dataset);
+                            estimate.file_bytes += remaining_field_bytes;
                             let admission = budgets
-                                .admit_estimate(SourceEstimate::from_dataset(&dataset), 1, &what)
+                                .admit_estimate(estimate, 1, &what)
                                 .map_err(|error| error.to_string())?;
-                            Ok((dataset, admission))
+                            Ok((dataset, series, admission))
                         });
                     if cancellation.is_cancelled() {
                         event_tx.send(JobEvent::Cancelled { job_id, revision });
                         return;
                     }
                     match read {
-                        Ok((dataset, admission)) => {
+                        Ok((dataset, time_series, admission)) => {
                             event_tx.send(JobEvent::CatalogDiscovered {
                                 job_id,
                                 path: path.clone(),
@@ -1369,8 +1407,8 @@ fn handle_command(
                                 kind,
                                 opened_source: None,
                                 default_project: None,
-                                dataset: Arc::new(dataset),
-                                time_series: None,
+                                dataset,
+                                time_series,
                                 admission: Some(Arc::new(admission)),
                                 bytes_read,
                             });

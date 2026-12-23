@@ -28,7 +28,7 @@ Use `isogaze convert INPUT OUTPUT` to write a dataset by file extension.
 | --- | --- | --- |
 | .vtu | Serial ASCII and bounded binary unstructured linear cells | ASCII VTU with typed point and cell fields |
 | .vtk | Legacy polygonal and unstructured grids in ASCII or big-endian binary | |
-| .frd | Long ASCII static nodes and linear mesh elements from CalculiX. Result fields are discarded. | |
+| .frd | ASCII and little-endian binary linear CalculiX meshes and nodal result steps | |
 | .vtp | Points, lines, triangles and quads | ASCII VTP with typed point and cell fields |
 | .vti, .vtr, .vts | Image, rectilinear and structured grids decoded to explicit linear cells | |
 | .pvtu, .pvtp, .pvti, .pvtr, .pvts | Relative single-piece serial leaves, concatenated with matching field schemas | |
@@ -41,6 +41,14 @@ Use `isogaze convert INPUT OUTPUT` to write a dataset by file extension.
 | .p3d | PLOT3D ASCII single-block XYZ geometry | |
 | .xdmf, .xmf | XDMF 2 inline XML triangle | |
 | .nc | Classic NetCDF coordinate grid and scalar variable using VTK's coordinate interpretation | |
+| .png, .jpg, .bmp, .tiff, .ppm, .tga | Static 2D raster point samples via VTK, decoded as pixel quads | |
+| .mha, .nii, .nrrd, .mrc | Static 3D raster point samples via VTK, decoded as hexahedra | |
+| .byu, .facet, .mni | Static triangle surfaces via VTK | |
+| .xyz | ASCII XYZ point vertices via VTK | |
+| .ucd | AVS UCD ASCII triangle via VTK | |
+| .geojson | Planar polygon geometry via VTK. Generated string feature IDs are discarded. | |
+| .gltf | Static embedded triangle geometry with identity transforms via VTK. Material metadata is excluded from the dataset. | |
+| .vtpd, .vtpc | VTK XML partition dataset and collection via VTK, selecting a static leaf | |
 | .json | Isogaze project and solver result open | |
 | .stl | ASCII single solid and little-endian binary triangles | ASCII triangles |
 | .obj | XYZ vertices, triangles, quads, polylines and point cells. Texture coordinates, normals, groups and materials are discarded. External material files are never opened. | |
@@ -72,3 +80,37 @@ Use `isogaze inspect FILE` to list the labels, then
 `isogaze validate FILE --block LABEL` to select a different leaf. The
 generated compatibility fixtures exercise static reads. The worker decodes
 the full dataset before projecting arrays or selecting a leaf.
+
+### CalculiX FRD result steps
+
+FRD files can contain short or long ASCII records and little-endian binary
+records. Geometry is shared across steps. The reader exposes nodal result
+names from CalculiX, including `DISP`, `STRESS`, `TOSTRAIN` or `MESTRAIN`,
+`NDTEMP` and `FORC`. It computes `DISP magnitude`, `FORC magnitude` and
+`STRESS von Mises` as separate scalar fields. Missing nodal samples are NaN.
+The supported mesh elements are linear. CalculiX reports total nodal forces
+in `FORC`; the values at constrained degrees of freedom give reactions when
+no prescribed load also acts there.
+
+The desktop exposes solver result times in its timeline. `isogaze inspect`
+lists steps, increments, times and fields. `isogaze validate FILE --time T`
+selects an exact stored time. Python accepts the zero-based `frame` option.
+The default frame is the first saved result.
+
+The two fixtures in `fixtures/frd` were generated offline with CalculiX 2.23.
+The input uses an elastic tetrahedron and two known loads and temperatures.
+For the binary fixture, replace `NODE FILE` with `NODE OUTPUT` and `EL FILE`
+with `ELEMENT OUTPUT` in the input before invoking CalculiX.
+
+The registry contains 22 native dataset families and 29 adapter-backed
+families, counting format aliases and variants under their reader.
+Isogaze project and result JSON is a separate entry.
+
+### Quadratic cell refusal
+
+Native VTK readers report an unsupported quadratic cell for types 21 through
+27. The current dataset model and its analysis operators share one linear
+topology. Replacing the imported curved elements with subdivisions there
+would change the geometry and interpolation seen by scientific filters.
+A separate display representation and higher-order source model are needed
+before these inputs can be opened safely.

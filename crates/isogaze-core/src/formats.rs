@@ -1,3 +1,4 @@
+mod frd;
 mod legacy;
 mod mesh;
 mod parallel;
@@ -13,6 +14,7 @@ use thiserror::Error;
 
 use crate::{CellBlock, DataError, Dataset, Field};
 
+pub use frd::FrdFrame;
 pub use writer::write_dataset;
 
 pub const INPUT_LIMIT: usize = 16 * 1024 * 1024;
@@ -46,6 +48,25 @@ pub enum Format {
     Plot3d,
     Xdmf,
     Netcdf,
+    Png,
+    Jpeg,
+    Bmp,
+    Tiff,
+    Pnm,
+    MetaImage,
+    Nifti,
+    Nrrd,
+    Mrc,
+    Tga,
+    Byu,
+    Facet,
+    Mni,
+    Xyz,
+    Ucd,
+    GeoJson,
+    Gltf,
+    Vtpd,
+    Vtpc,
     Json,
     Stl,
     Obj,
@@ -102,6 +123,35 @@ pub const FORMATS: &[(Format, &str, &[&str], bool)] = &[
     (Format::Plot3d, "PLOT3D via VTK", &["p3d"], false),
     (Format::Xdmf, "XDMF via VTK", &["xdmf", "xmf"], false),
     (Format::Netcdf, "NetCDF via VTK", &["nc"], false),
+    (Format::Png, "PNG via VTK", &["png"], false),
+    (Format::Jpeg, "JPEG via VTK", &["jpg"], false),
+    (Format::Bmp, "BMP via VTK", &["bmp"], false),
+    (Format::Tiff, "TIFF via VTK", &["tiff"], false),
+    (Format::Pnm, "Netpbm PPM via VTK", &["ppm"], false),
+    (Format::MetaImage, "MetaImage via VTK", &["mha"], false),
+    (Format::Nifti, "NIfTI via VTK", &["nii"], false),
+    (Format::Nrrd, "NRRD via VTK", &["nrrd"], false),
+    (Format::Mrc, "MRC via VTK", &["mrc"], false),
+    (Format::Tga, "Targa via VTK", &["tga"], false),
+    (Format::Byu, "BYU geometry via VTK", &["byu"], false),
+    (Format::Facet, "FACET via VTK", &["facet"], false),
+    (Format::Mni, "MNI Object via VTK", &["mni"], false),
+    (Format::Xyz, "XYZ points via VTK", &["xyz"], false),
+    (Format::Ucd, "AVS UCD via VTK", &["ucd"], false),
+    (Format::GeoJson, "GeoJSON via VTK", &["geojson"], false),
+    (Format::Gltf, "glTF via VTK", &["gltf"], false),
+    (
+        Format::Vtpd,
+        "VTK XML partitioned dataset via VTK",
+        &["vtpd"],
+        false,
+    ),
+    (
+        Format::Vtpc,
+        "VTK XML partitioned collection via VTK",
+        &["vtpc"],
+        false,
+    ),
     (Format::Json, "Isogaze project or result", &["json"], false),
     (Format::Stl, "STL", &["stl"], true),
     (Format::Obj, "Wavefront OBJ", &["obj"], false),
@@ -141,6 +191,25 @@ impl Format {
             Self::Plot3d => Some("plot3d"),
             Self::Xdmf => Some("xdmf"),
             Self::Netcdf => Some("netcdf"),
+            Self::Png => Some("png"),
+            Self::Jpeg => Some("jpg"),
+            Self::Bmp => Some("bmp"),
+            Self::Tiff => Some("tiff"),
+            Self::Pnm => Some("ppm"),
+            Self::MetaImage => Some("mha"),
+            Self::Nifti => Some("nii"),
+            Self::Nrrd => Some("nrrd"),
+            Self::Mrc => Some("mrc"),
+            Self::Tga => Some("tga"),
+            Self::Byu => Some("byu"),
+            Self::Facet => Some("facet"),
+            Self::Mni => Some("mni"),
+            Self::Xyz => Some("xyz"),
+            Self::Ucd => Some("ucd"),
+            Self::GeoJson => Some("geojson"),
+            Self::Gltf => Some("gltf"),
+            Self::Vtpd => Some("vtpd"),
+            Self::Vtpc => Some("vtpc"),
             _ => None,
         }
     }
@@ -242,6 +311,12 @@ pub fn read_mesh_bytes(
         Format::Stl => mesh::stl(bytes)?,
         Format::Ply => mesh::ply(bytes)?,
         Format::Vtk => legacy::parse(bytes)?,
+        Format::Frd => {
+            return Ok(read_frd_bytes(bytes, generation)?[0]
+                .dataset
+                .as_ref()
+                .clone());
+        }
         Format::Vtu | Format::Vtp | Format::Vti | Format::Vtr | Format::Vts => {
             xml::parse(bytes, format)?
         }
@@ -255,7 +330,6 @@ pub fn read_mesh_bytes(
                 Format::Tsv => mesh::table(input, '\t')?,
                 Format::Msh => mesh::gmsh(input)?,
                 Format::Inp => mesh::inp(input)?,
-                Format::Frd => mesh::frd(input)?,
                 _ => {
                     return Err(FormatError::Unsupported(
                         "no native mesh reader for this format",
@@ -265,6 +339,17 @@ pub fn read_mesh_bytes(
         }
     };
     dataset(mesh, generation)
+}
+
+pub fn read_frd_frames(path: &Path, generation: u64) -> Result<Vec<FrdFrame>, FormatError> {
+    read_frd_bytes(&read_bounded(path, INPUT_LIMIT)?, generation)
+}
+
+pub fn read_frd_bytes(bytes: &[u8], generation: u64) -> Result<Vec<FrdFrame>, FormatError> {
+    if bytes.len() > INPUT_LIMIT {
+        return Err(FormatError::Limit);
+    }
+    frd::parse_frames(bytes, generation)
 }
 
 fn dataset(mesh: Mesh, generation: u64) -> Result<Dataset, FormatError> {

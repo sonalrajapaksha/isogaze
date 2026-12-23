@@ -67,6 +67,7 @@ mod persistence;
 mod pipeline_view;
 mod project_notices;
 mod shown_run;
+mod steady_flow;
 mod streamlines;
 mod transport;
 mod viewport;
@@ -268,6 +269,7 @@ pub struct DesktopApp {
     inside: inside::InsideView,
     chart_panel: charts::ChartPanel,
     flow_view: flow_view::FlowView,
+    steady_playback: steady_flow::SteadyPlayback,
     representation: RepresentationMode,
     show_velocity_glyphs: bool,
     cut_open: bool,
@@ -438,6 +440,7 @@ impl DesktopApp {
             inside: inside::InsideView::default(),
             chart_panel: charts::ChartPanel::default(),
             flow_view: flow_view::FlowView::default(),
+            steady_playback: steady_flow::SteadyPlayback::default(),
             representation: RepresentationMode::SurfaceWithEdges,
             show_velocity_glyphs: false,
             cut_open: true,
@@ -2340,6 +2343,7 @@ struct DesktopTabViewer<'a> {
     inside: &'a mut inside::InsideView,
     chart_panel: &'a mut charts::ChartPanel,
     flow_view: &'a mut flow_view::FlowView,
+    steady_playback: &'a mut steady_flow::SteadyPlayback,
     budgets: Result<Arc<isogaze_core::admission::ProductBudgets>, String>,
     representation: &'a mut RepresentationMode,
     show_velocity_glyphs: &'a mut bool,
@@ -2516,6 +2520,7 @@ impl eframe::App for DesktopApp {
                     inside: &mut self.inside,
                     chart_panel: &mut self.chart_panel,
                     flow_view: &mut self.flow_view,
+                    steady_playback: &mut self.steady_playback,
                     budgets: self.jobs.budgets_result(),
                     representation: &mut self.representation,
                     show_velocity_glyphs: &mut self.show_velocity_glyphs,
