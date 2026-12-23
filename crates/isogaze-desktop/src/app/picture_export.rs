@@ -643,6 +643,7 @@ mod tests {
     fn pictures_and_movies_are_saved_by_the_worker_and_never_replaced_without_leave() {
         let folder = tempfile::tempdir().unwrap();
         let mut app = opened("time-series/f-time.pvd");
+        app.viewport_raster.physical_size = [132, 84];
         for (subject, kind, name) in [
             (Subject::Picture, FileKind::Mp4, "view.png"),
             (Subject::Orbit, FileKind::Gif, "turn.gif"),
@@ -658,6 +659,7 @@ mod tests {
         assert_eq!(folder.path().join("steps").read_dir().unwrap().count(), 3);
         let path = folder.path().join("view.png");
         let before = std::fs::read(&path).unwrap();
+        assert_eq!(&before[16..24], &[0, 0, 0, 132, 0, 0, 0, 84]);
         asked(&mut app, Subject::Picture, FileKind::Mp4, &path);
         app.picture_export.background = Background::White;
         app.save_picture(egui::Theme::Light).unwrap();
