@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use isogaze_core::project::{LoadedProject, PreviewProject};
+use isogaze_core::project::{LoadedProject, PreviewProject, sha256_bytes};
 use isogaze_pipeline::{
     AgentJournal, DesignDocument, JournalTail, OverrideStore, PipelineDocument, ProjectInspection,
     Proposal, ProposalState, ProposalStore, design_inputs, inspect_project,
@@ -16,6 +16,7 @@ use crate::review_text::json_text;
 pub struct ReviewedProject {
     pub path: PathBuf,
     pub loaded: LoadedProject,
+    pub digest: String,
     pub inspection: ProjectInspection,
     pub report: Result<VerificationReport, String>,
     pub inputs: Result<Vec<InputParam>, String>,
@@ -36,8 +37,11 @@ fn located(path: &Path) -> Result<PathBuf, String> {
 
 pub fn review_project(path: &Path) -> Result<ReviewedProject, String> {
     let path = located(path)?;
-    let loaded = PreviewProject::load_safe(&path)
-        .map_err(|error| format!("Failed to load project {}: {error}", path.display()))?;
+    let failure = |error: &dyn std::fmt::Display| {
+        format!("Failed to load project {}: {error}", path.display())
+    };
+    let digest = sha256_bytes(&std::fs::read(&path).map_err(|error| failure(&error))?);
+    let loaded = PreviewProject::load_safe(&path).map_err(|error| failure(&error))?;
     let report = match VerificationReport::read_solver_project(&loaded.project) {
         Err(ReportError::MissingReport) => VerificationReport::read_project(&loaded),
         report => report,
@@ -55,6 +59,7 @@ pub fn review_project(path: &Path) -> Result<ReviewedProject, String> {
         inputs: read_inputs(&loaded.project, &path),
         path,
         loaded,
+        digest,
         inspection,
         report,
     })

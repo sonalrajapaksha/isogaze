@@ -43,6 +43,10 @@ use isogaze_pipeline::Proposal;
 use crate::comparison_panel::{ComparisonSlot, IterationSnapshot};
 use crate::hooks::ExportRequest;
 use crate::native_open::{SourceKind, classify_source_path};
+use crate::project_persistence::{
+    AutosaveRefusal, Draft, ProjectFile, ProjectHealth, SaveError, SaveRequest, SavedProject,
+    autosave_project, delete_autosave, inspect_health, recover_project, save_project,
+};
 use crate::project_review::{
     EngineerDecision, LoadedProposals, ReviewedProject, decide_proposal, load_proposals,
     review_project,
@@ -180,6 +184,27 @@ pub enum JobEvent {
         result: Result<LoadedProposals, String>,
     },
     ProposalDecided {
+        job_id: u64,
+        project_path: PathBuf,
+        result: Result<String, String>,
+    },
+    ProjectSaved {
+        job_id: u64,
+        result: Box<Result<SavedProject, SaveError>>,
+    },
+    Autosaved {
+        job_id: u64,
+        result: Result<u64, AutosaveRefusal>,
+    },
+    AutosaveDeleted {
+        job_id: u64,
+        result: Result<(), AutosaveRefusal>,
+    },
+    HealthInspected {
+        job_id: u64,
+        health: Box<ProjectHealth>,
+    },
+    ProjectRecovered {
         job_id: u64,
         project_path: PathBuf,
         result: Result<String, String>,
@@ -609,6 +634,60 @@ impl JobManager {
         })
     }
 
+    pub fn submit_save_project(&mut self, request: SaveRequest) -> Result<u64, String> {
+        self.submit_project_task(format!("Save {}", file_name(&request.path)), |job_id| {
+            JobEvent::ProjectSaved {
+                job_id,
+                result: Box::new(save_project(request)),
+            }
+        })
+    }
+
+    pub fn submit_autosave(
+        &mut self,
+        file: ProjectFile,
+        draft: Draft,
+        own: Option<u64>,
+    ) -> Result<u64, String> {
+        let label = format!("Autosave {}", file_name(&file.path));
+        self.submit_project_task(label, move |job_id| JobEvent::Autosaved {
+            job_id,
+            result: autosave_project(&file, draft, own),
+        })
+    }
+
+    pub fn submit_delete_autosave(
+        &mut self,
+        project_path: PathBuf,
+        saved_at_ms: u64,
+    ) -> Result<u64, String> {
+        let label = format!("Delete autosave of {}", file_name(&project_path));
+        self.submit_project_task(label, move |job_id| JobEvent::AutosaveDeleted {
+            job_id,
+            result: delete_autosave(&project_path, saved_at_ms),
+        })
+    }
+
+    pub fn submit_inspect_health(&mut self, project_path: PathBuf) -> Result<u64, String> {
+        self.submit_project_task(
+            format!("Check {}", file_name(&project_path)),
+            move |job_id| JobEvent::HealthInspected {
+                job_id,
+                health: Box::new(inspect_health(&project_path)),
+            },
+        )
+    }
+
+    pub fn submit_recover_project(&mut self, project_path: PathBuf) -> Result<u64, String> {
+        self.submit_project_task(format!("Recover {}", file_name(&project_path)), |job_id| {
+            JobEvent::ProjectRecovered {
+                job_id,
+                result: recover_project(&project_path),
+                project_path,
+            }
+        })
+    }
+
     /// Requests cancellation of the currently active job, acknowledging immediately.
     pub fn request_cancel(&mut self) -> bool {
         let _ = self.sink.cancel_active();
@@ -675,8 +754,21 @@ impl JobManager {
                 JobEvent::ProposalsLoaded { job_id, result, .. } => {
                     self.finish_record(*job_id, outcome(result), None);
                 }
-                JobEvent::ProposalDecided { job_id, result, .. } => {
+                JobEvent::ProposalDecided { job_id, result, .. }
+                | JobEvent::ProjectRecovered { job_id, result, .. } => {
                     self.finish_record(*job_id, outcome(result), None);
+                }
+                JobEvent::ProjectSaved { job_id, result } => {
+                    self.finish_record(*job_id, outcome(result), None);
+                }
+                JobEvent::Autosaved { job_id, result } => {
+                    self.finish_record(*job_id, outcome(result), None);
+                }
+                JobEvent::AutosaveDeleted { job_id, result } => {
+                    self.finish_record(*job_id, outcome(result), None);
+                }
+                JobEvent::HealthInspected { job_id, .. } => {
+                    self.finish_record(*job_id, JobState::Completed, None);
                 }
                 JobEvent::Cancelled { job_id, .. } => {
                     self.finish_record(*job_id, JobState::Cancelled, None);
@@ -721,10 +813,10 @@ impl JobManager {
     }
 }
 
-fn outcome<T>(result: &Result<T, String>) -> JobState {
+fn outcome<T, E: ToString>(result: &Result<T, E>) -> JobState {
     match result {
         Ok(_) => JobState::Completed,
-        Err(error) => JobState::Failed(error.clone()),
+        Err(error) => JobState::Failed(error.to_string()),
     }
 }
 

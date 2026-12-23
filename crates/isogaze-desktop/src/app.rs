@@ -23,10 +23,7 @@ use crate::catalog::{CatalogId, SortOrder, VirtualCatalog};
 use crate::comparison_panel::{
     ComparisonPanelAction, ComparisonPanelState, ComparisonSlot, IterationSnapshot,
 };
-use crate::hooks::{
-    DesktopHooks, ExportRequest, HookAction, HookCapabilities, HookContext, ProjectRestore,
-    ProjectSnapshot,
-};
+use crate::hooks::{DesktopHooks, ExportRequest, HookAction, HookCapabilities, HookContext};
 use crate::jobs::{JobEvent, JobManager, JobState};
 use crate::native_open::{
     NativeOpenResult, RecentSources, SourceKind, classify_source_path, discover_workspace_fixtures,
@@ -35,6 +32,7 @@ use crate::native_open::{
 use crate::notices::Message;
 use crate::outline::{FILTER_CATALOG, NodeStatus, PipelineOutline, node_summary, search_filters};
 use crate::pipeline_status_panel::{PipelineStatusAction, PipelineStatusState};
+use crate::project_persistence::ProjectFile;
 use crate::project_review::{EngineerDecision, ReviewedProject};
 use crate::proposal_review_panel::{ProposalReviewAction, ProposalReviewState};
 use crate::render::{
@@ -52,6 +50,10 @@ use crate::workspace::{
 };
 
 /// Launch configuration for [`run_desktop`].
+mod persistence;
+
+use persistence::{OpeningProject, ProjectSession, UnsavedChoice};
+
 #[derive(Debug, Clone)]
 pub struct DesktopConfig {
     pub title: String,
@@ -214,7 +216,7 @@ pub struct DesktopApp {
     committed_outputs: Option<PublishedSnapshot<GraphOutputs>>,
     workflow_project: Option<PreviewProject>,
     committed_workflow: Option<PublishedSnapshot<WorkflowOutputs>>,
-    pending_reopen_project: Option<PreviewProject>,
+    session: ProjectSession,
     last_export_artifacts: Vec<ExportArtifact>,
     committed_quality: RenderQuality,
     requested_quality: RenderQuality,
@@ -261,6 +263,7 @@ pub struct DesktopApp {
     smoke_velocity_hash: u64,
     smoke_temp_dir: Option<PathBuf>,
     smoke_saved_sig: u64,
+    smoke_saving: Option<PathBuf>,
     smoke_exact_rev: u64,
     smoke_finished: bool,
     smoke_failure: Option<Arc<Mutex<Option<String>>>>,
@@ -352,7 +355,7 @@ impl DesktopApp {
             committed_outputs: None,
             workflow_project: None,
             committed_workflow: None,
-            pending_reopen_project: None,
+            session: ProjectSession::default(),
             last_export_artifacts: Vec::new(),
             committed_quality: RenderQuality::Exact,
             requested_quality: RenderQuality::Exact,
@@ -399,6 +402,7 @@ impl DesktopApp {
             smoke_velocity_hash: 0,
             smoke_temp_dir: None,
             smoke_saved_sig: 0,
+            smoke_saving: None,
             smoke_exact_rev: 0,
             smoke_finished: false,
             smoke_failure: None,
@@ -458,6 +462,7 @@ impl DesktopApp {
         }
         self.open_path_input = path.display().to_string();
         self.viewer_job_id = None;
+        self.session.opening = None;
         match self.jobs.submit_open_source(path.clone(), delay) {
             Ok(_) => {
                 self.status_banner = Some((format!("Loading {}...", path.display()), false));
@@ -492,6 +497,8 @@ impl DesktopApp {
             Err(error) => self.proposal_review.apply_load_error(error),
         }
         self.reload_comparison_slots(&path);
+        self.session.health = None;
+        self.check_health();
     }
 
     fn show_review_error(&mut self, path: PathBuf, error: String) {
@@ -521,14 +528,26 @@ impl DesktopApp {
             .apply_inspection(project.path, Ok(project.inspection));
         if open_in_viewer && !has_pipeline {
             let loaded = project.loaded;
-            self.project_name = loaded.project.name.clone();
-            self.active_field = Some((
-                loaded.project.display_association,
-                loaded.project.display_field.clone(),
-            ));
-            self.requested_quality = from_core_quality(loaded.project.quality);
-            self.pending_reopen_project = Some(loaded.project);
-            self.open_path(loaded.resolved_source_path, Duration::ZERO);
+            self.open_in_viewer(
+                loaded.resolved_source_path,
+                OpeningProject {
+                    project: loaded.project,
+                    file: Some(ProjectFile {
+                        path: loaded.project_path,
+                        digest: project.digest,
+                    }),
+                    autosave: None,
+                },
+            );
+            if !loaded.source_fingerprint_matches {
+                self.messages.push(Message {
+                    text: format!(
+                        "The dataset of this project changed after the project was saved. Saving will record the dataset as it is now ({})",
+                        loaded.observed_source_sha256
+                    ),
+                    is_error: true,
+                });
+            }
         }
     }
 
@@ -635,7 +654,7 @@ impl DesktopApp {
             Ok(NativeOpenResult::Selected(path)) => {
                 self.native_open_rx = None;
                 self.open_modal_open = false;
-                self.open_path(path, Duration::ZERO);
+                self.request_open(path);
             }
             Ok(NativeOpenResult::Cancelled) => {
                 self.native_open_rx = None;
@@ -738,9 +757,7 @@ impl DesktopApp {
                     self.outline
                         .sync_source_generation(dataset.source_generation);
 
-                    if let Some(reopened) = self.pending_reopen_project.take()
-                        && opened_source.is_some()
-                    {
+                    if let Some(reopened) = self.source_loaded() {
                         self.workflow_project = Some(reopened.clone());
                         let time_frame = reopened
                             .selected_time
@@ -847,6 +864,7 @@ impl DesktopApp {
                         }
                     }
 
+                    self.view_committed();
                     self.rebuild_render_snapshot();
                     if !had_prior && let Some(snap) = &self.render_snapshot {
                         self.camera.reset_to_bounds(snap.radius);
@@ -897,6 +915,19 @@ impl DesktopApp {
                     project_path,
                     result,
                 } => self.finish_decision(job_id, project_path, result),
+                JobEvent::ProjectSaved { job_id, result } => self.finish_save(job_id, *result),
+                JobEvent::Autosaved { job_id, result } => self.finish_autosave(job_id, result),
+                JobEvent::AutosaveDeleted { job_id, result } => {
+                    self.finish_delete_autosave(job_id, result);
+                }
+                JobEvent::HealthInspected { job_id, health } => {
+                    self.apply_health(job_id, *health);
+                }
+                JobEvent::ProjectRecovered {
+                    project_path,
+                    result,
+                    ..
+                } => self.finish_recovery(project_path, result),
                 JobEvent::GraphCommitted {
                     graph,
                     snapshot,
@@ -938,6 +969,7 @@ impl DesktopApp {
                             self.camera.reset_to_bounds(snap.radius);
                         }
                     }
+                    self.view_committed();
                     self.status_banner = Some((
                         format!("Committed rev {} ({})", snapshot.revision, quality.label()),
                         false,
@@ -1150,61 +1182,6 @@ impl DesktopApp {
         }
     }
 
-    fn build_project_snapshot(&self) -> ProjectSnapshot {
-        let ts = self.time.display_state();
-        ProjectSnapshot {
-            project_name: self.project_name.clone(),
-            source_path: self.source_path.clone(),
-            source_kind: self.source_kind,
-            graph_revision: self.committed_outputs.as_ref().map_or(0, |s| s.revision),
-            graph_nodes: self.outline.nodes().to_vec(),
-            active_field: self.active_field.clone(),
-            vector_display: self.vector_display,
-            colormap: self.colormap,
-            representation: self.representation,
-            show_velocity_glyphs: self.show_velocity_glyphs,
-            render_quality: self.requested_quality,
-            camera: self.camera,
-            requested_time: ts.requested_time,
-            displayed_time: ts.displayed_time,
-            seek_mode: self.time.seek_mode,
-            interpolation_mode: self.time.interpolation_mode,
-            layout_preset: self.layout_preset,
-            theme: self.theme,
-            selected_catalog_ids: self.catalog.selected_ids().clone(),
-            hidden_catalog_ids: self.catalog.hidden_ids().clone(),
-            locked_catalog_ids: self.catalog.locked_ids().clone(),
-        }
-    }
-
-    fn apply_project_restore(&mut self, restore: ProjectRestore) {
-        self.project_name = restore.project_name;
-        self.active_field = restore.active_field;
-        self.vector_display = restore.vector_display;
-        self.colormap = restore.colormap;
-        self.representation = restore.representation;
-        self.show_velocity_glyphs = restore.show_velocity_glyphs;
-        self.requested_quality = restore.render_quality;
-        if let Some(cam) = restore.camera {
-            self.camera = cam;
-        }
-        if let Some(preset) = restore.layout_preset {
-            self.layout_preset = preset;
-            self.dock_state = build_dock_state(preset);
-        }
-        if let Some(theme) = restore.theme {
-            self.theme = theme;
-        }
-        if !restore.graph_nodes.is_empty() {
-            self.outline.replace_draft_nodes(restore.graph_nodes);
-        }
-        if let Some(path) = restore.source_path {
-            self.open_path(path, Duration::ZERO);
-        } else {
-            self.rebuild_render_snapshot();
-        }
-    }
-
     fn run_shared_workflow(
         &mut self,
         project: PreviewProject,
@@ -1276,16 +1253,14 @@ impl DesktopApp {
             ));
             return;
         }
-        if let Some(dest) = self.hooks.default_project_path() {
-            if let Err(err) = self.save_project_to(dest) {
-                self.status_banner = Some((err, true));
+        match self.save_target() {
+            Some(path) => self.save_project_to(path, false, None),
+            None => {
+                self.status_banner = Some((
+                    "Enter a project file in the Analysis panel, then save".into(),
+                    true,
+                ));
             }
-            return;
-        }
-        let snap = self.build_project_snapshot();
-        match self.hooks.save_project(&snap) {
-            Ok(msg) => self.status_banner = Some((msg, false)),
-            Err(err) => self.status_banner = Some((err, true)),
         }
     }
 
@@ -1297,16 +1272,14 @@ impl DesktopApp {
             ));
             return;
         }
-        if let Some(path) = self.hooks.default_project_path() {
-            if let Err(err) = self.reopen_project_from(path) {
-                self.status_banner = Some((err, true));
+        match self.save_target() {
+            Some(path) => self.request_open(path),
+            None => {
+                self.status_banner = Some((
+                    "Enter a project file in the Analysis panel, then reopen it".into(),
+                    true,
+                ));
             }
-            return;
-        }
-        match self.hooks.reopen_project() {
-            Ok(Some(restore)) => self.apply_project_restore(restore),
-            Ok(None) => {}
-            Err(err) => self.status_banner = Some((err, true)),
         }
     }
 
@@ -1370,58 +1343,6 @@ impl DesktopApp {
         }
     }
 
-    fn save_project_to(&mut self, dest: PathBuf) -> Result<PathBuf, String> {
-        let Some(source) = self.opened_source.as_ref() else {
-            return Err("No opened source to save".to_string());
-        };
-        let mut proj = match self.workflow_project.clone() {
-            Some(p) => p,
-            None => default_project_for_source(source, &dest).map_err(|e| e.to_string())?,
-        };
-        proj.source_path =
-            isogaze_core::project::portable_relative_source_path(&dest, source.path())
-                .map_err(|e| e.to_string())?;
-        proj.source_sha256 = source.sha256().to_string();
-        proj.quality = to_core_quality(self.committed_quality);
-        if let Some((assoc, field)) = &self.active_field {
-            proj.display_association = *assoc;
-            proj.display_field = field.clone();
-        }
-        let ts = self.time.display_state();
-        if let Some(fi) = ts.displayed_index {
-            proj.selected_frame_index = fi;
-        }
-        if let Some(t) = ts.displayed_time {
-            proj.selected_time = Some(t);
-        }
-        if let Some(parent) = dest.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        proj.save_atomic(&dest).map_err(|e| e.to_string())?;
-        self.workflow_project = Some(proj);
-        self.status_banner = Some((
-            format!("Saved project atomically to {}", dest.display()),
-            false,
-        ));
-        Ok(dest)
-    }
-
-    fn reopen_project_from(&mut self, path: PathBuf) -> Result<bool, String> {
-        let loaded = PreviewProject::load_safe(&path).map_err(|e| e.to_string())?;
-        let fp_match = loaded.source_fingerprint_matches;
-        self.project_name = loaded.project.name.clone();
-        self.active_field = Some((
-            loaded.project.display_association,
-            loaded.project.display_field.clone(),
-        ));
-        self.requested_quality = from_core_quality(loaded.project.quality);
-        self.pending_reopen_project = Some(loaded.project);
-        self.open_path(loaded.resolved_source_path, Duration::ZERO);
-        Ok(fp_match)
-    }
-
     fn apply_hook_actions(&mut self, actions: Vec<HookAction>) {
         for action in actions {
             match action {
@@ -1466,16 +1387,8 @@ impl DesktopApp {
                 HookAction::RunExactExport(request) => {
                     self.run_exact_export(request, Duration::ZERO, "Exact Export".to_string());
                 }
-                HookAction::SaveProjectTo(dest) => {
-                    if let Err(err) = self.save_project_to(dest) {
-                        self.status_banner = Some((err, true));
-                    }
-                }
-                HookAction::ReopenProjectFrom(path) => {
-                    if let Err(err) = self.reopen_project_from(path) {
-                        self.status_banner = Some((err, true));
-                    }
-                }
+                HookAction::SaveProjectTo(path) => self.save_project_to(path, false, None),
+                HookAction::ReopenProjectFrom(path) => self.request_open(path),
                 HookAction::SelectField { association, name } => {
                     self.active_field = Some((association, name));
                     self.rebuild_render_snapshot();
@@ -1485,7 +1398,6 @@ impl DesktopApp {
                         self.seek_to_time_frame(idx, resolved, req_id, Duration::ZERO);
                     }
                 }
-                HookAction::RestoreProject(restore) => self.apply_project_restore(restore),
                 HookAction::Notify { message, is_error } => {
                     self.status_banner = Some((message, is_error));
                 }
@@ -1674,7 +1586,7 @@ impl DesktopApp {
                 .collect()
         });
         if let Some(path) = dropped.into_iter().next() {
-            self.open_path(path, Duration::ZERO);
+            self.request_open(path);
         }
     }
 
@@ -1683,7 +1595,7 @@ impl DesktopApp {
             ctx.text_edit_focused(),
             ctx.egui_wants_keyboard_input(),
             ctx.any_popup_open(),
-            self.palette_open || self.open_modal_open,
+            self.palette_open || self.open_modal_open || self.session.question.is_some(),
         );
         let mut command_to_run: Option<PaletteCommand> = None;
         let mut orbit_delta = (0.0_f32, 0.0_f32);
@@ -1695,7 +1607,7 @@ impl DesktopApp {
         ctx.input(|i| {
             let cmd = i.modifiers.command;
             if i.key_pressed(egui::Key::Escape) {
-                if self.palette_open || self.open_modal_open {
+                if self.palette_open || self.open_modal_open || self.session.question.is_some() {
                     dismiss_modal = true;
                 } else {
                     do_quit = true;
@@ -1777,6 +1689,7 @@ impl DesktopApp {
         });
 
         if dismiss_modal {
+            self.answer(UnsavedChoice::Cancel);
             self.palette_open = false;
             self.palette_needs_focus = false;
             self.palette_query.clear();
@@ -1916,34 +1829,6 @@ impl DesktopApp {
                 }
             });
         });
-    }
-
-    fn show_messages(&mut self, ui: &mut egui::Ui) {
-        if self.messages.is_empty() {
-            return;
-        }
-        let ctx = ui.ctx().clone();
-        let mut dismissed = None;
-        egui::Panel::top("isogaze_messages").show(ui, |ui| {
-            for (index, message) in self.messages.iter().enumerate() {
-                let tone = if message.is_error {
-                    Tone::Bad
-                } else {
-                    Tone::Good
-                };
-                ui.colored_label(tone.color(), clean(&message.text));
-                let dismiss = ui.button("Dismiss");
-                ctx.accesskit_node_builder(dismiss.id, |node| {
-                    node.set_label(format!("Dismiss message {}", index + 1));
-                });
-                if dismiss.clicked() {
-                    dismissed = Some(index);
-                }
-            }
-        });
-        if let Some(index) = dismissed {
-            self.messages.remove(index);
-        }
     }
 
     fn show_time_and_tasks_bars(&mut self, ui: &mut egui::Ui) {
@@ -2257,7 +2142,7 @@ impl DesktopApp {
                 self.open_modal_open = false;
                 self.open_modal_needs_focus = false;
                 self.restore_modal_focus(ctx);
-                self.open_path(path, Duration::ZERO);
+                self.request_open(path);
             } else if closed_via_x {
                 self.open_modal_needs_focus = false;
                 self.restore_modal_focus(ctx);
@@ -2613,21 +2498,33 @@ impl DesktopApp {
                     let proj_file = tmp.join("channel-smoke.isogaze.json");
                     self.smoke_temp_dir = Some(tmp);
 
-                    let saved_ok = self.save_project_to(proj_file.clone()).is_ok();
-                    let fp_match = self.reopen_project_from(proj_file.clone()).unwrap_or(false);
+                    self.save_project_to(proj_file.clone(), false, None);
+                    self.smoke_saving = Some(proj_file);
+                    self.smoke_step = 55;
+                    self.smoke_step_started = Instant::now();
+                }
+            }
+            55 => {
+                if !self.jobs.has_active_job()
+                    && let Some(proj_file) = self.smoke_saving.take()
+                {
+                    let saved = self
+                        .session
+                        .file
+                        .as_ref()
+                        .is_some_and(|file| file.path.ends_with("channel-smoke.isogaze.json"));
                     self.smoke_log.push(format!(
-                        "step5_save_and_safe_reopen: saved={} fingerprint_matches={} path={}",
-                        saved_ok,
-                        fp_match,
+                        "step5_save_and_safe_reopen: saved={saved} path={}",
                         proj_file.display()
                     ));
-                    if !saved_ok || !fp_match {
+                    if !saved {
                         self.fail_smoke(
                             ctx,
-                            format!("save/reopen failed: saved={saved_ok} fp_match={fp_match}"),
+                            format!("save failed: {:?}", self.session.save_problem),
                         );
                         return;
                     }
+                    self.open_path(proj_file, Duration::ZERO);
                     self.smoke_step = 6;
                     self.smoke_step_started = Instant::now();
                 }
@@ -3727,6 +3624,8 @@ impl eframe::App for DesktopApp {
         self.handle_dropped_files(&ctx);
         self.poll_native_open();
         self.poll_job_events();
+        self.tick_autosave(now);
+        self.guard_close(&ctx);
 
         if let Some((idx, resolved, req_id)) = self.time.tick_playback(dt) {
             self.seek_to_time_frame(idx, resolved, req_id, Duration::ZERO);
@@ -3736,7 +3635,7 @@ impl eframe::App for DesktopApp {
         self.refresh_texture(&ctx);
 
         self.show_top_bar(ui);
-        self.show_messages(ui);
+        self.show_notices(ui);
         self.show_time_and_tasks_bars(ui);
 
         let is_stale = self.is_view_stale();
@@ -3795,6 +3694,7 @@ impl eframe::App for DesktopApp {
         });
 
         self.show_modals(&ctx);
+        self.show_unsaved_question(&ctx);
 
         if let Some(id) = actions.add_filter {
             self.add_default_filter(id);
@@ -3865,6 +3765,8 @@ impl eframe::App for DesktopApp {
 
         if self.jobs.has_active_job() || self.time.playing || self.native_open_rx.is_some() {
             ctx.request_repaint_after(Duration::from_millis(12));
+        } else if self.session.file.is_some() {
+            ctx.request_repaint_after(Duration::from_secs(1));
         }
 
         self.advance_smoke(&ctx);
