@@ -28,7 +28,7 @@ An agent cannot change a design. It submits a proposal, and an engineer approves
 | `mesh` | JSON pointer into the mesh request | `version`, `geometry`, `solver` |
 | `case` | JSON pointer into the case document | `version`, `problem` |
 
-A value is a number, a text, or a list of either. `null` stands for an absent field, so an optional setting can be added or removed. One proposal holds 1 to 32 changes. Put changes that depend on each other in one proposal, such as a pipe radius and the radius in its reference formula. The rationale is limited to 4,000 characters, and a project to 64 pending proposals.
+A value is a number, a text, or a list of either. `null` stands for an absent field, so an optional setting can be added or removed. One proposal holds 1 to 32 changes. Put changes that depend on each other in one proposal, such as a pipe radius and the radius in its reference formula. Control characters and characters that change the text direction are refused, because they could disguise what you approve. The rationale is limited to 4,000 characters, and a project to 64 pending proposals.
 
 The server checks that each old value is current, applies the change to a private copy, and reads the copy with the same code that `isogaze run` uses. The case must also name the regions of the mesh request. The same checks run again at approval. A proposal can loosen a verification limit, because that limit is part of the case. Review such a change with care.
 
@@ -64,13 +64,29 @@ Approval rewrites a JSON document with sorted keys and two-space indentation. Ot
 | `rejected` | Declined, with a reason |
 | `abandoned` | Approved, but not applied because an input was edited during the interruption |
 
-Approval first stores the decision with the old and new content of each file. It then replaces the files one at a time and stores the `applied` state. After a crash, the next `isogaze run`, approval or rejection finishes the work before it does anything else. Each file must hold its old or its new content. If one holds anything else, the files that were already changed get their old content back, the edited file is left alone, and the proposal becomes `abandoned`. A new proposal is refused until then.
+Approval works in this order:
+
+1. Write the new content of each file beside it, as `.<file name>.<proposal ID>`. If one cannot be written, the approval is refused and nothing changes.
+2. Store the `approved` state with the old and new content of each file.
+3. Rename each new file over its target.
+4. Store the final state, then add the journal entry.
+
+After a crash, the next `isogaze run`, `isogaze project recover`, relink, approval or rejection finishes the work before it does anything else. `isogaze project safe-open` only shows it. A decision is refused while another process writes the project, for example during a run. A file whose staged copy is gone was already replaced, so a later edit to it is an ordinary edit.
+
+| Found after the crash | Result |
+| --- | --- |
+| No file was edited | The remaining files are replaced. `applied` |
+| A file was edited after it was replaced | The edit stays and the remaining files are replaced. `applied` |
+| A file was edited before it was replaced | The replaced files get their old content back and the edit stays. `abandoned` |
+| Both kinds of edit | Nothing changes, and runs and decisions are refused until you undo the edit that the message names |
+
+A new proposal is refused until the approval is finished. Do not delete the staged files. Without them, Isogaze still finishes an approval, but it takes an edit to a file that was not yet replaced for a later one.
 
 Proposals are stored in `<project filename>.proposals/`, one file each, and not in the manifest. The workbench and the tools save the manifest from memory, and such a save could bring back an older proposal state.
 
 ## Journal
 
-Submissions, decisions and refusals go to the [agent journal](interface.md#local-project-configuration). Engineer entries have `actor`, `proposal_id` and `recorded_at`. Isogaze writes a `received` entry before a decision, and makes no decision if that fails. A second entry holds the outcome. The proposal record is authoritative if a crash separates the two. After a crash the `applied` entry can appear twice.
+Submissions, decisions and refusals go to the [agent journal](interface.md#local-project-configuration). Engineer entries have `actor`, `proposal_id` and `recorded_at`. Isogaze writes a `received` entry before a decision, and makes no decision if that fails. A second entry holds the outcome. The proposal record is authoritative if a crash separates the two. The next run or decision then adds the missing entry, so an outcome can appear twice but is never lost.
 
 ## What approval protects against
 

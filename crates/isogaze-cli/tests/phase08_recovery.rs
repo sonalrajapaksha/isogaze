@@ -1,0 +1,480 @@
+#![cfg(unix)]
+
+mod mcp;
+
+use isogaze_core::{
+    autosave::{load_autosave, write_autosave},
+    journal::{
+        append_edit, append_relink, checkpoint_atomic, journal_path_for, prior_snapshot_path_for,
+        replay_journal,
+    },
+    project::PreviewProject,
+    project_lock::{LockState, ProjectLock},
+};
+use isogaze_pipeline::{Solver, Template};
+use mcp::{Client, Project, cli, fixtures, solver_available};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+const REFUSED: i32 = 6;
+
+fn isogaze(arguments: &[&str], project: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_isogaze"))
+        .args(arguments)
+        .arg(project)
+        .output()
+        .unwrap()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn report(output: &Output) -> Value {
+    assert!(output.status.success(), "{}", stderr(output));
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn load(manifest: &Path) -> PreviewProject {
+    PreviewProject::from_json(&fs::read_to_string(manifest).unwrap()).unwrap()
+}
+
+fn canonical(manifest: &Path) -> String {
+    load(manifest).to_json().unwrap()
+}
+
+fn renamed(manifest: &Path, name: &str) -> PreviewProject {
+    let mut project = PreviewProject::load_safe(manifest).unwrap().project;
+    project.name = name.into();
+    project
+}
+
+fn verification_input(project: &Project) -> PathBuf {
+    let digest = isogaze_core::project::source_fingerprint(&project.source).unwrap();
+    let case: Value = serde_json::from_str(
+        include_str!("../../../fixtures/phase-06/verification.jsonl")
+            .lines()
+            .next()
+            .unwrap(),
+    )
+    .unwrap();
+    let request = json!({
+        "result": {"id":"pipe", "source_sha256":digest, "source_generation":3},
+        "provenance": {"case_id":"pipe-b16", "solver_version":"2412"},
+        "inputs": case["inputs"],
+        "thresholds":{
+            "kind":"simple-foam-laminar-duct",
+            "convergence":{"initial_residual_max":{"p":1e-5,"Ux":1e-5},"monitor_relative_span_max":{"volume_flow":0.001},"monitor_window":3},
+            "mesh":{"minimum_volume_m3":0,"maximum_non_orthogonality_deg":65,"maximum_skewness":4,"maximum_aspect_ratio":10},
+            "conservation":{"declared_inflow_kg_s":std::f64::consts::FRAC_PI_8,"relative":1e-6},
+            "bounds":{"absolute_pressure_max_pa":200000,"temperature_max_k":null},
+            "reference":{"absolute":1e-12,"relative":0.01}
+        }
+    });
+    let path = project.root.join("result.json");
+    fs::write(&path, request.to_string()).unwrap();
+    path
+}
+
+fn verify(project: &Project) -> Output {
+    let input = verification_input(project);
+    isogaze(
+        &["verify", input.to_str().unwrap(), "--project"],
+        &project.manifest,
+    )
+}
+
+fn beam(project: &Project) {
+    for (from, to) in [
+        ("cantilever.step", "cantilever.step"),
+        ("cantilever.json", "mesh.json"),
+    ] {
+        fs::copy(
+            fixtures().join("phase07/mesh").join(from),
+            project.root.join(to),
+        )
+        .unwrap();
+    }
+    fs::write(
+        project.root.join("case.json"),
+        Template::LinearCantilever.document(),
+    )
+    .unwrap();
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(&project.manifest).unwrap()).unwrap();
+    manifest["pipeline"] = json!({"version":1,"mesh":"mesh.json","case":"case.json"});
+    fs::write(&project.manifest, manifest.to_string()).unwrap();
+}
+
+#[test]
+fn a_project_lock_survives_other_attempts_and_inspections_in_its_process() {
+    let project = Project::new();
+    let lock = ProjectLock::try_acquire(&project.manifest).unwrap();
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                for _ in 0..20 {
+                    assert!(ProjectLock::try_acquire(&project.manifest).is_err());
+                    assert!(matches!(
+                        ProjectLock::inspect(&project.manifest).unwrap(),
+                        LockState::HeldByOther { .. }
+                    ));
+                }
+            });
+        }
+    });
+    let other = isogaze(&["project", "checkpoint"], &project.manifest);
+    assert_eq!(other.status.code(), Some(REFUSED), "{other:?}");
+    let opened = report(&isogaze(&["project", "safe-open"], &project.manifest));
+    assert_eq!(opened["lock"]["state"], "held_by_other");
+    assert_eq!(opened["lock"]["pid"], std::process::id());
+    drop(lock);
+    report(&isogaze(&["project", "checkpoint"], &project.manifest));
+    let opened = report(&isogaze(&["project", "safe-open"], &project.manifest));
+    assert_eq!(opened["lock"]["state"], "available");
+}
+
+#[test]
+fn inspecting_a_project_never_makes_a_writer_fail() {
+    let project = Project::new();
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        for _ in 0..3 {
+            scope.spawn(|| {
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    ProjectLock::inspect(&project.manifest).unwrap();
+                }
+            });
+        }
+        let refused = (0..2000)
+            .filter(|_| ProjectLock::try_acquire(&project.manifest).is_err())
+            .count();
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(refused, 0);
+    });
+}
+
+#[test]
+fn a_link_to_a_project_shares_its_lock_and_journal() {
+    let project = Project::new();
+    let link = project.root.join("link.json");
+    std::os::unix::fs::symlink(&project.manifest, &link).unwrap();
+    let lock = ProjectLock::try_acquire(&project.manifest).unwrap();
+    let refused = isogaze(&["project", "checkpoint"], &link);
+    assert_eq!(refused.status.code(), Some(REFUSED), "{refused:?}");
+    drop(lock);
+    report(&isogaze(&["project", "checkpoint"], &link));
+    assert!(link.is_symlink());
+    assert!(!journal_path_for(&link).exists());
+    assert_eq!(
+        replay_journal(&project.manifest).unwrap().latest_sequence,
+        2
+    );
+}
+
+#[test]
+fn a_stored_verification_keeps_the_previous_project() {
+    let project = Project::new();
+    let before = canonical(&project.manifest);
+    let output = verify(&project);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let prior = prior_snapshot_path_for(&project.manifest);
+    assert_eq!(canonical(&prior), before);
+    assert_ne!(canonical(&project.manifest), before);
+    let replay = replay_journal(&project.manifest).unwrap();
+    assert_eq!(
+        replay.entries.last().unwrap().manifest_json,
+        canonical(&project.manifest)
+    );
+}
+
+#[test]
+fn a_failed_journal_write_is_reported() {
+    let project = Project::new();
+    let before = fs::read(&project.manifest).unwrap();
+    let journal = journal_path_for(&project.manifest);
+    fs::remove_file(&journal).unwrap();
+    fs::create_dir(&journal).unwrap();
+    let output = verify(&project);
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("journal"), "{}", stderr(&output));
+    assert_eq!(fs::read(&project.manifest).unwrap(), before);
+}
+
+#[test]
+fn a_run_and_a_solve_keep_the_previous_project() {
+    if !solver_available(Solver::Calculix) {
+        return;
+    }
+    let project = Project::new();
+    beam(&project);
+    let state = project.root.join("state");
+    let command = |arguments: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+            .env("ISOGAZE_STATE_DIR", &state)
+            .env("ISOGAZE_MEMORY_BUDGET_BYTES", "1073741824")
+            .args(arguments)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", stderr(&output));
+    };
+    let manifest = project.manifest.to_str().unwrap();
+    let prior = prior_snapshot_path_for(&project.manifest);
+    let case = fixtures().join("phase06/cantilever.json");
+    for arguments in [
+        vec!["run", manifest],
+        vec!["solve", case.to_str().unwrap(), "--project", manifest],
+    ] {
+        let before = canonical(&project.manifest);
+        command(&arguments);
+        assert_eq!(canonical(&prior), before, "{arguments:?}");
+        assert_ne!(canonical(&project.manifest), before);
+    }
+
+    let finished = canonical(&project.manifest);
+    let stopped = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+        .env("ISOGAZE_STATE_DIR", &state)
+        .env("ISOGAZE_MEMORY_BUDGET_BYTES", "1")
+        .args(["run", manifest])
+        .output()
+        .unwrap();
+    assert!(!stopped.status.success());
+    assert_eq!(canonical(&prior), finished);
+    command(&["run", manifest]);
+    assert_eq!(canonical(&prior), finished);
+}
+
+#[test]
+fn a_checkpoint_keeps_an_autosave_that_holds_unsaved_work() {
+    let project = Project::new();
+    let draft = renamed(&project.manifest, "unsaved");
+    write_autosave(&project.manifest, &draft, "").unwrap();
+    let kept = report(&isogaze(&["project", "checkpoint"], &project.manifest));
+    assert_eq!(load_autosave(&project.manifest).unwrap().1.name, "unsaved");
+    assert_eq!(kept["autosave_kept"], true);
+
+    checkpoint_atomic(&project.manifest, &draft).unwrap();
+    let kept = report(&isogaze(&["project", "checkpoint"], &project.manifest));
+    assert_eq!(kept["autosave_kept"], false);
+    assert!(load_autosave(&project.manifest).is_err());
+}
+
+#[test]
+fn recovery_does_not_replace_a_project_from_a_newer_version() {
+    let project = Project::new();
+    append_edit(
+        &project.manifest,
+        &renamed(&project.manifest, "older"),
+        "rename",
+    )
+    .unwrap();
+    let newer = fs::read_to_string(&project.manifest)
+        .unwrap()
+        .replace("\"schema_version\":1", "\"schema_version\":99");
+    assert!(newer.contains("99"));
+    fs::write(&project.manifest, &newer).unwrap();
+    let output = isogaze(&["project", "recover"], &project.manifest);
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert_eq!(fs::read_to_string(&project.manifest).unwrap(), newer);
+}
+
+#[test]
+fn recovery_restores_a_lost_project_and_keeps_a_damaged_one() {
+    let project = Project::new();
+    report(&isogaze(&["project", "checkpoint"], &project.manifest));
+    let saved = canonical(&project.manifest);
+    fs::remove_file(&project.manifest).unwrap();
+    let recovered = report(&isogaze(&["project", "recover"], &project.manifest));
+    assert_eq!(recovered["manifest_restored"], true);
+    assert_eq!(canonical(&project.manifest), saved);
+
+    let missing = project.root.join("missing/project.json");
+    let output = isogaze(&["project", "recover"], &missing);
+    assert!(!output.status.success());
+    assert!(!missing.parent().unwrap().exists());
+
+    fs::write(&project.manifest, "{\"name\": \"edited by hand\",}").unwrap();
+    let recovered = report(&isogaze(&["project", "recover"], &project.manifest));
+    assert_eq!(recovered["manifest_restored"], true);
+    assert_eq!(canonical(&project.manifest), saved);
+    let damaged = recovered["damaged_manifest"].as_str().unwrap();
+    assert!(
+        fs::read_to_string(damaged)
+            .unwrap()
+            .contains("edited by hand")
+    );
+}
+
+#[test]
+fn a_command_does_not_drop_an_edit_that_waits_for_recovery() {
+    let project = Project::new();
+    beam(&project);
+    fs::copy(
+        project.root.join("case.json"),
+        project.root.join("moved.json"),
+    )
+    .unwrap();
+    let mut edited = PreviewProject::load_safe(&project.manifest)
+        .unwrap()
+        .project;
+    edited
+        .extensions
+        .insert(
+            "pipeline",
+            r#"{"version":1,"mesh":"mesh.json","case":"moved.json"}"#,
+        )
+        .unwrap();
+    append_relink(
+        &project.manifest,
+        &edited,
+        "case",
+        "case.json",
+        "moved.json",
+        false,
+    )
+    .unwrap();
+    let before = fs::read(&project.manifest).unwrap();
+    for output in [
+        isogaze(&["run"], &project.manifest),
+        verify(&project),
+        Command::new(env!("CARGO_BIN_EXE_isogaze"))
+            .args(["project", "relink"])
+            .arg(&project.manifest)
+            .args(["--input", "source", "--target"])
+            .arg(&project.source)
+            .output()
+            .unwrap(),
+    ] {
+        assert_eq!(output.status.code(), Some(REFUSED), "{output:?}");
+        assert!(stderr(&output).contains("isogaze project recover"));
+        assert_eq!(fs::read(&project.manifest).unwrap(), before);
+    }
+    report(&isogaze(&["project", "recover"], &project.manifest));
+    let pipeline = load(&project.manifest).extensions.get("pipeline").unwrap();
+    assert!(pipeline.contains("moved.json"), "{pipeline}");
+    assert_eq!(verify(&project).status.code(), Some(0));
+}
+
+#[test]
+fn a_damaged_journal_does_not_hide_the_project() {
+    let project = Project::new();
+    for name in ["one", "two", "three"] {
+        checkpoint_atomic(&project.manifest, &renamed(&project.manifest, name)).unwrap();
+    }
+    let journal = journal_path_for(&project.manifest);
+    let damaged = fs::read_to_string(&journal)
+        .unwrap()
+        .replacen("two", "2wo", 1);
+    fs::write(&journal, damaged).unwrap();
+    let opened = report(&isogaze(&["project", "safe-open"], &project.manifest));
+    assert_eq!(opened["name"], "three");
+    let parts = |key: &str| opened[key].to_string();
+    assert!(parts("blocked_parts").contains("journal"));
+    assert!(parts("usable_parts").contains("preview_source"));
+    let refused = verify(&project);
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains("Move"),
+        "the refusal must say what to do: {}",
+        stderr(&refused)
+    );
+    fs::rename(&journal, project.root.join("old-journal")).unwrap();
+    assert_eq!(verify(&project).status.code(), Some(0));
+}
+
+#[test]
+fn a_verification_tool_takes_the_project_lock_and_keeps_the_previous_project() {
+    let project = Project::new();
+    verification_input(&project);
+    let call = json!({"name":"verify_run","arguments":{"path":"result.json"}});
+    let mut client = Client::open(&project);
+    let before = fs::read(&project.manifest).unwrap();
+    let lock = ProjectLock::try_acquire(&project.manifest).unwrap();
+    let refused = client.request("tools/call", call);
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert!(refused.to_string().contains("locked"), "{refused}");
+    assert_eq!(fs::read(&project.manifest).unwrap(), before);
+    drop(lock);
+    let earlier = canonical(&project.manifest);
+    client.tool("verify_run", json!({"path":"result.json"}));
+    assert_eq!(
+        canonical(&prior_snapshot_path_for(&project.manifest)),
+        earlier
+    );
+    assert_eq!(
+        replay_journal(&project.manifest)
+            .unwrap()
+            .entries
+            .last()
+            .unwrap()
+            .manifest_json,
+        canonical(&project.manifest)
+    );
+}
+
+#[test]
+fn tools_refuse_the_names_of_project_records() {
+    let project = Project::new();
+    let stages = project.root.join("project.json.stages");
+    fs::create_dir(&stages).unwrap();
+    let mut client = Client::open(&project);
+    for name in [
+        "project.json.lock",
+        "project.json.lock.holder",
+        "project.json.journal.jsonl",
+        "project.json.prev.json",
+        "project.json.autosave.json",
+        "project.json.damaged.json",
+        "project.json.stages/active-staging.json",
+        "PROJECT.json.Lock",
+        "project.json.STAGES/active-staging.json",
+    ] {
+        let destination = project.root.join(name);
+        let existing = destination.exists();
+        for (tool, arguments) in [
+            (
+                "export_result",
+                json!({"destination":destination,"format":"slice_csv"}),
+            ),
+            (
+                "case_write",
+                json!({"path":fixtures().join("phase06/cantilever.json"),"destination":destination}),
+            ),
+            (
+                "mesh_generate",
+                json!({"path":fixtures().join("phase07/mesh/cantilever.json"),"destination":destination}),
+            ),
+        ] {
+            let response = client.request("tools/call", json!({"name":tool,"arguments":arguments}));
+            let content = &response["structuredContent"];
+            let code = if response["isError"] == true {
+                content["code"].clone()
+            } else {
+                client.complete(content["data"].clone())["error"]["code"].clone()
+            };
+            assert_eq!(code, "PermissionDenied", "{tool} {name}: {response}");
+        }
+        assert_eq!(destination.exists(), existing, "{name}");
+    }
+    cli(&["execute", project.manifest.to_str().unwrap()]);
+}
+
+#[test]
+fn relink_candidates_leave_out_the_records_of_the_project() {
+    let project = Project::new();
+    beam(&project);
+    write_autosave(&project.manifest, &load(&project.manifest), "").unwrap();
+    fs::rename(
+        project.root.join("mesh.json"),
+        project.root.join("renamed.json"),
+    )
+    .unwrap();
+    let opened = report(&isogaze(&["project", "safe-open"], &project.manifest));
+    let candidates = opened["mesh_request"]["candidates"].to_string();
+    assert!(candidates.contains("renamed.json"), "{candidates}");
+    assert!(!candidates.contains("project.json."), "{candidates}");
+}

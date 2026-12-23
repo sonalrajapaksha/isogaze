@@ -1,5 +1,5 @@
 use super::{DesignDocument, ProposalError};
-use crate::gmsh::geo::named_numbers;
+use crate::{engineer_override::alters_display, gmsh::geo::named_numbers};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Number, Value};
@@ -40,6 +40,17 @@ impl ParameterValue {
             None => Some(Self::Absent),
             Some(Value::Null | Value::Bool(_) | Value::Object(_)) => None,
             Some(value) => Self::deserialize(value).ok(),
+        }
+    }
+
+    fn alters_display(&self) -> bool {
+        match self {
+            Self::Text(text) => text.chars().any(alters_display),
+            Self::Texts(texts) => texts
+                .iter()
+                .flat_map(|text| text.chars())
+                .any(alters_display),
+            _ => false,
         }
     }
 
@@ -85,6 +96,14 @@ pub struct DesignParameter {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit: Option<String>,
     pub value: ParameterValue,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DesignValue {
+    pub document: DesignDocument,
+    pub label: String,
+    pub unit: Option<String>,
+    pub value: Value,
 }
 
 pub(super) enum Editor {
@@ -145,6 +164,37 @@ impl Editor {
             .collect()
     }
 
+    pub(super) fn values(&self) -> Result<Vec<DesignValue>, ProposalError> {
+        let mut values = Vec::new();
+        match self {
+            Self::Geometry(source) => {
+                for found in named_numbers(source)? {
+                    let value = found.number.parse().ok().and_then(Number::from_f64);
+                    values.push(DesignValue {
+                        document: self.document(),
+                        label: found.name,
+                        unit: None,
+                        value: value.map_or(Value::String(found.number), Value::Number),
+                    });
+                }
+            }
+            Self::Json(_, document) => {
+                let mut pointers = Vec::new();
+                collect_leaves(document, "", &mut pointers);
+                for pointer in pointers {
+                    let (label, unit) = self.describe(&pointer);
+                    values.push(DesignValue {
+                        document: self.document(),
+                        label,
+                        unit,
+                        value: document.pointer(&pointer).cloned().unwrap_or_default(),
+                    });
+                }
+            }
+        }
+        Ok(values)
+    }
+
     fn is_changeable(&self, parameter: &str) -> bool {
         let fixed: &[&str] = match self.document() {
             DesignDocument::Geometry => return true,
@@ -175,7 +225,8 @@ impl Editor {
                     .into_iter()
                     .find(|number| number.name == parameter)
                     .ok_or_else(unknown)?;
-                source[found.value]
+                found
+                    .number
                     .parse()
                     .ok()
                     .and_then(Number::from_f64)
@@ -199,6 +250,12 @@ impl Editor {
         request: &ChangeRequest,
     ) -> Result<ProposedChange, ProposalError> {
         let current = self.value(&request.parameter)?;
+        if current.alters_display() || request.new.alters_display() {
+            return Err(ProposalError::Invalid(format!(
+                "{} {} holds control or text direction characters",
+                request.document, request.parameter
+            )));
+        }
         if !current.equals(&request.old) {
             return Err(ProposalError::OldValueMismatch {
                 document: request.document,
@@ -327,5 +384,28 @@ fn collect_pointers(value: &Value, prefix: &str, found: &mut Vec<String>) {
             }
         }
         _ => {}
+    }
+}
+
+fn collect_leaves(value: &Value, prefix: &str, found: &mut Vec<String>) {
+    let children: Vec<(String, &Value)> = match value {
+        Value::Object(fields) => fields
+            .iter()
+            .map(|(name, value)| (name.replace('~', "~0").replace('/', "~1"), value))
+            .collect(),
+        Value::Array(items) if items.iter().any(|item| item.is_object() || item.is_array()) => {
+            items
+                .iter()
+                .enumerate()
+                .map(|(index, value)| (index.to_string(), value))
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+    if children.is_empty() && !prefix.is_empty() {
+        found.push(prefix.into());
+    }
+    for (name, value) in children {
+        collect_leaves(value, &format!("{prefix}/{name}"), found);
     }
 }

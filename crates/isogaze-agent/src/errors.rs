@@ -83,7 +83,9 @@ impl ToolError {
             | ProposalError::Interrupted { .. }
             | ProposalError::Abandoned { .. }
             | ProposalError::Damaged { .. }
-            | ProposalError::Journal(_) => ErrorCode::ToolFailed,
+            | ProposalError::Journal(_)
+            | ProposalError::Locked(_)
+            | ProposalError::ProjectJournal(_) => ErrorCode::ToolFailed,
         };
         Self::new(
             code,

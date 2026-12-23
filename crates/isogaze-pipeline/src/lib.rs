@@ -3,6 +3,7 @@ mod beam_accuracy;
 mod calculix;
 mod case;
 mod docker;
+pub mod durability;
 mod engineer_override;
 #[cfg(test)]
 mod equilibrium_tests;
@@ -37,7 +38,12 @@ mod wall_time;
 
 pub use agent_journal::{AgentJournal, JournalEntry, JournalTail};
 pub use case::*;
-pub use docker::Docker;
+pub use docker::{Docker, RecoveredStaging};
+pub use durability::{
+    PipelineDurabilityError, PipelineInputKind, PipelineRecoveryReport, PipelineRelinkOutcome,
+    PipelineSafeOpenReport, recover_pipeline_project, relink_pipeline_input,
+    safe_open_pipeline_project,
+};
 pub use engineer_override::OverrideStore;
 pub use gmsh::{
     Axis, BoundarySelection, BoundarySelector, GMSH_IMAGE, GMSH_KERNEL, GMSH_VERSION,
@@ -56,17 +62,17 @@ pub use pipeline::{
 };
 pub use prepared::{CaseSummary, PreparedCase};
 pub use proposal::{
-    ChangeRequest, DecidedProposal, Decision, DesignDocument, DesignParameter, DocumentRevision,
-    ParameterValue, ProjectRevision, Proposal, ProposalAction, ProposalDraft, ProposalError,
-    ProposalId, ProposalList, ProposalState, ProposalStore, ProposedChange, Staleness, Submitter,
+    ChangeRequest, DecidedProposal, Decision, DesignDocument, DesignInputs, DesignParameter,
+    DesignValue, DocumentRevision, ParameterValue, ProjectRevision, Proposal, ProposalAction,
+    ProposalDraft, ProposalError, ProposalId, ProposalList, ProposalState, ProposalStore,
+    ProposedChange, Staleness, Submitter, design_inputs,
 };
 pub use quality::AdmittedCase;
 use serde::{Deserialize, Serialize};
 pub use solution::{Provenance, Solution, SolveResult, SolveSummary};
 pub use solved_dataset::SolvedDataset;
 pub use stage_inspect::{
-    StageEntryStatus, StageInspectionState, StageStoreSnapshot, inspect_stage_store,
-    inspect_stage_store_for_project,
+    ProjectInspection, ResultCurrency, StageEntryStatus, StageInspectionState, inspect_project,
 };
 pub use stage_store::{StageName, StageStore};
 use std::{

@@ -14,6 +14,8 @@ Physical Volume(\"fluid\") = {1};
 const PIPE_MESH: &str =
     r#"{"version":1,"geometry":"pipe.geo","solver":"open_foam","maximum_size_m":0.0016}"#;
 
+const DESIGN: [&str; 3] = ["inputs/pipe.geo", "inputs/mesh.json", "case.json"];
+
 struct Fixture {
     root: tempfile::TempDir,
     store: ProposalStore,
@@ -58,7 +60,7 @@ impl Fixture {
     }
 
     fn design(&self) -> [String; 3] {
-        ["inputs/pipe.geo", "inputs/mesh.json", "case.json"].map(|path| self.text(path))
+        DESIGN.map(|path| self.text(path))
     }
 
     fn submit(&self, changes: Vec<ChangeRequest>) -> Result<Proposal, ProposalError> {
@@ -92,10 +94,24 @@ impl Fixture {
             decision: decision("A. Engineer", None).unwrap(),
         };
         record.rewrites = Some(rewrites.clone());
+        self.store.stage_rewrites(&proposal.id, &rewrites).unwrap();
         self.store.save(&record).unwrap();
         for rewrite in &rewrites[..written] {
             let path = self.root.path().join(&rewrite.path);
-            self.store.replace(&path, &rewrite.after).unwrap();
+            rename(&staged_path(&path, &proposal.id), &path).unwrap();
+        }
+    }
+
+    fn write(&self, index: usize, text: &str) {
+        fs::write(self.root.path().join(DESIGN[index]), text).unwrap();
+    }
+
+    fn require_nothing_staged(&self) {
+        for directory in ["", "inputs"] {
+            for entry in fs::read_dir(self.root.path().join(directory)).unwrap() {
+                let name = entry.unwrap().file_name().into_string().unwrap();
+                assert!(!name.starts_with('.'), "{name}");
+            }
         }
     }
 
@@ -281,7 +297,175 @@ fn an_edit_during_an_interrupted_approval_abandons_all_of_it() {
         assert_eq!(states[0].name(), "abandoned");
         assert_eq!(fixture.design(), [geometry, mesh, "edited by hand".into()]);
         assert_eq!(fixture.recover(), []);
+        fixture.require_nothing_staged();
     }
+}
+
+#[test]
+fn an_edit_after_a_file_was_replaced_is_kept_and_the_approval_is_finished() {
+    for written in 1..=3 {
+        for edited in 0..written {
+            let fixture = Fixture::new();
+            let proposal = fixture.submit(resize()).unwrap();
+            fixture.interrupt(&proposal, 3);
+            let mut expected = fixture.design();
+            expected[edited].push('\n');
+
+            let fixture = Fixture::new();
+            let proposal = fixture.submit(resize()).unwrap();
+            fixture.interrupt(&proposal, written);
+            fixture.write(edited, &expected[edited]);
+            let states = fixture.recover();
+            assert_eq!(states[0].name(), "applied", "{written} {edited}");
+            assert_eq!(fixture.design(), expected, "{written} {edited}");
+            fixture.require_nothing_staged();
+        }
+    }
+}
+
+#[test]
+fn edits_on_both_sides_of_an_interruption_change_nothing_until_one_is_undone() {
+    let fixture = Fixture::new();
+    let before = fixture.design();
+    let proposal = fixture.submit(resize()).unwrap();
+    fixture.interrupt(&proposal, 1);
+    let kept = fixture.text(DESIGN[0]) + "\n";
+    fixture.write(0, &kept);
+    fixture.write(2, "edited by hand");
+    let edited = fixture.design();
+    let error = fixture
+        .store
+        .recover(&fixture.store.lock().unwrap())
+        .unwrap_err();
+    assert!(matches!(error, ProposalError::Interrupted { .. }));
+    assert!(error.to_string().contains("content of case.json back"));
+    assert_eq!(fixture.design(), edited);
+    fixture.write(2, &before[2]);
+    assert_eq!(fixture.recover()[0].name(), "applied");
+    let after = fixture.design();
+    assert_eq!(after[0], kept);
+    assert!(after[1].contains("0.0018") && after[2].contains("0.006"));
+}
+
+#[test]
+fn an_approval_is_finished_when_its_staged_files_were_removed() {
+    for written in 0..=3 {
+        let fixture = Fixture::new();
+        let proposal = fixture.submit(resize()).unwrap();
+        fixture.interrupt(&proposal, written);
+        fixture.store.discard_staged(&proposal);
+        assert_eq!(fixture.recover()[0].name(), "applied");
+        let after = fixture.design();
+        assert!(after[0].contains("radius = 0.006;"));
+        assert!(after[1].contains("0.0018") && after[2].contains("0.006"));
+    }
+}
+
+#[test]
+fn a_decision_that_missed_the_journal_is_added_by_the_next_one() {
+    let decision = || decision("A. Engineer", Some("Because")).unwrap();
+    for status in [
+        ProposalState::Applied {
+            decision: decision(),
+        },
+        ProposalState::Rejected {
+            decision: decision(),
+        },
+    ] {
+        let fixture = Fixture::new();
+        let proposal = fixture.submit(resize()).unwrap();
+        let mut record = fixture.store.record(&proposal.id).unwrap();
+        record.proposal.status = status.clone();
+        record.unjournaled = true;
+        fixture.store.save(&record).unwrap();
+        let expected = [("proposal_recover".to_owned(), status.name().to_owned())];
+        for _ in 0..2 {
+            assert_eq!(fixture.recover(), []);
+            assert_eq!(fixture.journal(), expected);
+        }
+        assert_eq!(fixture.store.read(&proposal.id).unwrap().status, status);
+    }
+}
+
+#[test]
+fn a_submission_waits_for_an_approval_that_is_writing_the_design() {
+    let fixture = Fixture::new();
+    let first = fixture.submit(vec![velocity(0.002, 0.001)]).unwrap();
+    fixture
+        .store
+        .reject(&first.id, "A. Engineer", "Not needed")
+        .unwrap();
+    std::thread::scope(|scope| {
+        let writing = fixture.store.writing().unwrap();
+        fixture.write(0, &PIPE.replace("0.005", "0.006"));
+        let submitting = scope.spawn(|| fixture.submit(vec![velocity(0.002, 0.001)]));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!submitting.is_finished());
+        let case = fixture.text(DESIGN[2]).replace("0.005", "0.006");
+        fixture.write(2, &case);
+        drop(writing);
+        let proposal = submitting.join().unwrap().unwrap();
+        assert!(!fixture.store.staleness(&proposal).is_stale());
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn a_huge_replacement_of_an_input_is_not_read() {
+    let fixture = Fixture::new();
+    let [geometry, mesh, _] = fixture.design();
+    let proposal = fixture.submit(resize()).unwrap();
+    fixture.interrupt(&proposal, 1);
+    let case = File::create(fixture.root.path().join(DESIGN[2])).unwrap();
+    case.set_len(1 << 40).unwrap();
+    assert_eq!(fixture.recover()[0].name(), "abandoned");
+    assert_eq!(
+        [fixture.text(DESIGN[0]), fixture.text(DESIGN[1])],
+        [geometry, mesh]
+    );
+}
+
+#[test]
+fn text_direction_characters_are_refused() {
+    let fixture = Fixture::new();
+    for letter in ['\u{202e}', '\u{2066}', '\u{200f}', '\u{61c}', '\u{9b}'] {
+        let hidden = format!("a{letter}b");
+        assert_eq!(Submitter::new(&hidden, 1).client, "ab");
+        let draft = ProposalDraft {
+            changes: vec![velocity(0.002, 0.001)],
+            rationale: hidden.clone(),
+        };
+        assert!(fixture.store.submit(draft, Submitter::new("a", 1)).is_err());
+        let profile = change(
+            DesignDocument::Case,
+            "/boundaries/0/profile",
+            "fully_developed",
+            &hidden,
+        );
+        let error = fixture.submit(vec![profile]).unwrap_err().to_string();
+        assert!(error.contains("text direction"), "{error}");
+        let proposal = fixture.submit(vec![velocity(0.002, 0.001)]).unwrap();
+        assert!(fixture.store.reject(&proposal.id, &hidden, "No").is_err());
+        assert!(
+            fixture
+                .store
+                .reject(&proposal.id, "A. Engineer", &hidden)
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn a_spaced_minus_sign_is_part_of_a_geometry_parameter() {
+    let fixture = Fixture::new();
+    fixture.write(
+        0,
+        &PIPE.replace("length = 0.1;", "length = 0.1;\nstart = - 0.5;"),
+    );
+    let start = change(DesignDocument::Geometry, "start", -0.5, 0.25);
+    let proposal = fixture.submit(vec![start]).unwrap();
+    fixture.approve(&proposal).unwrap();
+    assert!(fixture.text(DESIGN[0]).contains("start = 0.25;"));
 }
 
 #[test]
@@ -491,6 +675,23 @@ fn pending_proposals_are_limited() {
     ));
     let listed = fixture.store.list().unwrap().proposals;
     assert_eq!(listed.len(), MAX_PENDING);
+    for proposal in &listed[..2] {
+        fixture
+            .store
+            .reject(&proposal.id, "A. Engineer", "Not needed")
+            .unwrap();
+    }
+    let accepted = std::thread::scope(|scope| {
+        let submissions: Vec<_> = (0..8)
+            .map(|_| scope.spawn(|| fixture.submit(vec![velocity(0.002, 0.001)]).is_ok()))
+            .collect();
+        submissions
+            .into_iter()
+            .map(|submission| submission.join().unwrap())
+            .filter(|accepted| *accepted)
+            .count()
+    });
+    assert_eq!(accepted, 2);
     assert!(listed.is_sorted_by_key(|proposal| proposal.id.number()));
 }
 

@@ -1,8 +1,12 @@
 use crate::{RefusedMesh, SolveError, publish_artifact, stage_store::read_json};
-use isogaze_core::{graph::CancellationToken, project::sha256_bytes};
+use isogaze_core::{
+    graph::CancellationToken,
+    project::{PreviewProject, sha256_bytes},
+};
 use isogaze_verify::{MeshFailure, MeshQualityOverride};
+use serde::Deserialize;
 use std::{
-    fs, io,
+    env, fs, io,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -10,6 +14,13 @@ use std::{
 const ENGINEER_CHARACTERS: usize = 200;
 const REASON_CHARACTERS: usize = 2000;
 const OVERRIDE_BYTES: u64 = 64 * 1024;
+const SCOPE_EXTENSION: &str = "agent_scope";
+const STATE_VARIABLE: &str = "ISOGAZE_STATE_DIR";
+
+#[derive(Deserialize)]
+struct WritableRoots {
+    writable_roots: Vec<PathBuf>,
+}
 
 #[derive(Debug)]
 pub struct OverrideStore {
@@ -23,6 +34,26 @@ impl OverrideStore {
             directory,
             agent_writable,
         }
+    }
+
+    pub fn of_project(project: &PreviewProject, directory: &Path) -> Result<Self, String> {
+        let agent_writable = project
+            .extensions
+            .get(SCOPE_EXTENSION)
+            .map(|json| serde_json::from_str::<WritableRoots>(&json))
+            .transpose()
+            .map_err(|error| format!("agent_scope: {error}"))?
+            .map(|scope| scope.writable_roots)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|root| directory.join(root))
+            .collect();
+        let state = env::var_os(STATE_VARIABLE)
+            .map(PathBuf::from)
+            .or_else(|| env::home_dir().map(|home| home.join(".isogaze")))
+            .filter(|path| path.is_absolute())
+            .ok_or_else(|| format!("set {STATE_VARIABLE} or HOME to an absolute directory"))?;
+        Ok(Self::new(state.join("mesh-overrides"), agent_writable))
     }
 
     pub fn record(
@@ -123,9 +154,17 @@ pub(crate) fn engineer_reason(text: &str) -> Result<String, String> {
     statement("reason", text, REASON_CHARACTERS)
 }
 
+pub(crate) fn alters_display(letter: char) -> bool {
+    letter.is_control()
+        || matches!(
+            letter,
+            '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        )
+}
+
 fn statement(name: &str, text: &str, limit: usize) -> Result<String, String> {
     let text = text.trim();
-    if text.is_empty() || text.chars().count() > limit || text.chars().any(char::is_control) {
+    if text.is_empty() || text.chars().count() > limit || text.chars().any(alters_display) {
         return Err(format!(
             "the {name} needs 1 to {limit} characters on one line"
         ));

@@ -1,12 +1,14 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 use eframe::egui;
+use isogaze_pipeline::ResultCurrency;
 use isogaze_verify::{Verdict, VerificationReport};
 
-use crate::verification_panel::verdict_badge;
-
-const MAX_DISPLAY_TEXT: usize = 240;
+use crate::project_review::ReviewedProject;
+use crate::review_text::{
+    Status, Tone, clean, currency_notice, difference, number, verdict_status, with_unit,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ComparisonSlot {
@@ -38,10 +40,10 @@ pub enum InputValue {
 }
 
 impl InputValue {
-    pub fn format_display(&self) -> String {
+    fn shown(&self, unit: &str) -> String {
         match self {
-            Self::Number(v) => format_number(*v),
-            Self::Text(s) => sanitize_text(s),
+            Self::Number(value) => with_unit(&number(*value), unit),
+            Self::Text(text) => with_unit(&clean(text), unit),
         }
     }
 }
@@ -65,95 +67,58 @@ pub struct ResultMetric {
     pub verdict: Verdict,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct IterationSnapshot {
-    pub label: String,
-    pub project_path: Option<PathBuf>,
-    pub inputs: Vec<InputParam>,
-    pub input_errors: Vec<String>,
-    pub uncomparable_inputs: Vec<String>,
-    pub results: Vec<ResultMetric>,
-    pub overall_verdict: Option<Verdict>,
-    pub stale: bool,
-    pub stale_reason: Option<String>,
-    pub report_error: Option<String>,
+    pub project_path: PathBuf,
+    pub inputs: Result<Vec<InputParam>, String>,
+    pub report: Result<VerificationReport, String>,
+    pub currency: ResultCurrency,
 }
 
 impl IterationSnapshot {
-    #[allow(clippy::too_many_arguments)]
-    pub fn from_report(
-        label: impl Into<String>,
-        project_path: Option<PathBuf>,
-        inputs: Vec<InputParam>,
-        input_errors: Vec<String>,
-        uncomparable_inputs: Vec<String>,
-        report: Result<VerificationReport, String>,
-        unfinished_run: bool,
-        out_of_date_reason: Option<String>,
-    ) -> Self {
-        let mut stale = unfinished_run || out_of_date_reason.is_some();
-        let mut stale_reason = if unfinished_run {
-            Some("Unfinished pipeline run".to_string())
-        } else {
-            out_of_date_reason.map(|r| sanitize_text(&r))
-        };
-
-        let (results, overall_verdict, report_error) = match report {
-            Ok(rep) => {
-                let mut metrics = Vec::new();
-                for check in &rep.checks {
-                    if check.outcome.evidence.is_empty() {
-                        metrics.push(ResultMetric {
-                            definition_id: check.id.clone(),
-                            definition_version: check.version,
-                            method: check.method.clone(),
-                            quantity: "verdict".to_string(),
-                            unit: String::new(),
-                            value: None,
-                            verdict: check.outcome.verdict,
-                        });
-                    } else {
-                        for ev in &check.outcome.evidence {
-                            metrics.push(ResultMetric {
-                                definition_id: check.id.clone(),
-                                definition_version: check.version,
-                                method: check.method.clone(),
-                                quantity: ev.quantity.clone(),
-                                unit: ev.unit.clone(),
-                                value: ev.value,
-                                verdict: check.outcome.verdict,
-                            });
-                        }
-                    }
-                }
-                (metrics, Some(rep.verdict), None)
-            }
-            Err(err) => {
-                stale = true;
-                if stale_reason.is_none() {
-                    stale_reason = Some(sanitize_text(&err));
-                }
-                (Vec::new(), None, Some(sanitize_text(&err)))
-            }
-        };
-
+    pub fn unreadable(project_path: PathBuf, error: String) -> Self {
         Self {
-            label: label.into(),
             project_path,
-            inputs,
-            input_errors: input_errors
-                .into_iter()
-                .map(|e| sanitize_text(&e))
-                .collect(),
-            uncomparable_inputs: uncomparable_inputs
-                .into_iter()
-                .map(|e| sanitize_text(&e))
-                .collect(),
-            results,
-            overall_verdict,
-            stale,
-            stale_reason,
-            report_error,
+            inputs: Err(error.clone()),
+            report: Err(error.clone()),
+            currency: ResultCurrency::Unknown(error),
+        }
+    }
+
+    pub fn metrics(&self) -> Vec<ResultMetric> {
+        let Ok(report) = &self.report else {
+            return Vec::new();
+        };
+        let mut metrics = Vec::new();
+        for check in &report.checks {
+            let metric = |quantity: &str, unit: &str, value| ResultMetric {
+                definition_id: check.id.clone(),
+                definition_version: check.version,
+                method: check.method.clone(),
+                quantity: quantity.into(),
+                unit: unit.into(),
+                value,
+                verdict: check.outcome.verdict,
+            };
+            if check.outcome.evidence.is_empty() {
+                metrics.push(metric("verdict", "", None));
+            }
+            for item in &check.outcome.evidence {
+                let unit = if item.unit == "1" { "" } else { &item.unit };
+                metrics.push(metric(&item.quantity, unit, item.value));
+            }
+        }
+        metrics
+    }
+}
+
+impl From<ReviewedProject> for IterationSnapshot {
+    fn from(project: ReviewedProject) -> Self {
+        Self {
+            project_path: project.path,
+            inputs: project.inputs,
+            report: project.report,
+            currency: project.inspection.currency,
         }
     }
 }
@@ -165,113 +130,81 @@ pub enum InputDiffStatus {
     Added,
     Removed,
     UnitMismatch,
+    AmbiguousDuplicate,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct InputDiffRow {
-    pub key: String,
     pub label: String,
-    pub old_value: Option<InputValue>,
-    pub old_unit: Option<String>,
-    pub new_value: Option<InputValue>,
-    pub new_unit: Option<String>,
-    pub delta: Option<f64>,
+    pub old: Option<String>,
+    pub new: Option<String>,
+    pub delta: Option<String>,
     pub status: InputDiffStatus,
 }
 
 pub fn compare_inputs(a: &[InputParam], b: &[InputParam], only_changed: bool) -> Vec<InputDiffRow> {
-    let mut map_a: BTreeMap<&str, &InputParam> = BTreeMap::new();
-    let mut map_b: BTreeMap<&str, &InputParam> = BTreeMap::new();
-    let mut keys: Vec<String> = Vec::new();
-
-    for p in a {
-        map_a.insert(&p.key, p);
-        keys.push(p.key.clone());
-    }
-    for p in b {
-        map_b.insert(&p.key, p);
-        if !map_a.contains_key(p.key.as_str()) {
-            keys.push(p.key.clone());
+    let mut order: Vec<&str> = Vec::new();
+    let mut found: BTreeMap<&str, [Vec<&InputParam>; 2]> = BTreeMap::new();
+    for (side, inputs) in [a, b].into_iter().enumerate() {
+        for input in inputs {
+            let entry = found.entry(&input.key).or_insert_with(|| {
+                order.push(&input.key);
+                Default::default()
+            });
+            entry[side].push(input);
         }
     }
+    order
+        .into_iter()
+        .map(|key| input_row(&found[key][0], &found[key][1]))
+        .filter(|row| !only_changed || row.status != InputDiffStatus::Unchanged)
+        .collect()
+}
 
-    let mut rows = Vec::new();
-    for key in keys {
-        let pa = map_a.get(key.as_str()).copied();
-        let pb = map_b.get(key.as_str()).copied();
-        let row = match (pa, pb) {
-            (Some(old), Some(new)) => {
-                if old.unit != new.unit {
-                    InputDiffRow {
-                        key,
-                        label: new.label.clone(),
-                        old_value: Some(old.value.clone()),
-                        old_unit: Some(old.unit.clone()),
-                        new_value: Some(new.value.clone()),
-                        new_unit: Some(new.unit.clone()),
-                        delta: None,
-                        status: InputDiffStatus::UnitMismatch,
-                    }
-                } else {
-                    let (changed, delta) = match (&old.value, &new.value) {
-                        (InputValue::Number(va), InputValue::Number(vb)) => {
-                            let d = vb - va;
-                            (va != vb, d.is_finite().then_some(d))
-                        }
-                        (InputValue::Text(ta), InputValue::Text(tb)) => (ta != tb, None),
-                        _ => (true, None),
-                    };
-                    InputDiffRow {
-                        key,
-                        label: new.label.clone(),
-                        old_value: Some(old.value.clone()),
-                        old_unit: Some(old.unit.clone()),
-                        new_value: Some(new.value.clone()),
-                        new_unit: Some(new.unit.clone()),
-                        delta,
-                        status: if changed {
-                            InputDiffStatus::Changed
-                        } else {
-                            InputDiffStatus::Unchanged
-                        },
-                    }
-                }
+fn input_row(old: &[&InputParam], new: &[&InputParam]) -> InputDiffRow {
+    let shown = |inputs: &[&InputParam]| {
+        let values: Vec<_> = inputs
+            .iter()
+            .map(|input| input.value.shown(&input.unit))
+            .collect();
+        (!values.is_empty()).then(|| values.join(" and "))
+    };
+    let mut delta = None;
+    let status = match (old, new) {
+        ([], [_]) => InputDiffStatus::Added,
+        ([_], []) => InputDiffStatus::Removed,
+        ([old], [new]) if old.unit != new.unit => InputDiffStatus::UnitMismatch,
+        ([old], [new]) if old.value == new.value => InputDiffStatus::Unchanged,
+        ([old], [new]) => {
+            if let (InputValue::Number(old), InputValue::Number(value)) = (&old.value, &new.value) {
+                delta = Some(with_unit(&difference(value - old), &new.unit));
             }
-            (Some(old), None) => InputDiffRow {
-                key,
-                label: old.label.clone(),
-                old_value: Some(old.value.clone()),
-                old_unit: Some(old.unit.clone()),
-                new_value: None,
-                new_unit: None,
-                delta: None,
-                status: InputDiffStatus::Removed,
-            },
-            (None, Some(new)) => InputDiffRow {
-                key,
-                label: new.label.clone(),
-                old_value: None,
-                old_unit: None,
-                new_value: Some(new.value.clone()),
-                new_unit: Some(new.unit.clone()),
-                delta: None,
-                status: InputDiffStatus::Added,
-            },
-            (None, None) => continue,
-        };
-        if !only_changed || row.status != InputDiffStatus::Unchanged {
-            rows.push(row);
+            InputDiffStatus::Changed
         }
+        _ => InputDiffStatus::AmbiguousDuplicate,
+    };
+    InputDiffRow {
+        label: new
+            .first()
+            .or(old.first())
+            .map(|input| clean(&input.label))
+            .unwrap_or_default(),
+        old: shown(old),
+        new: shown(new),
+        delta,
+        status,
     }
-    rows
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResultCompareStatus {
-    Matched,
+    Same,
+    Different,
+    VerdictChanged,
     MissingA,
     MissingB,
-    Stale,
+    NotCurrent,
+    NoValue,
     UnitMismatch,
     DefinitionMismatch,
 }
@@ -280,140 +213,154 @@ pub enum ResultCompareStatus {
 pub struct ResultDiffRow {
     pub definition_id: String,
     pub quantity: String,
-    pub old_metric: Option<ResultMetric>,
-    pub new_metric: Option<ResultMetric>,
+    pub old: Option<ResultMetric>,
+    pub new: Option<ResultMetric>,
     pub delta: Option<f64>,
     pub status: ResultCompareStatus,
 }
 
 pub fn compare_results(a: &IterationSnapshot, b: &IterationSnapshot) -> Vec<ResultDiffRow> {
-    let mut map_a: BTreeMap<(String, String, usize), &ResultMetric> = BTreeMap::new();
-    let mut map_b: BTreeMap<(String, String, usize), &ResultMetric> = BTreeMap::new();
-    let mut counts_a: BTreeMap<(String, String), usize> = BTreeMap::new();
-    let mut counts_b: BTreeMap<(String, String), usize> = BTreeMap::new();
-    let mut keys: Vec<(String, String, usize)> = Vec::new();
-
-    for m in &a.results {
-        let base = (m.definition_id.clone(), m.quantity.clone());
-        let occ = counts_a.entry(base.clone()).or_insert(0);
-        let k = (base.0, base.1, *occ);
-        *occ += 1;
-        map_a.insert(k.clone(), m);
-        keys.push(k);
-    }
-    for m in &b.results {
-        let base = (m.definition_id.clone(), m.quantity.clone());
-        let occ = counts_b.entry(base.clone()).or_insert(0);
-        let k = (base.0, base.1, *occ);
-        *occ += 1;
-        map_b.insert(k.clone(), m);
-        if !map_a.contains_key(&k) {
-            keys.push(k);
+    let mut order: Vec<(String, String, usize)> = Vec::new();
+    let mut found: BTreeMap<(String, String, usize), [Option<ResultMetric>; 2]> = BTreeMap::new();
+    for (side, metrics) in [a.metrics(), b.metrics()].into_iter().enumerate() {
+        let mut seen: BTreeMap<(String, String), usize> = BTreeMap::new();
+        for metric in metrics {
+            let name = (metric.definition_id.clone(), metric.quantity.clone());
+            let occurrence = seen.entry(name.clone()).or_default();
+            let key = (name.0, name.1, *occurrence);
+            *occurrence += 1;
+            found.entry(key.clone()).or_insert_with(|| {
+                order.push(key);
+                [None, None]
+            })[side] = Some(metric);
         }
     }
-
-    let mut rows = Vec::new();
-    for key in keys {
-        let ma = map_a.get(&key).copied();
-        let mb = map_b.get(&key).copied();
-        let (status, delta) = match (ma, mb) {
-            (Some(old), Some(new)) => {
-                if old.unit != new.unit {
-                    (ResultCompareStatus::UnitMismatch, None)
-                } else if old.definition_version != new.definition_version
-                    || old.method != new.method
-                {
-                    (ResultCompareStatus::DefinitionMismatch, None)
-                } else if a.stale || b.stale {
-                    (ResultCompareStatus::Stale, None)
-                } else {
-                    let delta = match (old.value, new.value) {
-                        (Some(va), Some(vb)) => {
-                            let d = vb - va;
-                            d.is_finite().then_some(d)
-                        }
-                        _ => None,
-                    };
-                    (ResultCompareStatus::Matched, delta)
-                }
+    let both_current = a.currency.is_current() && b.currency.is_current();
+    order
+        .into_iter()
+        .map(|key| {
+            let [old, new] = found.remove(&key).unwrap_or_default();
+            let (status, delta) = compare_metrics(old.as_ref(), new.as_ref(), both_current);
+            ResultDiffRow {
+                definition_id: key.0,
+                quantity: key.1,
+                old,
+                new,
+                delta,
+                status,
             }
-            (Some(_), None) => (ResultCompareStatus::MissingB, None),
-            (None, Some(_)) => (ResultCompareStatus::MissingA, None),
-            (None, None) => continue,
+        })
+        .collect()
+}
+
+fn compare_metrics(
+    old: Option<&ResultMetric>,
+    new: Option<&ResultMetric>,
+    both_current: bool,
+) -> (ResultCompareStatus, Option<f64>) {
+    let (Some(old), Some(new)) = (old, new) else {
+        let status = if old.is_none() {
+            ResultCompareStatus::MissingA
+        } else {
+            ResultCompareStatus::MissingB
         };
-        rows.push(ResultDiffRow {
-            definition_id: key.0,
-            quantity: key.1,
-            old_metric: ma.cloned(),
-            new_metric: mb.cloned(),
-            delta,
-            status,
-        });
+        return (status, None);
+    };
+    if old.unit != new.unit {
+        return (ResultCompareStatus::UnitMismatch, None);
     }
-    rows
+    if old.definition_version != new.definition_version || old.method != new.method {
+        return (ResultCompareStatus::DefinitionMismatch, None);
+    }
+    if !both_current {
+        return (ResultCompareStatus::NotCurrent, None);
+    }
+    let delta = old.value.zip(new.value).map(|(old, new)| new - old);
+    let status = if old.verdict != new.verdict {
+        ResultCompareStatus::VerdictChanged
+    } else {
+        match delta {
+            None => ResultCompareStatus::NoValue,
+            Some(0.0) => ResultCompareStatus::Same,
+            Some(_) => ResultCompareStatus::Different,
+        }
+    };
+    (status, delta)
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SlotState {
+    pub path_input: String,
+    pub pending_job: Option<u64>,
+    pub snapshot: Option<IterationSnapshot>,
 }
 
 #[derive(Debug, Clone)]
 pub struct ComparisonPanelState {
-    pub baseline: Option<IterationSnapshot>,
-    pub candidate: Option<IterationSnapshot>,
-    pub path_a_input: String,
-    pub path_b_input: String,
+    pub baseline: SlotState,
+    pub candidate: SlotState,
     pub only_changed_inputs: bool,
-    pub loading_a: bool,
-    pub loading_b: bool,
 }
 
 impl Default for ComparisonPanelState {
     fn default() -> Self {
         Self {
-            baseline: None,
-            candidate: None,
-            path_a_input: String::new(),
-            path_b_input: String::new(),
+            baseline: SlotState::default(),
+            candidate: SlotState::default(),
             only_changed_inputs: true,
-            loading_a: false,
-            loading_b: false,
         }
     }
 }
 
 impl ComparisonPanelState {
-    pub fn set_loading(&mut self, slot: ComparisonSlot, path: PathBuf) {
+    pub fn slot_mut(&mut self, slot: ComparisonSlot) -> &mut SlotState {
         match slot {
-            ComparisonSlot::Baseline => {
-                self.path_a_input = path.display().to_string();
-                self.loading_a = true;
-            }
-            ComparisonSlot::Candidate => {
-                self.path_b_input = path.display().to_string();
-                self.loading_b = true;
+            ComparisonSlot::Baseline => &mut self.baseline,
+            ComparisonSlot::Candidate => &mut self.candidate,
+        }
+    }
+
+    pub fn set_loading(&mut self, slot: ComparisonSlot, path: &Path, job_id: u64) {
+        *self.slot_mut(slot) = SlotState {
+            path_input: path.display().to_string(),
+            pending_job: Some(job_id),
+            snapshot: None,
+        };
+    }
+
+    pub fn set_snapshot(&mut self, slot: ComparisonSlot, snapshot: IterationSnapshot) {
+        *self.slot_mut(slot) = SlotState {
+            path_input: snapshot.project_path.display().to_string(),
+            pending_job: None,
+            snapshot: Some(snapshot),
+        };
+    }
+
+    pub fn apply_loaded(&mut self, job_id: u64, snapshot: IterationSnapshot) {
+        for slot in [ComparisonSlot::Baseline, ComparisonSlot::Candidate] {
+            if self.slot_mut(slot).pending_job == Some(job_id) {
+                self.set_snapshot(slot, snapshot);
+                return;
             }
         }
     }
 
-    pub fn apply_iteration(&mut self, slot: ComparisonSlot, snapshot: IterationSnapshot) {
-        match slot {
-            ComparisonSlot::Baseline => {
-                if let Some(p) = &snapshot.project_path {
-                    self.path_a_input = p.display().to_string();
-                }
-                self.baseline = Some(snapshot);
-                self.loading_a = false;
-            }
-            ComparisonSlot::Candidate => {
-                if let Some(p) = &snapshot.project_path {
-                    self.path_b_input = p.display().to_string();
-                }
-                self.candidate = Some(snapshot);
-                self.loading_b = false;
-            }
-        }
+    pub fn slots_showing(&self, path: &Path) -> Vec<ComparisonSlot> {
+        [
+            (ComparisonSlot::Baseline, &self.baseline),
+            (ComparisonSlot::Candidate, &self.candidate),
+        ]
+        .into_iter()
+        .filter(|(_, slot)| match &slot.snapshot {
+            Some(snapshot) => snapshot.project_path == path,
+            None => slot.pending_job.is_some() && Path::new(&slot.path_input) == path,
+        })
+        .map(|(slot, _)| slot)
+        .collect()
     }
 
     pub fn swap(&mut self) {
         std::mem::swap(&mut self.baseline, &mut self.candidate);
-        std::mem::swap(&mut self.path_a_input, &mut self.path_b_input);
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> ComparisonPanelAction {
@@ -421,669 +368,488 @@ impl ComparisonPanelState {
 
         ui.horizontal_wrapped(|ui| {
             ui.heading("Iteration Comparison");
-            let swap_btn = ui.button("Swap A <-> B");
-            ctx.accesskit_node_builder(swap_btn.id, |node| {
-                node.set_label("Swap baseline and candidate iterations");
-            });
-            if swap_btn.clicked() {
-                action = ComparisonPanelAction::Swap;
-            }
-
-            let cur_a = ui.button("Set A = Current");
-            ctx.accesskit_node_builder(cur_a.id, |node| {
-                node.set_label("Set iteration A to current project");
-            });
-            if cur_a.clicked() {
-                action = ComparisonPanelAction::UseCurrentProject(ComparisonSlot::Baseline);
-            }
-
-            let cur_b = ui.button("Set B = Current");
-            ctx.accesskit_node_builder(cur_b.id, |node| {
-                node.set_label("Set iteration B to current project");
-            });
-            if cur_b.clicked() {
-                action = ComparisonPanelAction::UseCurrentProject(ComparisonSlot::Candidate);
-            }
-        });
-
-        ui.horizontal_wrapped(|ui| {
-            let lbl_a = ui.label("A:");
-            let edit_a = ui
-                .add(
-                    egui::TextEdit::singleline(&mut self.path_a_input)
-                        .desired_width(180.0)
-                        .hint_text("baseline project.json"),
-                )
-                .labelled_by(lbl_a.id);
-            ctx.accesskit_node_builder(edit_a.id, |node| {
-                node.set_label("Iteration A project path");
-            });
-            let load_a = ui.button("Load A");
-            ctx.accesskit_node_builder(load_a.id, |node| {
-                node.set_label("Load iteration A project");
-            });
-            if load_a.clicked() && !self.path_a_input.trim().is_empty() && !self.loading_a {
-                action = ComparisonPanelAction::LoadProjectFile(
-                    ComparisonSlot::Baseline,
-                    PathBuf::from(self.path_a_input.trim()),
-                );
+            for (text, name, chosen) in [
+                (
+                    "Swap A <-> B",
+                    "Swap baseline and candidate iterations",
+                    ComparisonPanelAction::Swap,
+                ),
+                (
+                    "Set A = Current",
+                    "Set iteration A to current project",
+                    ComparisonPanelAction::UseCurrentProject(ComparisonSlot::Baseline),
+                ),
+                (
+                    "Set B = Current",
+                    "Set iteration B to current project",
+                    ComparisonPanelAction::UseCurrentProject(ComparisonSlot::Candidate),
+                ),
+            ] {
+                let button = ui.button(text);
+                ctx.accesskit_node_builder(button.id, |node| node.set_label(name));
+                if button.clicked() {
+                    action = chosen;
+                }
             }
         });
-        ui.horizontal_wrapped(|ui| {
-            let lbl_b = ui.label("B:");
-            let edit_b = ui
-                .add(
-                    egui::TextEdit::singleline(&mut self.path_b_input)
-                        .desired_width(180.0)
-                        .hint_text("candidate project.json"),
-                )
-                .labelled_by(lbl_b.id);
-            ctx.accesskit_node_builder(edit_b.id, |node| {
-                node.set_label("Iteration B project path");
-            });
-            let load_b = ui.button("Load B");
-            ctx.accesskit_node_builder(load_b.id, |node| {
-                node.set_label("Load iteration B project");
-            });
-            if load_b.clicked() && !self.path_b_input.trim().is_empty() && !self.loading_b {
-                action = ComparisonPanelAction::LoadProjectFile(
-                    ComparisonSlot::Candidate,
-                    PathBuf::from(self.path_b_input.trim()),
-                );
+        for (slot, letter) in [
+            (ComparisonSlot::Baseline, "A"),
+            (ComparisonSlot::Candidate, "B"),
+        ] {
+            if let Some(path) = draw_path_row(ui, ctx, letter, self.slot_mut(slot)) {
+                action = ComparisonPanelAction::LoadProjectFile(slot, path);
             }
-        });
-
-        ui.separator();
-        if ui.available_width() >= 480.0 {
-            ui.columns(2, |cols| {
-                render_slot_summary(
-                    &mut cols[0],
-                    "Iteration A (Baseline)",
-                    self.baseline.as_ref(),
-                    self.loading_a,
-                );
-                render_slot_summary(
-                    &mut cols[1],
-                    "Iteration B (Candidate)",
-                    self.candidate.as_ref(),
-                    self.loading_b,
-                );
-            });
-        } else {
-            render_slot_summary(
-                ui,
-                "Iteration A (Baseline)",
-                self.baseline.as_ref(),
-                self.loading_a,
-            );
-            render_slot_summary(
-                ui,
-                "Iteration B (Candidate)",
-                self.candidate.as_ref(),
-                self.loading_b,
-            );
-        }
-
-        let (Some(a), Some(b)) = (&self.baseline, &self.candidate) else {
-            ui.separator();
-            ui.weak(
-                "Load both Iteration A and Iteration B to compare inputs, results, and verdicts.",
-            );
-            return action;
-        };
-
-        for err in &a.input_errors {
-            ui.colored_label(
-                egui::Color32::from_rgb(240, 100, 100),
-                format!("[A INPUT ERROR] {err}"),
-            );
-        }
-        for err in &b.input_errors {
-            ui.colored_label(
-                egui::Color32::from_rgb(240, 100, 100),
-                format!("[B INPUT ERROR] {err}"),
-            );
-        }
-        for item in &a.uncomparable_inputs {
-            ui.colored_label(
-                egui::Color32::from_rgb(245, 190, 70),
-                format!("[A UNCOMPARABLE] {item}"),
-            );
-        }
-        for item in &b.uncomparable_inputs {
-            ui.colored_label(
-                egui::Color32::from_rgb(245, 190, 70),
-                format!("[B UNCOMPARABLE] {item}"),
-            );
         }
 
         ui.separator();
-        let cb = ui.checkbox(&mut self.only_changed_inputs, "Show changed inputs only");
-        ctx.accesskit_node_builder(cb.id, |node| {
-            node.set_label("Show changed inputs only");
-        });
-
-        let input_rows = compare_inputs(&a.inputs, &b.inputs, self.only_changed_inputs);
-        let result_rows = compare_results(a, b);
-
-        egui::ScrollArea::both()
+        egui::ScrollArea::vertical()
             .id_salt("comparison_panel_scroll")
             .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.strong("Changed Inputs");
-                if input_rows.is_empty() {
-                    ui.weak("No changed inputs detected.");
-                } else if ui.available_width() >= 520.0 {
-                    egui::Grid::new("comparison_inputs_grid")
-                        .num_columns(5)
-                        .striped(true)
-                        .spacing([10.0, 6.0])
-                        .show(ui, |ui| {
-                            ui.strong("Parameter");
-                            ui.strong("Old (A)");
-                            ui.strong("New (B)");
-                            ui.strong("Delta");
-                            ui.strong("Status");
-                            ui.end_row();
-
-                            for row in &input_rows {
-                                let lbl = ui.label(sanitize_text(&row.label));
-                                ctx.accesskit_node_builder(lbl.id, |node| {
-                                    node.set_label(format!(
-                                        "Input {}, status {:?}",
-                                        sanitize_text(&row.label),
-                                        row.status
-                                    ));
-                                });
-                                ui.label(format_opt_input(
-                                    row.old_value.as_ref(),
-                                    row.old_unit.as_deref(),
-                                ));
-                                ui.label(format_opt_input(
-                                    row.new_value.as_ref(),
-                                    row.new_unit.as_deref(),
-                                ));
-                                match row.status {
-                                    InputDiffStatus::UnitMismatch => {
-                                        ui.colored_label(
-                                            egui::Color32::from_rgb(245, 190, 70),
-                                            "Units differ",
-                                        );
-                                    }
-                                    _ => {
-                                        let delta_str = row
-                                            .delta
-                                            .map(|d| {
-                                                let u = row.new_unit.as_deref().unwrap_or("");
-                                                if u.is_empty() {
-                                                    format_signed_number(d)
-                                                } else {
-                                                    format!("{} {u}", format_signed_number(d))
-                                                }
-                                            })
-                                            .unwrap_or_else(|| "—".to_string());
-                                        ui.label(delta_str);
-                                    }
-                                }
-                                let (badge, color) = input_status_badge(row.status);
-                                ui.colored_label(color, badge);
-                                ui.end_row();
-                            }
-                        });
-                } else {
-                    for row in &input_rows {
-                        let (badge, color) = input_status_badge(row.status);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.strong(format!("Parameter: {}", sanitize_text(&row.label)));
-                            ui.colored_label(color, format!("Status: {badge}"));
-                        });
-                        ui.add(
-                            egui::Label::new(format!(
-                                "Old (A): {} | New (B): {}",
-                                format_opt_input(row.old_value.as_ref(), row.old_unit.as_deref()),
-                                format_opt_input(row.new_value.as_ref(), row.new_unit.as_deref()),
-                            ))
-                            .wrap(),
-                        );
-                        let delta_str = match row.status {
-                            InputDiffStatus::UnitMismatch => "Units differ".to_string(),
-                            _ => row
-                                .delta
-                                .map(|d| {
-                                    let u = row.new_unit.as_deref().unwrap_or("");
-                                    if u.is_empty() {
-                                        format_signed_number(d)
-                                    } else {
-                                        format!("{} {u}", format_signed_number(d))
-                                    }
-                                })
-                                .unwrap_or_else(|| "—".to_string()),
-                        };
-                        ui.label(format!("Delta: {delta_str}"));
-                        ui.separator();
-                    }
-                }
-
-                ui.separator();
-                ui.strong("Results & Verdicts Side by Side");
-                if result_rows.is_empty() {
-                    ui.weak("No verification results available to compare.");
-                } else {
-                    egui::Grid::new("comparison_results_grid")
-                        .num_columns(6)
-                        .striped(true)
-                        .spacing([10.0, 6.0])
-                        .show(ui, |ui| {
-                            ui.strong("Check / Quantity");
-                            ui.strong("A Result");
-                            ui.strong("A Verdict");
-                            ui.strong("B Result");
-                            ui.strong("B Verdict");
-                            ui.strong("Comparison");
-                            ui.end_row();
-
-                            for row in &result_rows {
-                                let name = format!(
-                                    "{} · {}",
-                                    sanitize_text(&row.definition_id),
-                                    sanitize_text(&row.quantity)
-                                );
-                                let lbl = ui.label(&name);
-                                ctx.accesskit_node_builder(lbl.id, |node| {
-                                    node.set_label(format!(
-                                        "Result {name}, status {:?}",
-                                        row.status
-                                    ));
-                                });
-
-                                ui.label(format_opt_metric(row.old_metric.as_ref(), a.stale));
-                                render_opt_verdict(
-                                    ui,
-                                    row.old_metric.as_ref().map(|m| m.verdict),
-                                    a.stale,
-                                );
-                                ui.label(format_opt_metric(row.new_metric.as_ref(), b.stale));
-                                render_opt_verdict(
-                                    ui,
-                                    row.new_metric.as_ref().map(|m| m.verdict),
-                                    b.stale,
-                                );
-
-                                match row.status {
-                                    ResultCompareStatus::Matched => {
-                                        let unit = row
-                                            .new_metric
-                                            .as_ref()
-                                            .map(|m| m.unit.as_str())
-                                            .unwrap_or("");
-                                        let txt = row
-                                            .delta
-                                            .map(|d| {
-                                                if unit.is_empty() {
-                                                    format_signed_number(d)
-                                                } else {
-                                                    format!("{} {unit}", format_signed_number(d))
-                                                }
-                                            })
-                                            .unwrap_or_else(|| "Matched".to_string());
-                                        ui.label(txt);
-                                    }
-                                    ResultCompareStatus::MissingA => {
-                                        ui.colored_label(
-                                            egui::Color32::from_rgb(245, 190, 70),
-                                            "[MISSING A]",
-                                        );
-                                    }
-                                    ResultCompareStatus::MissingB => {
-                                        ui.colored_label(
-                                            egui::Color32::from_rgb(245, 190, 70),
-                                            "[MISSING B]",
-                                        );
-                                    }
-                                    ResultCompareStatus::Stale => {
-                                        ui.colored_label(
-                                            egui::Color32::from_rgb(245, 190, 70),
-                                            "[STALE]",
-                                        );
-                                    }
-                                    ResultCompareStatus::UnitMismatch => {
-                                        let ua = row
-                                            .old_metric
-                                            .as_ref()
-                                            .map(|m| m.unit.as_str())
-                                            .unwrap_or("?");
-                                        let ub = row
-                                            .new_metric
-                                            .as_ref()
-                                            .map(|m| m.unit.as_str())
-                                            .unwrap_or("?");
-                                        ui.colored_label(
-                                            egui::Color32::from_rgb(240, 100, 100),
-                                            format!("[UNIT MISMATCH: {ua} vs {ub}]"),
-                                        );
-                                    }
-                                    ResultCompareStatus::DefinitionMismatch => {
-                                        ui.colored_label(
-                                            egui::Color32::from_rgb(240, 100, 100),
-                                            "[DEFINITION MISMATCH]",
-                                        );
-                                    }
-                                }
-                                ui.end_row();
-                            }
-                        });
-                }
-            });
+            .show(ui, |ui| self.draw_comparison(ui, ctx));
 
         action
     }
+
+    fn draw_comparison(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let names = shown_paths(
+            self.baseline.snapshot.as_ref().map(|a| &*a.project_path),
+            self.candidate.snapshot.as_ref().map(|b| &*b.project_path),
+        );
+        draw_slot_summary(ui, ComparisonSlot::Baseline, &self.baseline, &names[0]);
+        draw_slot_summary(ui, ComparisonSlot::Candidate, &self.candidate, &names[1]);
+
+        ui.separator();
+        let (Some(a), Some(b)) = (&self.baseline.snapshot, &self.candidate.snapshot) else {
+            ui.weak(
+                "Load both Iteration A and Iteration B to compare inputs, results, and verdicts.",
+            );
+            return;
+        };
+
+        let only_changed = ui.checkbox(&mut self.only_changed_inputs, "Show changed inputs only");
+        ctx.accesskit_node_builder(only_changed.id, |node| {
+            node.set_label("Show changed inputs only");
+        });
+        ui.strong(if self.only_changed_inputs {
+            "Changed Inputs"
+        } else {
+            "All Inputs"
+        });
+        match (&a.inputs, &b.inputs) {
+            (Ok(old), Ok(new)) => {
+                let rows = compare_inputs(old, new, self.only_changed_inputs);
+                if rows.is_empty() {
+                    ui.weak(format!("No changes in {} inputs.", new.len()));
+                }
+                for row in &rows {
+                    draw_input_row(ui, ctx, row);
+                }
+            }
+            (old, new) => {
+                for (letter, inputs) in [("A", old), ("B", new)] {
+                    if let Err(error) = inputs {
+                        ui.colored_label(
+                            Tone::Bad.color(),
+                            format!("[{letter} INPUTS NOT READ] {}", clean(error)),
+                        );
+                    }
+                }
+                ui.colored_label(Tone::Caution.color(), "The inputs were not compared.");
+            }
+        }
+
+        ui.separator();
+        ui.strong("Results & Verdicts Side by Side");
+        let rows = compare_results(a, b);
+        if rows.is_empty() {
+            ui.weak("No verification results available to compare.");
+        }
+        for row in &rows {
+            draw_result_row(ui, ctx, row, a, b);
+        }
+    }
 }
 
-fn render_slot_summary(
+fn draw_path_row(
     ui: &mut egui::Ui,
-    title: &str,
-    slot: Option<&IterationSnapshot>,
-    loading: bool,
-) {
-    ui.strong(title);
-    if loading {
+    ctx: &egui::Context,
+    letter: &str,
+    slot: &mut SlotState,
+) -> Option<PathBuf> {
+    let mut chosen = None;
+    ui.horizontal_wrapped(|ui| {
+        let label = ui.label(format!("{letter}:"));
+        let edit = ui
+            .add(
+                egui::TextEdit::singleline(&mut slot.path_input)
+                    .desired_width(260.0)
+                    .hint_text("path of a project.json"),
+            )
+            .labelled_by(label.id);
+        ctx.accesskit_node_builder(edit.id, |node| {
+            node.set_label(format!("Iteration {letter} project path"));
+        });
+        let load = ui.button(format!("Load {letter}"));
+        ctx.accesskit_node_builder(load.id, |node| {
+            node.set_label(format!("Load iteration {letter} project"));
+        });
+        let path = slot.path_input.trim();
+        if load.clicked() && !path.is_empty() {
+            chosen = Some(PathBuf::from(path));
+        }
+    });
+    chosen
+}
+
+pub fn shown_paths(a: Option<&Path>, b: Option<&Path>) -> [String; 2] {
+    let shared = match (a, b) {
+        (Some(a), Some(b)) if a != b => a
+            .components()
+            .zip(b.components())
+            .take_while(|(a, b)| a == b)
+            .count(),
+        _ => 0,
+    };
+    [a, b].map(|path| {
+        let Some(path) = path else {
+            return String::new();
+        };
+        let parts: Vec<_> = path.components().collect();
+        let start = shared.min(parts.len().saturating_sub(1));
+        if parts[..start]
+            .iter()
+            .all(|part| matches!(part, Component::RootDir | Component::Prefix(_)))
+        {
+            return clean(&path.display().to_string());
+        }
+        let shown: PathBuf = parts[start..].iter().collect();
+        format!("…/{}", clean(&shown.display().to_string()))
+    })
+}
+
+fn draw_slot_summary(ui: &mut egui::Ui, slot: ComparisonSlot, state: &SlotState, path: &str) {
+    ui.strong(slot.label());
+    if state.pending_job.is_some() {
         ui.label("[LOADING] Reading iteration...");
         return;
     }
-    let Some(snap) = slot else {
+    let Some(snapshot) = &state.snapshot else {
         ui.weak("[MISSING] Not loaded");
         return;
     };
-    ui.label(sanitize_text(&snap.label));
-    if snap.stale {
-        let reason = snap.stale_reason.as_deref().unwrap_or("Stale");
-        ui.colored_label(
-            egui::Color32::from_rgb(245, 190, 70),
-            format!("[STALE] {}", sanitize_text(reason)),
-        );
+    ui.label(path);
+    if let Some(notice) = currency_notice(&snapshot.currency) {
+        ui.colored_label(notice.tone.color(), notice.text);
     }
-    match snap.overall_verdict {
-        Some(v) => {
-            let (badge, color) = verdict_badge(v);
-            ui.colored_label(color, format!("Verdict: {badge}"));
+    match &snapshot.report {
+        Ok(report) => {
+            let verdict = verdict_status(report.verdict, &snapshot.currency);
+            ui.colored_label(verdict.tone.color(), format!("Verdict: {}", verdict.text));
         }
-        None => {
-            let msg = snap.report_error.as_deref().unwrap_or("No report");
+        Err(error) => {
             ui.colored_label(
-                egui::Color32::from_rgb(240, 100, 100),
-                format!("[MISSING REPORT] {}", sanitize_text(msg)),
+                Tone::Bad.color(),
+                format!("[MISSING REPORT] {}", clean(error)),
             );
         }
     }
 }
 
-fn render_opt_verdict(ui: &mut egui::Ui, verdict: Option<Verdict>, stale: bool) {
-    match verdict {
-        Some(v) => {
-            let (badge, color) = verdict_badge(v);
-            if stale {
-                ui.colored_label(
-                    egui::Color32::from_rgb(245, 190, 70),
-                    format!("[STALE] {badge}"),
-                );
-            } else {
-                ui.colored_label(color, badge);
-            }
-        }
-        None => {
-            ui.colored_label(egui::Color32::from_rgb(245, 190, 70), "[MISSING]");
-        }
-    }
-}
-
-fn format_opt_input(val: Option<&InputValue>, unit: Option<&str>) -> String {
-    match val {
-        Some(v) => {
-            let s = v.format_display();
-            match unit {
-                Some(u) if !u.is_empty() => format!("{s} {}", sanitize_text(u)),
-                _ => s,
-            }
-        }
-        None => "[MISSING]".to_string(),
-    }
-}
-
-fn format_opt_metric(metric: Option<&ResultMetric>, stale: bool) -> String {
-    let Some(m) = metric else {
-        return "[MISSING]".to_string();
-    };
-    let val = match m.value {
-        Some(v) => format_number(v),
-        None => "—".to_string(),
-    };
-    let base = if m.unit.is_empty() {
-        val
-    } else {
-        format!("{val} {}", sanitize_text(&m.unit))
-    };
-    if stale {
-        format!("[STALE] {base}")
-    } else {
-        base
-    }
-}
-
-fn input_status_badge(status: InputDiffStatus) -> (&'static str, egui::Color32) {
+fn input_status(status: InputDiffStatus) -> Status {
     match status {
-        InputDiffStatus::Changed => ("[CHANGED]", egui::Color32::from_rgb(100, 185, 250)),
-        InputDiffStatus::Unchanged => ("[SAME]", egui::Color32::from_rgb(160, 165, 175)),
-        InputDiffStatus::Added => ("[ADDED]", egui::Color32::from_rgb(95, 200, 130)),
-        InputDiffStatus::Removed => ("[REMOVED]", egui::Color32::from_rgb(245, 190, 70)),
+        InputDiffStatus::Changed => Status::new("[CHANGED]", Tone::Info),
+        InputDiffStatus::Unchanged => Status::new("[SAME]", Tone::Neutral),
+        InputDiffStatus::Added => Status::new("[ADDED]", Tone::Info),
+        InputDiffStatus::Removed => Status::new("[REMOVED]", Tone::Caution),
         InputDiffStatus::UnitMismatch => {
-            ("[UNIT MISMATCH]", egui::Color32::from_rgb(240, 100, 100))
+            Status::new("[UNIT MISMATCH] The values cannot be compared", Tone::Bad)
         }
+        InputDiffStatus::AmbiguousDuplicate => Status::new(
+            "[DUPLICATE NAME] More than one input has this name, so they cannot be compared",
+            Tone::Bad,
+        ),
     }
 }
 
-fn format_number(v: f64) -> String {
-    if v.abs() >= 1e4 || (v != 0.0 && v.abs() < 1e-3) {
-        format!("{v:.3e}")
-    } else {
-        format!("{v:.6}")
+fn result_status(status: ResultCompareStatus) -> Status {
+    match status {
+        ResultCompareStatus::Same => Status::new("[SAME]", Tone::Neutral),
+        ResultCompareStatus::Different => Status::new("[CHANGED]", Tone::Info),
+        ResultCompareStatus::VerdictChanged => Status::new("[VERDICT CHANGED]", Tone::Caution),
+        ResultCompareStatus::NoValue => Status::new(
+            "[NO VALUE] Only the verdicts can be compared",
+            Tone::Neutral,
+        ),
+        ResultCompareStatus::MissingA => Status::new("[MISSING A]", Tone::Caution),
+        ResultCompareStatus::MissingB => Status::new("[MISSING B]", Tone::Caution),
+        ResultCompareStatus::NotCurrent => Status::new(
+            "[NOT COMPARED] A or B is not proved to be current",
+            Tone::Caution,
+        ),
+        ResultCompareStatus::UnitMismatch => {
+            Status::new("[UNIT MISMATCH] The values cannot be compared", Tone::Bad)
+        }
+        ResultCompareStatus::DefinitionMismatch => Status::new(
+            "[DEFINITION MISMATCH] A and B used different versions of this check",
+            Tone::Bad,
+        ),
     }
 }
 
-fn format_signed_number(v: f64) -> String {
-    let sign = if v > 0.0 { "+" } else { "" };
-    format!("{sign}{}", format_number(v))
+fn draw_input_row(ui: &mut egui::Ui, ctx: &egui::Context, row: &InputDiffRow) {
+    let status = input_status(row.status);
+    let name = ui.label(format!("Parameter: {}", row.label));
+    ctx.accesskit_node_builder(name.id, |node| {
+        node.set_label(format!("Input {}, status {:?}", row.label, row.status));
+    });
+    ui.indent(name.id, |ui| {
+        ui.label(format!("Old (A): {}", row.old.as_deref().unwrap_or("none")));
+        ui.label(format!("New (B): {}", row.new.as_deref().unwrap_or("none")));
+        ui.label(format!(
+            "Delta: {}",
+            row.delta.as_deref().unwrap_or("not a number")
+        ));
+        ui.colored_label(status.tone.color(), format!("Status: {}", status.text));
+    });
 }
 
-fn sanitize_text(s: &str) -> String {
-    s.chars()
-        .map(|c| if c.is_control() && c != ' ' { ' ' } else { c })
-        .take(MAX_DISPLAY_TEXT)
-        .collect()
+fn draw_result_row(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    row: &ResultDiffRow,
+    a: &IterationSnapshot,
+    b: &IterationSnapshot,
+) {
+    let name = format!("{} · {}", clean(&row.definition_id), clean(&row.quantity));
+    let status = result_status(row.status);
+    let label = ui.label(&name);
+    ctx.accesskit_node_builder(label.id, |node| {
+        node.set_label(format!("Result {name}, status {:?}", row.status));
+    });
+    ui.indent(label.id, |ui| {
+        for (letter, metric, side) in [("A", &row.old, a), ("B", &row.new, b)] {
+            let Some(metric) = metric else {
+                ui.colored_label(Tone::Caution.color(), format!("{letter}: [MISSING]"));
+                continue;
+            };
+            let value = metric.value.map_or_else(
+                || "no value".into(),
+                |value| with_unit(&number(value), &metric.unit),
+            );
+            let verdict = verdict_status(metric.verdict, &side.currency);
+            ui.colored_label(
+                verdict.tone.color(),
+                format!("{letter}: {value} — {}", verdict.text),
+            );
+        }
+        let unit = row.new.as_ref().map_or("", |metric| &metric.unit);
+        let delta = row.delta.map_or_else(
+            || "not available".into(),
+            |delta| with_unit(&difference(delta), unit),
+        );
+        ui.label(format!("Difference: {delta}"));
+        ui.colored_label(status.tone.color(), format!("Status: {}", status.text));
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use isogaze_verify::{
+        CheckOutcome, Coverage, Evidence, ReportCheck, ResultIdentity, ResultKind, SolverProvenance,
+    };
 
-    #[test]
-    fn never_compares_inputs_or_results_with_different_units_or_definitions() {
-        let a_inputs = vec![
-            InputParam {
-                key: "mesh.maximum_size_m".into(),
-                label: "Mesh max size".into(),
-                value: InputValue::Number(0.02),
-                unit: "m".into(),
-            },
-            InputParam {
-                key: "load.force".into(),
-                label: "Tip force".into(),
-                value: InputValue::Number(100.0),
-                unit: "N".into(),
-            },
-        ];
-        let b_inputs = vec![
-            InputParam {
-                key: "mesh.maximum_size_m".into(),
-                label: "Mesh max size".into(),
-                value: InputValue::Number(0.01),
-                unit: "m".into(),
-            },
-            InputParam {
-                key: "load.force".into(),
-                label: "Tip force".into(),
-                value: InputValue::Number(100.0),
-                unit: "kN".into(),
-            },
-        ];
-        let input_diffs = compare_inputs(&a_inputs, &b_inputs, true);
-        assert_eq!(input_diffs.len(), 2);
-        assert_eq!(input_diffs[0].status, InputDiffStatus::Changed);
-        assert!((input_diffs[0].delta.unwrap() - (-0.01)).abs() < 1e-12);
-        assert_eq!(input_diffs[1].status, InputDiffStatus::UnitMismatch);
-        assert_eq!(input_diffs[1].delta, None);
-
-        let snap_a = IterationSnapshot {
-            label: "A".into(),
-            project_path: None,
-            inputs: a_inputs,
-            input_errors: vec![],
-            uncomparable_inputs: vec![],
-            results: vec![
-                ResultMetric {
-                    definition_id: "fea.convergence".into(),
-                    definition_version: 2,
-                    method: "equilibrium-residual".into(),
-                    quantity: "residual".into(),
-                    unit: "N".into(),
-                    value: Some(1e-6),
-                    verdict: Verdict::Pass,
-                },
-                ResultMetric {
-                    definition_id: "fea.bounds".into(),
-                    definition_version: 1,
-                    method: "displacement-ratio".into(),
-                    quantity: "ratio".into(),
-                    unit: "1".into(),
-                    value: Some(0.001),
-                    verdict: Verdict::Pass,
-                },
-            ],
-            overall_verdict: Some(Verdict::Pass),
-            stale: false,
-            stale_reason: None,
-            report_error: None,
-        };
-        let snap_b = IterationSnapshot {
-            label: "B".into(),
-            project_path: None,
-            inputs: b_inputs,
-            input_errors: vec![],
-            uncomparable_inputs: vec![],
-            results: vec![
-                ResultMetric {
-                    definition_id: "fea.convergence".into(),
-                    definition_version: 2,
-                    method: "equilibrium-residual".into(),
-                    quantity: "residual".into(),
-                    unit: "kN".into(),
-                    value: Some(2e-6),
-                    verdict: Verdict::Pass,
-                },
-                ResultMetric {
-                    definition_id: "fea.bounds".into(),
-                    definition_version: 2,
-                    method: "displacement-ratio".into(),
-                    quantity: "ratio".into(),
-                    unit: "1".into(),
-                    value: Some(0.002),
-                    verdict: Verdict::Warn,
-                },
-            ],
-            overall_verdict: Some(Verdict::Warn),
-            stale: false,
-            stale_reason: None,
-            report_error: None,
-        };
-
-        let res_diffs = compare_results(&snap_a, &snap_b);
-        assert_eq!(res_diffs.len(), 2);
-        assert_eq!(res_diffs[0].status, ResultCompareStatus::UnitMismatch);
-        assert_eq!(res_diffs[0].delta, None);
-        assert_eq!(res_diffs[1].status, ResultCompareStatus::DefinitionMismatch);
-        assert_eq!(res_diffs[1].delta, None);
+    fn input(key: &str, value: f64, unit: &str) -> InputParam {
+        InputParam {
+            key: key.into(),
+            label: key.into(),
+            value: InputValue::Number(value),
+            unit: unit.into(),
+        }
     }
 
-    #[test]
-    fn marks_stale_and_missing_results_explicitly() {
-        let snap_a = IterationSnapshot {
-            label: "A".into(),
-            project_path: None,
-            inputs: vec![],
-            input_errors: vec![],
-            uncomparable_inputs: vec![],
-            results: vec![ResultMetric {
-                definition_id: "cfd.conservation".into(),
-                definition_version: 1,
-                method: "mass-balance".into(),
-                quantity: "net_mass_flow".into(),
-                unit: "kg/s".into(),
-                value: Some(1e-8),
+    fn check(id: &str, version: u32, verdict: Verdict, evidence: &[(&str, f64)]) -> ReportCheck {
+        ReportCheck {
+            id: id.into(),
+            version,
+            method: "method".into(),
+            thresholds: serde_json::Value::Null,
+            outcome: CheckOutcome {
+                verdict,
+                reason: "reason".into(),
+                evidence: evidence
+                    .iter()
+                    .map(|(unit, value)| Evidence {
+                        quantity: "residual".into(),
+                        unit: (*unit).into(),
+                        value: Some(*value),
+                    })
+                    .collect(),
+            },
+        }
+    }
+
+    fn iteration(checks: Vec<ReportCheck>, currency: ResultCurrency) -> IterationSnapshot {
+        IterationSnapshot {
+            project_path: "/projects/a/project.json".into(),
+            inputs: Ok(Vec::new()),
+            report: Ok(VerificationReport {
+                schema_version: 1,
+                kind: ResultKind::CalculixLinearCantilever,
+                result: ResultIdentity {
+                    id: "result".into(),
+                    source_sha256: "0".repeat(64),
+                    source_generation: 1,
+                    supporting_sha256: Default::default(),
+                },
+                provenance: SolverProvenance {
+                    case_id: "case".into(),
+                    solver_version: "1".into(),
+                },
                 verdict: Verdict::Pass,
-            }],
-            overall_verdict: Some(Verdict::Pass),
-            stale: true,
-            stale_reason: Some("Unfinished pipeline run".into()),
-            report_error: None,
-        };
-        let snap_b = IterationSnapshot {
-            label: "B".into(),
-            project_path: None,
-            inputs: vec![],
-            input_errors: vec![],
-            uncomparable_inputs: vec![],
-            results: vec![],
-            overall_verdict: None,
-            stale: true,
-            stale_reason: Some("Missing report".into()),
-            report_error: Some("Missing report".into()),
-        };
-
-        let diffs = compare_results(&snap_a, &snap_b);
-        assert_eq!(diffs.len(), 1);
-        assert_eq!(diffs[0].status, ResultCompareStatus::MissingB);
+                checks,
+                coverage: Coverage {
+                    not_applicable_checks: vec![],
+                    limitations: vec![],
+                },
+                plots: vec![],
+                mesh_quality_override: None,
+            }),
+            currency,
+        }
     }
 
     #[test]
-    fn keeps_duplicate_evidence_quantities_in_compare_results() {
-        let m1 = ResultMetric {
-            definition_id: "cfd.bounds".into(),
-            definition_version: 1,
-            method: "bounds".into(),
-            quantity: "peak_speed".into(),
-            unit: "m/s".into(),
-            value: Some(0.1),
-            verdict: Verdict::Pass,
+    fn inputs_with_different_units_or_repeated_names_are_never_compared() {
+        let a = [
+            input("size", 0.02, "m"),
+            input("force", 100., "N"),
+            input("twice", 1., "m"),
+            input("twice", 2., "m"),
+            input("gone", 1., ""),
+        ];
+        let b = [
+            input("size", 0.01, "m"),
+            input("force", 100., "kN"),
+            input("twice", 1., "m"),
+            input("new", 1., ""),
+        ];
+        let rows = compare_inputs(&a, &b, true);
+        let shown: Vec<_> = rows
+            .iter()
+            .map(|row| (row.label.as_str(), row.status, row.delta.as_deref()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("size", InputDiffStatus::Changed, Some("-0.01 m")),
+                ("force", InputDiffStatus::UnitMismatch, None),
+                ("twice", InputDiffStatus::AmbiguousDuplicate, None),
+                ("gone", InputDiffStatus::Removed, None),
+                ("new", InputDiffStatus::Added, None),
+            ]
+        );
+        assert_eq!(rows[2].old.as_deref(), Some("1 m and 2 m"));
+    }
+
+    #[test]
+    fn results_are_compared_only_when_both_are_current_and_mean_the_same() {
+        let current = |checks| iteration(checks, ResultCurrency::Current);
+        let pass = |version, unit, value| check("c", version, Verdict::Pass, &[(unit, value)]);
+        let a = current(vec![pass(1, "N", 2.)]);
+        for (b, status, delta) in [
+            (
+                current(vec![pass(1, "N", 5.)]),
+                ResultCompareStatus::Different,
+                Some(3.),
+            ),
+            (
+                current(vec![pass(1, "N", 2.)]),
+                ResultCompareStatus::Same,
+                Some(0.),
+            ),
+            (
+                current(vec![check("c", 1, Verdict::Fail, &[("N", 2.)])]),
+                ResultCompareStatus::VerdictChanged,
+                Some(0.),
+            ),
+            (
+                current(vec![pass(1, "kN", 2.)]),
+                ResultCompareStatus::UnitMismatch,
+                None,
+            ),
+            (
+                current(vec![pass(2, "N", 2.)]),
+                ResultCompareStatus::DefinitionMismatch,
+                None,
+            ),
+            (current(vec![]), ResultCompareStatus::MissingB, None),
+            (
+                iteration(
+                    vec![pass(1, "N", 5.)],
+                    ResultCurrency::OutOfDate("old".into()),
+                ),
+                ResultCompareStatus::NotCurrent,
+                None,
+            ),
+            (
+                iteration(vec![pass(1, "N", 5.)], ResultCurrency::NoPipeline),
+                ResultCompareStatus::NotCurrent,
+                None,
+            ),
+        ] {
+            let rows = compare_results(&a, &b);
+            assert_eq!(rows.len(), 1);
+            assert_eq!((rows[0].status, rows[0].delta), (status, delta));
+        }
+    }
+
+    #[test]
+    fn repeated_evidence_keeps_every_value() {
+        let side = || {
+            iteration(
+                vec![check("c", 1, Verdict::Pass, &[("N", 1.), ("N", 2.)])],
+                ResultCurrency::Current,
+            )
         };
-        let m2 = ResultMetric {
-            definition_id: "cfd.bounds".into(),
-            definition_version: 1,
-            method: "bounds".into(),
-            quantity: "peak_speed".into(),
-            unit: "m/s".into(),
-            value: Some(0.2),
-            verdict: Verdict::Warn,
-        };
-        let snap_a = IterationSnapshot {
-            label: "A".into(),
-            results: vec![m1.clone(), m2.clone()],
-            ..Default::default()
-        };
-        let snap_b = IterationSnapshot {
-            label: "B".into(),
-            results: vec![m1, m2],
-            ..Default::default()
-        };
-        let diffs = compare_results(&snap_a, &snap_b);
-        assert_eq!(diffs.len(), 2);
+        assert_eq!(compare_results(&side(), &side()).len(), 2);
+    }
+
+    #[test]
+    fn a_result_reaches_the_slot_that_waits_for_it() {
+        let path = |name: &str| PathBuf::from(format!("/projects/{name}/project.json"));
+        let loaded = |name: &str| IterationSnapshot::unreadable(path(name), "error".into());
+        let shown = |slot: &SlotState| slot.snapshot.as_ref().map(|s| s.project_path.clone());
+        let mut panel = ComparisonPanelState::default();
+        panel.set_loading(ComparisonSlot::Baseline, &path("a"), 1);
+        panel.set_loading(ComparisonSlot::Candidate, &path("b"), 2);
+        panel.swap();
+        panel.apply_loaded(1, loaded("a"));
+        panel.apply_loaded(2, loaded("b"));
+        assert_eq!(shown(&panel.baseline), Some(path("b")));
+        assert_eq!(shown(&panel.candidate), Some(path("a")));
+
+        panel.set_loading(ComparisonSlot::Baseline, &path("c"), 3);
+        panel.set_loading(ComparisonSlot::Baseline, &path("d"), 4);
+        panel.apply_loaded(4, loaded("d"));
+        panel.apply_loaded(3, loaded("c"));
+        assert_eq!(shown(&panel.baseline), Some(path("d")));
+        assert_eq!(panel.slots_showing(&path("a")), [ComparisonSlot::Candidate]);
+    }
+
+    #[test]
+    fn paths_show_the_part_that_differs() {
+        let shown = |a: &str, b: &str| shown_paths(Some(Path::new(a)), Some(Path::new(b)));
+        assert_eq!(
+            shown(
+                "/work/beams/before/run/project.json",
+                "/work/beams/after/run/project.json"
+            ),
+            ["…/before/run/project.json", "…/after/run/project.json"]
+        );
+        assert_eq!(
+            shown("/a/project.json", "/a/project.json"),
+            ["/a/project.json", "/a/project.json"]
+        );
     }
 }

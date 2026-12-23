@@ -9,6 +9,8 @@ use std::{
 };
 
 const SUFFIX: &str = ".agent.jsonl";
+#[cfg(windows)]
+const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 const TAIL_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Debug)]
@@ -58,15 +60,20 @@ impl AgentJournal {
         let mut options = OpenOptions::new();
         options.create(true).read(true).append(true);
         let mut file = open_regular(&mut options, &Self::path_for(project))?;
-        if ends_inside_a_line(&mut file)? {
-            file.write_all(b"\n")?;
-        }
+        exclusively(&mut file, |file| {
+            if ends_inside_a_line(file)? {
+                file.write_all(b"\n")?;
+            }
+            Ok(())
+        })?;
         Ok(Self(file))
     }
 
     pub fn append(&mut self, mut entry: Value) -> io::Result<()> {
         entry["recorded_at"] = json!(utc_time(SystemTime::now()));
-        self.0.write_all(format!("{entry}\n").as_bytes())
+        exclusively(&mut self.0, |file| {
+            file.write_all(format!("{entry}\n").as_bytes())
+        })
     }
 
     pub fn read_tail(project: &Path, limit: usize) -> io::Result<JournalTail> {
@@ -77,6 +84,7 @@ impl AgentJournal {
             }
             Err(error) => return Err(error),
         };
+        file.lock_shared()?;
         let length = file.metadata()?.len();
         let start = length.saturating_sub(TAIL_BYTES);
         file.seek(SeekFrom::Start(start))?;
@@ -109,6 +117,13 @@ impl AgentJournal {
     }
 }
 
+fn exclusively(file: &mut File, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    file.lock()?;
+    let written = write(file);
+    file.unlock()?;
+    written
+}
+
 fn ends_inside_a_line(file: &mut File) -> io::Result<bool> {
     if file.metadata()?.len() == 0 {
         return Ok(false);
@@ -131,9 +146,10 @@ fn open_regular(options: &mut OpenOptions, path: &Path) -> io::Result<File> {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    #[cfg(not(unix))]
-    if fs::symlink_metadata(path).is_ok_and(|metadata| !metadata.is_file()) {
-        return Err(invalid());
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(OPEN_REPARSE_POINT);
     }
     let file = options.open(path).map_err(|error| {
         if fs::symlink_metadata(path).is_ok_and(|metadata| !metadata.is_file()) {
@@ -177,6 +193,28 @@ mod tests {
         fs::remove_dir(&journal).unwrap();
         AgentJournal::open(&project).unwrap();
         assert!(journal.is_file());
+    }
+
+    #[test]
+    fn long_entries_from_two_writers_do_not_mix() {
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("project.json");
+        std::thread::scope(|scope| {
+            for writer in 0..4 {
+                let project = &project;
+                scope.spawn(move || {
+                    let mut journal = AgentJournal::open(project).unwrap();
+                    for _ in 0..20 {
+                        let text = writer.to_string().repeat(20_000);
+                        let entry =
+                            json!({"request_id":writer,"decision":"allowed","summary":text});
+                        journal.append(entry).unwrap();
+                    }
+                });
+            }
+        });
+        let tail = AgentJournal::read_tail(&project, 100).unwrap();
+        assert_eq!((tail.entries.len(), tail.unreadable_lines), (80, 0));
     }
 
     #[test]

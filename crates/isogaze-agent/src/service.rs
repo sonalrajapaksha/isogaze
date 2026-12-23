@@ -466,7 +466,7 @@ impl Agent {
             }
             ToolArgs::ProposalStatus(args) => {
                 provenance.push(project.path().display().to_string());
-                proposals::status(&project.proposals()?, args)?
+                proposals::status(&project.proposals()?, args, budget)?
             }
             ToolArgs::Export(args) => {
                 provenance.push(self.0.project.path().display().to_string());

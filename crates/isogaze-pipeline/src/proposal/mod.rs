@@ -3,11 +3,12 @@ mod error;
 mod parameter;
 mod store;
 
+use crate::engineer_override::alters_display;
 pub use error::ProposalError;
-pub use parameter::{ChangeRequest, DesignParameter, ParameterValue, ProposedChange};
+pub use parameter::{ChangeRequest, DesignParameter, DesignValue, ParameterValue, ProposedChange};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::fmt;
+use std::{fmt, path::Path};
 pub use store::{DecidedProposal, ProposalAction, ProposalList, ProposalStore};
 
 const RATIONALE_CHARACTERS: usize = 4000;
@@ -23,6 +24,16 @@ pub enum DesignDocument {
     Geometry,
     Mesh,
     Case,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DesignInputs {
+    pub values: Vec<DesignValue>,
+    pub documents: Vec<DocumentRevision>,
+}
+
+pub fn design_inputs(project: &Path) -> Result<DesignInputs, ProposalError> {
+    design::Design::read(&project.canonicalize()?)?.inputs()
 }
 
 impl fmt::Display for DesignDocument {
@@ -125,7 +136,7 @@ impl Submitter {
         Self {
             client: client
                 .chars()
-                .filter(|letter| !letter.is_control())
+                .filter(|letter| !alters_display(*letter))
                 .take(CLIENT_CHARACTERS)
                 .collect(),
             request_id,
@@ -218,10 +229,10 @@ impl fmt::Display for Staleness {
 
 fn rationale(text: &str) -> Result<String, ProposalError> {
     let text = text.trim();
-    let control = |letter: char| letter.is_control() && letter != '\n';
+    let control = |letter: char| alters_display(letter) && letter != '\n';
     if text.is_empty() || text.chars().count() > RATIONALE_CHARACTERS || text.chars().any(control) {
         return Err(ProposalError::Invalid(format!(
-            "the rationale needs 1 to {RATIONALE_CHARACTERS} characters without control characters"
+            "the rationale needs 1 to {RATIONALE_CHARACTERS} characters without control or text direction characters"
         )));
     }
     Ok(text.into())

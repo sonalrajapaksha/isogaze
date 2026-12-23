@@ -151,6 +151,7 @@ pub(super) fn accept(source: &str) -> Result<GeoGeometry, SolveError> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NamedNumber {
     pub name: String,
+    pub number: String,
     pub value: Range<usize>,
 }
 
@@ -186,6 +187,7 @@ pub(crate) fn named_numbers(source: &str) -> Result<Vec<NamedNumber>, SolveError
                 {
                     found.push(NamedNumber {
                         name: name.into(),
+                        number: format!("{}{text}", sign.unwrap_or_default()),
                         value: offset(sign.unwrap_or(text))..offset(text) + text.len(),
                     });
                 }

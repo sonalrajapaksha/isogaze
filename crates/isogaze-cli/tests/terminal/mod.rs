@@ -1,42 +1,84 @@
+#![allow(dead_code)]
+
 use std::{
     fs::File,
     io::{Read, Write},
-    os::fd::{FromRawFd, OwnedFd},
-    process::{Command, Stdio},
+    os::{
+        fd::{FromRawFd, OwnedFd},
+        unix::process::ExitStatusExt,
+    },
+    process::{Child, Command, Stdio},
 };
 
-pub fn converse(command: &mut Command, answer: impl FnOnce(&str) -> String) -> (bool, String) {
-    let (mut controller, terminal) = pseudo_terminal();
-    let side = || Stdio::from(terminal.try_clone().unwrap());
-    let mut child = command
-        .stdin(side())
-        .stderr(side())
-        .stdout(side())
-        .spawn()
-        .unwrap();
-    command
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .stdout(Stdio::null());
-    drop(terminal);
-    let mut shown = String::new();
-    let mut buffer = [0; 4096];
-    while !shown.contains("to record it: ") {
-        match controller.read(&mut buffer) {
+const PROMPT: &str = "to record it: ";
+
+struct Session {
+    child: Child,
+    controller: File,
+    shown: String,
+}
+
+impl Session {
+    fn open(command: &mut Command) -> Self {
+        let (controller, terminal) = pseudo_terminal();
+        let side = || Stdio::from(terminal.try_clone().unwrap());
+        let child = command
+            .stdin(side())
+            .stderr(side())
+            .stdout(side())
+            .spawn()
+            .unwrap();
+        command
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .stdout(Stdio::null());
+        let mut session = Self {
+            child,
+            controller,
+            shown: String::new(),
+        };
+        while !session.shown.contains(PROMPT) && session.read() {}
+        session
+    }
+
+    fn read(&mut self) -> bool {
+        let mut buffer = [0; 4096];
+        match self.controller.read(&mut buffer) {
             Ok(count) if count > 0 => {
-                shown.push_str(&String::from_utf8_lossy(&buffer[..count]));
+                self.shown
+                    .push_str(&String::from_utf8_lossy(&buffer[..count]));
+                true
             }
-            _ => return (child.wait().unwrap().success(), shown),
+            _ => false,
         }
     }
-    writeln!(controller, "{}", answer(&shown)).unwrap();
-    while let Ok(count) = controller.read(&mut buffer) {
-        if count == 0 {
-            break;
-        }
-        shown.push_str(&String::from_utf8_lossy(&buffer[..count]));
+
+    fn answer(&mut self, text: &str) {
+        writeln!(self.controller, "{text}").unwrap();
     }
-    (child.wait().unwrap().success(), shown)
+}
+
+pub fn converse(command: &mut Command, answer: impl FnOnce(&str) -> String) -> (bool, String) {
+    let mut session = Session::open(command);
+    if session.shown.contains(PROMPT) {
+        let text = answer(&session.shown);
+        session.answer(&text);
+        while session.read() {}
+    }
+    (session.child.wait().unwrap().success(), session.shown)
+}
+
+pub fn confirm_and_kill_when(command: &mut Command, mut reached: impl FnMut() -> bool) -> bool {
+    let mut session = Session::open(command);
+    let code = requested_code(&session.shown);
+    session.answer(&code);
+    while !reached() {
+        if session.child.try_wait().unwrap().is_some() {
+            return false;
+        }
+    }
+    session.child.kill().unwrap();
+    session.child.wait().unwrap().signal() == Some(libc::SIGKILL)
 }
 
 pub fn requested_code(shown: &str) -> String {

@@ -3,7 +3,10 @@
 mod mcp;
 mod terminal;
 
-use isogaze_pipeline::{Docker, SolveError, Solver, Template};
+use isogaze_core::{journal::append_relink, project::PreviewProject};
+use isogaze_pipeline::{
+    Docker, ProposalError, ProposalStore, SolveError, Solver, StageStore, Template,
+};
 use mcp::*;
 use serde_json::{Value, json};
 use std::{
@@ -140,7 +143,14 @@ impl Design {
                 let path = entry.unwrap().path();
                 let name = path.strip_prefix(&self.project.root).unwrap();
                 let name = name.to_str().unwrap().to_owned();
-                if ["project.json.agent.jsonl", "project.json.stages"].contains(&name.as_str()) {
+                if [
+                    "project.json.agent.jsonl",
+                    "project.json.stages",
+                    "project.json.lock",
+                    "project.json.lock.holder",
+                ]
+                .contains(&name.as_str())
+                {
                     continue;
                 }
                 if path.is_dir() && !path.is_symlink() {
@@ -151,6 +161,17 @@ impl Design {
             }
         }
         found
+    }
+
+    fn project(&self, action: &str, options: &[&str]) -> (Option<i32>, Value) {
+        let output = self
+            .command(&["project", action, self.project.manifest.to_str().unwrap()])
+            .args(options)
+            .output()
+            .unwrap();
+        let shown = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|_| json!(String::from_utf8_lossy(&output.stderr)));
+        (output.status.code(), shown)
     }
 
     fn run(&self) -> Output {
@@ -506,7 +527,7 @@ fn b17_replayed_stale_and_unattended_approvals_are_refused() {
 }
 
 #[test]
-fn the_next_run_finishes_an_approval_that_could_not_write_every_file() {
+fn an_approval_that_cannot_write_every_file_changes_none() {
     let design = Design::pipe();
     let locked = design.path("locked");
     fs::create_dir(&locked).unwrap();
@@ -523,40 +544,408 @@ fn the_next_run_finishes_an_approval_that_could_not_write_every_file() {
         ]),
     );
     let mode = |mode| fs::set_permissions(&locked, fs::Permissions::from_mode(mode)).unwrap();
-    let written = || {
-        (
-            fs::read_to_string(design.path("design/pipe.geo"))
-                .unwrap()
-                .contains("radius = 0.006;"),
-            fs::read_to_string(locked.join("case.json"))
-                .unwrap()
-                .contains("\"radius_m\": 0.006"),
-        )
-    };
+    let before = design.inputs();
     mode(0o500);
     let (approved, shown) = design.decide("approve", &id);
-    let partly = written();
     mode(0o700);
     assert!(!approved);
-    assert!(shown.contains("not fully applied"), "{shown}");
-    assert_eq!(partly, (true, false));
-    assert_eq!(design.state(&id), "approved");
+    assert!(shown.contains("case.json"), "{shown}");
+    assert!(design.inputs() == before);
+    assert_eq!(design.state(&id), "pending");
 
-    let output = design
-        .command(&["run", design.project.manifest.to_str().unwrap()])
-        .env("PATH", design.path("no-tools"))
-        .output()
-        .unwrap();
-    let message = String::from_utf8_lossy(&output.stderr);
-    assert!(message.contains("p-0001: applied"), "{message}");
-    assert_eq!(written(), (true, true));
-    assert_eq!(design.state(&id), "applied");
+    let (approved, shown) = design.decide("approve", &id);
+    assert!(approved, "{shown}");
+    let written = |path: &str| fs::read_to_string(design.path(path)).unwrap();
+    assert!(written("design/pipe.geo").contains("radius = 0.006;"));
+    assert!(written("locked/case.json").contains("\"radius_m\": 0.006"));
     let decisions: Vec<_> = journal(&design.project)
         .iter()
         .filter(|row| row["actor"] == "engineer")
         .map(|row| row["decision"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(decisions, ["received", "interrupted", "applied"]);
+    assert_eq!(decisions, ["received", "refused", "received", "applied"]);
+}
+
+const RESIZED: [&str; 3] = ["design/pipe.geo", "design/mesh.json", "design/case.json"];
+const KILL_ATTEMPTS: usize = 50;
+
+struct Killed {
+    design: Design,
+    resize: String,
+    other: String,
+    before: [String; 3],
+    after: [String; 3],
+}
+
+impl Killed {
+    fn approval_with(written: std::ops::Range<usize>) -> Self {
+        for attempt in 1..=KILL_ATTEMPTS {
+            let design = Design::pipe();
+            let mut client = solver_client(&design.project);
+            let resize = submit(
+                &mut client,
+                proposal(vec![
+                    change("geometry", "radius", json!(0.005), json!(0.006)),
+                    change("mesh", "/maximum_size_m", json!(0.0016), json!(0.0018)),
+                    change("case", "/reference/radius_m", json!(0.005), json!(0.006)),
+                ]),
+            );
+            let other = submit(&mut client, faster(json!(0.001)));
+            drop(client);
+            let before = texts(&design);
+            let record = design.path(&format!("project.json.proposals/{resize}.json"));
+            let last = written.start.saturating_sub(1);
+            let replacing = design.path(RESIZED[last]);
+            let killed = terminal::confirm_and_kill_when(
+                &mut design.proposal("approve", &resize, &APPROVE),
+                || {
+                    if written.start == 0 {
+                        fs::read_to_string(&record)
+                            .unwrap()
+                            .contains("\"approved\"")
+                    } else {
+                        fs::read_to_string(&replacing).unwrap() != before[last]
+                    }
+                },
+            );
+            let stored: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+            let Some(rewrites) = stored["rewrites"].as_array().filter(|_| killed) else {
+                continue;
+            };
+            let after = [0, 1, 2].map(|file| rewrites[file]["after"].as_str().unwrap().to_owned());
+            let found = texts(&design);
+            let replaced = (0..3).filter(|&file| found[file] == after[file]).count();
+            for file in 0..3 {
+                let expected = if file < replaced { &after } else { &before };
+                assert_eq!(found[file], expected[file], "{}", RESIZED[file]);
+            }
+            if written.contains(&replaced) {
+                println!("killed with {replaced} of 3 files replaced, attempt {attempt}");
+                assert_eq!(design.state(&resize), "approved");
+                return Self {
+                    design,
+                    resize,
+                    other,
+                    before,
+                    after,
+                };
+            }
+        }
+        panic!("no kill in {KILL_ATTEMPTS} attempts left {written:?} files replaced");
+    }
+
+    fn run_without_tools(&self) -> String {
+        let output = self
+            .design
+            .command(&["run", self.design.project.manifest.to_str().unwrap()])
+            .env("PATH", self.design.path("no-tools"))
+            .output()
+            .unwrap();
+        String::from_utf8(output.stderr).unwrap()
+    }
+
+    fn require_settled(&self, state: &str, files: &[String; 3]) {
+        let names = fs::read_dir(self.design.path("design")).unwrap();
+        assert_eq!(names.count(), RESIZED.len());
+        assert_eq!(&texts(&self.design), files);
+        assert_eq!(self.design.state(&self.resize), state);
+        let (replayed, shown) = self.design.decide("approve", &self.resize);
+        assert!(!replayed);
+        assert!(shown.contains(&format!("already {state}")), "{shown}");
+        if self.design.state(&self.other) == "pending" {
+            let (rejected, shown) = self.design.decide("reject", &self.other);
+            assert!(rejected, "{shown}");
+        }
+        assert_eq!(self.design.state(&self.other), "rejected");
+        assert_eq!(&texts(&self.design), files);
+        let output = self
+            .design
+            .command(&[
+                "proposal",
+                "list",
+                self.design.project.manifest.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        let listed: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(listed["proposals"].as_array().unwrap().len(), 2);
+        assert_eq!(listed["unreadable"], json!([]));
+        let entries = journal(&self.design.project);
+        let count = |decision: &str| {
+            entries
+                .iter()
+                .filter(|row| row["proposal_id"] == self.resize && row["decision"] == decision)
+                .filter(|row| row["actor"] == "engineer")
+                .count()
+        };
+        assert_eq!(count(state), 1);
+        assert_eq!(count("received"), 2);
+    }
+}
+
+#[test]
+fn an_edit_after_an_approval_was_killed_with_every_file_replaced_is_kept() {
+    let killed = Killed::approval_with(3..4);
+    let mut files = killed.after.clone();
+    files[2] = files[2].replace(
+        "\"mean_velocity_m_s\": 0.002",
+        "\"mean_velocity_m_s\": 0.0019",
+    );
+    assert_ne!(files[2], killed.after[2]);
+    fs::write(killed.design.path(RESIZED[2]), &files[2]).unwrap();
+    let message = killed.run_without_tools();
+    assert!(message.contains("p-0001: applied"), "{message}");
+    killed.require_settled("applied", &files);
+}
+
+#[test]
+fn project_recovery_finishes_a_killed_approval_that_safe_open_only_shows() {
+    for written in [0..1, 1..3, 3..4] {
+        let killed = Killed::approval_with(written);
+        let before = killed.design.inputs();
+        let (code, opened) = killed.design.project("safe-open", &[]);
+        assert_eq!(code, Some(0), "{opened}");
+        assert_eq!(opened["interrupted_approvals"], json!([killed.resize]));
+        assert!(opened["warnings"].to_string().contains("interrupted"));
+        assert!(killed.design.inputs() == before);
+        let (code, recovered) = killed.design.project("recover", &[]);
+        assert_eq!(code, Some(0), "{recovered}");
+        assert_eq!(
+            recovered["finished_approvals"][0],
+            json!({"proposal_id":killed.resize,"state":"applied","warnings":[]})
+        );
+        let (_, opened) = killed.design.project("safe-open", &[]);
+        assert_eq!(opened["interrupted_approvals"], json!([]));
+        let (_, again) = killed.design.project("recover", &[]);
+        assert_eq!(again["finished_approvals"], json!([]));
+        killed.require_settled("applied", &killed.after);
+    }
+}
+
+#[test]
+fn a_relink_finishes_a_killed_approval_before_it_compares_the_input() {
+    let killed = Killed::approval_with(1..3);
+    fs::create_dir(killed.design.path("copies")).unwrap();
+    fs::write(killed.design.path("copies/old.json"), &killed.before[2]).unwrap();
+    let old = killed.design.path("copies/old.json");
+    let relink = ["--input", "case", "--target", old.to_str().unwrap()];
+    let (code, refused) = killed.design.project("relink", &relink);
+    assert_eq!(code, Some(6), "{refused}");
+    killed.require_settled("applied", &killed.after);
+}
+
+#[test]
+fn an_approval_waits_for_a_relink_that_was_not_recovered() {
+    let design = Design::pipe();
+    let id = submit(&mut solver_client(&design.project), faster(json!(0.001)));
+    fs::copy(design.path("design/case.json"), design.path("moved.json")).unwrap();
+    let manifest = &design.project.manifest;
+    let mut relinked = PreviewProject::load_safe(manifest).unwrap().project;
+    let pipeline = r#"{"version":1,"mesh":"design/mesh.json","case":"moved.json"}"#;
+    relinked.extensions.insert("pipeline", pipeline).unwrap();
+    append_relink(manifest, &relinked, "case", "a", "b", false).unwrap();
+    let before = design.inputs();
+    let (approved, shown) = design.decide("approve", &id);
+    assert!(!approved);
+    assert!(shown.contains("isogaze project recover"), "{shown}");
+    assert!(design.inputs() == before);
+    let (code, recovered) = design.project("recover", &[]);
+    assert_eq!(code, Some(0), "{recovered}");
+    let (approved, shown) = design.decide("approve", &id);
+    assert!(!approved);
+    assert!(shown.contains("stale"), "{shown}");
+    assert_eq!(design.state(&id), "pending");
+}
+
+#[test]
+fn decisions_relinks_and_recoveries_are_refused_during_a_run() {
+    let design = Design::pipe();
+    let id = submit(&mut solver_client(&design.project), faster(json!(0.001)));
+    fs::create_dir(design.path("bin")).unwrap();
+    let docker = design.path("bin/docker");
+    let waiting = design.path("waiting");
+    fs::write(
+        &docker,
+        format!(
+            "#!/bin/sh\n: > '{}'\nexec /bin/sleep 60\n",
+            waiting.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&docker, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut run = design
+        .command(&["run", design.project.manifest.to_str().unwrap()])
+        .env("PATH", design.path("bin"))
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !waiting.exists() {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let before = design.inputs();
+    for action in ["approve", "reject"] {
+        let (decided, shown) = design.decide(action, &id);
+        assert!(!decided);
+        assert!(shown.contains("locked by another writer"), "{shown}");
+    }
+    let case = design.path("design/case.json");
+    let relink = ["--input", "case", "--target", case.to_str().unwrap()];
+    assert_eq!(design.project("relink", &relink).0, Some(6));
+    assert_eq!(design.project("recover", &[]).0, Some(6));
+    assert_eq!(design.project("safe-open", &[]).0, Some(0));
+    assert!(design.inputs() == before);
+    run.kill().unwrap();
+    run.wait().unwrap();
+    let (approved, shown) = design.decide("approve", &id);
+    assert!(approved, "{shown}");
+    assert_eq!(design.state(&id), "applied");
+}
+
+#[test]
+fn an_approval_beside_a_relink_or_a_recovery_is_applied_whole_or_refused() {
+    let mut outcomes = BTreeMap::new();
+    for round in 0..12 {
+        let design = Design::pipe();
+        let id = submit(
+            &mut solver_client(&design.project),
+            proposal(vec![
+                change("geometry", "radius", json!(0.005), json!(0.006)),
+                change("mesh", "/maximum_size_m", json!(0.0016), json!(0.0018)),
+                change("case", "/reference/radius_m", json!(0.005), json!(0.006)),
+            ]),
+        );
+        fs::copy(design.path("design/case.json"), design.path("moved.json")).unwrap();
+        let moved = design.path("moved.json");
+        let relink = [
+            "--input",
+            "case",
+            "--target",
+            moved.to_str().unwrap(),
+            "--accept-changed",
+        ];
+        let (action, options): (_, &[&str]) = if round % 2 == 0 {
+            ("relink", &relink)
+        } else {
+            ("recover", &[])
+        };
+        let before = texts(&design);
+        let store = ProposalStore::new(&design.project.manifest).unwrap();
+        let reviewed = store.read(&id.parse().unwrap()).unwrap();
+        let (approved, code) = std::thread::scope(|scope| {
+            let other = scope.spawn(|| design.project(action, options).0);
+            std::thread::sleep(std::time::Duration::from_millis(round * 3));
+            let approved = store.approve(&reviewed, "Automated test", None);
+            (approved, other.join().unwrap())
+        });
+        assert!([Some(0), Some(6)].contains(&code), "{action} {code:?}");
+        let found = texts(&design);
+        let changed = (0..3).filter(|&file| found[file] != before[file]).count();
+        let expected = match &approved {
+            Ok(_) => ("applied", 3),
+            Err(ProposalError::Locked(_) | ProposalError::Stale { .. }) => ("pending", 0),
+            Err(error) => panic!("{error}"),
+        };
+        assert_eq!((design.state(&id).as_str(), changed), expected);
+        assert_eq!(fs::read_dir(design.path("design")).unwrap().count(), 3);
+        let manifest = fs::read_to_string(&design.project.manifest).unwrap();
+        assert_eq!(
+            manifest.contains("moved.json"),
+            action == "relink" && code == Some(0)
+        );
+        *outcomes
+            .entry((action, approved.is_ok(), code))
+            .or_insert(0) += 1;
+    }
+    println!("{outcomes:?}");
+}
+
+#[test]
+fn a_geometry_from_before_an_approval_needs_a_decision_to_be_linked() {
+    let design = Design::pipe();
+    let stages = design.path("project.json.stages");
+    drop(StageStore::open(&stages).unwrap());
+    fs::create_dir(stages.join("geometry")).unwrap();
+    fs::copy(
+        design.path("design/pipe.geo"),
+        stages.join("geometry/pipe.geo"),
+    )
+    .unwrap();
+    fs::create_dir(design.path("design/old")).unwrap();
+    let old = design.path("design/old/pipe.geo");
+    fs::copy(design.path("design/pipe.geo"), &old).unwrap();
+    let id = submit(
+        &mut solver_client(&design.project),
+        proposal(vec![
+            change("geometry", "radius", json!(0.005), json!(0.006)),
+            change("case", "/reference/radius_m", json!(0.005), json!(0.006)),
+        ]),
+    );
+    let (approved, shown) = design.decide("approve", &id);
+    assert!(approved, "{shown}");
+    let (_, opened) = design.project("safe-open", &[]);
+    assert_eq!(opened["geometry"]["status"], "resolved", "{opened}");
+    let relink = ["--input", "geometry", "--target", old.to_str().unwrap()];
+    assert_eq!(design.project("relink", &relink).0, Some(6));
+    fs::remove_file(design.path("design/pipe.geo")).unwrap();
+    let (_, opened) = design.project("safe-open", &[]);
+    let candidates = opened["geometry"]["candidates"].as_array().unwrap();
+    assert!(!candidates.is_empty());
+    assert!(
+        candidates
+            .iter()
+            .all(|candidate| candidate["fingerprint_matches"] == false),
+        "{candidates:?}"
+    );
+    assert_eq!(design.project("relink", &relink).0, Some(6));
+}
+
+fn texts(design: &Design) -> [String; 3] {
+    RESIZED.map(|name| fs::read_to_string(design.path(name)).unwrap())
+}
+
+#[test]
+fn the_next_run_applies_an_approval_killed_after_its_intent_was_stored() {
+    let killed = Killed::approval_with(0..1);
+    let message = killed.run_without_tools();
+    assert!(message.contains("p-0001: applied"), "{message}");
+    killed.require_settled("applied", &killed.after);
+}
+
+#[test]
+fn the_next_decision_applies_an_approval_killed_after_its_intent_was_stored() {
+    let killed = Killed::approval_with(0..1);
+    let (rejected, shown) = killed.design.decide("reject", &killed.other);
+    assert!(rejected, "{shown}");
+    killed.require_settled("applied", &killed.after);
+}
+
+#[test]
+fn the_next_run_applies_an_approval_killed_between_two_files() {
+    let killed = Killed::approval_with(1..3);
+    let message = killed.run_without_tools();
+    assert!(message.contains("p-0001: applied"), "{message}");
+    killed.require_settled("applied", &killed.after);
+}
+
+#[test]
+fn the_next_decision_applies_an_approval_killed_between_two_files() {
+    let killed = Killed::approval_with(1..3);
+    let (rejected, shown) = killed.design.decide("reject", &killed.other);
+    assert!(rejected, "{shown}");
+    killed.require_settled("applied", &killed.after);
+}
+
+#[test]
+fn a_killed_approval_is_undone_when_an_input_was_edited_before_the_next_run() {
+    let killed = Killed::approval_with(1..3);
+    let mut files = killed.before.clone();
+    files[2].push('\n');
+    fs::write(killed.design.path(RESIZED[2]), &files[2]).unwrap();
+    let message = killed.run_without_tools();
+    assert!(message.contains("p-0001: abandoned"), "{message}");
+    killed.require_settled("abandoned", &files);
 }
 
 fn tools_available(solver: Solver) -> bool {

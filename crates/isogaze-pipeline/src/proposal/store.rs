@@ -11,10 +11,11 @@ use crate::{
     parent_directory,
     pipeline::resolve,
 };
+use isogaze_core::{journal::require_settled, project_lock::ProjectLock};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    fs,
+    fs::{self, File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
@@ -24,6 +25,7 @@ const SUFFIX: &str = ".proposals";
 const RECORD_VERSION: u32 = 1;
 const RECORD_BYTES: u64 = 16 * 1024 * 1024;
 const STAGED_PREFIX: &str = "staged-";
+const LOCK_FILE: &str = "lock";
 const ABANDONED_AFTER: Duration = Duration::from_secs(3600);
 const MAX_PENDING: usize = 64;
 const JOURNALED_CHARACTERS: usize = 2000;
@@ -53,6 +55,8 @@ struct Record {
     proposal: Proposal,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rewrites: Option<Vec<Rewrite>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unjournaled: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,10 +106,19 @@ impl Audit {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
 enum Found {
     Before,
     After,
-    Other,
+    Edited,
+}
+
+struct Target<'a> {
+    rewrite: &'a Rewrite,
+    path: PathBuf,
+    staged: PathBuf,
+    replaced: bool,
+    found: Found,
 }
 
 impl ProposalStore {
@@ -138,7 +151,7 @@ impl ProposalStore {
         }
         for entry in fs::read_dir(&self.root)? {
             let name = entry?.file_name().to_string_lossy().into_owned();
-            if name.starts_with(STAGED_PREFIX) {
+            if name.starts_with(STAGED_PREFIX) || name == LOCK_FILE {
                 continue;
             }
             let read = name
@@ -157,6 +170,16 @@ impl ProposalStore {
 
     pub fn read(&self, id: &ProposalId) -> Result<Proposal, ProposalError> {
         self.record(id).map(|record| record.proposal)
+    }
+
+    pub fn stored_bytes(&self) -> Result<u64, ProposalError> {
+        let mut bytes = 0;
+        if self.exists()? {
+            for entry in fs::read_dir(&self.root)? {
+                bytes += entry?.metadata()?.len().min(RECORD_BYTES);
+            }
+        }
+        Ok(bytes)
     }
 
     pub fn staleness(&self, proposal: &Proposal) -> Staleness {
@@ -179,6 +202,16 @@ impl ProposalStore {
         submitted_by: Submitter,
     ) -> Result<Proposal, ProposalError> {
         let rationale = rationale(&draft.rationale)?;
+        if !self.exists()? {
+            Design::read(&self.manifest)?.change(&draft.changes)?;
+            match fs::create_dir(&self.root) {
+                Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
+                    return Err(error.into());
+                }
+                _ => {}
+            }
+        }
+        let _writing = self.writing()?;
         let existing = self.list()?.proposals;
         if let Some(unfinished) = existing.iter().find(|proposal| is_approved(proposal)) {
             return Err(ProposalError::ApprovalInProgress(unfinished.id.clone()));
@@ -204,19 +237,12 @@ impl ProposalStore {
             submitted_at: utc_time(SystemTime::now()),
             status: ProposalState::Pending,
         };
-        if !self.exists()? {
-            match fs::create_dir(&self.root) {
-                Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
-                    return Err(error.into());
-                }
-                _ => {}
-            }
-        }
         loop {
             let staged = self.stage(&Record {
                 version: RECORD_VERSION,
                 proposal: proposal.clone(),
                 rewrites: None,
+                unjournaled: false,
             })?;
             match staged.persist_noclobber(self.file(&proposal.id)) {
                 Ok(_) => break,
@@ -243,8 +269,11 @@ impl ProposalStore {
             reason,
             |audit| {
                 let decision = decision(engineer, reason)?;
-                let lock = self.lock()?;
-                self.recover(&lock)?;
+                let project = ProjectLock::try_acquire(&self.manifest)?;
+                require_settled(project.project_path())?;
+                let _running = self.lock()?;
+                let _writing = self.writing()?;
+                self.recover_exclusively()?;
                 let mut record = self.pending(&reviewed.id)?;
                 if record.proposal != *reviewed {
                     return Err(ProposalError::ReviewedAnother(reviewed.id.clone()));
@@ -276,8 +305,11 @@ impl ProposalStore {
                     ));
                 }
                 record.proposal.status = ProposalState::Approved { decision };
+                let staged = self.stage_rewrites(&reviewed.id, &rewrites);
                 record.rewrites = Some(rewrites);
-                self.save(&record)?;
+                staged
+                    .and_then(|()| self.save(&record))
+                    .inspect_err(|_| self.discard_staged(&record.proposal))?;
                 let decided = self.finish(record, audit)?;
                 match decided.proposal.status {
                     ProposalState::Abandoned { ref cause, .. } => Err(ProposalError::Abandoned {
@@ -303,37 +335,65 @@ impl ProposalStore {
             Some(reason),
             |audit| {
                 let decision = decision(engineer, Some(reason))?;
-                let lock = self.lock()?;
-                self.recover(&lock)?;
+                let _project = ProjectLock::try_acquire(&self.manifest)?;
+                let _running = self.lock()?;
+                let _writing = self.writing()?;
+                self.recover_exclusively()?;
                 let mut record = self.pending(id)?;
                 record.proposal.status = ProposalState::Rejected { decision };
-                self.save(&record)?;
-                let warnings = warning(audit.record(
-                    "rejected",
-                    "summary",
-                    json!({"state":record.proposal.status}),
-                ));
-                Ok(DecidedProposal {
-                    proposal: record.proposal,
-                    warnings,
-                })
+                self.conclude(record, audit)
             },
         )
     }
 
+    pub fn interrupted(&self) -> Result<Vec<Proposal>, ProposalError> {
+        let mut proposals = self.list()?.proposals;
+        proposals.retain(is_approved);
+        Ok(proposals)
+    }
+
     pub fn recover(&self, _lock: &StageStore) -> Result<Vec<DecidedProposal>, ProposalError> {
+        if !self.exists()? {
+            return Ok(Vec::new());
+        }
+        let _writing = self.writing()?;
+        self.recover_exclusively()
+    }
+
+    fn recover_exclusively(&self) -> Result<Vec<DecidedProposal>, ProposalError> {
         self.remove_abandoned_staging()?;
-        self.list()?
-            .proposals
-            .into_iter()
-            .filter(is_approved)
-            .map(|proposal| {
-                let record = self.record(&proposal.id)?;
-                let mut audit = Audit::open(&self.manifest, ProposalAction::Recover, &proposal.id)
-                    .map_err(ProposalError::Journal)?;
-                self.finish(record, &mut audit)
+        let mut finished = Vec::new();
+        for proposal in self.list()?.proposals {
+            let record = self.record(&proposal.id)?;
+            let approved = is_approved(&proposal);
+            if !approved && !record.unjournaled {
+                continue;
+            }
+            let mut audit = Audit::open(&self.manifest, ProposalAction::Recover, &proposal.id)
+                .map_err(ProposalError::Journal)?;
+            if approved {
+                finished.push(self.finish(record, &mut audit)?);
+            } else {
+                self.journal_outcome(record, &mut audit);
+            }
+        }
+        Ok(finished)
+    }
+
+    pub(crate) fn replaced_after(&self, document: DesignDocument, sha256: &str) -> bool {
+        self.list().is_ok_and(|list| {
+            list.proposals.iter().any(|proposal| {
+                matches!(proposal.status, ProposalState::Applied { .. })
+                    && proposal
+                        .changes
+                        .iter()
+                        .any(|change| change.document == document)
+                    && proposal
+                        .inputs
+                        .iter()
+                        .any(|input| input.document == document && input.sha256 == sha256)
             })
-            .collect()
+        })
     }
 
     pub fn record_refusal(
@@ -378,97 +438,149 @@ impl ProposalStore {
         mut record: Record,
         audit: &mut Audit,
     ) -> Result<DecidedProposal, ProposalError> {
+        let id = record.proposal.id.clone();
         let rewrites = record.rewrites.take().unwrap_or_default();
-        let (decision, cause) = self
-            .write_design(&rewrites)
+        self.write_design(&id, &rewrites)
             .and_then(|cause| {
-                Ok((
+                let decision =
                     record.proposal.status.decision().cloned().ok_or_else(|| {
                         ProposalError::Invalid("an approval has no decision".into())
-                    })?,
-                    cause,
-                ))
+                    })?;
+                record.proposal.status = match cause {
+                    Some(cause) => ProposalState::Abandoned { decision, cause },
+                    None => ProposalState::Applied { decision },
+                };
+                self.conclude(record, audit)
             })
             .map_err(|error| ProposalError::Interrupted {
-                id: record.proposal.id.clone(),
+                id,
                 cause: error.to_string(),
-            })?;
-        record.proposal.status = match cause {
-            Some(cause) => ProposalState::Abandoned { decision, cause },
-            None => ProposalState::Applied { decision },
-        };
+            })
+    }
+
+    fn conclude(
+        &self,
+        mut record: Record,
+        audit: &mut Audit,
+    ) -> Result<DecidedProposal, ProposalError> {
+        record.unjournaled = true;
+        self.save(&record)?;
+        Ok(self.journal_outcome(record, audit))
+    }
+
+    fn journal_outcome(&self, mut record: Record, audit: &mut Audit) -> DecidedProposal {
+        self.discard_staged(&record.proposal);
         let status = &record.proposal.status;
-        let warnings = warning(audit.record(
+        let mut warnings = Vec::new();
+        match audit.record(
             status.name(),
             "summary",
             json!({"state":status,"changes":record.proposal.changes}),
-        ));
-        self.save(&record)
-            .map_err(|error| ProposalError::Interrupted {
-                id: record.proposal.id.clone(),
-                cause: error.to_string(),
-            })?;
-        Ok(DecidedProposal {
+        ) {
+            Ok(()) => {
+                record.unjournaled = false;
+                if let Err(error) = self.save(&record) {
+                    warnings.push(format!(
+                        "The project journal may repeat this decision: {error}"
+                    ));
+                }
+            }
+            Err(error) => warnings.push(format!(
+                "Could not append to the project journal, so the next run or decision tries again: {error}"
+            )),
+        }
+        DecidedProposal {
             proposal: record.proposal,
             warnings,
+        }
+    }
+
+    fn write_design(
+        &self,
+        id: &ProposalId,
+        rewrites: &[Rewrite],
+    ) -> Result<Option<String>, ProposalError> {
+        let targets = rewrites
+            .iter()
+            .map(|rewrite| self.inspect(id, rewrite))
+            .collect::<Result<Vec<_>, _>>()?;
+        let edited = |replaced: bool| {
+            targets
+                .iter()
+                .filter(|target| target.found == Found::Edited && target.replaced == replaced)
+                .map(|target| target.rewrite.path.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let (before, after) = (edited(false), edited(true));
+        if before.is_empty() {
+            for target in targets
+                .iter()
+                .filter(|target| target.found == Found::Before)
+            {
+                if target.replaced {
+                    write_staged(&target.staged, &target.path, &target.rewrite.after)?;
+                }
+                rename(&target.staged, &target.path)?;
+            }
+            return Ok(None);
+        }
+        if !after.is_empty() {
+            return Err(ProposalError::Invalid(format!(
+                "{before} was edited before the approval replaced it, and {after} was edited afterwards. Put the previous content of {before} back"
+            )));
+        }
+        for target in targets
+            .iter()
+            .filter(|target| target.found == Found::After && target.replaced)
+        {
+            write_staged(&target.staged, &target.path, &target.rewrite.before)?;
+            rename(&target.staged, &target.path)?;
+        }
+        Ok(Some(format!(
+            "{before} changed outside Isogaze before the approval was applied, so none of it was kept"
+        )))
+    }
+
+    fn inspect<'a>(
+        &self,
+        id: &ProposalId,
+        rewrite: &'a Rewrite,
+    ) -> Result<Target<'a>, ProposalError> {
+        let directory = parent_directory(&self.manifest);
+        let path = directory.join(&rewrite.path);
+        let staged = staged_path(&path, id);
+        let found = match resolve(Path::new(&rewrite.path), directory) {
+            Ok(_) if holds(&path, &rewrite.after)? => Found::After,
+            Ok(_) if holds(&path, &rewrite.before)? => Found::Before,
+            Ok(_) => Found::Edited,
+            Err(SolveError::Io(error)) if error.kind() == io::ErrorKind::NotFound => Found::Edited,
+            Err(error) => return Err(error.into()),
+        };
+        Ok(Target {
+            rewrite,
+            replaced: !holds(&staged, &rewrite.after)?,
+            path,
+            staged,
+            found,
         })
     }
 
-    fn write_design(&self, rewrites: &[Rewrite]) -> Result<Option<String>, ProposalError> {
-        let mut found = Vec::new();
+    fn stage_rewrites(&self, id: &ProposalId, rewrites: &[Rewrite]) -> Result<(), ProposalError> {
         for rewrite in rewrites {
-            found.push((rewrite, self.inspect(rewrite)?));
+            let path = parent_directory(&self.manifest).join(&rewrite.path);
+            let staged = staged_path(&path, id);
+            write_staged(&staged, &path, &rewrite.after)?;
+            sync_directory(parent_directory(&staged))?;
         }
-        let edited: Vec<_> = found
-            .iter()
-            .filter(|(_, (_, found))| matches!(found, Found::Other))
-            .map(|(rewrite, _)| rewrite.path.as_str())
-            .collect();
-        for (rewrite, (path, found)) in &found {
-            match found {
-                Found::Before if edited.is_empty() => self.replace(path, &rewrite.after)?,
-                Found::After if !edited.is_empty() => self.replace(path, &rewrite.before)?,
-                _ => {}
-            }
-        }
-        Ok((!edited.is_empty()).then(|| {
-            format!(
-                "{} changed outside Isogaze before the approval was applied, so none of it was kept",
-                edited.join(", ")
-            )
-        }))
-    }
-
-    fn inspect(&self, rewrite: &Rewrite) -> Result<(PathBuf, Found), ProposalError> {
-        let directory = parent_directory(&self.manifest);
-        let path = match resolve(Path::new(&rewrite.path), directory) {
-            Ok(path) => path,
-            Err(SolveError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok((directory.join(&rewrite.path), Found::Other));
-            }
-            Err(error) => return Err(error.into()),
-        };
-        let content = fs::read(&path)?;
-        let found = if content == rewrite.after.as_bytes() {
-            Found::After
-        } else if content == rewrite.before.as_bytes() {
-            Found::Before
-        } else {
-            Found::Other
-        };
-        Ok((path, found))
-    }
-
-    fn replace(&self, path: &Path, content: &str) -> Result<(), ProposalError> {
-        let mut staged = self.staging()?;
-        staged.write_all(content.as_bytes())?;
-        staged
-            .as_file()
-            .set_permissions(fs::metadata(path)?.permissions())?;
-        staged.as_file().sync_all()?;
-        staged.persist(path).map_err(|error| error.error)?;
-        sync_directory(parent_directory(path))?;
         Ok(())
+    }
+
+    fn discard_staged(&self, proposal: &Proposal) {
+        for input in &proposal.inputs {
+            let path = parent_directory(&self.manifest).join(&input.path);
+            let _ = fs::remove_file(staged_path(&path, &proposal.id));
+        }
     }
 
     fn pending(&self, id: &ProposalId) -> Result<Record, ProposalError> {
@@ -535,6 +647,16 @@ impl ProposalStore {
         Ok(StageStore::open(&StageStore::path_for(&self.manifest))?)
     }
 
+    fn writing(&self) -> Result<File, ProposalError> {
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.root.join(LOCK_FILE))?;
+        lock.lock()?;
+        Ok(lock)
+    }
+
     fn exists(&self) -> Result<bool, ProposalError> {
         match fs::symlink_metadata(&self.root) {
             Ok(metadata) if metadata.is_dir() => Ok(true),
@@ -597,17 +719,47 @@ fn decision(engineer: &str, reason: Option<&str>) -> Result<Decision, ProposalEr
     })
 }
 
-fn warning(appended: io::Result<()>) -> Vec<String> {
-    appended
-        .err()
-        .map(|error| format!("Could not append to the project journal: {error}"))
-        .into_iter()
-        .collect()
+fn staged_path(path: &Path, id: &ProposalId) -> PathBuf {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    path.with_file_name(format!(".{name}.{id}"))
+}
+
+fn write_staged(staged: &Path, target: &Path, content: &str) -> io::Result<()> {
+    let named =
+        |error: io::Error| io::Error::new(error.kind(), format!("{}: {error}", staged.display()));
+    match fs::remove_file(staged) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(named(error)),
+        _ => {}
+    }
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(staged)
+        .map_err(named)?;
+    file.write_all(content.as_bytes())?;
+    file.set_permissions(fs::metadata(target)?.permissions())?;
+    file.sync_all()
+}
+
+fn rename(staged: &Path, target: &Path) -> io::Result<()> {
+    fs::rename(staged, target)?;
+    sync_directory(parent_directory(target))
+}
+
+fn holds(path: &Path, text: &str) -> Result<bool, ProposalError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() && metadata.len() == text.len() as u64 => {
+            Ok(read_bounded(path, metadata.len())? == text.as_bytes())
+        }
+        Ok(_) => Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
 }
 
 #[cfg(unix)]
 fn sync_directory(directory: &Path) -> io::Result<()> {
-    fs::File::open(directory)?.sync_all()
+    File::open(directory)?.sync_all()
 }
 
 #[cfg(not(unix))]
