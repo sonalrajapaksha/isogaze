@@ -97,6 +97,7 @@ pub(crate) fn node_status_label(status: NodeStatus) -> &'static str {
         NodeStatus::Dirty | NodeStatus::Stale => "Needs to run",
         NodeStatus::Running => "Running",
         NodeStatus::Failed => "Failed",
+        NodeStatus::Skipped => "Skipped",
     }
 }
 
