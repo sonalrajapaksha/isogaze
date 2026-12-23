@@ -748,6 +748,17 @@ fn draw_input_table(ui: &mut egui::Ui, inputs: &[InputDiffRow]) {
     );
 }
 
+fn comparison_number_pair(old: f64, new: f64) -> [String; 2] {
+    if old == new {
+        let shared = compact_number(old, &[]);
+        return [shared.clone(), shared];
+    }
+    let before = compact_number(old, &[new]);
+    let shown_before = before.parse().unwrap_or(old);
+    let after = compact_number(new, &[old, shown_before]);
+    [before, after]
+}
+
 fn draw_result_table(
     ui: &mut egui::Ui,
     results: &[ResultDiffRow],
@@ -761,20 +772,30 @@ fn draw_result_table(
         .iter()
         .map(|row| {
             let status = result_status(row.status);
+            let paired = row
+                .old
+                .as_ref()
+                .zip(row.new.as_ref())
+                .and_then(|(old, new)| {
+                    if old.unit != new.unit {
+                        return None;
+                    }
+                    Some(comparison_number_pair(old.value?, new.value?))
+                });
             let side = |metric: Option<&ResultMetric>,
-                        other: Option<&ResultMetric>,
+                        paired: Option<&String>,
                         snapshot: &IterationSnapshot| {
                 let Some(metric) = metric else {
                     return ReviewCell::text("—");
                 };
                 let verdict = verdict_status(metric.verdict, &snapshot.currency);
-                let counterpart = other
-                    .filter(|other| other.unit == metric.unit)
-                    .and_then(|other| other.value);
-                let limits = counterpart.as_slice();
                 ReviewCell::text(metric.value.map_or_else(
                     || short_verdict(metric.verdict, &snapshot.currency),
-                    |value| compact_number(value, limits),
+                    |value| {
+                        paired
+                            .cloned()
+                            .unwrap_or_else(|| compact_number(value, &[]))
+                    },
                 ))
                 .detail(format!(
                     "{} · {}",
@@ -809,8 +830,8 @@ fn draw_result_table(
                     "Result {} · {}, status {:?}",
                     row.definition_id, row.quantity, row.status
                 )),
-                side(row.old.as_ref(), row.new.as_ref(), a),
-                side(row.new.as_ref(), row.old.as_ref(), b),
+                side(row.old.as_ref(), paired.as_ref().map(|pair| &pair[0]), a),
+                side(row.new.as_ref(), paired.as_ref().map(|pair| &pair[1]), b),
                 ReviewCell::text(row.delta.map_or_else(|| "—".into(), difference)),
                 ReviewCell::text(unit),
                 ReviewCell::text(short_status(&status))
@@ -857,6 +878,21 @@ mod tests {
     use isogaze_verify::{
         CheckOutcome, Coverage, Evidence, ReportCheck, ResultIdentity, ResultKind, SolverProvenance,
     };
+
+    #[test]
+    fn comparison_numbers_keep_equal_values_compact_and_distinct_values_ordered() {
+        let residual = 9.999999999999992e-4;
+        assert_eq!(
+            comparison_number_pair(residual, residual),
+            ["0.001", "0.001"]
+        );
+        for (a, b) in [(1.0000001, 1.0000002), (1.0000002, 1.0000001)] {
+            let [before, after] = comparison_number_pair(a, b);
+            let before: f64 = before.parse().unwrap();
+            let after: f64 = after.parse().unwrap();
+            assert_eq!(before.partial_cmp(&after), a.partial_cmp(&b));
+        }
+    }
 
     fn input(key: &str, value: f64, unit: &str) -> InputParam {
         InputParam {
