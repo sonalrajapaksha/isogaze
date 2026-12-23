@@ -1,5 +1,7 @@
 # Stage 2 production review
 
+[Live review 3 release benchmarks and visual changes](live-review-3.md)
+
 The implementation starts at `a830d7f` from `sonalrajapaksha/phase08-proposals`. The [baseline](stage-2-baseline.md) records the merged actions, shortcuts and accessible names. The original three-column, bottom inspector and compact layouts remain available. The Workstation preset uses the original pane identifiers. The merged desktop source exposes no saved dock file loader, so opening a serialized layout from an old release requires an actual saved sample and an entry point to accept it.
 
 ## Visual comparison
