@@ -55,7 +55,7 @@ pub(super) fn default_operation(id: &str, input: Option<&Dataset>) -> Option<Ope
         "slice" => {
             let (normal, offset) = input.map_or(([1.0, 0.0, 0.0], 0.5), cut_through_the_middle);
             Operation::Slice {
-                field: scalar(Association::Point).0,
+                field: String::new(),
                 normal,
                 offset,
             }

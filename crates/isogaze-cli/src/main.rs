@@ -372,6 +372,7 @@ fn classify_operator(error: &OperatorError) -> u8 {
         OperatorError::UnsupportedCellCount { .. }
         | OperatorError::UnsupportedCellType { .. }
         | OperatorError::UnsupportedHexahedronShape { .. }
+        | OperatorError::CellContourField { .. }
         | OperatorError::UnsupportedNonLinearField { .. } => EXIT_UNSUPPORTED,
         _ => EXIT_INVALID_INPUT,
     }
