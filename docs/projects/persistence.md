@@ -54,6 +54,8 @@ If a command stops with "Run `isogaze project recover` first", the journal holds
 
 `isogaze agent serve` does not record its temporary directories. After a kill, run `isogaze project recover project.json --staging-root <directory>` with the directory that holds the `isogaze-solve-` or `isogaze-mesh-` directory.
 
+The desktop uses the same lock and journal as the CLI. See [Saving from the desktop](../product/phase-08-status.md#saving-from-the-desktop).
+
 ## Mesh quality overrides
 
 Mesh quality overrides are not part of the project. They live in the engineer's own state directory, so a copied project does not carry them. [Overrides](../pipeline/connectors.md#accept-a-mesh-that-fails-its-limits)

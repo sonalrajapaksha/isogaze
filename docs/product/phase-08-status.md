@@ -75,6 +75,52 @@ A pending or rejected proposal reruns nothing. The cantilever passes verificatio
 - An agent with a shell under the engineer's account can bypass approval. [What approval protects against](../agent/proposals.md#what-approval-protects-against)
 - Windows was checked with clippy only. The proposal CLI tests need a Unix terminal.
 
+## 08B
+
+The desktop shows the pipeline status, the verification report, a comparison of two iterations and the proposals of a project. All four panels take their state from one answer.
+
+### Whether a result is current
+
+`isogaze_pipeline::inspect_project` returns `Current`, `OutOfDate`, `Unknown` or `NoPipeline`, with a reason. `Current` needs all of this proof:
+
+- All five stages are stored in order and are intact.
+- The signature of every stage matches the inputs as they are now.
+- The engineer override in effect is the one that the run used. The inspector reads it from the same place and with the same rules as `isogaze run`.
+- The report on the screen is the report of the verify stage.
+- No run is unfinished, and no approved proposal waits to be applied.
+
+Only `Current` shows a plain PASS. In every other case the panels name the earlier verdict and say that it is out of date, not confirmed or not checked. A project with a report and no pipeline is its own case.
+
+| Behavior | Test |
+| --- | --- |
+| Each proof is needed | `phase07_pipeline::a_result_is_current_only_with_proof_for_every_stage_and_the_shown_report` |
+| Only a current project draws a plain PASS | `app::tests::only_a_current_project_draws_a_plain_pass` |
+| Reasons, thresholds, evidence and limitations are drawn whole | `app::tests::a_report_is_drawn_whole` |
+| A result reaches the comparison slot that asked for it | `comparison_panel::tests::a_result_reaches_the_slot_that_waits_for_it` |
+| Ambiguous inputs, different units and results that are not current are not compared | `comparison_panel::tests` |
+| An unreadable proposal record blocks decisions | `app::tests::an_unreadable_proposal_record_blocks_decisions` |
+
+### Saving from the desktop
+
+A worker thread takes `ProjectLock`, writes through `ManifestUpdate` and releases the lock when the save ends. The desktop holds no lock while it waits for an answer from the engineer.
+
+| Situation | What the desktop does |
+| --- | --- |
+| Another program holds the lock | Names the process, keeps the edit open and offers to save again |
+| Another program changed the file after it was opened | Refuses to save. Offers to replace the file or to open it |
+| A change, an approval or a run was interrupted, or the project file is damaged | Says what was interrupted and offers recovery |
+| An autosave from another session exists | Offers to open it as unsaved work or to delete it. Never overwrites it |
+| Unsaved work would be lost by opening, reopening or closing | Asks whether to save it, discard it or stay |
+
+`phase08_desktop` kills a real process during repeated saves until one kill lands between the project file and its journal record. Every confirmed save is still there, and the next save succeeds. In the same file, a real CLI and the desktop write the same project in turn, and the journal shows no save based on a version that its writer had not opened.
+
+### Limits
+
+- Autosave starts after a project has a file.
+- The desktop does not watch the project files. **Refresh** and **Check again** read them.
+- The outline graph is not part of the project format, so it is not saved.
+- The displayed time is part of the project, so moving it counts as an unsaved change.
+
 ## 08C
 
 08C adds a project journal with checkpoints and a prior snapshot, a project lock, an autosave library, safe-open, relink, and recovery of the containers that a killed `isogaze run` leaves. The commands are `isogaze project safe-open`, `recover`, `checkpoint`, `autosave` and `relink`. [How they work](../projects/persistence.md#recovery-and-locks)
@@ -85,12 +131,12 @@ A pending or rejected proposal reruns nothing. The cantilever passes verificatio
 | --- | --- | --- | --- |
 | Versioned JSON manifest with schema validation before live graph construction | Pre-existing | `isogaze_core::project::PreviewProject` (`from_json`, `validate`) | `project::tests::round_trips_valid_project_json_and_rejects_bad_schema_or_paths`, `phase03_openfoam_workflow` |
 | Keep optional assets and caches separable from source datasets | Pre-existing | `StageStore` (`<project>.stages/`), `ManifestExtensions` | `phase07_pipeline::a_change_reruns_only_the_stages_it_can_affect` |
-| One writer holds a lock or application offers read-only/conflict flow | Partly met (CLI, MCP tools and proposals; desktop open for 08B) | `isogaze_core::project_lock::ProjectLock` in `run`, `save-project`, `verify --project`, `solve --project`, `accept-mesh`, `project relink/recover/checkpoint`, proposal decisions, and the reports that `verify_run` and `solve_run` store | `phase08_recovery::a_project_lock_survives_other_attempts_and_inspections_in_its_process`, `inspecting_a_project_never_makes_a_writer_fail`, `a_link_to_a_project_shares_its_lock_and_journal`, `phase08_proposals::decisions_relinks_and_recoveries_are_refused_during_a_run` |
-| Journal committed edits and checkpoint atomically, keeping a recoverable prior snapshot | Partly met (CLI and MCP writers; desktop saves open for 08B) | `isogaze_core::journal::{ManifestUpdate, checkpoint_atomic}` with 32 retained entries, `restore_prior_snapshot` as a library call | `phase08_recovery::a_stored_verification_keeps_the_previous_project`, `a_run_and_a_solve_keep_the_previous_project`, `a_failed_journal_write_is_reported`, `journal::tests::checkpoint_compacts_journal_to_bounded_history` |
+| One writer holds a lock or application offers read-only/conflict flow | Met | `isogaze_core::project_lock::ProjectLock` in `run`, `save-project`, `verify --project`, `solve --project`, `accept-mesh`, `project relink/recover/checkpoint`, proposal decisions, and the reports that `verify_run` and `solve_run` store, desktop saves and autosaves | `phase08_recovery::a_project_lock_survives_other_attempts_and_inspections_in_its_process`, `inspecting_a_project_never_makes_a_writer_fail`, `a_link_to_a_project_shares_its_lock_and_journal`, `phase08_proposals::decisions_relinks_and_recoveries_are_refused_during_a_run`, `phase08_desktop::the_desktop_and_the_cli_never_overwrite_each_other_unseen` |
+| Journal committed edits and checkpoint atomically, keeping a recoverable prior snapshot | Met | `isogaze_core::journal::{ManifestUpdate, checkpoint_atomic}` with 32 retained entries, `restore_prior_snapshot` as a library call | `phase08_recovery::a_stored_verification_keeps_the_previous_project`, `a_run_and_a_solve_keep_the_previous_project`, `a_failed_journal_write_is_reported`, `journal::tests::checkpoint_compacts_journal_to_bounded_history`, `phase08_desktop::a_desktop_killed_during_a_save_loses_no_confirmed_save` |
 | Sequence journal updates and validate replay | Added in 08C | `isogaze_core::journal::replay_journal` (monotonic sequence, hash chain, bounded 16 MiB read, manifest SHA-256, schema validation) | `journal::tests::corrupt_middle_entry_is_rejected_while_corrupt_final_entry_is_discarded` |
 | After interrupted writes recover through the last valid entry and report discarded partial writes | Added in 08C | `isogaze_core::journal::recover_journal` | `phase08_durability::journal_checkpoint_replay_undo_and_corruption_recovery`, `phase08_recovery::recovery_restores_a_lost_project_and_keeps_a_damaged_one`, `recovery_does_not_replace_a_project_from_a_newer_version`, `a_command_does_not_drop_an_edit_that_waits_for_recovery` |
 | Keep unresolved sources and nodes visible | Added in 08C | `isogaze_core::safe_open::safe_open`, `isogaze_pipeline::durability::safe_open_pipeline_project` (`usable_parts`, `blocked_parts`, `InputResolution::Missing`) | `safe_open::tests::safe_open_keeps_manifest_usable_when_source_is_missing_and_finds_candidates`, `phase08_durability::safe_open_runs_no_external_tools_and_keeps_readable_parts_usable` |
-| Autosave uncommitted work according to B11 (<= 30 s, never silently replaces saved project) | Partly met (library API + CLI inspect/restore/discard; desktop wiring open for 08B) | `isogaze_core::autosave::AutosaveSession`, `inspect_autosave`, `load_autosave`, `discard_autosave` | `autosave::tests::autosave_respects_interval_and_never_overwrites_saved_manifest`, `phase08_durability::autosave_interval_and_non_destructive_restore` |
+| Autosave uncommitted work according to B11 (<= 30 s, never silently replaces saved project) | Met for a project that has a file | `isogaze_core::autosave::AutosaveSession`, `inspect_autosave`, `load_autosave`, `discard_autosave` | `autosave::tests::autosave_respects_interval_and_never_overwrites_saved_manifest`, `phase08_durability::autosave_interval_and_non_destructive_restore`, `isogaze-desktop` `app::persistence::tests` |
 | Undo/redo replays project edits and does not undo external files already committed | Partly met (the desktop has undo in memory. Journal replay is a library call without a command) | `isogaze_core::journal::replay_to_sequence` | `phase08_durability::journal_checkpoint_replay_undo_and_corruption_recovery` |
 | On safe-open, validate source/graph descriptors without launching scripts, plugins or expensive filters | Added in 08C | `safe_open`, `safe_open_pipeline_project`, `isogaze project safe-open` | `phase08_durability::safe_open_runs_no_external_tools_and_keeps_readable_parts_usable` |
 | Resolve portable relative references first, then approved search roots and candidate fingerprints | Pre-existing (relative) + Added in 08C (search roots & candidate ranking) | `isogaze_core::relink::find_relink_candidates`, `safe_open` | `relink::tests::relinks_moved_source_by_fingerprint_and_requires_decision_on_change`, `phase08_durability::safe_open_runs_no_external_tools_and_keeps_readable_parts_usable` |
@@ -103,14 +149,14 @@ A pending or rejected proposal reruns nothing. The cantilever passes verificatio
 
 | B11 fault / criterion | Status | What is covered / open | Proving test(s) |
 | --- | --- | --- | --- |
-| No committed edit loss | Partly met | CLI and MCP writers journal their changes. A command refuses to run while a journaled edit waits for recovery. Desktop saves remain open for 08B | `phase08_recovery::*`, `phase08_durability::journal_checkpoint_replay_undo_and_corruption_recovery` |
-| Autosave interval <= 30 s during edits without replacing saved project | Partly met | Core `AutosaveSession` and CLI `--status/--restore/--discard` tested; desktop interactive edit loop wiring remains open for 08B | `autosave::tests::autosave_respects_interval_and_never_overwrites_saved_manifest`, `phase08_durability::autosave_interval_and_non_destructive_restore` |
+| No committed edit loss | Met | CLI and MCP writers journal their changes. A command refuses to run while a journaled edit waits for recovery. Desktop saves use the same lock and journal | `phase08_recovery::*`, `phase08_durability::journal_checkpoint_replay_undo_and_corruption_recovery`, `phase08_desktop::a_desktop_killed_during_a_save_loses_no_confirmed_save` |
+| Autosave interval <= 30 s during edits without replacing saved project | Met for a project that has a file | Core `AutosaveSession` and CLI `--status/--restore/--discard` tested; the desktop writes an autosave 15 seconds after an edit and retries every 5 seconds while the project is locked | `autosave::tests::autosave_respects_interval_and_never_overwrites_saved_manifest`, `phase08_durability::autosave_interval_and_non_destructive_restore` |
 | Kill `isogaze run` (`SIGKILL`) during mesh and during solve | Met | Mesh kill fires when `docker start` begins for gmsh; solve kill waits until OpenFOAM writes `Time = 5` to `solver.log` (active mid-solve computation) before `SIGKILL`. Both verify `unfinished-run`, orphan container removal, staging cleanup, and clean continuation (reusing mesh after solve kill) | `phase08_durability::real_sigkill_during_mesh_and_solve_cleans_containers_and_continues`, `stage_store::tests::active_staging_rejects_absolute_parent_symlink_and_unowned_dirs`, `stage_store::tests::staging_without_lock_file_is_never_treated_as_abandoned`, `stage_store::tests::failed_docker_removal_preserves_staging_dir_and_returns_error` |
 | Kill MCP client during a solve job | Partly met | The test closes the pipes of the server, which is what a dead client causes, but it does not kill a client process. `isogaze agent serve` exits, removes its container and staging directory, and writes no partial result | `phase08_durability::real_sigkill_of_mcp_client_and_mcp_server_during_solve` |
 | Kill MCP server (`SIGKILL`) during a solve job | Met | Sends `SIGKILL` to `isogaze agent serve` as `docker start` begins for `solve_run`; verifies no partial output, `project recover --staging-root` removes orphan container and staging dir, and manifest stays intact | `phase08_durability::real_sigkill_of_mcp_client_and_mcp_server_during_solve` |
 | Disk-full / write refusal | Partly met | `project checkpoint` under a 64 byte file size limit and in a read-only directory leaves the project unchanged and no temporary file. A journal that cannot be written stops `verify --project` before it changes the project. No test fills a real volume | `phase08_durability::disk_refusal_via_rlimit_fsize_and_readonly_dir_preserves_committed_project`, `phase08_recovery::a_failed_journal_write_is_reported` |
 | Truncated and corrupted journal | Met | A damaged final line is discarded and reported. A damaged earlier line is refused with an instruction. Safe-open still shows the project | `journal::tests::corrupt_middle_entry_is_rejected_while_corrupt_final_entry_is_discarded`, `phase08_recovery::a_damaged_journal_does_not_hide_the_project` |
-| Concurrent writer | Met for CLI and MCP | A second writer is refused with exit 6, or with an error result from an MCP tool. The desktop does not take the lock yet | `phase08_recovery::a_project_lock_survives_other_attempts_and_inspections_in_its_process`, `a_verification_tool_takes_the_project_lock_and_keeps_the_previous_project`, `phase08_proposals::decisions_relinks_and_recoveries_are_refused_during_a_run` |
+| Concurrent writer | Met | A second writer is refused with exit 6, or with an error result from an MCP tool. The desktop says which process holds the lock and keeps the edit open | `phase08_recovery::a_project_lock_survives_other_attempts_and_inspections_in_its_process`, `a_verification_tool_takes_the_project_lock_and_keeps_the_previous_project`, `phase08_proposals::decisions_relinks_and_recoveries_are_refused_during_a_run`, `phase08_desktop::the_desktop_and_the_cli_never_overwrite_each_other_unseen` |
 | Moved / changed input with selective stage invalidation | Met | Matching fingerprint invalidates 0 stages; changed `case` invalidates `case..verify` only; changed `geometry` invalidates all stages; refused without explicit `--accept-changed` | `phase08_durability::relink_requires_decision_on_content_change_and_invalidates_only_affected_stages` |
 | Malformed input and unsupported schema versions | Met | Typed error and exit code 3 on unsupported schema version | `project::tests::round_trips_valid_project_json_and_rejects_bad_schema_or_paths`, `phase08_durability::safe_open_runs_no_external_tools_and_keeps_readable_parts_usable` |
 | Isolated adapter failure | Pre-existing | Covered in Phase 04 | `phase04_adapter_supervisor`, `phase04_formats_cli` |
