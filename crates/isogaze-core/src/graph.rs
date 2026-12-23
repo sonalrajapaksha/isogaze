@@ -11,6 +11,11 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::{
+    Association,
+    flow::{Seeds, TraceOptions},
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NodeId(pub u64);
 
@@ -37,6 +42,14 @@ pub enum Operation {
     },
     Probe {
         point: [f64; 3],
+    },
+    Streamlines {
+        field: String,
+        association: Association,
+        #[serde(default)]
+        seeds: Seeds,
+        #[serde(default)]
+        options: TraceOptions,
     },
 }
 
@@ -158,6 +171,7 @@ impl StageOperation {
                 Operation::Contour { .. } => &[PortType::Contour],
                 Operation::Threshold { .. } => &[PortType::Threshold],
                 Operation::Probe { .. } => &[PortType::Probe],
+                Operation::Streamlines { .. } => &[PortType::Filtered],
             },
             Self::Geometry(stage)
             | Self::Mesh(stage)
@@ -489,6 +503,17 @@ fn validate_parameters(id: NodeId, operation: &Operation) -> Result<(), GraphErr
         Operation::Probe { point } if point.iter().any(|v| !v.is_finite()) => {
             return Err(GraphError::InvalidParameters(id));
         }
+        Operation::Streamlines {
+            field,
+            seeds,
+            options,
+            ..
+        } if field.trim().is_empty()
+            || seeds.validate().is_err()
+            || options.validate().is_err() =>
+        {
+            return Err(GraphError::InvalidParameters(id));
+        }
         _ => {}
     }
     Ok(())
@@ -541,6 +566,18 @@ impl Signature {
                 self.add(field.as_bytes());
                 self.add(&minimum.to_bits().to_le_bytes());
                 self.add(&maximum.to_bits().to_le_bytes());
+            }
+            Operation::Streamlines {
+                field,
+                association,
+                seeds,
+                options,
+            } => {
+                self.add(b"streamlines");
+                self.add(
+                    &serde_json::to_vec(&(field, association, seeds, options))
+                        .expect("streamline parameters are serializable"),
+                );
             }
             Operation::Probe { point } => {
                 self.add(b"probe");
