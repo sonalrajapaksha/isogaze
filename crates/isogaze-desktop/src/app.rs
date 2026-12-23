@@ -813,6 +813,7 @@ impl DesktopApp {
                     path,
                     kind,
                     opened_source,
+                    source_watch,
                     mut default_project,
                     dataset,
                     time_series,
@@ -823,6 +824,9 @@ impl DesktopApp {
                     let label = file_label(&path);
                     if kind == SourceKind::VtmMultiblock {
                         self.multiblock_browser.open_path(path.clone());
+                        if let Some(source) = &opened_source {
+                            self.multiblock_browser.note_shown_leaf(source);
+                        }
                     } else {
                         self.multiblock_browser.reset();
                     }
@@ -830,6 +834,7 @@ impl DesktopApp {
                     self.source_kind = Some(kind);
                     self.boundary_flow = boundary_flow;
                     self.opened_source = opened_source.clone();
+                    self.watch_source(source_watch);
                     self.active_admission = admission;
                     self.recent_sources.push(path.clone());
                     self.replace_display_dataset(dataset.clone());
@@ -3479,13 +3484,14 @@ mod tests {
             "headless".to_string(),
             false,
         );
-        app.open_path(vtm, Duration::ZERO);
+        app.open_path(vtm.clone(), Duration::ZERO);
         wait_desktop_idle(&mut app, 10);
 
         assert_eq!(app.source_kind, Some(SourceKind::VtmMultiblock));
         assert_eq!(app.active_dataset.as_ref().unwrap().cells.types.len(), 1);
         assert!(app.render_snapshot.is_some());
         assert_eq!(app.multiblock_browser.leaf_count(), 2);
+        assert_eq!(app.save_target(), Some(vtm.with_extension("isogaze.json")));
 
         app.multiblock_browser.select(vec![0, 1]);
         wait_desktop_idle(&mut app, 10);
@@ -3494,6 +3500,19 @@ mod tests {
             second_cells > 1,
             "expected multi-cell f-mesh leaf, got {second_cells}"
         );
+        app.add_default_filter("clip");
+        let saved_filters = app.outline.saved_filters();
+        let project = vtm.with_extension("isogaze.json");
+        app.trigger_save_project();
+        wait_desktop_idle(&mut app, 10);
+        assert!(project.exists(), "{:?}", app.status_banner);
+        app.request_open(project);
+        wait_desktop_idle(&mut app, 10);
+        assert_eq!(
+            app.active_dataset.as_ref().unwrap().cells.types.len(),
+            second_cells
+        );
+        assert_eq!(app.outline.saved_filters(), saved_filters);
         let committed_rev = app.committed_outputs.as_ref().unwrap().revision;
 
         app.open_path(dir.join("unsupported.unknown"), Duration::ZERO);
