@@ -28,7 +28,7 @@ Use `isogaze convert INPUT OUTPUT` to write a dataset by file extension.
 | --- | --- | --- |
 | .vtu | Serial ASCII and bounded binary unstructured linear cells | ASCII VTU with typed point and cell fields |
 | .vtk | Legacy polygonal and unstructured grids in ASCII or big-endian binary | |
-| .frd | Long ASCII static nodes and linear mesh elements from CalculiX. Result fields are discarded. | |
+| .frd | ASCII and little-endian binary linear CalculiX meshes and nodal result steps | |
 | .vtp | Points, lines, triangles and quads | ASCII VTP with typed point and cell fields |
 | .vti, .vtr, .vts | Image, rectilinear and structured grids decoded to explicit linear cells | |
 | .pvtu, .pvtp, .pvti, .pvtr, .pvts | Relative single-piece serial leaves, concatenated with matching field schemas | |
@@ -72,3 +72,24 @@ Use `isogaze inspect FILE` to list the labels, then
 `isogaze validate FILE --block LABEL` to select a different leaf. The
 generated compatibility fixtures exercise static reads. The worker decodes
 the full dataset before projecting arrays or selecting a leaf.
+
+### CalculiX FRD result steps
+
+FRD files can contain short or long ASCII records and little-endian binary
+records. Geometry is shared across steps. The reader exposes nodal result
+names from CalculiX, including `DISP`, `STRESS`, `TOSTRAIN` or `MESTRAIN`,
+`NDTEMP` and `FORC`. It computes `DISP magnitude`, `FORC magnitude` and
+`STRESS von Mises` as separate scalar fields. Missing nodal samples are NaN.
+The supported mesh elements are linear. CalculiX reports total nodal forces
+in `FORC`; the values at constrained degrees of freedom give reactions when
+no prescribed load also acts there.
+
+The desktop exposes solver result times in its timeline. `isogaze inspect`
+lists steps, increments, times and fields. `isogaze validate FILE --time T`
+selects an exact stored time. Python accepts the zero-based `frame` option.
+The default frame is the first saved result.
+
+The two fixtures in `fixtures/frd` were generated offline with CalculiX 2.23.
+The input uses an elastic tetrahedron and two known loads and temperatures.
+For the binary fixture, replace `NODE FILE` with `NODE OUTPUT` and `EL FILE`
+with `ELEMENT OUTPUT` in the input before invoking CalculiX.

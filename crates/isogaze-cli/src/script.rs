@@ -378,8 +378,33 @@ pub(super) fn open(
             Err(error) => return Err(issue(error)),
         }
     }
+    if format == Format::Frd {
+        let _decode = budgets
+            .reserve(
+                Resources {
+                    memory: DECODE_RESERVATION,
+                    ..Resources::default()
+                },
+                &path.display().to_string(),
+            )
+            .map_err(CliError::from_admission)?;
+        let frames =
+            isogaze_core::formats::read_frd_frames(path, 1).map_err(file_formats::format_error)?;
+        let dataset = frames
+            .get(frame)
+            .ok_or_else(|| issue("frame index is outside the FRD timeline"))?
+            .dataset
+            .clone();
+        let admission = budgets
+            .admit_decode(
+                SourceEstimate::from_dataset(&dataset),
+                &path.display().to_string(),
+            )
+            .map_err(CliError::from_admission)?;
+        return Ok((dataset, admission));
+    }
     if frame != 0 {
-        return Err(issue("frame selection requires a PVD time series"));
+        return Err(issue("frame selection requires a PVD or FRD time series"));
     }
     let (dataset, _decode) = if let Some(format) = AdapterFormat::detect_from_path(path) {
         let config = AdapterConfig::discover_default().map_err(issue)?;

@@ -1,3 +1,4 @@
+mod frd;
 mod legacy;
 mod mesh;
 mod parallel;
@@ -13,6 +14,7 @@ use thiserror::Error;
 
 use crate::{CellBlock, DataError, Dataset, Field};
 
+pub use frd::FrdFrame;
 pub use writer::write_dataset;
 
 pub const INPUT_LIMIT: usize = 16 * 1024 * 1024;
@@ -242,6 +244,12 @@ pub fn read_mesh_bytes(
         Format::Stl => mesh::stl(bytes)?,
         Format::Ply => mesh::ply(bytes)?,
         Format::Vtk => legacy::parse(bytes)?,
+        Format::Frd => {
+            return Ok(read_frd_bytes(bytes, generation)?[0]
+                .dataset
+                .as_ref()
+                .clone());
+        }
         Format::Vtu | Format::Vtp | Format::Vti | Format::Vtr | Format::Vts => {
             xml::parse(bytes, format)?
         }
@@ -255,7 +263,6 @@ pub fn read_mesh_bytes(
                 Format::Tsv => mesh::table(input, '\t')?,
                 Format::Msh => mesh::gmsh(input)?,
                 Format::Inp => mesh::inp(input)?,
-                Format::Frd => mesh::frd(input)?,
                 _ => {
                     return Err(FormatError::Unsupported(
                         "no native mesh reader for this format",
@@ -265,6 +272,17 @@ pub fn read_mesh_bytes(
         }
     };
     dataset(mesh, generation)
+}
+
+pub fn read_frd_frames(path: &Path, generation: u64) -> Result<Vec<FrdFrame>, FormatError> {
+    read_frd_bytes(&read_bounded(path, INPUT_LIMIT)?, generation)
+}
+
+pub fn read_frd_bytes(bytes: &[u8], generation: u64) -> Result<Vec<FrdFrame>, FormatError> {
+    if bytes.len() > INPUT_LIMIT {
+        return Err(FormatError::Limit);
+    }
+    frd::parse_frames(bytes, generation)
 }
 
 fn dataset(mesh: Mesh, generation: u64) -> Result<Dataset, FormatError> {

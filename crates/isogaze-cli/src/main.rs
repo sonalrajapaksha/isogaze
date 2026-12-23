@@ -1170,12 +1170,12 @@ fn validate(args: &[String]) -> Result<(), CliError> {
         return validate_via_adapter(path_ref, fmt, block, object_kind, time, projection);
     }
     if let Some(format) = Format::detect(path_ref).filter(|format| format.is_native_mesh()) {
-        if block.is_some() || object_kind.is_some() || time.is_some() {
+        if block.is_some() || object_kind.is_some() || (time.is_some() && format != Format::Frd) {
             return Err(CliError::invalid(
                 "block, object and time selection are unsupported for this mesh",
             ));
         }
-        return file_formats::report(path, format, true, projection.as_deref());
+        return file_formats::report_at(path, format, true, projection.as_deref(), time);
     }
     Err(CliError {
         code: EXIT_UNSUPPORTED,

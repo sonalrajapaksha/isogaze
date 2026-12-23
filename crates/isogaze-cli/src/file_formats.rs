@@ -4,7 +4,8 @@ use isogaze_core::{
     Association, Dataset,
     admission::AdmissionError,
     formats::{
-        DECODE_RESERVATION, FORMATS, Format, FormatError, is_extended_vtu, read_mesh, write_dataset,
+        DECODE_RESERVATION, FORMATS, Format, FormatError, is_extended_vtu, read_frd_frames,
+        read_mesh, write_dataset,
     },
     resources::Resources,
 };
@@ -89,6 +90,16 @@ pub(super) fn report(
     validate: bool,
     projection: Option<&[(Association, String)]>,
 ) -> Result<(), CliError> {
+    report_at(path, format, validate, projection, None)
+}
+
+pub(super) fn report_at(
+    path: &str,
+    format: Format,
+    validate: bool,
+    projection: Option<&[(Association, String)]>,
+    time: Option<f64>,
+) -> Result<(), CliError> {
     let budgets = product_budgets()?;
     let _reservation = budgets
         .reserve(
@@ -99,7 +110,26 @@ pub(super) fn report(
             path,
         )
         .map_err(CliError::from_admission)?;
-    let mut dataset = read(Path::new(path), format)?;
+    let mut frames = None;
+    let mut dataset = if format == Format::Frd {
+        let series = read_frd_frames(Path::new(path), 1).map_err(format_error)?;
+        let selected = if let Some(time) = time {
+            series
+                .iter()
+                .find(|frame| frame.time == time)
+                .ok_or_else(|| CliError::invalid(format!("FRD has no result at time {time}")))?
+        } else {
+            &series[0]
+        };
+        let dataset = selected.dataset.as_ref().clone();
+        frames = Some(series.iter().map(|frame| json!({
+            "step": frame.step, "increment": frame.increment, "time": frame.time,
+            "fields": frame.dataset.fields.iter().map(|field| &field.name).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>());
+        dataset
+    } else {
+        read(Path::new(path), format)?
+    };
     if let Some(projection) = projection {
         dataset.fields = dataset
             .fields
@@ -125,10 +155,11 @@ pub(super) fn report(
                 "tuples": field.tuple_count()
             })
         }).collect();
-        println!(
-            "{}",
-            json!({"point_count": dataset.points.len(), "cell_count": dataset.cells.types.len(), "fields": fields})
-        );
+        let mut output = json!({"point_count": dataset.points.len(), "cell_count": dataset.cells.types.len(), "fields": fields});
+        if let Some(frames) = frames {
+            output["frames"] = json!(frames);
+        }
+        println!("{output}");
     }
     Ok(())
 }
