@@ -151,15 +151,15 @@ fn main() -> eframe::Result {
                     {
                         if std::env::args_os()
                             .nth(2)
-                            .is_some_and(|mode| mode == "--check")
-                            && !matches!(
-                                screen,
-                                preview::Screen::Viewport
-                                    | preview::Screen::Grid
-                                    | preview::Screen::Gallery
-                                    | preview::Screen::GallerySurfaces
-                                    | preview::Screen::Agent
-                            )
+                            .is_some_and(|mode| mode == "--compact-scene")
+                            && (size != Metrics::COMPACT_SIZE
+                                || !matches!(
+                                    screen,
+                                    preview::Screen::Viewport
+                                        | preview::Screen::Open
+                                        | preview::Screen::Commands
+                                        | preview::Screen::Tasks
+                                ))
                         {
                             continue;
                         }

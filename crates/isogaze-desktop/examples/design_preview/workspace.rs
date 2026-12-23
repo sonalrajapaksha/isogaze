@@ -470,11 +470,18 @@ pub fn show(ui: &mut Ui, p: Palette, theme: Theme, compact: bool, show_tasks: bo
                     key(ui, p, "Probe [P]").on_hover_text("Pick Center Cell (Exact f64 Probe)");
                     key(ui, p, "Reset [R]").on_hover_text("Reset Camera to Bounds");
                     if compact {
-                        ui.menu_button("View", |ui| view_options(ui, p));
+                        control(
+                            ui,
+                            p,
+                            "Run Exact",
+                            ControlKind::Primary,
+                            ControlState::Ready,
+                        )
+                        .on_hover_text("Ctrl/Cmd+Enter");
                     } else {
                         key(ui, p, "Ortho [C]").on_hover_text("Toggle Camera Projection");
-                        ui.menu_button("View", |ui| view_options(ui, p));
                     }
+                    ui.menu_button("View", |ui| view_options(ui, p));
                 });
             });
         });
@@ -594,6 +601,7 @@ pub fn frame_fader(ui: &mut Ui, p: Palette, frame: &mut usize, width: f32, compa
             .accesskit_action_requests(response.id, Action::SetValue)
             .last()
             && let Some(ActionData::NumericValue(value)) = request.data
+            && value.is_finite()
         {
             return Some(value.round().clamp(1.0, 51.0) as usize);
         }
