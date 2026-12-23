@@ -52,6 +52,7 @@ use crate::workspace::{
 /// Launch configuration for [`run_desktop`].
 mod arrivals;
 mod persistence;
+mod watching;
 
 use persistence::{OpeningProject, ProjectSession, UnsavedChoice};
 
@@ -218,6 +219,7 @@ pub struct DesktopApp {
     workflow_project: Option<PreviewProject>,
     committed_workflow: Option<PublishedSnapshot<WorkflowOutputs>>,
     session: ProjectSession,
+    watching: watching::Watching,
     last_export_artifacts: Vec<ExportArtifact>,
     committed_quality: RenderQuality,
     requested_quality: RenderQuality,
@@ -358,6 +360,7 @@ impl DesktopApp {
             workflow_project: None,
             committed_workflow: None,
             session: ProjectSession::default(),
+            watching: watching::Watching::default(),
             last_export_artifacts: Vec::new(),
             committed_quality: RenderQuality::Exact,
             requested_quality: RenderQuality::Exact,
@@ -878,7 +881,9 @@ impl DesktopApp {
                     Err(error) => self.show_review_error(project_path, error),
                 },
                 JobEvent::ProjectReviewed { .. } => {}
-                JobEvent::ComparisonIterationLoaded { job_id, iteration } => {
+                JobEvent::ComparisonIterationLoaded {
+                    job_id, iteration, ..
+                } => {
                     self.comparison_panel.apply_loaded(job_id, *iteration);
                 }
                 JobEvent::ProposalsLoaded { job_id, result, .. }
@@ -3609,6 +3614,7 @@ impl eframe::App for DesktopApp {
         self.poll_native_open();
         self.poll_job_events();
         self.tick_autosave(now);
+        self.watch_projects(&ctx);
         self.guard_close(&ctx);
 
         if let Some((idx, resolved, req_id)) = self.time.tick_playback(dt) {

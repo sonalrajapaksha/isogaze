@@ -4,6 +4,7 @@ use persistence::Leaving;
 
 impl DesktopApp {
     pub(super) fn next_event(&mut self) -> Option<JobEvent> {
+        self.refresh_changed_projects();
         loop {
             self.show_arrived_source();
             self.undo_discarded();
@@ -15,8 +16,9 @@ impl DesktopApp {
                 Arrival::Opening(event) => self.opening_event(event),
                 Arrival::Late(event) => self.late_event(event),
             };
-            if event.is_some() {
-                return event;
+            if let Some(event) = event {
+                self.note_evidence(&event);
+                return Some(event);
             }
         }
     }

@@ -21,6 +21,7 @@ mod pipeline;
 mod polymesh;
 mod polymesh_quality;
 mod prepared;
+mod project_evidence;
 mod proposal;
 mod quality;
 mod section;
@@ -61,6 +62,7 @@ pub use pipeline::{
     Pipeline, PipelineDocument, PipelineProgress, PipelineRun, RefusedMesh, StageRun,
 };
 pub use prepared::{CaseSummary, PreparedCase};
+pub use project_evidence::ProjectEvidence;
 pub use proposal::{
     ApprovalConflict, ChangeRequest, ConflictInput, DecidedProposal, Decision, DesignDocument,
     DesignInputs, DesignParameter, DesignValue, DocumentRevision, InputState, KeptVersion,

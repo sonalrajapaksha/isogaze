@@ -18,7 +18,7 @@ use std::{
 };
 
 const RECORD_VERSION: u32 = 1;
-const RECORD_FILE: &str = "record.json";
+pub(crate) const RECORD_FILE: &str = "record.json";
 const RECORD_BYTES: u64 = 64 * 1024;
 const LOCK_FILE: &str = "lock";
 const STAGED_PREFIX: &str = "staged-";

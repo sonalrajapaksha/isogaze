@@ -4,7 +4,8 @@ mod terminal;
 
 use isogaze_core::{project::PreviewProject, project_lock::ProjectLock};
 use isogaze_pipeline::{
-    Docker, OverrideStore, ResultCurrency, SolveError, Solver, Template, inspect_project,
+    Docker, OverrideStore, ProjectEvidence, ResultCurrency, SolveError, Solver, Template,
+    inspect_project,
 };
 use isogaze_verify::VerificationReport;
 use serde_json::{Value, json};
@@ -14,6 +15,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
     sync::Mutex,
+    time::Instant,
 };
 
 const GMSH: &str = "dolfinx/dev-env";
@@ -620,6 +622,10 @@ Physical Volume("fluid") = {1};
 }
 
 fn inspected(project: &Project) -> ResultCurrency {
+    inspected_with_evidence(project).0
+}
+
+fn inspected_with_evidence(project: &Project) -> (ResultCurrency, ProjectEvidence) {
     let manifest = project.manifest().canonicalize().unwrap();
     let loaded = PreviewProject::load_safe(&manifest).unwrap().project;
     let roots = loaded
@@ -629,7 +635,9 @@ fn inspected(project: &Project) -> ResultCurrency {
         .unwrap_or_default();
     let overrides = OverrideStore::new(project.state().join("mesh-overrides"), roots);
     let report = VerificationReport::read_solver_project(&loaded).ok();
-    inspect_project(&manifest, &loaded, report.as_ref(), Ok(&overrides)).currency
+    let (inspection, evidence) =
+        inspect_project(&manifest, &loaded, report.as_ref(), Ok(&overrides));
+    (inspection.currency, evidence)
 }
 
 fn assert_out_of_date(project: &Project, reason: &str) {
@@ -655,7 +663,19 @@ fn a_result_is_current_only_with_proof_for_every_stage_and_the_shown_report() {
     let project = Project::new("cantilever", Template::LinearCantilever.document());
     assert_out_of_date(&project, "geometry stage has not finished");
     project.run("first", &STAGES, &[GMSH, CALCULIX]);
-    assert_eq!(inspected(&project), ResultCurrency::Current);
+    let (currency, evidence) = inspected_with_evidence(&project);
+    assert_eq!(currency, ResultCurrency::Current);
+    let start = Instant::now();
+    assert!(!evidence.has_changed());
+    println!(
+        "one check of an unchanged project took {:?}",
+        start.elapsed()
+    );
+    let lock = ProjectLock::try_acquire(&project.manifest()).unwrap();
+    assert!(evidence.has_changed());
+    assert_unknown(&project, "another program is writing");
+    drop(lock);
+    assert!(!evidence.has_changed());
 
     let restore = |file: PathBuf, change: &dyn Fn(&Path), check: &dyn Fn()| {
         let before = fs::read(&file).unwrap();

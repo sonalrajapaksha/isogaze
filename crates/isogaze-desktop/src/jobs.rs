@@ -38,7 +38,7 @@ use isogaze_core::{
     },
 };
 
-use isogaze_pipeline::Proposal;
+use isogaze_pipeline::{ProjectEvidence, Proposal};
 
 use crate::comparison_panel::{ComparisonSlot, IterationSnapshot};
 use crate::hooks::ExportRequest;
@@ -179,6 +179,7 @@ pub enum JobEvent {
     ComparisonIterationLoaded {
         job_id: u64,
         iteration: Box<IterationSnapshot>,
+        evidence: Option<Arc<ProjectEvidence>>,
     },
     ProposalsLoaded {
         job_id: u64,
@@ -585,7 +586,7 @@ impl JobManager {
         Ok(job_id)
     }
 
-    fn submit_project_task(
+    pub(crate) fn submit_project_task(
         &mut self,
         label: String,
         task: impl FnOnce(u64) -> JobEvent + Send + 'static,
@@ -629,12 +630,19 @@ impl JobManager {
         project_path: PathBuf,
     ) -> Result<u64, String> {
         let label = format!("Load {} ({})", slot.label(), file_name(&project_path));
-        self.submit_project_task(label, |job_id| JobEvent::ComparisonIterationLoaded {
-            job_id,
-            iteration: Box::new(match review_project(&project_path) {
-                Ok(project) => project.into(),
-                Err(error) => IterationSnapshot::unreadable(project_path, error),
-            }),
+        self.submit_project_task(label, |job_id| {
+            let (iteration, evidence) = match review_project(&project_path) {
+                Ok(project) => {
+                    let evidence = Arc::clone(&project.evidence);
+                    (project.into(), Some(evidence))
+                }
+                Err(error) => (IterationSnapshot::unreadable(project_path, error), None),
+            };
+            JobEvent::ComparisonIterationLoaded {
+                job_id,
+                iteration: Box::new(iteration),
+                evidence,
+            }
         })
     }
 
