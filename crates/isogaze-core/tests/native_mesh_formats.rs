@@ -2,6 +2,10 @@ use isogaze_core::formats::{Format, FormatError, read_mesh, read_mesh_bytes, wri
 use tempfile::tempdir;
 
 const MESHES: &[(Format, &str)] = &[
+    (
+        Format::Vtk,
+        "# vtk DataFile Version 3.0\nTriangle\nASCII\nDATASET UNSTRUCTURED_GRID\nPOINTS 3 float\n0 0 0 1 0 0 0 1 0\nCELLS 1 4\n3 0 1 2\nCELL_TYPES 1\n5\n",
+    ),
     (Format::Obj, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf -3/1 -2/2 -1/3\n"),
     (Format::Off, "OFF\n3 1 0\n0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n"),
     (
@@ -58,7 +62,7 @@ fn binary_stl_decodes_a_little_endian_facet_even_with_solid_header() {
 
 #[test]
 fn writers_reimport_geometry() {
-    let dataset = read_mesh_bytes(MESHES[0].1.as_bytes(), Format::Obj, 1).unwrap();
+    let dataset = read_mesh_bytes(MESHES[0].1.as_bytes(), MESHES[0].0, 1).unwrap();
     let directory = tempdir().unwrap();
     for format in [Format::Stl, Format::Ply, Format::Vtu, Format::Csv] {
         let path = directory.path().join(format!("out.{}", format.extension()));
@@ -106,4 +110,35 @@ fn damaged_inputs_never_panic_and_successful_reads_remain_valid() {
         read_mesh_bytes(b"*Include, INPUT=outside.inp", Format::Inp, 1),
         Err(FormatError::Unsupported(_))
     ));
+}
+
+#[test]
+fn generated_frd_joins_noncontiguous_node_identifiers() {
+    let mut frd = String::from(
+        "    1C
+    2C
+",
+    );
+    for (id, point) in [(7, [0., 0., 0.]), (13, [1., 0., 0.]), (29, [0., 1., 0.])] {
+        let [x, y, z] = point;
+        frd.push_str(&format!(
+            " -1{id:10}{x:12.5E}{y:12.5E}{z:12.5E}
+"
+        ));
+    }
+    frd.push_str(&format!(
+        " -3
+    3C
+ -1{:10}{:5}{:5}{:5}
+ -2{:10}{:10}{:10}
+ -3
+ 9999
+",
+        1, 7, 1, 1, 7, 13, 29
+    ));
+    let mesh = read_mesh_bytes(frd.as_bytes(), Format::Frd, 1).unwrap();
+    assert_eq!(&*mesh.cells.types, &[5]);
+    assert_eq!(&*mesh.cells.connectivity, &[0, 1, 2]);
+    assert_eq!(mesh.bounds().unwrap(), [[0., 1.], [0., 1.], [0., 0.]]);
+    assert!(read_mesh_bytes(frd.replace(" 9999", "").as_bytes(), Format::Frd, 1).is_err());
 }

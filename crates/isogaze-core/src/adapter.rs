@@ -29,6 +29,7 @@ static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AdapterFormat {
+    Compatibility(crate::formats::Format),
     OpenFoam,
     OpenFoamDecomposed,
     VtkHdf,
@@ -42,6 +43,7 @@ impl AdapterFormat {
             Self::OpenFoamDecomposed => "openfoam_decomposed",
             Self::VtkHdf => "vtkhdf",
             Self::Exodus => "exodus",
+            Self::Compatibility(format) => format.adapter_name().unwrap_or("unsupported"),
         }
     }
 
@@ -51,17 +53,18 @@ impl AdapterFormat {
             "openfoam_decomposed" => Some(Self::OpenFoamDecomposed),
             "vtkhdf" => Some(Self::VtkHdf),
             "exodus" => Some(Self::Exodus),
-            _ => None,
+            _ => crate::formats::FORMATS
+                .iter()
+                .find_map(|&(format, _, _, _)| {
+                    (format.adapter_name() == Some(raw)).then_some(Self::Compatibility(format))
+                }),
         }
     }
 
     pub fn detect_from_path(path: &Path) -> Option<Self> {
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(str::to_ascii_lowercase)?;
-        match ext.as_str() {
-            "foam" => {
+        use crate::formats::Format;
+        match Format::detect(path)? {
+            Format::OpenFoam => {
                 let decomposed = path
                     .parent()
                     .is_some_and(|dir| dir.join("processor0").is_dir());
@@ -71,9 +74,9 @@ impl AdapterFormat {
                     Self::OpenFoam
                 })
             }
-            "vtkhdf" => Some(Self::VtkHdf),
-            "e" | "exo" | "ex2" => Some(Self::Exodus),
-            _ => None,
+            Format::VtkHdf => Some(Self::VtkHdf),
+            Format::Exodus => Some(Self::Exodus),
+            format => format.adapter_name().map(|_| Self::Compatibility(format)),
         }
     }
 }
@@ -253,6 +256,38 @@ impl Drop for PrivateDirectory {
     }
 }
 
+fn compatibility_config(
+    config: &AdapterConfig,
+    format: &str,
+    source: &Path,
+) -> Result<Option<AdapterConfig>, AdapterError> {
+    if config.readable_roots.is_some() {
+        return Ok(None);
+    }
+    let Some(AdapterFormat::Compatibility(format)) = AdapterFormat::parse(format) else {
+        return Ok(None);
+    };
+    let source = source.canonicalize()?;
+    let root = if matches!(
+        format,
+        crate::formats::Format::Ensight
+            | crate::formats::Format::Xdmf
+            | crate::formats::Format::Fluent
+    ) {
+        source
+            .parent()
+            .ok_or_else(|| {
+                AdapterError::InvalidRequest("source requires a containing directory".into())
+            })?
+            .to_path_buf()
+    } else {
+        source
+    };
+    let mut config = config.clone();
+    config.readable_roots = Some(vec![root]);
+    Ok(Some(config))
+}
+
 pub fn inspect_adapter(
     config: &AdapterConfig,
     format: &str,
@@ -277,6 +312,8 @@ pub fn inspect_adapter(
     let source_str = source
         .to_str()
         .ok_or_else(|| AdapterError::InvalidRequest("source path must be valid UTF-8".into()))?;
+    let confined = compatibility_config(config, format, source)?;
+    let config = confined.as_ref().unwrap_or(config);
     let directory = PrivateDirectory::create(&config.temporary_root)?;
     let input_path = directory.0.join("request.json");
     let response_path = directory.0.join("response.json");
@@ -405,6 +442,8 @@ pub fn read_adapter(
     if request.time.is_some_and(|value| !value.is_finite()) {
         return Err(AdapterError::InvalidRequest("time must be finite".into()));
     }
+    let confined = compatibility_config(config, &request.format, &request.source)?;
+    let config = confined.as_ref().unwrap_or(config);
     let disk = config
         .output_limit
         .checked_mul(2)

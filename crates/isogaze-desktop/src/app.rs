@@ -40,7 +40,7 @@ use crate::proposal_review_panel::{ProposalReviewAction, ProposalReviewState};
 use crate::render::{
     Camera, CameraMode, ColorTransfer, Framebuffer, OutlineCache, PickResult, RenderQuality,
     RenderSnapshot, RepresentationMode, VectorDisplay, dataset_bounds, default_field_choice,
-    field_stats, render_on_background, thinnest_axis,
+    field_stats, thinnest_axis,
 };
 use crate::review_text::{Tone, clean};
 use crate::time::{TimeController, TimeInterpolationMode, TimeSeekMode};
@@ -162,6 +162,15 @@ pub fn run_desktop(config: DesktopConfig, hooks: Box<dyn DesktopHooks>) -> efram
     let app_smoke_failure = Arc::clone(&smoke_failure);
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
+        wgpu_options: eframe::egui_wgpu::WgpuConfiguration {
+            wgpu_setup: eframe::egui_wgpu::WgpuSetup::CreateNew(
+                eframe::egui_wgpu::WgpuSetupCreateNew {
+                    device_descriptor: Arc::new(crate::render::gpu::device_descriptor),
+                    ..eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle()
+                },
+            ),
+            ..Default::default()
+        },
         viewport: egui::ViewportBuilder::default()
             .with_title(&title)
             .with_inner_size(config.viewport_size)
@@ -327,7 +336,14 @@ impl DesktopApp {
             ),
         };
 
-        Self::new_internal(config, hooks, wgpu_available, wgpu_adapter_summary, true)
+        let mut app = Self::new_internal(config, hooks, wgpu_available, wgpu_adapter_summary, true);
+        if let Some(window) = &cc.wgpu_render_state {
+            match viewport_raster::GpuView::new(window) {
+                Ok(view) => app.viewport_raster.gpu = Some(view),
+                Err(error) => app.viewport_raster.software_reason = Some(error.to_string()),
+            }
+        }
+        app
     }
 
     fn new_internal(
@@ -1752,7 +1768,7 @@ impl DesktopApp {
             // Step 0: wait for initial channel.pvd commit with pressure coloring, verify focus & pick.
             0 => {
                 if self.committed_outputs.is_some()
-                    && self.texture.is_some()
+                    && self.viewport_raster.shown.is_some()
                     && self.opened_source.is_some()
                     && !self.jobs.has_active_job()
                 {
@@ -1772,8 +1788,8 @@ impl DesktopApp {
                     self.rebuild_render_snapshot();
                     self.refresh_texture(ctx);
                     self.smoke_pressure_hash = self.last_fb_hash;
-                    if let Some(snap) = self.render_snapshot.clone() {
-                        self.last_pick = self.fb.pick(&snap, self.fb.width / 2, self.fb.height / 2);
+                    if self.render_snapshot.is_some() {
+                        self.pick_viewport(ctx, [0.5, 0.5]);
                     }
                     self.smoke_log.push(format!(
                         "step0_open_pressure: source={} rev={} hash={:#018x} pixels={} virtual_rows_drawn={} pick={:?}",
@@ -1783,7 +1799,7 @@ impl DesktopApp {
                             .unwrap_or_default(),
                         self.committed_outputs.as_ref().map_or(0, |s| s.revision),
                         self.smoke_pressure_hash,
-                        self.fb.rasterized_pixels,
+                        self.viewport_raster.drawn_pixels,
                         self.catalog_visible_rows_rendered,
                         self.last_pick.as_ref().map(|p| (p.cell_id, p.field_value_f64))
                     ));
@@ -2272,7 +2288,8 @@ struct DesktopTabViewer<'a> {
     cut_open: &'a mut bool,
     contours_inside: &'a mut bool,
     render_snapshot: Option<&'a Arc<RenderSnapshot>>,
-    texture: Option<&'a egui::TextureHandle>,
+    texture: Option<viewport_raster::ViewTexture>,
+    software_reason: Option<&'a str>,
     last_pick: &'a mut Option<PickResult>,
     wgpu_adapter_summary: &'a str,
     wgpu_available: bool,
@@ -2440,7 +2457,8 @@ impl eframe::App for DesktopApp {
                     cut_open: &mut self.cut_open,
                     contours_inside: &mut self.contours_inside,
                     render_snapshot: self.render_snapshot.as_ref(),
-                    texture: self.texture.as_ref(),
+                    texture: self.viewport_raster.shown,
+                    software_reason: self.viewport_raster.software_reason.as_deref(),
                     last_pick: &mut self.last_pick,
                     wgpu_adapter_summary: &self.wgpu_adapter_summary,
                     wgpu_available: self.wgpu_available,

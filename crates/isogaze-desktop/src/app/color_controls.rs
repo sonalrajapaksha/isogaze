@@ -3,17 +3,19 @@ use std::io::{Read, Write};
 use super::*;
 use crate::render::{ColorMap, ColorStop, RangeMode, default_field_choice};
 
+type AllTimeRange = (
+    std::sync::Weak<TimeSeries>,
+    (Association, String),
+    VectorDisplay,
+    Option<[f64; 2]>,
+);
+
 #[derive(Default)]
 pub(super) struct ColorEditor {
     file: String,
     json: String,
     message: String,
-    all_time_cache: Option<(
-        std::sync::Weak<TimeSeries>,
-        (Association, String),
-        VectorDisplay,
-        Option<[f64; 2]>,
-    )>,
+    all_time_cache: Option<AllTimeRange>,
 }
 
 impl DesktopApp {

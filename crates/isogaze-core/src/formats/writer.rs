@@ -8,6 +8,12 @@ use super::{Format, FormatError};
 pub fn write_dataset(path: &Path, format: Format, dataset: &Dataset) -> Result<(), FormatError> {
     match format {
         Format::Vtu | Format::Csv => {}
+        Format::Vtp
+            if dataset
+                .cells
+                .types
+                .iter()
+                .all(|&kind| matches!(kind, 1 | 3 | 4 | 5 | 9)) => {}
         Format::Stl if dataset.cells.types.iter().all(|&kind| kind == 5) => {}
         Format::Ply
             if dataset
@@ -15,7 +21,7 @@ pub fn write_dataset(path: &Path, format: Format, dataset: &Dataset) -> Result<(
                 .types
                 .iter()
                 .all(|&kind| matches!(kind, 5 | 9)) => {}
-        Format::Stl | Format::Ply => {
+        Format::Vtp | Format::Stl | Format::Ply => {
             return Err(FormatError::Unsupported(
                 "destination format cannot represent these cells",
             ));
@@ -26,6 +32,7 @@ pub fn write_dataset(path: &Path, format: Format, dataset: &Dataset) -> Result<(
         let mut output = BufWriter::new(file);
         match format {
             Format::Vtu => vtu(&mut output, dataset)?,
+            Format::Vtp => vtp(&mut output, dataset)?,
             Format::Stl => stl(&mut output, dataset)?,
             Format::Ply => ply(&mut output, dataset)?,
             Format::Csv => csv(&mut output, dataset)?,
@@ -58,19 +65,39 @@ fn numbers(output: &mut impl Write, values: &[impl std::fmt::Display]) -> io::Re
     Ok(())
 }
 
-fn field_values(output: &mut impl Write, values: &NumericBuffer) -> io::Result<()> {
-    match values {
-        NumericBuffer::I8(v) => numbers(output, v),
-        NumericBuffer::U8(v) => numbers(output, v),
-        NumericBuffer::I16(v) => numbers(output, v),
-        NumericBuffer::U16(v) => numbers(output, v),
-        NumericBuffer::I32(v) => numbers(output, v),
-        NumericBuffer::U32(v) => numbers(output, v),
-        NumericBuffer::I64(v) => numbers(output, v),
-        NumericBuffer::U64(v) => numbers(output, v),
-        NumericBuffer::F32(v) => numbers(output, v),
-        NumericBuffer::F64(v) => numbers(output, v),
+fn field_values(
+    output: &mut impl Write,
+    values: &NumericBuffer,
+    components: usize,
+    order: Option<&[usize]>,
+) -> io::Result<()> {
+    fn write_values(
+        output: &mut impl Write,
+        values: &[impl std::fmt::Display],
+        components: usize,
+        order: Option<&[usize]>,
+    ) -> io::Result<()> {
+        if let Some(order) = order {
+            for &index in order {
+                numbers(
+                    output,
+                    &values[index * components..(index + 1) * components],
+                )?;
+            }
+            Ok(())
+        } else {
+            numbers(output, values)
+        }
     }
+
+    macro_rules! values {
+        ($($kind:ident),*) => {
+            match values {
+                $(NumericBuffer::$kind(v) => write_values(output, v, components, order),)*
+            }
+        }
+    }
+    values!(I8, U8, I16, U16, I32, U32, I64, U64, F32, F64)
 }
 
 fn vtu(output: &mut impl Write, dataset: &Dataset) -> io::Result<()> {
@@ -85,36 +112,9 @@ fn vtu(output: &mut impl Write, dataset: &Dataset) -> io::Result<()> {
         dataset.points.len(),
         dataset.cells.types.len()
     )?;
-    for (association, tag) in [
-        (Association::Point, "PointData"),
-        (Association::Cell, "CellData"),
-    ] {
-        writeln!(output, "<{tag}>")?;
-        for field in dataset
-            .fields
-            .iter()
-            .filter(|field| field.association == association)
-        {
-            let name = quick_xml::escape::escape(&field.name);
-            writeln!(
-                output,
-                "<DataArray type=\"{}\" Name=\"{name}\" NumberOfComponents=\"{}\" format=\"ascii\">",
-                vtk_type(field.values.dtype()),
-                field.components
-            )?;
-            field_values(output, &field.values)?;
-            writeln!(output, "</DataArray>")?;
-        }
-        writeln!(output, "</{tag}>")?;
-    }
-    writeln!(
-        output,
-        "<Points><DataArray type=\"Float64\" NumberOfComponents=\"3\" format=\"ascii\">"
-    )?;
-    for point in dataset.points.iter() {
-        numbers(output, point)?;
-    }
-    writeln!(output, "</DataArray></Points><Cells>")?;
+    fields(output, dataset, None)?;
+    points(output, dataset)?;
+    writeln!(output, "<Cells>")?;
     for (tag, values) in [
         ("connectivity", &dataset.cells.connectivity),
         ("offsets", &dataset.cells.offsets),
@@ -135,6 +135,112 @@ fn vtu(output: &mut impl Write, dataset: &Dataset) -> io::Result<()> {
         output,
         "</DataArray></Cells></Piece></UnstructuredGrid></VTKFile>"
     )
+}
+
+fn fields(
+    output: &mut impl Write,
+    dataset: &Dataset,
+    cell_order: Option<&[usize]>,
+) -> io::Result<()> {
+    for (association, tag) in [
+        (Association::Point, "PointData"),
+        (Association::Cell, "CellData"),
+    ] {
+        writeln!(output, "<{tag}>")?;
+        for field in dataset
+            .fields
+            .iter()
+            .filter(|field| field.association == association)
+        {
+            let name = quick_xml::escape::escape(&field.name);
+            writeln!(
+                output,
+                "<DataArray type=\"{}\" Name=\"{name}\" NumberOfComponents=\"{}\" format=\"ascii\">",
+                vtk_type(field.values.dtype()),
+                field.components
+            )?;
+            let order = (association == Association::Cell)
+                .then_some(cell_order)
+                .flatten();
+            field_values(output, &field.values, field.components, order)?;
+            writeln!(output, "</DataArray>")?;
+        }
+        writeln!(output, "</{tag}>")?;
+    }
+    Ok(())
+}
+
+fn points(output: &mut impl Write, dataset: &Dataset) -> io::Result<()> {
+    writeln!(
+        output,
+        "<Points><DataArray type=\"Float64\" NumberOfComponents=\"3\" format=\"ascii\">"
+    )?;
+    for point in dataset.points.iter() {
+        numbers(output, point)?;
+    }
+    writeln!(output, "</DataArray></Points>")
+}
+
+fn vtp(output: &mut impl Write, dataset: &Dataset) -> io::Result<()> {
+    let groups = [
+        ("Verts", &[1][..]),
+        ("Lines", &[3, 4][..]),
+        ("Polys", &[5, 9][..]),
+    ]
+    .map(|(tag, kinds)| {
+        let cells: Vec<_> = dataset
+            .cells
+            .types
+            .iter()
+            .enumerate()
+            .filter_map(|(index, kind)| kinds.contains(kind).then_some(index))
+            .collect();
+        (tag, cells)
+    });
+    let order: Vec<_> = groups
+        .iter()
+        .flat_map(|(_, cells)| cells.iter().copied())
+        .collect();
+    writeln!(output, "<?xml version=\"1.0\"?>")?;
+    writeln!(
+        output,
+        "<VTKFile type=\"PolyData\" version=\"1.0\" byte_order=\"LittleEndian\"><PolyData>"
+    )?;
+    writeln!(
+        output,
+        "<Piece NumberOfPoints=\"{}\" NumberOfVerts=\"{}\" NumberOfLines=\"{}\" NumberOfStrips=\"0\" NumberOfPolys=\"{}\">",
+        dataset.points.len(),
+        groups[0].1.len(),
+        groups[1].1.len(),
+        groups[2].1.len()
+    )?;
+    fields(output, dataset, Some(&order))?;
+    points(output, dataset)?;
+    for (tag, cells) in groups {
+        writeln!(
+            output,
+            "<{tag}><DataArray type=\"Int64\" Name=\"connectivity\" format=\"ascii\">"
+        )?;
+        let mut offsets = Vec::with_capacity(cells.len());
+        let mut offset = 0;
+        for index in cells {
+            let from = index.checked_sub(1).map_or(0, |i| dataset.cells.offsets[i]);
+            let to = dataset.cells.offsets[index];
+            numbers(
+                output,
+                &dataset.cells.connectivity[from as usize..to as usize],
+            )?;
+            offset += to - from;
+            offsets.push(offset);
+        }
+        writeln!(
+            output,
+            "</DataArray><DataArray type=\"Int64\" Name=\"offsets\" format=\"ascii\">"
+        )?;
+        numbers(output, &offsets)?;
+        writeln!(output, "</DataArray></{tag}>")?;
+    }
+    writeln!(output, "</Piece></PolyData></VTKFile>")
 }
 
 fn stl(output: &mut impl Write, dataset: &Dataset) -> io::Result<()> {
