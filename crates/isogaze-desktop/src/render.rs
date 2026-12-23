@@ -9,6 +9,8 @@
 
 use std::{collections::HashMap, sync::Arc};
 
+mod colors;
+pub use colors::{ColorDomain, ColorMap, ColorStop, ColorTransfer, RangeMode, field_unit};
 mod contour;
 mod cut;
 
@@ -86,24 +88,6 @@ impl VectorDisplay {
             Self::X => "Component X",
             Self::Y => "Component Y",
             Self::Z => "Component Z",
-        }
-    }
-}
-
-/// Perceptually uniform and color-vision-friendly color maps (`docs/visualization/viewport.md`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ColorMap {
-    Viridis,
-    Cividis,
-    Coolwarm,
-}
-
-impl ColorMap {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Viridis => "Viridis (Perceptual)",
-            Self::Cividis => "Cividis (CVD-safe)",
-            Self::Coolwarm => "Coolwarm (Diverging)",
         }
     }
 }
@@ -344,7 +328,8 @@ pub struct RenderSnapshot {
     pub active_field: Option<(Association, String)>,
     pub field_stats: Option<FieldStats>,
     pub vector_display: VectorDisplay,
-    pub colormap: ColorMap,
+    pub color_transfer: ColorTransfer,
+    pub color_domain: ColorDomain,
     pub triangles: Vec<RenderTri>,
     first_contour_triangle: usize,
     hides_skin: bool,
@@ -367,7 +352,7 @@ impl RenderSnapshot {
         quality: RenderQuality,
         active_field: Option<(Association, String)>,
         vector_display: VectorDisplay,
-        colormap: ColorMap,
+        color_transfer: impl Into<ColorTransfer>,
         show_velocity_glyphs: bool,
     ) -> Arc<Self> {
         let bounds = dataset_bounds(&dataset).unwrap_or(DatasetBounds {
@@ -398,6 +383,15 @@ impl RenderSnapshot {
             .as_ref()
             .and_then(|(assoc, name)| dataset.field(*assoc, name));
         let stats = field_ref.map(|f| field_stats(f, vector_display));
+        let color_transfer = color_transfer.into();
+        let data_range = stats
+            .as_ref()
+            .filter(|stats| stats.finite_count > 0)
+            .map(|stats| [stats.min, stats.max]);
+        let visible_range = field_ref
+            .filter(|_| color_transfer.range_mode == RangeMode::Visible)
+            .and_then(|field| visible_range(&dataset, field, vector_display, stride));
+        let color_domain = color_transfer.domain(data_range, visible_range);
 
         let to_rel = |pt: [f64; 3]| -> [f32; 3] {
             [
@@ -447,9 +441,9 @@ impl RenderSnapshot {
             let cell_type = dataset.cells.types[cell_idx];
 
             let color = match (field_ref, &stats) {
-                (Some(f), Some(st)) => {
+                (Some(f), Some(_)) => {
                     let val = cell_display_scalar(f, cell_idx, verts, vector_display);
-                    map_scalar_color(val, st.min, st.max, colormap)
+                    color_transfer.lookup(val, color_domain)
                 }
                 _ => [155, 175, 198],
             };
@@ -521,7 +515,7 @@ impl RenderSnapshot {
                     ];
                     for face in HEX_FACES {
                         let face_color = match (field_ref, &stats) {
-                            (Some(f), Some(st)) if f.association == Association::Point => {
+                            (Some(f), Some(_)) if f.association == Association::Point => {
                                 let face_pts = [
                                     verts[face[0]],
                                     verts[face[1]],
@@ -529,7 +523,7 @@ impl RenderSnapshot {
                                     verts[face[3]],
                                 ];
                                 let val = average_point_scalar(f, &face_pts, vector_display);
-                                map_scalar_color(val, st.min, st.max, colormap)
+                                color_transfer.lookup(val, color_domain)
                             }
                             _ => color,
                         };
@@ -729,7 +723,8 @@ impl RenderSnapshot {
             active_field: resolved_field_key,
             field_stats: stats,
             vector_display,
-            colormap,
+            color_transfer,
+            color_domain,
             first_contour_triangle: triangles.len(),
             hides_skin: false,
             triangles,
@@ -741,6 +736,43 @@ impl RenderSnapshot {
             estimated_bytes,
         })
     }
+
+    pub fn scalar_color(&self, value: f64) -> [u8; 3] {
+        self.color_transfer.lookup(value, self.color_domain)
+    }
+}
+
+fn visible_range(
+    dataset: &Dataset,
+    field: &Field,
+    display: VectorDisplay,
+    stride: usize,
+) -> Option<[f64; 2]> {
+    let mut range = [f64::INFINITY, f64::NEG_INFINITY];
+    let mut include = |index| {
+        let value = evaluate_tuple_scalar(field, index, display);
+        if value.is_finite() {
+            range[0] = range[0].min(value);
+            range[1] = range[1].max(value);
+        }
+    };
+    for cell in (0..dataset.cells.types.len()).step_by(stride) {
+        match field.association {
+            Association::Cell => include(cell),
+            Association::Point => {
+                let start = if cell == 0 {
+                    0
+                } else {
+                    dataset.cells.offsets[cell - 1] as usize
+                };
+                let end = dataset.cells.offsets[cell] as usize;
+                for &index in &dataset.cells.connectivity[start..end] {
+                    include(index as usize);
+                }
+            }
+        }
+    }
+    range[0].is_finite().then_some(range)
 }
 
 fn select_vector_field<'a>(dataset: &'a Dataset, active: Option<&'a Field>) -> Option<&'a Field> {
@@ -882,50 +914,16 @@ fn mesh_edge(vertices: [usize; 2]) -> RenderEdge {
     }
 }
 
-/// Maps `val` into `[min, max]` with perceptually ordered color stops; NaN/Inf render magenta.
+#[cfg(test)]
 pub fn map_scalar_color(val: f64, min: f64, max: f64, colormap: ColorMap) -> [u8; 3] {
-    if !val.is_finite() {
-        return [255, 0, 220];
-    }
-    let span = max - min;
-    let t = if !span.is_finite() || span.abs() < 1e-12 {
-        0.5
-    } else {
-        ((val - min) / span).clamp(0.0, 1.0)
-    };
-    let stops: [[f64; 3]; 5] = match colormap {
-        ColorMap::Viridis => [
-            [68.0, 1.0, 84.0],
-            [59.0, 82.0, 139.0],
-            [33.0, 145.0, 140.0],
-            [94.0, 201.0, 98.0],
-            [253.0, 231.0, 37.0],
-        ],
-        ColorMap::Cividis => [
-            [0.0, 34.0, 78.0],
-            [65.0, 77.0, 107.0],
-            [125.0, 124.0, 120.0],
-            [190.0, 175.0, 111.0],
-            [253.0, 231.0, 55.0],
-        ],
-        ColorMap::Coolwarm => [
-            [59.0, 76.0, 192.0],
-            [124.0, 159.0, 249.0],
-            [221.0, 221.0, 221.0],
-            [244.0, 152.0, 122.0],
-            [180.0, 4.0, 38.0],
-        ],
-    };
-    let scaled = t * 4.0;
-    let idx = (scaled.floor() as usize).min(3);
-    let frac = scaled - idx as f64;
-    let a = stops[idx];
-    let b = stops[idx + 1];
-    [
-        (a[0] + (b[0] - a[0]) * frac).round() as u8,
-        (a[1] + (b[1] - a[1]) * frac).round() as u8,
-        (a[2] + (b[2] - a[2]) * frac).round() as u8,
-    ]
+    ColorTransfer::from(colormap).lookup(
+        val,
+        ColorDomain {
+            range: [min, max],
+            log: false,
+            message: None,
+        },
+    )
 }
 
 /// Quantitative pick readout resolved from exact `f64` dataset arrays (never from display RGB).

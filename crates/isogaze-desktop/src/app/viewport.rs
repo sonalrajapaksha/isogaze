@@ -64,18 +64,7 @@ impl DesktopTabViewer<'_> {
                 label_accesskit_node(ctx, vec_resp.id, "Vector component");
             }
 
-            let cm_resp = egui::ComboBox::from_id_salt("colormap_combo")
-                .selected_text(self.colormap.label())
-                .show_ui(ui, |ui| {
-                    for cm in [ColorMap::Viridis, ColorMap::Cividis, ColorMap::Coolwarm] {
-                        if ui.selectable_value(self.colormap, cm, cm.label()).changed() {
-                            self.actions.rebuild_snapshot = true;
-                        }
-                    }
-                })
-                .response;
-            label_accesskit_node(ctx, cm_resp.id, "Color map");
-            self.a11y.colormap_combo_node = describe_accesskit_node(ctx, cm_resp.id);
+            self.ui_color_controls(ui, ctx);
 
             let rep_resp = egui::ComboBox::from_id_salt("rep_combo")
                 .selected_text(self.representation.label())
@@ -175,10 +164,7 @@ impl DesktopTabViewer<'_> {
                     ui.colored_label(palette.accent, "Constant range");
                 }
                 if stats.non_finite_count > 0 {
-                    ui.colored_label(
-                        palette.fault,
-                        format!("NaN/Inf={} (magenta)", stats.non_finite_count),
-                    );
+                    ui.colored_label(palette.fault, format!("NaN/Inf={}", stats.non_finite_count));
                 }
             }
         });
@@ -218,13 +204,26 @@ impl DesktopTabViewer<'_> {
                 painter.text(
                     origin + egui::vec2(10.0, 19.0),
                     egui::Align2::LEFT_TOP,
-                    format!("{:?} values, unit unknown", stats.association),
+                    format!(
+                        "{} · {}",
+                        if snap.color_domain.log {
+                            "Log"
+                        } else {
+                            "Linear"
+                        },
+                        crate::render::field_unit(&stats.field_name).unwrap_or(
+                            match stats.association {
+                                Association::Point => "Point values",
+                                Association::Cell => "Cell values",
+                            }
+                        )
+                    ),
                     font.clone(),
                     palette.secondary,
                 );
                 for index in 0..24 {
-                    let t = index as f64 / 24.0;
-                    let rgb = map_scalar_color(t, 0.0, 1.0, snap.colormap);
+                    let t = index as f64 / 23.0;
+                    let rgb = snap.scalar_color(snap.color_domain.value(t));
                     let start = left + width * index as f32 / 24.0;
                     painter.rect_filled(
                         egui::Rect::from_min_size(
@@ -235,7 +234,6 @@ impl DesktopTabViewer<'_> {
                         egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]),
                     );
                 }
-                let range = stats.max - stats.min;
                 let pick = self
                     .last_pick
                     .as_ref()
@@ -249,12 +247,13 @@ impl DesktopTabViewer<'_> {
                     egui::pos2(left, origin.y + 47.0),
                     egui::vec2(width, 24.0),
                 );
-                let labels = crate::review_text::range_labels(stats.min, stats.max);
+                let [min, max] = snap.color_domain.range;
+                let labels = crate::review_text::range_labels(min, max);
                 Calibration::new(
                     1,
                     10,
-                    pick.filter(|_| range > 0.0)
-                        .map(|value| ((value - stats.min) / range) as f32)
+                    pick.filter(|_| min < max)
+                        .map(|value| snap.color_domain.fraction(value) as f32)
                         .unwrap_or(f32::NAN),
                 )
                 .paint(&painter, axis, palette, &[&labels[0], &labels[1]], font);
