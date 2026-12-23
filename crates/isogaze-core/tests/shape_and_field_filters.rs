@@ -1,7 +1,7 @@
 mod support;
 
 use isogaze_core::{
-    Association, CellBlock, Dataset, Field, NumericBuffer,
+    Association, CellBlock, Dataset, NumericBuffer,
     execution::{ExecutionOutput, FilterResult, estimate_graph_peak_bytes, execute_graph},
     graph::{CancellationToken, GraphRevision, Node, NodeId, Operation},
     operators::{
@@ -221,23 +221,6 @@ fn surfaces_and_lines_are_clipped_and_an_empty_result_is_valid() {
         assert!(nothing.cells.types.is_empty());
         assert_eq!(nothing.fields.len(), mesh.fields.len());
     }
-}
-
-fn add_field(
-    mesh: &Dataset,
-    name: &str,
-    association: Association,
-    components: usize,
-    values: Vec<f64>,
-) -> Dataset {
-    let mut fields = mesh.fields.to_vec();
-    fields.push(Field {
-        name: name.into(),
-        association,
-        components,
-        values: NumericBuffer::F64(values.into()),
-    });
-    Dataset::new(1, mesh.points.to_vec(), mesh.cells.clone(), fields).unwrap()
 }
 
 const FLOW: [[f64; 3]; 3] = [[2.0, -1.0, 0.5], [3.0, 1.5, -2.0], [0.25, 4.0, -0.5]];

@@ -292,6 +292,9 @@ fn split(
         parents: Vec::new(),
         above: Vec::new(),
     };
+    for point in 0..dataset.points.len() as u64 {
+        splitter.mesh.point(Blend::vertex(point));
+    }
     for cell in 0..dataset.cells.types.len() {
         keep_going(cell, stop)?;
         splitter.add(
@@ -300,8 +303,10 @@ fn split(
             cell,
         );
     }
+    let pieces = splitter.mesh.into_dataset(dataset)?;
+    let every_piece: Vec<usize> = (0..pieces.cells.types.len()).collect();
     Ok(Split {
-        dataset: splitter.mesh.into_dataset(dataset)?,
+        dataset: extract_cells(&pieces, &every_piece)?,
         parents: splitter.parents,
         above: splitter.above,
     })
