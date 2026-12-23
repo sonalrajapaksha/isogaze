@@ -55,13 +55,17 @@ pub(crate) fn filters_json(outputs: &WorkflowOutputs) -> String {
 }
 
 pub(crate) fn print_node_vtu(outputs: &WorkflowOutputs, node: u64) -> Result<(), CliError> {
-    let output = outputs
-        .filters
-        .get(&NodeId(node))
-        .ok_or_else(|| CliError::invalid(format!("node {node} has no output")))?;
-    let dataset = output
-        .dataset()
-        .ok_or_else(|| CliError::invalid(format!("node {node} has no mesh to write")))?;
+    let dataset = match node {
+        2 => Some(&outputs.surface.dataset),
+        3 => Some(&outputs.slice.dataset),
+        4 => Some(&outputs.contour.dataset),
+        5 => Some(&outputs.threshold.dataset),
+        _ => outputs
+            .filters
+            .get(&NodeId(node))
+            .and_then(ExecutionOutput::dataset),
+    }
+    .ok_or_else(|| CliError::invalid(format!("node {node} has no mesh to write")))?;
     let mut stdout = BufWriter::new(std::io::stdout().lock());
     write_vtu(&mut stdout, dataset)
         .and_then(|()| stdout.flush())
