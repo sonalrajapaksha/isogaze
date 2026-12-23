@@ -1926,6 +1926,7 @@ impl DesktopApp {
                         "step2_reference_fixture: {}",
                         file_label(channel_path)
                     ));
+                    self.take_baseline();
                     self.open_path(channel_path.to_path_buf(), Duration::ZERO);
                 }
                 self.smoke_step = 25;
