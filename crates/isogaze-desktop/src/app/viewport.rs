@@ -296,9 +296,6 @@ impl DesktopTabViewer<'_> {
                 ui.painter_at(resp.rect)
                     .circle_stroke(position, 7.0, (2.0, palette.accent));
             }
-            if let Some(snapshot) = self.render_snapshot {
-                self.paint_temporal_flow(ui, resp.rect, snapshot);
-            }
             let [width, height] = tex.size;
             if width >= 80 && height >= 80 {
                 let (_, axes) = crate::render::axis_markers(

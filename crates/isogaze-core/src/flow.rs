@@ -1,3 +1,4 @@
+mod geometry;
 mod graph;
 mod integrator;
 mod locator;
@@ -8,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::{Association, CellBlock, DataError, Dataset, Field, NumericBuffer};
+pub use geometry::{TraceDisplay, trace_geometry_at};
 pub(crate) use graph::{execute_streamlines, streamline_peak_bytes};
 use integrator::integrate;
 pub use locator::{CellLocator, CellSample, Point};

@@ -398,3 +398,40 @@ fn graph_chains_streamlines_and_preserves_cell_fields() {
     );
     assert!(budget.used().memory > 0);
 }
+
+#[test]
+fn temporal_geometry_returns_points_and_lines_at_requested_time() {
+    use isogaze_core::flow::{Trace, TraceDisplay, TracePoint, trace_geometry_at};
+    let trace = |start: f64, end: f64| Trace {
+        seed: [0.0; 3],
+        points: [start, end]
+            .into_iter()
+            .map(|time| TracePoint {
+                position: [time - start, 0.0, 0.0],
+                time,
+                speed: 1.0,
+            })
+            .collect(),
+        backward_stop: None,
+        forward_stop: Some(StopReason::LeftMesh),
+    };
+    let releases = vec![
+        vec![trace(0.0, 2.0)],
+        vec![trace(0.5, 1.25)],
+        vec![trace(1.0, 2.5)],
+    ];
+    let particles = trace_geometry_at(1, &releases, 1.5, TraceDisplay::Particles).unwrap();
+    assert_eq!(&*particles.cells.types, &[1]);
+    assert_eq!(&*particles.points, &[[1.5, 0.0, 0.0]]);
+    let path = trace_geometry_at(1, &releases, 1.5, TraceDisplay::Pathlines).unwrap();
+    assert_eq!(&*path.cells.types, &[4, 1]);
+    assert_eq!(
+        &*path.points,
+        &[[0.0, 0.0, 0.0], [1.5, 0.0, 0.0], [1.5, 0.0, 0.0]]
+    );
+    let streak = trace_geometry_at(1, &releases, 1.5, TraceDisplay::Streaklines).unwrap();
+    assert_eq!(&*streak.cells.types, &[1, 1]);
+    assert_eq!(&*streak.points, &[[1.5, 0.0, 0.0], [0.5, 0.0, 0.0]]);
+    let exited = trace_geometry_at(1, &releases, 2.25, TraceDisplay::Particles).unwrap();
+    assert!(exited.points.is_empty());
+}

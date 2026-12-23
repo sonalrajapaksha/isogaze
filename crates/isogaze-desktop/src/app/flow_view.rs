@@ -4,20 +4,12 @@ use std::sync::{
 };
 
 use isogaze_core::{
-    flow::{FlowFrame, Seeds, TemporalFlow, Trace, TraceOptions},
+    flow::{FlowFrame, Seeds, TemporalFlow, Trace, TraceDisplay, TraceOptions, trace_geometry_at},
     graph::CancellationToken,
     resources::{Lease, Resources},
 };
 
 use super::*;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum Display {
-    #[default]
-    Particles,
-    Pathlines,
-    Streaklines,
-}
 
 struct Traces {
     by_release: Vec<Vec<Trace>>,
@@ -28,7 +20,7 @@ type TraceJob = (CancellationToken, Receiver<Result<Traces, String>>);
 
 #[derive(Default)]
 pub(super) struct FlowView {
-    mode: Display,
+    mode: TraceDisplay,
     series: Weak<TimeSeries>,
     velocity: Option<(Association, String)>,
     job: Option<TraceJob>,
@@ -49,12 +41,34 @@ impl FlowView {
         }
     }
 
-    fn poll(&mut self) {
+    pub(super) fn displayed_geometry(
+        &self,
+        time: Option<f64>,
+        series: Option<&Arc<TimeSeries>>,
+        generation: u64,
+    ) -> Option<Dataset> {
+        let time = time?;
+        let series = series?;
+        if !Weak::ptr_eq(&self.series, &Arc::downgrade(series)) {
+            return None;
+        }
+        let geometry = trace_geometry_at(
+            generation,
+            &self.traces.as_ref()?.by_release,
+            time,
+            self.mode,
+        )
+        .ok()?;
+        (!geometry.cells.types.is_empty()).then_some(geometry)
+    }
+
+    fn poll(&mut self) -> bool {
         if let Some((_, receiver)) = &self.job {
             match receiver.try_recv() {
                 Ok(Ok(traces)) => {
                     self.traces = Some(traces);
                     self.job = None;
+                    return true;
                 }
                 Ok(Err(error)) => {
                     self.message = error;
@@ -67,6 +81,7 @@ impl FlowView {
                 Err(TryRecvError::Empty) => {}
             }
         }
+        false
     }
 }
 
@@ -85,7 +100,7 @@ impl DesktopTabViewer<'_> {
             state.velocity = None;
             state.series = series_key;
         }
-        state.poll();
+        self.actions.rebuild_snapshot |= state.poll();
         ui.menu_button("Temporal flow", |ui| {
             let velocity_fields = &series.frames[0].dataset.fields;
             let choices = velocity_fields.iter().filter(|field| field.components == 3);
@@ -113,11 +128,17 @@ impl DesktopTabViewer<'_> {
                     }
                 });
             let prior_mode = state.mode;
-            ui.radio_value(&mut state.mode, Display::Particles, "Massless particles");
-            ui.radio_value(&mut state.mode, Display::Pathlines, "Pathlines");
-            ui.radio_value(&mut state.mode, Display::Streaklines, "Streaklines");
+            ui.radio_value(
+                &mut state.mode,
+                TraceDisplay::Particles,
+                "Massless particles",
+            );
+            ui.radio_value(&mut state.mode, TraceDisplay::Pathlines, "Pathlines");
+            ui.radio_value(&mut state.mode, TraceDisplay::Streaklines, "Streaklines");
+            self.actions.rebuild_snapshot |= state.mode != prior_mode;
             if state.mode != prior_mode
-                && (state.mode == Display::Streaklines || prior_mode == Display::Streaklines)
+                && (state.mode == TraceDisplay::Streaklines
+                    || prior_mode == TraceDisplay::Streaklines)
             {
                 state.cancel();
                 state.traces = None;
@@ -137,6 +158,7 @@ impl DesktopTabViewer<'_> {
             {
                 state.message.clear();
                 state.traces = None;
+                self.actions.rebuild_snapshot = true;
                 let (tx, rx) = mpsc::channel();
                 let token = CancellationToken::default();
                 let cancelled = token.clone();
@@ -170,7 +192,11 @@ impl DesktopTabViewer<'_> {
                                 "temporal flow cell locators",
                             )
                             .map_err(|e| e.to_string())?;
-                        let release_count = if mode == Display::Streaklines { 20 } else { 1 };
+                        let release_count = if mode == TraceDisplay::Streaklines {
+                            20
+                        } else {
+                            1
+                        };
                         let options = TraceOptions::default();
                         let memory = 36
                             * release_count as u64
@@ -226,66 +252,11 @@ impl DesktopTabViewer<'_> {
             }
             if state.traces.is_some() && ui.button("Clear particles").clicked() {
                 state.traces = None;
+                self.actions.rebuild_snapshot = true;
             }
             if !state.message.is_empty() {
                 ui.label(&state.message);
             }
         });
-    }
-
-    pub(super) fn paint_temporal_flow(
-        &self,
-        ui: &egui::Ui,
-        rect: egui::Rect,
-        snapshot: &RenderSnapshot,
-    ) {
-        let state = &*self.flow_view;
-        let (Some(traces), Some(time)) = (&state.traces, self.time_display.displayed_time) else {
-            return;
-        };
-        let project =
-            crate::render::world_projection(self.camera, snapshot, [rect.width(), rect.height()]);
-        let screen = |point| project(point).map(|[x, y]| rect.min + egui::vec2(x, y));
-        let painter = ui.painter_at(rect);
-        let palette = super::chrome::panel_palette(ui);
-        let color = palette.accent;
-        match state.mode {
-            Display::Particles | Display::Pathlines => {
-                for trace in &traces.by_release[0] {
-                    let position = trace.position_at(time).and_then(screen);
-                    if state.mode == Display::Pathlines {
-                        let mut last = None;
-                        for point in trace.points.iter().take_while(|point| point.time <= time) {
-                            let next = screen(point.position);
-                            if let (Some(a), Some(b)) = (last, next) {
-                                painter.line_segment([a, b], (1.5, color));
-                            }
-                            last = next;
-                        }
-                        if let (Some(a), Some(b)) = (last, position) {
-                            painter.line_segment([a, b], (1.5, color));
-                        }
-                    }
-                    if let Some(position) = position {
-                        painter.circle_filled(position, 3.0, color);
-                    }
-                }
-            }
-            Display::Streaklines => {
-                for seed in 0..traces.by_release[0].len() {
-                    let mut last = None;
-                    for release in &traces.by_release {
-                        let next = release[seed].position_at(time).and_then(screen);
-                        if let Some(b) = next {
-                            if let Some(a) = last {
-                                painter.line_segment([a, b], (1.5, color));
-                            }
-                            painter.circle_filled(b, 2.0, color);
-                        }
-                        last = next;
-                    }
-                }
-            }
-        }
     }
 }

@@ -30,6 +30,7 @@ impl RenderSnapshot {
             return self;
         }
         let mut snapshot = Arc::unwrap_or_clone(self);
+        let previous_segments = snapshot.overlay_edges.len();
         let is_cut = outputs
             .values()
             .any(|output| matches!(output, ExecutionOutput::Slice(slice) if !slice.is_empty()))
@@ -37,30 +38,66 @@ impl RenderSnapshot {
                 .overlay_edges
                 .iter()
                 .all(|segment| segment.color != super::SLICE_OUTLINE);
-        if see_inside && !snapshot.hides_skin && !is_cut {
-            let source_cells = &snapshot.dataset.cells.types;
-            snapshot
-                .triangles
-                .retain(|triangle| !is_solid(source_cells[triangle.source_cell_id as usize]));
-            snapshot
-                .points
-                .retain(|point| !is_solid(source_cells[point.source_cell_id as usize]));
-            snapshot.first_contour_triangle = snapshot.triangles.len();
-            snapshot.hides_skin = true;
-            let origin = snapshot.origin_f64;
-            for edge in outline.of(&snapshot.dataset) {
-                let [a, b] = edge.map(|id| relative(snapshot.dataset.points[id as usize], origin));
-                snapshot.overlay_edges.push(RenderSegment {
+        if see_inside && !is_cut {
+            snapshot.hide_flow_skin(outline);
+        }
+        for trace in traces {
+            snapshot.collect_streamlines(trace);
+        }
+        snapshot.estimated_bytes +=
+            (snapshot.overlay_edges.len() - previous_segments) * size_of::<RenderSegment>();
+        Arc::new(snapshot)
+    }
+
+    pub fn with_temporal_flow(
+        self: Arc<Self>,
+        geometry: Arc<Dataset>,
+        outline: &mut OutlineCache,
+        see_inside: bool,
+    ) -> Arc<Self> {
+        let mut snapshot = Arc::unwrap_or_clone(self);
+        if see_inside {
+            snapshot.hide_flow_skin(outline);
+        }
+        let mut style = crate::Style::solid([238, 170, 44]);
+        style.lines = crate::LineLook::Pixels(2.0);
+        Arc::new(snapshot)
+            .with_layer(geometry, style)
+            .expect("temporal flow uses a valid solid style")
+    }
+
+    fn hide_flow_skin(&mut self, outline: &mut OutlineCache) {
+        if !self.hides_skin {
+            let source_cells = &self.dataset.cells.types;
+            let solid = |cell: u64| {
+                source_cells
+                    .get(cell as usize)
+                    .is_some_and(|kind| is_solid(*kind))
+            };
+            let end_of_base = self.first_contour_triangle;
+            let mut index = 0;
+            let mut kept_base = 0;
+            self.triangles.retain(|triangle| {
+                let base = index < end_of_base;
+                index += 1;
+                let keep = !base || triangle.layer != 0 || !solid(triangle.source_cell_id);
+                kept_base += usize::from(base && keep);
+                keep
+            });
+            self.points
+                .retain(|point| point.layer != 0 || !solid(point.source_cell_id));
+            self.first_contour_triangle = kept_base;
+            self.hides_skin = true;
+            let origin = self.origin_f64;
+            for edge in outline.of(&self.dataset) {
+                let [a, b] = edge.map(|id| relative(self.dataset.points[id as usize], origin));
+                self.overlay_edges.push(RenderSegment {
                     a,
                     b,
                     color: MODEL_OUTLINE,
                 });
             }
         }
-        for trace in traces {
-            snapshot.collect_streamlines(trace);
-        }
-        Arc::new(snapshot)
     }
 
     fn collect_streamlines(&mut self, trace: &Dataset) {
@@ -105,4 +142,58 @@ impl RenderSnapshot {
 
 fn relative(point: [f64; 3], origin: [f64; 3]) -> [f32; 3] {
     std::array::from_fn(|i| (point[i] - origin[i]) as f32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        Camera, ColorMap, Framebuffer, RenderQuality, RepresentationMode, VectorDisplay,
+        render_snapshot,
+    };
+    use isogaze_core::{CellBlock, synthetic::unit_cube_pressure};
+
+    #[test]
+    fn temporal_geometry_renders_on_the_model_outline() {
+        let model = Arc::new(unit_cube_pressure(1).unwrap());
+        let snapshot = RenderSnapshot::build(
+            model,
+            None,
+            1,
+            RenderQuality::Exact,
+            None,
+            VectorDisplay::Magnitude,
+            ColorMap::Viridis,
+            false,
+        );
+        let path = Arc::new(
+            Dataset::new(
+                1,
+                vec![[0.2, 0.5, 0.5], [0.8, 0.5, 0.5]],
+                CellBlock {
+                    types: vec![4, 1].into(),
+                    offsets: vec![2, 3].into(),
+                    connectivity: vec![0, 1, 1].into(),
+                },
+                Vec::new(),
+            )
+            .unwrap(),
+        );
+        let snapshot = snapshot.with_temporal_flow(path, &mut OutlineCache::default(), true);
+        assert!(snapshot.hides_skin);
+        assert_eq!(snapshot.layers.len(), 1);
+        let mut framebuffer = Framebuffer::new(160, 120);
+        render_snapshot(
+            &snapshot,
+            &Camera::default(),
+            RepresentationMode::Surface,
+            &mut framebuffer,
+        );
+        assert!(
+            framebuffer
+                .rgb
+                .chunks_exact(3)
+                .any(|pixel| pixel == [238, 170, 44])
+        );
+    }
 }

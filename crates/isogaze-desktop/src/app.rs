@@ -1180,6 +1180,25 @@ impl DesktopApp {
             }
             None => snap,
         };
+        let snap = if let Some(geometry) = self.flow_view.displayed_geometry(
+            self.time.display_state().displayed_time,
+            self.time.series(),
+            snap.source_generation,
+        ) {
+            let cut_open = self.cut_open
+                && outs.is_some_and(|outputs| {
+                    outputs.values().any(
+                    |output| matches!(output, ExecutionOutput::Slice(slice) if !slice.is_empty()),
+                )
+                });
+            snap.with_temporal_flow(
+                Arc::new(geometry),
+                &mut self.outline_cache,
+                self.streamlines_inside && !cut_open,
+            )
+        } else {
+            snap
+        };
         self.active_field = snap.active_field.clone();
         self.render_snapshot = Some(snap);
         self.last_pick = None;
