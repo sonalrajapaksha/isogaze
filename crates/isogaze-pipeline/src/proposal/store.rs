@@ -12,7 +12,7 @@ use crate::{
     pipeline::resolve,
 };
 use isogaze_core::{
-    journal::require_settled,
+    journal::settle_pending_edit,
     project_lock::ProjectLock,
     sidecar::{open_regular, read_regular, require_regular_or_missing, sync_directory},
 };
@@ -274,7 +274,7 @@ impl ProposalStore {
             |audit| {
                 let decision = decision(engineer, reason)?;
                 let project = ProjectLock::try_acquire(&self.manifest)?;
-                require_settled(project.project_path())?;
+                settle_pending_edit(project.project_path())?;
                 let _running = self.lock()?;
                 let _writing = self.writing()?;
                 self.recover_exclusively()?;

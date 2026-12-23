@@ -66,6 +66,24 @@ pub fn require_regular_or_missing(path: &Path) -> io::Result<()> {
     }
 }
 
+pub fn keep_copy(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+    let mut number = 1;
+    loop {
+        let copy = numbered(path, number);
+        match read_regular(&copy, bytes.len() as u64) {
+            Ok(Some(kept)) if kept == bytes => return Ok(copy),
+            Ok(Some(_)) => {}
+            Err(error) if error.kind() == io::ErrorKind::FileTooLarge => {}
+            Err(error) => return Err(error),
+            Ok(None) => match write_new(&copy, bytes) {
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                written => return written.map(|()| copy),
+            },
+        }
+        number += 1;
+    }
+}
+
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
@@ -108,6 +126,29 @@ pub fn sync_directory(directory: &Path) -> io::Result<()> {
 #[cfg(not(unix))]
 pub fn sync_directory(_: &Path) -> io::Result<()> {
     Ok(())
+}
+
+fn numbered(path: &Path, number: u32) -> PathBuf {
+    if number == 1 {
+        return path.to_path_buf();
+    }
+    let mut name = path.file_stem().unwrap_or_default().to_owned();
+    name.push(format!("-{number}"));
+    if let Some(extension) = path.extension() {
+        name.push(".");
+        name.push(extension);
+    }
+    path.with_file_name(name)
+}
+
+fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    written.inspect_err(|_| {
+        let _ = fs::remove_file(path);
+    })?;
+    sync_directory(path.parent().unwrap_or(Path::new(".")))
 }
 
 fn create_temporary(parent: &Path, path: &Path) -> io::Result<(PathBuf, File)> {

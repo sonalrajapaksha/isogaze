@@ -4,12 +4,12 @@ use std::path::{Component, Path, PathBuf};
 
 use isogaze_core::journal::{
     JournalError, RecoveryResult, append_relink, checkpoint_atomic, journal_path_for,
-    recover_journal, require_settled,
+    recover_journal, settle_pending_edit,
 };
 use isogaze_core::project::{
     PreviewProject, ProjectError, portable_relative_source_path, sha256_file,
 };
-use isogaze_core::project_lock::{ProjectLock, ProjectLockError};
+use isogaze_core::project_lock::{ProjectLock, ProjectLockError, resolve_project_path};
 use isogaze_core::relink::{
     RelinkDecision, RelinkError, find_relink_candidates, relink_preview_source,
 };
@@ -163,8 +163,9 @@ pub fn safe_open_pipeline_project(
     project_path: impl AsRef<Path>,
     options: &SafeOpenOptions,
 ) -> Result<PipelineSafeOpenReport, PipelineDurabilityError> {
-    let project_path = project_path.as_ref();
     let core = safe_open(project_path, options)?;
+    let project_path = core.project_path.clone();
+    let project_path = project_path.as_path();
     let mut usable_parts = core.usable_parts.clone();
     let mut blocked_parts = core.blocked_parts.clone();
     let mut warnings = core.warnings.clone();
@@ -462,7 +463,7 @@ pub fn relink_pipeline_input(
         ));
     }
 
-    require_settled(project_path)?;
+    settle_pending_edit(project_path)?;
     finish_interrupted_approvals(project_path)?;
     let raw = fs::read_to_string(project_path).map_err(|source| PipelineDurabilityError::Io {
         path: project_path.to_path_buf(),
@@ -665,11 +666,11 @@ pub fn recover_pipeline_project(
     project_path: impl AsRef<Path>,
     extra_staging_roots: &[PathBuf],
 ) -> Result<PipelineRecoveryReport, PipelineDurabilityError> {
-    let project_path = project_path.as_ref();
-    if !journal_path_for(project_path).exists() {
-        require_project(project_path)?;
+    let project_path = resolve_project_path(project_path.as_ref());
+    if !journal_path_for(&project_path).exists() {
+        require_project(&project_path)?;
     }
-    let lock = ProjectLock::try_acquire(project_path)?;
+    let lock = ProjectLock::try_acquire(&project_path)?;
     let project_path = lock.project_path();
     let journal = recover_journal(project_path)?;
     let finished_approvals = finish_interrupted_approvals(project_path)?;

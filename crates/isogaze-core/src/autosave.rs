@@ -8,7 +8,7 @@ use thiserror::Error;
 
 use crate::journal::MAX_JOURNAL_BYTES;
 use crate::project::{PreviewProject, ProjectError, sha256_bytes};
-use crate::project_lock::unix_timestamp_ms;
+use crate::project_lock::{resolve_project_path, unix_timestamp_ms};
 use crate::sidecar::{read_regular, replace_regular};
 
 pub const AUTOSAVE_VERSION: u32 = 1;
@@ -73,6 +73,7 @@ impl AutosaveSession {
                 max_ms: MAX_AUTOSAVE_INTERVAL.as_millis(),
             });
         }
+        let project_path = resolve_project_path(&project_path);
         let base_manifest_sha256 = current_manifest_sha256(&project_path).unwrap_or_default();
         Ok(Self {
             project_path,

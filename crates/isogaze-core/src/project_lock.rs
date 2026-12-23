@@ -62,7 +62,16 @@ impl ProjectLock {
                 source,
             })?;
         }
-        let project_path = resolved(project_path);
+        let project_path = resolve_project_path(project_path);
+        if project_path.is_symlink() {
+            return Err(ProjectLockError::Io {
+                path: project_path,
+                source: io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "the link to the project leads to no file",
+                ),
+            });
+        }
         let path = Self::path_for(&project_path);
         let writer = open_to_write(&path)?;
         match writer.try_lock() {
@@ -93,7 +102,7 @@ impl ProjectLock {
     }
 
     pub fn inspect(project_path: &Path) -> Result<LockState, ProjectLockError> {
-        let path = Self::holder_path_for(&resolved(project_path));
+        let path = Self::holder_path_for(&resolve_project_path(project_path));
         let holder = match open_regular(OpenOptions::new().read(true), &path) {
             Ok(holder) => holder,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -137,7 +146,7 @@ pub(crate) fn beside(project_path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(path)
 }
 
-fn resolved(project_path: &Path) -> PathBuf {
+pub fn resolve_project_path(project_path: &Path) -> PathBuf {
     if let Ok(path) = project_path.canonicalize() {
         return path;
     }

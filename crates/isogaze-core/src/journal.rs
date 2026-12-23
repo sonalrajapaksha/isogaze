@@ -7,7 +7,7 @@ use thiserror::Error;
 
 use crate::project::{PreviewProject, ProjectError, sha256_bytes};
 use crate::project_lock::{ProjectLock, beside, unix_timestamp_ms};
-use crate::sidecar::{open_regular, read_regular, replace_regular};
+use crate::sidecar::{keep_copy, open_regular, read_regular, replace_regular};
 
 pub const MAX_JOURNAL_BYTES: u64 = 16 * 1024 * 1024;
 pub const MAX_RETAINED_HISTORY: usize = 32;
@@ -141,7 +141,7 @@ pub struct ManifestUpdate<'a> {
 
 impl<'a> ManifestUpdate<'a> {
     pub fn begin(lock: &'a ProjectLock) -> Result<Self, JournalError> {
-        require_settled(lock.project_path())?;
+        settle_pending_edit(lock.project_path())?;
         let prior_snapshot_saved = save_prior_snapshot_if_present(lock.project_path())?;
         Ok(Self {
             prior_snapshot_saved,
@@ -150,7 +150,7 @@ impl<'a> ManifestUpdate<'a> {
     }
 
     pub fn resume(lock: &'a ProjectLock) -> Result<Self, JournalError> {
-        require_settled(lock.project_path())?;
+        settle_pending_edit(lock.project_path())?;
         Ok(Self {
             project_path: lock.project_path(),
             base_manifest_sha256: current_manifest_sha256(lock.project_path())?,
@@ -159,32 +159,28 @@ impl<'a> ManifestUpdate<'a> {
     }
 
     pub fn commit(self) -> Result<CheckpointResult, JournalError> {
-        let raw = fs::read_to_string(self.project_path).map_err(|source| JournalError::Io {
-            path: self.project_path.to_path_buf(),
-            source,
-        })?;
-        append_checkpoint(
+        checkpoint_stored_manifest(
             self.project_path,
-            &PreviewProject::from_json(&raw)?,
             self.base_manifest_sha256,
             self.prior_snapshot_saved,
         )
     }
 }
 
-pub fn require_settled(project_path: &Path) -> Result<(), JournalError> {
+pub fn settle_pending_edit(project_path: &Path) -> Result<(), JournalError> {
     let replay = replay_journal(project_path)?;
     require_complete(&replay)?;
     let latest = replay
         .entries
         .last()
         .filter(|_| replay.uncheckpointed_count > 0);
-    match latest {
-        Some(latest) if current_manifest_sha256(project_path)? != latest.manifest_sha256 => {
-            Err(JournalError::PendingEdit)
-        }
-        _ => Ok(()),
+    let Some(latest) = latest else {
+        return Ok(());
+    };
+    if current_manifest_sha256(project_path)? != latest.manifest_sha256 {
+        return Err(JournalError::PendingEdit);
     }
+    checkpoint_stored_manifest(project_path, latest.base_manifest_sha256.clone(), false).map(|_| ())
 }
 
 fn require_complete(replay: &ReplayOutcome) -> Result<(), JournalError> {
@@ -244,6 +240,23 @@ pub fn checkpoint_atomic(
     let prior_snapshot_saved = save_prior_snapshot_if_present(project_path)?;
     project.save_atomic(project_path)?;
     append_checkpoint(project_path, project, base_sha, prior_snapshot_saved)
+}
+
+fn checkpoint_stored_manifest(
+    project_path: &Path,
+    base_manifest_sha256: String,
+    prior_snapshot_saved: bool,
+) -> Result<CheckpointResult, JournalError> {
+    let raw = fs::read_to_string(project_path).map_err(|source| JournalError::Io {
+        path: project_path.to_path_buf(),
+        source,
+    })?;
+    append_checkpoint(
+        project_path,
+        &PreviewProject::from_json(&raw)?,
+        base_manifest_sha256,
+        prior_snapshot_saved,
+    )
 }
 
 fn append_checkpoint(
@@ -323,16 +336,20 @@ pub fn recover_journal(project_path: &Path) -> Result<RecoveryResult, JournalErr
     let mut manifest_restored = false;
     let mut manifest_conflict = None;
     let mut damaged_manifest = None;
+    let mut settled = false;
+    let found_sha256 = manifest.sha256();
     match (manifest, &replay.latest_project, replay.entries.last()) {
         (StoredManifest::Valid(disk_sha), Some(latest), Some(latest_entry))
-            if replay.uncheckpointed_count > 0 && disk_sha != latest_entry.manifest_sha256 =>
+            if replay.uncheckpointed_count > 0 =>
         {
             let expected_base = replay
                 .entries
                 .iter()
                 .find(|entry| entry.sequence > replay.checkpoint_sequence)
                 .map_or("", |entry| entry.base_manifest_sha256.as_str());
-            if disk_sha == expected_base {
+            if disk_sha == latest_entry.manifest_sha256 {
+                settled = true;
+            } else if disk_sha == expected_base {
                 save_prior_snapshot_if_present(project_path)?;
                 latest.save_atomic(project_path)?;
                 manifest_restored = true;
@@ -350,11 +367,9 @@ pub fn recover_journal(project_path: &Path) -> Result<RecoveryResult, JournalErr
             manifest_restored = true;
         }
         (StoredManifest::Damaged { bytes, .. }, Some(latest), _) => {
-            let kept = damaged_manifest_path_for(project_path);
-            replace_regular(&kept, &bytes).map_err(|source| JournalError::Io {
-                path: kept.clone(),
-                source,
-            })?;
+            let name = damaged_manifest_path_for(project_path);
+            let kept = keep_copy(&name, &bytes)
+                .map_err(|source| JournalError::Io { path: name, source })?;
             latest.save_atomic(project_path)?;
             manifest_restored = true;
             damaged_manifest = Some(kept);
@@ -366,6 +381,10 @@ pub fn recover_journal(project_path: &Path) -> Result<RecoveryResult, JournalErr
             });
         }
         (StoredManifest::Damaged { error, .. }, None, _) => return Err(error.into()),
+    }
+
+    if manifest_restored || settled {
+        checkpoint_stored_manifest(project_path, found_sha256, false)?;
     }
 
     Ok(RecoveryResult {
@@ -396,6 +415,15 @@ enum StoredManifest {
     Valid(String),
 }
 
+impl StoredManifest {
+    fn sha256(&self) -> String {
+        match self {
+            Self::Valid(sha256) => sha256.clone(),
+            Self::Missing | Self::Damaged { .. } => String::new(),
+        }
+    }
+}
+
 fn read_manifest(project_path: &Path) -> Result<StoredManifest, JournalError> {
     let bytes = match fs::read(project_path) {
         Ok(bytes) => bytes,
@@ -419,10 +447,7 @@ fn read_manifest(project_path: &Path) -> Result<StoredManifest, JournalError> {
 }
 
 fn current_manifest_sha256(project_path: &Path) -> Result<String, JournalError> {
-    Ok(match read_manifest(project_path)? {
-        StoredManifest::Valid(sha256) => sha256,
-        StoredManifest::Missing | StoredManifest::Damaged { .. } => String::new(),
-    })
+    read_manifest(project_path).map(|manifest| manifest.sha256())
 }
 
 fn append_entry(

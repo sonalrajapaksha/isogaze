@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use isogaze_core::autosave::{AutosaveError, discard_autosave, inspect_autosave, load_autosave};
 use isogaze_core::journal::{JournalError, checkpoint_atomic};
 use isogaze_core::project::PreviewProject;
-use isogaze_core::project_lock::{LockState, ProjectLock, ProjectLockError};
+use isogaze_core::project_lock::{LockState, ProjectLock, ProjectLockError, resolve_project_path};
 use isogaze_core::relink::RelinkDecision;
 use isogaze_core::safe_open::{InputResolution, SafeOpenOptions};
 use isogaze_pipeline::{
@@ -215,7 +215,8 @@ fn autosave_cmd(args: &[String]) -> Result<(), CliError> {
     let Some((path, rest)) = args.split_first() else {
         return Err(CliError::invalid(PROJECT_USAGE));
     };
-    let project_path = Path::new(path);
+    let project_path = resolve_project_path(Path::new(path));
+    let project_path = project_path.as_path();
     match rest {
         [flag] if flag == "--status" => {
             let status = inspect_autosave(project_path).map_err(from_autosave)?;

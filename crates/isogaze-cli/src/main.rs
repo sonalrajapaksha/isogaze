@@ -4,8 +4,8 @@ mod proposal;
 
 use durability::{from_journal, from_lock};
 use isogaze_core::{
-    journal::{ManifestUpdate, checkpoint_atomic},
-    project_lock::ProjectLock,
+    journal::{ManifestUpdate, checkpoint_atomic, settle_pending_edit},
+    project_lock::{ProjectLock, resolve_project_path},
 };
 use std::fs::File;
 use std::io::BufReader;
@@ -1483,8 +1483,9 @@ fn save_project(args: &[String]) -> Result<(), CliError> {
         i += 1;
     }
 
-    let out_path =
-        out_path.ok_or_else(|| CliError::invalid("save-project requires --out <path>"))?;
+    let out_path = resolve_project_path(
+        &out_path.ok_or_else(|| CliError::invalid("save-project requires --out <path>"))?,
+    );
     let budgets = product_budgets()?;
     let (source, _admission) =
         open_source_admitted(source_path, &budgets).map_err(CliError::from_workflow)?;
@@ -1551,8 +1552,9 @@ fn save_project(args: &[String]) -> Result<(), CliError> {
         project.history_field = f;
     }
 
-    let _lock = ProjectLock::try_acquire(&out_path).map_err(from_lock)?;
-    checkpoint_atomic(&out_path, &project).map_err(from_journal)?;
+    let lock = ProjectLock::try_acquire(&out_path).map_err(from_lock)?;
+    settle_pending_edit(lock.project_path()).map_err(from_journal)?;
+    checkpoint_atomic(lock.project_path(), &project).map_err(from_journal)?;
     println!(
         r#"{{"status":"saved","project_path":"{}","schema_version":{},"source_path":"{}","source_kind":"{}","source_sha256":"{}","selected_frame_index":{},"selected_time":{},"quality":"{}"}}"#,
         json_escape(&out_path.display().to_string()),
