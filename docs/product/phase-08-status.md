@@ -287,6 +287,9 @@ The review of `main...7b97b40` found these defects in the agent and the pipeline
 | --- | --- | --- |
 | Medium | `verify_run` lost a finished report if another program held the project lock at that moment | It waits up to 3 seconds, then returns the report marked as not stored |
 | Medium | A moved mesh request or case always counted as changed, and accepting it removed the stored solver results | A completed run records the SHA-256 of both files, and relink compares with it. Without a proven SHA-256 it still asks, and says why |
+| Low | A mesh request that moved to a directory with another geometry of the same name counted as unchanged | Relink also compares the geometry at the new place. If it differs or is missing, it asks |
+| Low | `solve_run` returned `complete: true` if the project could not store its report | It returns `complete: false` with the warning |
+| Low | During an interrupted approval, safe-open could show the version from before the approval as a match | Such a version does not match |
 
 ### B11 soak run
 

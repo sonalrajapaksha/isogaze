@@ -40,7 +40,9 @@ After `isogaze run` takes the lock, it replaces that report with an `unfinished-
 
 `isogaze project relink` keeps the stored stages only if the linked file has the same content as the file it replaces. If the old file is missing, Isogaze compares with the stage store: with the copy in `geometry/`, or with the SHA-256 in `inputs.json`.
 
-`inputs.json` counts only while `record.json` is the one it names, so a later partial run or a removed stage makes it invalid. A SHA-256 from before an approved proposal does not count either. A project from an older version has no `inputs.json` until its next completed run.
+`inputs.json` counts only while `record.json` is the one it names, so a later partial run or a removed stage makes it invalid. A SHA-256 from before an approved proposal does not count either, even if the approval was interrupted. A project from an older version has no `inputs.json` until its next completed run.
+
+A mesh request names its geometry relative to its own directory. Relink therefore also compares the geometry at the new place with the copy in `geometry/`, or with the geometry beside the old request if there is no accepted copy. If the geometry differs or is missing, the mesh request counts as changed, even if its own content is the same.
 
 Without a proven SHA-256, relink says so, does not link the file and exits with 6. With `--accept-changed` it links the file and removes the stages that the input affects.
 

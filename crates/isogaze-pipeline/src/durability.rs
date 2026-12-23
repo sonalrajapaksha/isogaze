@@ -166,6 +166,11 @@ pub enum PipelineDurabilityError {
         observed: String,
         affected_stages: Vec<StageName>,
     },
+    #[error("{difference}. Explicit decision required, affecting {affected_stages:?}")]
+    GeometryChangedRequiresDecision {
+        difference: String,
+        affected_stages: Vec<StageName>,
+    },
     #[error("{source}. {}", finished.join(". "))]
     AfterFinishedApproval {
         finished: Vec<String>,
@@ -489,7 +494,7 @@ pub fn relink_pipeline_input(
         .collect();
     match relink_settled_input(project_path, input, candidate_path, decision) {
         Ok(outcome) => Ok(PipelineRelinkOutcome {
-            warnings: finished,
+            warnings: finished.into_iter().chain(outcome.warnings).collect(),
             ..outcome
         }),
         Err(error) if finished.is_empty() => Err(error),
@@ -568,6 +573,25 @@ fn relink_settled_input(
                     affected_stages: input.affected_stages().to_vec(),
                 });
             }
+            let geometry_difference = if content_changed {
+                None
+            } else {
+                relinked_geometry_difference(
+                    project_path,
+                    &store_path,
+                    &old_file,
+                    &project_dir.join(&new_rel),
+                )
+            };
+            if let Some(difference) = &geometry_difference
+                && decision == RelinkDecision::RequireMatchingFingerprint
+            {
+                return Err(PipelineDurabilityError::GeometryChangedRequiresDecision {
+                    difference: difference.clone(),
+                    affected_stages: input.affected_stages().to_vec(),
+                });
+            }
+            let content_changed = content_changed || geometry_difference.is_some();
             document.mesh = PathBuf::from(&new_rel);
             let updated_json = serde_json::to_string(&document)
                 .map_err(|err| PipelineDurabilityError::InvalidPipeline(err.to_string()))?;
@@ -590,7 +614,7 @@ fn relink_settled_input(
                 observed_sha256,
                 content_changed,
                 invalidated_stages,
-                warnings: Vec::new(),
+                warnings: geometry_difference.into_iter().collect(),
             })
         }
         PipelineInputKind::CaseDocument => {
@@ -869,6 +893,50 @@ fn accepted_input_sha256(
 fn was_replaced_by_approval(project_path: &Path, document: DesignDocument, sha256: &str) -> bool {
     ProposalStore::new(project_path)
         .is_ok_and(|proposals| proposals.replaced_after(document, sha256))
+}
+
+fn relinked_geometry_difference(
+    project_path: &Path,
+    store_path: &Path,
+    old_mesh: &Path,
+    new_mesh: &Path,
+) -> Option<String> {
+    let request = fs::read(new_mesh)
+        .map_err(|error| error.to_string())
+        .and_then(|bytes| {
+            serde_json::from_slice::<MeshRequest>(&bytes).map_err(|error| error.to_string())
+        });
+    let geometry = match request {
+        Ok(request) => request.geometry,
+        Err(error) => {
+            return Some(format!(
+                "the geometry of mesh request {} cannot be compared: {error}",
+                new_mesh.display()
+            ));
+        }
+    };
+    let beside = |mesh: &Path| mesh.with_file_name(&geometry);
+    let linked = beside(new_mesh);
+    let old_mesh = old_mesh
+        .canonicalize()
+        .unwrap_or_else(|_| old_mesh.to_path_buf());
+    let expected = accepted_geometry_sha256(project_path, store_path, &geometry)
+        .or_else(|| sha256_file(beside(&old_mesh)).ok());
+    match (sha256_file(&linked), expected) {
+        (Ok(observed), Some(expected)) if observed == expected => None,
+        (Ok(observed), Some(expected)) => Some(format!(
+            "the mesh request did not change, but its geometry is now {}, which has other content (expected {expected}, observed {observed})",
+            linked.display()
+        )),
+        (Ok(_), None) => Some(format!(
+            "the mesh request did not change, but its geometry is now {}, and the previous geometry is not available to compare",
+            linked.display()
+        )),
+        (Err(error), _) => Some(format!(
+            "the mesh request did not change, but its geometry {} cannot be read: {error}",
+            linked.display()
+        )),
+    }
 }
 
 fn stored_geometry_sha256(store_path: &Path, geometry_rel: &Path) -> Option<String> {

@@ -409,6 +409,7 @@ fn from_durability(error: PipelineDurabilityError) -> CliError {
     let code = match error {
         PipelineDurabilityError::Lock(ProjectLockError::Locked { .. })
         | PipelineDurabilityError::ContentChangedRequiresDecision { .. }
+        | PipelineDurabilityError::GeometryChangedRequiresDecision { .. }
         | PipelineDurabilityError::Relink(
             isogaze_core::relink::RelinkError::ContentChangedRequiresDecision { .. },
         ) => EXIT_REFUSED,

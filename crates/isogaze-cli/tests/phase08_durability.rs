@@ -360,6 +360,140 @@ fn safe_open_runs_no_external_tools_and_keeps_readable_parts_usable() {
     assert_eq!(unsupported.status.code(), Some(3));
 }
 
+fn store_cantilever_stages(root: &Path, manifest: &Path) -> PathBuf {
+    let store_path = StageStore::path_for(manifest);
+    let store = StageStore::open(&store_path).unwrap();
+    let mut records = Vec::new();
+    for stage in StageName::ALL {
+        let dir_name = match stage {
+            StageName::Geometry => "geometry",
+            StageName::Mesh => "mesh",
+            StageName::Case => "case",
+            StageName::Solve => "solve",
+            StageName::Verify => "verify",
+        };
+        let stage_dir = store_path.join(dir_name);
+        fs::create_dir_all(&stage_dir).unwrap();
+        if stage == StageName::Geometry {
+            fs::copy(
+                root.join("cantilever.step"),
+                stage_dir.join("cantilever.step"),
+            )
+            .unwrap();
+        } else {
+            fs::write(stage_dir.join("marker.txt"), dir_name).unwrap();
+        }
+        let digest = isogaze_core::project::sha256_bytes(dir_name.as_bytes());
+        let file_name = if stage == StageName::Geometry {
+            "cantilever.step"
+        } else {
+            "marker.txt"
+        };
+        let file_sha = isogaze_core::project::sha256_file(stage_dir.join(file_name)).unwrap();
+        let listing = format!("{}:{file_name}:{file_sha}\n", file_name.len());
+        let tree_sha = isogaze_core::project::sha256_bytes(listing.as_bytes());
+        records.push(json!({
+            "stage": dir_name,
+            "signature": digest,
+            "artifact_sha256": tree_sha,
+        }));
+    }
+    fs::write(
+        store_path.join("record.json"),
+        json!({"version": 1, "stages": records}).to_string(),
+    )
+    .unwrap();
+    drop(store);
+    assert_eq!(StageStore::inspect_intact(&store_path).len(), 5);
+    store_path
+}
+
+#[test]
+fn a_moved_mesh_request_keeps_its_results_only_with_the_stored_geometry() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Beside {
+        Same,
+        Other,
+        Nothing,
+    }
+    for old_request_stays in [false, true] {
+        for beside in [Beside::Same, Beside::Other, Beside::Nothing] {
+            let label = format!("{beside:?}, old request stays: {old_request_stays}");
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let manifest =
+                create_pipeline_project(root, "cantilever", Template::LinearCantilever.document());
+            let store_path = store_cantilever_stages(root, &manifest);
+            let digest = |name: &str| isogaze_core::project::sha256_file(root.join(name)).unwrap();
+            fs::write(
+                store_path.join("inputs.json"),
+                json!({
+                    "version": 1,
+                    "record_sha256": digest("project.json.stages/record.json"),
+                    "mesh_request_sha256": digest("mesh.json"),
+                    "case_sha256": digest("case.json"),
+                })
+                .to_string(),
+            )
+            .unwrap();
+            fs::create_dir(root.join("moved")).unwrap();
+            fs::copy(root.join("mesh.json"), root.join("moved/mesh.json")).unwrap();
+            if !old_request_stays {
+                fs::remove_file(root.join("mesh.json")).unwrap();
+            }
+            let mut geometry = fs::read(root.join("cantilever.step")).unwrap();
+            if beside == Beside::Other {
+                geometry.push(b'\n');
+            }
+            if beside != Beside::Nothing {
+                fs::write(root.join("moved/cantilever.step"), geometry).unwrap();
+            }
+            let relink = |options: &[&str]| {
+                Command::new(isogaze_bin())
+                    .args(["project", "relink"])
+                    .arg(&manifest)
+                    .args(["--input", "mesh", "--target"])
+                    .arg(root.join("moved/mesh.json"))
+                    .args(options)
+                    .output()
+                    .unwrap()
+            };
+            let before = fs::read(&manifest).unwrap();
+            let first = relink(&[]);
+            if beside == Beside::Same {
+                assert!(first.status.success(), "{label}: {first:?}");
+                let linked: Value = serde_json::from_slice(&first.stdout).unwrap();
+                assert_eq!(linked["content_changed"], false, "{label}");
+                assert_eq!(linked["invalidated_stages"], json!([]), "{label}");
+                assert_eq!(StageStore::inspect_intact(&store_path).len(), 5, "{label}");
+                continue;
+            }
+            assert_eq!(first.status.code(), Some(6), "{label}: {first:?}");
+            let message = String::from_utf8_lossy(&first.stderr);
+            assert!(message.contains("its geometry"), "{label}: {message}");
+            assert_eq!(fs::read(&manifest).unwrap(), before, "{label}");
+            assert_eq!(StageStore::inspect_intact(&store_path).len(), 5, "{label}");
+
+            let accepted = relink(&["--accept-changed"]);
+            assert!(accepted.status.success(), "{label}: {accepted:?}");
+            let linked: Value = serde_json::from_slice(&accepted.stdout).unwrap();
+            assert_eq!(linked["content_changed"], true, "{label}");
+            assert_eq!(
+                linked["invalidated_stages"],
+                json!(["mesh", "case", "solve", "verify"]),
+                "{label}"
+            );
+            let warnings = linked["warnings"].to_string();
+            assert!(warnings.contains("its geometry"), "{label}: {warnings}");
+            assert_eq!(
+                StageStore::inspect_intact(&store_path),
+                vec![StageName::Geometry],
+                "{label}"
+            );
+        }
+    }
+}
+
 #[test]
 fn relink_requires_decision_on_content_change_and_invalidates_only_affected_stages() {
     let dir = tempfile::tempdir().unwrap();
@@ -369,52 +503,7 @@ fn relink_requires_decision_on_content_change_and_invalidates_only_affected_stag
         Template::LinearCantilever.document(),
     );
 
-    let store_path = StageStore::path_for(&manifest);
-    {
-        let store = StageStore::open(&store_path).unwrap();
-        let mut records = Vec::new();
-        for stage in StageName::ALL {
-            let dir_name = match stage {
-                StageName::Geometry => "geometry",
-                StageName::Mesh => "mesh",
-                StageName::Case => "case",
-                StageName::Solve => "solve",
-                StageName::Verify => "verify",
-            };
-            let stage_dir = store_path.join(dir_name);
-            fs::create_dir_all(&stage_dir).unwrap();
-            if stage == StageName::Geometry {
-                fs::copy(
-                    dir.path().join("cantilever.step"),
-                    stage_dir.join("cantilever.step"),
-                )
-                .unwrap();
-            } else {
-                fs::write(stage_dir.join("marker.txt"), dir_name).unwrap();
-            }
-            let digest = isogaze_core::project::sha256_bytes(dir_name.as_bytes());
-            let file_name = if stage == StageName::Geometry {
-                "cantilever.step"
-            } else {
-                "marker.txt"
-            };
-            let file_sha = isogaze_core::project::sha256_file(stage_dir.join(file_name)).unwrap();
-            let listing = format!("{}:{file_name}:{file_sha}\n", file_name.len());
-            let tree_sha = isogaze_core::project::sha256_bytes(listing.as_bytes());
-            records.push(json!({
-                "stage": dir_name,
-                "signature": digest,
-                "artifact_sha256": tree_sha,
-            }));
-        }
-        fs::write(
-            store_path.join("record.json"),
-            json!({"version": 1, "stages": records}).to_string(),
-        )
-        .unwrap();
-        drop(store);
-    }
-    assert_eq!(StageStore::inspect_intact(&store_path).len(), 5);
+    let store_path = store_cantilever_stages(dir.path(), &manifest);
 
     fs::create_dir(dir.path().join("relocated")).unwrap();
     let moved_vtu = dir.path().join("relocated/cube.vtu");
