@@ -493,6 +493,7 @@ impl PreviewProject {
         });
         let mut extensions = if same_manifest {
             disk.remove("agent_scope");
+            disk.remove(crate::filters::FILTERS_EXTENSION);
             disk
         } else {
             BTreeMap::new()

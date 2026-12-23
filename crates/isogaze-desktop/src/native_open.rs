@@ -309,7 +309,7 @@ mod tests {
             classify_source_path(Path::new("case/result.json")),
             Ok(SourceKind::SolverResult)
         );
-        assert!(classify_source_path(Path::new("case/mesh.cgns")).is_err());
+        assert!(classify_source_path(Path::new("case/mesh.unknown")).is_err());
         assert!(classify_source_path(Path::new("case/noext")).is_err());
     }
 

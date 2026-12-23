@@ -26,7 +26,7 @@ impl DesktopTabViewer<'_> {
             return;
         }
         ui.heading("Linked Plot");
-        ui.label("Interactive charts and brushing are unavailable for this workflow.");
+        ui.label("No workflow history has been computed.");
         if let Some(series) = self.time_series {
             ui.separator();
             ui.strong(format!(

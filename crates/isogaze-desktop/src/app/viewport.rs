@@ -5,8 +5,12 @@ use crate::design::{Calibration, ControlKind, Metrics};
 impl DesktopTabViewer<'_> {
     pub(super) fn ui_viewport(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let palette = panel_palette(ui);
+        let shown = self
+            .render_snapshot
+            .map(|snapshot| &snapshot.dataset)
+            .or(self.active_dataset);
         ui.horizontal_wrapped(|ui| {
-            if let Some(ds) = self.active_dataset {
+            if let Some(ds) = shown {
                 let current_label = self
                     .active_field
                     .as_ref()
@@ -36,7 +40,7 @@ impl DesktopTabViewer<'_> {
                 self.a11y.field_combo_node = describe_accesskit_node(ctx, field_resp.id);
             }
 
-            let active_is_vector = self.active_dataset.is_some_and(|ds| {
+            let active_is_vector = shown.is_some_and(|ds| {
                 self.active_field
                     .as_ref()
                     .and_then(|(a, n)| ds.field(*a, n))

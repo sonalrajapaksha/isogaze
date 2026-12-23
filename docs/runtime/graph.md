@@ -31,6 +31,7 @@ A project file holds the added filters in the optional `filters` object:
 | Key | Content |
 | --- | --- |
 | `nodes` | Filters with an `id` from 7, the `input` node, a `kind` and the parameters of that kind |
+| `inputs` | The input of a standard node (2 to 6) when it is not the source |
 | `hidden` | Nodes that the 3D view does not draw |
 | `removed` | Standard nodes (2 to 6) that the outline does not list |
 

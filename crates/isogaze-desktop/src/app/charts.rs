@@ -42,6 +42,8 @@ type ChartJob = (
     Receiver<Result<Arc<ChartResult>, String>>,
 );
 
+type ExportJob = (CancellationToken, Receiver<Result<String, String>>);
+
 pub(super) struct ChartPanel {
     kind: Kind,
     start: [f64; 3],
@@ -58,7 +60,7 @@ pub(super) struct ChartPanel {
     marker: Option<[f64; 3]>,
     result: Option<Arc<ChartResult>>,
     pending: Option<ChartJob>,
-    exporting: Option<Receiver<Result<String, String>>>,
+    exporting: Option<ExportJob>,
     message: String,
 }
 
@@ -89,6 +91,9 @@ impl Default for ChartPanel {
 impl Drop for ChartPanel {
     fn drop(&mut self) {
         if let Some((cancel, _)) = &self.pending {
+            cancel.cancel();
+        }
+        if let Some((cancel, _)) = &self.exporting {
             cancel.cancel();
         }
     }
@@ -243,7 +248,7 @@ impl ChartPanel {
                 Err(TryRecvError::Empty) => {}
             }
         }
-        if let Some(rx) = &self.exporting {
+        if let Some((_, rx)) = &self.exporting {
             match rx.try_recv() {
                 Ok(Ok(message) | Err(message)) => {
                     self.message = message;
@@ -280,7 +285,9 @@ impl ChartPanel {
         let log_axes = self.log;
         let ctx = ui.ctx().clone();
         let (tx, rx) = mpsc::channel();
-        self.exporting = Some(rx);
+        let token = CancellationToken::default();
+        let cancel = token.clone();
+        self.exporting = Some((token, rx));
         std::thread::spawn(move || {
             let chart = &result.chart;
             let result = (|| {
@@ -310,7 +317,7 @@ impl ChartPanel {
                     },
                     format,
                     path,
-                    &CancellationToken::default(),
+                    &cancel,
                 )
                 .map_err(|e| e.to_string())?;
                 Ok(format!("Saved {}", artifact.path.display()))
@@ -362,6 +369,11 @@ impl DesktopTabViewer<'_> {
                     let label = ui.label("Export path");
                     ui.text_edit_singleline(&mut panel.export_path)
                         .labelled_by(label.id);
+                    if let Some((cancel, _)) = &panel.exporting
+                        && ui.button("Cancel export").clicked()
+                    {
+                        cancel.cancel();
+                    }
                     for format in [ChartFormat::Csv, ChartFormat::Svg, ChartFormat::Png] {
                         let enabled =
                             panel.exporting.is_none() && !panel.export_path.trim().is_empty();

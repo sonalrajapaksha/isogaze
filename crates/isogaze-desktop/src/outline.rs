@@ -4,8 +4,9 @@
 //! via `GraphRevision::build`, maintains undo/redo history, and surfaces filter discovery metadata
 //! (`docs/design/workspace.md`, `docs/design/interaction.md`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use isogaze_core::filters::{FIRST_FILTER_ID, FilterChain, STANDARD_IDS, SavedFilter};
 use isogaze_core::graph::{GraphError, GraphRevision, Node, NodeId, Operation};
 use thiserror::Error;
 
@@ -55,7 +56,7 @@ pub const FILTER_CATALOG: &[FilterSpec] = &[
         id: "surface",
         label: "Extract Surface",
         synonyms: "boundary shell faces exterior",
-        allowed_input: "source (canonical hex in Phase 02/03)",
+        allowed_input: "solid or surface cells",
         cost_class: "Low",
         notes: "Extracts outward-oriented boundary faces with exact area.",
     },
@@ -63,15 +64,15 @@ pub const FILTER_CATALOG: &[FilterSpec] = &[
         id: "slice",
         label: "Slice Plane",
         synonyms: "cut cross-section plane clip",
-        allowed_input: "source (1-component Point field on solid cells)",
+        allowed_input: "a point field with one component",
         cost_class: "Medium",
-        notes: "Intersects dataset with dot(normal, x) = offset and interpolates scalar field.",
+        notes: "Cuts solids into polygons and surfaces into lines where dot(normal, x) = offset.",
     },
     FilterSpec {
         id: "contour",
         label: "Isosurface Contour",
         synonyms: "iso isosurface level set",
-        allowed_input: "source (1-component Point field on solid cells)",
+        allowed_input: "a point field with one component",
         cost_class: "Medium",
         notes: "Finds the surface where the field has one value. Exact for a linear field.",
     },
@@ -79,7 +80,7 @@ pub const FILTER_CATALOG: &[FilterSpec] = &[
         id: "threshold",
         label: "Cell Threshold",
         synonyms: "filter range mask cells",
-        allowed_input: "source (1-component scalar Cell field)",
+        allowed_input: "a cell field with one component",
         cost_class: "Low",
         notes: "Selects cells with finite values inside [minimum, maximum].",
     },
@@ -87,9 +88,9 @@ pub const FILTER_CATALOG: &[FilterSpec] = &[
         id: "probe",
         label: "Point Probe",
         synonyms: "sample query xyz inspect",
-        allowed_input: "source (canonical hex in Phase 02/03)",
+        allowed_input: "solid cells",
         cost_class: "Low",
-        notes: "Evaluates exact trilinear point and direct cell field values at xyz.",
+        notes: "Interpolates the point fields at xyz and reads the fields of the cell.",
     },
 ];
 
@@ -122,6 +123,28 @@ pub enum OutlineError {
     IllegalReorder(NodeId),
     #[error("cannot add filter before a dataset source is active")]
     MissingSourceNode,
+    #[error("a filter cannot take its own output, a probe or a filter that depends on it")]
+    IllegalInput,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Draft {
+    nodes: Vec<Node>,
+    hidden: BTreeSet<NodeId>,
+}
+
+pub struct OutlineRow {
+    pub node: Node,
+    pub depth: usize,
+    pub visible: bool,
+}
+
+pub fn replaces_input(operation: &Operation) -> bool {
+    matches!(operation, Operation::Surface | Operation::Threshold { .. })
+}
+
+pub fn gives_dataset(operation: &Operation) -> bool {
+    !matches!(operation, Operation::Probe { .. })
 }
 
 /// Editable pipeline DAG with undo/redo and draft/committed separation.
@@ -132,8 +155,9 @@ pub struct PipelineOutline {
     next_node_id: u64,
     next_revision: u64,
     selected_node: Option<NodeId>,
-    undo_stack: Vec<Vec<Node>>,
-    redo_stack: Vec<Vec<Node>>,
+    hidden: BTreeSet<NodeId>,
+    undo_stack: Vec<Draft>,
+    redo_stack: Vec<Draft>,
     node_statuses: BTreeMap<NodeId, NodeStatus>,
     last_validation_error: Option<String>,
     in_flight_revision: Option<u64>,
@@ -150,9 +174,10 @@ impl PipelineOutline {
         Self {
             draft_nodes: Vec::new(),
             committed_revision: None,
-            next_node_id: 2,
+            next_node_id: FIRST_FILTER_ID,
             next_revision: 1,
             selected_node: None,
+            hidden: BTreeSet::new(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             node_statuses: BTreeMap::new(),
@@ -194,7 +219,7 @@ impl PipelineOutline {
     pub fn replace_draft_nodes(&mut self, nodes: Vec<Node>) {
         self.push_undo();
         let max_id = nodes.iter().map(|n| n.id.0).max().unwrap_or(1);
-        self.next_node_id = max_id.saturating_add(1).max(2);
+        self.next_node_id = max_id.saturating_add(1).max(FIRST_FILTER_ID);
         self.draft_nodes = nodes;
         self.selected_node = self.draft_nodes.first().map(|n| n.id);
         self.node_statuses.clear();
@@ -267,20 +292,165 @@ impl PipelineOutline {
         }
     }
 
-    /// Appends a new filter connected to the active source node.
     pub fn add_filter(&mut self, operation: Operation) -> Result<NodeId, OutlineError> {
-        let source_id = self
-            .source_node_id()
+        let input = self
+            .input_for_new_filter()
             .ok_or(OutlineError::MissingSourceNode)?;
         let id = NodeId(self.next_node_id);
         self.next_node_id += 1;
-        let node = Node {
+        let hides = replaces_input(&operation);
+        self.add_node(Node {
             id,
             operation,
-            inputs: vec![source_id],
-        };
-        self.add_node(node)?;
+            inputs: vec![input],
+        })?;
+        if hides {
+            self.hidden.insert(input);
+        }
         Ok(id)
+    }
+
+    pub fn input_for_new_filter(&self) -> Option<NodeId> {
+        let node = self.selected_node_ref();
+        match node {
+            Some(node) if gives_dataset(&node.operation) => Some(node.id),
+            Some(node) => node.inputs.first().copied(),
+            None => self.source_node_id(),
+        }
+    }
+
+    fn node(&self, id: NodeId) -> Option<&Node> {
+        self.draft_nodes.iter().find(|node| node.id == id)
+    }
+
+    pub fn input_of(&self, id: NodeId) -> Option<NodeId> {
+        self.node(id)?.inputs.first().copied()
+    }
+
+    fn comes_from(&self, id: NodeId, ancestor: NodeId) -> bool {
+        let mut current = Some(id);
+        for _ in 0..=self.draft_nodes.len() {
+            match current {
+                Some(node) if node == ancestor => return true,
+                Some(node) => current = self.input_of(node),
+                None => return false,
+            }
+        }
+        false
+    }
+
+    pub fn possible_inputs(&self, id: NodeId) -> Vec<&Node> {
+        self.draft_nodes
+            .iter()
+            .filter(|node| gives_dataset(&node.operation) && !self.comes_from(node.id, id))
+            .collect()
+    }
+
+    pub fn set_input(&mut self, id: NodeId, input: NodeId) -> Result<(), OutlineError> {
+        let mut node = self
+            .node(id)
+            .cloned()
+            .ok_or(OutlineError::NodeNotFound(id))?;
+        if !self.possible_inputs(id).iter().any(|node| node.id == input) {
+            return Err(OutlineError::IllegalInput);
+        }
+        node.inputs = vec![input];
+        self.update_node(node)
+    }
+
+    pub fn is_visible(&self, id: NodeId) -> bool {
+        !self.hidden.contains(&id)
+    }
+
+    pub fn set_visible(&mut self, id: NodeId, visible: bool) {
+        if self.node(id).is_none() || self.is_visible(id) == visible {
+            return;
+        }
+        self.push_undo();
+        if visible {
+            self.hidden.remove(&id);
+        } else {
+            self.hidden.insert(id);
+        }
+    }
+
+    pub fn rows(&self) -> Vec<OutlineRow> {
+        let mut rows = Vec::with_capacity(self.draft_nodes.len());
+        let mut waiting: Vec<(&Node, usize)> = self
+            .draft_nodes
+            .iter()
+            .rev()
+            .filter(|node| node.inputs.is_empty())
+            .map(|node| (node, 0))
+            .collect();
+        while let Some((node, depth)) = waiting.pop() {
+            rows.push(OutlineRow {
+                node: node.clone(),
+                depth,
+                visible: self.is_visible(node.id),
+            });
+            waiting.extend(
+                self.draft_nodes
+                    .iter()
+                    .rev()
+                    .filter(|child| child.inputs.first() == Some(&node.id))
+                    .map(|child| (child, depth + 1)),
+            );
+        }
+        rows
+    }
+
+    pub fn saved_filters(&self) -> FilterChain {
+        let filters = self
+            .draft_nodes
+            .iter()
+            .filter(|node| !node.inputs.is_empty());
+        let (standard, added): (Vec<&Node>, Vec<&Node>) =
+            filters.partition(|node| STANDARD_IDS.contains(&node.id.0));
+        FilterChain {
+            nodes: added
+                .iter()
+                .map(|node| SavedFilter {
+                    id: node.id.0,
+                    input: node.inputs[0].0,
+                    operation: node.operation.clone(),
+                })
+                .collect(),
+            inputs: standard
+                .iter()
+                .filter(|node| Some(node.inputs[0]) != self.source_node_id())
+                .map(|node| (node.id.0, node.inputs[0].0))
+                .collect(),
+            hidden: self
+                .draft_nodes
+                .iter()
+                .map(|node| node.id)
+                .filter(|id| !self.is_visible(*id))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .map(|id| id.0)
+                .collect(),
+            removed: STANDARD_IDS
+                .filter(|id| !standard.iter().any(|node| node.id.0 == *id))
+                .collect(),
+        }
+    }
+
+    pub fn restore(&mut self, graph: &GraphRevision, chain: &FilterChain) {
+        let listed: Vec<Node> = graph
+            .nodes()
+            .iter()
+            .filter(|node| !chain.removed.contains(&node.id.0))
+            .cloned()
+            .collect();
+        let listed = GraphRevision::build(graph.revision, listed).unwrap_or_else(|_| graph.clone());
+        let selected = self.selected_node;
+        self.replace_draft_nodes(listed.nodes().to_vec());
+        self.hidden = chain.hidden.iter().copied().map(NodeId).collect();
+        if let Some(id) = selected {
+            self.select_node(id);
+        }
+        self.mark_committed(listed);
     }
 
     /// Appends a caller-constructed node (also used by `03C` hooks) and validates immediately.
@@ -322,10 +492,23 @@ impl PipelineOutline {
             return Err(OutlineError::CannotRemoveSource(id));
         }
         self.push_undo();
-        self.draft_nodes.remove(pos);
+        let removed = self.draft_nodes.remove(pos);
+        let input = removed.inputs.first().copied();
+        for node in &mut self.draft_nodes {
+            if node.inputs.contains(&id) {
+                node.inputs.clone_from(&removed.inputs);
+                self.node_statuses.insert(node.id, NodeStatus::Dirty);
+            }
+        }
+        if !self.hidden.remove(&id)
+            && replaces_input(&removed.operation)
+            && let Some(input) = input
+        {
+            self.hidden.remove(&input);
+        }
         self.node_statuses.remove(&id);
         if self.selected_node == Some(id) {
-            self.selected_node = self.draft_nodes.first().map(|n| n.id);
+            self.selected_node = input;
         }
         self.revalidate_draft();
         Ok(())
@@ -339,12 +522,17 @@ impl PipelineOutline {
         if pos == 0 || matches!(self.draft_nodes[pos].operation, Operation::Source { .. }) {
             return Err(OutlineError::IllegalReorder(id));
         }
-        let target = pos as isize + delta;
-        if target < 1 || target as usize >= self.draft_nodes.len() {
-            return Err(OutlineError::IllegalReorder(id));
-        }
+        let siblings: Vec<usize> = (0..self.draft_nodes.len())
+            .filter(|&index| self.draft_nodes[index].inputs == self.draft_nodes[pos].inputs)
+            .collect();
+        let target = siblings
+            .iter()
+            .position(|&index| index == pos)
+            .and_then(|place| place.checked_add_signed(delta))
+            .and_then(|place| siblings.get(place).copied())
+            .ok_or(OutlineError::IllegalReorder(id))?;
         self.push_undo();
-        self.draft_nodes.swap(pos, target as usize);
+        self.draft_nodes.swap(pos, target);
         self.revalidate_draft();
         Ok(())
     }
@@ -354,8 +542,9 @@ impl PipelineOutline {
         let Some(prev) = self.undo_stack.pop() else {
             return false;
         };
-        self.redo_stack.push(self.draft_nodes.clone());
-        self.draft_nodes = prev;
+        self.redo_stack.push(self.draft());
+        self.draft_nodes = prev.nodes;
+        self.hidden = prev.hidden;
         if let Some(sel) = self.selected_node
             && !self.draft_nodes.iter().any(|n| n.id == sel)
         {
@@ -371,8 +560,9 @@ impl PipelineOutline {
         let Some(next) = self.redo_stack.pop() else {
             return false;
         };
-        self.undo_stack.push(self.draft_nodes.clone());
-        self.draft_nodes = next;
+        self.undo_stack.push(self.draft());
+        self.draft_nodes = next.nodes;
+        self.hidden = next.hidden;
         self.mark_all_draft_dirty();
         self.revalidate_draft();
         true
@@ -382,6 +572,7 @@ impl PipelineOutline {
     pub fn clear_filters(&mut self) {
         self.draft_nodes
             .retain(|n| matches!(n.operation, Operation::Source { .. }));
+        self.hidden.clear();
         self.selected_node = self.draft_nodes.first().map(|n| n.id);
         self.node_statuses.clear();
         for node in &self.draft_nodes {
@@ -462,8 +653,15 @@ impl PipelineOutline {
         }
     }
 
+    fn draft(&self) -> Draft {
+        Draft {
+            nodes: self.draft_nodes.clone(),
+            hidden: self.hidden.clone(),
+        }
+    }
+
     fn push_undo(&mut self) {
-        self.undo_stack.push(self.draft_nodes.clone());
+        self.undo_stack.push(self.draft());
         if self.undo_stack.len() > 64 {
             self.undo_stack.remove(0);
         }
@@ -556,6 +754,7 @@ mod tests {
                 offset: 0.5,
             })
             .unwrap();
+        outline.select_node(NodeId(1));
         let probe_id = outline
             .add_filter(Operation::Probe {
                 point: [0.5, 0.5, 0.5],
@@ -593,5 +792,93 @@ mod tests {
             outline.committed_revision().map(|r| r.revision),
             Some(rev1.revision)
         );
+    }
+
+    fn slice() -> Operation {
+        Operation::Slice {
+            field: "p".into(),
+            normal: [0.0, 0.0, 1.0],
+            offset: 0.5,
+        }
+    }
+
+    fn contour() -> Operation {
+        Operation::Contour {
+            field: "p".into(),
+            value: 1.0,
+        }
+    }
+
+    fn chained() -> (PipelineOutline, [NodeId; 4]) {
+        let mut outline = PipelineOutline::new();
+        outline.sync_source_generation(1);
+        let source = outline.source_node_id().unwrap();
+        let first = outline.add_filter(slice()).unwrap();
+        let second = outline.add_filter(contour()).unwrap();
+        let third = outline.add_filter(Operation::Surface).unwrap();
+        (outline, [source, first, second, third])
+    }
+
+    #[test]
+    fn a_new_filter_takes_the_selected_node_and_a_probe_passes_its_input_on() {
+        let (mut outline, [source, first, second, third]) = chained();
+        let depths: Vec<_> = outline
+            .rows()
+            .iter()
+            .map(|row| (row.node.id, row.depth))
+            .collect();
+        assert_eq!(depths, [(source, 0), (first, 1), (second, 2), (third, 3)]);
+        assert!(!outline.is_visible(second) && outline.is_visible(first));
+        outline.select_node(first);
+        outline
+            .add_filter(Operation::Probe { point: [0.0; 3] })
+            .unwrap();
+        let after_probe = outline.add_filter(contour()).unwrap();
+        assert_eq!(outline.input_of(after_probe), Some(first));
+    }
+
+    #[test]
+    fn an_input_cannot_make_a_circle_and_a_removed_node_hands_its_input_on() {
+        let (mut outline, [source, first, second, third]) = chained();
+        assert_eq!(
+            outline.set_input(first, third),
+            Err(OutlineError::IllegalInput)
+        );
+        let choices: Vec<_> = outline
+            .possible_inputs(second)
+            .iter()
+            .map(|n| n.id)
+            .collect();
+        assert_eq!(choices, [source, first]);
+        outline.remove_node(first).unwrap();
+        assert_eq!(outline.input_of(second), Some(source));
+        outline.remove_node(third).unwrap();
+        assert!(outline.is_visible(second));
+        assert!(outline.undo() && outline.undo());
+        assert_eq!(outline.input_of(second), Some(first));
+        assert!(!outline.is_visible(second));
+        assert!(outline.last_validation_error().is_none());
+    }
+
+    #[test]
+    fn saved_filters_bring_the_same_outline_back() {
+        let (mut outline, [_, first, _, _]) = chained();
+        outline.set_visible(first, false);
+        let saved = outline.saved_filters();
+        assert_eq!(saved.removed, [2, 3, 4, 5, 6]);
+        let text = serde_json::to_string(&saved).unwrap();
+        let read: FilterChain = serde_json::from_str(&text).unwrap();
+        assert_eq!(read, saved);
+        let mut nodes = outline.nodes().to_vec();
+        nodes.push(Node {
+            id: NodeId(2),
+            operation: Operation::Surface,
+            inputs: vec![NodeId(1)],
+        });
+        let graph = GraphRevision::build(4, nodes).unwrap();
+        let mut restored = PipelineOutline::new();
+        restored.restore(&graph, &read);
+        assert_eq!(restored.saved_filters(), saved);
+        assert!(!restored.is_draft_dirty());
     }
 }
