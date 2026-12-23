@@ -481,9 +481,13 @@ impl ChartPanel {
             );
             if self.kind == Kind::Line {
                 coordinates(ui, "End", &mut self.end, pick);
-                let label = ui.label("Samples");
-                ui.add(egui::DragValue::new(&mut self.count).range(2..=16_384))
-                    .labelled_by(label.id);
+                super::model_tree::editable_number_scope(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let label = ui.label("Samples");
+                        ui.add(egui::DragValue::new(&mut self.count).range(2..=16_384))
+                            .labelled_by(label.id);
+                    });
+                });
             } else {
                 ui.horizontal(|ui| {
                     if ui
@@ -584,26 +588,28 @@ impl ChartPanel {
 }
 
 fn coordinates(ui: &mut egui::Ui, name: &str, point: &mut [f64; 3], pick: Option<&PickResult>) {
-    ui.horizontal(|ui| {
-        ui.label(name);
-        for (axis, value) in ["X", "Y", "Z"].into_iter().zip(point.iter_mut()) {
-            let response = ui.add(
-                egui::DragValue::new(value)
-                    .speed(0.01)
-                    .prefix(format!("{axis} ")),
-            );
-            label_accesskit_node(ui.ctx(), response.id, &format!("{name} {axis}"));
-        }
-        if ui
-            .add_enabled(
-                pick.is_some(),
-                egui::Button::new(format!("Use pick for {name}")),
-            )
-            .clicked()
-            && let Some(pick) = pick
-        {
-            *point = pick.world_centroid_f64;
-        }
+    super::model_tree::editable_number_scope(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(name);
+            for (axis, value) in ["X", "Y", "Z"].into_iter().zip(point.iter_mut()) {
+                let response = ui.add(
+                    egui::DragValue::new(value)
+                        .speed(0.01)
+                        .prefix(format!("{axis} ")),
+                );
+                label_accesskit_node(ui.ctx(), response.id, &format!("{name} {axis}"));
+            }
+            if ui
+                .add_enabled(
+                    pick.is_some(),
+                    egui::Button::new(format!("Use pick for {name}")),
+                )
+                .clicked()
+                && let Some(pick) = pick
+            {
+                *point = pick.world_centroid_f64;
+            }
+        });
     });
 }
 

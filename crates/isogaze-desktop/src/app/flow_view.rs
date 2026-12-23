@@ -101,7 +101,7 @@ impl DesktopTabViewer<'_> {
             state.series = series_key;
         }
         self.actions.rebuild_snapshot |= state.poll();
-        ui.menu_button("Temporal flow", |ui| {
+        ui.menu_button("Particle paths", |ui| {
             let velocity_fields = &series.frames[0].dataset.fields;
             let choices = velocity_fields.iter().filter(|field| field.components == 3);
             if state.velocity.is_none() {
