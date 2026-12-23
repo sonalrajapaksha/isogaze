@@ -142,11 +142,9 @@ pub(crate) fn open_chart_split(dock_state: &mut DockState<DockPane>) {
         let node = viewport.node;
         dock_state[surface].split_below(node, 0.62, vec![DockPane::Plot]);
     } else {
-        dock_state.main_surface_mut().split_below(
-            NodeIndex::root(),
-            0.62,
-            vec![DockPane::Plot],
-        );
+        dock_state
+            .main_surface_mut()
+            .split_below(NodeIndex::root(), 0.62, vec![DockPane::Plot]);
     }
 }
 

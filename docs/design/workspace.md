@@ -1,22 +1,32 @@
 # Desktop workspace and screen specifications
 
-[Design system](design-system.md) · [Screen redesign and action inventory](screen-redesign.md) · [Design research](research.md)
+[Design system](design-system.md) · [Layout and workflow wireframes](layouts.md) · [Interaction states and accessibility](interaction.md)
 
 [Master §3](../archive/paraview-alternative-master-spec.md) · UX-01, UX-04, UX-05
 
+## Three work areas
+
+The desktop groups all engineering surfaces into three clear work areas selected from the single top toolbar:
+
+| Work area | Surfaces | Purpose |
+| --- | --- | --- |
+| **Set up** | Project & Run (`PipelineStatus`), Data & Blocks (`Catalog`), Export (`Analysis`) | Configure project inputs, inspect dataset blocks/catalog, run shared workflows, and export exact artifacts. |
+| **Results** (default) | Model tree & Properties (`Pipeline`), 3D Viewport (`Viewport`), optional Chart split (`Plot`) | Inspect results in 3D, add filters, drag slice/clip planes, read key answers, edit color maps, and plot profiles/histories. |
+| **Review** | Verification (`VerificationReport`), Comparison (`IterationComparison`), Agent Review (`AgentReview`) | Review verification evidence, compare iterations, and approve or reject agent proposals. |
+
+In **Results**, the right side is closed by default so the 3D viewport stays as large as possible. Verification, comparison, and agent review can also be opened on the right via the **Evidence** toggle or by clicking the trust status beside the legend.
+
+## Core surfaces
+
 | Surface | Default structure | Interaction and state contract |
 | --- | --- | --- |
-| Start workspace | Open data/project, recent work and templates with visible location | Drag/drop drives the same source picker. Missing recents show Locate or Remove from recents. Project opening enters safe inspection first. |
-| Import | Source and reader, then regions/blocks/time/fields and import summary | Show detected format or an actionable mismatch. Confirm explicit filename-to-time mapping when no physical time metadata exists. Confirm selection before payload work. |
-| Catalog | Search above virtualized hierarchy, selection and visibility controls by row | Expand fetches a page. Scope search and show incomplete indexing. Preserve selection by stable ID across paging and sorting. Separate selection, visibility and lock state. |
-| Canvas | Dockable 3D views, charts and tables with a view toolbar | Indicate active view, link set, stale state and preview quality. Camera modes, reset-to-bounds, linked camera/time/plane/selection and direct picking use explicit controls. |
-| Pipeline | Typed DAG and compact execution outline | Search available filters, explain incompatible inputs, show dirty/running/committed nodes. Keyboard path supports adding, connecting, branching, reordering where legal, and undo. |
-| Inspector | Parameters plus data details and method | Show association, components, counts, dtype, units, frame, actual times, topology generation, valid/missing/NaN/Inf, source metadata and memory. Distinguish stored, computed, interpolated and approximate results. |
-| Time | Physical-time scrubber, index entry, play/step/loop and quality | Separate displayed time, requested time and interpolation mode. Sync link groups only after an explicit alignment choice. |
-| Tasks | Jobs, current stage, cancellation, resources and diagnostics | Show genuine counters when available. Indeterminate state includes current stage. Surface failure, retry, or alternative settings without blocking the workspace. |
-| Export | Target, range/fields/ROI, method/quality, destination and loss review | Require overwrite confirmation. Show the exact output scope and loss details before running, then progress and result locations. |
-| Recovery | Changed and missing input list, relink, report and safe-open mode | Preview candidate identity and mismatches. Keep readable subgraph usable when some nodes cannot resolve. |
+| Top toolbar | Single non-wrapping row: File, Undo/Redo, work areas, common filters, field/component/representation, View menu (standard views & 3D background), Charts toggle, Evidence drawer toggle, Panels menu, Commands | Most-used actions stay one click away; secondary actions live in menus. No second toolbar sits inside the 3D viewport. |
+| Model tree & Properties | Left panel: indented model tree on top with per-item eye visibility toggles and quiet status, selected item's Settings/Details directly below it | Selecting any model or filter updates its properties immediately beside the 3D view. When the model is selected, **Key results** (highest speed, pressure drop, highest stress, max movement with units) appear above color settings; clicking a result marks its 3D location. |
+| Color settings | Compact control inside Properties (never an overlay panel covering the model) | Color map list renders a painted gradient preview next to every map name. Supports Data, Visible, All time, and Custom ranges, reverse, log scale, discrete steps, special colors, custom stops, and JSON sharing. |
+| 3D Viewport & Chart split | Central 3D view with legend, trust line, axes, and 3D slice/clip drag handles; Charts open in a split below | Empty state explains what the view is for and offers **Open…**. Full resolution is the quiet default; preview quality, stale state, and software fallback are labeled explicitly. |
+| Status line & Time bar | One compact bottom status line; time controls appear only when the open dataset has a physical time series | Shows active job progress with Cancel, short file path, preview/stale indicators, and Tasks drawer toggle. Static datasets never show a time bar. |
+| Import & Recovery | Open dialog (drag/drop, path entry, OS picker, workspace fixtures, recents with Locate/Remove) and non-blocking health/recovery notices | Safe inspection first; changed/missing inputs and interrupted saves offer explicit recovery without losing open work. |
 
-Panels can detach, resize, hide, and save layout. Support multiple projects/windows, per-project view layouts, high-DPI scaling, system/light/dark themes and palette navigation. Persist stable view and panel IDs so a removed panel falls back cleanly during migration. Store view-level state with the project and preferences at user scope when the distinction is clear.
+Panels keep their stable IDs (`isogaze.panel.*`), saved layouts, keyboard shortcuts, command search (`Ctrl/Cmd+K`), high-DPI scaling, and Light/Dark/System themes. Default window size is `1280 × 800`, and layouts adapt cleanly at `1024 × 700` and `1728 × 1080`.
 
-For each platform prototype, deliver original annotated layouts at default and constrained window sizes, a keyboard order diagram, and live docking/render/accessibility evidence. Keep the scientific view prominent, place status beside the affected operation, and favor visible labels over icon-only controls for critical commands. Final visual identity, exact tokens and platform framework need Phase 01 evidence and review.
+Earlier design history and pilot notes: [Design research](research.md) · [Screen redesign and action inventory](screen-redesign.md) · [Live review 3](live-review-3.md) · [Proposal session merge](proposal-session-merge.md) · [Stage 2 baseline](stage-2-baseline.md) · [Stage 2 plan](stage-2-plan.md) · [Stage 2 results](stage-2-results.md).

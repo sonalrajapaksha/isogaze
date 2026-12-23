@@ -2,8 +2,8 @@ use eframe::egui;
 use isogaze_core::graph::{Node, NodeId, Operation};
 
 use super::chrome::{panel_palette, ui_control};
-use super::{key_answers, wording};
 use super::*;
+use super::{key_answers, wording};
 use crate::design::{
     Calibration, Control, ControlKind, ControlState, Icon, Metrics, Palette, emphasis_label,
     paint_icon,
@@ -49,10 +49,7 @@ impl DesktopTabViewer<'_> {
                         .labelled_by(label.id);
                     for spec in search_filters(self.filter_search) {
                         if ui_control(ui, spec.label, ControlKind::Quiet, ready)
-                            .on_hover_text(format!(
-                                "{}\nInput: {}",
-                                spec.notes, spec.allowed_input
-                            ))
+                            .on_hover_text(format!("{}\nInput: {}", spec.notes, spec.allowed_input))
                             .clicked()
                         {
                             self.actions.add_filter = Some(spec.id);
@@ -95,7 +92,10 @@ impl DesktopTabViewer<'_> {
                         &nodes_snapshot,
                         source_name.as_deref(),
                     );
-                    let tooltip = wording::clean_node_tooltip(&row.node, self.active_dataset.map(Arc::as_ref));
+                    let tooltip = wording::clean_node_tooltip(
+                        &row.node,
+                        self.active_dataset.map(Arc::as_ref),
+                    );
 
                     let row_h = 26.0;
                     let avail_w = ui.available_width().max(120.0);
@@ -128,10 +128,8 @@ impl DesktopTabViewer<'_> {
                         ui.painter().rect_filled(rect, 3.0, bg);
                     }
                     if is_selected {
-                        let bar = egui::Rect::from_min_size(
-                            rect.min,
-                            egui::vec2(2.0, rect.height()),
-                        );
+                        let bar =
+                            egui::Rect::from_min_size(rect.min, egui::vec2(2.0, rect.height()));
                         ui.painter().rect_filled(bar, 0.0, palette.accent);
                     }
 
@@ -178,7 +176,9 @@ impl DesktopTabViewer<'_> {
                     };
                     let font = egui::TextStyle::Body.resolve(ui.style());
                     let max_text_w = (rect.right() - status_w - text_left - 6.0).max(24.0);
-                    let clipped = ui.painter().layout(title.clone(), font, text_color, max_text_w);
+                    let clipped = ui
+                        .painter()
+                        .layout(title.clone(), font, text_color, max_text_w);
                     ui.painter().galley(
                         egui::pos2(text_left, rect.center().y - clipped.size().y * 0.5),
                         clipped,
@@ -233,7 +233,9 @@ impl DesktopTabViewer<'_> {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui_control(ui, "Remove", ControlKind::Quiet, true)
-                        .on_hover_text("Remove this filter; downstream filters connect to its input")
+                        .on_hover_text(
+                            "Remove this filter; downstream filters connect to its input",
+                        )
                         .clicked()
                     {
                         to_remove = Some(id);
@@ -296,7 +298,9 @@ impl DesktopTabViewer<'_> {
                 InspectorTab::Parameters => {
                     self.ui_selected_settings(ui, &ctx, &nodes_snapshot, source_name.as_deref())
                 }
-                InspectorTab::Data => self.ui_selected_details(ui, &nodes_snapshot, source_name.as_deref()),
+                InspectorTab::Data => {
+                    self.ui_selected_details(ui, &nodes_snapshot, source_name.as_deref())
+                }
             });
     }
 
@@ -344,7 +348,14 @@ impl DesktopTabViewer<'_> {
                     .render_snapshot
                     .map(|s| s.dataset.as_ref())
                     .or(self.active_dataset.map(Arc::as_ref));
-                ui_scalar_field_picker(ui, "slice_field_combo", "Field", field, ds, Association::Point);
+                ui_scalar_field_picker(
+                    ui,
+                    "slice_field_combo",
+                    "Field",
+                    field,
+                    ds,
+                    Association::Point,
+                );
                 ui.horizontal(|ui| {
                     ui.label("Axis");
                     for (label, axis) in [
@@ -383,14 +394,33 @@ impl DesktopTabViewer<'_> {
                 });
                 ui.collapsing("Plane normal", |ui| {
                     ui.horizontal(|ui| {
-                        ui.add(egui::DragValue::new(&mut normal[0]).speed(0.05).prefix("X "));
-                        ui.add(egui::DragValue::new(&mut normal[1]).speed(0.05).prefix("Y "));
-                        ui.add(egui::DragValue::new(&mut normal[2]).speed(0.05).prefix("Z "));
+                        ui.add(
+                            egui::DragValue::new(&mut normal[0])
+                                .speed(0.05)
+                                .prefix("X "),
+                        );
+                        ui.add(
+                            egui::DragValue::new(&mut normal[1])
+                                .speed(0.05)
+                                .prefix("Y "),
+                        );
+                        ui.add(
+                            egui::DragValue::new(&mut normal[2])
+                                .speed(0.05)
+                                .prefix("Z "),
+                        );
                     });
                 });
-                if ui.checkbox(self.cut_open, "Cut open model at slice").changed() {
-                    self.actions.rebuild_snapshot = true;
-                }
+                ui.scope(|ui| {
+                    ui.visuals_mut().widgets.inactive.bg_stroke =
+                        egui::Stroke::new(1.0, palette.edge);
+                    if ui
+                        .checkbox(self.cut_open, "Cut open model at slice")
+                        .changed()
+                    {
+                        self.actions.rebuild_snapshot = true;
+                    }
+                });
                 ui.weak("Drag the arrow handle in the 3D view to slide the plane.");
             }
             Operation::Contour { field, value } => {
@@ -398,7 +428,14 @@ impl DesktopTabViewer<'_> {
                     .render_snapshot
                     .map(|s| s.dataset.as_ref())
                     .or(self.active_dataset.map(Arc::as_ref));
-                ui_scalar_field_picker(ui, "contour_field_combo", "Field", field, ds, Association::Point);
+                ui_scalar_field_picker(
+                    ui,
+                    "contour_field_combo",
+                    "Field",
+                    field,
+                    ds,
+                    Association::Point,
+                );
                 let range = ds
                     .and_then(|d| d.field(Association::Point, field))
                     .map(|f| {
@@ -434,7 +471,14 @@ impl DesktopTabViewer<'_> {
                     .render_snapshot
                     .map(|s| s.dataset.as_ref())
                     .or(self.active_dataset.map(Arc::as_ref));
-                ui_scalar_field_picker(ui, "threshold_field_combo", "Field", field, ds, Association::Cell);
+                ui_scalar_field_picker(
+                    ui,
+                    "threshold_field_combo",
+                    "Field",
+                    field,
+                    ds,
+                    Association::Cell,
+                );
                 let unit = field_unit(field);
                 ui.horizontal(|ui| {
                     ui.label("Min");
@@ -628,7 +672,12 @@ impl DesktopTabViewer<'_> {
             .outline
             .possible_inputs(id)
             .into_iter()
-            .map(|node| (node.id, wording::clean_node_label(node, all_nodes, source_name)))
+            .map(|node| {
+                (
+                    node.id,
+                    wording::clean_node_label(node, all_nodes, source_name),
+                )
+            })
             .collect();
         let shown = choices
             .iter()

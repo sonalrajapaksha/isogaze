@@ -30,7 +30,10 @@ pub(crate) fn field_tooltip(field: &Field) -> String {
     } else {
         format!("{}-component vector", field.components)
     };
-    format!("{} · {association}, {kind}", review_text::clean(&field.name))
+    format!(
+        "{} · {association}, {kind}",
+        review_text::clean(&field.name)
+    )
 }
 
 pub(crate) fn format_number(value: f64) -> String {
@@ -249,10 +252,10 @@ pub(crate) fn node_label_by_id(
     all_nodes: &[Node],
     source_name: Option<&str>,
 ) -> String {
-    all_nodes
-        .iter()
-        .find(|n| n.id == id)
-        .map_or_else(|| "Missing".to_owned(), |n| clean_node_label(n, all_nodes, source_name))
+    all_nodes.iter().find(|n| n.id == id).map_or_else(
+        || "Missing".to_owned(),
+        |n| clean_node_label(n, all_nodes, source_name),
+    )
 }
 
 #[cfg(test)]

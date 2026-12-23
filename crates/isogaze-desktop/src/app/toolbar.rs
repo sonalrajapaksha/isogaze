@@ -1,8 +1,8 @@
 use eframe::egui;
 
 use super::chrome::{panel_palette, ui_control};
-use super::work_areas::{WorkArea, chart_split_open, toggle_chart_split};
 use super::wording;
+use super::work_areas::{WorkArea, chart_split_open, toggle_chart_split};
 use super::*;
 use crate::design::{
     Control, ControlKind, ControlState, Icon, ViewportBackground, display_shortcut, icon_button,
@@ -54,7 +54,10 @@ impl DesktopApp {
                             }
                         }
                         ui.separator();
-                        ui.menu_button("Macros", |ui| self.show_macros(ui));
+                        if ui.button("Macros…").clicked() {
+                            self.toggle_macros();
+                            ui.close();
+                        }
                     });
 
                     let undo_tip = format!("Undo ({})", display_shortcut(&ctx, "Ctrl/Cmd+Z"));
@@ -181,7 +184,9 @@ impl DesktopApp {
                                 state: review_state,
                             })
                             .show_kind(ui, colors, ControlKind::Segment)
-                            .on_hover_text("Open verification, comparison and agent review on the right")
+                            .on_hover_text(
+                                "Open verification, comparison and agent review on the right",
+                            )
                             .clicked()
                             {
                                 self.area_state.right_drawer_open =
@@ -225,23 +230,37 @@ impl DesktopApp {
         };
         ui.separator();
 
-        if icon_label_button(ui, Icon::Slice, "Slice", colors, ControlKind::Quiet, ready_state)
-            .on_hover_text("Cut through the middle of the model")
-            .clicked()
+        if icon_label_button(
+            ui,
+            Icon::Slice,
+            "Slice",
+            colors,
+            ControlKind::Quiet,
+            ready_state,
+        )
+        .on_hover_text("Cut through the middle of the model")
+        .clicked()
         {
             self.add_default_filter("slice");
         }
         if !compact
-            && icon_label_button(ui, Icon::Clip, "Clip", colors, ControlKind::Quiet, ready_state)
-                .on_hover_text("Clip the model by a plane, box, or sphere")
-                .clicked()
+            && icon_label_button(
+                ui,
+                Icon::Clip,
+                "Clip",
+                colors,
+                ControlKind::Quiet,
+                ready_state,
+            )
+            .on_hover_text("Clip the model by a plane, box, or sphere")
+            .clicked()
         {
             self.add_default_filter("clip");
         }
 
         let selected = self.outline.selected_node_ref();
-        let rerun = selected
-            .is_some_and(|node| matches!(node.operation, Operation::Streamlines { .. }));
+        let rerun =
+            selected.is_some_and(|node| matches!(node.operation, Operation::Streamlines { .. }));
         let trace_input = selected
             .and_then(|node| {
                 self.committed_outputs

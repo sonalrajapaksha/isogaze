@@ -39,12 +39,7 @@ pub(crate) fn paint_colormap_bar(
         );
         painter.rect_filled(seg, 0.0, egui::Color32::from_rgb(r, g, b));
     }
-    painter.rect_stroke(
-        rect,
-        2.0,
-        (1.0, palette.divider),
-        egui::StrokeKind::Inside,
-    );
+    painter.rect_stroke(rect, 2.0, (1.0, palette.divider), egui::StrokeKind::Inside);
 }
 
 fn short_preset_name(preset: ColorMap) -> &'static str {
@@ -158,7 +153,8 @@ impl DesktopTabViewer<'_> {
                     && let Some(snapshot) = self.render_snapshot
                 {
                     self.colormap.custom_range = snapshot.color_domain.range;
-                    self.color_editor.set_range_inputs(snapshot.color_domain.range);
+                    self.color_editor
+                        .set_range_inputs(snapshot.color_domain.range);
                 }
             }
         });
@@ -167,9 +163,12 @@ impl DesktopTabViewer<'_> {
             self.color_editor.ui_custom_range_inputs(ui, self.colormap);
         }
 
-        ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut self.colormap.reversed, "Reverse");
-            ui.checkbox(&mut self.colormap.log, "Log scale");
+        ui.scope(|ui| {
+            ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::new(1.0, palette.edge);
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut self.colormap.reversed, "Reverse");
+                ui.checkbox(&mut self.colormap.log, "Log scale");
+            });
         });
 
         ui.horizontal(|ui| {

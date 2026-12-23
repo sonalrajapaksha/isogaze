@@ -79,8 +79,8 @@ mod transport;
 mod viewport;
 mod viewport_raster;
 mod watching;
-mod work_areas;
 mod wording;
+mod work_areas;
 mod workflow_views;
 
 use persistence::{OpeningProject, ProjectSession, UnsavedChoice};
@@ -2616,6 +2616,12 @@ impl eframe::App for DesktopApp {
                             crate::design::Theme::Light
                         };
                         let mut dock_style = theme.dock_style(ui.style());
+                        let clean_two_pane = self.layout_preset == LayoutPreset::Workstation
+                            && self.dock_state.iter_all_tabs().count() == 2;
+                        if clean_two_pane {
+                            dock_style.tab_bar.height = 0.0;
+                            dock_style.tab_bar.hline_color = egui::Color32::TRANSPARENT;
+                        }
                         let folded_bay = self.review_sidebar_fraction.is_some();
                         if folded_bay {
                             dock_style.separator.extra = 20.0;

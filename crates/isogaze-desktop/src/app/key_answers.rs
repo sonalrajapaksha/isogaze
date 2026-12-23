@@ -48,12 +48,22 @@ fn sample_position(dataset: &Dataset, association: Association, index: usize) ->
                     count += 1;
                 }
             }
-            (count > 0).then(|| [sum[0] / count as f64, sum[1] / count as f64, sum[2] / count as f64])
+            (count > 0).then(|| {
+                [
+                    sum[0] / count as f64,
+                    sum[1] / count as f64,
+                    sum[2] / count as f64,
+                ]
+            })
         }
     }
 }
 
-fn field_extremes(dataset: &Dataset, field: &Field, display: VectorDisplay) -> Option<FieldExtremes> {
+fn field_extremes(
+    dataset: &Dataset,
+    field: &Field,
+    display: VectorDisplay,
+) -> Option<FieldExtremes> {
     let n = field.tuple_count();
     let mut min = f64::INFINITY;
     let mut max = f64::NEG_INFINITY;
@@ -105,7 +115,11 @@ fn tuple_scalar(field: &Field, index: usize, display: VectorDisplay) -> Option<f
     }
 }
 
-fn find_field<'a>(dataset: &'a Dataset, patterns: &[&str], components: Option<usize>) -> Option<&'a Field> {
+fn find_field<'a>(
+    dataset: &'a Dataset,
+    patterns: &[&str],
+    components: Option<usize>,
+) -> Option<&'a Field> {
     for pattern in patterns {
         if let Some(found) = dataset.fields.iter().find(|f| {
             let lower = f.name.to_ascii_lowercase();

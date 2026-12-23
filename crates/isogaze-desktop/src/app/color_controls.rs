@@ -339,19 +339,20 @@ impl ColorEditor {
             .is_some_and(|cache| cache.pending.is_some())
     }
 
-    pub(super) fn ui_custom_range_inputs(&mut self, ui: &mut egui::Ui, colormap: &mut ColorTransfer) {
+    pub(super) fn ui_custom_range_inputs(
+        &mut self,
+        ui: &mut egui::Ui,
+        colormap: &mut ColorTransfer,
+    ) {
         let mut submit = false;
         ui.horizontal(|ui| {
-            for (label, bound) in ["Min", "Max"]
-                .into_iter()
-                .zip(&mut self.range_inputs)
-            {
+            for (label, bound) in ["Min", "Max"].into_iter().zip(&mut self.range_inputs) {
                 let lbl = ui.label(label);
                 let response = ui
                     .add(egui::TextEdit::singleline(bound).desired_width(72.0))
                     .labelled_by(lbl.id);
-                submit |= response.lost_focus()
-                    && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                submit |=
+                    response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
             }
             if ui.button("Apply").clicked() || submit {
                 let valid = match self

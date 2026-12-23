@@ -48,15 +48,15 @@ fn main() -> eframe::Result {
             Some([w_str.parse::<f32>().ok()?, h_str.parse::<f32>().ok()?])
         })
         .unwrap_or_else(|| DesktopConfig::default().viewport_size);
-    let initial_theme = args
-        .windows(2)
-        .find(|w| w[0] == "--theme")
-        .and_then(|w| match w[1].as_str() {
-            "dark" => Some(isogaze_desktop::workspace::ThemePreference::Dark),
-            "light" => Some(isogaze_desktop::workspace::ThemePreference::Light),
-            "system" => Some(isogaze_desktop::workspace::ThemePreference::System),
-            _ => None,
-        });
+    let initial_theme =
+        args.windows(2)
+            .find(|w| w[0] == "--theme")
+            .and_then(|w| match w[1].as_str() {
+                "dark" => Some(isogaze_desktop::workspace::ThemePreference::Dark),
+                "light" => Some(isogaze_desktop::workspace::ThemePreference::Light),
+                "system" => Some(isogaze_desktop::workspace::ThemePreference::System),
+                _ => None,
+            });
 
     let config = DesktopConfig {
         initial_source,

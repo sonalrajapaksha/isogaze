@@ -171,7 +171,13 @@ impl DesktopTabViewer<'_> {
                         .map(|value| snap.color_domain.fraction(value) as f32)
                         .unwrap_or(f32::NAN),
                 )
-                .paint(&painter, axis, palette, &[&labels[0], &labels[1]], mono_font);
+                .paint(
+                    &painter,
+                    axis,
+                    palette,
+                    &[&labels[0], &labels[1]],
+                    mono_font,
+                );
 
                 if resp.rect.width() >= 420.0 {
                     let trust_state = self.viewport_trust_state();
@@ -201,10 +207,8 @@ impl DesktopTabViewer<'_> {
                 let font = egui::TextStyle::Small.resolve(ui.style());
                 let galley = painter.layout_no_wrap(marker.label.clone(), font, palette.ink);
                 let pill_min = position + egui::vec2(12.0, -galley.size().y * 0.5 - 3.0);
-                let pill = egui::Rect::from_min_size(
-                    pill_min,
-                    galley.size() + egui::vec2(10.0, 6.0),
-                );
+                let pill =
+                    egui::Rect::from_min_size(pill_min, galley.size() + egui::vec2(10.0, 6.0));
                 painter.rect_filled(pill, 3.0, palette.panel);
                 painter.rect_stroke(pill, 3.0, (1.0, palette.accent), egui::StrokeKind::Inside);
                 painter.galley(pill_min + egui::vec2(5.0, 3.0), galley, palette.ink);

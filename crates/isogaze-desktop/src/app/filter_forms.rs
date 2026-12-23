@@ -363,7 +363,11 @@ fn clip_settings(ui: &mut egui::Ui, clip: &mut Clip, frame: &Frame) {
             }
         }
     }
-    ui.checkbox(&mut clip.whole_cells, "Keep whole cells");
+    ui.scope(|ui| {
+        let edge = crate::design::Palette::for_ui(ui).edge;
+        ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::new(1.0, edge);
+        ui.checkbox(&mut clip.whole_cells, "Keep whole cells");
+    });
 }
 
 fn calculator_settings(ui: &mut egui::Ui, calculator: &mut Calculator, input: Option<&Dataset>) {
@@ -407,11 +411,16 @@ fn warp_settings(ui: &mut egui::Ui, warp: &mut Warp, input: Option<&Dataset>) {
         }
     }
     let mut automatic = warp.scale.is_none();
-    if ui
-        .checkbox(&mut automatic, "Automatic scale")
-        .on_hover_text("The largest shift becomes a tenth of the diagonal of the model")
-        .changed()
-    {
+    let changed = ui
+        .scope(|ui| {
+            let edge = crate::design::Palette::for_ui(ui).edge;
+            ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::new(1.0, edge);
+            ui.checkbox(&mut automatic, "Automatic scale")
+                .on_hover_text("The largest shift becomes a tenth of the diagonal of the model")
+                .changed()
+        })
+        .inner;
+    if changed {
         warp.scale = (!automatic).then_some(1.0);
     }
     if let Some(scale) = &mut warp.scale {

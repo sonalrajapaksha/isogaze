@@ -57,7 +57,10 @@ impl DesktopApp {
                     }
 
                     if self.committed_quality == RenderQuality::Preview {
-                        let stride = self.render_snapshot.as_ref().map_or(1, |s| s.decimation_stride);
+                        let stride = self
+                            .render_snapshot
+                            .as_ref()
+                            .map_or(1, |s| s.decimation_stride);
                         ui.colored_label(colors.accent, "Preview")
                             .on_hover_text(format!("Fast preview (sampling stride {stride})"));
                     }
