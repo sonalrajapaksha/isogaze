@@ -896,7 +896,7 @@ impl DesktopApp {
                         let open_in_viewer = self.viewer_job_id == Some(job_id);
                         self.show_reviewed_project(project, open_in_viewer);
                     }
-                    Err(error) => self.show_review_error(project_path, error),
+                    Err(unreadable) => self.show_review_error(project_path, unreadable.error),
                 },
                 JobEvent::ProjectReviewed { .. } => {}
                 JobEvent::ComparisonIterationLoaded {
@@ -919,7 +919,7 @@ impl DesktopApp {
                     result,
                 } => self.finish_decision(job_id, project_path, result),
                 JobEvent::ProjectSaved { job_id, result } => self.finish_save(job_id, *result),
-                JobEvent::Autosaved { job_id, result } => self.finish_autosave(job_id, result),
+                JobEvent::Autosaved { job_id, result, .. } => self.finish_autosave(job_id, result),
                 JobEvent::AutosaveDeleted { job_id, result } => {
                     self.finish_delete_autosave(job_id, result);
                 }

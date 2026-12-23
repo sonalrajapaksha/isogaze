@@ -16,6 +16,8 @@ A session is one opened dataset or project. `session::SessionId` names it. The w
 
 Values of a new project apply together with its dataset. The desktop asks about unsaved work when an open is requested and again when the dataset arrives. After **Discard changes**, the saved values return if nothing replaces the view. This undo is tied to its session, so it never reaches the next dataset. Discarding covers the work as it was when the button was pressed. If the engineer edits again while the autosave is deleted, the desktop asks again.
 
+An autosave holds only work that is not saved. When the edits are reverted, the desktop deletes the autosave of this session, at the latest before it opens something else or closes. A quit waits for this too. An autosave that ends after its session is deleted as well. The desktop deletes a file only if its time is the one that this session wrote or opened, so an autosave of another program stays and is offered. If another program holds the lock, the desktop tries again every 5 seconds. A window that closes does not wait for that lock, so the autosave can then be offered at the next open.
+
 A workflow result names the SHA-256 of the dataset that its job read. If that is not the open dataset, the result is refused and a message says so. The SHA-256 in the project file is not used for this, because the dataset can change after a save. Such a project still opens and runs, and the next save records the dataset as it is now. The warning compares the project with the dataset that was read, so it also appears for an autosaved version and for a dataset that changed while the project was opened.
 
 A new picture clears the picked value, because that value belongs to the old picture.
@@ -25,6 +27,8 @@ A new picture clears the picked value, because that value belongs to the old pic
 `ProjectEvidence` holds what a result depends on: the project file, the inputs, the journal, the stage store, the proposals, the overrides with the permissions of their directory, and the project lock. It is collected before an inspection. The inspection compares digests, sizes and times again at its end, and answers `Unknown` if something changed or another program holds the lock.
 
 `watcher::ProjectWatcher` compares sizes, times and the lock every 2 seconds, and at once when the window gets the focus. It has its own thread, so a long job does not delay it. A change removes the shown result and starts a new inspection. While another program holds the lock, only the end of the lock is awaited.
+
+If a project cannot be read, the inspection reads it a second time and then shows the error. The project file, its dataset and every known frame of a `.pvd` collection stay watched, so a project that was read half written is inspected again after the next change. Without a change nothing is read again. An inspection that crashes is not watched. Use **Reload Report** there.
 
 One check of a finished cantilever project took 0.18 ms in a debug build on macOS arm64. Without a shown project the thread sleeps.
 

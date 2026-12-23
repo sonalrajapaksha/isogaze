@@ -1,8 +1,9 @@
 use crate::{OverrideStore, PipelineDocument, ProposalStore, StageStore, stage_store::RECORD_FILE};
 use isogaze_core::{
     journal::journal_path_for,
-    project::{PreviewProject, sha256_file},
-    project_lock::{LockState, ProjectLock},
+    project::{PreviewProject, SourceKind, sha256_file},
+    project_lock::{LockState, ProjectLock, resolve_project_path},
+    vtk_series::{SeriesError, catalog_vtu_series},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -92,6 +93,21 @@ impl ProjectEvidence {
         }
     }
 
+    pub fn of_unreadable(project_path: &Path) -> Self {
+        let files = [project_path.to_path_buf()]
+            .into_iter()
+            .chain(source_paths(project_path))
+            .collect();
+        Self {
+            held_by_another: is_held(project_path),
+            stamps: stamps(&files, &[]),
+            digests: BTreeMap::new(),
+            project: project_path.to_path_buf(),
+            files,
+            trees: Vec::new(),
+        }
+    }
+
     pub fn project(&self) -> &Path {
         &self.project
     }
@@ -138,6 +154,30 @@ fn is_held(project: &Path) -> bool {
         ProjectLock::inspect(project),
         Ok(LockState::HeldByOther { .. })
     )
+}
+
+fn source_paths(project_path: &Path) -> Vec<PathBuf> {
+    let Some(project) = fs::read_to_string(project_path)
+        .ok()
+        .and_then(|stored| PreviewProject::from_json(&stored).ok())
+    else {
+        return Vec::new();
+    };
+    let source = resolve_project_path(project_path).with_file_name(&project.source_path);
+    let mut paths = vec![source.clone()];
+    if project.source_kind == SourceKind::Pvd {
+        paths.extend(match catalog_vtu_series(&source) {
+            Ok(catalog) => catalog
+                .frames
+                .into_iter()
+                .map(|frame| frame.resolved_path)
+                .collect(),
+            Err(SeriesError::MissingFrameFile { path, .. }) => vec![path],
+            Err(SeriesError::FrameRead { file, .. }) => vec![source.with_file_name(file)],
+            Err(_) => Vec::new(),
+        });
+    }
+    paths
 }
 
 fn input_paths(project_path: &Path, project: &PreviewProject) -> Vec<PathBuf> {

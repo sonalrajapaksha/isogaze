@@ -87,7 +87,8 @@ pub(super) struct ProjectSession {
     autosave: Option<PendingAutosave>,
     autosaved: Option<PreviewProject>,
     refused_autosaves: u32,
-    discard: Option<(u64, Discard)>,
+    deletion: Option<(u64, Option<Discard>)>,
+    next_deletion: Option<Instant>,
     changed_since: Option<Instant>,
     next_autosave: Option<Instant>,
     next_check: Option<Instant>,
@@ -115,7 +116,7 @@ impl ProjectSession {
     pub(super) fn waits_for_an_answer(&self) -> bool {
         self.question.is_some()
             || self.save.is_some()
-            || self.discard.is_some()
+            || self.deletion.is_some()
             || self
                 .autosave
                 .as_ref()
@@ -210,7 +211,10 @@ impl DesktopApp {
         } else if self.has_unsaved_work() {
             self.session.question = Some(leaving);
         } else {
-            self.leave(leaving);
+            self.discard_and_leave(Discard {
+                view: self.view(),
+                then: leaving,
+            });
         }
     }
 
@@ -370,7 +374,11 @@ impl DesktopApp {
     }
 
     fn leave_discarded(&mut self, discard: Discard) {
-        if self.view() != discard.view && self.has_unsaved_work() {
+        if !self.has_unsaved_work() {
+            self.leave(discard.then);
+            return;
+        }
+        if self.view() != discard.view {
             self.session.question.get_or_insert(discard.then);
             return;
         }
@@ -489,7 +497,7 @@ impl DesktopApp {
             .map(|autosave| autosave.job_id))
         {
             self.finish_autosave(job_id, Err(failed()));
-        } else if is(self.session.discard.as_ref().map(|(job_id, _)| *job_id)) {
+        } else if is(self.session.deletion.as_ref().map(|(job_id, _)| *job_id)) {
             self.finish_delete_autosave(job_id, Err(failed()));
         } else if let Some(path) = self.pending_decisions.get(&job_id).cloned() {
             self.session.closing = false;
@@ -534,7 +542,7 @@ impl DesktopApp {
             return;
         };
         match self.jobs.submit_delete_autosave(file.path, autosave) {
-            Ok(job_id) => self.session.discard = Some((job_id, discard)),
+            Ok(job_id) => self.session.deletion = Some((job_id, Some(discard))),
             Err(error) => {
                 self.report_autosave_problem(&AutosaveRefusal::Failed(error));
                 self.leave_discarded(discard);
@@ -547,14 +555,57 @@ impl DesktopApp {
         job_id: u64,
         result: Result<(), AutosaveRefusal>,
     ) {
-        match result {
-            Err(refusal) => self.report_autosave_problem(&refusal),
-            Ok(()) => self.check_health(),
-        }
-        if let Some((_, discard)) = self.session.discard.take_if(|(job, _)| *job == job_id) {
+        let deletion = self.session.deletion.take_if(|(job, _)| *job == job_id);
+        let is_reverted = matches!(deletion, Some((_, None)));
+        let is_kept = is_reverted
+            && matches!(
+                result,
+                Err(AutosaveRefusal::Locked { .. } | AutosaveRefusal::Failed(_))
+            );
+        if deletion.is_some() && !is_kept {
             self.session.own_autosave = None;
             self.session.autosaved = None;
+        }
+        match result {
+            Ok(()) => self.check_health(),
+            Err(AutosaveRefusal::AnotherIsWaiting) if is_reverted => self.check_health(),
+            Err(AutosaveRefusal::Locked { .. }) if is_reverted => {}
+            Err(refusal) => self.report_autosave_problem(&refusal),
+        }
+        if let Some((_, Some(discard))) = deletion {
             self.leave_discarded(discard);
+        }
+    }
+
+    fn delete_reverted_autosave(&mut self, now: Instant) {
+        let waits = self.session.waits_for_an_answer()
+            || self.session.autosave.is_some()
+            || self.session.next_deletion.is_some_and(|due| now < due);
+        let (Some(file), Some(autosave)) = (&self.session.file, self.session.own_autosave) else {
+            return;
+        };
+        if waits {
+            return;
+        }
+        self.session.next_deletion = Some(now + AUTOSAVE_RETRY);
+        match self
+            .jobs
+            .submit_delete_autosave(file.path.clone(), autosave)
+        {
+            Ok(job_id) => self.session.deletion = Some((job_id, None)),
+            Err(error) => self.report_autosave_problem(&AutosaveRefusal::Failed(error)),
+        }
+    }
+
+    pub(super) fn delete_late_autosave(&mut self, path: PathBuf, saved_at_ms: u64) {
+        let opening = self.session.opening.as_ref();
+        let is_shown = [
+            self.session.own_autosave,
+            opening.and_then(|opening| opening.autosave),
+        ]
+        .contains(&Some(saved_at_ms));
+        if !is_shown && let Err(error) = self.jobs.submit_delete_autosave(path, saved_at_ms) {
+            self.report_autosave_problem(&AutosaveRefusal::Failed(error));
         }
     }
 
@@ -576,12 +627,13 @@ impl DesktopApp {
         if !self.has_unsaved_work() {
             self.session.changed_since = None;
             self.session.refused_autosaves = 0;
+            self.delete_reverted_autosave(now);
             return;
         }
         let since = *self.session.changed_since.get_or_insert(now);
         let waits = self.session.save.is_some()
             || self.session.autosave.is_some()
-            || self.session.discard.is_some()
+            || self.session.deletion.is_some()
             || self.session.question.is_some()
             || self.session.next_autosave.is_some_and(|due| now < due)
             || now.duration_since(since) < AUTOSAVE_AFTER;
@@ -849,7 +901,10 @@ impl DesktopApp {
     }
 
     fn has_work_at_risk(&self) -> bool {
-        !self.protected_jobs().is_empty() || self.has_unsaved_work()
+        !self.protected_jobs().is_empty()
+            || self.has_unsaved_work()
+            || self.session.own_autosave.is_some()
+            || self.session.autosave.is_some()
     }
 }
 
@@ -1909,5 +1964,173 @@ mod tests {
             panel.set_loading("/other/project.json".into());
             assert!(!panel.confirm_approve && panel.confirmed_target.is_none());
         }
+    }
+
+    fn autosave_exists(folder: &Folder) -> bool {
+        autosave_path_for(&folder.manifest()).exists()
+    }
+
+    fn check_now(app: &mut DesktopApp) {
+        app.session.next_check = None;
+        app.tick_autosave(Instant::now());
+    }
+
+    fn revert(app: &mut DesktopApp) {
+        app.workflow_project.as_mut().unwrap().name = "saved".into();
+        assert!(!app.has_unsaved_work());
+    }
+
+    fn with_autosave(name: &str) -> (Folder, DesktopApp) {
+        let folder = Folder::new(name);
+        folder.save("saved");
+        let mut app = opened(&folder);
+        edit(&mut app, "edited");
+        autosave(&mut app);
+        assert!(autosave_exists(&folder));
+        (folder, app)
+    }
+
+    #[test]
+    fn reverted_edits_do_not_stay_in_an_autosave() {
+        let (folder, mut app) = with_autosave("reverted");
+        revert(&mut app);
+        check_now(&mut app);
+        settle(&mut app);
+        assert!(!autosave_exists(&folder));
+        assert!(app.notices().is_empty(), "{:?}", app.notices());
+        assert!(!offers(&opened(&folder), NoticeAction::OpenAutosave));
+
+        edit(&mut app, "edited again");
+        autosave(&mut app);
+        assert!(autosave_exists(&folder));
+        assert!(app.messages.is_empty(), "{:?}", app.messages);
+    }
+
+    #[test]
+    fn leaving_after_a_revert_removes_the_autosave_first() {
+        for running in [false, true] {
+            for closes in [false, true] {
+                let folder = Folder::new("reverted-leave");
+                folder.save("saved");
+                let other = second_dataset(&folder);
+                let mut app = opened(&folder);
+                edit(&mut app, "edited");
+                if running {
+                    app.jobs
+                        .submit_project_task("Slow".into(), |job_id| {
+                            std::thread::sleep(Duration::from_millis(400));
+                            JobEvent::Cancelled {
+                                job_id,
+                                revision: 0,
+                            }
+                        })
+                        .unwrap();
+                    app.session.next_check = None;
+                    let start = Instant::now();
+                    app.tick_autosave(start);
+                    app.tick_autosave(start + AUTOSAVE_AFTER + CHECK_EVERY);
+                    assert!(app.session.autosave.is_some());
+                } else {
+                    autosave(&mut app);
+                    assert!(autosave_exists(&folder));
+                }
+                revert(&mut app);
+                assert!(app.has_work_at_risk());
+                if closes {
+                    app.request(Leaving::Close);
+                    assert!(!app.session.may_close);
+                } else {
+                    app.request_open(other.clone());
+                }
+                settle(&mut app);
+                assert!(app.session.question.is_none());
+                assert!(!autosave_exists(&folder), "{running} {closes}");
+                assert_eq!(app.session.may_close, closes);
+                assert_eq!(app.source_path == Some(other), !closes);
+                assert!(app.messages.is_empty(), "{:?}", app.messages);
+            }
+        }
+    }
+
+    #[test]
+    fn an_edit_made_while_a_reverted_autosave_is_removed_is_asked_about() {
+        let (folder, mut app) = with_autosave("reverted-edit");
+        revert(&mut app);
+        app.request(Leaving::Close);
+        edit(&mut app, "new work");
+        settle(&mut app);
+        assert!(!app.session.may_close);
+        assert_eq!(app.session.question, Some(Leaving::Close));
+        app.answer(UnsavedChoice::Cancel);
+        autosave(&mut app);
+        assert!(autosave_exists(&folder));
+        assert_eq!(shown_name(&app), "new work");
+    }
+
+    #[test]
+    fn an_autosave_that_ends_after_its_session_is_removed() {
+        let folder = Folder::new("late-autosave");
+        let file = folder.save("saved");
+        let other = second_dataset(&folder);
+        let mut app = opened(&folder);
+        app.request_open(other.clone());
+        app.jobs
+            .submit_autosave(file, folder.draft("thrown away"), None)
+            .unwrap();
+        settle(&mut app);
+        assert_eq!(app.source_path, Some(other));
+        assert!(!autosave_exists(&folder));
+        assert!(app.messages.is_empty(), "{:?}", app.messages);
+    }
+
+    #[test]
+    fn a_revert_keeps_the_autosave_of_another_session_and_offers_it() {
+        let (folder, mut app) = with_autosave("reverted-foreign");
+        std::fs::remove_file(autosave_path_for(&folder.manifest())).unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+        let file = app.session.file.clone().unwrap();
+        autosave_project(&file, folder.draft("theirs"), None).unwrap();
+        revert(&mut app);
+        check_now(&mut app);
+        settle(&mut app);
+        assert!(autosave_exists(&folder));
+        assert!(offers(&app, NoticeAction::OpenAutosave));
+        let jobs = app.jobs.records().len();
+        app.session.next_deletion = None;
+        check_now(&mut app);
+        assert_eq!(app.jobs.records().len(), jobs);
+    }
+
+    #[test]
+    fn a_locked_project_loses_the_reverted_autosave_after_the_lock() {
+        let (folder, mut app) = with_autosave("reverted-locked");
+        let lock = ProjectLock::try_acquire(&folder.manifest()).unwrap();
+        revert(&mut app);
+        check_now(&mut app);
+        settle(&mut app);
+        assert!(autosave_exists(&folder));
+        let jobs = app.jobs.records().len();
+        check_now(&mut app);
+        assert_eq!(app.jobs.records().len(), jobs);
+        drop(lock);
+        app.session.next_check = None;
+        app.tick_autosave(Instant::now() + AUTOSAVE_RETRY);
+        settle(&mut app);
+        assert!(!autosave_exists(&folder));
+        assert!(app.messages.is_empty(), "{:?}", app.messages);
+    }
+
+    #[test]
+    fn an_opened_autosave_is_kept_until_its_work_is_saved() {
+        let folder = Folder::new("restored-kept");
+        let file = folder.save("saved");
+        autosave_project(&file, folder.draft("rescued"), None).unwrap();
+        let mut app = opened(&folder);
+        follow(&mut app, NoticeAction::OpenAutosave);
+        settle(&mut app);
+        check_now(&mut app);
+        settle(&mut app);
+        assert!(autosave_exists(&folder));
+        assert!(app.has_unsaved_work());
     }
 }

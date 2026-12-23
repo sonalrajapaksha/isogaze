@@ -8,6 +8,7 @@ use isogaze_pipeline::{
 };
 use isogaze_verify::{ReportError, VerificationReport};
 use serde_json::Value;
+use thiserror::Error;
 
 use crate::comparison_panel::{InputParam, InputValue};
 use crate::proposal_review_panel::ProposalView;
@@ -24,6 +25,13 @@ pub struct ReviewedProject {
     pub inputs: Result<Vec<InputParam>, String>,
 }
 
+#[derive(Debug, Error)]
+#[error("{error}")]
+pub struct UnreadableProject {
+    pub error: String,
+    pub evidence: Arc<ProjectEvidence>,
+}
+
 #[derive(Debug, Default)]
 pub struct LoadedProposals {
     pub path: PathBuf,
@@ -37,7 +45,14 @@ fn located(path: &Path) -> Result<PathBuf, String> {
         .map_err(|error| format!("Failed to locate {}: {error}", path.display()))
 }
 
-pub fn review_project(path: &Path) -> Result<ReviewedProject, String> {
+pub fn review_project(path: &Path) -> Result<ReviewedProject, UnreadableProject> {
+    read_project(path).or_else(|_| {
+        let evidence = Arc::new(ProjectEvidence::of_unreadable(path));
+        read_project(path).map_err(|error| UnreadableProject { error, evidence })
+    })
+}
+
+fn read_project(path: &Path) -> Result<ReviewedProject, String> {
     let path = located(path)?;
     let failure = |error: &dyn std::fmt::Display| {
         format!("Failed to load project {}: {error}", path.display())

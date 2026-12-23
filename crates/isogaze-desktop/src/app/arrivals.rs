@@ -84,8 +84,17 @@ impl DesktopApp {
             | JobEvent::SourceLoaded { .. }
             | JobEvent::GraphCommitted { .. }
             | JobEvent::WorkflowCommitted { .. }
-            | JobEvent::Autosaved { .. }
             | JobEvent::Cancelled { .. } => None,
+            JobEvent::Autosaved {
+                project_path,
+                result,
+                ..
+            } => {
+                if let Ok(saved_at_ms) = result {
+                    self.delete_late_autosave(project_path, saved_at_ms);
+                }
+                None
+            }
             JobEvent::ExportCompleted { artifacts, .. } => {
                 self.report(
                     format!(

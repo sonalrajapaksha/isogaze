@@ -50,8 +50,8 @@ use crate::project_persistence::{
     autosave_project, delete_autosave, inspect_health, recover_project, save_project,
 };
 use crate::project_review::{
-    EngineerDecision, LoadedProposals, ReviewedProject, decide_proposal, load_proposals,
-    review_project,
+    EngineerDecision, LoadedProposals, ReviewedProject, UnreadableProject, decide_proposal,
+    load_proposals, review_project,
 };
 use crate::render::RenderQuality;
 use crate::session::{Arrival, FromSession, SessionId, Sessions};
@@ -177,12 +177,12 @@ pub enum JobEvent {
     ProjectReviewed {
         job_id: u64,
         project_path: PathBuf,
-        result: Box<Result<ReviewedProject, String>>,
+        result: Box<Result<ReviewedProject, UnreadableProject>>,
     },
     ComparisonIterationLoaded {
         job_id: u64,
         iteration: Box<IterationSnapshot>,
-        evidence: Option<Arc<ProjectEvidence>>,
+        evidence: Arc<ProjectEvidence>,
     },
     ProposalsLoaded {
         job_id: u64,
@@ -200,6 +200,7 @@ pub enum JobEvent {
     },
     Autosaved {
         job_id: u64,
+        project_path: PathBuf,
         result: Result<u64, AutosaveRefusal>,
     },
     AutosaveDeleted {
@@ -683,9 +684,11 @@ impl JobManager {
             let (iteration, evidence) = match review_project(&project_path) {
                 Ok(project) => {
                     let evidence = Arc::clone(&project.evidence);
-                    (project.into(), Some(evidence))
+                    (project.into(), evidence)
                 }
-                Err(error) => (IterationSnapshot::unreadable(project_path, error), None),
+                Err(UnreadableProject { error, evidence }) => {
+                    (IterationSnapshot::unreadable(project_path, error), evidence)
+                }
             };
             JobEvent::ComparisonIterationLoaded {
                 job_id,
@@ -745,6 +748,7 @@ impl JobManager {
         self.submit_project_task(label, move |job_id| JobEvent::Autosaved {
             job_id,
             result: autosave_project(&file, draft, own),
+            project_path: file.path,
         })
     }
 
@@ -866,7 +870,7 @@ impl JobManager {
             JobEvent::ProjectSaved { job_id, result } => {
                 self.finish_record(*job_id, outcome(result), None);
             }
-            JobEvent::Autosaved { job_id, result } => {
+            JobEvent::Autosaved { job_id, result, .. } => {
                 self.finish_record(*job_id, outcome(result), None);
             }
             JobEvent::AutosaveDeleted { job_id, result } => {

@@ -42,17 +42,13 @@ impl DesktopApp {
             JobEvent::ProjectReviewed { job_id, result, .. }
                 if self.latest_inspect_job_id == Some(*job_id) =>
             {
-                result
-                    .as_ref()
-                    .as_ref()
-                    .ok()
-                    .map(|project| &project.evidence)
+                match result.as_ref() {
+                    Ok(project) => &project.evidence,
+                    Err(unreadable) => &unreadable.evidence,
+                }
             }
-            JobEvent::ComparisonIterationLoaded { evidence, .. } => evidence.as_ref(),
-            _ => None,
-        };
-        let Some(evidence) = evidence else {
-            return;
+            JobEvent::ComparisonIterationLoaded { evidence, .. } => evidence,
+            _ => return,
         };
         let shown = self.active_review_project.clone();
         self.watching.evidence.retain(|earlier| {
@@ -317,5 +313,103 @@ mod tests {
         output.textures_delta.clear();
         let waited = poll_until(&mut app, |app| !claims_current(app));
         assert!(waited < CHECK_PERIOD / 2, "{waited:?}");
+    }
+
+    fn started() -> DesktopApp {
+        DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".into(),
+            false,
+        )
+    }
+
+    fn shows_error(app: &DesktopApp, slot: Option<ComparisonSlot>) -> Option<bool> {
+        match slot {
+            Some(_) => {
+                let snapshot = app.comparison_panel.baseline.snapshot.as_ref()?;
+                Some(matches!(&snapshot.report, Err(error) if error.contains("Failed to")))
+            }
+            None => Some(app.pipeline_status.inspection.as_ref()?.is_err()),
+        }
+    }
+
+    fn stays_idle(app: &mut DesktopApp) {
+        poll_until(app, |app| !app.jobs.has_active_job());
+        let jobs = app.jobs.records().len();
+        let start = Instant::now();
+        while start.elapsed() < CHECK_PERIOD + CHECK_PERIOD / 2 {
+            app.poll_job_events();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(app.jobs.records().len(), jobs);
+    }
+
+    #[test]
+    fn a_panel_recovers_after_the_project_was_read_half_written() {
+        for slot in [None, Some(ComparisonSlot::Baseline)] {
+            for opened_whole in [true, false] {
+                let folder = Folder::new("half-written");
+                folder.save("saved");
+                let whole = std::fs::read(folder.manifest()).unwrap();
+                let halve = || std::fs::write(folder.manifest(), &whole[..whole.len() / 2]);
+                let mut app = started();
+                if !opened_whole {
+                    halve().unwrap();
+                }
+                match slot {
+                    Some(slot) => app.load_comparison_iteration(slot, folder.manifest()),
+                    None => app.review_project(folder.manifest()),
+                }
+                if opened_whole {
+                    poll_until(&mut app, |app| shows_error(app, slot) == Some(false));
+                    halve().unwrap();
+                }
+                poll_until(&mut app, |app| shows_error(app, slot) == Some(true));
+                stays_idle(&mut app);
+                assert_eq!(shows_error(&app, slot), Some(true));
+                std::fs::write(folder.manifest(), &whole).unwrap();
+                let waited = poll_until(&mut app, |app| shows_error(app, slot) == Some(false));
+                assert!(waited < LIMIT, "{waited:?}");
+                stays_idle(&mut app);
+            }
+        }
+    }
+
+    #[test]
+    fn a_panel_recovers_when_a_missing_dataset_file_returns() {
+        for (source, missing) in [
+            ("f-cube.vtu", "f-cube.vtu"),
+            ("time-series/f-time.pvd", "f-time.pvd"),
+            ("time-series/f-time.pvd", "f-time-000.vtu"),
+            ("time-series/f-time.pvd", "f-time-001.vtu"),
+        ] {
+            let folder = Folder::new("missing-dataset");
+            let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/phase-02")
+                .join(source);
+            for entry in std::fs::read_dir(from.parent().unwrap()).unwrap() {
+                let entry = entry.unwrap();
+                if entry.file_type().unwrap().is_file() {
+                    std::fs::copy(entry.path(), folder.0.join(entry.file_name())).unwrap();
+                }
+            }
+            let source = folder.0.join(from.file_name().unwrap());
+            let source = isogaze_core::workflow::open_source(source).unwrap();
+            isogaze_core::workflow::default_project_for_source(&source, folder.manifest())
+                .unwrap()
+                .save_atomic(folder.manifest())
+                .unwrap();
+            let (file, away) = (folder.0.join(missing), folder.0.join("away"));
+            std::fs::rename(&file, &away).unwrap();
+            let mut app = started();
+            app.review_project(folder.manifest());
+            poll_until(&mut app, |app| shows_error(app, None) == Some(true));
+            poll_until(&mut app, |app| !app.jobs.has_active_job());
+            std::fs::rename(&away, &file).unwrap();
+            let waited = poll_until(&mut app, |app| shows_error(app, None) == Some(false));
+            assert!(waited < LIMIT, "{missing}: {waited:?}");
+        }
     }
 }
