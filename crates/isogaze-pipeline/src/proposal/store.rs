@@ -442,7 +442,7 @@ impl ProposalStore {
     pub(crate) fn replaced_after(&self, document: DesignDocument, sha256: &str) -> bool {
         self.list().is_ok_and(|list| {
             list.proposals.iter().any(|proposal| {
-                matches!(proposal.status, ProposalState::Applied { .. })
+                (is_approved(proposal) || matches!(proposal.status, ProposalState::Applied { .. }))
                     && proposal
                         .changes
                         .iter()

@@ -1134,20 +1134,7 @@ fn an_input_from_before_an_approval_needs_a_decision_to_be_linked() {
     ] {
         for approved in [false, true] {
             let design = Design::pipe();
-            let stages = design.path("project.json.stages");
-            drop(StageStore::open(&stages).unwrap());
-            let digest = |path: PathBuf| isogaze_core::project::sha256_file(path).unwrap();
-            fs::write(
-                stages.join("inputs.json"),
-                json!({
-                    "version": 1,
-                    "record_sha256": digest(stages.join("record.json")),
-                    "mesh_request_sha256": digest(design.path("design/mesh.json")),
-                    "case_sha256": digest(design.path("design/case.json")),
-                })
-                .to_string(),
-            )
-            .unwrap();
+            store_inputs(&design, &texts(&design));
             let current = design.path("design").join(file);
             let copy = design.path("design").join(format!("copy-{file}"));
             fs::copy(&current, &copy).unwrap();
@@ -1180,6 +1167,47 @@ fn an_input_from_before_an_approval_needs_a_decision_to_be_linked() {
             }
         }
     }
+}
+
+#[test]
+fn safe_open_does_not_match_an_input_that_an_interrupted_approval_replaces() {
+    let killed = Killed::approval_with(1..3);
+    let design = &killed.design;
+    store_inputs(design, &killed.before);
+    fs::create_dir(design.path("copies")).unwrap();
+    for (section, file) in [("mesh_request", 1), ("case_document", 2)] {
+        let copy = design.path(&RESIZED[file].replace("design", "copies"));
+        fs::write(&copy, &killed.before[file]).unwrap();
+        fs::remove_file(design.path(RESIZED[file])).unwrap();
+        let (code, opened) = design.project("safe-open", &[]);
+        assert_eq!(code, Some(0), "{opened}");
+        assert_eq!(opened["interrupted_approvals"], json!([killed.resize]));
+        let candidates = opened[section]["candidates"].as_array().unwrap();
+        let old = isogaze_core::project::sha256_bytes(killed.before[file].as_bytes());
+        let candidate = candidates
+            .iter()
+            .find(|candidate| candidate["sha256"] == old)
+            .unwrap_or_else(|| panic!("{opened}"));
+        assert_eq!(candidate["fingerprint_matches"], false, "{opened}");
+    }
+}
+
+fn store_inputs(design: &Design, solved: &[String; 3]) {
+    let stages = design.path("project.json.stages");
+    drop(StageStore::open(&stages).unwrap());
+    let digest = |text: &str| isogaze_core::project::sha256_bytes(text.as_bytes());
+    let record = fs::read_to_string(stages.join("record.json")).unwrap();
+    fs::write(
+        stages.join("inputs.json"),
+        json!({
+            "version": 1,
+            "record_sha256": digest(&record),
+            "mesh_request_sha256": digest(&solved[1]),
+            "case_sha256": digest(&solved[2]),
+        })
+        .to_string(),
+    )
+    .unwrap();
 }
 
 fn texts(design: &Design) -> [String; 3] {
