@@ -188,7 +188,7 @@ impl DesktopTabViewer<'_> {
                     if let Some(badge) = status_text {
                         let badge_color = match status {
                             NodeStatus::Dirty | NodeStatus::Stale => palette.accent,
-                            NodeStatus::Running => palette.secondary,
+                            NodeStatus::Running | NodeStatus::Skipped => palette.secondary,
                             NodeStatus::Failed => palette.fault,
                             NodeStatus::Committed => palette.pass,
                         };
@@ -857,6 +857,9 @@ impl DesktopTabViewer<'_> {
                     }
                     ExecutionOutput::Probe(p) => {
                         ui.weak(format!("{name}: {} fields sampled", p.fields.len()));
+                    }
+                    ExecutionOutput::Failed(failure) => {
+                        ui.colored_label(palette.fault, format!("{name}: {}", failure.reason));
                     }
                 }
             }
