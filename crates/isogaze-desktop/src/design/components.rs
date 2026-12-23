@@ -185,6 +185,22 @@ pub fn focus_ring(ui: &Ui, response: &Response, colors: Palette) {
     }
 }
 
+pub fn quiet_menu_button<R>(
+    ui: &mut Ui,
+    title: impl Into<egui::WidgetText>,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> egui::InnerResponse<Option<R>> {
+    let colors = Palette::for_ui(ui);
+    ui.scope(|ui| {
+        let widgets = &mut ui.visuals_mut().widgets;
+        widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+        widgets.inactive.bg_stroke = Stroke::NONE;
+        widgets.hovered.bg_stroke = Stroke::new(1.0, colors.divider);
+        ui.menu_button(title, add_contents)
+    })
+    .inner
+}
+
 pub fn checking_notice(ui: &mut Ui, text: &str) {
     let palette = Palette::for_ui(ui);
     egui::Frame::new()

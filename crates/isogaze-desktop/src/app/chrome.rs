@@ -1,7 +1,7 @@
 use super::*;
 use crate::design::{
-    Control, ControlKind, ControlState, FontSet, Metrics, Palette, Theme, display_shortcut,
-    emphasis_label,
+    Control, ControlKind, ControlState, FontSet, Icon, Metrics, Palette, Theme, display_shortcut,
+    emphasis_label, icon_label_button, quiet_menu_button,
 };
 
 pub(super) fn panel_palette(ui: &egui::Ui) -> Palette {
@@ -194,7 +194,7 @@ impl DesktopApp {
                         egui::Label::new(title.as_ref()).truncate(),
                     )
                     .on_hover_text(title.as_ref());
-                    ui.menu_button("File", |ui| {
+                    quiet_menu_button(ui, "File", |ui| {
                         let shortcut = display_shortcut(&ctx, "Ctrl/Cmd+O");
                         if ui.button(format!("Open… [{shortcut}]")).clicked() {
                             self.open_open_modal(&ctx);
@@ -222,8 +222,8 @@ impl DesktopApp {
                             }
                         }
                     });
-                    ui.menu_button("Macros", |ui| self.show_macros(ui));
-                    let panels = ui.menu_button("Panels", |ui| {
+                    quiet_menu_button(ui, "Macros", |ui| self.show_macros(ui));
+                    let panels = quiet_menu_button(ui, "Panels", |ui| {
                         for pane in DockPane::ALL {
                             if ui.button(pane.title()).clicked() {
                                 if self.dock_state.find_tab(&pane).is_none() {
@@ -252,7 +252,7 @@ impl DesktopApp {
                     });
                     self.a11y.dock_button_node = describe_accesskit_node(&ctx, panels.response.id);
                     self.a11y.dock_button_id = Some(panels.response.id);
-                    ui.menu_button("Edit", |ui| {
+                    quiet_menu_button(ui, "Edit", |ui| {
                         if ui_control(ui, "Redo", ControlKind::Quiet, self.outline.can_redo())
                             .clicked()
                         {
@@ -271,18 +271,35 @@ impl DesktopApp {
                             }
                         }
                     });
-                    if ui_control(ui, "Undo", ControlKind::Key, self.outline.can_undo())
-                        .on_hover_text(display_shortcut(&ctx, "Ctrl/Cmd+Z"))
-                        .clicked()
+                    if icon_label_button(
+                        ui,
+                        Icon::Undo,
+                        "Undo",
+                        colors,
+                        ControlKind::Key,
+                        if self.outline.can_undo() {
+                            ControlState::Ready
+                        } else {
+                            ControlState::Disabled
+                        },
+                    )
+                    .on_hover_text(display_shortcut(&ctx, "Ctrl/Cmd+Z"))
+                    .clicked()
                     {
                         self.outline.undo();
                         self.rebuild_render_snapshot();
                     }
-                    if ui_control(
+                    if icon_label_button(
                         ui,
+                        Icon::Save,
                         "Save",
+                        colors,
                         ControlKind::Key,
-                        self.hook_caps.project_save_reopen,
+                        if self.hook_caps.project_save_reopen {
+                            ControlState::Ready
+                        } else {
+                            ControlState::Disabled
+                        },
                     )
                     .clicked()
                     {
@@ -290,11 +307,13 @@ impl DesktopApp {
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let shortcut = display_shortcut(&ctx, "Ctrl/Cmd+K");
-                        if ui_control(
+                        if icon_label_button(
                             ui,
+                            Icon::Search,
                             &format!("Commands {shortcut}"),
+                            colors,
                             ControlKind::Quiet,
-                            true,
+                            ControlState::Ready,
                         )
                         .clicked()
                         {

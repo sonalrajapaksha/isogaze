@@ -40,6 +40,13 @@ fn main() -> eframe::Result {
                 _ => None,
             });
 
+    let viewport_size = args
+        .windows(2)
+        .find(|w| w[0] == "--size")
+        .and_then(|w| w[1].split_once('x'))
+        .and_then(|(w, h)| Some([w.parse::<f32>().ok()?, h.parse::<f32>().ok()?]))
+        .unwrap_or_else(|| DesktopConfig::default().viewport_size);
+
     let config = DesktopConfig {
         initial_source,
         compare_a,
@@ -47,6 +54,7 @@ fn main() -> eframe::Result {
         focus_pane,
         smoke_mode,
         audit_events,
+        viewport_size,
         ..DesktopConfig::default()
     };
 

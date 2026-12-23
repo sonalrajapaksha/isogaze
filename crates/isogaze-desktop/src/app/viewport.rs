@@ -2,7 +2,7 @@ use super::chrome::{panel_palette, ui_control};
 use super::*;
 use crate::design::{
     Calibration, ControlKind, ControlState, Icon, Metrics, Theme, TrustState, ViewportBackground,
-    icon_label_button, paint_trust_line,
+    icon_label_button, paint_trust_line, quiet_menu_button,
 };
 
 impl DesktopTabViewer<'_> {
@@ -15,31 +15,37 @@ impl DesktopTabViewer<'_> {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             if let Some(ds) = shown {
-                let current_label = self
-                    .active_field
-                    .as_ref()
-                    .map(|(a, n)| {
-                        let _ = a;
-                        n.clone()
-                    })
+                let raw_name = self.active_field.as_ref().map(|(_, n)| n.clone());
+                let current_label = raw_name
+                    .as_deref()
+                    .map(display_field_name)
                     .unwrap_or_else(|| "None".to_string());
                 let field_resp = egui::ComboBox::from_id_salt("viewport_field_combo")
                     .selected_text(current_label)
                     .show_ui(ui, |ui| {
                         for f in ds.fields.iter() {
-                            let label =
-                                format!("{} ({:?}, {}c)", f.name, f.association, f.components);
+                            let label = display_field_name(&f.name);
                             let selected = self
                                 .active_field
                                 .as_ref()
                                 .is_some_and(|(a, n)| *a == f.association && n == &f.name);
-                            if ui.selectable_label(selected, label).clicked() {
+                            if ui
+                                .selectable_label(selected, label)
+                                .on_hover_text(format!(
+                                    "{} ({:?}, {}c)",
+                                    f.name, f.association, f.components
+                                ))
+                                .clicked()
+                            {
                                 *self.active_field = Some((f.association, f.name.clone()));
                                 self.actions.rebuild_snapshot = true;
                             }
                         }
                     })
                     .response;
+                if let Some(raw) = raw_name {
+                    field_resp.clone().on_hover_text(raw);
+                }
                 label_accesskit_node(ctx, field_resp.id, "Color field");
                 self.a11y.field_combo_node = describe_accesskit_node(ctx, field_resp.id);
             }
@@ -174,11 +180,12 @@ impl DesktopTabViewer<'_> {
                 if icon_label_button(
                     ui,
                     Icon::FitView,
-                    "Reset [R]",
+                    "Reset",
                     palette,
                     ControlKind::Key,
                     ControlState::Ready,
                 )
+                .on_hover_text("Reset view [R]")
                 .clicked()
                 {
                     self.actions.reset_camera = true;
@@ -186,17 +193,18 @@ impl DesktopTabViewer<'_> {
                 if icon_label_button(
                     ui,
                     Icon::Probe,
-                    "Pick [P]",
+                    "Pick",
                     palette,
                     ControlKind::Key,
                     ControlState::Ready,
                 )
+                .on_hover_text("Pick center cell [P]")
                 .clicked()
                 {
                     self.actions.pick_position = Some([0.5, 0.5]);
                 }
             });
-            ui.menu_button("View", |ui| {
+            quiet_menu_button(ui, "View", |ui| {
                 if ui_control(
                     ui,
                     &format!("Cam: {} [C]", self.camera.mode.label()),
@@ -325,8 +333,8 @@ impl DesktopTabViewer<'_> {
                 && resp.rect.width() >= 240.0
                 && resp.rect.height() >= 120.0
             {
-                let origin = resp.rect.right_bottom() - egui::vec2(226.0, 88.0);
-                let box_rect = egui::Rect::from_min_size(origin, egui::vec2(214.0, 76.0));
+                let origin = resp.rect.right_bottom() - egui::vec2(230.0, 96.0);
+                let box_rect = egui::Rect::from_min_size(origin, egui::vec2(218.0, 84.0));
                 let painter = ui.painter_at(resp.rect);
                 painter.rect(
                     box_rect,
@@ -336,28 +344,22 @@ impl DesktopTabViewer<'_> {
                     egui::StrokeKind::Inside,
                 );
                 let left = origin.x + 12.0;
-                let width = 190.0;
+                let width = 194.0;
                 let mut title_font = egui::TextStyle::Body.resolve(ui.style());
                 title_font.size = Metrics::BODY;
+                let sub_font = egui::TextStyle::Small.resolve(ui.style());
                 let mut mono_font = egui::TextStyle::Monospace.resolve(ui.style());
                 mono_font.size = Metrics::CAPTION;
-                let unit = crate::render::field_unit(&stats.field_name);
-                let heading = match unit {
-                    Some(unit) => format!(
-                        "{} ({unit})",
-                        crate::review_text::readable_parameter(&stats.field_name, Some(unit))
-                    ),
-                    None => crate::review_text::readable_name(&stats.field_name),
-                };
+                let heading = display_field_name(&stats.field_name);
                 painter.text(
-                    origin + egui::vec2(12.0, 6.0),
+                    origin + egui::vec2(12.0, 8.0),
                     egui::Align2::LEFT_TOP,
                     heading,
                     title_font,
                     palette.ink,
                 );
                 painter.text(
-                    origin + egui::vec2(12.0, 22.0),
+                    origin + egui::vec2(12.0, 24.0),
                     egui::Align2::LEFT_TOP,
                     format!(
                         "{} · {}",
@@ -371,11 +373,11 @@ impl DesktopTabViewer<'_> {
                             Association::Cell => "Cell",
                         }
                     ),
-                    mono_font.clone(),
+                    sub_font,
                     palette.secondary,
                 );
                 let bar_rect = egui::Rect::from_min_size(
-                    egui::pos2(left, origin.y + 39.0),
+                    egui::pos2(left, origin.y + 42.0),
                     egui::vec2(width, 8.0),
                 );
                 for index in 0..32 {
@@ -407,7 +409,7 @@ impl DesktopTabViewer<'_> {
                     .and_then(|pick| pick.field_value_f64)
                     .filter(|value| value.is_finite());
                 let axis = egui::Rect::from_min_size(
-                    egui::pos2(left, origin.y + 49.0),
+                    egui::pos2(left, origin.y + 52.0),
                     egui::vec2(width, 24.0),
                 );
                 let [min, max] = snap.color_domain.range;
@@ -462,27 +464,37 @@ impl DesktopTabViewer<'_> {
                 } else {
                     Theme::Light
                 };
-                let (_, axes) = crate::render::axis_markers(
+                let (triad_origin, axes) = crate::render::axis_markers(
                     self.camera,
                     width,
                     height,
                     self.viewport_background.is_light(design_theme),
                 );
+                let origin_pt = egui::pos2(
+                    resp.rect.left() + triad_origin[0] * resp.rect.width() / width as f32,
+                    resp.rect.top() + triad_origin[1] * resp.rect.height() / height as f32,
+                );
                 let mut font = egui::TextStyle::Monospace.resolve(ui.style());
                 font.size = Metrics::CAPTION;
                 let painter = ui.painter_at(resp.rect);
                 for (label, (end, color)) in ["X", "Y", "Z"].into_iter().zip(axes) {
-                    let point = egui::pos2(
+                    let tip = egui::pos2(
                         resp.rect.left() + end[0] * resp.rect.width() / width as f32,
                         resp.rect.top() + end[1] * resp.rect.height() / height as f32,
                     );
-                    let point = point.clamp(
-                        resp.rect.min + egui::vec2(4.0, 4.0),
-                        resp.rect.max - egui::vec2(4.0, 4.0),
+                    let delta = tip - origin_pt;
+                    let push = if delta.length_sq() > 1e-4 {
+                        delta.normalized() * 7.0
+                    } else {
+                        egui::Vec2::ZERO
+                    };
+                    let point = (tip + push).clamp(
+                        resp.rect.min + egui::vec2(8.0, 8.0),
+                        resp.rect.max - egui::vec2(8.0, 8.0),
                     );
                     painter.text(
                         point,
-                        egui::Align2::CENTER_BOTTOM,
+                        egui::Align2::CENTER_CENTER,
                         label,
                         font.clone(),
                         egui::Color32::from_rgb(color[0], color[1], color[2]),
@@ -543,7 +555,7 @@ impl DesktopTabViewer<'_> {
             (isogaze_pipeline::ResultCurrency::Current, Ok(report)) => match report.verdict {
                 isogaze_verify::Verdict::Pass => TrustState::CheckedCurrent,
                 isogaze_verify::Verdict::Fail => TrustState::Failed("verification failed"),
-                isogaze_verify::Verdict::Warn => TrustState::OutOfDate("verification warnings"),
+                isogaze_verify::Verdict::Warn => TrustState::CheckedWithWarnings(""),
                 isogaze_verify::Verdict::NotApplicable => TrustState::NotChecked("no checks apply"),
             },
             (isogaze_pipeline::ResultCurrency::OutOfDate(reason), _) => {
@@ -557,5 +569,15 @@ impl DesktopTabViewer<'_> {
             }
             (_, Err(_)) => TrustState::NotChecked("report unreadable"),
         }
+    }
+}
+
+fn display_field_name(raw: &str) -> String {
+    match crate::render::field_unit(raw) {
+        Some(unit) => format!(
+            "{} ({unit})",
+            crate::review_text::readable_parameter(raw, Some(unit))
+        ),
+        None => crate::review_text::readable_name(raw),
     }
 }
