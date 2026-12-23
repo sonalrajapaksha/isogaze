@@ -57,22 +57,30 @@ mod catalog_view;
 mod charts;
 mod chrome;
 mod color_controls;
+mod color_swatch;
 mod dialogs;
 mod filter_chain;
 mod filter_forms;
 mod flow_view;
 mod inspector;
+mod key_answers;
 mod macros;
+mod model_tree;
 mod persistence;
 mod pipeline_view;
 mod project_notices;
+mod right_drawer;
 mod shown_run;
+mod slice_handle;
 mod steady_flow;
 mod streamlines;
+mod toolbar;
 mod transport;
 mod viewport;
 mod viewport_raster;
 mod watching;
+mod wording;
+mod work_areas;
 mod workflow_views;
 
 use persistence::{OpeningProject, ProjectSession, UnsavedChoice};
@@ -86,6 +94,7 @@ pub struct DesktopConfig {
     pub focus_pane: Option<DockPane>,
     pub virtual_catalog_entries: usize,
     pub viewport_size: [f32; 2],
+    pub initial_theme: Option<ThemePreference>,
     pub smoke_mode: bool,
     pub audit_events: bool,
 }
@@ -100,6 +109,7 @@ impl Default for DesktopConfig {
             focus_pane: None,
             virtual_catalog_entries: 50_000,
             viewport_size: [1280.0, 800.0],
+            initial_theme: None,
             smoke_mode: false,
             audit_events: false,
         }
@@ -215,6 +225,7 @@ pub struct DesktopApp {
     hook_caps: HookCapabilities,
     dock_state: DockState<DockPane>,
     layout_preset: LayoutPreset,
+    area_state: work_areas::AreaState,
     review_sidebar_active: bool,
     review_sidebar_auto: bool,
     review_sidebar_fraction: Option<f32>,
@@ -289,6 +300,8 @@ pub struct DesktopApp {
     last_fb_hash: u64,
     viewport_raster: viewport_raster::ViewportRaster,
     last_pick: Option<PickResult>,
+    focus_marker: Option<key_answers::FocusMarker>,
+    slice_drag: slice_handle::SliceDragState,
     wgpu_adapter_summary: String,
     wgpu_available: bool,
 
@@ -384,10 +397,11 @@ impl DesktopApp {
             hook_caps,
             dock_state: build_dock_state(layout_preset),
             layout_preset,
+            area_state: work_areas::AreaState::default(),
             review_sidebar_active: false,
             review_sidebar_auto: false,
             review_sidebar_fraction: None,
-            theme: ThemePreference::Light,
+            theme: config.initial_theme.unwrap_or(ThemePreference::Light),
 
             jobs,
             catalog: VirtualCatalog::new(
@@ -400,7 +414,7 @@ impl DesktopApp {
             catalog_visible_rows_rendered: 0,
             outline: PipelineOutline::new(),
             filter_search: String::new(),
-            inspector_tab: InspectorTab::Data,
+            inspector_tab: InspectorTab::Parameters,
             pipeline_status: PipelineStatusState::default(),
             verification_panel: VerificationPanelState::default(),
             comparison_panel: ComparisonPanelState::default(),
@@ -461,6 +475,8 @@ impl DesktopApp {
             last_fb_hash: 0,
             viewport_raster: viewport_raster::ViewportRaster::default(),
             last_pick: None,
+            focus_marker: None,
+            slice_drag: slice_handle::SliceDragState::default(),
             wgpu_adapter_summary,
             wgpu_available,
 
@@ -699,6 +715,7 @@ impl DesktopApp {
     }
 
     pub fn focus_dock_pane(&mut self, pane: DockPane) {
+        self.area_state.focus_pane(pane, &mut self.dock_state);
         if let Some(tab_path) = self.dock_state.find_tab(&pane) {
             let _ = self.dock_state.set_active_tab(tab_path);
             self.dock_state
@@ -1502,8 +1519,17 @@ impl DesktopApp {
             PaletteCommand::ExportExact => self.trigger_exact_export(),
             PaletteCommand::AddSurfaceFilter => self.add_default_filter("surface"),
             PaletteCommand::AddSliceFilter => self.add_default_filter("slice"),
+            PaletteCommand::AddClipFilter => self.add_default_filter("clip"),
             PaletteCommand::AddContourFilter => self.add_default_filter("contour"),
             PaletteCommand::AddThresholdFilter => self.add_default_filter("threshold"),
+            PaletteCommand::AddStreamlinesFilter => self.add_default_filter("streamlines"),
+            PaletteCommand::AddCalculatorFilter => self.add_default_filter("calculator"),
+            PaletteCommand::AddDerivativeFilter => self.add_default_filter("derivative"),
+            PaletteCommand::AddCellToPointFilter => self.add_default_filter("cell_to_point"),
+            PaletteCommand::AddPointToCellFilter => self.add_default_filter("point_to_cell"),
+            PaletteCommand::AddIntegrateFilter => self.add_default_filter("integrate"),
+            PaletteCommand::AddWarpVectorFilter => self.add_default_filter("warp"),
+            PaletteCommand::AddWarpScalarFilter => self.add_default_filter("warp_scalar"),
             PaletteCommand::AddProbeFilter => self.add_default_filter("probe"),
             PaletteCommand::RunExactGraph => self.run_pipeline_with_options(
                 RenderQuality::Exact,
@@ -2355,6 +2381,7 @@ impl DesktopApp {
 struct PendingUiActions {
     add_filter: Option<&'static str>,
     run_quality: Option<RenderQuality>,
+    open_modal: bool,
     cancel_job: bool,
     reset_camera: bool,
     pick_position: Option<[f32; 2]>,
@@ -2379,6 +2406,7 @@ struct DesktopTabViewer<'a> {
     outline: &'a mut PipelineOutline,
     filter_search: &'a mut String,
     inspector_tab: &'a mut InspectorTab,
+    area_state: &'a mut work_areas::AreaState,
     pipeline_status: &'a mut PipelineStatusState,
     verification_panel: &'a mut VerificationPanelState,
     comparison_panel: &'a mut ComparisonPanelState,
@@ -2395,7 +2423,6 @@ struct DesktopTabViewer<'a> {
     committed_workflow: Option<&'a PublishedSnapshot<WorkflowOutputs>>,
     last_export_artifacts: &'a [ExportArtifact],
     committed_quality: RenderQuality,
-    requested_quality: RenderQuality,
     is_stale: bool,
     showing_last_completed: bool,
     camera: &'a mut Camera,
@@ -2407,18 +2434,14 @@ struct DesktopTabViewer<'a> {
     flow_view: &'a mut flow_view::FlowView,
     steady_playback: &'a mut steady_flow::SteadyPlayback,
     budgets: Result<Arc<isogaze_core::admission::ProductBudgets>, String>,
-    representation: &'a mut RepresentationMode,
     viewport_background: &'a mut crate::design::ViewportBackground,
-    show_velocity_glyphs: &'a mut bool,
     cut_open: &'a mut bool,
-    contours_inside: &'a mut bool,
-    streamlines_inside: &'a mut bool,
     render_snapshot: Option<&'a Arc<RenderSnapshot>>,
     texture: Option<viewport_raster::ViewTexture>,
-    software_reason: Option<&'a str>,
     last_pick: &'a mut Option<PickResult>,
+    focus_marker: &'a mut Option<key_answers::FocusMarker>,
+    slice_drag: &'a mut slice_handle::SliceDragState,
     wgpu_adapter_summary: &'a str,
-    wgpu_available: bool,
     a11y: &'a mut A11yAudit,
     hooks: &'a mut dyn DesktopHooks,
     hook_caps: HookCapabilities,
@@ -2458,7 +2481,7 @@ impl TabViewer for DesktopTabViewer<'_> {
         let ctx = ui.ctx().clone();
         match tab {
             DockPane::Catalog => self.ui_catalog(ui, &ctx),
-            DockPane::Pipeline => self.ui_pipeline(ui),
+            DockPane::Pipeline => self.ui_model_tree_and_properties(ui),
             DockPane::PipelineStatus => {
                 let act = self.pipeline_status.ui(ui, &ctx);
                 if act != PipelineStatusAction::None {
@@ -2524,105 +2547,130 @@ impl eframe::App for DesktopApp {
         self.refresh_texture(&ctx);
 
         self.update_review_sidebar();
-        self.show_top_bar(ui);
+        self.show_single_toolbar(ui);
         self.show_macro_panel(&ctx);
         self.show_notices(ui);
-        let time_visible = self.dock_state.iter_all_nodes().any(|(_, node)| {
-            node.get_leaf()
-                .and_then(|leaf| leaf.tabs.get(leaf.active.0))
-                .is_some_and(|tab| matches!(tab, DockPane::Viewport | DockPane::Plot))
-        });
+        let time_visible = self.area_state.active == work_areas::WorkArea::Results
+            && self.dock_state.iter_all_nodes().any(|(_, node)| {
+                node.get_leaf()
+                    .and_then(|leaf| leaf.tabs.get(leaf.active.0))
+                    .is_some_and(|tab| matches!(tab, DockPane::Viewport | DockPane::Plot))
+            });
         self.show_time_and_tasks_bars(ui, time_visible);
 
         let is_stale = self.is_view_stale();
         let time_display = self.time.display_state();
         let mut actions = PendingUiActions::default();
 
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(crate::design::Palette::for_ui(ui).panel))
-            .show(ui, |ui| {
-                let mut viewer = DesktopTabViewer {
-                    catalog: &mut self.catalog,
-                    multiblock_browser: &mut self.multiblock_browser,
-                    catalog_filter: &mut self.catalog_filter,
-                    catalog_sort: &mut self.catalog_sort,
-                    catalog_visible_rows_rendered: &mut self.catalog_visible_rows_rendered,
-                    outline: &mut self.outline,
-                    filter_search: &mut self.filter_search,
-                    inspector_tab: &mut self.inspector_tab,
-                    pipeline_status: &mut self.pipeline_status,
-                    verification_panel: &mut self.verification_panel,
-                    comparison_panel: &mut self.comparison_panel,
-                    proposal_review: &mut self.proposal_review,
-                    source_path: self.source_path.as_ref(),
-                    source_kind: self.source_kind,
-                    opened_source: self.opened_source.as_ref(),
-                    pending_catalog: self.pending_catalog.as_ref(),
-                    active_dataset: self.active_dataset.as_ref(),
-                    time_series: self.time.series(),
-                    time_display,
-                    committed_outputs: self.committed_outputs.as_ref(),
-                    workflow_project: self.workflow_project.as_ref(),
-                    committed_workflow: self.committed_workflow.as_ref(),
-                    last_export_artifacts: &self.last_export_artifacts,
-                    committed_quality: self.committed_quality,
-                    requested_quality: self.requested_quality,
-                    is_stale,
-                    showing_last_completed: self.committed_outputs.is_some()
-                        && self.status_banner.as_ref().is_some_and(|(message, error)| {
-                            *error
-                                && message.starts_with(
-                                    "Isogaze stopped this job because of an internal error:",
-                                )
-                        }),
-                    camera: &mut self.camera,
-                    active_field: &mut self.active_field,
-                    vector_display: &mut self.vector_display,
-                    colormap: &mut self.colormap,
-                    color_editor: &mut self.color_editor,
-                    chart_panel: &mut self.chart_panel,
-                    flow_view: &mut self.flow_view,
-                    steady_playback: &mut self.steady_playback,
-                    budgets: self.jobs.budgets_result(),
-                    representation: &mut self.representation,
-                    viewport_background: &mut self.viewport_background,
-                    show_velocity_glyphs: &mut self.show_velocity_glyphs,
-                    cut_open: &mut self.cut_open,
-                    contours_inside: &mut self.contours_inside,
-                    streamlines_inside: &mut self.streamlines_inside,
-                    render_snapshot: self.render_snapshot.as_ref(),
-                    texture: self.viewport_raster.shown,
-                    software_reason: self.viewport_raster.software_reason.as_deref(),
-                    last_pick: &mut self.last_pick,
-                    wgpu_adapter_summary: &self.wgpu_adapter_summary,
-                    wgpu_available: self.wgpu_available,
-                    a11y: &mut self.a11y,
-                    hooks: self.hooks.as_mut(),
-                    hook_caps: self.hook_caps,
-                    actions: &mut actions,
-                };
+        {
+            let mut viewer = DesktopTabViewer {
+                catalog: &mut self.catalog,
+                multiblock_browser: &mut self.multiblock_browser,
+                catalog_filter: &mut self.catalog_filter,
+                catalog_sort: &mut self.catalog_sort,
+                catalog_visible_rows_rendered: &mut self.catalog_visible_rows_rendered,
+                outline: &mut self.outline,
+                filter_search: &mut self.filter_search,
+                inspector_tab: &mut self.inspector_tab,
+                area_state: &mut self.area_state,
+                pipeline_status: &mut self.pipeline_status,
+                verification_panel: &mut self.verification_panel,
+                comparison_panel: &mut self.comparison_panel,
+                proposal_review: &mut self.proposal_review,
+                source_path: self.source_path.as_ref(),
+                source_kind: self.source_kind,
+                opened_source: self.opened_source.as_ref(),
+                pending_catalog: self.pending_catalog.as_ref(),
+                active_dataset: self.active_dataset.as_ref(),
+                time_series: self.time.series(),
+                time_display,
+                committed_outputs: self.committed_outputs.as_ref(),
+                workflow_project: self.workflow_project.as_ref(),
+                committed_workflow: self.committed_workflow.as_ref(),
+                last_export_artifacts: &self.last_export_artifacts,
+                committed_quality: self.committed_quality,
+                is_stale,
+                showing_last_completed: self.committed_outputs.is_some()
+                    && self.status_banner.as_ref().is_some_and(|(message, error)| {
+                        *error
+                            && message.starts_with(
+                                "Isogaze stopped this job because of an internal error:",
+                            )
+                    }),
+                camera: &mut self.camera,
+                active_field: &mut self.active_field,
+                vector_display: &mut self.vector_display,
+                colormap: &mut self.colormap,
+                color_editor: &mut self.color_editor,
+                chart_panel: &mut self.chart_panel,
+                flow_view: &mut self.flow_view,
+                steady_playback: &mut self.steady_playback,
+                budgets: self.jobs.budgets_result(),
+                viewport_background: &mut self.viewport_background,
+                cut_open: &mut self.cut_open,
+                render_snapshot: self.render_snapshot.as_ref(),
+                texture: self.viewport_raster.shown,
+                last_pick: &mut self.last_pick,
+                focus_marker: &mut self.focus_marker,
+                slice_drag: &mut self.slice_drag,
+                wgpu_adapter_summary: &self.wgpu_adapter_summary,
+                a11y: &mut self.a11y,
+                hooks: self.hooks.as_mut(),
+                hook_caps: self.hook_caps,
+                actions: &mut actions,
+            };
 
-                let theme = if ui.visuals().dark_mode {
-                    crate::design::Theme::Dark
-                } else {
-                    crate::design::Theme::Light
-                };
-                let mut dock_style = theme.dock_style(ui.style());
-                let folded_bay = self.review_sidebar_fraction.is_some();
-                if folded_bay {
-                    dock_style.separator.extra = 20.0;
-                }
-                let dock_id = egui::Id::unique("egui_dock::DockArea");
-                DockArea::new(&mut self.dock_state)
-                    .id(dock_id)
-                    .style(dock_style)
-                    .show_leaf_close_all_buttons(!folded_bay)
-                    .show_inside(ui, &mut viewer);
-                self.reveal_active_dock_tabs(ui, dock_id, !folded_bay);
-            });
+            viewer.ui_right_drawer(ui, &ctx);
+
+            let active_area = viewer.area_state.active;
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(crate::design::Palette::for_ui(ui).panel))
+                .show(ui, |ui| match active_area {
+                    work_areas::WorkArea::SetUp => viewer.ui_setup_area(ui, &ctx),
+                    work_areas::WorkArea::Review => viewer.ui_review_area(ui, &ctx),
+                    work_areas::WorkArea::Results => {
+                        let theme = if ui.visuals().dark_mode {
+                            crate::design::Theme::Dark
+                        } else {
+                            crate::design::Theme::Light
+                        };
+                        let mut dock_style = theme.dock_style(ui.style());
+                        let clean_two_pane = self.layout_preset == LayoutPreset::Workstation
+                            && self.dock_state.iter_all_tabs().count() == 2;
+                        if clean_two_pane {
+                            dock_style.tab_bar.height = 0.0;
+                            dock_style.tab_bar.hline_color = egui::Color32::TRANSPARENT;
+                        }
+                        let folded_bay = self.review_sidebar_fraction.is_some();
+                        if folded_bay {
+                            dock_style.separator.extra = 20.0;
+                        }
+                        let dock_id = egui::Id::unique("egui_dock::DockArea");
+                        DockArea::new(&mut self.dock_state)
+                            .id(dock_id)
+                            .style(dock_style)
+                            .show_leaf_close_all_buttons(false)
+                            .show_leaf_collapse_buttons(false)
+                            .show_close_buttons(false)
+                            .show_inside(ui, &mut viewer);
+                    }
+                });
+        }
+        if self.area_state.active == work_areas::WorkArea::Results {
+            let dock_id = egui::Id::unique("egui_dock::DockArea");
+            self.reveal_active_dock_tabs(ui, dock_id, false);
+        }
 
         self.show_modals(&ctx);
         self.show_unsaved_question(&ctx);
+
+        if actions.open_modal {
+            self.open_open_modal(&ctx);
+        }
+        if actions.open_evidence {
+            self.area_state.right_drawer_open = true;
+            self.area_state.right_drawer_tab = work_areas::ReviewTab::Evidence;
+        }
 
         if let Some(id) = actions.add_filter {
             self.add_default_filter(id);

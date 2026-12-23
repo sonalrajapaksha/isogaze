@@ -3,6 +3,7 @@ use super::*;
 use crate::design::{Calibration, CellKind, Column, ReviewCell, review_table};
 use crate::design::{ControlKind, Metrics, display_shortcut, emphasis_label};
 
+#[allow(dead_code)]
 impl DesktopTabViewer<'_> {
     pub(super) fn ui_pipeline(&mut self, ui: &mut egui::Ui) {
         let palette = panel_palette(ui);

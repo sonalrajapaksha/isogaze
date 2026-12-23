@@ -8,143 +8,184 @@ use crate::design::{
 impl DesktopApp {
     pub(super) fn show_time_and_tasks_bars(&mut self, ui: &mut egui::Ui, time_visible: bool) {
         let colors = panel_palette(ui);
-        let show_status = self
-            .status_banner
-            .as_ref()
-            .is_some_and(|(message, error)| *error || !message.starts_with("Committed "));
-        if self.tasks_drawer_open || self.jobs.has_active_job() || show_status {
-            egui::Panel::bottom("isogaze_tasks_strip")
-                .frame(egui::Frame::new().fill(colors.chassis).inner_margin(8))
-                .show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        if let Some(active) = self.jobs.active_job() {
-                            ui.colored_label(
-                                colors.accent,
-                                format!(
-                                    "Job #{}: {} — {}",
-                                    active.id,
-                                    active.label,
-                                    active.state.label()
-                                ),
-                            );
-                            if ui_control(ui, "Cancel [X]", ControlKind::Key, true).clicked() {
-                                self.jobs.request_cancel();
-                            }
+        let state = self.time.display_state();
+        let show_time = time_visible && state.has_series;
+
+        egui::Panel::bottom("isogaze_tasks_strip")
+            .frame(
+                egui::Frame::new()
+                    .fill(colors.chassis)
+                    .inner_margin(egui::Margin::symmetric(10, 4)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if let Some(active) = self.jobs.active_job() {
+                        ui.colored_label(
+                            colors.accent,
+                            format!("{} — {}", active.label, active.state.label()),
+                        );
+                        if ui_control(ui, "Cancel [X]", ControlKind::Quiet, true).clicked() {
+                            self.jobs.request_cancel();
                         }
-                        if let Some((msg, is_err)) = &self.status_banner {
-                            let color = if *is_err {
-                                colors.fault
-                            } else {
-                                colors.secondary
-                            };
-                            let response = ui
-                                .add(
-                                    egui::Label::new(
-                                        egui::RichText::new(status_summary(msg)).color(color),
-                                    )
-                                    .truncate(),
+                    } else if let Some((msg, is_err)) = &self.status_banner
+                        && (*is_err || !msg.starts_with("Committed "))
+                    {
+                        let color = if *is_err {
+                            colors.fault
+                        } else {
+                            colors.secondary
+                        };
+                        let response = ui
+                            .add(
+                                egui::Label::new(
+                                    egui::RichText::new(status_summary(msg)).color(color),
                                 )
-                                .on_hover_text(msg);
-                            label_accesskit_node(ui.ctx(), response.id, msg);
-                        }
-                        if self.tasks_drawer_open {
-                            emphasis_label(ui, "Tasks & Diagnostics", Metrics::SECTION);
-                            ui.monospace(format!("Jobs: {}", self.jobs.records().len()));
-                        }
-                    });
-                    if self.tasks_drawer_open {
-                        ui.separator();
-                        let revision = self.committed_outputs.as_ref().map_or(0, |s| s.revision);
-                        let kib = self
+                                .truncate(),
+                            )
+                            .on_hover_text(msg);
+                        label_accesskit_node(ui.ctx(), response.id, msg);
+                    } else if let Some(path) = self
+                        .active_review_project
+                        .as_deref()
+                        .or(self.source_path.as_deref())
+                    {
+                        ui.weak(short_project_path(path))
+                            .on_hover_text(path.display().to_string());
+                    } else {
+                        ui.weak("Ready");
+                    }
+
+                    if self.committed_quality == RenderQuality::Preview {
+                        let stride = self
                             .render_snapshot
                             .as_ref()
-                            .map_or(0, |s| s.estimated_bytes.div_ceil(1024));
-                        ui.monospace(format!("Committed rev {revision} · Render {kib} KiB"));
-                        egui::ScrollArea::vertical()
-                            .max_height(145.0)
-                            .show(ui, |ui| {
-                                let records = self.jobs.records();
-                                let rows: Vec<_> = records
-                                    .iter()
-                                    .rev()
-                                    .map(|rec| {
-                                        let quality = match rec.quality {
-                                            RenderQuality::Exact => "Exact",
-                                            RenderQuality::Preview => "Preview",
-                                        };
-                                        let mut details = vec![format!(
-                                            "Job #{} · revision {}",
-                                            rec.id, rec.revision
-                                        )];
-                                        if let Some(queue) = rec.queue_delay_ms {
-                                            details.push(format!("Queued for {queue:.1} ms"));
-                                        }
-                                        if let Some(bytes) = rec.bytes_decoded {
-                                            details.push(format!("{bytes} bytes decoded"));
-                                        }
-                                        let state = if let JobState::Failed(reason) = &rec.state {
-                                            ReviewCell::text("Failed")
-                                                .semantic(rec.state.label())
-                                                .detail(reason)
-                                                .color(colors.fault)
-                                        } else {
-                                            ReviewCell::text(rec.state.label())
-                                        };
-                                        [
-                                            ReviewCell::text(&rec.label).detail(details.join("\n")),
-                                            state,
-                                            ReviewCell::text(quality),
-                                            ReviewCell::text(rec.elapsed_ms.map_or_else(
-                                                || "—".into(),
-                                                |time| format!("{time:.1}"),
-                                            )),
-                                            ReviewCell::text(if rec.elapsed_ms.is_some() {
-                                                "ms"
-                                            } else {
-                                                "—"
-                                            }),
-                                        ]
-                                    })
-                                    .collect();
-                                review_table(
-                                    ui,
-                                    &[
-                                        Column {
-                                            label: "Job",
-                                            fraction: 2.2,
-                                            kind: CellKind::Label,
-                                        },
-                                        Column {
-                                            label: "State",
-                                            fraction: 1.0,
-                                            kind: CellKind::Text,
-                                        },
-                                        Column {
-                                            label: "Quality",
-                                            fraction: 0.9,
-                                            kind: CellKind::Text,
-                                        },
-                                        Column {
-                                            label: "Elapsed",
-                                            fraction: 0.9,
-                                            kind: CellKind::Decimal(3),
-                                        },
-                                        Column {
-                                            label: "Unit",
-                                            fraction: 0.5,
-                                            kind: CellKind::Unit,
-                                        },
-                                    ],
-                                    &rows,
-                                    None,
-                                    None,
-                                );
-                            });
+                            .map_or(1, |s| s.decimation_stride);
+                        ui.colored_label(colors.accent, "Preview")
+                            .on_hover_text(format!("Fast preview (sampling stride {stride})"));
                     }
-                });
-        }
+                    if self.is_view_stale() && self.active_dataset.is_some() {
+                        ui.colored_label(colors.accent, "Needs to run");
+                    }
+                    if self.viewport_raster.software_reason.is_some() || !self.wgpu_available {
+                        ui.colored_label(colors.accent, "Software renderer")
+                            .on_hover_text(
+                                self.viewport_raster
+                                    .software_reason
+                                    .as_deref()
+                                    .unwrap_or("Hardware acceleration is unavailable"),
+                            );
+                    }
 
-        if !time_visible {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let toggle_label = if self.tasks_drawer_open {
+                            "Close Tasks Drawer [J]"
+                        } else {
+                            "Open Tasks Drawer [J]"
+                        };
+                        let tasks_text = if self.jobs.records().is_empty() {
+                            "Tasks".to_owned()
+                        } else {
+                            format!("Tasks ({})", self.jobs.records().len())
+                        };
+                        let tasks = ui_control(ui, &tasks_text, ControlKind::Quiet, true);
+                        label_accesskit_node(ui.ctx(), tasks.id, toggle_label);
+                        if tasks.clicked() {
+                            self.tasks_drawer_open = !self.tasks_drawer_open;
+                        }
+                    });
+                });
+                if self.tasks_drawer_open {
+                    ui.separator();
+                    let kib = self
+                        .render_snapshot
+                        .as_ref()
+                        .map_or(0, |s| s.estimated_bytes.div_ceil(1024));
+                    ui.horizontal(|ui| {
+                        emphasis_label(ui, "Tasks & Diagnostics", Metrics::BODY);
+                        ui.weak(format!("Render memory: {kib} KiB"));
+                    });
+                    egui::ScrollArea::vertical()
+                        .max_height(145.0)
+                        .show(ui, |ui| {
+                            let records = self.jobs.records();
+                            let rows: Vec<_> = records
+                                .iter()
+                                .rev()
+                                .map(|rec| {
+                                    let quality = match rec.quality {
+                                        RenderQuality::Exact => "Full",
+                                        RenderQuality::Preview => "Preview",
+                                    };
+                                    let mut details = vec![format!("Job #{}", rec.id)];
+                                    if let Some(queue) = rec.queue_delay_ms {
+                                        details.push(format!("Queued for {queue:.1} ms"));
+                                    }
+                                    if let Some(bytes) = rec.bytes_decoded {
+                                        details.push(format!("{bytes} bytes decoded"));
+                                    }
+                                    let state = if let JobState::Failed(reason) = &rec.state {
+                                        ReviewCell::text("Failed")
+                                            .semantic(rec.state.label())
+                                            .detail(reason)
+                                            .color(colors.fault)
+                                    } else {
+                                        ReviewCell::text(rec.state.label())
+                                    };
+                                    [
+                                        ReviewCell::text(&rec.label).detail(details.join("\n")),
+                                        state,
+                                        ReviewCell::text(quality),
+                                        ReviewCell::text(rec.elapsed_ms.map_or_else(
+                                            || "—".into(),
+                                            |time| format!("{time:.1}"),
+                                        )),
+                                        ReviewCell::text(if rec.elapsed_ms.is_some() {
+                                            "ms"
+                                        } else {
+                                            "—"
+                                        }),
+                                    ]
+                                })
+                                .collect();
+                            review_table(
+                                ui,
+                                &[
+                                    Column {
+                                        label: "Job",
+                                        fraction: 2.2,
+                                        kind: CellKind::Label,
+                                    },
+                                    Column {
+                                        label: "State",
+                                        fraction: 1.0,
+                                        kind: CellKind::Text,
+                                    },
+                                    Column {
+                                        label: "Quality",
+                                        fraction: 0.9,
+                                        kind: CellKind::Text,
+                                    },
+                                    Column {
+                                        label: "Elapsed",
+                                        fraction: 0.9,
+                                        kind: CellKind::Decimal(3),
+                                    },
+                                    Column {
+                                        label: "Unit",
+                                        fraction: 0.5,
+                                        kind: CellKind::Unit,
+                                    },
+                                ],
+                                &rows,
+                                None,
+                                None,
+                            );
+                        });
+                }
+            });
+
+        if !show_time {
             return;
         }
 
@@ -155,7 +196,6 @@ impl DesktopApp {
                     .inner_margin(egui::Margin::symmetric(10, 2)),
             )
             .show(ui, |ui| {
-                let state = self.time.display_state();
                 let console_width = ui.available_width();
                 ui.horizontal(|ui| {
                     if state.has_series {

@@ -16,11 +16,11 @@ impl<'a> TrustState<'a> {
     pub fn summary(self) -> String {
         match self {
             Self::CheckedCurrent => "Checked, up to date".to_owned(),
-            Self::NotChecked(reason) if reason.is_empty() => "Not checked".to_owned(),
+            Self::NotChecked("") => "Not checked".to_owned(),
             Self::NotChecked(reason) => format!("Not checked: {reason}"),
-            Self::OutOfDate(reason) if reason.is_empty() => "Out of date".to_owned(),
+            Self::OutOfDate("") => "Out of date".to_owned(),
             Self::OutOfDate(reason) => format!("Out of date: {reason}"),
-            Self::Failed(reason) if reason.is_empty() => "Check failed".to_owned(),
+            Self::Failed("") => "Check failed".to_owned(),
             Self::Failed(reason) => format!("Check failed: {reason}"),
         }
     }

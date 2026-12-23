@@ -167,6 +167,7 @@ impl DesktopApp {
         }
     }
 
+    #[allow(dead_code)]
     pub(super) fn show_top_bar(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let colors = panel_palette(ui);
