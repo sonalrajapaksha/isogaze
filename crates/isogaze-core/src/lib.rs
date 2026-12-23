@@ -12,6 +12,7 @@ pub mod confinement;
 pub mod execution;
 pub mod export;
 pub mod footprint;
+pub mod formats;
 pub mod gpu;
 pub mod graph;
 pub mod journal;
