@@ -1,4 +1,5 @@
 use super::{flow_view::ShownFlow, scene::SceneLook, *};
+use crate::design::{BUSY_SHOW_DELAY_MS, format_cell_count};
 use crate::render::{
     OpacityCurve, VolumeGrid,
     gpu::{LoadedPicture, SceneLoader, TurningCost},
@@ -10,7 +11,7 @@ use isogaze_core::{
 };
 use std::sync::mpsc::{TryRecvError, channel};
 
-const QUIET_TIME: Duration = Duration::from_millis(300);
+const QUIET_TIME: Duration = Duration::from_millis(BUSY_SHOW_DELAY_MS);
 const SAME_MODEL_PATIENCE: Duration = Duration::from_millis(400);
 const MEMORY_PATIENCE: Duration = Duration::from_secs(10);
 const BETWEEN_MEMORY_CHECKS: Duration = Duration::from_millis(50);
@@ -125,18 +126,10 @@ impl PictureState {
     pub(super) fn note(&self) -> Option<(String, bool)> {
         match self {
             Self::Preparing { cells, since } => (since.elapsed() >= QUIET_TIME)
-                .then(|| (format!("Preparing {}", cell_count(*cells)), false)),
+                .then(|| (format!("Preparing {}", format_cell_count(*cells)), false)),
             Self::Stopped => Some(("The picture was not updated".into(), false)),
             Self::Failed(reason) => Some((format!("The picture was not updated: {reason}"), true)),
         }
-    }
-}
-
-fn cell_count(cells: usize) -> String {
-    if cells >= 1_000_000 {
-        format!("{:.1} million cells", cells as f64 / 1e6)
-    } else {
-        format!("{cells} cells")
     }
 }
 

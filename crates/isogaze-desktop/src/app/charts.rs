@@ -1004,14 +1004,7 @@ fn draw(
 }
 
 fn axis_number(value: f64) -> String {
-    if value != 0.0 && (value.abs() < 0.01 || value.abs() >= 10000.0) {
-        format!("{value:.3e}")
-    } else {
-        format!("{value:.4}")
-            .trim_end_matches('0')
-            .trim_end_matches('.')
-            .to_owned()
-    }
+    super::wording::format_number(value)
 }
 
 fn color([r, g, b]: [u8; 3]) -> egui::Color32 {

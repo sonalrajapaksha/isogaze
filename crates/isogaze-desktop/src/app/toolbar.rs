@@ -25,7 +25,8 @@ impl DesktopApp {
                     .and_then(|(a, n)| ds.field(*a, n))
                     .is_some_and(|f| f.components > 1)
             });
-        let compact = avail_w < if wide_field_controls { 1380.0 } else { 1160.0 };
+        let tight = avail_w < if wide_field_controls { 1420.0 } else { 1220.0 };
+        let hide_secondary_filters = avail_w < 1140.0;
 
         egui::Panel::top("isogaze_top_bar")
             .frame(
@@ -44,7 +45,7 @@ impl DesktopApp {
                             self.open_open_modal(&ctx);
                             ui.close();
                         }
-                        if menu_item(ui, "Open with OS Picker…", "", true, None).clicked() {
+                        if menu_item(ui, "Browse…", "", true, None).clicked() {
                             self.trigger_native_open();
                             ui.close();
                         }
@@ -94,7 +95,7 @@ impl DesktopApp {
                     {
                         self.perform_undo();
                     }
-                    if !compact || avail_w >= 1000.0 {
+                    if avail_w >= 1120.0 {
                         let redo_tip =
                             format!("Redo ({})", display_shortcut(&ctx, "Ctrl/Cmd+Shift+Z"));
                         if ui
@@ -131,14 +132,14 @@ impl DesktopApp {
                     });
 
                     if self.area_state.active == WorkArea::Results {
-                        self.show_results_toolbar_controls(ui, &ctx, compact);
+                        self.show_results_toolbar_controls(ui, &ctx, tight, hide_secondary_filters);
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
 
                         let shortcut = display_shortcut(&ctx, "Ctrl/Cmd+K");
-                        let cmd_label = if compact {
+                        let cmd_label = if tight {
                             shortcut.to_string()
                         } else {
                             format!("Commands {shortcut}")
@@ -241,7 +242,8 @@ impl DesktopApp {
         &mut self,
         ui: &mut egui::Ui,
         ctx: &egui::Context,
-        compact: bool,
+        tight: bool,
+        hide_secondary_filters: bool,
     ) {
         let colors = panel_palette(ui);
         let ready = self.active_dataset.is_some();
@@ -265,7 +267,7 @@ impl DesktopApp {
         {
             self.add_default_filter("slice");
         }
-        if !compact
+        if !hide_secondary_filters
             && icon_label_button(
                 ui,
                 Icon::Clip,
@@ -285,7 +287,7 @@ impl DesktopApp {
             selected.is_some_and(|node| matches!(node.operation, Operation::Streamlines { .. }));
         let can_trace = rerun || self.nearest_solid_velocity_input().is_some();
 
-        if !compact
+        if !hide_secondary_filters
             && icon_label_button(
                 ui,
                 Icon::Streamlines,
@@ -375,7 +377,7 @@ impl DesktopApp {
                 .unwrap_or_else(|| "Field".to_owned());
             let mut chosen_field = None;
             let field_resp = egui::ComboBox::from_id_salt("viewport_field_combo")
-                .width(if compact { 104.0 } else { 116.0 })
+                .width(if tight { 100.0 } else { 116.0 })
                 .selected_text(current_label)
                 .show_ui(ui, |ui| {
                     for f in ds.fields.iter() {
@@ -416,7 +418,7 @@ impl DesktopApp {
                     VectorDisplay::Z => "Z",
                 };
                 let vec_resp = egui::ComboBox::from_id_salt("vector_display_combo")
-                    .width(56.0)
+                    .width(if tight { 46.0 } else { 56.0 })
                     .selected_text(short_comp)
                     .show_ui(ui, |ui| {
                         for mode in [
@@ -447,7 +449,7 @@ impl DesktopApp {
 
         let mut rep_changed = false;
         let rep_resp = egui::ComboBox::from_id_salt("rep_combo")
-            .width(if compact { 98.0 } else { 112.0 })
+            .width(if tight { 96.0 } else { 112.0 })
             .selected_text(self.representation.label())
             .show_ui(ui, |ui| {
                 for rep in [

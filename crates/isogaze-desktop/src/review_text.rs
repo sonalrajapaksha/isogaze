@@ -203,9 +203,10 @@ pub fn range_labels(min: f64, max: f64) -> [String; 2] {
     if !min.is_finite() || !max.is_finite() {
         return [number(min), number(max)];
     }
-    let scientific = [min, max]
-        .iter()
-        .any(|value| *value != 0.0 && !(1e-3..1e4).contains(&value.abs()));
+    let scale = min.abs().max(max.abs());
+    let scientific = scale != 0.0
+        && (!(1e-3..1e5).contains(&scale)
+            || (min != 0.0 && max != 0.0 && (min.abs() < 1e-3 || max.abs() < 1e-3) && scale < 0.1));
     let round = |value: f64, precision: usize| {
         format!("{value:.precision$e}")
             .parse::<f64>()
@@ -216,7 +217,9 @@ pub fn range_labels(min: f64, max: f64) -> [String; 2] {
         .unwrap_or(6);
     [min, max].map(|value| {
         let value = round(value, precision);
-        if scientific && value != 0.0 {
+        if value == 0.0 {
+            "0".to_owned()
+        } else if scientific {
             format!("{value:e}")
         } else {
             value.to_string()
@@ -364,6 +367,9 @@ mod tests {
             ["2.477e-4", "3.97e-3"]
         );
         assert_eq!(range_labels(0.0, 0.0626), ["0", "0.0626"]);
+        assert_eq!(range_labels(1e-4, 13.5), ["0.0001", "13.5"]);
+        assert_eq!(range_labels(0.0, 50000.0), ["0", "50000"]);
+        assert_eq!(range_labels(0.0, 125000.0), ["0", "1.25e5"]);
         assert_eq!(range_labels(100.0, 170.26), ["100", "170.3"]);
         assert_eq!(range_labels(100.001, 100.002), ["100.001", "100.002"]);
         for [min, max] in [

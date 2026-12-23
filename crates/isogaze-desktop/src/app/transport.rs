@@ -1,8 +1,8 @@
 use super::chrome::{panel_palette, ui_control};
 use super::*;
 use crate::design::{
-    Calibration, CellKind, Column, ControlKind, Icon, Metrics, ReviewCell, emphasis_label,
-    icon_button, quiet_menu_button, review_table, time_slider,
+    BUSY_SHOW_DELAY_MS, Calibration, CellKind, Column, ControlKind, Icon, Metrics, ReviewCell,
+    emphasis_label, icon_button, quiet_menu_button, review_table, time_slider,
 };
 
 impl DesktopApp {
@@ -21,13 +21,27 @@ impl DesktopApp {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     if let Some(active) = self.jobs.active_job() {
-                        ui.colored_label(
-                            colors.accent,
-                            format!("{} — {}", active.label, active.state.label()),
-                        );
-                        if ui_control(ui, "Cancel [X]", ControlKind::Quiet, true).clicked() {
-                            self.picture_work.cancel();
-                            self.jobs.request_cancel();
+                        let elapsed_ms = active
+                            .started_at
+                            .unwrap_or(active.queued_at)
+                            .elapsed()
+                            .as_millis() as u64;
+                        if elapsed_ms >= BUSY_SHOW_DELAY_MS {
+                            ui.colored_label(
+                                colors.secondary,
+                                format!("{} — {}", active.label, active.state.label()),
+                            );
+                            if ui_control(ui, "Cancel", ControlKind::Quiet, true)
+                                .on_hover_text("Cancel [X]")
+                                .clicked()
+                            {
+                                self.picture_work.cancel();
+                                self.jobs.request_cancel();
+                            }
+                        } else {
+                            ui.ctx().request_repaint_after(Duration::from_millis(
+                                BUSY_SHOW_DELAY_MS.saturating_sub(elapsed_ms).max(16),
+                            ));
                         }
                     } else if let Some((msg, is_err)) = &self.status_banner
                         && (*is_err || !msg.starts_with("Committed "))
