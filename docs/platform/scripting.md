@@ -30,7 +30,8 @@ solver pipeline, including its normal authorization and project checks.
 project. A probe returns sample values in `describe()` and has no geometry
 arrays.
 
-In the desktop, use **Macros → Start recording**, open supported datasets and
+In the desktop, open **File → Macros** or search for **Open Macros** in the
+command palette. Select **Start recording**, open supported datasets and
 commit graph changes or select stored result frames, then select **Stop recording**. The recording saves
 committed source and filter snapshots. It includes filter parameters and
 input links. Enter a macro file path and use **Save macro** or **Replay macro**,

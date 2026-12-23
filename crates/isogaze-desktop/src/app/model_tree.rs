@@ -853,7 +853,12 @@ impl DesktopTabViewer<'_> {
                         } else {
                             "Failed"
                         };
-                        ui.label(format!("{name} · {status} · {}", failure.reason));
+                        let color = if failure.upstream.is_some() {
+                            palette.secondary
+                        } else {
+                            palette.fault
+                        };
+                        ui.colored_label(color, format!("{name} · {status} · {}", failure.reason));
                     }
                     ExecutionOutput::Source(ds) => {
                         ui.weak(format!("{name}: {} cells", ds.cells.types.len()));
@@ -892,9 +897,6 @@ impl DesktopTabViewer<'_> {
                     }
                     ExecutionOutput::Probe(p) => {
                         ui.weak(format!("{name}: {} fields sampled", p.fields.len()));
-                    }
-                    ExecutionOutput::Failed(failure) => {
-                        ui.colored_label(palette.fault, format!("{name}: {}", failure.reason));
                     }
                 }
             }
