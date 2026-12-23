@@ -175,7 +175,7 @@ An approval changes the mesh request, the case and the geometry, but not the man
 
 ### Third review
 
-A review of `6e131aa` found these defects. Each has a test that failed before the fix.
+A review of `6e131aa` found these defects. Each has a test that fails with the old behavior, with two exceptions. `proposal resolve` is new, so its tests have no earlier behavior to fail against. The test that `accept-mesh` holds no lock was not run against the old code.
 
 | Severity | Defect | Change |
 | --- | --- | --- |

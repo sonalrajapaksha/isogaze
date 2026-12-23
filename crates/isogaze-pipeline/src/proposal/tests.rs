@@ -390,8 +390,8 @@ fn a_conflict_keeps_every_version_beside_the_input() {
     fixture.conflict();
     let after = version(0, "approved");
     assert_eq!(after, before[0].replace("0.005", "0.006"));
-    for index in 0..3 {
-        assert_eq!(version(index, "before"), before[index]);
+    for (index, content) in before.iter().enumerate() {
+        assert_eq!(&version(index, "before"), content);
     }
     assert!(version(1, "approved").contains("0.0018"));
     assert!(version(2, "approved").contains("0.006"));
