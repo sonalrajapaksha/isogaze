@@ -27,7 +27,7 @@ impl TimeInterpolationMode {
     pub fn label(self) -> &'static str {
         match self {
             Self::NearestSample => "Nearest stored sample (exact)",
-            Self::LinearUnsupported => "Linear interpolation (unsupported in Phase 03)",
+            Self::LinearUnsupported => "Linear interpolation is unavailable",
         }
     }
 }

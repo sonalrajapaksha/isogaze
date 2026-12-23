@@ -13,6 +13,16 @@ pub enum Tone {
 }
 
 impl Tone {
+    pub fn color_for(self, ui: &eframe::egui::Ui) -> Color32 {
+        let palette = crate::design::Palette::for_ui(ui);
+        match self {
+            Self::Good => palette.pass,
+            Self::Caution => palette.accent,
+            Self::Bad => palette.fault,
+            Self::Info | Self::Neutral => palette.secondary,
+        }
+    }
+
     pub fn color(self) -> Color32 {
         match self {
             Self::Good => Color32::from_rgb(95, 200, 130),
@@ -120,6 +130,48 @@ pub fn number(value: f64) -> String {
     }
 }
 
+pub fn readable_name(key: &str) -> String {
+    let key = key.rsplit('.').next().unwrap_or(key);
+    let spaced = key.replace(['_', '-'], " ");
+    let mut chars = spaced.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
+
+pub fn compact_number(value: f64, limits: &[f64]) -> String {
+    if !value.is_finite() {
+        return number(value);
+    }
+    for precision in 5..=16 {
+        let rounded = format!("{value:.precision$e}")
+            .parse::<f64>()
+            .unwrap_or(value);
+        if limits
+            .iter()
+            .all(|limit| value.partial_cmp(limit) == rounded.partial_cmp(limit))
+        {
+            return number(rounded);
+        }
+    }
+    number(value)
+}
+
+pub fn short_verdict(verdict: Verdict, currency: &ResultCurrency) -> String {
+    let word = match verdict {
+        Verdict::Pass => "pass",
+        Verdict::Warn => "warning",
+        Verdict::Fail => "fail",
+        Verdict::NotApplicable => "not applicable",
+    };
+    match currency {
+        ResultCurrency::Current => word.to_uppercase(),
+        ResultCurrency::OutOfDate(_) => format!("Earlier: {word}"),
+        ResultCurrency::Unknown(_) => format!("Unconfirmed: {word}"),
+        ResultCurrency::NoPipeline => format!("Stored: {word}"),
+    }
+}
+
 pub fn difference(value: f64) -> String {
     let rounded = format!("{value:.5e}").parse().unwrap_or(value);
     let sign = if value > 0.0 { "+" } else { "" };
@@ -157,6 +209,22 @@ pub fn json_text(value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rounding_preserves_which_side_of_each_limit_a_measurement_is_on() {
+        for (value, limits) in [
+            (0.0009999999999999992, vec![0.001]),
+            (1.000000000001, vec![1.0, 2.0]),
+            (-0.9999999999, vec![-1.0]),
+            (0.001, vec![0.001]),
+        ] {
+            let displayed = compact_number(value, &limits).parse::<f64>().unwrap();
+            for limit in limits {
+                assert_eq!(value.partial_cmp(&limit), displayed.partial_cmp(&limit));
+            }
+        }
+        assert_eq!(compact_number(9.999999999999992e-4, &[2.0]), "0.001");
+    }
 
     #[test]
     fn only_a_current_result_shows_a_plain_verdict() {

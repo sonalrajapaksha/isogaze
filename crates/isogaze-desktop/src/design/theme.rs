@@ -68,6 +68,16 @@ pub struct Palette {
     pub fault: Color32,
 }
 
+impl Palette {
+    pub fn for_ui(ui: &egui::Ui) -> Self {
+        if ui.visuals().dark_mode {
+            Theme::Dark.palette()
+        } else {
+            Theme::Light.palette()
+        }
+    }
+}
+
 const fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
@@ -196,10 +206,14 @@ impl Theme {
         let p = self.palette();
         let mut dock = egui_dock::Style::from_egui(style);
         dock.tab_bar.bg_fill = p.chassis;
+        dock.tab_bar.corner_radius = CornerRadius::ZERO;
         dock.tab_bar.height = Metrics::CONTROL;
         dock.tab_bar.hline_color = p.divider;
         dock.tab_bar.show_scroll_bar_on_overflow = true;
         dock.tab.hline_below_active_tab_name = true;
+        dock.tab.spacing = 0.0;
+        dock.buttons.close_tab_color = Color32::TRANSPARENT;
+        dock.buttons.close_tab_active_color = p.ink;
         for tab in [
             &mut dock.tab.active,
             &mut dock.tab.focused,
@@ -207,19 +221,24 @@ impl Theme {
             &mut dock.tab.focused_with_kb_focus,
         ] {
             tab.bg_fill = p.ink;
+            tab.corner_radius = CornerRadius::ZERO;
             tab.text_color = p.field;
             tab.outline_color = p.ink;
         }
         dock.tab.inactive.bg_fill = p.chassis;
+        dock.tab.inactive.corner_radius = CornerRadius::ZERO;
+        dock.tab.hovered.corner_radius = CornerRadius::ZERO;
         dock.tab.inactive.outline_color = p.chassis;
         dock.tab.hovered.bg_fill = p.hover;
         dock.tab.active_with_kb_focus.outline_color = p.accent;
         dock.tab.focused_with_kb_focus.outline_color = p.accent;
         dock.tab.inactive_with_kb_focus.outline_color = p.accent;
-        dock.tab.tab_body.inner_margin = Margin::same(Metrics::PANEL_INSET);
+        dock.tab.tab_body.inner_margin = Margin::same(Metrics::GAP as i8);
         dock.tab.tab_body.bg_fill = p.panel;
+        dock.tab.tab_body.corner_radius = CornerRadius::ZERO;
         dock.tab.tab_body.stroke = Stroke::NONE;
         dock.main_surface_border_stroke = Stroke::NONE;
+        dock.main_surface_border_rounding = CornerRadius::ZERO;
         dock.separator.width = Metrics::DIVIDER;
         dock.separator.color_idle = p.edge;
         dock.separator.color_hovered = p.accent;

@@ -101,9 +101,13 @@ impl Control<'_> {
                 let mut button = egui::Button::new(text)
                     .selected(selected)
                     .frame(true)
+                    .wrap_mode(egui::TextWrapMode::Extend)
                     .min_size(Vec2::splat(Metrics::CONTROL));
                 if !enabled && outlined {
                     button = button.fill(colors.chassis).stroke(edge);
+                }
+                if kind == ControlKind::Tree {
+                    button = button.truncate();
                 }
                 ui.add_enabled(enabled, button)
             })

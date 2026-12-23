@@ -11,6 +11,9 @@ pub use components::{
 pub use theme::{DEFAULT_THEME, FontSet, Metrics, Palette, Theme};
 
 pub use calibration::Calibration;
-pub use table::{CellKind, Column, data_table, emphasis_label, field_label};
+pub use table::{
+    CellKind, Column, ReviewCell, data_table, emphasis_label, exact_number, field_label,
+    review_table,
+};
 
 pub use shortcut::display_shortcut;

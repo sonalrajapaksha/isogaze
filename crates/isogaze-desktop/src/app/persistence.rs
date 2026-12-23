@@ -18,7 +18,7 @@ pub(super) enum Leaving {
 }
 
 impl Leaving {
-    fn question(&self) -> String {
+    pub(super) fn question(&self) -> String {
         let action = match self {
             Self::Open(path) => format!("open {}", path.display()),
             Self::OpenAutosave(_) => "open the autosaved version".into(),
@@ -543,76 +543,6 @@ impl DesktopApp {
             }
         } else if self.session.may_close {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
-    }
-
-    pub(super) fn show_notices(&mut self, ui: &mut egui::Ui) {
-        let notices = self.notices();
-        if notices.is_empty() && self.messages.is_empty() {
-            return;
-        }
-        let ctx = ui.ctx().clone();
-        let mut chosen = None;
-        let mut dismissed = None;
-        egui::Panel::top("isogaze_notices").show(ui, |ui| {
-            for notice in &notices {
-                ui.colored_label(notice.tone.color(), &notice.text);
-                ui.horizontal_wrapped(|ui| {
-                    for action in &notice.actions {
-                        if ui.button(action.label()).clicked() {
-                            chosen = Some(*action);
-                        }
-                    }
-                });
-            }
-            for (index, message) in self.messages.iter().enumerate() {
-                let tone = if message.is_error {
-                    Tone::Bad
-                } else {
-                    Tone::Good
-                };
-                ui.colored_label(tone.color(), clean(&message.text));
-                let dismiss = ui.button("Dismiss");
-                ctx.accesskit_node_builder(dismiss.id, |node| {
-                    node.set_label(format!("Dismiss message {}", index + 1));
-                });
-                if dismiss.clicked() {
-                    dismissed = Some(index);
-                }
-            }
-        });
-        if let Some(action) = chosen {
-            self.follow_notice(action);
-        }
-        if let Some(index) = dismissed {
-            self.messages.remove(index);
-        }
-    }
-
-    pub(super) fn show_unsaved_question(&mut self, ctx: &egui::Context) {
-        let Some(leaving) = &self.session.question else {
-            return;
-        };
-        let question = leaving.question();
-        let mut choice = None;
-        egui::Modal::new(egui::Id::unique("isogaze_unsaved_changes")).show(ctx, |ui| {
-            ui.set_max_width(420.0);
-            ui.heading("Unsaved changes");
-            ui.label(question);
-            ui.horizontal_wrapped(|ui| {
-                for (label, option) in [
-                    ("Save changes", UnsavedChoice::Save),
-                    ("Discard changes", UnsavedChoice::Discard),
-                    ("Cancel", UnsavedChoice::Cancel),
-                ] {
-                    if ui.button(label).clicked() {
-                        choice = Some(option);
-                    }
-                }
-            });
-        });
-        if let Some(choice) = choice {
-            self.answer(choice);
         }
     }
 }

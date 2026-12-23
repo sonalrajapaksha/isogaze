@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, mpsc::Receiver};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use egui_dock::{DockArea, DockState, Style, TabViewer};
+use egui_dock::{DockArea, DockState, TabViewer};
 use isogaze_core::{
     Association, Dataset,
     catalog::VtuCatalog,
@@ -38,7 +38,7 @@ use crate::proposal_review_panel::{ProposalReviewAction, ProposalReviewState};
 use crate::render::{
     Camera, CameraMode, ColorMap, Framebuffer, PickResult, RenderQuality, RenderSnapshot,
     RepresentationMode, VectorDisplay, dataset_bounds, default_field_choice, field_stats,
-    map_scalar_color, render_snapshot,
+    map_scalar_color, render_on_background,
 };
 use crate::review_text::{Tone, clean};
 use crate::time::{TimeController, TimeInterpolationMode, TimeSeekMode};
@@ -49,8 +49,16 @@ use crate::workspace::{
     filter_palette_commands,
 };
 
-/// Launch configuration for [`run_desktop`].
+mod catalog_view;
+mod chrome;
+mod dialogs;
+mod inspector;
 mod persistence;
+mod pipeline_view;
+mod project_notices;
+mod transport;
+mod viewport;
+mod workflow_views;
 
 use persistence::{OpeningProject, ProjectSession, UnsavedChoice};
 
@@ -70,7 +78,7 @@ pub struct DesktopConfig {
 impl Default for DesktopConfig {
     fn default() -> Self {
         Self {
-            title: "Isogaze Desktop Preview (Phase 03)".to_string(),
+            title: "Isogaze".to_string(),
             initial_source: None,
             compare_a: None,
             compare_b: None,
@@ -148,7 +156,8 @@ pub fn run_desktop(config: DesktopConfig, hooks: Box<dyn DesktopHooks>) -> efram
         renderer: eframe::Renderer::Wgpu,
         viewport: egui::ViewportBuilder::default()
             .with_title(&title)
-            .with_inner_size(config.viewport_size),
+            .with_inner_size(config.viewport_size)
+            .with_min_inner_size(crate::design::Metrics::COMPACT_SIZE),
         ..Default::default()
     };
 
@@ -182,6 +191,8 @@ pub struct DesktopApp {
     hook_caps: HookCapabilities,
     dock_state: DockState<DockPane>,
     layout_preset: LayoutPreset,
+    review_sidebar_active: bool,
+    review_sidebar_auto: bool,
     theme: ThemePreference,
 
     jobs: JobManager,
@@ -234,6 +245,7 @@ pub struct DesktopApp {
     fb: Framebuffer,
     texture: Option<egui::TextureHandle>,
     last_fb_hash: u64,
+    last_render_theme: Option<egui::Theme>,
     last_pick: Option<PickResult>,
     wgpu_adapter_summary: String,
     wgpu_available: bool,
@@ -310,7 +322,11 @@ impl DesktopApp {
         let jobs = JobManager::new(16).expect("bounded desktop job queue");
         let mut multiblock_browser = crate::multiblock_browser::MultiblockBrowser::default();
         multiblock_browser.set_budgets(jobs.budgets_result());
-        let layout_preset = LayoutPreset::DefaultSplit;
+        let layout_preset = if config.viewport_size[0] < 1000.0 {
+            LayoutPreset::CompactConstrained
+        } else {
+            LayoutPreset::Workstation
+        };
 
         let mut app = Self {
             project_name: "Isogaze Preview".to_string(),
@@ -318,7 +334,9 @@ impl DesktopApp {
             hook_caps,
             dock_state: build_dock_state(layout_preset),
             layout_preset,
-            theme: ThemePreference::Dark,
+            review_sidebar_active: false,
+            review_sidebar_auto: false,
+            theme: ThemePreference::Light,
 
             jobs,
             catalog: VirtualCatalog::new(
@@ -331,7 +349,7 @@ impl DesktopApp {
             catalog_visible_rows_rendered: 0,
             outline: PipelineOutline::new(),
             filter_search: String::new(),
-            inspector_tab: InspectorTab::Parameters,
+            inspector_tab: InspectorTab::Data,
             pipeline_status: PipelineStatusState::default(),
             verification_panel: VerificationPanelState::default(),
             comparison_panel: ComparisonPanelState::default(),
@@ -373,6 +391,7 @@ impl DesktopApp {
             fb: Framebuffer::new(560, 400),
             texture: None,
             last_fb_hash: 0,
+            last_render_theme: None,
             last_pick: None,
             wgpu_adapter_summary,
             wgpu_available,
@@ -426,18 +445,14 @@ impl DesktopApp {
         if let Some(b) = compare_b {
             app.load_comparison_iteration(ComparisonSlot::Candidate, b);
         }
+        if config.smoke_mode {
+            app.focus_dock_pane(DockPane::Catalog);
+            app.focus_dock_pane(DockPane::Viewport);
+        }
         if let Some(pane) = focus_pane {
             app.focus_dock_pane(pane);
         }
         app
-    }
-
-    fn apply_theme(&self, ctx: &egui::Context) {
-        match self.theme {
-            ThemePreference::Dark => ctx.set_visuals(egui::Visuals::dark()),
-            ThemePreference::Light => ctx.set_visuals(egui::Visuals::light()),
-            ThemePreference::System => {}
-        }
     }
 
     fn is_view_stale(&self) -> bool {
@@ -617,6 +632,10 @@ impl DesktopApp {
                 is_error,
             });
         }
+    }
+
+    pub fn set_theme_preference(&mut self, theme: ThemePreference) {
+        self.theme = theme;
     }
 
     pub fn focus_dock_pane(&mut self, pane: DockPane) {
@@ -1073,29 +1092,47 @@ impl DesktopApp {
     }
 
     fn refresh_texture(&mut self, ctx: &egui::Context) {
-        let Some(snap) = &self.render_snapshot else {
+        let Some(snapshot) = &self.render_snapshot else {
             return;
         };
-        if !self.render_dirty && self.texture.is_some() {
+        let theme = ctx.theme();
+        if !self.render_dirty && self.texture.is_some() && self.last_render_theme == Some(theme) {
             return;
         }
-        render_snapshot(snap, &self.camera, self.representation, &mut self.fb);
-        self.render_dirty = false;
-        let hash = self.fb.fnv1a_hash();
-        if hash == self.last_fb_hash && self.texture.is_some() {
-            return;
-        }
-        self.last_fb_hash = hash;
-        let img = egui::ColorImage::from_rgb([self.fb.width, self.fb.height], &self.fb.rgb);
+        let palette = match theme {
+            egui::Theme::Dark => crate::design::Theme::Dark.palette(),
+            egui::Theme::Light => crate::design::Theme::Light.palette(),
+        };
+        let color = palette.field;
+        render_on_background(
+            snapshot,
+            &self.camera,
+            self.representation,
+            &mut self.fb,
+            [color.r(), color.g(), color.b()],
+        );
+        self.last_fb_hash = self.fb.fnv1a_hash();
+        let image = egui::ColorImage::from_rgb([self.fb.width, self.fb.height], &self.fb.rgb);
         match &mut self.texture {
-            Some(tex) => tex.set(img, egui::TextureOptions::NEAREST),
+            Some(texture) => texture.set(image, egui::TextureOptions::NEAREST),
             None => {
                 self.texture = Some(ctx.load_texture(
                     "isogaze_vtk_viewport",
-                    img,
+                    image,
                     egui::TextureOptions::NEAREST,
                 ));
             }
+        }
+        self.last_render_theme = Some(theme);
+        self.render_dirty = false;
+    }
+
+    fn pick_viewport(&mut self, ctx: &egui::Context, position: [f32; 2]) {
+        self.refresh_texture(ctx);
+        if let Some(snapshot) = &self.render_snapshot {
+            let x = (position[0] * self.fb.width as f32) as usize;
+            let y = (position[1] * self.fb.height as f32) as usize;
+            self.last_pick = self.fb.pick(snapshot, x, y);
         }
     }
 
@@ -1123,6 +1160,8 @@ impl DesktopApp {
     fn cycle_layout_preset(&mut self) {
         self.layout_preset = self.layout_preset.next();
         self.dock_state = build_dock_state(self.layout_preset);
+        self.review_sidebar_active = false;
+        self.review_sidebar_auto = false;
     }
 
     fn add_default_filter(&mut self, id: &str) {
@@ -1536,12 +1575,7 @@ impl DesktopApp {
                     self.render_dirty = true;
                 }
             }
-            PaletteCommand::PickCenterCell => {
-                if let Some(snap) = self.render_snapshot.clone() {
-                    self.refresh_texture(ctx);
-                    self.last_pick = self.fb.pick(&snap, self.fb.width / 2, self.fb.height / 2);
-                }
-            }
+            PaletteCommand::PickCenterCell => self.pick_viewport(ctx, [0.5, 0.5]),
             PaletteCommand::StepTimeBackward => {
                 if let Some((idx, resolved, req_id)) = self.time.step(-1) {
                     self.seek_to_time_frame(idx, resolved, req_id, Duration::ZERO);
@@ -1734,482 +1768,6 @@ impl DesktopApp {
                 println!("[OS_KEY] quit");
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
-    }
-
-    fn show_top_bar(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
-        egui::Panel::top("isogaze_top_bar").show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.strong(&self.project_name);
-                ui.separator();
-
-                if ui.button("Open... [Ctrl+O]").clicked() {
-                    self.open_open_modal(&ctx);
-                }
-                if ui.button("Native Picker").clicked() {
-                    self.trigger_native_open();
-                }
-
-                ui.menu_button("Add Filter", |ui| {
-                    for spec in FILTER_CATALOG {
-                        if ui
-                            .button(format!("{} ({})", spec.label, spec.cost_class))
-                            .clicked()
-                        {
-                            self.add_default_filter(spec.id);
-                            ui.close();
-                        }
-                    }
-                });
-
-                if ui
-                    .add_enabled(self.outline.can_undo(), egui::Button::new("Undo"))
-                    .clicked()
-                {
-                    self.outline.undo();
-                }
-                if ui
-                    .add_enabled(self.outline.can_redo(), egui::Button::new("Redo"))
-                    .clicked()
-                {
-                    self.outline.redo();
-                }
-
-                ui.separator();
-                let save_btn = ui.add_enabled(
-                    self.hook_caps.project_save_reopen,
-                    egui::Button::new("Save"),
-                );
-                if save_btn.clicked() {
-                    self.trigger_save_project();
-                } else if !self.hook_caps.project_save_reopen {
-                    save_btn.on_disabled_hover_text(
-                        "Disabled in 03A/03B preview — awaiting 03C project persistence hook",
-                    );
-                }
-
-                let reopen_btn = ui.add_enabled(
-                    self.hook_caps.project_save_reopen,
-                    egui::Button::new("Reopen"),
-                );
-                if reopen_btn.clicked() {
-                    self.trigger_reopen_project();
-                } else if !self.hook_caps.project_save_reopen {
-                    reopen_btn.on_disabled_hover_text(
-                        "Disabled in 03A/03B preview — awaiting 03C project persistence hook",
-                    );
-                }
-
-                let export_btn =
-                    ui.add_enabled(self.hook_caps.exact_export, egui::Button::new("Export"));
-                if export_btn.clicked() {
-                    self.trigger_exact_export();
-                } else if !self.hook_caps.exact_export {
-                    export_btn.on_disabled_hover_text(
-                        "Disabled in 03A/03B preview — awaiting 03C exact CSV/figure export hook",
-                    );
-                }
-
-                ui.separator();
-                if ui.button("Commands [Ctrl+K]").clicked() {
-                    self.toggle_command_palette(&ctx);
-                }
-                let dock_btn = ui.button(format!("Layout: {} [D]", self.layout_preset.label()));
-                self.a11y.dock_button_node = describe_accesskit_node(&ctx, dock_btn.id);
-                self.a11y.dock_button_id = Some(dock_btn.id);
-                if dock_btn.clicked() {
-                    self.cycle_layout_preset();
-                }
-                if ui
-                    .button(format!("Theme: {} [T]", self.theme.label()))
-                    .clicked()
-                {
-                    self.theme = self.theme.next();
-                }
-            });
-        });
-    }
-
-    fn show_time_and_tasks_bars(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::bottom("isogaze_tasks_strip").show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                if let Some(active) = self.jobs.active_job() {
-                    ui.colored_label(
-                        egui::Color32::from_rgb(245, 195, 70),
-                        format!(
-                            "Job #{}: {} — {}",
-                            active.id,
-                            active.label,
-                            active.state.label()
-                        ),
-                    );
-                    if ui.button("Cancel [X]").clicked() {
-                        self.jobs.request_cancel();
-                    }
-                } else {
-                    ui.label(format!(
-                        "Idle · committed rev {} · render ~{} KiB",
-                        self.committed_outputs.as_ref().map_or(0, |s| s.revision),
-                        self.render_snapshot
-                            .as_ref()
-                            .map_or(0, |s| s.estimated_bytes.div_ceil(1024))
-                    ));
-                }
-
-                if let Some((msg, is_err)) = &self.status_banner {
-                    ui.separator();
-                    let color = if *is_err {
-                        egui::Color32::from_rgb(240, 100, 100)
-                    } else {
-                        egui::Color32::from_rgb(130, 210, 150)
-                    };
-                    ui.colored_label(color, msg);
-                }
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let toggle_label = if self.tasks_drawer_open {
-                        "Close Tasks Drawer [J]"
-                    } else {
-                        "Open Tasks Drawer [J]"
-                    };
-                    if ui.button(toggle_label).clicked() {
-                        self.tasks_drawer_open = !self.tasks_drawer_open;
-                    }
-                    ui.label(format!("Jobs: {}", self.jobs.records().len()));
-                });
-            });
-
-            if self.tasks_drawer_open {
-                ui.separator();
-                egui::ScrollArea::vertical()
-                    .max_height(140.0)
-                    .show(ui, |ui| {
-                        for rec in self.jobs.records().iter().rev() {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.monospace(format!("#{}", rec.id));
-                                ui.strong(&rec.label);
-                                ui.label(format!("rev={}", rec.revision));
-                                ui.label(format!("[{}]", rec.quality.label()));
-                                ui.label(rec.state.label());
-                                if let Some(q) = rec.queue_delay_ms {
-                                    ui.label(format!("queue={q:.1}ms"));
-                                }
-                                if let Some(el) = rec.elapsed_ms {
-                                    ui.label(format!("elapsed={el:.1}ms"));
-                                }
-                                if let Some(bytes) = rec.bytes_decoded {
-                                    ui.label(format!("bytes={bytes}"));
-                                }
-                            });
-                        }
-                    });
-            }
-        });
-
-        egui::Panel::bottom("isogaze_time_bar").show(ui, |ui| {
-            let state = self.time.display_state();
-            ui.horizontal_wrapped(|ui| {
-                ui.strong("Physical Time");
-                if !state.has_series {
-                    ui.label("Static dataset (no physical time series)");
-                } else {
-                    let disp_t = state.displayed_time.unwrap_or(0.0);
-                    let disp_i = state.displayed_index.unwrap_or(0);
-                    let req_t = state.requested_time.unwrap_or(disp_t);
-
-                    ui.label(format!(
-                        "Displayed: t={disp_t:.3} [{}/{}]",
-                        disp_i + 1,
-                        state.frame_count
-                    ));
-                    if state.is_time_stale {
-                        ui.colored_label(
-                            egui::Color32::from_rgb(245, 190, 65),
-                            format!("STALE · Requested: t={req_t:.3}"),
-                        );
-                    } else {
-                        ui.label(format!("Requested: t={req_t:.3}"));
-                    }
-
-                    if ui.button("|<").clicked()
-                        && let Some((idx, resolved, req_id)) = self.time.request_index(0)
-                    {
-                        self.seek_to_time_frame(idx, resolved, req_id, Duration::ZERO);
-                    }
-                    if ui.button("< [").clicked()
-                        && let Some((idx, resolved, req_id)) = self.time.step(-1)
-                    {
-                        self.seek_to_time_frame(idx, resolved, req_id, Duration::ZERO);
-                    }
-                    let play_label = if self.time.playing { "Pause" } else { "Play" };
-                    if ui.button(play_label).clicked() {
-                        self.time.playing = !self.time.playing;
-                    }
-                    if ui.button("> ]").clicked()
-                        && let Some((idx, resolved, req_id)) = self.time.step(1)
-                    {
-                        self.seek_to_time_frame(idx, resolved, req_id, Duration::ZERO);
-                    }
-                    ui.checkbox(&mut self.time.looping, "Loop");
-
-                    ui.separator();
-                    ui.selectable_value(
-                        &mut self.time.seek_mode,
-                        TimeSeekMode::Physical,
-                        "Physical",
-                    );
-                    ui.selectable_value(&mut self.time.seek_mode, TimeSeekMode::Index, "Index");
-
-                    match self.time.seek_mode {
-                        TimeSeekMode::Physical => {
-                            let min_t = state.min_time.unwrap_or(0.0);
-                            let max_t = state.max_time.unwrap_or(1.0).max(min_t + 1e-6);
-                            let mut target = req_t;
-                            let slider = ui.add(
-                                egui::Slider::new(&mut target, min_t..=max_t)
-                                    .text("t")
-                                    .fixed_decimals(3),
-                            );
-                            if slider.changed()
-                                && let Some((idx, resolved, req_id)) =
-                                    self.time.request_physical_time(target)
-                            {
-                                self.seek_to_time_frame(idx, resolved, req_id, Duration::ZERO);
-                            }
-                        }
-                        TimeSeekMode::Index => {
-                            let mut idx = state.requested_index.unwrap_or(0);
-                            let max_i = state.frame_count.saturating_sub(1);
-                            if ui
-                                .add(egui::Slider::new(&mut idx, 0..=max_i).text("frame"))
-                                .changed()
-                                && let Some((fi, resolved, req_id)) = self.time.request_index(idx)
-                            {
-                                self.seek_to_time_frame(fi, resolved, req_id, Duration::ZERO);
-                            }
-                        }
-                    }
-
-                    ui.separator();
-                    let t_lbl = ui.label("t=");
-                    let t_edit = ui
-                        .add(
-                            egui::TextEdit::singleline(&mut self.time_input_text)
-                                .desired_width(64.0),
-                        )
-                        .labelled_by(t_lbl.id);
-                    label_accesskit_node(ui.ctx(), t_edit.id, "Physical time");
-                    self.a11y.time_entry_node = describe_accesskit_node(ui.ctx(), t_edit.id);
-                    let trigger_seek = (t_edit.lost_focus()
-                        && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-                        || ui.button("Seek").clicked();
-                    if trigger_seek
-                        && let Ok(parsed) = self.time_input_text.trim().parse::<f64>()
-                        && let Some((idx, resolved, req_id)) =
-                            self.time.request_physical_time(parsed)
-                    {
-                        self.seek_to_time_frame(idx, resolved, req_id, Duration::ZERO);
-                    }
-
-                    ui.separator();
-                    ui.label(self.time.interpolation_mode.label());
-                    let lin_btn = ui.add_enabled(false, egui::Button::new("Linear Interp"));
-                    lin_btn
-                        .on_disabled_hover_text(TimeInterpolationMode::LinearUnsupported.label());
-                }
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let q_text = format!("Quality: {} [M]", self.committed_quality.label());
-                    if ui.button(q_text).clicked() {
-                        let next = match self.requested_quality {
-                            RenderQuality::Exact => RenderQuality::Preview,
-                            RenderQuality::Preview => RenderQuality::Exact,
-                        };
-                        self.run_pipeline_with_options(
-                            next,
-                            None,
-                            Duration::ZERO,
-                            format!("Quality {}", next.label()),
-                        );
-                    }
-                });
-            });
-        });
-    }
-
-    fn show_modals(&mut self, ctx: &egui::Context) {
-        if self.open_modal_open {
-            let mut open = self.open_modal_open;
-            let mut submit_path: Option<PathBuf> = None;
-            let mut remove_recent: Option<PathBuf> = None;
-            let mut trigger_native = false;
-
-            egui::Window::new("Open Dataset (.vtu / .pvd / .vtm / .foam / .vtkhdf / .e)")
-                .open(&mut open)
-                .collapsible(false)
-                .resizable(true)
-                .default_width(520.0)
-                .show(ctx, |ui| {
-                    ui.label("Drop a supported dataset (.vtu, .pvd, .vtm, .foam, .vtkhdf, .e) onto the window, pick via OS dialog, or enter a path:");
-                    ui.horizontal(|ui| {
-                        let lbl = ui.label("Path:");
-                        let resp = ui
-                            .add(
-                                egui::TextEdit::singleline(&mut self.open_path_input)
-                                    .desired_width(320.0),
-                            )
-                            .labelled_by(lbl.id);
-                        ctx.accesskit_node_builder(resp.id, |node| {
-                            node.set_label("Dataset file path");
-                        });
-                        if self.open_modal_needs_focus {
-                            resp.request_focus();
-                            self.open_modal_needs_focus = false;
-                        }
-                        let enter_submit =
-                            resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                        if (ui.button("Open").clicked() || enter_submit)
-                            && !self.open_path_input.trim().is_empty()
-                        {
-                            submit_path = Some(PathBuf::from(self.open_path_input.trim()));
-                        }
-                        if ui.button("OS Picker...").clicked() {
-                            trigger_native = true;
-                        }
-                    });
-
-                    if !self.open_path_input.trim().is_empty() {
-                        match classify_source_path(Path::new(self.open_path_input.trim())) {
-                            Ok(kind) => {
-                                ui.colored_label(
-                                    egui::Color32::from_rgb(130, 210, 150),
-                                    format!("Detected: {}", kind.label()),
-                                );
-                            }
-                            Err(err) => {
-                                ui.colored_label(egui::Color32::from_rgb(240, 110, 110), err);
-                            }
-                        }
-                    }
-
-                    if !self.bundled_fixtures.is_empty() {
-                        ui.separator();
-                        ui.strong("Workspace Fixtures (Phase 02–04)");
-                        for path in &self.bundled_fixtures {
-                            if ui.button(path.display().to_string()).clicked() {
-                                submit_path = Some(path.clone());
-                            }
-                        }
-                    }
-
-                    if !self.recent_sources.entries().is_empty() {
-                        ui.separator();
-                        ui.strong("Recent Sources");
-                        for path in self.recent_sources.entries() {
-                            ui.horizontal(|ui| {
-                                let exists = path.is_file();
-                                if exists {
-                                    if ui.button(path.display().to_string()).clicked() {
-                                        submit_path = Some(path.clone());
-                                    }
-                                } else {
-                                    ui.colored_label(
-                                        egui::Color32::from_rgb(240, 110, 110),
-                                        format!("Missing: {}", path.display()),
-                                    );
-                                    if ui.button("Locate...").clicked() {
-                                        trigger_native = true;
-                                    }
-                                    if ui.button("Remove").clicked() {
-                                        remove_recent = Some(path.clone());
-                                    }
-                                }
-                            });
-                        }
-                    }
-                });
-
-            let closed_via_x = !open;
-            self.open_modal_open = open;
-            if let Some(rem) = remove_recent {
-                self.recent_sources.remove(&rem);
-            }
-            if trigger_native {
-                self.trigger_native_open();
-            }
-            if let Some(path) = submit_path {
-                self.open_modal_open = false;
-                self.open_modal_needs_focus = false;
-                self.restore_modal_focus(ctx);
-                self.request_open(path);
-            } else if closed_via_x {
-                self.open_modal_needs_focus = false;
-                self.restore_modal_focus(ctx);
-            }
-        }
-
-        if self.palette_open {
-            let mut open = self.palette_open;
-            let mut chosen: Option<PaletteCommand> = None;
-
-            egui::Window::new("Command Palette [Ctrl+K]")
-                .open(&mut open)
-                .collapsible(false)
-                .resizable(false)
-                .default_width(440.0)
-                .show(ctx, |ui| {
-                    let lbl = ui.label("Command:");
-                    let edit = ui
-                        .text_edit_singleline(&mut self.palette_query)
-                        .labelled_by(lbl.id);
-                    ctx.accesskit_node_builder(edit.id, |node| {
-                        node.set_label("Command palette search");
-                    });
-                    if self.palette_needs_focus {
-                        edit.request_focus();
-                        self.palette_needs_focus = false;
-                    }
-
-                    let matches = filter_palette_commands(&self.palette_query);
-                    if ui.input(|i| i.key_pressed(egui::Key::Enter))
-                        && let Some(first) = matches.first()
-                    {
-                        chosen = Some(first.command);
-                    }
-
-                    ui.separator();
-                    egui::ScrollArea::vertical()
-                        .max_height(260.0)
-                        .show(ui, |ui| {
-                            for entry in matches {
-                                ui.horizontal(|ui| {
-                                    if ui.button(entry.label).clicked() {
-                                        chosen = Some(entry.command);
-                                    }
-                                    if !entry.shortcut.is_empty() {
-                                        ui.weak(format!("[{}]", entry.shortcut));
-                                    }
-                                });
-                            }
-                        });
-                });
-
-            let closed_via_x = !open;
-            self.palette_open = open;
-            if let Some(cmd) = chosen {
-                self.palette_open = false;
-                self.palette_needs_focus = false;
-                self.palette_query.clear();
-                self.execute_palette_command(cmd, ctx);
-                if !self.open_modal_open {
-                    self.restore_modal_focus(ctx);
-                }
-            } else if closed_via_x {
-                self.palette_needs_focus = false;
-                self.palette_query.clear();
-                self.restore_modal_focus(ctx);
-            }
         }
     }
 
@@ -2730,7 +2288,7 @@ struct PendingUiActions {
     run_quality: Option<RenderQuality>,
     cancel_job: bool,
     reset_camera: bool,
-    pick_center: bool,
+    pick_position: Option<[f32; 2]>,
     rebuild_snapshot: bool,
     mark_render_dirty: bool,
     hook_actions: Vec<HookAction>,
@@ -2774,7 +2332,6 @@ struct DesktopTabViewer<'a> {
     representation: &'a mut RepresentationMode,
     show_velocity_glyphs: &'a mut bool,
     render_snapshot: Option<&'a Arc<RenderSnapshot>>,
-    fb: &'a Framebuffer,
     texture: Option<&'a egui::TextureHandle>,
     last_pick: &'a mut Option<PickResult>,
     wgpu_adapter_summary: &'a str,
@@ -2794,6 +2351,24 @@ impl TabViewer for DesktopTabViewer<'_> {
 
     fn title(&mut self, tab: &mut Self::Tab) -> egui::WidgetText {
         tab.title().into()
+    }
+
+    fn tab_style_override(
+        &self,
+        tab: &Self::Tab,
+        global_style: &egui_dock::TabStyle,
+    ) -> Option<egui_dock::TabStyle> {
+        if *tab != DockPane::Viewport {
+            return None;
+        }
+        let mut style = global_style.clone();
+        style.tab_body.inner_margin = egui::Margin {
+            left: 2,
+            right: 2,
+            top: 3,
+            bottom: 0,
+        };
+        Some(style)
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Self::Tab) {
@@ -2833,777 +2408,6 @@ impl TabViewer for DesktopTabViewer<'_> {
     }
 }
 
-impl DesktopTabViewer<'_> {
-    fn ui_catalog(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        self.multiblock_browser.ui(ui);
-        ui.horizontal(|ui| {
-            let lbl = ui.label("Catalog filter:");
-            let resp = ui
-                .text_edit_singleline(self.catalog_filter)
-                .labelled_by(lbl.id);
-            ctx.accesskit_node_builder(resp.id, |node| {
-                node.set_label("Catalog filter");
-            });
-            self.a11y.filter_node = describe_accesskit_node(ctx, resp.id);
-        });
-
-        ui.horizontal(|ui| {
-            ui.label("Sort:");
-            ui.selectable_value(self.catalog_sort, SortOrder::IdAsc, "ID ↑");
-            ui.selectable_value(self.catalog_sort, SortOrder::IdDesc, "ID ↓");
-            ui.selectable_value(self.catalog_sort, SortOrder::NameAsc, "Name");
-        });
-
-        let probe = self
-            .catalog
-            .fetch_page(self.catalog_filter, *self.catalog_sort, 0, 1);
-        let idx_badge = if probe.indexed_complete {
-            "Indexed"
-        } else {
-            "Indexing incomplete"
-        };
-        ui.label(format!(
-            "Matched: {} / {} ({idx_badge}) · Sel: {}",
-            probe.total_matched,
-            probe.total_entries,
-            self.catalog.selected_ids().len()
-        ));
-        ui.separator();
-
-        let mut drawn = 0usize;
-        let row_h = 22.0;
-        egui::ScrollArea::vertical()
-            .id_salt("catalog_virtual_scroll")
-            .auto_shrink([false, false])
-            .show_rows(ui, row_h, probe.total_matched, |ui, row_range| {
-                let page = self.catalog.fetch_page(
-                    self.catalog_filter,
-                    *self.catalog_sort,
-                    row_range.start,
-                    row_range.len().max(1),
-                );
-                for row in page.rows {
-                    drawn += 1;
-                    ui.horizontal(|ui| {
-                        let mut sel = row.selected;
-                        let sel_label = if row.selected {
-                            format!("[SEL] {}", row.name)
-                        } else {
-                            row.name.clone()
-                        };
-                        let cb = ui.checkbox(&mut sel, sel_label);
-                        if drawn == 1 {
-                            self.a11y.checkbox_node = describe_accesskit_node(ctx, cb.id);
-                        }
-                        if cb.changed() {
-                            self.catalog.set_selected(row.id, sel);
-                            self.catalog.set_focused_id(Some(row.id));
-                        }
-                        let mut vis = row.visible;
-                        let vis_label = if vis { "VIS" } else { "HID" };
-                        if ui.toggle_value(&mut vis, vis_label).changed() {
-                            self.catalog.set_visible(row.id, vis);
-                        }
-                        let mut locked = row.locked;
-                        let lock_label = if locked { "LOCK" } else { "UNL" };
-                        if ui.toggle_value(&mut locked, lock_label).changed() {
-                            self.catalog.set_locked(row.id, locked);
-                        }
-                        if let Some((assoc, name)) = &row.field_binding
-                            && ui.small_button("Color").clicked()
-                        {
-                            *self.active_field = Some((*assoc, name.clone()));
-                            self.actions.rebuild_snapshot = true;
-                        }
-                        ui.weak(&row.detail);
-                    });
-                }
-            });
-        *self.catalog_visible_rows_rendered = drawn;
-    }
-
-    fn ui_pipeline(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            let lbl = ui.label("Filter search:");
-            ui.text_edit_singleline(self.filter_search)
-                .labelled_by(lbl.id);
-        });
-        ui.horizontal_wrapped(|ui| {
-            for spec in search_filters(self.filter_search) {
-                let resp = ui.small_button(format!("+ {}", spec.label));
-                if resp.clicked() {
-                    self.actions.add_filter = Some(spec.id);
-                }
-                resp.on_hover_text(format!(
-                    "{}\nInput: {} | Cost: {}",
-                    spec.notes, spec.allowed_input, spec.cost_class
-                ));
-            }
-        });
-        ui.separator();
-
-        ui.horizontal(|ui| {
-            if ui.button("Preview").clicked() {
-                self.actions.run_quality = Some(RenderQuality::Preview);
-            }
-            if ui.button("Run Exact [Ctrl+Enter]").clicked() {
-                self.actions.run_quality = Some(RenderQuality::Exact);
-            }
-            if let Some(rev) = self.outline.committed_revision() {
-                ui.weak(format!(
-                    "rev {} ({:#010x})",
-                    rev.revision, rev.signature as u32
-                ));
-            }
-        });
-
-        if let Some(err) = self.outline.last_validation_error() {
-            ui.colored_label(egui::Color32::from_rgb(245, 110, 110), err);
-        }
-        ui.separator();
-
-        let nodes_snapshot: Vec<Node> = self.outline.nodes().to_vec();
-        let selected = self.outline.selected_node();
-        let mut to_select = None;
-        let mut to_remove = None;
-        let mut to_reorder: Option<(NodeId, isize)> = None;
-
-        egui::ScrollArea::vertical()
-            .id_salt("pipeline_outline_scroll")
-            .show(ui, |ui| {
-                for (idx, node) in nodes_snapshot.iter().enumerate() {
-                    let status = self.outline.node_status(node.id);
-                    let is_sel = selected == Some(node.id);
-                    ui.horizontal(|ui| {
-                        let status_color = match status {
-                            NodeStatus::Committed => egui::Color32::from_rgb(110, 210, 140),
-                            NodeStatus::Dirty | NodeStatus::Stale => {
-                                egui::Color32::from_rgb(245, 195, 70)
-                            }
-                            NodeStatus::Running => egui::Color32::from_rgb(100, 185, 250),
-                            NodeStatus::Failed => egui::Color32::from_rgb(245, 100, 100),
-                        };
-                        ui.colored_label(status_color, format!("[{}]", status.label()));
-                        if ui.selectable_label(is_sel, node_summary(node)).clicked() {
-                            to_select = Some(node.id);
-                        }
-                        if !matches!(node.operation, Operation::Source { .. }) {
-                            if idx > 1 && ui.small_button("↑").clicked() {
-                                to_reorder = Some((node.id, -1));
-                            }
-                            if idx + 1 < nodes_snapshot.len() && ui.small_button("↓").clicked() {
-                                to_reorder = Some((node.id, 1));
-                            }
-                            if ui.small_button("×").clicked() {
-                                to_remove = Some(node.id);
-                            }
-                        }
-                    });
-                }
-            });
-
-        if let Some(id) = to_select {
-            self.outline.select_node(id);
-        }
-        if let Some((id, delta)) = to_reorder {
-            let _ = self.outline.reorder_node(id, delta);
-        }
-        if let Some(id) = to_remove {
-            let _ = self.outline.remove_node(id);
-        }
-    }
-
-    fn ui_viewport(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.horizontal_wrapped(|ui| {
-            // Field selector
-            if let Some(ds) = self.active_dataset {
-                let current_label = self
-                    .active_field
-                    .as_ref()
-                    .map(|(a, n)| format!("{n} ({a:?})"))
-                    .unwrap_or_else(|| "None".to_string());
-                let field_resp = egui::ComboBox::from_id_salt("viewport_field_combo")
-                    .selected_text(current_label)
-                    .show_ui(ui, |ui| {
-                        for f in ds.fields.iter() {
-                            let label =
-                                format!("{} ({:?}, {}c)", f.name, f.association, f.components);
-                            let selected = self
-                                .active_field
-                                .as_ref()
-                                .is_some_and(|(a, n)| *a == f.association && n == &f.name);
-                            if ui.selectable_label(selected, label).clicked() {
-                                *self.active_field = Some((f.association, f.name.clone()));
-                                self.actions.rebuild_snapshot = true;
-                            }
-                        }
-                    })
-                    .response;
-                label_accesskit_node(ctx, field_resp.id, "Color field");
-                self.a11y.field_combo_node = describe_accesskit_node(ctx, field_resp.id);
-            }
-
-            // Vector component selector when active field is a vector
-            let active_is_vector = self.active_dataset.is_some_and(|ds| {
-                self.active_field
-                    .as_ref()
-                    .and_then(|(a, n)| ds.field(*a, n))
-                    .is_some_and(|f| f.components > 1)
-            });
-            if active_is_vector {
-                let vec_resp = egui::ComboBox::from_id_salt("vector_display_combo")
-                    .selected_text(self.vector_display.label())
-                    .show_ui(ui, |ui| {
-                        for mode in [
-                            VectorDisplay::Magnitude,
-                            VectorDisplay::X,
-                            VectorDisplay::Y,
-                            VectorDisplay::Z,
-                        ] {
-                            if ui
-                                .selectable_value(self.vector_display, mode, mode.label())
-                                .changed()
-                            {
-                                self.actions.rebuild_snapshot = true;
-                            }
-                        }
-                    })
-                    .response;
-                label_accesskit_node(ctx, vec_resp.id, "Vector component");
-            }
-
-            if ui
-                .checkbox(self.show_velocity_glyphs, "Glyphs [G]")
-                .changed()
-            {
-                self.actions.rebuild_snapshot = true;
-            }
-
-            let cm_resp = egui::ComboBox::from_id_salt("colormap_combo")
-                .selected_text(self.colormap.label())
-                .show_ui(ui, |ui| {
-                    for cm in [ColorMap::Viridis, ColorMap::Cividis, ColorMap::Coolwarm] {
-                        if ui.selectable_value(self.colormap, cm, cm.label()).changed() {
-                            self.actions.rebuild_snapshot = true;
-                        }
-                    }
-                })
-                .response;
-            label_accesskit_node(ctx, cm_resp.id, "Color map");
-            self.a11y.colormap_combo_node = describe_accesskit_node(ctx, cm_resp.id);
-
-            let rep_resp = egui::ComboBox::from_id_salt("rep_combo")
-                .selected_text(self.representation.label())
-                .show_ui(ui, |ui| {
-                    for rep in [
-                        RepresentationMode::Surface,
-                        RepresentationMode::SurfaceWithEdges,
-                        RepresentationMode::Wireframe,
-                        RepresentationMode::Points,
-                    ] {
-                        if ui
-                            .selectable_value(self.representation, rep, rep.label())
-                            .changed()
-                        {
-                            self.actions.mark_render_dirty = true;
-                        }
-                    }
-                })
-                .response;
-            label_accesskit_node(ctx, rep_resp.id, "Representation");
-            self.a11y.rep_combo_node = describe_accesskit_node(ctx, rep_resp.id);
-
-            if ui
-                .button(format!("Cam: {} [C]", self.camera.mode.label()))
-                .clicked()
-            {
-                self.camera.mode = match self.camera.mode {
-                    CameraMode::Perspective => CameraMode::Orthographic,
-                    CameraMode::Orthographic => CameraMode::Perspective,
-                };
-                self.actions.mark_render_dirty = true;
-            }
-            if ui.button("Reset [R]").clicked() {
-                self.actions.reset_camera = true;
-            }
-            if ui.button("Pick [P]").clicked() {
-                self.actions.pick_center = true;
-            }
-            if ui.button("Cancel [X]").clicked() {
-                self.actions.cancel_job = true;
-            }
-        });
-
-        // Explicit quality + stale + wgpu status bar directly adjacent to the 3D view.
-        ui.horizontal_wrapped(|ui| {
-            let quality_color = match self.committed_quality {
-                RenderQuality::Exact => egui::Color32::from_rgb(100, 215, 145),
-                RenderQuality::Preview => egui::Color32::from_rgb(245, 195, 70),
-            };
-            let stride = self.render_snapshot.map_or(1, |s| s.decimation_stride);
-            ui.colored_label(
-                quality_color,
-                format!(
-                    "Quality: {} (stride={stride})",
-                    self.committed_quality.label()
-                ),
-            );
-
-            if self.is_stale {
-                ui.colored_label(
-                    egui::Color32::from_rgb(250, 140, 65),
-                    format!(
-                        "STALE: showing committed rev {} (pending {} / draft)",
-                        self.committed_outputs.map_or(0, |s| s.revision),
-                        self.requested_quality.label()
-                    ),
-                );
-            } else {
-                ui.weak("Synchronized");
-            }
-
-            if !self.wgpu_available {
-                ui.colored_label(
-                    egui::Color32::from_rgb(245, 105, 105),
-                    "Device fallback active",
-                );
-            }
-        });
-
-        ui.separator();
-
-        // Color legend strip with range, NaN/constant diagnostics
-        if let Some(snap) = self.render_snapshot
-            && let Some(stats) = &snap.field_stats
-        {
-            ui.horizontal_wrapped(|ui| {
-                ui.strong(format!(
-                    "Legend: {} ({:?})",
-                    stats.field_name, stats.association
-                ));
-                if stats.components > 1 {
-                    ui.label(format!("[{}]", snap.vector_display.label()));
-                }
-                let (rect, _) =
-                    ui.allocate_exact_size(egui::vec2(120.0, 12.0), egui::Sense::hover());
-                let painter = ui.painter();
-                let steps = 24usize;
-                for i in 0..steps {
-                    let t0 = i as f32 / steps as f32;
-                    let t1 = (i + 1) as f32 / steps as f32;
-                    let rgb = map_scalar_color(t0 as f64, 0.0, 1.0, snap.colormap);
-                    let r = egui::Rect::from_min_max(
-                        egui::pos2(rect.left() + rect.width() * t0, rect.top()),
-                        egui::pos2(rect.left() + rect.width() * t1, rect.bottom()),
-                    );
-                    painter.rect_filled(r, 0.0, egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
-                }
-                ui.monospace(format!("[{:.4} .. {:.4}]", stats.min, stats.max));
-                if stats.is_constant {
-                    ui.colored_label(egui::Color32::from_rgb(245, 195, 70), "Constant range");
-                }
-                if stats.non_finite_count > 0 {
-                    ui.colored_label(
-                        egui::Color32::from_rgb(255, 80, 220),
-                        format!("NaN/Inf={} (magenta)", stats.non_finite_count),
-                    );
-                }
-            });
-        }
-
-        if let Some(tex) = self.texture {
-            let avail = ui.available_size().max(egui::vec2(120.0, 120.0));
-            let resp = ui.add(
-                egui::Image::new((tex.id(), avail))
-                    .alt_text("VTK 3D viewport")
-                    .sense(egui::Sense::click_and_drag()),
-            );
-            self.a11y.viewport_image_node = describe_accesskit_node(ctx, resp.id);
-
-            if resp.dragged() {
-                let delta = resp.drag_delta();
-                self.camera.orbit(delta.x * 0.01, delta.y * 0.01);
-                self.actions.mark_render_dirty = true;
-            }
-            if resp.hovered() {
-                let scroll_y = ctx.input(|i| i.smooth_scroll_delta.y);
-                if scroll_y.abs() > 0.1 {
-                    let factor = if scroll_y > 0.0 { 0.92 } else { 1.08 };
-                    self.camera.zoom(factor);
-                    self.actions.mark_render_dirty = true;
-                }
-            }
-            if resp.clicked()
-                && let Some(pos) = resp.interact_pointer_pos()
-                && let Some(snap) = self.render_snapshot
-            {
-                let rect = resp.rect;
-                let u = ((pos.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 0.999);
-                let v = ((pos.y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 0.999);
-                let px = (u * self.fb.width as f32) as usize;
-                let py = (v * self.fb.height as f32) as usize;
-                *self.last_pick = self.fb.pick(snap, px, py);
-            }
-        } else {
-            ui.centered_and_justified(|ui| {
-                ui.label("Open a .vtu or .pvd dataset to render pressure / velocity fields");
-            });
-        }
-    }
-
-    fn ui_inspector(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.selectable_value(self.inspector_tab, InspectorTab::Parameters, "Parameters");
-            ui.selectable_value(self.inspector_tab, InspectorTab::Data, "Data & Probe");
-        });
-        ui.separator();
-
-        egui::ScrollArea::vertical()
-            .id_salt("inspector_scroll")
-            .show(ui, |ui| match self.inspector_tab {
-                InspectorTab::Parameters => self.ui_inspector_parameters(ui),
-                InspectorTab::Data => self.ui_inspector_data(ui),
-            });
-    }
-
-    fn ui_inspector_parameters(&mut self, ui: &mut egui::Ui) {
-        let Some(selected_node) = self.outline.selected_node_ref().cloned() else {
-            ui.label("Select a pipeline node to inspect or edit parameters.");
-            return;
-        };
-        let mut edited = selected_node.clone();
-        ui.heading(node_summary(&selected_node));
-
-        match &mut edited.operation {
-            Operation::Source { generation } => {
-                ui.label(format!("Source generation: {generation}"));
-                if let Some(path) = self.source_path {
-                    ui.label(format!("File: {}", path.display()));
-                }
-                if let Some(kind) = self.source_kind {
-                    ui.label(format!("Reader: {}", kind.label()));
-                }
-            }
-            Operation::Surface => {
-                ui.label("Extracts outward boundary faces of a canonical VTK_HEXAHEDRON.");
-            }
-            Operation::Slice {
-                field,
-                normal,
-                offset,
-            } => {
-                ui.horizontal(|ui| {
-                    let lbl = ui.label("Point scalar field:");
-                    ui.text_edit_singleline(field).labelled_by(lbl.id);
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Normal:");
-                    ui.add(
-                        egui::DragValue::new(&mut normal[0])
-                            .speed(0.05)
-                            .prefix("nx="),
-                    );
-                    ui.add(
-                        egui::DragValue::new(&mut normal[1])
-                            .speed(0.05)
-                            .prefix("ny="),
-                    );
-                    ui.add(
-                        egui::DragValue::new(&mut normal[2])
-                            .speed(0.05)
-                            .prefix("nz="),
-                    );
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Offset:");
-                    ui.add(egui::DragValue::new(offset).speed(0.05));
-                });
-            }
-            Operation::Contour { field, value } => {
-                ui.horizontal(|ui| {
-                    let lbl = ui.label("Linear point field:");
-                    ui.text_edit_singleline(field).labelled_by(lbl.id);
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Isovalue:");
-                    ui.add(egui::DragValue::new(value).speed(0.5));
-                });
-            }
-            Operation::Threshold {
-                field,
-                minimum,
-                maximum,
-            } => {
-                ui.horizontal(|ui| {
-                    let lbl = ui.label("Cell scalar field:");
-                    ui.text_edit_singleline(field).labelled_by(lbl.id);
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Min:");
-                    ui.add(egui::DragValue::new(minimum).speed(0.5));
-                    ui.label("Max:");
-                    ui.add(egui::DragValue::new(maximum).speed(0.5));
-                });
-            }
-            Operation::Probe { point } => {
-                ui.horizontal(|ui| {
-                    ui.label("XYZ:");
-                    ui.add(egui::DragValue::new(&mut point[0]).speed(0.05).prefix("x="));
-                    ui.add(egui::DragValue::new(&mut point[1]).speed(0.05).prefix("y="));
-                    ui.add(egui::DragValue::new(&mut point[2]).speed(0.05).prefix("z="));
-                });
-            }
-        }
-
-        if edited != selected_node {
-            let _ = self.outline.update_node(edited);
-        }
-
-        if let Some(err) = self.outline.last_validation_error() {
-            ui.colored_label(
-                egui::Color32::from_rgb(245, 105, 105),
-                format!("Validation: {err}"),
-            );
-        }
-
-        ui.separator();
-        ui.horizontal(|ui| {
-            if ui.button("Preview").clicked() {
-                self.actions.run_quality = Some(RenderQuality::Preview);
-            }
-            if ui.button("Run Exact").clicked() {
-                self.actions.run_quality = Some(RenderQuality::Exact);
-            }
-        });
-    }
-
-    fn ui_inspector_data(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Runtime & GPU");
-        ui.label(format!("wgpu: {}", self.wgpu_adapter_summary));
-        ui.label(format!(
-            "Revision: committed={} · quality={} · stale={}",
-            self.committed_outputs.map_or(0, |s| s.revision),
-            self.committed_quality.label(),
-            self.is_stale
-        ));
-
-        ui.separator();
-        ui.heading("Dataset Metadata");
-        if let Some(ds) = self.active_dataset {
-            ui.label(format!(
-                "Schema v{} · Generation {} · Points {} · Cells {}",
-                ds.schema_version,
-                ds.source_generation,
-                ds.points.len(),
-                ds.cells.types.len()
-            ));
-            if let Some(b) = dataset_bounds(ds) {
-                ui.monospace(format!(
-                    "Bounds X:[{:.3}, {:.3}] Y:[{:.3}, {:.3}] Z:[{:.3}, {:.3}]",
-                    b.min[0], b.max[0], b.min[1], b.max[1], b.min[2], b.max[2]
-                ));
-            }
-            ui.label("Provenance: Stored source arrays (f64 geometry)");
-            for field in ds.fields.iter() {
-                let st = field_stats(field, *self.vector_display);
-                ui.monospace(format!(
-                    "• {} ({:?}, {:?} x{}): [{:.4} .. {:.4}] valid={} nan={}",
-                    st.field_name,
-                    st.association,
-                    st.dtype,
-                    st.components,
-                    st.min,
-                    st.max,
-                    st.finite_count,
-                    st.non_finite_count
-                ));
-            }
-        } else if let Some(cat) = self.pending_catalog {
-            ui.label(format!(
-                "Catalog only (payload pending): {} pts, {} cells, {} fields",
-                cat.number_of_points,
-                cat.number_of_cells,
-                cat.fields.len()
-            ));
-        } else {
-            ui.label("No dataset loaded.");
-        }
-
-        ui.separator();
-        ui.heading("Quantitative Pick (f64)");
-        match self.last_pick {
-            Some(p) => {
-                ui.label(format!(
-                    "Cell ID: {} (VTK type {}) · Source gen {}",
-                    p.cell_id, p.cell_type, p.source_generation
-                ));
-                ui.label(if p.from_preview {
-                    "Method: Source f64 lookup from Preview pick"
-                } else {
-                    "Method: Exact source f64 lookup"
-                });
-                ui.monospace(format!(
-                    "Centroid f64: [{:.6}, {:.6}, {:.6}]",
-                    p.world_centroid_f64[0], p.world_centroid_f64[1], p.world_centroid_f64[2]
-                ));
-                if let Some(name) = &p.field_name {
-                    ui.monospace(format!(
-                        "{name} ({:?}): {:?}",
-                        p.field_association, p.field_value_f64
-                    ));
-                }
-                if let Some(vec) = p.vector_value_f64 {
-                    ui.monospace(format!(
-                        "Vector f64: [{:.6}, {:.6}, {:.6}]",
-                        vec[0], vec[1], vec[2]
-                    ));
-                }
-            }
-            None => {
-                ui.label("Click the 3D viewport or press [P] to pick a cell.");
-            }
-        }
-
-        if let Some(snap) = self.committed_outputs {
-            ui.separator();
-            ui.heading("Committed Graph Outputs");
-            for (node_id, output) in snap.output.iter() {
-                match output {
-                    ExecutionOutput::Source(ds) => {
-                        ui.label(format!(
-                            "#{} Source: {} cells (Stored)",
-                            node_id.0,
-                            ds.cells.types.len()
-                        ));
-                    }
-                    ExecutionOutput::Surface(s) => {
-                        ui.label(format!(
-                            "#{} Surface (Computed): {} faces, area={:.6}",
-                            node_id.0,
-                            s.faces.len(),
-                            s.total_area
-                        ));
-                    }
-                    ExecutionOutput::Slice(s) => {
-                        ui.label(format!(
-                            "#{} Slice '{}' (Interpolated): {} pts, area={:.6}, range={:?}, area_mean={:?}",
-                            node_id.0,
-                            s.field_name,
-                            s.points.len(),
-                            s.area,
-                            s.value_range(),
-                            s.area_weighted_mean()
-                        ));
-                    }
-                    ExecutionOutput::Contour(c) => {
-                        ui.label(format!(
-                            "#{} Contour '{}'={} (Computed): {} pts, area={:.6}",
-                            node_id.0,
-                            c.field_name,
-                            c.isovalue,
-                            c.points.len(),
-                            c.area
-                        ));
-                    }
-                    ExecutionOutput::Threshold(t) => {
-                        ui.label(format!(
-                            "#{} Threshold '{}' (Computed): kept={} skipped_nan={}",
-                            node_id.0,
-                            t.field_name,
-                            t.selected_cell_indices.len(),
-                            t.skipped_non_finite
-                        ));
-                    }
-                    ExecutionOutput::Probe(p) => {
-                        ui.label(format!(
-                            "#{} Probe {:?} (Interpolated/Stored): {} fields",
-                            node_id.0,
-                            p.point,
-                            p.fields.len()
-                        ));
-                        for v in &p.fields {
-                            ui.monospace(format!(
-                                "   {} ({:?}, interp={}): {:?}",
-                                v.name, v.source_association, v.interpolated_from_points, v.values
-                            ));
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    fn ui_plot(&mut self, ui: &mut egui::Ui) {
-        let hook_ctx = HookContext {
-            source_path: self.source_path,
-            opened_source: self.opened_source,
-            dataset: self.active_dataset,
-            time_series: self.time_series,
-            graph_revision: self.outline.committed_revision(),
-            graph_outputs: self.committed_outputs.map(|s| &s.output),
-            workflow_project: self.workflow_project,
-            workflow_outputs: self.committed_workflow,
-            last_export_artifacts: self.last_export_artifacts,
-            active_field: self.active_field.as_ref().map(|(a, n)| (*a, n.as_str())),
-            last_pick: self.last_pick.as_ref(),
-            displayed_time: self.time_display.displayed_time,
-            requested_time: self.time_display.requested_time,
-            is_stale: self.is_stale,
-            quality: self.committed_quality,
-        };
-        if self.hook_caps.plot_panel {
-            let actions = self.hooks.ui_plot(ui, &hook_ctx);
-            self.actions.hook_actions.extend(actions);
-            return;
-        }
-        ui.heading("Linked Plot Surface (03C Hook)");
-        ui.label("Attach a Phase 03C DesktopHooks implementation with plot_panel=true to render interactive charts and brushing here.");
-        if let Some(series) = self.time_series {
-            ui.separator();
-            ui.strong(format!(
-                "Loaded TimeSeries ({} frames)",
-                series.frames.len()
-            ));
-            if let Ok(hist) = series.probe_pressure_history([0.5, 0.5, 0.5]) {
-                ui.label("Center-point [0.5, 0.5, 0.5] pressure preview:");
-                for sample in &hist.samples {
-                    ui.monospace(format!(
-                        "t={:.3} -> pressure={:.4} (gen {})",
-                        sample.time, sample.value, sample.source_generation
-                    ));
-                }
-            }
-        }
-    }
-
-    fn ui_analysis(&mut self, ui: &mut egui::Ui) {
-        let hook_ctx = HookContext {
-            source_path: self.source_path,
-            opened_source: self.opened_source,
-            dataset: self.active_dataset,
-            time_series: self.time_series,
-            graph_revision: self.outline.committed_revision(),
-            graph_outputs: self.committed_outputs.map(|s| &s.output),
-            workflow_project: self.workflow_project,
-            workflow_outputs: self.committed_workflow,
-            last_export_artifacts: self.last_export_artifacts,
-            active_field: self.active_field.as_ref().map(|(a, n)| (*a, n.as_str())),
-            last_pick: self.last_pick.as_ref(),
-            displayed_time: self.time_display.displayed_time,
-            requested_time: self.time_display.requested_time,
-            is_stale: self.is_stale,
-            quality: self.committed_quality,
-        };
-        if self.hook_caps.analysis_panel {
-            let actions = self.hooks.ui_analysis(ui, &hook_ctx);
-            self.actions.hook_actions.extend(actions);
-            return;
-        }
-        ui.heading("Analysis & Export Surface (03C Hook)");
-        ui.label("Attach a Phase 03C DesktopHooks implementation with analysis_panel=true for slice/contour/threshold/probe workflows, CSV/figure export, and minimal project save/reopen.");
-    }
-}
-
 impl eframe::App for DesktopApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -3634,64 +2438,76 @@ impl eframe::App for DesktopApp {
         self.handle_keyboard(&ctx);
         self.refresh_texture(&ctx);
 
+        self.update_review_sidebar();
         self.show_top_bar(ui);
         self.show_notices(ui);
-        self.show_time_and_tasks_bars(ui);
+        let time_visible = self.dock_state.iter_all_nodes().any(|(_, node)| {
+            node.get_leaf()
+                .and_then(|leaf| leaf.tabs.get(leaf.active.0))
+                .is_some_and(|tab| matches!(tab, DockPane::Viewport | DockPane::Plot))
+        });
+        self.show_time_and_tasks_bars(ui, time_visible);
 
         let is_stale = self.is_view_stale();
         let time_display = self.time.display_state();
         let mut actions = PendingUiActions::default();
 
-        egui::CentralPanel::default().show(ui, |ui| {
-            let mut viewer = DesktopTabViewer {
-                catalog: &mut self.catalog,
-                multiblock_browser: &mut self.multiblock_browser,
-                catalog_filter: &mut self.catalog_filter,
-                catalog_sort: &mut self.catalog_sort,
-                catalog_visible_rows_rendered: &mut self.catalog_visible_rows_rendered,
-                outline: &mut self.outline,
-                filter_search: &mut self.filter_search,
-                inspector_tab: &mut self.inspector_tab,
-                pipeline_status: &mut self.pipeline_status,
-                verification_panel: &mut self.verification_panel,
-                comparison_panel: &mut self.comparison_panel,
-                proposal_review: &mut self.proposal_review,
-                source_path: self.source_path.as_ref(),
-                source_kind: self.source_kind,
-                opened_source: self.opened_source.as_ref(),
-                pending_catalog: self.pending_catalog.as_ref(),
-                active_dataset: self.active_dataset.as_ref(),
-                time_series: self.time.series(),
-                time_display,
-                committed_outputs: self.committed_outputs.as_ref(),
-                workflow_project: self.workflow_project.as_ref(),
-                committed_workflow: self.committed_workflow.as_ref(),
-                last_export_artifacts: &self.last_export_artifacts,
-                committed_quality: self.committed_quality,
-                requested_quality: self.requested_quality,
-                is_stale,
-                camera: &mut self.camera,
-                active_field: &mut self.active_field,
-                vector_display: &mut self.vector_display,
-                colormap: &mut self.colormap,
-                representation: &mut self.representation,
-                show_velocity_glyphs: &mut self.show_velocity_glyphs,
-                render_snapshot: self.render_snapshot.as_ref(),
-                fb: &self.fb,
-                texture: self.texture.as_ref(),
-                last_pick: &mut self.last_pick,
-                wgpu_adapter_summary: &self.wgpu_adapter_summary,
-                wgpu_available: self.wgpu_available,
-                a11y: &mut self.a11y,
-                hooks: self.hooks.as_mut(),
-                hook_caps: self.hook_caps,
-                actions: &mut actions,
-            };
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| {
+                let mut viewer = DesktopTabViewer {
+                    catalog: &mut self.catalog,
+                    multiblock_browser: &mut self.multiblock_browser,
+                    catalog_filter: &mut self.catalog_filter,
+                    catalog_sort: &mut self.catalog_sort,
+                    catalog_visible_rows_rendered: &mut self.catalog_visible_rows_rendered,
+                    outline: &mut self.outline,
+                    filter_search: &mut self.filter_search,
+                    inspector_tab: &mut self.inspector_tab,
+                    pipeline_status: &mut self.pipeline_status,
+                    verification_panel: &mut self.verification_panel,
+                    comparison_panel: &mut self.comparison_panel,
+                    proposal_review: &mut self.proposal_review,
+                    source_path: self.source_path.as_ref(),
+                    source_kind: self.source_kind,
+                    opened_source: self.opened_source.as_ref(),
+                    pending_catalog: self.pending_catalog.as_ref(),
+                    active_dataset: self.active_dataset.as_ref(),
+                    time_series: self.time.series(),
+                    time_display,
+                    committed_outputs: self.committed_outputs.as_ref(),
+                    workflow_project: self.workflow_project.as_ref(),
+                    committed_workflow: self.committed_workflow.as_ref(),
+                    last_export_artifacts: &self.last_export_artifacts,
+                    committed_quality: self.committed_quality,
+                    requested_quality: self.requested_quality,
+                    is_stale,
+                    camera: &mut self.camera,
+                    active_field: &mut self.active_field,
+                    vector_display: &mut self.vector_display,
+                    colormap: &mut self.colormap,
+                    representation: &mut self.representation,
+                    show_velocity_glyphs: &mut self.show_velocity_glyphs,
+                    render_snapshot: self.render_snapshot.as_ref(),
+                    texture: self.texture.as_ref(),
+                    last_pick: &mut self.last_pick,
+                    wgpu_adapter_summary: &self.wgpu_adapter_summary,
+                    wgpu_available: self.wgpu_available,
+                    a11y: &mut self.a11y,
+                    hooks: self.hooks.as_mut(),
+                    hook_caps: self.hook_caps,
+                    actions: &mut actions,
+                };
 
-            DockArea::new(&mut self.dock_state)
-                .style(Style::from_egui(ui.style().as_ref()))
-                .show_inside(ui, &mut viewer);
-        });
+                let theme = if ui.visuals().dark_mode {
+                    crate::design::Theme::Dark
+                } else {
+                    crate::design::Theme::Light
+                };
+                DockArea::new(&mut self.dock_state)
+                    .style(theme.dock_style(ui.style()))
+                    .show_inside(ui, &mut viewer);
+            });
 
         self.show_modals(&ctx);
         self.show_unsaved_question(&ctx);
@@ -3716,11 +2532,8 @@ impl eframe::App for DesktopApp {
             self.camera.reset_to_bounds(snap.radius);
             self.render_dirty = true;
         }
-        if actions.pick_center
-            && let Some(snap) = self.render_snapshot.clone()
-        {
-            self.refresh_texture(&ctx);
-            self.last_pick = self.fb.pick(&snap, self.fb.width / 2, self.fb.height / 2);
+        if let Some(position) = actions.pick_position {
+            self.pick_viewport(&ctx, position);
         }
         if let Some(PipelineStatusAction::Refresh(path)) = actions.pipeline_action {
             self.review_project(path);

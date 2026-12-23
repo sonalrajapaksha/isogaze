@@ -7,6 +7,7 @@ pub struct Calibration {
     divisions: u8,
     minor: u8,
     value: f32,
+    draw_rail: bool,
 }
 
 impl Calibration {
@@ -15,7 +16,13 @@ impl Calibration {
             divisions: divisions.max(1),
             minor: minor.max(1),
             value: value.clamp(0.0, 1.0),
+            draw_rail: true,
         }
+    }
+
+    pub fn on_slider(mut self) -> Self {
+        self.draw_rail = false;
+        self
     }
 
     pub fn marker_x(self, rect: Rect) -> f32 {
@@ -32,7 +39,9 @@ impl Calibration {
     ) {
         font.size = 11.0;
         let ticks = u16::from(self.divisions) * u16::from(self.minor);
-        painter.hline(rect.x_range(), rect.top(), Stroke::new(1.0, p.edge));
+        if self.draw_rail {
+            painter.hline(rect.x_range(), rect.top(), Stroke::new(1.0, p.edge));
+        }
         for tick in 0..=ticks {
             let x = rect.left() + rect.width() * f32::from(tick) / f32::from(ticks);
             let major = tick % u16::from(self.minor) == 0;
@@ -58,6 +67,9 @@ impl Calibration {
                     p.secondary,
                 );
             }
+        }
+        if !self.value.is_finite() {
+            return;
         }
         let x = self.marker_x(rect);
         let tip = pos2(x, rect.top() + 7.0);
