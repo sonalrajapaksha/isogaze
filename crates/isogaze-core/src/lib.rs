@@ -244,6 +244,10 @@ pub enum DataError {
     CellCountMismatch,
     #[error("unsupported VTK cell type {0}")]
     UnsupportedCellType(u8),
+    #[error(
+        "quadratic VTK cell type {0} requires higher-order geometry and fields, which Isogaze cannot preserve in a linear dataset"
+    )]
+    QuadraticCellType(u8),
     #[error("VTK cell type {cell_type} has {actual} points, expected {expected}")]
     InvalidCellArity {
         cell_type: u8,
@@ -314,6 +318,7 @@ impl Dataset {
                 12 => Some(8), // hexahedron
                 13 => Some(6), // wedge
                 14 => Some(5), // pyramid
+                quadratic @ 21..=27 => return Err(DataError::QuadraticCellType(quadratic)),
                 other => return Err(DataError::UnsupportedCellType(other)),
             };
             if expected.is_some_and(|n| arity != n) || (cells.types[cell_index] == 4 && arity < 2) {
