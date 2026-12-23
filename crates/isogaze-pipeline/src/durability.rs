@@ -16,6 +16,7 @@ use isogaze_core::relink::{
 use isogaze_core::safe_open::{
     InputResolution, SafeOpenError, SafeOpenOptions, SafeOpenReport, safe_open,
 };
+use isogaze_core::sidecar::write_atomic;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -116,6 +117,7 @@ pub struct PipelineRecoveryReport {
     pub stage_store_recovered: bool,
     pub intact_stages: Vec<StageName>,
     pub recovered_containers: Vec<RecoveredStaging>,
+    pub failures: Vec<PipelineDurabilityError>,
     pub warnings: Vec<String>,
 }
 
@@ -190,13 +192,20 @@ pub fn safe_open_pipeline_project(
         warnings.push(description);
     }
     let mut interrupted_approvals = Vec::new();
-    match ProposalStore::new(project_path).and_then(|proposals| proposals.list()) {
-        Ok(listed) => {
+    let stored = ProposalStore::new(project_path)
+        .and_then(|proposals| proposals.list().map(|listed| (proposals, listed)));
+    match stored {
+        Ok((proposals, listed)) => {
             warnings.extend(listed.unreadable.iter().map(ToString::to_string));
             for proposal in listed.proposals {
                 if matches!(proposal.status, ProposalState::Approved { .. }) {
+                    let next = if proposals.conflict(&proposal.id).is_ok() {
+                        "An input was edited meanwhile, so an engineer must choose with `isogaze proposal resolve`"
+                    } else {
+                        "`isogaze project recover` finishes it"
+                    };
                     warnings.push(format!(
-                        "the approval of proposal {} was interrupted, so its files can hold old and new content. `isogaze project recover` finishes it",
+                        "the approval of proposal {} was interrupted, so its files can hold old and new content. {next}",
                         proposal.id
                     ));
                     interrupted_approvals.push(proposal.id);
@@ -444,6 +453,16 @@ pub fn relink_pipeline_input(
     let lock = ProjectLock::try_acquire(project_path)?;
     let project_path = lock.project_path();
 
+    if !candidate_path.is_file() {
+        return Err(PipelineDurabilityError::Relink(
+            RelinkError::MissingCandidate {
+                path: candidate_path.to_path_buf(),
+            },
+        ));
+    }
+
+    settle_pending_edit(project_path)?;
+    finish_interrupted_approvals(project_path)?;
     if input == PipelineInputKind::Source {
         let outcome = relink_preview_source(project_path, candidate_path, decision)?;
         return Ok(PipelineRelinkOutcome {
@@ -457,16 +476,6 @@ pub fn relink_pipeline_input(
         });
     }
 
-    if !candidate_path.is_file() {
-        return Err(PipelineDurabilityError::Relink(
-            RelinkError::MissingCandidate {
-                path: candidate_path.to_path_buf(),
-            },
-        ));
-    }
-
-    settle_pending_edit(project_path)?;
-    finish_interrupted_approvals(project_path)?;
     let raw = fs::read_to_string(project_path).map_err(|source| PipelineDurabilityError::Io {
         path: project_path.to_path_buf(),
         source,
@@ -589,6 +598,13 @@ pub fn relink_pipeline_input(
         }
         PipelineInputKind::Geometry => {
             let mesh_path = project_dir.join(&document.mesh);
+            let mesh_path =
+                mesh_path
+                    .canonicalize()
+                    .map_err(|source| PipelineDurabilityError::Io {
+                        path: mesh_path,
+                        source,
+                    })?;
             let mesh_dir = mesh_path
                 .parent()
                 .filter(|p| !p.as_os_str().is_empty())
@@ -639,7 +655,12 @@ pub fn relink_pipeline_input(
             mesh_val["geometry"] = serde_json::Value::String(new_rel.clone());
             let updated_mesh = serde_json::to_string_pretty(&mesh_val)
                 .map_err(|err| PipelineDurabilityError::InvalidPipeline(err.to_string()))?;
-            write_atomic_file(&mesh_path, updated_mesh.as_bytes())?;
+            write_atomic(&mesh_path, updated_mesh.as_bytes()).map_err(|source| {
+                PipelineDurabilityError::Io {
+                    path: mesh_path.clone(),
+                    source,
+                }
+            })?;
             append_relink(
                 project_path,
                 &project,
@@ -675,35 +696,34 @@ pub fn recover_pipeline_project(
     let lock = ProjectLock::try_acquire(&project_path)?;
     let project_path = lock.project_path();
     let journal = recover_journal(project_path)?;
-    let finished_approvals = finish_interrupted_approvals(project_path)?;
-
+    let mut failures = Vec::new();
     let mut warnings = Vec::new();
-    let mut stage_store_recovered = false;
-    let mut intact_stages = Vec::new();
-    let mut recovered_containers = Vec::new();
+    let finished_approvals = finish_interrupted_approvals(project_path).unwrap_or_else(|error| {
+        failures.push(error);
+        Vec::new()
+    });
 
     let store_path = StageStore::path_for(project_path);
+    let mut stage_store_recovered = false;
+    let mut recovered_containers = Vec::new();
     if store_path.exists() {
-        let store = StageStore::open(&store_path)?;
-        stage_store_recovered = true;
-        if store.has_abandoned_containers() {
-            let docker = Docker::local()?;
-            recovered_containers.extend(store.recover_containers(&docker)?);
+        match recover_stage_store(&store_path, &mut recovered_containers) {
+            Ok(()) => stage_store_recovered = true,
+            Err(error) => failures.push(error.into()),
         }
-        intact_stages = StageStore::inspect_intact(&store_path);
     }
-
-    if !extra_staging_roots.is_empty() {
-        let docker = Docker::local()?;
-        for root in extra_staging_roots {
-            let recovery = docker.recover_staging(root)?;
-            recovered_containers.extend(recovery.recovered);
-            warnings.extend(recovery.in_use.iter().map(|path| {
-                format!(
-                    "another process still uses {}, so it was left alone",
-                    path.display()
-                )
-            }));
+    for root in extra_staging_roots {
+        match Docker::local().and_then(|docker| docker.recover_staging(root)) {
+            Ok(recovery) => {
+                recovered_containers.extend(recovery.recovered);
+                warnings.extend(recovery.in_use.iter().map(|path| {
+                    format!(
+                        "another process still uses {}, so it was left alone",
+                        path.display()
+                    )
+                }));
+            }
+            Err(error) => failures.push(error.into()),
         }
     }
 
@@ -711,10 +731,22 @@ pub fn recover_pipeline_project(
         journal,
         finished_approvals,
         stage_store_recovered,
-        intact_stages,
+        intact_stages: StageStore::inspect_intact(&store_path),
         recovered_containers,
+        failures,
         warnings,
     })
+}
+
+fn recover_stage_store(
+    store_path: &Path,
+    recovered: &mut Vec<RecoveredStaging>,
+) -> Result<(), SolveError> {
+    let store = StageStore::open(store_path)?;
+    if store.has_abandoned_containers() {
+        recovered.extend(store.recover_containers(&Docker::local()?)?);
+    }
+    Ok(())
 }
 
 fn require_project(project_path: &Path) -> Result<(), PipelineDurabilityError> {
@@ -802,36 +834,4 @@ fn relative_below(
         });
     }
     Ok(rel)
-}
-
-fn write_atomic_file(dest: &Path, bytes: &[u8]) -> Result<(), PipelineDurabilityError> {
-    let parent = dest
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let mut staged = tempfile::Builder::new()
-        .prefix(".isogaze-relink-")
-        .tempfile_in(parent)
-        .map_err(|source| PipelineDurabilityError::Io {
-            path: parent.to_path_buf(),
-            source,
-        })?;
-    io::Write::write_all(&mut staged, bytes).map_err(|source| PipelineDurabilityError::Io {
-        path: dest.to_path_buf(),
-        source,
-    })?;
-    staged
-        .as_file()
-        .sync_all()
-        .map_err(|source| PipelineDurabilityError::Io {
-            path: dest.to_path_buf(),
-            source,
-        })?;
-    staged
-        .persist(dest)
-        .map_err(|err| PipelineDurabilityError::Io {
-            path: dest.to_path_buf(),
-            source: err.error,
-        })?;
-    Ok(())
 }

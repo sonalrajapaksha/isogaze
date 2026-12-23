@@ -816,3 +816,73 @@ fn a_record_name_is_reserved_in_every_spelling() {
     }
     report(&isogaze(&["project", "checkpoint"], &project.manifest));
 }
+
+#[test]
+fn a_recovery_that_stops_reports_what_it_already_did() {
+    let project = Project::new();
+    report(&isogaze(&["project", "checkpoint"], &project.manifest));
+    let saved = canonical(&project.manifest);
+    let stages = StageStore::path_for(&project.manifest);
+    drop(StageStore::open(&stages).unwrap());
+    fs::write(
+        stages.join("active-staging.json"),
+        r#"{"run_dir":"isogaze-run-abc123"}"#,
+    )
+    .unwrap();
+    fs::write(&project.manifest, "{ broken").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+        .args(["project", "recover"])
+        .arg(&project.manifest)
+        .env("PATH", project.root.join("no-tools"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(5), "{output:?}");
+    assert!(stderr(&output).contains("Docker"), "{output:?}");
+    let recovered: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(recovered["status"], "incomplete");
+    assert_eq!(recovered["manifest_restored"], true);
+    assert!(recovered["failures"].to_string().contains("Docker"));
+    let damaged = recovered["damaged_manifest"].as_str().unwrap();
+    assert_eq!(fs::read_to_string(damaged).unwrap(), "{ broken");
+    assert_eq!(canonical(&project.manifest), saved);
+}
+
+#[test]
+fn a_manifest_conflict_is_not_reported_as_recovered() {
+    let project = Project::new();
+    pending_relink(&project);
+    let edited = renamed(&project.manifest, "edited elsewhere");
+    edited.save_atomic(&project.manifest).unwrap();
+    let before = fs::read(&project.manifest).unwrap();
+    let output = isogaze(&["project", "recover"], &project.manifest);
+    assert_eq!(output.status.code(), Some(REFUSED), "{output:?}");
+    assert!(stderr(&output).contains("isogaze project checkpoint"));
+    let recovered: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(recovered["status"], "conflict");
+    assert_ne!(recovered["manifest_conflict"], Value::Null);
+    assert_eq!(fs::read(&project.manifest).unwrap(), before);
+    report(&isogaze(&["project", "checkpoint"], &project.manifest));
+    assert_eq!(verify(&project).status.code(), Some(0));
+}
+
+#[test]
+fn a_geometry_relink_keeps_the_mode_of_the_mesh_request() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = Project::new();
+    beam(&project);
+    let mesh = project.root.join("mesh.json");
+    fs::set_permissions(&mesh, fs::Permissions::from_mode(0o664)).unwrap();
+    let moved = project.root.join("moved.step");
+    fs::copy(project.root.join("cantilever.step"), &moved).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+        .args(["project", "relink"])
+        .arg(&project.manifest)
+        .args(["--input", "geometry", "--target"])
+        .arg(&moved)
+        .output()
+        .unwrap();
+    report(&output);
+    assert!(fs::read_to_string(&mesh).unwrap().contains("moved.step"));
+    let mode = fs::metadata(&mesh).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o664);
+}

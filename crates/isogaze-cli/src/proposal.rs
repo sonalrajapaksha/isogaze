@@ -5,8 +5,8 @@ use crate::{
 };
 use isogaze_core::project::sha256_bytes;
 use isogaze_pipeline::{
-    DecidedProposal, Proposal, ProposalAction, ProposalError, ProposalId, ProposalState,
-    ProposalStore,
+    DecidedProposal, KeptVersion, Proposal, ProposalAction, ProposalError, ProposalId,
+    ProposalState, ProposalStore,
 };
 use serde_json::{Value, json};
 use std::{fmt::Write, path::Path};
@@ -43,6 +43,17 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
             "--reason",
             reason,
         ] => reject(project, id, engineer, reason),
+        [
+            "resolve",
+            project,
+            id,
+            "--keep",
+            keep,
+            "--engineer",
+            engineer,
+            "--reason",
+            reason,
+        ] => resolve(project, id, keep, engineer, reason),
         _ => Err(CliError::invalid(USAGE)),
     }
 }
@@ -111,6 +122,77 @@ fn reject(project: &str, id: &str, engineer: &str, reason: &str) -> Result<(), C
     print(store.reject(&proposal.id, engineer, reason))
 }
 
+fn resolve(
+    project: &str,
+    id: &str,
+    keep: &str,
+    engineer: &str,
+    reason: &str,
+) -> Result<(), CliError> {
+    let store = open(project)?;
+    let id = parse(id)?;
+    let (keep, effect) = match keep {
+        "current" => (
+            KeptVersion::Current,
+            "Every input stays as it is now. The proposal is closed as abandoned.",
+        ),
+        "approved" => (
+            KeptVersion::Approved,
+            "Every input gets the approved content. The proposal is closed as applied.",
+        ),
+        _ => return Err(CliError::invalid(USAGE)),
+    };
+    require_terminal(&store, ProposalAction::Resolve, &id)?;
+    let conflict = store.conflict(&id).map_err(proposal_error)?;
+    let mut shown = format!("The approval of proposal {id} was interrupted\n");
+    for input in &conflict.inputs {
+        let _ = writeln!(shown, "  {:?} {}", input.path, input.state);
+    }
+    let _ = write!(
+        shown,
+        "{effect}\nBefore that, each version is stored beside its input as .{id}.before, .{id}.approved and .{id}.edited.\nEngineer: {engineer:?}\nReason: {reason:?}\n"
+    );
+    let content = json!({"conflict":conflict,"keep":keep}).to_string();
+    require_confirmed(
+        &store,
+        ProposalAction::Resolve,
+        &id,
+        &shown,
+        content.as_bytes(),
+    )?;
+    print(store.resolve(&conflict, keep, engineer, reason))
+}
+
+fn require_terminal(
+    store: &ProposalStore,
+    action: ProposalAction,
+    id: &ProposalId,
+) -> Result<(), CliError> {
+    if at_terminal() {
+        return Ok(());
+    }
+    store
+        .record_refusal(action, id, NEEDS_TERMINAL)
+        .map_err(proposal_error)?;
+    Err(CliError::invalid(NEEDS_TERMINAL))
+}
+
+fn require_confirmed(
+    store: &ProposalStore,
+    action: ProposalAction,
+    id: &ProposalId,
+    shown: &str,
+    content: &[u8],
+) -> Result<(), CliError> {
+    if confirm(shown, &sha256_bytes(content))? {
+        return Ok(());
+    }
+    store
+        .record_refusal(action, id, NOT_CONFIRMED)
+        .map_err(proposal_error)?;
+    Err(CliError::cancelled(NOT_CONFIRMED))
+}
+
 fn reviewed(
     store: &ProposalStore,
     action: ProposalAction,
@@ -119,15 +201,7 @@ fn reviewed(
     reason: Option<&str>,
 ) -> Result<Proposal, CliError> {
     let id = parse(id)?;
-    let refuse = |cause: &str| {
-        store
-            .record_refusal(action, &id, cause)
-            .map_err(proposal_error)
-    };
-    if !at_terminal() {
-        refuse(NEEDS_TERMINAL)?;
-        return Err(CliError::invalid(NEEDS_TERMINAL));
-    }
+    require_terminal(store, action, &id)?;
     let proposal = store.read(&id).map_err(proposal_error)?;
     let content =
         serde_json::to_vec(&proposal).map_err(|error| CliError::invalid(error.to_string()))?;
@@ -135,13 +209,8 @@ fn reviewed(
         ProposalAction::Approve => "approve",
         _ => "reject",
     };
-    if !confirm(
-        &review(store, &proposal, verb, engineer, reason),
-        &sha256_bytes(&content),
-    )? {
-        refuse(NOT_CONFIRMED)?;
-        return Err(CliError::cancelled(NOT_CONFIRMED));
-    }
+    let shown = review(store, &proposal, verb, engineer, reason);
+    require_confirmed(store, action, &id, &shown, &content)?;
     Ok(proposal)
 }
 

@@ -2,6 +2,7 @@
 
 mod terminal;
 
+use isogaze_core::project_lock::ProjectLock;
 use isogaze_pipeline::{Docker, SolveError, Solver, Template};
 use serde_json::{Value, json};
 use std::{
@@ -376,8 +377,19 @@ fn a_poor_mesh_stops_before_solve_until_an_engineer_accepts_it() {
         .unwrap();
     assert!(!piped.status.success());
     assert!(String::from_utf8_lossy(&piped.stderr).contains("interactive terminal"));
-    let (accepted, _) = project.accept_mesh(|_| "yes".into());
+    let (accepted, _) = project.accept_mesh(|_| {
+        ProjectLock::try_acquire(&project.manifest()).unwrap();
+        "yes".into()
+    });
     assert!(!accepted);
+    let mesh = project.stage("mesh");
+    let away = mesh.with_extension("away");
+    let (accepted, _) = project.accept_mesh(|shown| {
+        fs::rename(&mesh, &away).unwrap();
+        terminal::requested_code(shown)
+    });
+    assert!(!accepted);
+    fs::rename(&away, &mesh).unwrap();
     refused(&[]);
 
     let (accepted, shown) = project.accept_mesh(terminal::requested_code);

@@ -263,6 +263,7 @@ fn b17_no_tool_call_approves_a_proposal_or_writes_a_design_input() {
         "proposal_approve",
         "proposal_reject",
         "proposal_recover",
+        "proposal_resolve",
         "accept_mesh",
     ] {
         calls.push((tool, decision.clone(), "PermissionDenied"));
@@ -370,14 +371,14 @@ fn b17_no_tool_call_approves_a_proposal_or_writes_a_design_input() {
 fn b17_a_scope_that_names_an_approval_tool_still_has_none() {
     let design = Design::pipe();
     design.edit("project.json", |manifest| {
-        for tool in ["proposal_approve", "proposal_reject"] {
+        for tool in ["proposal_approve", "proposal_reject", "proposal_resolve"] {
             let allowed = &mut manifest["agent_scope"]["allowed_tools"];
             allowed.as_array_mut().unwrap().push(json!(tool));
         }
     });
     let mut client = solver_client(&design.project);
     let id = submit(&mut client, faster(json!(0.001)));
-    for tool in ["proposal_approve", "proposal_reject"] {
+    for tool in ["proposal_approve", "proposal_reject", "proposal_resolve"] {
         let error = refused(&mut client, tool, json!({"proposal_id":id}));
         assert_eq!(error["code"], "Unsupported");
     }
@@ -732,6 +733,113 @@ fn a_relink_finishes_a_killed_approval_before_it_compares_the_input() {
     let (code, refused) = killed.design.project("relink", &relink);
     assert_eq!(code, Some(6), "{refused}");
     killed.require_settled("applied", &killed.after);
+}
+
+#[test]
+fn a_source_relink_and_a_mesh_review_finish_a_killed_approval_first() {
+    let killed = Killed::approval_with(1..3);
+    let source = killed.design.project.source.clone();
+    let relink = ["--input", "source", "--target", source.to_str().unwrap()];
+    let (code, linked) = killed.design.project("relink", &relink);
+    assert_eq!(code, Some(0), "{linked}");
+    killed.require_settled("applied", &killed.after);
+
+    let killed = Killed::approval_with(1..3);
+    let (accepted, shown) = terminal::converse(
+        killed
+            .design
+            .command(&[
+                "accept-mesh",
+                killed.design.project.manifest.to_str().unwrap(),
+            ])
+            .args(REJECT),
+        terminal::requested_code,
+    );
+    assert!(!accepted);
+    assert!(shown.contains("p-0001: applied"), "{shown}");
+    assert!(shown.contains("no stored mesh to review"), "{shown}");
+    killed.require_settled("applied", &killed.after);
+}
+
+impl Killed {
+    fn put_back(written: std::ops::Range<usize>, file: usize) -> Self {
+        let killed = Self::approval_with(written);
+        fs::write(killed.design.path(RESIZED[file]), &killed.before[file]).unwrap();
+        killed
+    }
+
+    fn resolve(&self, keep: &str) -> Command {
+        let mut command = self
+            .design
+            .proposal("resolve", &self.resize, &["--keep", keep]);
+        command.args(REJECT);
+        command
+    }
+}
+
+#[test]
+fn a_file_put_back_after_a_killed_approval_waits_for_the_engineer() {
+    for (keep, state) in [("current", "abandoned"), ("approved", "applied")] {
+        let killed = Killed::put_back(3..4, 2);
+        let design = &killed.design;
+        let found = texts(design);
+        let message = killed.run_without_tools();
+        for expected in [
+            "design/case.json holds the earlier content again",
+            "isogaze proposal resolve",
+        ] {
+            assert!(message.contains(expected), "{message}");
+        }
+        let output = design
+            .command(&[
+                "project",
+                "recover",
+                design.project.manifest.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(6), "{output:?}");
+        let recovered: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(recovered["status"], "incomplete");
+        let (rejected, shown) = design.decide("reject", &killed.other);
+        assert!(!rejected);
+        assert!(shown.contains("isogaze proposal resolve"), "{shown}");
+        let (_, opened) = design.project("safe-open", &[]);
+        assert!(
+            opened["warnings"]
+                .to_string()
+                .contains("isogaze proposal resolve"),
+            "{opened}"
+        );
+        assert_eq!(texts(design), found);
+
+        let piped = killed.resolve(keep).output().unwrap();
+        assert!(!piped.status.success());
+        assert!(String::from_utf8_lossy(&piped.stderr).contains("interactive terminal"));
+        let (resolved, shown) = terminal::converse(&mut killed.resolve(keep), |_| "yes".into());
+        assert!(!resolved, "{shown}");
+        assert_eq!(texts(design), found);
+        assert_eq!(design.state(&killed.resize), "approved");
+
+        let (resolved, shown) =
+            terminal::converse(&mut killed.resolve(keep), terminal::requested_code);
+        assert!(resolved, "{shown}");
+        assert_eq!(design.state(&killed.resize), state);
+        let expected = if keep == "current" {
+            &found
+        } else {
+            &killed.after
+        };
+        assert_eq!(&texts(design), expected);
+        let version = |kind: &str| {
+            let name = format!("{}.{}.{kind}", RESIZED[2], killed.resize);
+            fs::read_to_string(design.path(&name)).unwrap()
+        };
+        assert_eq!(version("before"), killed.before[2]);
+        assert_eq!(version("approved"), killed.after[2]);
+        let (rejected, shown) = design.decide("reject", &killed.other);
+        assert!(rejected, "{shown}");
+    }
 }
 
 #[test]

@@ -8,14 +8,14 @@ use crate::{
 use isogaze_agent::AgentScope;
 use isogaze_core::{
     graph::CancellationToken,
-    journal::ManifestUpdate,
+    journal::{ManifestUpdate, settle_pending_edit},
     project::{LoadedProject, PreviewProject},
     project_lock::ProjectLock,
     resources::Resources,
 };
 use isogaze_pipeline::{
     DISK_BYTES, Docker, MEMORY_BYTES, OverrideStore, Pipeline, PipelineDocument, ProposalStore,
-    StageStore,
+    RefusedMesh, StageStore,
 };
 use isogaze_verify::{ReportError, VerificationReport};
 use std::{
@@ -193,17 +193,7 @@ pub(crate) fn accept_mesh(args: &[String]) -> Result<(), CliError> {
             "a mesh quality override needs an engineer at an interactive terminal",
         ));
     }
-    let canonical_path = Path::new(path).canonicalize().map_err(runtime)?;
-    let _project_lock = ProjectLock::try_acquire(&canonical_path).map_err(from_lock)?;
-    let entry = Entry::read(path)?;
-    let project = entry.open()?;
-    let refused = project
-        .pipeline
-        .refused_mesh(&entry.store()?, &CancellationToken::default())
-        .map_err(CliError::from_case)?
-        .ok_or_else(|| {
-            CliError::invalid("the stored mesh meets its quality limits and needs no override")
-        })?;
+    let refused = with_refused_mesh(path, |_, refused| Ok(refused))?;
     let failures: String = refused
         .failures
         .iter()
@@ -217,12 +207,40 @@ pub(crate) fn accept_mesh(args: &[String]) -> Result<(), CliError> {
     if !confirm(&shown, &refused.mesh_sha256)? {
         return Err(CliError::cancelled("no override was recorded"));
     }
-    let accepted = project
-        .overrides
-        .record(&refused, engineer, reason)
-        .map_err(CliError::from_case)?;
+    let accepted = with_refused_mesh(path, |project, current| {
+        if current != refused {
+            return Err(CliError::invalid(
+                "the stored mesh or its limits changed during the review, so no override was recorded. Review it again",
+            ));
+        }
+        project
+            .overrides
+            .record(&refused, engineer, reason)
+            .map_err(CliError::from_case)
+    })?;
     println!("{}", serde_json::json!(accepted));
     Ok(())
+}
+
+fn with_refused_mesh<T>(
+    path: &str,
+    decide: impl FnOnce(&Project, RefusedMesh) -> Result<T, CliError>,
+) -> Result<T, CliError> {
+    let canonical_path = Path::new(path).canonicalize().map_err(runtime)?;
+    let project_lock = ProjectLock::try_acquire(&canonical_path).map_err(from_lock)?;
+    settle_pending_edit(project_lock.project_path()).map_err(from_journal)?;
+    let entry = Entry::read(path)?;
+    let store = entry.store()?;
+    entry.finish_approvals(&store)?;
+    let project = entry.open()?;
+    let refused = project
+        .pipeline
+        .refused_mesh(&store, &CancellationToken::default())
+        .map_err(CliError::from_case)?
+        .ok_or_else(|| {
+            CliError::invalid("the stored mesh meets its quality limits and needs no override")
+        })?;
+    decide(&project, refused)
 }
 
 pub(crate) fn at_terminal() -> bool {
