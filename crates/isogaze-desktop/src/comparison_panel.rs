@@ -13,7 +13,7 @@ use isogaze_verify::{Verdict, VerificationReport};
 use crate::project_review::ReviewedProject;
 use crate::review_text::{
     Status, Tone, clean, compact_number, currency_notice, difference, number, readable_name,
-    short_verdict, verdict_status, with_unit,
+    readable_parameter, short_verdict, verdict_status, with_unit,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,6 +142,7 @@ pub enum InputDiffStatus {
 #[derive(Debug, Clone, PartialEq)]
 pub struct InputDiffRow {
     pub label: String,
+    display_label: String,
     pub old: Option<String>,
     pub new: Option<String>,
     pub delta: Option<String>,
@@ -189,12 +190,18 @@ fn input_row(old: &[&InputParam], new: &[&InputParam]) -> InputDiffRow {
         }
         _ => InputDiffStatus::AmbiguousDuplicate,
     };
+    let input = new.first().or(old.first());
+    let label = input.map(|input| clean(&input.label)).unwrap_or_default();
+    let display_label = input
+        .and_then(|input| {
+            let (document, key) = input.key.split_once('.')?;
+            (input.label == format!("{document} {key}"))
+                .then(|| readable_parameter(key, Some(&input.unit)))
+        })
+        .unwrap_or_else(|| label.clone());
     InputDiffRow {
-        label: new
-            .first()
-            .or(old.first())
-            .map(|input| clean(&input.label))
-            .unwrap_or_default(),
+        label,
+        display_label,
         old: shown(old),
         new: shown(new),
         delta,
@@ -694,8 +701,9 @@ fn draw_input_table(ui: &mut egui::Ui, inputs: &[InputDiffRow]) {
         .map(|row| {
             let status = input_status(row.status);
             [
-                ReviewCell::text(clean(&row.label))
-                    .detail(format!("Input {}, status {:?}", row.label, row.status)),
+                ReviewCell::text(&row.display_label)
+                    .semantic(format!("Input {}, status {:?}", row.label, row.status))
+                    .detail(&row.label),
                 ReviewCell::text(row.old.as_deref().unwrap_or("—")),
                 ReviewCell::text(row.new.as_deref().unwrap_or("—")),
                 ReviewCell::text(row.delta.as_deref().unwrap_or("—")),
