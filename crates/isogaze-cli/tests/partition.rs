@@ -482,3 +482,34 @@ fn local_shape_and_field_filters_and_ordered_quadrature_equal_a_serial_graph() {
         .unwrap();
     assert!((area - 1.0625_f64.sqrt()).abs() < 1e-14);
 }
+
+#[test]
+fn disconnected_partition_worker_does_not_publish_a_result() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let root = tempdir().unwrap();
+    let path = root.path().join("grid.vtu");
+    let count = 40_000_u64;
+    let points = (0..count)
+        .flat_map(|index| {
+            let x = index as f64;
+            [[x, 0.0, 0.0], [x + 0.4, 0.0, 0.0], [x, 1.0, 0.0]]
+        })
+        .collect();
+    let dataset = patch(points, (0..3 * count).collect(), (0..3 * count).collect());
+    write_dataset(&path, Format::Vtu, &dataset).unwrap();
+    let mut worker = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+        .args(["partition-worker", "--parent-pipe"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = worker.stdin.take().unwrap();
+    let request = json!({"version":1,"work":{"operation":"filter","source":path,"filters":[]}});
+    writeln!(input, "{request}").unwrap();
+    drop(input);
+    let output = worker.wait_with_output().unwrap();
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+}

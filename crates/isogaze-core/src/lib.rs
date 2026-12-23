@@ -7,6 +7,7 @@ use thiserror::Error;
 pub mod adapter;
 pub mod admission;
 pub mod autosave;
+mod bounded_xml;
 pub mod catalog;
 pub mod chart;
 pub mod confinement;
