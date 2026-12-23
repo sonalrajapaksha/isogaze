@@ -36,7 +36,7 @@ impl eframe::App for Capture {
                 && self.frame < self.last_capture_frame.saturating_sub(12)
             {
                 input.events.push(key(
-                    if self.frame % 2 == 0 {
+                    if self.frame.is_multiple_of(2) {
                         Key::ArrowLeft
                     } else {
                         Key::ArrowRight

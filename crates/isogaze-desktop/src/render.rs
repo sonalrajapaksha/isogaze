@@ -1322,12 +1322,14 @@ fn draw_point_marker(fb: &mut Framebuffer, s: [f32; 3], color: [u8; 3]) {
     }
 }
 
+type AxisEndpoint = ([f32; 3], [u8; 3]);
+
 pub(crate) fn axis_markers(
     camera: &Camera,
     width: usize,
     height: usize,
     light_canvas: bool,
-) -> ([f32; 3], [([f32; 3], [u8; 3]); 3]) {
+) -> ([f32; 3], [AxisEndpoint; 3]) {
     let eye = [
         camera.distance * camera.pitch.cos() * camera.yaw.cos(),
         camera.distance * camera.pitch.cos() * camera.yaw.sin(),

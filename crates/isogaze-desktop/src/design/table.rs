@@ -203,19 +203,6 @@ pub fn emphasis_label(ui: &mut Ui, label: &str, size: f32) -> egui::Response {
     response
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn decimal_prefix_counts_signs_and_limits_without_altering_value() {
-        assert_eq!(decimal_prefix("−0.500"), Some("−0"));
-        assert_eq!(decimal_prefix("≤ 0.00100"), Some("≤ 0"));
-        assert_eq!(decimal_prefix("42"), Some("42"));
-        assert_eq!(decimal_prefix("1140–1260"), None);
-    }
-}
-
 pub struct ReviewCell {
     text: String,
     detail: Option<String>,
@@ -408,4 +395,17 @@ pub fn review_table<const N: usize>(
         }
     });
     chosen
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decimal_prefix_counts_signs_and_limits_without_altering_value() {
+        assert_eq!(decimal_prefix("−0.500"), Some("−0"));
+        assert_eq!(decimal_prefix("≤ 0.00100"), Some("≤ 0"));
+        assert_eq!(decimal_prefix("42"), Some("42"));
+        assert_eq!(decimal_prefix("1140–1260"), None);
+    }
 }
