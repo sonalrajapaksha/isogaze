@@ -44,3 +44,11 @@ git diff --exit-code 45d0a08 HEAD -- crates/isogaze-core crates/isogaze-agent cr
 The full CLI run on the first integration passed 117 tests, including concurrent desktop and CLI saves, process interruption, and both external-agent study fixtures. Host and Windows-target Clippy passed with warnings denied. The native smoke passed keyboard focus, exact workflow, cancellation, safe save and reopen, and exact exports. Formatting and specifications passed.
 
 The final full desktop suite will run after the authorized follow-up merge. Runner sources and the first integration logs are in the handoff under `reviews/proposal-session-merge/`.
+
+## Review follow-up
+
+Approval rows show the readable parameter name, the document and its full location in the document. When display labels match, the exact parameter paths separate the rows. The rationale is marked as unchecked agent text. The approval test lays out every changeable parameter in the cantilever and pipe studies at both actual window sizes, including separate inlet names.
+
+Verification evidence retains the full quantity identity and uses recorded same-unit evidence as rounding boundaries. Iteration Comparison shows the check identifier beside each quantity, and verdict-only checks show both verdicts for current results. A shortened single-limit label ends with an ellipsis and exposes the complete limit.
+
+A newly displayed dataset or time frame clears its old pick. Load, inspect and save banners show their status with a short project path and complete details. Recovery disables the decision inputs for the affected project. After a worker crash, the retained viewport identifies the displayed run as the last completed run.
