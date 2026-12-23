@@ -9,7 +9,7 @@ use crate::design::{
 use isogaze_pipeline::{JournalTail, Proposal, ProposalId, ProposalState, Staleness};
 
 use crate::project_review::{EngineerDecision, LoadedProposals};
-use crate::review_text::{Status, Tone, clean, readable_name};
+use crate::review_text::{Status, Tone, clean, readable_parameter};
 
 const RATIONALE_PREVIEW: usize = 400;
 const MAX_JOURNAL_ROWS: usize = 100;
@@ -576,15 +576,16 @@ fn render_changes(ui: &mut egui::Ui, proposal: &Proposal) {
         .iter()
         .map(|change| {
             [
-                ReviewCell::text(readable_name(&change.label)).detail(format!(
-                    "Parameter: {} · Doc: {}",
-                    clean(&change.label),
-                    change.document
-                )),
+                ReviewCell::text(readable_parameter(&change.label, change.unit.as_deref())).detail(
+                    format!(
+                        "Parameter: {} · Doc: {}",
+                        clean(&change.label),
+                        change.document
+                    ),
+                ),
                 ReviewCell::text(clean(&change.old.to_string())),
                 ReviewCell::text(clean(&change.new.to_string())).emphasis(),
                 ReviewCell::text(change.unit.as_deref().map_or_else(|| "—".into(), clean)),
-                ReviewCell::text("Agent rationale").detail(clean(&proposal.rationale)),
             ]
         })
         .collect();
@@ -600,7 +601,6 @@ fn render_changes(ui: &mut egui::Ui, proposal: &Proposal) {
             column("Before", 1.0, CellKind::Decimal(4)),
             column("After", 1.0, CellKind::Decimal(4)),
             column("Unit", 0.6, CellKind::Unit),
-            column("Rationale", 1.3, CellKind::Text),
         ],
         &rows,
         None,
