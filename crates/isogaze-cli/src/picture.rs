@@ -7,18 +7,18 @@ use isogaze_core::{
     Association, Dataset,
     admission::{ProductBudgets, SourceAdmission},
     export::OverwritePolicy,
-    flow::{FlowFrame, Seeds, TemporalFlow, TraceDirection, TraceOptions, streamlines},
     formats::{DECODE_RESERVATION, Format},
     graph::{CancellationToken, NodeId},
+    project::PreviewProject,
     publication::GraphOutputs,
     resources::Resources,
-    workflow::{open_source_admitted, run_project_file_admitted},
+    workflow::{OpenedSource, execute_workflow, open_source_admitted, run_project_file_admitted},
 };
 use isogaze_render::{
-    Camera, CameraMode, ColorMap, ColorTransfer, Lighting, LineLook, Movie, MovieFormat, Opacities,
-    OpacityCurve, OutlineCache, PARTICLE_FIELD, Paint, Painter, Particles, PictureError,
-    PictureRequest, RangeMode, RenderQuality, RenderSnapshot, RepresentationMode, Style,
-    VectorDisplay, ViewStyle, VolumeGrid, VolumeRequest, default_field_choice, field_stats, orbit,
+    Camera, CameraMode, ColorMap, ColorTransfer, Lighting, Movie, MovieFormat, Opacities,
+    OpacityCurve, OutlineCache, Painter, Particles, PictureError, PictureRequest, RangeMode,
+    RenderQuality, RenderSnapshot, RepresentationMode, TimeStep, VectorDisplay, ViewStyle,
+    VolumeGrid, VolumeRequest, default_field_choice, find_ffmpeg, orbit, step_at, whole_range,
     write_picture,
 };
 use serde_json::json;
@@ -29,7 +29,6 @@ use crate::{
 };
 
 const USUAL_FRAMES: usize = 72;
-const SEEDS: usize = 9;
 
 fn picture_error(error: PictureError) -> CliError {
     let code = match error {
@@ -46,9 +45,10 @@ fn picture_error(error: PictureError) -> CliError {
 }
 
 struct Loaded {
-    frames: Vec<(f64, Arc<Dataset>)>,
+    frames: Vec<TimeStep>,
     chosen: usize,
     outputs: Option<GraphOutputs>,
+    project: Option<(PreviewProject, OpenedSource)>,
     _admission: Vec<SourceAdmission>,
 }
 
@@ -56,16 +56,14 @@ fn load(path: &str, budgets: &ProductBudgets) -> Result<Loaded, CliError> {
     let source = Path::new(path);
     let extension = source.extension().and_then(|end| end.to_str());
     if extension.is_some_and(|end| end.eq_ignore_ascii_case("json")) {
-        let (_, source, outputs, admission) =
+        let (project, source, outputs, admission) =
             run_project_file_admitted(path, 1, true, &CancellationToken::default(), budgets)
                 .map_err(CliError::from_workflow)?;
-        let dataset = source
-            .frame_dataset(outputs.frame_index)
-            .ok_or_else(|| CliError::invalid("the project names a time step that is missing"))?;
         return Ok(Loaded {
-            frames: vec![(outputs.physical_time.unwrap_or(0.0), dataset)],
-            chosen: 0,
+            frames: steps_of(&source),
+            chosen: outputs.frame_index,
             outputs: Some(outputs.filters),
+            project: Some((project.project, source)),
             _admission: vec![admission],
         });
     }
@@ -85,24 +83,49 @@ fn load(path: &str, budgets: &ProductBudgets) -> Result<Loaded, CliError> {
             frames: vec![(0.0, Arc::new(file_formats::read(source, format)?))],
             chosen: 0,
             outputs: None,
+            project: None,
             _admission: vec![admission],
         });
     }
     let (source, admission) =
         open_source_admitted(source, budgets).map_err(CliError::from_workflow)?;
+    Ok(Loaded {
+        frames: steps_of(&source),
+        chosen: 0,
+        outputs: None,
+        project: None,
+        _admission: vec![admission],
+    })
+}
+
+fn steps_of(source: &OpenedSource) -> Vec<TimeStep> {
     let times = source.times();
-    let frames = (0..source.frame_count())
+    (0..source.frame_count())
         .filter_map(|index| {
             let time = times.get(index).copied().unwrap_or(index as f64);
             Some((time, source.frame_dataset(index)?))
         })
-        .collect();
-    Ok(Loaded {
-        frames,
-        chosen: 0,
-        outputs: None,
-        _admission: vec![admission],
-    })
+        .collect()
+}
+
+impl Loaded {
+    fn choose(&mut self, time: f64) -> Result<(), CliError> {
+        self.chosen = nearest(&self.frames, time)?;
+        self.outputs = self.outputs_at(self.chosen)?;
+        Ok(())
+    }
+
+    fn outputs_at(&self, step: usize) -> Result<Option<GraphOutputs>, CliError> {
+        let Some((project, source)) = &self.project else {
+            return Ok(None);
+        };
+        let mut project = project.clone();
+        project.selected_frame_index = step;
+        project.selected_time = source.frame_time(step);
+        execute_workflow(&project, source, 1, &CancellationToken::default())
+            .map(|outputs| Some(outputs.filters))
+            .map_err(CliError::from_workflow)
+    }
 }
 
 #[derive(Default)]
@@ -442,6 +465,7 @@ impl Options {
     fn camera(&self, snapshot: &RenderSnapshot) -> Result<Camera, CliError> {
         let mut camera = Camera::default();
         camera.reset_to_bounds(snapshot.radius);
+        camera.fit_to_picture(snapshot.radius, self.request.size);
         if self.is_orthographic {
             camera.mode = CameraMode::Orthographic;
         }
@@ -489,7 +513,7 @@ pub(super) fn picture(args: &[String]) -> Result<(), CliError> {
     let budgets = product_budgets()?;
     let mut loaded = load(&options.source, &budgets)?;
     if let Some(time) = options.time {
-        loaded.chosen = nearest(&loaded.frames, time)?;
+        loaded.choose(time)?;
     }
     let (time, dataset) = &loaded.frames[loaded.chosen];
     let snapshot = options.snapshot(dataset, loaded.outputs.as_ref(), &options.colors, &budgets)?;
@@ -521,7 +545,7 @@ pub(super) fn picture(args: &[String]) -> Result<(), CliError> {
     Ok(())
 }
 
-fn nearest(frames: &[(f64, Arc<Dataset>)], time: f64) -> Result<usize, CliError> {
+fn nearest(frames: &[TimeStep], time: f64) -> Result<usize, CliError> {
     frames
         .iter()
         .position(|(at, _)| (at - time).abs() <= 1e-9 * at.abs().max(1.0))
@@ -534,68 +558,23 @@ fn nearest(frames: &[(f64, Arc<Dataset>)], time: f64) -> Result<usize, CliError>
         })
 }
 
-fn particles(
-    frames: &[(f64, Arc<Dataset>)],
-    velocity: &str,
-    association: Option<Association>,
-) -> Result<Particles, CliError> {
-    let refuse = |message: String| CliError {
-        code: EXIT_UNSUPPORTED,
-        message,
-    };
-    let field = frames[0]
-        .1
+fn velocity_of(dataset: &Dataset, options: &Options, name: &str) -> Result<Association, CliError> {
+    dataset
         .fields
         .iter()
         .find(|field| {
-            field.name == velocity
+            field.name == name
                 && field.components == 3
-                && association.is_none_or(|kind| kind == field.association)
+                && options
+                    .association
+                    .is_none_or(|kind| kind == field.association)
         })
+        .map(|field| field.association)
         .ok_or_else(|| {
             CliError::invalid(format!(
-                "the dataset has no field named '{velocity}' with three components"
+                "the dataset has no field named '{name}' with three components"
             ))
-        })?;
-    let seeds = Seeds::Inlet {
-        samples: [SEEDS, SEEDS],
-    };
-    let options = TraceOptions {
-        direction: TraceDirection::Forward,
-        max_steps: 20_000,
-        ..TraceOptions::default()
-    };
-    let traces = if frames.len() == 1 {
-        streamlines(
-            &frames[0].1,
-            field.association,
-            velocity,
-            seeds,
-            options,
-            || false,
-        )
-        .map(|(_, traces)| traces)
-    } else {
-        let flow_frames: Vec<_> = frames
-            .iter()
-            .map(|(time, dataset)| FlowFrame {
-                time: *time,
-                dataset,
-            })
-            .collect();
-        TemporalFlow::new(&flow_frames, field.association, velocity, || false).and_then(|flow| {
-            flow.pathlines(
-                seeds,
-                frames[0].0,
-                frames[frames.len() - 1].0,
-                options,
-                || false,
-            )
         })
-    }
-    .map_err(|error| refuse(error.to_string()))?;
-    Particles::new(&traces, frames.len() == 1)
-        .ok_or_else(|| refuse("no particle moves through the model from its inlet".into()))
 }
 
 pub(super) fn movie(args: &[String]) -> Result<(), CliError> {
@@ -610,7 +589,7 @@ pub(super) fn movie(args: &[String]) -> Result<(), CliError> {
     let budgets = product_budgets()?;
     let mut loaded = load(&options.source, &budgets)?;
     if let Some(time) = options.time {
-        loaded.chosen = nearest(&loaded.frames, time)?;
+        loaded.choose(time)?;
     }
     let steps = loaded.frames.len();
     let frames = match (motion, options.frames) {
@@ -632,43 +611,64 @@ pub(super) fn movie(args: &[String]) -> Result<(), CliError> {
         format,
         destination: out,
         overwrite: options.overwrite,
-        ffmpeg: "ffmpeg".into(),
+        ffmpeg: find_ffmpeg(),
     };
     movie.check().map_err(picture_error)?;
+    let flow = match motion {
+        Motion::Particles(name) => {
+            let association = velocity_of(&loaded.frames[0].1, &options, name)?;
+            let flow = Particles::trace(&loaded.frames, association, name, || false);
+            Some(flow.map_err(|message| CliError {
+                code: EXIT_UNSUPPORTED,
+                message,
+            })?)
+        }
+        _ => None,
+    };
     let mut colors = options.colors.clone();
-    if matches!(motion, Motion::TimeSteps) && colors.range_mode == RangeMode::Data {
+    let shows_time = steps > 1 && !matches!(motion, Motion::Orbit);
+    if shows_time && colors.range_mode == RangeMode::Data {
         colors.range_mode = RangeMode::AllTime;
-        colors.all_time_range = whole_range(&options, &loaded.frames)?;
+        colors.all_time_range =
+            options
+                .shown_field(&loaded.frames[0].1)?
+                .and_then(|(association, name)| {
+                    whole_range(&loaded.frames, association, &name, options.component)
+                });
     }
     let chosen = &loaded.frames[loaded.chosen].1;
     let first = options.snapshot(chosen, loaded.outputs.as_ref(), &colors, &budgets)?;
     let camera = options.camera(&first)?;
     let _held = options.reserve(&first, &budgets)?;
-    let flow = match motion {
-        Motion::Particles(velocity) => {
-            Some(particles(&loaded.frames, velocity, options.association)?)
-        }
-        _ => None,
-    };
     let still = options.finish(Arc::clone(&first));
+    let mut shown = (loaded.chosen, first);
+    let mut show_step = |step: usize| -> Result<Arc<RenderSnapshot>, String> {
+        if shown.0 != step {
+            let snapshot = loaded.outputs_at(step).and_then(|outputs| {
+                options.snapshot(&loaded.frames[step].1, outputs.as_ref(), &colors, &budgets)
+            });
+            shown = (step, snapshot.map_err(|error| error.message)?);
+        }
+        Ok(Arc::clone(&shown.1))
+    };
     let mut painter = options.painter();
     movie
         .write(
             &mut painter,
             &CancellationToken::default(),
-            |frame| match (motion, &flow) {
-                (Motion::Orbit, _) => Ok((Arc::clone(&still), orbit(&camera, frame, frames))),
-                (Motion::TimeSteps, _) => {
-                    let snapshot = options
-                        .snapshot(&loaded.frames[frame].1, None, &colors, &budgets)
-                        .map_err(|error| error.message)?;
+            |frame| match &flow {
+                Some(flow) => {
+                    let time = flow.time(frame, frames);
+                    let step = if flow.is_steady {
+                        0
+                    } else {
+                        step_at(&loaded.frames, time)
+                    };
+                    let snapshot = show_step(step)?.with_particles(flow, time)?;
                     Ok((options.finish(snapshot), camera))
                 }
-                (Motion::Particles(_), Some(flow)) => {
-                    let snapshot = with_particles(&first, flow, flow.time(frame, frames))?;
-                    Ok((options.finish(snapshot), camera))
-                }
-                (Motion::Particles(_), None) => Err("the flow is missing".into()),
+                None if shows_time => Ok((options.finish(show_step(frame)?), camera)),
+                None => Ok((Arc::clone(&still), orbit(&camera, frame, frames))),
             },
             |done| {
                 if done % 10 == 0 || done == frames {
@@ -688,55 +688,4 @@ pub(super) fn movie(args: &[String]) -> Result<(), CliError> {
         })
     );
     Ok(())
-}
-
-fn with_particles(
-    model: &Arc<RenderSnapshot>,
-    flow: &Particles,
-    time: f64,
-) -> Result<Arc<RenderSnapshot>, String> {
-    let Some(dataset) = flow.at(time) else {
-        return Ok(Arc::clone(model));
-    };
-    let radius = f64::from(model.radius);
-    let mut colors = ColorTransfer::from(ColorMap::Plasma);
-    colors.range_mode = RangeMode::Custom;
-    colors.custom_range = flow.speeds();
-    let style = Style {
-        paint: Paint::Field {
-            association: Association::Point,
-            name: PARTICLE_FIELD.into(),
-            display: VectorDisplay::Magnitude,
-            colors,
-        },
-        lines: LineLook::Tubes {
-            radius: 0.003 * radius,
-        },
-        point_radius: Some(0.012 * radius),
-        ..Style::solid([255; 3])
-    };
-    Arc::clone(model)
-        .with_layer(Arc::new(dataset), style)
-        .map_err(|error| error.to_string())
-}
-
-fn whole_range(
-    options: &Options,
-    frames: &[(f64, Arc<Dataset>)],
-) -> Result<Option<[f64; 2]>, CliError> {
-    let mut range: Option<[f64; 2]> = None;
-    for (_, dataset) in frames {
-        let Some((association, name)) = options.shown_field(dataset)? else {
-            return Ok(None);
-        };
-        let Some(field) = dataset.field(association, &name) else {
-            continue;
-        };
-        let stats = field_stats(field, options.component);
-        if stats.finite_count > 0 {
-            let [low, high] = range.unwrap_or([stats.min, stats.max]);
-            range = Some([low.min(stats.min), high.max(stats.max)]);
-        }
-    }
-    Ok(range)
 }

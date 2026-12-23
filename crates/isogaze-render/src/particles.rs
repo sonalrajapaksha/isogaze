@@ -1,7 +1,17 @@
+use crate::{
+    ColorMap, ColorTransfer, LineLook, Paint, RangeMode, RenderSnapshot, Style, VectorDisplay,
+    field_stats,
+};
 use isogaze_core::{
     Association, CellBlock, Dataset, Field, NumericBuffer,
-    flow::{Trace, TracePoint},
+    flow::{
+        FlowFrame, Seeds, TemporalFlow, Trace, TraceDirection, TraceOptions, TracePoint,
+        streamlines,
+    },
 };
+use std::sync::Arc;
+
+const SEEDS: usize = 9;
 
 const RELEASES: usize = 6;
 const TRAIL: f64 = 0.06;
@@ -30,7 +40,96 @@ pub struct Particles {
 
 pub const PARTICLE_FIELD: &str = "speed";
 
+pub type TimeStep = (f64, Arc<Dataset>);
+
+pub fn whole_range(
+    steps: &[TimeStep],
+    association: Association,
+    name: &str,
+    display: VectorDisplay,
+) -> Option<[f64; 2]> {
+    steps
+        .iter()
+        .filter_map(|(_, dataset)| dataset.field(association, name))
+        .map(|field| field_stats(field, display))
+        .filter(|stats| stats.finite_count > 0)
+        .map(|stats| [stats.min, stats.max])
+        .reduce(|[low, high], [min, max]| [low.min(min), high.max(max)])
+}
+
+pub fn step_at(steps: &[TimeStep], time: f64) -> usize {
+    steps.partition_point(|(at, _)| *at <= time).max(1) - 1
+}
+
+impl RenderSnapshot {
+    pub fn with_particles(
+        self: Arc<Self>,
+        particles: &Particles,
+        time: f64,
+    ) -> Result<Arc<Self>, String> {
+        let Some(dataset) = particles.at(time) else {
+            return Ok(self);
+        };
+        let radius = f64::from(self.radius);
+        let mut colors = ColorTransfer::from(ColorMap::Plasma);
+        colors.range_mode = RangeMode::Custom;
+        colors.custom_range = particles.speeds();
+        let style = Style {
+            paint: Paint::Field {
+                association: Association::Point,
+                name: PARTICLE_FIELD.into(),
+                display: VectorDisplay::Magnitude,
+                colors,
+            },
+            lines: LineLook::Tubes {
+                radius: 0.003 * radius,
+            },
+            point_radius: Some(0.012 * radius),
+            ..Style::solid([255; 3])
+        };
+        self.with_layer(Arc::new(dataset), style)
+            .map_err(|error| error.to_string())
+    }
+}
+
 impl Particles {
+    pub fn trace(
+        steps: &[TimeStep],
+        association: Association,
+        velocity: &str,
+        cancelled: impl Fn() -> bool + Copy,
+    ) -> Result<Self, String> {
+        let seeds = Seeds::Inlet {
+            samples: [SEEDS, SEEDS],
+        };
+        let options = TraceOptions {
+            direction: TraceDirection::Forward,
+            max_steps: 20_000,
+            ..TraceOptions::default()
+        };
+        let traces = match steps {
+            [] => return Err("there is no time step to follow".into()),
+            [(_, dataset)] => {
+                streamlines(dataset, association, velocity, seeds, options, cancelled)
+                    .map(|(_, traces)| traces)
+            }
+            [(start, _), .., (end, _)] => {
+                let frames: Vec<_> = steps
+                    .iter()
+                    .map(|(time, dataset)| FlowFrame {
+                        time: *time,
+                        dataset,
+                    })
+                    .collect();
+                TemporalFlow::new(&frames, association, velocity, cancelled)
+                    .and_then(|flow| flow.pathlines(seeds, *start, *end, options, cancelled))
+            }
+        }
+        .map_err(|error| error.to_string())?;
+        Self::new(&traces, steps.len() == 1)
+            .ok_or_else(|| "no particle moves through the model from its inlet".into())
+    }
+
     pub fn new(traces: &[Trace], is_steady: bool) -> Option<Self> {
         let traces: Vec<_> = traces
             .iter()

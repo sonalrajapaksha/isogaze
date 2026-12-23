@@ -37,9 +37,9 @@ pub use encode::png_bytes;
 pub use layers::{Layer, LayerError, LineLook, Paint, Style};
 pub use look::Opacities;
 use mesh::{Coloring, MESH_EDGE, MeshRequest, PLAIN_COLOR};
-pub use movie::{Movie, MovieFormat, Scene, orbit, write_picture};
+pub use movie::{Movie, MovieFormat, Scene, find_ffmpeg, orbit, write_picture};
 pub use painter::{MOST_PICTURE_SIDE, Painter, Picture, PictureError, PictureRequest};
-pub use particles::{PARTICLE_FIELD, Particles};
+pub use particles::{PARTICLE_FIELD, Particles, TimeStep, step_at, whole_range};
 pub use projection::{Projection, Tile, world_projection};
 pub use smooth::MOST_SMOOTH_TRIANGLES;
 pub use software::{
@@ -220,6 +220,12 @@ impl Camera {
         self.yaw = 0.65;
         self.pitch = 0.50;
         self.distance = radius * 2.4;
+    }
+
+    pub fn fit_to_picture(&mut self, radius: f32, [width, height]: [usize; 2]) {
+        let half_view = 0.5 * self.fov_y_rad;
+        let across = (half_view.tan() * width as f32 / height as f32).atan();
+        self.distance = 1.03 * radius / half_view.min(across).sin();
     }
 }
 

@@ -44,6 +44,17 @@ pub struct Movie<'a> {
     pub ffmpeg: PathBuf,
 }
 
+pub fn find_ffmpeg() -> PathBuf {
+    let name = format!("ffmpeg{}", std::env::consts::EXE_SUFFIX);
+    let searched = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&searched)
+        .chain(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from))
+        .filter(|folder| folder.is_absolute())
+        .map(|folder| folder.join(&name))
+        .find(|program| program.is_file())
+        .unwrap_or_else(|| name.into())
+}
+
 pub type Scene = (Arc<RenderSnapshot>, Camera);
 
 struct StagingFolder(PathBuf);
