@@ -187,7 +187,7 @@ impl DesktopTabViewer<'_> {
 
                     if let Some(badge) = status_text {
                         let badge_color = match status {
-                            NodeStatus::Dirty | NodeStatus::Stale => palette.caution,
+                            NodeStatus::Dirty | NodeStatus::Stale => palette.accent,
                             NodeStatus::Running | NodeStatus::Skipped => palette.secondary,
                             NodeStatus::Failed => palette.fault,
                             NodeStatus::Committed => palette.pass,
