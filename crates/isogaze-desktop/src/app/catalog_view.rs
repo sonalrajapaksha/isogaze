@@ -58,6 +58,7 @@ impl DesktopTabViewer<'_> {
 
         let mut drawn = 0usize;
         let row_h = Metrics::CONTROL;
+        let viewport_width = ui.available_width().min(ui.clip_rect().width());
         egui::ScrollArea::vertical()
             .id_salt("catalog_virtual_scroll")
             .auto_shrink([false, false])
@@ -78,23 +79,41 @@ impl DesktopTabViewer<'_> {
                         } else {
                             row.name.clone()
                         };
-                        let show_detail = ui.available_width() > 440.0;
+                        let show_detail = viewport_width > 440.0;
                         let reserves = if row.field_binding.is_some() {
-                            122.0
+                            124.0
                         } else {
-                            78.0
+                            84.0
                         };
-                        let label_width = (ui.available_width() - reserves)
+                        let label_width = (viewport_width - reserves)
                             .clamp(42.0, if show_detail { 190.0 } else { 320.0 });
-                        let original_wrap = ui.style().wrap_mode;
-                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                        let font = egui::TextStyle::Body.resolve(ui.style());
+                        let ink = ui.visuals().text_color();
+                        let text_width = (label_width - 30.0).max(12.0);
+                        let visible =
+                            ui.painter()
+                                .layout_no_wrap(row.name.clone(), font.clone(), ink);
+                        let caption = if visible.size().x > text_width {
+                            let mut caption: String = row.name.chars().take(12).collect();
+                            while ui
+                                .painter()
+                                .layout_no_wrap(format!("{caption}…"), font.clone(), ink)
+                                .size()
+                                .x
+                                > text_width
+                            {
+                                if caption.pop().is_none() {
+                                    break;
+                                }
+                            }
+                            format!("{caption}…")
+                        } else {
+                            row.name.clone()
+                        };
                         let cb = ui
-                            .add_sized(
-                                [label_width, row_h],
-                                egui::Checkbox::new(&mut sel, &sel_label),
-                            )
+                            .add_sized([label_width, row_h], egui::Checkbox::new(&mut sel, caption))
                             .on_hover_text(format!("{sel_label} · {}", row.detail));
-                        ui.style_mut().wrap_mode = original_wrap;
+                        ctx.accesskit_node_builder(cb.id, |node| node.set_label(sel_label));
                         if drawn == 1 {
                             self.a11y.checkbox_node = describe_accesskit_node(ctx, cb.id);
                         }
