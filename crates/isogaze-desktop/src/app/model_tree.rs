@@ -893,6 +893,9 @@ impl DesktopTabViewer<'_> {
                     ExecutionOutput::Probe(p) => {
                         ui.weak(format!("{name}: {} fields sampled", p.fields.len()));
                     }
+                    ExecutionOutput::Failed(failure) => {
+                        ui.colored_label(palette.fault, format!("{name}: {}", failure.reason));
+                    }
                 }
             }
         }
