@@ -24,7 +24,7 @@ pub(super) fn settings(
 ) {
     super::model_tree::form_row(ui, "Velocity", |ui, field_w| {
         let shown = super::wording::field_display_name(field);
-        egui::ComboBox::from_id_salt("streamlines_velocity_combo")
+        let resp = egui::ComboBox::from_id_salt("streamlines_velocity_combo")
             .width(field_w)
             .selected_text(shown)
             .show_ui(ui, |ui| {
@@ -45,7 +45,9 @@ pub(super) fn settings(
                         }
                     }
                 }
-            });
+            })
+            .response;
+        label_accesskit_node(ui.ctx(), resp.id, "Velocity");
     });
     let bounds = mesh.and_then(Dataset::bounds).unwrap_or([[0.0, 1.0]; 3]);
     let center = bounds.map(|[lo, hi]| lo.midpoint(hi));
@@ -69,7 +71,7 @@ pub(super) fn settings(
         Seeds::Sphere { .. } => "Sphere",
     };
     super::model_tree::form_row(ui, "Start from", |ui, field_w| {
-        egui::ComboBox::from_id_salt("streamlines_seeds_combo")
+        let resp = egui::ComboBox::from_id_salt("streamlines_seeds_combo")
             .width(field_w)
             .selected_text(label(seeds))
             .show_ui(ui, |ui| {
@@ -98,7 +100,9 @@ pub(super) fn settings(
                         *seeds = geometry;
                     }
                 }
-            });
+            })
+            .response;
+        label_accesskit_node(ui.ctx(), resp.id, "Start from");
     });
     match seeds {
         Seeds::Inlet { samples } => {
@@ -148,7 +152,7 @@ pub(super) fn settings(
         }
     }
     super::model_tree::form_row(ui, "Direction", |ui, field_w| {
-        egui::ComboBox::from_id_salt("streamlines_direction_combo")
+        let resp = egui::ComboBox::from_id_salt("streamlines_direction_combo")
             .width(field_w)
             .selected_text(format!("{:?}", options.direction))
             .show_ui(ui, |ui| {
@@ -163,7 +167,9 @@ pub(super) fn settings(
                         format!("{direction:?}"),
                     );
                 }
-            });
+            })
+            .response;
+        label_accesskit_node(ui.ctx(), resp.id, "Direction");
     });
     ui.collapsing("Integration limits", |ui| {
         number(
