@@ -13,7 +13,19 @@ impl DesktopApp {
     pub(super) fn show_single_toolbar(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let colors = panel_palette(ui);
-        let compact = ui.available_width() < 1120.0;
+        let avail_w = ui.available_width();
+        let active_is_vector = self
+            .render_snapshot
+            .as_ref()
+            .map(|s| s.dataset.as_ref())
+            .or(self.active_dataset.as_deref())
+            .is_some_and(|ds| {
+                self.active_field
+                    .as_ref()
+                    .and_then(|(a, n)| ds.field(*a, n))
+                    .is_some_and(|f| f.components > 1)
+            });
+        let compact = avail_w < if active_is_vector { 1380.0 } else { 1160.0 };
 
         egui::Panel::top("isogaze_top_bar")
             .frame(
@@ -62,14 +74,13 @@ impl DesktopApp {
 
                     let undo_tip = format!("Undo ({})", display_shortcut(&ctx, "Ctrl/Cmd+Z"));
                     if ui
-                        .add_enabled_ui(self.outline.can_undo(), |ui| {
+                        .add_enabled_ui(self.can_undo(), |ui| {
                             icon_button(ui, Icon::Undo, &undo_tip, colors, false)
                         })
                         .inner
                         .clicked()
                     {
-                        self.outline.undo();
-                        self.rebuild_render_snapshot();
+                        self.perform_undo();
                     }
                     if !compact {
                         let redo_tip =
@@ -261,23 +272,7 @@ impl DesktopApp {
         let selected = self.outline.selected_node_ref();
         let rerun =
             selected.is_some_and(|node| matches!(node.operation, Operation::Streamlines { .. }));
-        let trace_input = selected
-            .and_then(|node| {
-                self.committed_outputs
-                    .as_ref()
-                    .and_then(|snapshot| snapshot.output.get(&node.id))
-                    .and_then(ExecutionOutput::dataset)
-            })
-            .or(self.active_dataset.as_ref());
-        let can_trace = rerun
-            || trace_input.is_some_and(|mesh| {
-                super::streamlines::velocity_field(mesh).is_some()
-                    && mesh
-                        .cells
-                        .types
-                        .iter()
-                        .any(|kind| matches!(kind, 10 | 12..=14))
-            });
+        let can_trace = rerun || self.nearest_solid_velocity_input().is_some();
 
         if !compact
             && icon_label_button(
@@ -396,9 +391,15 @@ impl DesktopApp {
                 .is_some_and(|f| f.components > 1);
             if active_is_vector {
                 let mut changed = false;
+                let short_comp = match self.vector_display {
+                    VectorDisplay::Magnitude => "|v|",
+                    VectorDisplay::X => "X",
+                    VectorDisplay::Y => "Y",
+                    VectorDisplay::Z => "Z",
+                };
                 let vec_resp = egui::ComboBox::from_id_salt("vector_display_combo")
-                    .width(86.0)
-                    .selected_text(self.vector_display.label())
+                    .width(56.0)
+                    .selected_text(short_comp)
                     .show_ui(ui, |ui| {
                         for mode in [
                             VectorDisplay::Magnitude,
@@ -414,7 +415,8 @@ impl DesktopApp {
                             }
                         }
                     })
-                    .response;
+                    .response
+                    .on_hover_text(format!("Vector component: {}", self.vector_display.label()));
                 label_accesskit_node(ctx, vec_resp.id, "Vector component");
                 if changed {
                     self.rebuild_render_snapshot();

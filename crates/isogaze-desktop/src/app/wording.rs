@@ -10,8 +10,14 @@ pub(crate) fn field_display_name(raw_name: &str) -> String {
     let base = match raw_name {
         "U" => "Velocity".to_owned(),
         "p" => "Pressure".to_owned(),
-        "T" => "Temperature".to_owned(),
+        "T" | "TEMP" | "NT" => "Temperature".to_owned(),
         "mag(U)" => "Speed".to_owned(),
+        "DISP" => "Displacement".to_owned(),
+        "STRESS" => "Stress".to_owned(),
+        "TOSTRAIN" | "STRAIN" => "Strain".to_owned(),
+        "FORC" => "Force".to_owned(),
+        "PEEQ" => "Plastic strain".to_owned(),
+        "MISES" | "Mises" => "Von Mises stress".to_owned(),
         _ => review_text::readable_parameter(raw_name, unit),
     };
     match unit {
