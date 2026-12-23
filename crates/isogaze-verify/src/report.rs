@@ -147,6 +147,12 @@ pub enum ReportError {
     Project(#[from] ProjectError),
 }
 
+impl ReportError {
+    pub fn is_stored(&self) -> bool {
+        matches!(self, Self::Project(ProjectError::ReplacedNotSynced(_)))
+    }
+}
+
 impl VerificationRequest {
     pub fn run(&self) -> Result<VerificationReport, ReportError> {
         let identity = &self.result;

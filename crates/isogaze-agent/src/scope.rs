@@ -3,9 +3,11 @@ use std::{
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
+use isogaze_core::journal::ManifestUpdate;
+use isogaze_core::project_lock::{ProjectLock, ProjectLockError};
 use isogaze_core::{
     adapter::AdapterFormat,
     admission::ProductBudgets,
@@ -14,11 +16,16 @@ use isogaze_core::{
     project::{LoadedProject, PreviewProject, SourceKind, source_fingerprint},
     resources::Resources,
 };
+use isogaze_pipeline::{PipelineDocument, ProposalStore, StageStore};
+use isogaze_verify::ReportError;
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
 
-use crate::{ErrorCode, ToolArgs, ToolError};
+use crate::{ErrorCode, ProposalStatusArgs, ToolArgs, ToolError};
 
 const MAX_PROJECT_BYTES: u64 = 1024 * 1024;
+const LOCK_WAIT: Duration = Duration::from_secs(3);
+const LOCK_RETRY: Duration = Duration::from_millis(50);
 pub(crate) const MAX_ARGUMENT_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -252,7 +259,20 @@ impl ScopedProject {
                 self.source()?;
                 return Ok(None);
             }
-            ToolArgs::Status(_) | ToolArgs::Cancel(_) => return Ok(None),
+            ToolArgs::ProposalSubmit(_)
+            | ToolArgs::ProposalStatus(ProposalStatusArgs { proposal_id: None }) => {
+                for input in self
+                    .proposals()?
+                    .input_paths()
+                    .map_err(ToolError::proposal)?
+                {
+                    self.check_root(&input, false)?;
+                }
+                return Ok(None);
+            }
+            ToolArgs::ProposalStatus(_) | ToolArgs::Status(_) | ToolArgs::Cancel(_) => {
+                return Ok(None);
+            }
         };
         *path = self.source_path(path)?;
         let Some(adapter) = format
@@ -401,13 +421,72 @@ impl ScopedProject {
     pub(crate) fn store_solver_report(
         &self,
         report: &isogaze_verify::VerificationReport,
+        token: &CancellationToken,
     ) -> Result<(), ToolError> {
+        let lock = self
+            .wait_for_lock(token)
+            .map_err(|error| ToolError::new(ErrorCode::ToolFailed, error.to_string()))?;
+        self.update(
+            &lock,
+            "solve_run",
+            |error| ToolError::new(ErrorCode::ToolFailed, error.to_string()),
+            |latest| Ok(report.store_solver_project(latest.project, &latest.path)),
+        )
+    }
+
+    pub(crate) fn store_verification_report(
+        &self,
+        lock: &ProjectLock,
+        report: &isogaze_verify::VerificationReport,
+    ) -> Result<(), ToolError> {
+        self.update(
+            lock,
+            "verify_run",
+            crate::verification::report_error,
+            |latest| Ok(report.store_project(latest.verification_project()?)),
+        )
+    }
+
+    pub(crate) fn wait_for_lock(
+        &self,
+        token: &CancellationToken,
+    ) -> Result<ProjectLock, ProjectLockError> {
+        let deadline = Instant::now() + LOCK_WAIT;
+        loop {
+            match ProjectLock::try_acquire(&self.path) {
+                Err(ProjectLockError::Locked { .. })
+                    if Instant::now() < deadline && !token.is_cancelled() =>
+                {
+                    std::thread::sleep(LOCK_RETRY);
+                }
+                outcome => return outcome,
+            }
+        }
+    }
+
+    fn update(
+        &self,
+        lock: &ProjectLock,
+        tool: &str,
+        refused: impl FnOnce(ReportError) -> ToolError,
+        store: impl FnOnce(Self) -> Result<Result<(), ReportError>, ToolError>,
+    ) -> Result<(), ToolError> {
+        let failed = |error: String| ToolError::new(ErrorCode::ToolFailed, error);
+        let update = ManifestUpdate::begin(lock).map_err(|error| failed(error.to_string()))?;
         let latest = Self::open(self.path.clone())?;
-        latest.allow_tool("solve_run")?;
+        latest.allow_tool(tool)?;
         latest.check_root(&latest.path, true)?;
-        report
-            .store_solver_project(latest.project, &latest.path)
-            .map_err(|error| ToolError::new(ErrorCode::ToolFailed, error.to_string()))
+        let unsynced = match store(latest)? {
+            Err(error) if !error.is_stored() => return Err(refused(error)),
+            stored => stored.map_err(|error| error.to_string()),
+        };
+        let journaled = update
+            .commit()
+            .map(|_| ())
+            .map_err(|error| error.to_string());
+        unsynced
+            .and(journaled)
+            .map_err(|error| failed(format!("The report was stored. {error}")))
     }
 
     pub(crate) fn verification_project(&self) -> Result<LoadedProject, ToolError> {
@@ -446,11 +525,37 @@ impl ScopedProject {
             .map_err(ToolError::io)?;
         self.check_root(&parent, true)?;
         let dest = parent.join(name);
-        if dest.starts_with(isogaze_pipeline::StageStore::path_for(&self.path)) {
+        if is_within(&dest, &StageStore::path_for(&self.path)) {
             return Err(ToolError::new(
                 ErrorCode::PermissionDenied,
                 "The project's stage store accepts results only from `isogaze run`",
             ));
+        }
+        if is_within(&dest, &ProposalStore::path_for(&self.path)) {
+            return Err(ToolError::new(
+                ErrorCode::PermissionDenied,
+                "The project's proposal store accepts entries only from proposal_submit",
+            ));
+        }
+        if folded(&dest).starts_with(&format!("{}.", folded(&self.path))) {
+            return Err(ToolError::new(
+                ErrorCode::PermissionDenied,
+                "Names that extend the project file name are reserved for its own records",
+            ));
+        }
+        for input in self.design_inputs()? {
+            if names_a_version(&dest, &input) {
+                return Err(ToolError::new(
+                    ErrorCode::PermissionDenied,
+                    "Names that extend a design input are reserved for the versions that an approval keeps",
+                ));
+            }
+            if is_within(&dest, &input) || is_within(&input, &dest) {
+                return Err(ToolError::new(
+                    ErrorCode::PermissionDenied,
+                    "A design input of the project changes only through an approved proposal",
+                ));
+            }
         }
         match fs::symlink_metadata(&dest) {
             Ok(meta) => {
@@ -471,6 +576,25 @@ impl ScopedProject {
         }
     }
 
+    pub(crate) fn proposals(&self) -> Result<ProposalStore, ToolError> {
+        ProposalStore::new(&self.path).map_err(ToolError::proposal)
+    }
+
+    fn design_inputs(&self) -> Result<Vec<PathBuf>, ToolError> {
+        let Some(pipeline) =
+            PipelineDocument::of_project(&self.project).map_err(ToolError::solve)?
+        else {
+            return Ok(Vec::new());
+        };
+        let mesh = located(self.directory.join(pipeline.mesh));
+        let mut inputs = vec![located(self.directory.join(pipeline.case))];
+        if let Some(geometry) = isogaze_pipeline::requested_geometry(&mesh) {
+            inputs.push(located(geometry));
+        }
+        inputs.push(mesh);
+        Ok(inputs)
+    }
+
     fn check_root(&self, path: &Path, write: bool) -> Result<(), ToolError> {
         let (entry, roots) = if write {
             ("writable_roots", &self.scope.writable_roots)
@@ -485,4 +609,38 @@ impl ScopedProject {
             format!("Missing agent_scope.{entry} entry for {}", path.display()),
         ))
     }
+}
+
+fn located(path: PathBuf) -> PathBuf {
+    if let Ok(resolved) = path.canonicalize() {
+        return resolved;
+    }
+    match (path.parent().map(Path::canonicalize), path.file_name()) {
+        (Some(Ok(parent)), Some(name)) => parent.join(name),
+        _ => path,
+    }
+}
+
+fn folded(path: &Path) -> String {
+    path.to_string_lossy()
+        .nfd()
+        .flat_map(char::to_uppercase)
+        .flat_map(char::to_lowercase)
+        .nfd()
+        .collect()
+}
+
+fn names_a_version(path: &Path, input: &Path) -> bool {
+    let (Some(directory), Some(name)) = (input.parent(), input.file_name()) else {
+        return false;
+    };
+    let name = name.to_string_lossy();
+    let path = folded(path);
+    [format!("{name}.p-"), format!(".{name}.")]
+        .iter()
+        .any(|reserved| path.starts_with(&folded(&directory.join(reserved))))
+}
+
+fn is_within(path: &Path, directory: &Path) -> bool {
+    Path::new(&folded(path)).starts_with(folded(directory))
 }

@@ -1,17 +1,21 @@
 #![cfg(unix)]
 
-use isogaze_pipeline::{Docker, SolveError, Solver, Template};
+mod terminal;
+
+use isogaze_core::{project::PreviewProject, project_lock::ProjectLock};
+use isogaze_pipeline::{
+    Docker, OverrideStore, ProjectEvidence, ResultCurrency, SolveError, Solver, Template,
+    inspect_project,
+};
+use isogaze_verify::VerificationReport;
 use serde_json::{Value, json};
 use std::{
-    fs::{self, File},
-    io::{Read, Write},
-    os::{
-        fd::{FromRawFd, OwnedFd},
-        unix::fs::PermissionsExt,
-    },
+    fs,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
+    process::{Command, Output},
     sync::Mutex,
+    time::Instant,
 };
 
 const GMSH: &str = "dolfinx/dev-env";
@@ -151,6 +155,12 @@ impl Project {
     }
 
     fn run(&self, label: &str, reran: &[&str], launched: &[&str]) -> Value {
+        assert_eq!(
+            inspected(self) == ResultCurrency::Current,
+            reran.is_empty(),
+            "{label}: {:?}",
+            inspected(self)
+        );
         let (output, launches) = self.attempt();
         let message = String::from_utf8_lossy(&output.stderr);
         let summary: Value = serde_json::from_slice(&output.stdout)
@@ -175,7 +185,22 @@ impl Project {
         );
         assert_eq!(ran, reran, "{label}");
         assert_eq!(launches, launched, "{label}");
+        assert_eq!(inspected(self), ResultCurrency::Current, "{label}");
         summary
+    }
+
+    fn relink(&self, input: &str, target: &str, options: &[&str]) -> (Output, Value) {
+        let output = self
+            .command()
+            .args(["project", "relink"])
+            .arg(self.manifest())
+            .args(["--input", input, "--target"])
+            .arg(self.path(target))
+            .args(options)
+            .output()
+            .unwrap();
+        let linked = serde_json::from_slice(&output.stdout).unwrap_or_default();
+        (output, linked)
     }
 
     fn assert_no_current_report(&self) {
@@ -190,56 +215,12 @@ impl Project {
     }
 
     fn accept_mesh(&self, answer: impl FnOnce(&str) -> String) -> (bool, String) {
-        let (mut controller, terminal) = pseudo_terminal();
-        let side = || Stdio::from(terminal.try_clone().unwrap());
-        let mut child = self
-            .command()
-            .arg("accept-mesh")
-            .arg(self.manifest())
-            .args(["--engineer", "A. Engineer", "--reason", "Seen and accepted"])
-            .stdin(side())
-            .stderr(side())
-            .stdout(side())
-            .spawn()
-            .unwrap();
-        drop(terminal);
-        let mut shown = String::new();
-        let mut buffer = [0; 4096];
-        while !shown.contains("to record it: ") {
-            match controller.read(&mut buffer) {
-                Ok(count) if count > 0 => {
-                    shown.push_str(&String::from_utf8_lossy(&buffer[..count]));
-                }
-                _ => return (child.wait().unwrap().success(), shown),
-            }
-        }
-        writeln!(controller, "{}", answer(&shown)).unwrap();
-        while let Ok(count) = controller.read(&mut buffer) {
-            if count == 0 {
-                break;
-            }
-            shown.push_str(&String::from_utf8_lossy(&buffer[..count]));
-        }
-        (child.wait().unwrap().success(), shown)
-    }
-}
-
-fn pseudo_terminal() -> (File, OwnedFd) {
-    let (mut controller, mut terminal) = (0, 0);
-    let opened = unsafe {
-        libc::openpty(
-            &mut controller,
-            &mut terminal,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-        )
-    };
-    assert_eq!(opened, 0);
-    unsafe {
-        (
-            File::from_raw_fd(controller),
-            OwnedFd::from_raw_fd(terminal),
+        terminal::converse(
+            self.command()
+                .arg("accept-mesh")
+                .arg(self.manifest())
+                .args(["--engineer", "A. Engineer", "--reason", "Seen and accepted"]),
+            answer,
         )
     }
 }
@@ -341,6 +322,50 @@ fn a_change_reruns_only_the_stages_it_can_affect() {
 }
 
 #[test]
+fn a_moved_input_keeps_its_results_only_with_the_content_of_the_last_run() {
+    let _containers = CONTAINERS.lock().unwrap_or_else(|error| error.into_inner());
+    if !tools_available(Solver::Calculix) {
+        return;
+    }
+    let project = Project::new("cantilever", Template::LinearCantilever.document());
+    project.run("first run", &STAGES, &[GMSH, CALCULIX]);
+    for (input, from, to) in [
+        ("mesh", "mesh.json", "mesh-moved.json"),
+        ("case", "case.json", "case-moved.json"),
+    ] {
+        fs::rename(project.path(from), project.path(to)).unwrap();
+        let (output, linked) = project.relink(input, to, &[]);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(linked["content_changed"], false);
+        assert_eq!(linked["invalidated_stages"], json!([]));
+    }
+    project.run("moved inputs", &[], &[]);
+
+    let mut case = fs::read(project.path("case-moved.json")).unwrap();
+    case.push(b'\n');
+    fs::remove_file(project.path("case-moved.json")).unwrap();
+    fs::write(project.path("case-changed.json"), case).unwrap();
+    let (refused, _) = project.relink("case", "case-changed.json", &[]);
+    assert_eq!(refused.status.code(), Some(6), "{refused:?}");
+    let (accepted, linked) = project.relink("case", "case-changed.json", &["--accept-changed"]);
+    assert!(accepted.status.success(), "{accepted:?}");
+    assert_eq!(
+        linked["invalidated_stages"],
+        json!(["case", "solve", "verify"])
+    );
+
+    fs::rename(
+        project.path("mesh-moved.json"),
+        project.path("mesh-again.json"),
+    )
+    .unwrap();
+    let (unproven, _) = project.relink("mesh", "mesh-again.json", &[]);
+    assert_eq!(unproven.status.code(), Some(6), "{unproven:?}");
+    let message = String::from_utf8_lossy(&unproven.stderr);
+    assert!(message.contains("no proven SHA-256"), "{message}");
+}
+
+#[test]
 fn a_swept_mesh_runs_from_step_to_report() {
     let _containers = CONTAINERS.lock().unwrap_or_else(|error| error.into_inner());
     if !tools_available(Solver::OpenFoam) {
@@ -422,14 +447,22 @@ fn a_poor_mesh_stops_before_solve_until_an_engineer_accepts_it() {
         .unwrap();
     assert!(!piped.status.success());
     assert!(String::from_utf8_lossy(&piped.stderr).contains("interactive terminal"));
-    let (accepted, _) = project.accept_mesh(|_| "yes".into());
+    let (accepted, _) = project.accept_mesh(|_| {
+        ProjectLock::try_acquire(&project.manifest()).unwrap();
+        "yes".into()
+    });
     assert!(!accepted);
+    let mesh = project.stage("mesh");
+    let away = mesh.with_extension("away");
+    let (accepted, _) = project.accept_mesh(|shown| {
+        fs::rename(&mesh, &away).unwrap();
+        terminal::requested_code(shown)
+    });
+    assert!(!accepted);
+    fs::rename(&away, &mesh).unwrap();
     refused(&[]);
 
-    let (accepted, shown) = project.accept_mesh(|shown| {
-        let (_, rest) = shown.split_once("Type ").unwrap();
-        rest.split_once(' ').unwrap().0.into()
-    });
+    let (accepted, shown) = project.accept_mesh(terminal::requested_code);
     assert!(accepted, "{shown}");
     assert!(shown.contains("A. Engineer") && shown.contains("against a limit of"));
 
@@ -450,6 +483,13 @@ fn a_poor_mesh_stops_before_solve_until_an_engineer_accepts_it() {
     assert_eq!(solution["provenance"]["mesh_sha256"], shown["mesh_sha256"]);
     project.run("accepted mesh again", &[], &[]);
 
+    let recorded = project.state().join("mesh-overrides");
+    let revoked = project.state().join("revoked");
+    fs::rename(&recorded, &revoked).unwrap();
+    assert_out_of_date(&project, "fails its quality limits");
+    fs::rename(&revoked, &recorded).unwrap();
+    assert_eq!(inspected(&project), ResultCurrency::Current);
+
     project.edit("project.json", |manifest| {
         manifest["agent_scope"] = json!({
             "readable_roots":["."], "writable_roots":["."], "allowed_tools":[],
@@ -457,6 +497,7 @@ fn a_poor_mesh_stops_before_solve_until_an_engineer_accepts_it() {
             "approval":{"starts_process_requires_approval":true},
         });
     });
+    assert_unknown(&project, "writable_roots");
     let (output, launches) = project.attempt();
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("writable_roots"));
@@ -636,4 +677,157 @@ Physical Volume("fluid") = {1};
     for value in ["cells", "points", "evidence", "verification_report"] {
         assert_eq!(first["result"][value], again["result"][value], "{value}");
     }
+}
+
+fn inspected(project: &Project) -> ResultCurrency {
+    inspected_with_evidence(project).0
+}
+
+fn inspected_with_evidence(project: &Project) -> (ResultCurrency, ProjectEvidence) {
+    let manifest = project.manifest().canonicalize().unwrap();
+    let loaded = PreviewProject::load_safe(&manifest).unwrap().project;
+    let roots = loaded
+        .extensions
+        .get("agent_scope")
+        .map(|_| vec![project.root.path().to_path_buf()])
+        .unwrap_or_default();
+    let overrides = OverrideStore::new(project.state().join("mesh-overrides"), roots);
+    let report = VerificationReport::read_solver_project(&loaded).ok();
+    let (inspection, evidence) =
+        inspect_project(&manifest, &loaded, report.as_ref(), Ok(&overrides));
+    (inspection.currency, evidence)
+}
+
+fn assert_out_of_date(project: &Project, reason: &str) {
+    match inspected(project) {
+        ResultCurrency::OutOfDate(shown) => assert!(shown.contains(reason), "{shown}"),
+        other => panic!("{other:?} instead of out of date: {reason}"),
+    }
+}
+
+fn assert_unknown(project: &Project, reason: &str) {
+    match inspected(project) {
+        ResultCurrency::Unknown(shown) => assert!(shown.contains(reason), "{shown}"),
+        other => panic!("{other:?} instead of unknown: {reason}"),
+    }
+}
+
+#[test]
+fn a_result_is_current_only_with_proof_for_every_stage_and_the_shown_report() {
+    let _containers = CONTAINERS.lock().unwrap_or_else(|error| error.into_inner());
+    if !tools_available(Solver::Calculix) {
+        return;
+    }
+    let project = Project::new("cantilever", Template::LinearCantilever.document());
+    assert_out_of_date(&project, "geometry stage has not finished");
+    project.run("first", &STAGES, &[GMSH, CALCULIX]);
+    let (currency, evidence) = inspected_with_evidence(&project);
+    assert_eq!(currency, ResultCurrency::Current);
+    let start = Instant::now();
+    assert!(!evidence.has_changed());
+    println!(
+        "one check of an unchanged project took {:?}",
+        start.elapsed()
+    );
+    let lock = ProjectLock::try_acquire(&project.manifest()).unwrap();
+    assert!(evidence.has_changed());
+    assert_unknown(&project, "another program is writing");
+    drop(lock);
+    assert!(!evidence.has_changed());
+
+    let restore = |file: PathBuf, change: &dyn Fn(&Path), check: &dyn Fn()| {
+        let before = fs::read(&file).unwrap();
+        change(&file);
+        check();
+        fs::write(&file, before).unwrap();
+        assert_eq!(inspected(&project), ResultCurrency::Current);
+    };
+    let damage: &dyn Fn(&Path) = &|file| fs::write(file, "damaged").unwrap();
+    let remove: &dyn Fn(&Path) = &|file| fs::remove_file(file).unwrap();
+    restore(
+        project.stage("geometry").join("cantilever.step"),
+        damage,
+        &|| assert_out_of_date(&project, "stored geometry files changed"),
+    );
+    restore(
+        project.stage("solve").join("solution.json"),
+        remove,
+        &|| assert_out_of_date(&project, "stored solve files changed"),
+    );
+    restore(project.stage("record.json"), damage, &|| {
+        assert_unknown(&project, "stage record cannot be read")
+    });
+    let record = project.stage("record.json");
+    let elsewhere = project.path("record-elsewhere.json");
+    fs::rename(&record, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &record).unwrap();
+    assert_unknown(&project, "stage record cannot be read");
+    fs::remove_file(&record).unwrap();
+    fs::rename(&elsewhere, &record).unwrap();
+    assert_eq!(inspected(&project), ResultCurrency::Current);
+    restore(project.stage("record.json"), remove, &|| {
+        assert_out_of_date(&project, "geometry stage has not finished")
+    });
+    for (kept, reason) in [
+        (vec![0, 1, 2, 3], "verify stage has not finished"),
+        (vec![1, 2, 3, 4], "geometry stage has not finished"),
+        (vec![0, 1, 3, 4], "case stage has not finished"),
+    ] {
+        restore(
+            project.stage("record.json"),
+            &|file| {
+                let mut record: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+                record["stages"] = kept
+                    .iter()
+                    .map(|index| record["stages"][*index].clone())
+                    .collect();
+                fs::write(file, record.to_string()).unwrap();
+            },
+            &|| assert_out_of_date(&project, reason),
+        );
+    }
+    restore(project.path("cantilever.step"), remove, &|| {
+        assert_unknown(&project, "inputs cannot be checked")
+    });
+    restore(
+        project.path("case.json"),
+        &|_| {
+            project.edit("case.json", |case| {
+                case["reference"]["relative_tolerance"] = json!(0.09)
+            })
+        },
+        &|| assert_out_of_date(&project, "inputs of the verify stage"),
+    );
+    restore(
+        project.manifest(),
+        &|_| {
+            project.edit("project.json", |manifest| {
+                manifest["latest_solve_verification"]["provenance"]["case_id"] = json!("other")
+            })
+        },
+        &|| assert_out_of_date(&project, "not the report of the last run"),
+    );
+    restore(
+        project.manifest(),
+        &|_| {
+            project.edit("project.json", |manifest| {
+                manifest
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("latest_solve_verification");
+            })
+        },
+        &|| assert_out_of_date(&project, "holds no report"),
+    );
+    restore(
+        project.manifest(),
+        &|_| {
+            project.edit("project.json", |manifest| {
+                manifest["latest_solve_verification"] = json!("unfinished-run")
+            })
+        },
+        &|| assert_out_of_date(&project, "did not finish"),
+    );
+    fs::rename(project.stage("mesh"), project.path("moved")).unwrap();
+    assert_out_of_date(&project, "stored mesh files are missing");
 }

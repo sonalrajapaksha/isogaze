@@ -67,6 +67,11 @@ impl ServerHandler for Server {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        if let Some(peer) = context.peer.peer_info() {
+            let client = &peer.client_info;
+            self.0
+                .identify_client(format!("{} {}", client.name, client.version));
+        }
         let token = CancellationToken::default();
         let cancel_token = token.clone();
         let cancelled = context.ct.clone();

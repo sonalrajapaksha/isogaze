@@ -1,7 +1,9 @@
+mod agent_journal;
 mod beam_accuracy;
 mod calculix;
 mod case;
 mod docker;
+pub mod durability;
 mod engineer_override;
 #[cfg(test)]
 mod equilibrium_tests;
@@ -19,11 +21,14 @@ mod pipeline;
 mod polymesh;
 mod polymesh_quality;
 mod prepared;
+mod project_evidence;
+mod proposal;
 mod quality;
 mod section;
 mod solid;
 mod solution;
 mod solved_dataset;
+mod stage_inspect;
 mod stage_store;
 #[cfg(test)]
 #[path = "../tests/support/mod.rs"]
@@ -32,13 +37,19 @@ mod tetmesh;
 mod verification;
 mod wall_time;
 
+pub use agent_journal::{AgentJournal, JournalEntry, JournalTail};
 pub use case::*;
-pub use docker::Docker;
+pub use docker::{Docker, RecoveredStaging};
+pub use durability::{
+    PipelineDurabilityError, PipelineInputKind, PipelineRecoveryReport, PipelineRelinkOutcome,
+    PipelineSafeOpenReport, recover_pipeline_project, relink_pipeline_input,
+    safe_open_pipeline_project,
+};
 pub use engineer_override::OverrideStore;
 pub use gmsh::{
     Axis, BoundarySelection, BoundarySelector, GMSH_IMAGE, GMSH_KERNEL, GMSH_VERSION,
     GeometryFormat, MeshJob, MeshProgress, MeshProvenance, MeshRequest, MeshResult, MeshSummary,
-    Sweep, VolumeSelection, VolumeSelector,
+    Sweep, VolumeSelection, VolumeSelector, requested_geometry,
 };
 pub use interior_drop::InteriorPressureDrop;
 use isogaze_core::graph::{CancellationToken, StageOperation};
@@ -51,10 +62,21 @@ pub use pipeline::{
     Pipeline, PipelineDocument, PipelineProgress, PipelineRun, RefusedMesh, StageRun,
 };
 pub use prepared::{CaseSummary, PreparedCase};
+pub use project_evidence::ProjectEvidence;
+pub use proposal::{
+    ApprovalConflict, ChangeRequest, ConflictInput, DecidedProposal, Decision, DesignDocument,
+    DesignInputs, DesignParameter, DesignValue, DocumentRevision, InputState, KeptVersion,
+    ParameterValue, ProjectRevision, Proposal, ProposalAction, ProposalDraft, ProposalError,
+    ProposalId, ProposalList, ProposalState, ProposalStore, ProposedChange, Staleness, Submitter,
+    design_inputs,
+};
 pub use quality::AdmittedCase;
 use serde::{Deserialize, Serialize};
 pub use solution::{Provenance, Solution, SolveResult, SolveSummary};
 pub use solved_dataset::SolvedDataset;
+pub use stage_inspect::{
+    ProjectInspection, ResultCurrency, StageEntryStatus, StageInspectionState, inspect_project,
+};
 pub use stage_store::{StageName, StageStore};
 use std::{
     fs::File,

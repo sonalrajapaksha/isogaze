@@ -1,5 +1,12 @@
+mod durability;
 mod pipeline;
+mod proposal;
 
+use durability::{from_journal, from_lock};
+use isogaze_core::{
+    journal::{ManifestUpdate, checkpoint_atomic, settle_pending_edit},
+    project_lock::{ProjectLock, resolve_project_path},
+};
 use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
@@ -46,7 +53,7 @@ const EXIT_RUNTIME_IO: u8 = 5;
 const EXIT_REFUSED: u8 = 6;
 const EXIT_VERIFICATION_FAILED: u8 = 7;
 
-const USAGE: &str = "usage: isogaze verify <result-or-project> [--project <manifest>] | run <project.json> [--out <result.json>] | accept-mesh <project.json> --engineer <name> --reason <text> | solve <case.json> [--mesh <polyMesh|mesh.inp>] [--wall-time <seconds>] [--out <result.json>] [--project <manifest>] | mesh <request.json> [--wall-time <seconds>] [--out <mesh.json>] [--export <new-directory>] [--wall <region>]... | case write <case.json> [--mesh <polyMesh|mesh.inp>] --out <directory> | case template <laminar-pipe|linear-cantilever> | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
+const USAGE: &str = "usage: isogaze project <safe-open|recover|checkpoint|autosave|relink> <project.json> [options] | verify <result-or-project> [--project <manifest>] | run <project.json> [--out <result.json>] | accept-mesh <project.json> --engineer <name> --reason <text> | proposal list <project.json> | proposal show <project.json> <id> | proposal approve <project.json> <id> --engineer <name> [--reason <text>] | proposal reject <project.json> <id> --engineer <name> --reason <text> | proposal resolve <project.json> <id> --keep <current|approved> --engineer <name> --reason <text> | solve <case.json> [--mesh <polyMesh|mesh.inp>] [--wall-time <seconds>] [--out <result.json>] [--project <manifest>] | mesh <request.json> [--wall-time <seconds>] [--out <mesh.json>] [--export <new-directory>] [--wall <region>]... | case write <case.json> [--mesh <polyMesh|mesh.inp>] --out <directory> | case template <laminar-pipe|linear-cantilever> | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | inspect <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] | validate <file.vtu|.pvd|.vtm|.foam|.vtkhdf|.e|.exo> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [options] | execute <project.json> [options] | export <project.json> [options] | benchmark <series.pvd> [--trials <n>]";
 
 #[derive(Debug)]
 struct CliError {
@@ -160,9 +167,25 @@ impl CliError {
 
     fn from_project(error: ProjectError) -> Self {
         let code = match error {
-            ProjectError::Io { .. } | ProjectError::MissingSourceFile { .. } => EXIT_RUNTIME_IO,
+            ProjectError::Io { .. }
+            | ProjectError::ReplacedNotSynced(_)
+            | ProjectError::MissingSourceFile { .. } => EXIT_RUNTIME_IO,
             ProjectError::UnsupportedSchemaVersion { .. } => EXIT_UNSUPPORTED,
             ProjectError::Series(series) => return Self::from_series(series),
+            _ => EXIT_INVALID_INPUT,
+        };
+        Self {
+            code,
+            message: error.to_string(),
+        }
+    }
+
+    fn from_project_ref(error: &ProjectError) -> Self {
+        let code = match error {
+            ProjectError::Io { .. }
+            | ProjectError::ReplacedNotSynced(_)
+            | ProjectError::MissingSourceFile { .. } => EXIT_RUNTIME_IO,
+            ProjectError::UnsupportedSchemaVersion { .. } => EXIT_UNSUPPORTED,
             _ => EXIT_INVALID_INPUT,
         };
         Self {
@@ -174,6 +197,10 @@ impl CliError {
     fn from_workflow(error: WorkflowError) -> Self {
         match error {
             WorkflowError::Cancelled => Self::cancelled("workflow cancelled"),
+            WorkflowError::SourceChanged { .. } => Self {
+                code: EXIT_RUNTIME_IO,
+                message: error.to_string(),
+            },
             WorkflowError::UnsupportedSourceExtension { .. } => Self {
                 code: EXIT_UNSUPPORTED,
                 message: error.to_string(),
@@ -373,8 +400,10 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
             _ => Err(CliError::invalid(USAGE)),
         },
         "verify" => verify(rest),
+        "project" => durability::run(rest),
 
         "run" => pipeline::run(rest),
+        "proposal" => proposal::run(rest),
         "accept-mesh" => pipeline::accept_mesh(rest),
         "solve" => solve(rest),
         "mesh" => mesh(rest),
@@ -408,6 +437,8 @@ fn verify(args: &[String]) -> Result<(), CliError> {
     })?;
     let value: serde_json::Value =
         serde_json::from_slice(&raw).map_err(|error| CliError::invalid(error.to_string()))?;
+    let mut journaled = Ok(());
+    let mut unsynced = None;
     let report = if value.get("inputs").is_some() {
         let request: VerificationRequest =
             serde_json::from_value(value).map_err(|error| CliError::invalid(error.to_string()))?;
@@ -415,10 +446,12 @@ fn verify(args: &[String]) -> Result<(), CliError> {
             .run()
             .map_err(|error| CliError::invalid(error.to_string()))?;
         if let Some(path) = destination {
-            let loaded = PreviewProject::load_safe(path).map_err(CliError::from_project)?;
-            report
-                .store_project(loaded)
-                .map_err(|error| CliError::invalid(error.to_string()))?;
+            let path = Path::new(path).canonicalize().map_err(pipeline::runtime)?;
+            let lock = ProjectLock::try_acquire(&path).map_err(from_lock)?;
+            let update = ManifestUpdate::begin(&lock).map_err(from_journal)?;
+            let loaded = PreviewProject::load_safe(&path).map_err(CliError::from_project)?;
+            unsynced = unless_stored(report.store_project(loaded))?;
+            journaled = update.commit().map(|_| ());
         }
         report
     } else if destination.is_none() && value.get("dataset").is_some() {
@@ -449,7 +482,22 @@ fn verify(args: &[String]) -> Result<(), CliError> {
         serde_json::to_string_pretty(&report)
             .map_err(|error| CliError::invalid(error.to_string()))?
     );
+    unsynced.map_or(Ok(()), Err)?;
+    journaled.map_err(from_journal)?;
     require_verified(&report)
+}
+
+fn unless_stored(
+    stored: Result<(), isogaze_verify::ReportError>,
+) -> Result<Option<CliError>, CliError> {
+    match stored {
+        Ok(()) => Ok(None),
+        Err(error) if error.is_stored() => Ok(Some(CliError {
+            code: EXIT_RUNTIME_IO,
+            message: error.to_string(),
+        })),
+        Err(error) => Err(CliError::invalid(error.to_string())),
+    }
 }
 
 fn require_verified(report: &isogaze_verify::VerificationReport) -> Result<(), CliError> {
@@ -522,8 +570,23 @@ fn solve(args: &[String]) -> Result<(), CliError> {
             _ => return Err(CliError::invalid(USAGE)),
         }
     }
+    let project = project
+        .map(|path| Path::new(path).canonicalize())
+        .transpose()
+        .map_err(pipeline::runtime)?;
+    let lock = project
+        .as_deref()
+        .map(ProjectLock::try_acquire)
+        .transpose()
+        .map_err(from_lock)?;
+    let update = lock
+        .as_ref()
+        .map(ManifestUpdate::begin)
+        .transpose()
+        .map_err(from_journal)?;
     let load_project = || {
         project
+            .as_deref()
             .map(PreviewProject::load_safe)
             .transpose()
             .map_err(CliError::from_project)
@@ -563,13 +626,18 @@ fn solve(args: &[String]) -> Result<(), CliError> {
     if let Some(path) = &destination {
         result.publish(path, &token).map_err(CliError::from_case)?;
     }
-    if let Some(loaded) = load_project()? {
-        result
-            .verification_report
-            .store_solver_project(loaded.project, &loaded.project_path)
-            .map_err(|error| CliError::invalid(error.to_string()))?;
-    }
+    let unsynced = match load_project()? {
+        Some(loaded) => unless_stored(
+            result
+                .verification_report
+                .store_solver_project(loaded.project, &loaded.project_path),
+        )?,
+        None => None,
+    };
+    let journaled = update.map(ManifestUpdate::commit).transpose();
     println!("{}", serde_json::json!(result.summary(destination)));
+    unsynced.map_or(Ok(()), Err)?;
+    journaled.map_err(from_journal)?;
     require_verified(&result.verification_report)
 }
 
@@ -1439,8 +1507,9 @@ fn save_project(args: &[String]) -> Result<(), CliError> {
         i += 1;
     }
 
-    let out_path =
-        out_path.ok_or_else(|| CliError::invalid("save-project requires --out <path>"))?;
+    let out_path = resolve_project_path(
+        &out_path.ok_or_else(|| CliError::invalid("save-project requires --out <path>"))?,
+    );
     let budgets = product_budgets()?;
     let (source, _admission) =
         open_source_admitted(source_path, &budgets).map_err(CliError::from_workflow)?;
@@ -1507,9 +1576,9 @@ fn save_project(args: &[String]) -> Result<(), CliError> {
         project.history_field = f;
     }
 
-    project
-        .save_atomic(&out_path)
-        .map_err(CliError::from_project)?;
+    let lock = ProjectLock::try_acquire(&out_path).map_err(from_lock)?;
+    settle_pending_edit(lock.project_path()).map_err(from_journal)?;
+    checkpoint_atomic(lock.project_path(), &project).map_err(from_journal)?;
     println!(
         r#"{{"status":"saved","project_path":"{}","schema_version":{},"source_path":"{}","source_kind":"{}","source_sha256":"{}","selected_frame_index":{},"selected_time":{},"quality":"{}"}}"#,
         json_escape(&out_path.display().to_string()),

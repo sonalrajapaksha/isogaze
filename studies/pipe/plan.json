@@ -1,0 +1,62 @@
+[
+  {
+    "changes": [
+      {
+        "document": "case",
+        "parameter": "/boundaries/0/mean_velocity_m_s",
+        "new": 0.02
+      }
+    ],
+    "rationale": "The pipe must carry ten times the present flow, so raise the mean velocity to 0.02 m/s. The Reynolds number becomes 200, which is still laminar. The pressure drop is {measured} now and should rise about tenfold. The limit is 0.25 Pa."
+  },
+  {
+    "changes": [
+      {
+        "document": "geometry",
+        "parameter": "radius",
+        "new": 0.006
+      },
+      {
+        "document": "case",
+        "parameter": "/reference/radius_m",
+        "new": 0.006
+      },
+      {
+        "document": "case",
+        "parameter": "/boundaries/0/mean_velocity_m_s",
+        "new": 0.0139
+      },
+      {
+        "document": "mesh",
+        "parameter": "/maximum_size_m",
+        "new": 0.00134
+      },
+      {
+        "document": "mesh",
+        "parameter": "/sweep/layers",
+        "new": 19
+      }
+    ],
+    "rationale": "The pressure drop is {measured}, above the limit of 0.25 Pa. At a fixed flow it falls with the fourth power of the radius. Widen the pipe to 6 mm and lower the mean velocity to 0.0139 m/s, which keeps the flow within 0.1%. The mesh keeps 56 edges around the pipe and the same axial density."
+  },
+  {
+    "changes": [
+      {
+        "document": "geometry",
+        "parameter": "length",
+        "new": 0.08
+      },
+      {
+        "document": "case",
+        "parameter": "/reference/length_m",
+        "new": 0.08
+      },
+      {
+        "document": "mesh",
+        "parameter": "/sweep/layers",
+        "new": 15
+      }
+    ],
+    "rationale": "The pressure drop is {measured}, still above the limit of 0.25 Pa. It is proportional to the length, so shorten the pipe to 80 mm. The mesh keeps its axial density."
+  }
+]

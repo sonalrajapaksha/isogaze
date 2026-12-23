@@ -45,7 +45,7 @@ use crate::{Association, Dataset, VtkDtype};
 #[derive(Debug, Clone, PartialEq)]
 pub struct Frame {
     pub time: f64,
-    pub dataset: Dataset,
+    pub dataset: Arc<Dataset>,
 }
 
 /// Ordered sequence of validated temporal frames sharing a compatible topology and field schema.
@@ -379,7 +379,7 @@ impl TimeSeries {
         validate_frames(&frames)?;
         let topology = frames[0].dataset.cells.clone();
         for frame in frames.iter_mut().skip(1) {
-            frame.dataset.cells = topology.clone();
+            Arc::make_mut(&mut frame.dataset).cells = topology.clone();
         }
         Ok(Self { frames })
     }
@@ -670,7 +670,7 @@ fn read_selected_vtu_frame_inner(
         frame_index,
         frame: Frame {
             time: entry.time,
-            dataset,
+            dataset: dataset.into(),
         },
         manifest_bytes_read,
         frame_bytes_read,
@@ -692,7 +692,21 @@ fn ensure_unchanged(path: &Path, before: &std::fs::Metadata) -> Result<(), Serie
 }
 
 pub fn catalog_vtu_series(path: impl AsRef<Path>) -> Result<PvdCatalog, SeriesError> {
-    let pvd_path = path.as_ref();
+    let frames = locate_series_frames(path.as_ref())?;
+    let first = frames.first().ok_or(SeriesError::EmptyCollection)?;
+    let reference_frame =
+        catalog_vtu_ascii(&first.resolved_path).map_err(|source| SeriesError::FrameRead {
+            frame_index: 0,
+            file: first.file.clone(),
+            source,
+        })?;
+    Ok(PvdCatalog {
+        frames,
+        reference_frame,
+    })
+}
+
+pub(crate) fn locate_series_frames(pvd_path: &Path) -> Result<Vec<PvdFrameCatalog>, SeriesError> {
     let file = File::open(pvd_path).map_err(|source| SeriesError::Io {
         path: pvd_path.to_path_buf(),
         source,
@@ -752,18 +766,7 @@ pub fn catalog_vtu_series(path: impl AsRef<Path>) -> Result<PvdCatalog, SeriesEr
             resolved_path: canonical_resolved,
         });
     }
-
-    let first = frames.first().ok_or(SeriesError::EmptyCollection)?;
-    let reference_frame =
-        catalog_vtu_ascii(&first.resolved_path).map_err(|source| SeriesError::FrameRead {
-            frame_index: 0,
-            file: first.file.clone(),
-            source,
-        })?;
-    Ok(PvdCatalog {
-        frames,
-        reference_frame,
-    })
+    Ok(frames)
 }
 
 /// Reads a ParaView Collection (`.pvd`) file and loads its local relative `.vtu` frames using
@@ -848,7 +851,7 @@ pub fn read_vtu_series_with_base_generation(
         })?;
         frames.push(Frame {
             time: entry.time,
-            dataset,
+            dataset: dataset.into(),
         });
     }
 
@@ -1727,11 +1730,11 @@ mod tests {
         let moving_series = TimeSeries::new(vec![
             Frame {
                 time: 0.0,
-                dataset: base.clone(),
+                dataset: base.clone().into(),
             },
             Frame {
                 time: 1.0,
-                dataset: moved,
+                dataset: moved.into(),
             },
         ])
         .expect("moving geometry with unchanged topology and schema should be allowed");
@@ -1763,11 +1766,11 @@ mod tests {
             TimeSeries::new(vec![
                 Frame {
                     time: 0.0,
-                    dataset: base.clone(),
+                    dataset: base.clone().into(),
                 },
                 Frame {
                     time: 1.0,
-                    dataset: wrong_dtype,
+                    dataset: wrong_dtype.into(),
                 },
             ]),
             Err(SeriesError::FieldSchemaMismatch { frame_index: 1, .. })
@@ -1785,11 +1788,11 @@ mod tests {
             TimeSeries::new(vec![
                 Frame {
                     time: 0.0,
-                    dataset: base.clone(),
+                    dataset: base.clone().into(),
                 },
                 Frame {
                     time: 1.0,
-                    dataset: fewer_fields,
+                    dataset: fewer_fields.into(),
                 },
             ]),
             Err(SeriesError::FieldSchemaMismatch { frame_index: 1, .. })
@@ -1812,11 +1815,11 @@ mod tests {
             TimeSeries::new(vec![
                 Frame {
                     time: 0.0,
-                    dataset: base.clone(),
+                    dataset: base.clone().into(),
                 },
                 Frame {
                     time: 1.0,
-                    dataset: wrong_topo,
+                    dataset: wrong_topo.into(),
                 },
             ]),
             Err(SeriesError::TopologyMismatch { frame_index: 1, .. })
@@ -1843,11 +1846,11 @@ mod tests {
             TimeSeries::new(vec![
                 Frame {
                     time: 0.0,
-                    dataset: base,
+                    dataset: base.into(),
                 },
                 Frame {
                     time: 1.0,
-                    dataset: tetra,
+                    dataset: tetra.into(),
                 },
             ]),
             Err(SeriesError::PointCountMismatch {
@@ -1918,7 +1921,7 @@ mod tests {
         .unwrap();
         let tetra_series = TimeSeries::new(vec![Frame {
             time: 0.0,
-            dataset: tetra,
+            dataset: tetra.into(),
         }])
         .unwrap();
         assert!(matches!(

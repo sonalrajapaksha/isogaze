@@ -19,10 +19,11 @@ use isogaze_core::{
     workflow::{OpenedSource, WorkflowOutputs},
 };
 
-use crate::hooks::{
-    DesktopHooks, ExportRequest, HookAction, HookCapabilities, HookContext, ProjectRestore,
-    ProjectSnapshot,
+use crate::design::{
+    CellKind, Column, Control, ControlKind, ControlState, Metrics, Palette, ReviewCell,
+    emphasis_label, field_label, review_table,
 };
+use crate::hooks::{DesktopHooks, ExportRequest, HookAction, HookCapabilities, HookContext};
 use crate::render::RenderQuality;
 
 /// Converts desktop [`RenderQuality`] to shared-core [`QualityMode`].
@@ -181,6 +182,14 @@ impl CoreWorkflowHooks {
     }
 }
 
+fn plot_readout(ui: &mut egui::Ui, name: &str, value: Option<f64>) {
+    ui.label(name);
+    ui.monospace(value.map_or_else(
+        || "Unavailable".into(),
+        |value| crate::review_text::compact_number(value, &[]),
+    ));
+}
+
 impl DesktopHooks for CoreWorkflowHooks {
     fn capabilities(&self) -> HookCapabilities {
         HookCapabilities {
@@ -193,21 +202,25 @@ impl DesktopHooks for CoreWorkflowHooks {
 
     fn ui_plot(&mut self, ui: &mut egui::Ui, ctx: &HookContext<'_>) -> Vec<HookAction> {
         let mut actions = Vec::new();
-        ui.heading("Physical-Time History & Slice Profile");
+        emphasis_label(
+            ui,
+            "Physical-Time History & Slice Profile",
+            Metrics::HEADING,
+        );
 
         let history: Option<&PointScalarHistory> =
             ctx.workflow_outputs.map(|snap| &snap.output.history);
 
         if let Some(snap) = ctx.workflow_outputs {
-            let quality_label = snap.output.quality.as_str();
+            let quality = match snap.output.quality {
+                QualityMode::Exact => "Exact",
+                QualityMode::Preview => "Preview",
+            };
             ui.horizontal_wrapped(|ui| {
-                ui.label(format!(
-                    "Rev {} · sig {:#010x} · quality={quality_label}",
-                    snap.revision, snap.graph_signature as u32
-                ));
+                ui.label(format!("Revision {} · Quality: {quality}", snap.revision));
                 if ctx.is_stale {
                     ui.colored_label(
-                        egui::Color32::from_rgb(250, 140, 65),
+                        Palette::for_ui(ui).accent,
                         "STALE (showing last committed plot)",
                     );
                 }
@@ -217,22 +230,17 @@ impl DesktopHooks for CoreWorkflowHooks {
         if let Some(hist) = history {
             ui.horizontal_wrapped(|ui| {
                 ui.strong(format!(
-                    "{} ({:?}, {:?}) at [{:.3}, {:.3}, {:.3}]",
-                    hist.field_name,
-                    hist.source_association,
-                    hist.source_dtype,
-                    hist.point[0],
-                    hist.point[1],
-                    hist.point[2]
+                    "{} at ({:.3}, {:.3}, {:.3})",
+                    hist.field_name, hist.point[0], hist.point[1], hist.point[2]
                 ));
-                if let Some(sm) = hist.sample_mean() {
-                    ui.monospace(format!("sample_mean={sm:.4}"));
-                }
-                if let Some(twm) = hist.time_weighted_mean() {
-                    ui.monospace(format!("time_weighted_mean={twm:.4}"));
-                }
-                if let Some(integ) = hist.trapezoidal_time_integral() {
-                    ui.monospace(format!("integral={integ:.4}"));
+            });
+            ui.horizontal_wrapped(|ui| {
+                for (name, value) in [
+                    ("Sample mean", hist.sample_mean()),
+                    ("Time-weighted mean", hist.time_weighted_mean()),
+                    ("Time integral", hist.trapezoidal_time_integral()),
+                ] {
+                    plot_readout(ui, name, value);
                 }
             });
 
@@ -241,22 +249,77 @@ impl DesktopHooks for CoreWorkflowHooks {
             }
 
             ui.separator();
-            ui.strong("Exact Samples (click row to seek physical time)");
+            ui.strong(format!("Exact samples ({})", hist.samples.len()));
+            ui.weak(if hist.samples.len() > 4 {
+                "Scroll for all samples. Select a row to seek its physical time."
+            } else {
+                "Select a row to seek its physical time."
+            });
             egui::ScrollArea::vertical()
                 .id_salt("plot_samples_table")
-                .max_height(130.0)
+                .max_height(Metrics::ROW * 5.0 + 2.0)
                 .show(ui, |ui| {
-                    for s in &hist.samples {
-                        let is_current = ctx
-                            .displayed_time
-                            .is_some_and(|t| (t - s.time).abs() < 1e-9);
-                        let label = format!(
-                            "t={:.4}  value={:.6}  gen={}",
-                            s.time, s.value, s.source_generation
-                        );
-                        if ui.selectable_label(is_current, label).clicked() {
-                            actions.push(HookAction::SeekPhysicalTime(s.time));
-                        }
+                    let names: Vec<_> = hist
+                        .samples
+                        .iter()
+                        .map(|sample| {
+                            format!(
+                                "t={:.4}  value={:.6}  gen={}",
+                                sample.time, sample.value, sample.source_generation
+                            )
+                        })
+                        .collect();
+                    let rows: Vec<_> = hist
+                        .samples
+                        .iter()
+                        .map(|sample| {
+                            let current = ctx
+                                .displayed_time
+                                .is_some_and(|time| (time - sample.time).abs() < 1e-9);
+                            [
+                                ReviewCell::text(crate::review_text::number(sample.time))
+                                    .detail(sample.time.to_string()),
+                                ReviewCell::text(crate::review_text::number(sample.value))
+                                    .detail(sample.value.to_string()),
+                                ReviewCell::text("—"),
+                                ReviewCell::text(sample.source_generation.to_string()),
+                                ReviewCell::text(if current { "Displayed" } else { "Available" }),
+                            ]
+                        })
+                        .collect();
+                    let current = hist.samples.iter().position(|sample| {
+                        ctx.displayed_time
+                            .is_some_and(|time| (time - sample.time).abs() < 1e-9)
+                    });
+                    let columns = [
+                        Column {
+                            label: "Time (s)",
+                            fraction: 1.0,
+                            kind: CellKind::Decimal(3),
+                        },
+                        Column {
+                            label: "Value",
+                            fraction: 1.2,
+                            kind: CellKind::Decimal(4),
+                        },
+                        Column {
+                            label: "Unit",
+                            fraction: 0.6,
+                            kind: CellKind::Unit,
+                        },
+                        Column {
+                            label: "Source generation",
+                            fraction: 1.2,
+                            kind: CellKind::Text,
+                        },
+                        Column {
+                            label: "State",
+                            fraction: 1.1,
+                            kind: CellKind::Text,
+                        },
+                    ];
+                    if let Some(index) = review_table(ui, &columns, &rows, Some(&names), current) {
+                        actions.push(HookAction::SeekPhysicalTime(hist.samples[index].time));
                     }
                 });
         } else {
@@ -267,15 +330,40 @@ impl DesktopHooks for CoreWorkflowHooks {
 
         if let Some(snap) = ctx.workflow_outputs {
             let slice = &snap.output.slice;
+            let range = slice.value_range();
+            let mean = slice.area_weighted_mean();
             ui.separator();
-            ui.strong(format!(
-                "Committed Slice '{}' ({} polygons, area={:.6}, range={:?}, area_mean={:?})",
-                slice.field_name,
-                slice.polygons.len(),
-                slice.area,
-                slice.value_range(),
-                slice.area_weighted_mean()
-            ));
+            ui.strong(format!("Committed slice · {}", slice.field_name,));
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("{} polygons", slice.polygons.len()));
+                plot_readout(ui, "Area", Some(slice.area));
+                plot_readout(ui, "Minimum", range.map(|(minimum, _)| minimum));
+                plot_readout(ui, "Maximum", range.map(|(_, maximum)| maximum));
+                plot_readout(ui, "Area-weighted mean", mean);
+            });
+            ui.collapsing("Exact plot details", |ui| {
+                ui.monospace(format!("Graph signature: {:#018x}", snap.graph_signature));
+                ui.monospace(format!("Quality key: {}", snap.output.quality.as_str()));
+                let history = &snap.output.history;
+                ui.monospace(format!(
+                    "Probe: {:?} · {:?}, {:?}",
+                    history.point, history.source_association, history.source_dtype
+                ));
+                for (name, value) in [
+                    ("Sample mean", history.sample_mean()),
+                    ("Time-weighted mean", history.time_weighted_mean()),
+                    ("Time integral", history.trapezoidal_time_integral()),
+                    ("Slice area", Some(slice.area)),
+                    ("Slice minimum", range.map(|(minimum, _)| minimum)),
+                    ("Slice maximum", range.map(|(_, maximum)| maximum)),
+                    ("Slice area-weighted mean", mean),
+                ] {
+                    ui.monospace(format!(
+                        "{name}: {}",
+                        value.map_or_else(|| "Unavailable".into(), |value| value.to_string())
+                    ));
+                }
+            });
         }
 
         actions
@@ -288,7 +376,8 @@ impl DesktopHooks for CoreWorkflowHooks {
         egui::ScrollArea::vertical()
             .id_salt("analysis_03c_scroll")
             .show(ui, |ui| {
-                ui.heading("Shared Core Analysis Workflow (03C)");
+                ui.set_max_width(720.0);
+                emphasis_label(ui, "Analysis & Export", Metrics::HEADING);
                 if let Some(src) = ctx.opened_source {
                     ui.monospace(format!(
                         "Source: {} ({} frames)\nSHA-256: {}...",
@@ -303,12 +392,12 @@ impl DesktopHooks for CoreWorkflowHooks {
                 if let Some(proj) = &mut self.draft_project {
                     ui.separator();
                     ui.strong("Workflow Operators (Parity with `isogaze` CLI)");
-                    ui.horizontal(|ui| {
-                        ui.label("Slice field:");
+                    ui.horizontal_wrapped(|ui| {
+                        field_label(ui, "Slice field:", egui::vec2(104.0, Metrics::CONTROL));
                         ui.text_edit_singleline(&mut proj.slice.field);
                     });
-                    ui.horizontal(|ui| {
-                        ui.label("Normal:");
+                    ui.horizontal_wrapped(|ui| {
+                        field_label(ui, "Normal:", egui::vec2(104.0, Metrics::CONTROL));
                         ui.add(
                             egui::DragValue::new(&mut proj.slice.normal[0])
                                 .speed(0.05)
@@ -330,8 +419,8 @@ impl DesktopHooks for CoreWorkflowHooks {
                                 .prefix("d="),
                         );
                     });
-                    ui.horizontal(|ui| {
-                        ui.label("Contour:");
+                    ui.horizontal_wrapped(|ui| {
+                        field_label(ui, "Contour:", egui::vec2(104.0, Metrics::CONTROL));
                         ui.text_edit_singleline(&mut proj.contour.field);
                         ui.add(
                             egui::DragValue::new(&mut proj.contour.isovalue)
@@ -339,8 +428,8 @@ impl DesktopHooks for CoreWorkflowHooks {
                                 .prefix("val="),
                         );
                     });
-                    ui.horizontal(|ui| {
-                        ui.label("Threshold:");
+                    ui.horizontal_wrapped(|ui| {
+                        field_label(ui, "Threshold:", egui::vec2(104.0, Metrics::CONTROL));
                         ui.text_edit_singleline(&mut proj.threshold.field);
                         ui.add(
                             egui::DragValue::new(&mut proj.threshold.minimum)
@@ -353,8 +442,8 @@ impl DesktopHooks for CoreWorkflowHooks {
                                 .prefix("max="),
                         );
                     });
-                    ui.horizontal(|ui| {
-                        ui.label("Probe XYZ:");
+                    ui.horizontal_wrapped(|ui| {
+                        field_label(ui, "Probe XYZ:", egui::vec2(104.0, Metrics::CONTROL));
                         ui.add(
                             egui::DragValue::new(&mut proj.probe_point[0])
                                 .speed(0.05)
@@ -371,13 +460,19 @@ impl DesktopHooks for CoreWorkflowHooks {
                                 .prefix("z="),
                         );
                     });
-                    ui.horizontal(|ui| {
-                        ui.label("History field:");
+                    ui.horizontal_wrapped(|ui| {
+                        field_label(ui, "History field:", egui::vec2(104.0, Metrics::CONTROL));
                         ui.text_edit_singleline(&mut proj.history_field);
                     });
 
                     ui.horizontal_wrapped(|ui| {
-                        if ui.button("Run Workflow (Exact)").clicked() {
+                        if (Control {
+                            label: "Run Workflow (Exact)",
+                            state: ControlState::Ready,
+                        })
+                        .show_kind(ui, Palette::for_ui(ui), ControlKind::Primary)
+                        .clicked()
+                        {
                             let mut exact_proj = proj.clone();
                             exact_proj.quality = QualityMode::Exact;
                             actions.push(HookAction::RunSharedWorkflow {
@@ -385,7 +480,13 @@ impl DesktopHooks for CoreWorkflowHooks {
                                 quality: RenderQuality::Exact,
                             });
                         }
-                        if ui.button("Run Workflow (Preview)").clicked() {
+                        if (Control {
+                            label: "Run Workflow (Preview)",
+                            state: ControlState::Ready,
+                        })
+                        .show(ui, Palette::for_ui(ui))
+                        .clicked()
+                        {
                             let mut prev_proj = proj.clone();
                             prev_proj.quality = QualityMode::Preview;
                             actions.push(HookAction::RunSharedWorkflow {
@@ -439,11 +540,11 @@ impl DesktopHooks for CoreWorkflowHooks {
 
                 ui.separator();
                 ui.strong("Minimal Project Save / Reopen (.isogaze.json)");
-                ui.horizontal(|ui| {
-                    ui.label("File:");
+                ui.horizontal_wrapped(|ui| {
+                    field_label(ui, "File:", egui::vec2(104.0, Metrics::CONTROL));
                     ui.text_edit_singleline(&mut self.project_path);
                 });
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui.button("Save Project Atomic").clicked() {
                         actions.push(HookAction::SaveProjectTo(PathBuf::from(
                             self.project_path.trim(),
@@ -458,12 +559,12 @@ impl DesktopHooks for CoreWorkflowHooks {
 
                 ui.separator();
                 ui.strong("Exact CSV / Figure Export");
-                ui.horizontal(|ui| {
-                    ui.label("Dir:");
+                ui.horizontal_wrapped(|ui| {
+                    field_label(ui, "Dir:", egui::vec2(104.0, Metrics::CONTROL));
                     ui.text_edit_singleline(&mut self.export_dir);
                 });
-                ui.horizontal(|ui| {
-                    ui.label("Prefix:");
+                ui.horizontal_wrapped(|ui| {
+                    field_label(ui, "Prefix:", egui::vec2(104.0, Metrics::CONTROL));
                     ui.text_edit_singleline(&mut self.export_prefix);
                 });
                 ui.horizontal_wrapped(|ui| {
@@ -472,7 +573,7 @@ impl DesktopHooks for CoreWorkflowHooks {
                     ui.checkbox(&mut self.export_history_svg, "Figure SVG");
                     ui.checkbox(&mut self.export_history_png, "Figure PNG");
                 });
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.add(
                         egui::DragValue::new(&mut self.export_width)
                             .range(120..=4096)
@@ -499,7 +600,7 @@ impl DesktopHooks for CoreWorkflowHooks {
                     .is_some_and(|s| s.output.quality != QualityMode::Exact);
                 if preview_active {
                     ui.colored_label(
-                        egui::Color32::from_rgb(245, 190, 65),
+                        Palette::for_ui(ui).accent,
                         "Preview outputs cannot be exported as exact; recompute with Exact first.",
                     );
                 }
@@ -513,9 +614,16 @@ impl DesktopHooks for CoreWorkflowHooks {
                         || self.export_slice_csv
                         || self.export_history_svg
                         || self.export_history_png);
-                if ui
-                    .add_enabled(can_export, egui::Button::new("Export Exact Artifacts"))
-                    .clicked()
+                if (Control {
+                    label: "Export Exact Artifacts",
+                    state: if can_export {
+                        ControlState::Ready
+                    } else {
+                        ControlState::Disabled
+                    },
+                })
+                .show_kind(ui, Palette::for_ui(ui), ControlKind::Secondary)
+                .clicked()
                 {
                     actions.push(HookAction::RunExactExport(self.build_export_request(field)));
                 }
@@ -538,81 +646,13 @@ impl DesktopHooks for CoreWorkflowHooks {
         actions
     }
 
-    fn save_project(&mut self, snapshot: &ProjectSnapshot) -> Result<String, String> {
-        let target = PathBuf::from(self.project_path.trim());
-        let project = if let Some(mut proj) = self.draft_project.clone() {
-            proj.name = snapshot.project_name.clone();
-            proj.quality = to_core_quality(snapshot.render_quality);
-            if let Some((assoc, field)) = &snapshot.active_field {
-                proj.display_association = *assoc;
-                proj.display_field = field.clone();
-            }
-            proj
-        } else if let Some(src_path) = &snapshot.source_path {
-            let opened =
-                isogaze_core::workflow::open_source(src_path).map_err(|e| e.to_string())?;
-            isogaze_core::workflow::default_project_for_source(&opened, &target)
-                .map_err(|e| e.to_string())?
-        } else {
-            return Err("No active source loaded to save".to_string());
-        };
-        if let Some(parent) = target.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        project.save_atomic(&target).map_err(|e| e.to_string())?;
-        Ok(format!("Saved project atomically to {}", target.display()))
+    fn draft_project(&self) -> Option<&PreviewProject> {
+        self.draft_project.as_ref()
     }
 
-    fn reopen_project(&mut self) -> Result<Option<ProjectRestore>, String> {
-        let target = PathBuf::from(self.project_path.trim());
-        let loaded = PreviewProject::load_safe(&target).map_err(|e| e.to_string())?;
-        self.draft_project = Some(loaded.project.clone());
-        Ok(Some(ProjectRestore {
-            project_name: loaded.project.name.clone(),
-            source_path: Some(loaded.resolved_source_path),
-            graph_nodes: Vec::new(),
-            active_field: Some((
-                loaded.project.display_association,
-                loaded.project.display_field.clone(),
-            )),
-            vector_display: crate::render::VectorDisplay::Magnitude,
-            colormap: crate::render::ColorMap::Viridis,
-            representation: crate::render::RepresentationMode::SurfaceWithEdges,
-            show_velocity_glyphs: false,
-            render_quality: from_core_quality(loaded.project.quality),
-            camera: None,
-            requested_time: loaded.project.selected_time,
-            layout_preset: None,
-            theme: None,
-        }))
-    }
-
-    fn export_exact(&mut self, ctx: &HookContext<'_>) -> Result<String, String> {
-        let Some(outputs) = ctx.workflow_outputs else {
-            return Err("Run the shared workflow before exporting".to_string());
-        };
-        let Some(project) = ctx.workflow_project else {
-            return Err("No active PreviewProject available for export provenance".to_string());
-        };
-        let Some(source) = ctx.opened_source else {
-            return Err("No opened source available for export provenance".to_string());
-        };
-        let req = self.build_export_request(&outputs.output.history.field_name);
-        if let Some(dir) = Path::new(self.export_dir.trim()).to_str()
-            && !dir.is_empty()
-        {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        let token = CancellationToken::default();
-        let artifacts = run_export_bundle(&outputs.output, project, source.sha256(), &req, &token)
-            .map_err(|e| e.to_string())?;
-        Ok(format!(
-            "Exported {} verified exact artifact(s) to {}",
-            artifacts.len(),
-            self.export_dir
-        ))
+    fn reset_draft(&mut self) {
+        self.draft_project = None;
+        self.synced_source_sha = None;
     }
 
     fn default_export_request(&self, ctx: &HookContext<'_>) -> Option<ExportRequest> {
@@ -636,15 +676,17 @@ fn draw_history_chart(
     history: &PointScalarHistory,
     displayed_time: Option<f64>,
 ) -> Option<f64> {
-    let desired = egui::vec2(ui.available_width().max(260.0), 210.0);
+    let width = ui.available_width().max(1.0);
+    let desired = egui::vec2(width, if width < 740.0 { 142.0 } else { 210.0 });
     let (outer, resp) = ui.allocate_exact_size(desired, egui::Sense::click());
     let painter = ui.painter_at(outer);
 
-    painter.rect_filled(outer, 4.0, egui::Color32::from_rgb(20, 24, 32));
+    let palette = Palette::for_ui(ui);
+    painter.rect_filled(outer, Metrics::CORNER, palette.field);
     painter.rect_stroke(
         outer,
-        4.0,
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(65, 75, 92)),
+        Metrics::CORNER,
+        egui::Stroke::new(Metrics::DIVIDER, palette.divider),
         egui::StrokeKind::Inside,
     );
 
@@ -674,12 +716,12 @@ fn draw_history_chart(
     };
 
     // Axes and grid
-    let axis_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(110, 122, 142));
+    let axis_stroke = egui::Stroke::new(1.0, palette.edge);
     painter.line_segment([plot.left_bottom(), plot.right_bottom()], axis_stroke);
     painter.line_segment([plot.left_bottom(), plot.left_top()], axis_stroke);
 
-    let font = egui::FontId::monospace(10.0);
-    let label_color = egui::Color32::from_rgb(190, 200, 215);
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    let label_color = palette.secondary;
     painter.text(
         egui::pos2(outer.left() + 4.0, plot.top()),
         egui::Align2::LEFT_TOP,
@@ -714,7 +756,7 @@ fn draw_history_chart(
         let cx = to_screen(disp_t, v_min).x;
         painter.line_segment(
             [egui::pos2(cx, plot.top()), egui::pos2(cx, plot.bottom())],
-            egui::Stroke::new(1.5, egui::Color32::from_rgb(245, 195, 70)),
+            egui::Stroke::new(1.5, palette.accent),
         );
     }
 
@@ -727,16 +769,12 @@ fn draw_history_chart(
     if pts.len() >= 2 {
         painter.add(egui::Shape::line(
             pts.clone(),
-            egui::Stroke::new(2.0, egui::Color32::from_rgb(80, 205, 245)),
+            egui::Stroke::new(2.0, palette.ink),
         ));
     }
     for (s, pos) in history.samples.iter().zip(pts.iter()) {
         let is_cur = displayed_time.is_some_and(|t| (t - s.time).abs() < 1e-9);
-        let color = if is_cur {
-            egui::Color32::from_rgb(255, 205, 75)
-        } else {
-            egui::Color32::from_rgb(110, 230, 155)
-        };
+        let color = if is_cur { palette.accent } else { palette.ink };
         painter.circle_filled(*pos, if is_cur { 5.0 } else { 3.5 }, color);
     }
 

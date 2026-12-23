@@ -3,19 +3,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use thiserror::Error;
 
 use crate::Association;
+use crate::sidecar::{was_replaced, write_atomic};
 use crate::vtk_series::{SeriesError, catalog_vtu_series};
 
 /// Current Phase 03 minimal project manifest schema version.
 pub const PROJECT_SCHEMA_VERSION: u32 = 1;
-
-static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Execution / display quality label preserved explicitly in project state and exports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,6 +160,8 @@ pub enum ProjectError {
         #[source]
         source: std::io::Error,
     },
+    #[error("{0}")]
+    ReplacedNotSynced(std::io::Error),
     #[error("malformed project JSON at byte {offset}: {reason}")]
     JsonSyntax { offset: usize, reason: String },
     #[error("unsupported project schema version {actual}; expected {expected}")]
@@ -449,48 +449,16 @@ impl PreviewProject {
         let owned = self.to_core_json()?;
         let extensions = self.extensions_to_save(dest)?;
         let json = merge_manifest(JsonValue::Object(extensions), &owned)?;
-        let parent = dest
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        if !parent.exists() {
-            fs::create_dir_all(parent).map_err(|source| ProjectError::Io {
-                path: parent.to_path_buf(),
-                source,
-            })?;
-        }
-        let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let file_name = dest
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("project.isogaze.json");
-        let temp_path = parent.join(format!(
-            ".{file_name}.isogaze.tmp.{}.{seq}",
-            std::process::id()
-        ));
-
-        let write_result = (|| -> Result<(), std::io::Error> {
-            let mut file = File::create(&temp_path)?;
-            file.write_all(json.as_bytes())?;
-            file.sync_all()?;
-            Ok(())
-        })();
-        if let Err(source) = write_result {
-            let _ = fs::remove_file(&temp_path);
-            return Err(ProjectError::Io {
-                path: temp_path,
-                source,
-            });
-        }
-
-        if let Err(source) = fs::rename(&temp_path, dest) {
-            let _ = fs::remove_file(&temp_path);
-            return Err(ProjectError::Io {
-                path: dest.to_path_buf(),
-                source,
-            });
-        }
-        Ok(())
+        write_atomic(dest, json.as_bytes()).map_err(|source| {
+            if was_replaced(&source) {
+                ProjectError::ReplacedNotSynced(source)
+            } else {
+                ProjectError::Io {
+                    path: dest.to_path_buf(),
+                    source,
+                }
+            }
+        })
     }
 
     fn extensions_to_save(&self, dest: &Path) -> Result<BTreeMap<String, JsonValue>, ProjectError> {
@@ -591,6 +559,12 @@ impl PreviewProject {
 }
 
 impl LoadedProject {
+    pub fn with_opened_source(mut self, sha256: &str) -> Self {
+        self.observed_source_sha256 = sha256.to_owned();
+        self.source_fingerprint_matches = sha256 == self.project.source_sha256;
+        self
+    }
+
     /// Enforces that the resolved source still matches the SHA-256 recorded in the project.
     pub fn verify_source_fingerprint(&self) -> Result<(), ProjectError> {
         if self.source_fingerprint_matches {

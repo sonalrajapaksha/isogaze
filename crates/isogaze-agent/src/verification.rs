@@ -1,6 +1,9 @@
 use std::{fs::File, io::Read, path::Path};
 
-use isogaze_core::{admission::ProductBudgets, graph::CancellationToken, resources::Resources};
+use isogaze_core::{
+    admission::ProductBudgets, graph::CancellationToken, project_lock::ProjectLockError,
+    resources::Resources,
+};
 use isogaze_verify::{ReportError, VerificationReport, VerificationRequest};
 use serde_json::Value;
 
@@ -8,13 +11,18 @@ use crate::{ErrorCode, ToolError, scope::ScopedProject, service::MAX_RESPONSE_BY
 
 const MAX_INPUT_BYTES: u64 = 16 * 1024 * 1024;
 
+pub(crate) struct Verified {
+    pub report: Value,
+    pub not_stored: Option<String>,
+}
+
 pub(crate) fn run(
     project: &ScopedProject,
     path: &Path,
     budget: &ProductBudgets,
     token: &CancellationToken,
-) -> Result<Value, ToolError> {
-    let loaded = project.verification_project()?;
+) -> Result<Verified, ToolError> {
+    project.verification_project()?;
     let file = File::open(path).map_err(ToolError::io)?;
     let length = file.metadata().map_err(ToolError::io)?.len();
     if length > MAX_INPUT_BYTES {
@@ -72,8 +80,20 @@ pub(crate) fn run(
             "Verification cancelled before storing the report",
         ));
     }
-    report.store_project(loaded).map_err(report_error)?;
-    Ok(data)
+    let not_stored = match project.wait_for_lock(token) {
+        Ok(lock) => {
+            project.store_verification_report(&lock, &report)?;
+            None
+        }
+        Err(error @ ProjectLockError::Locked { .. }) => Some(format!(
+            "This report was not stored in the project, and verify_report does not return it: {error}"
+        )),
+        Err(error) => return Err(ToolError::new(ErrorCode::ToolFailed, error.to_string())),
+    };
+    Ok(Verified {
+        report: data,
+        not_stored,
+    })
 }
 
 pub(crate) fn read(project: &ScopedProject) -> Result<Value, ToolError> {
@@ -89,7 +109,7 @@ pub(crate) fn read(project: &ScopedProject) -> Result<Value, ToolError> {
         .map_err(|error| ToolError::new(ErrorCode::ToolFailed, error.to_string()))
 }
 
-fn report_error(error: ReportError) -> ToolError {
+pub(crate) fn report_error(error: ReportError) -> ToolError {
     match error {
         ReportError::SourceMismatch => ToolError::new(ErrorCode::SourceChanged, error.to_string()),
         ReportError::Project(error) => ToolError::project(error),

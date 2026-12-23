@@ -7,7 +7,9 @@
 //! - Immediate cancel acknowledgement (`CancelRequested`) independent of worker drain.
 //! - Prior committed output and export destinations preserved unchanged on cancel or failure.
 
-use std::path::PathBuf;
+use std::collections::BTreeSet;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
     mpsc::{self, Receiver, Sender},
@@ -33,14 +35,26 @@ use isogaze_core::{
     vtk_multiblock::{MultiblockCatalog, MultiblockError},
     vtk_series::{SourceGeneration, TimeSeries, catalog_vtu_series},
     workflow::{
-        OpenedSource, WorkflowError, WorkflowOutputs, build_workflow_graph, execute_workflow,
-        open_source,
+        OpenedSource, WorkflowError, WorkflowOutputs, build_workflow_graph,
+        default_project_for_source, execute_workflow, open_source,
     },
 };
 
+use isogaze_pipeline::{ProjectEvidence, Proposal};
+
+use crate::comparison_panel::{ComparisonSlot, IterationSnapshot};
 use crate::hooks::ExportRequest;
 use crate::native_open::{SourceKind, classify_source_path};
+use crate::project_persistence::{
+    AutosaveRefusal, Draft, ProjectFile, ProjectHealth, SaveError, SaveRequest, SavedProject,
+    autosave_project, delete_autosave, inspect_health, recover_project, save_project,
+};
+use crate::project_review::{
+    EngineerDecision, LoadedProposals, ReviewedProject, UnreadableProject, decide_proposal,
+    load_proposals, review_project,
+};
 use crate::render::RenderQuality;
+use crate::session::{Arrival, FromSession, SessionId, Sessions};
 use crate::workflow_bridge::{from_core_quality, run_export_bundle};
 
 /// Explicit import/compute/export pipeline stages surfaced in the Tasks drawer.
@@ -135,6 +149,7 @@ pub enum JobEvent {
         path: PathBuf,
         kind: SourceKind,
         opened_source: Option<Arc<OpenedSource>>,
+        default_project: Option<Box<PreviewProject>>,
         dataset: Arc<Dataset>,
         time_series: Option<Arc<TimeSeries>>,
         admission: Option<Arc<SourceAdmission>>,
@@ -150,6 +165,7 @@ pub enum JobEvent {
     WorkflowCommitted {
         job_id: u64,
         project: Box<PreviewProject>,
+        read_sha256: String,
         snapshot: PublishedSnapshot<WorkflowOutputs>,
         quality: RenderQuality,
         time_frame: Option<(usize, u64)>,
@@ -157,6 +173,52 @@ pub enum JobEvent {
     ExportCompleted {
         job_id: u64,
         artifacts: Vec<ExportArtifact>,
+    },
+    ProjectReviewed {
+        job_id: u64,
+        project_path: PathBuf,
+        result: Box<Result<ReviewedProject, UnreadableProject>>,
+    },
+    ComparisonIterationLoaded {
+        job_id: u64,
+        iteration: Box<IterationSnapshot>,
+        evidence: Arc<ProjectEvidence>,
+    },
+    ProposalsLoaded {
+        job_id: u64,
+        project_path: PathBuf,
+        result: Result<LoadedProposals, String>,
+    },
+    ProposalDecided {
+        job_id: u64,
+        project_path: PathBuf,
+        result: Result<String, String>,
+    },
+    ProjectSaved {
+        job_id: u64,
+        result: Box<Result<SavedProject, SaveError>>,
+    },
+    Autosaved {
+        job_id: u64,
+        project_path: PathBuf,
+        result: Result<u64, AutosaveRefusal>,
+    },
+    AutosaveDeleted {
+        job_id: u64,
+        result: Result<(), AutosaveRefusal>,
+    },
+    HealthInspected {
+        job_id: u64,
+        health: Box<ProjectHealth>,
+    },
+    RecentSourcesChecked {
+        job_id: u64,
+        missing: Vec<PathBuf>,
+    },
+    ProjectRecovered {
+        job_id: u64,
+        project_path: PathBuf,
+        result: Result<String, String>,
     },
     Cancelled {
         job_id: u64,
@@ -205,12 +267,42 @@ enum WorkerCommand {
         cancellation: CancellationToken,
         artificial_delay: Duration,
     },
+    Project {
+        job_id: u64,
+        task: Box<dyn FnOnce(u64) -> JobEvent + Send>,
+    },
+}
+
+impl WorkerCommand {
+    fn identity(&self) -> (u64, u64) {
+        match self {
+            Self::OpenSource {
+                job_id, revision, ..
+            }
+            | Self::RunExport {
+                job_id, revision, ..
+            } => (*job_id, *revision),
+            Self::RunGraph { job_id, graph, .. } => (*job_id, graph.revision),
+            Self::RunWorkflow { job_id, ticket, .. } => (*job_id, ticket.revision()),
+            Self::Project { job_id, .. } => (*job_id, 0),
+        }
+    }
+}
+
+fn panic_text(panic: &(dyn std::any::Any + Send)) -> &str {
+    panic
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| panic.downcast_ref::<&str>().copied())
+        .unwrap_or("no details")
 }
 
 /// Bounded worker coordinator owning `PublicationSink` instances and job history.
 pub struct JobManager {
-    submitter: isogaze_core::graph::JobSubmitter<WorkerCommand>,
-    event_rx: Receiver<JobEvent>,
+    submitter: isogaze_core::graph::JobSubmitter<(SessionId, WorkerCommand)>,
+    event_rx: Receiver<FromSession<JobEvent>>,
+    sessions: Sessions,
+    exports: BTreeSet<u64>,
     sink: Arc<PublicationSink<GraphOutputs>>,
     workflow_sink: Arc<PublicationSink<WorkflowOutputs>>,
     active_cancellation: Option<(u64, CancellationToken)>,
@@ -233,7 +325,8 @@ impl JobManager {
         queue_capacity: usize,
         budgets: Result<Arc<ProductBudgets>, String>,
     ) -> Result<Self, SubmitError> {
-        let (submitter, receiver) = bounded_job_queue::<WorkerCommand>(queue_capacity)?;
+        let (submitter, receiver) =
+            bounded_job_queue::<(SessionId, WorkerCommand)>(queue_capacity)?;
         let (event_tx, event_rx) = mpsc::channel();
         let sink = Arc::new(PublicationSink::<GraphOutputs>::new());
         let workflow_sink = Arc::new(PublicationSink::<WorkflowOutputs>::new());
@@ -248,6 +341,8 @@ impl JobManager {
         Ok(Self {
             submitter,
             event_rx,
+            sessions: Sessions::default(),
+            exports: BTreeSet::new(),
             sink,
             workflow_sink,
             active_cancellation: None,
@@ -294,15 +389,57 @@ impl JobManager {
         self.records.iter().rev().find(|r| r.state.is_active())
     }
 
+    fn submit(&self, command: WorkerCommand) -> Result<(), SubmitError> {
+        self.submitter
+            .try_submit((self.sessions.current(), command))
+    }
+
+    pub fn is_opening(&self) -> bool {
+        self.sessions.is_opening()
+    }
+
+    pub fn show_opening(&mut self) {
+        self.sessions.show_opening();
+    }
+
+    pub fn give_up_opening(&mut self) {
+        self.sessions.give_up_opening();
+    }
+
+    pub fn label(&self, job_id: u64) -> Option<&str> {
+        self.records
+            .iter()
+            .find(|record| record.id == job_id)
+            .map(|record| record.label.as_str())
+    }
+
+    pub fn session(&self) -> SessionId {
+        self.sessions.current()
+    }
+
+    pub fn is_export(&self, job_id: u64) -> bool {
+        self.exports.contains(&job_id)
+    }
+
+    pub fn active_exports(&self) -> impl Iterator<Item = u64> {
+        self.exports
+            .iter()
+            .copied()
+            .filter(|job_id| self.is_active(*job_id))
+    }
+
+    pub fn is_active(&self, job_id: u64) -> bool {
+        self.records
+            .iter()
+            .any(|record| record.id == job_id && record.state.is_active())
+    }
+
     /// Submits an async source open job (`.vtu` catalog+payload or `.pvd` series).
     pub fn submit_open_source(
         &mut self,
         path: PathBuf,
         artificial_delay: Duration,
     ) -> Result<u64, SubmitError> {
-        if let Some((_, prev_token)) = self.active_cancellation.take() {
-            prev_token.cancel();
-        }
         let job_id = self.next_job_id;
         self.next_job_id += 1;
         let cancellation = CancellationToken::default();
@@ -321,8 +458,12 @@ impl JobManager {
             artificial_delay,
             budgets: self.budgets.clone(),
         };
-        self.submitter.try_submit(cmd)?;
-        self.active_cancellation = Some((job_id, cancellation));
+        let session = self.sessions.reserve();
+        self.submitter.try_submit((session, cmd))?;
+        self.sessions.expect(session);
+        if let Some((_, previous)) = self.active_cancellation.replace((job_id, cancellation)) {
+            previous.cancel();
+        }
         self.push_record(JobRecord {
             id: job_id,
             label,
@@ -367,7 +508,7 @@ impl JobManager {
             time_frame,
             artificial_delay,
         };
-        if let Err(err) = self.submitter.try_submit(cmd) {
+        if let Err(err) = self.submit(cmd) {
             cancellation.cancel();
             return Err(err.to_string());
         }
@@ -429,7 +570,7 @@ impl JobManager {
             time_frame,
             artificial_delay,
         };
-        if let Err(err) = self.submitter.try_submit(cmd) {
+        if let Err(err) = self.submit(cmd) {
             cancellation.cancel();
             return Err(err.to_string());
         }
@@ -476,7 +617,8 @@ impl JobManager {
             cancellation: cancellation.clone(),
             artificial_delay,
         };
-        self.submitter.try_submit(cmd).map_err(|e| e.to_string())?;
+        self.submit(cmd).map_err(|e| e.to_string())?;
+        self.exports.insert(job_id);
         self.active_cancellation = Some((job_id, cancellation));
         self.push_record(JobRecord {
             id: job_id,
@@ -492,6 +634,163 @@ impl JobManager {
             bytes_decoded: None,
         });
         Ok(job_id)
+    }
+
+    pub(crate) fn submit_project_task(
+        &mut self,
+        label: String,
+        task: impl FnOnce(u64) -> JobEvent + Send + 'static,
+    ) -> Result<u64, String> {
+        let job_id = self.next_job_id;
+        self.next_job_id += 1;
+        self.submit(WorkerCommand::Project {
+            job_id,
+            task: Box::new(task),
+        })
+        .map_err(|error| error.to_string())?;
+        self.push_record(JobRecord {
+            id: job_id,
+            label,
+            revision: self.authoritative_revision(),
+            quality: RenderQuality::Exact,
+            state: JobState::Queued,
+            queued_at: Instant::now(),
+            started_at: None,
+            finished_at: None,
+            queue_delay_ms: None,
+            elapsed_ms: None,
+            bytes_decoded: None,
+        });
+        Ok(job_id)
+    }
+
+    pub fn submit_review_project(&mut self, project_path: PathBuf) -> Result<u64, String> {
+        self.submit_project_task(format!("Inspect {}", file_name(&project_path)), |job_id| {
+            JobEvent::ProjectReviewed {
+                job_id,
+                result: Box::new(review_project(&project_path)),
+                project_path,
+            }
+        })
+    }
+
+    pub fn submit_load_comparison_iteration(
+        &mut self,
+        slot: ComparisonSlot,
+        project_path: PathBuf,
+    ) -> Result<u64, String> {
+        let label = format!("Load {} ({})", slot.label(), file_name(&project_path));
+        self.submit_project_task(label, |job_id| {
+            let (iteration, evidence) = match review_project(&project_path) {
+                Ok(project) => {
+                    let evidence = Arc::clone(&project.evidence);
+                    (project.into(), evidence)
+                }
+                Err(UnreadableProject { error, evidence }) => {
+                    (IterationSnapshot::unreadable(project_path, error), evidence)
+                }
+            };
+            JobEvent::ComparisonIterationLoaded {
+                job_id,
+                iteration: Box::new(iteration),
+                evidence,
+            }
+        })
+    }
+
+    pub fn submit_load_proposals(&mut self, project_path: PathBuf) -> Result<u64, String> {
+        self.submit_project_task(
+            format!("Proposals {}", file_name(&project_path)),
+            |job_id| JobEvent::ProposalsLoaded {
+                job_id,
+                result: load_proposals(&project_path),
+                project_path,
+            },
+        )
+    }
+
+    pub fn submit_decide_proposal(
+        &mut self,
+        project_path: PathBuf,
+        proposal: Proposal,
+        engineer: String,
+        decision: EngineerDecision,
+    ) -> Result<u64, String> {
+        let action = match decision {
+            EngineerDecision::Approve { .. } => "Approve",
+            EngineerDecision::Reject { .. } => "Reject",
+        };
+        self.submit_project_task(format!("{action} {}", proposal.id), move |job_id| {
+            JobEvent::ProposalDecided {
+                job_id,
+                result: decide_proposal(&project_path, &proposal, &engineer, &decision),
+                project_path,
+            }
+        })
+    }
+
+    pub fn submit_save_project(&mut self, request: SaveRequest) -> Result<u64, String> {
+        self.submit_project_task(format!("Save {}", file_name(&request.path)), |job_id| {
+            JobEvent::ProjectSaved {
+                job_id,
+                result: Box::new(save_project(request)),
+            }
+        })
+    }
+
+    pub fn submit_autosave(
+        &mut self,
+        file: ProjectFile,
+        draft: Draft,
+        own: Option<u64>,
+    ) -> Result<u64, String> {
+        let label = format!("Autosave {}", file_name(&file.path));
+        self.submit_project_task(label, move |job_id| JobEvent::Autosaved {
+            job_id,
+            result: autosave_project(&file, draft, own),
+            project_path: file.path,
+        })
+    }
+
+    pub fn submit_delete_autosave(
+        &mut self,
+        project_path: PathBuf,
+        saved_at_ms: u64,
+    ) -> Result<u64, String> {
+        let label = format!("Delete autosave of {}", file_name(&project_path));
+        self.submit_project_task(label, move |job_id| JobEvent::AutosaveDeleted {
+            job_id,
+            result: delete_autosave(&project_path, saved_at_ms),
+        })
+    }
+
+    pub fn submit_inspect_health(&mut self, project_path: PathBuf) -> Result<u64, String> {
+        self.submit_project_task(
+            format!("Check {}", file_name(&project_path)),
+            move |job_id| JobEvent::HealthInspected {
+                job_id,
+                health: Box::new(inspect_health(&project_path)),
+            },
+        )
+    }
+
+    pub fn submit_check_recent(&mut self, paths: Vec<PathBuf>) -> Result<u64, String> {
+        self.submit_project_task("Check recent files".into(), |job_id| {
+            JobEvent::RecentSourcesChecked {
+                job_id,
+                missing: paths.into_iter().filter(|path| !path.is_file()).collect(),
+            }
+        })
+    }
+
+    pub fn submit_recover_project(&mut self, project_path: PathBuf) -> Result<u64, String> {
+        self.submit_project_task(format!("Recover {}", file_name(&project_path)), |job_id| {
+            JobEvent::ProjectRecovered {
+                job_id,
+                result: recover_project(&project_path),
+                project_path,
+            }
+        })
     }
 
     /// Requests cancellation of the currently active job, acknowledging immediately.
@@ -515,53 +814,80 @@ impl JobManager {
         acked
     }
 
-    /// Drains all pending worker events, updating [`JobRecord`] timings and terminal states.
-    pub fn poll_events(&mut self) -> Vec<JobEvent> {
-        let mut events = Vec::new();
-        while let Ok(ev) = self.event_rx.try_recv() {
-            match &ev {
-                JobEvent::Stage { job_id, stage } => {
-                    if let Some(rec) = self.records.iter_mut().find(|r| r.id == *job_id)
-                        && rec.state.is_active()
-                    {
-                        if rec.started_at.is_none() {
-                            let now = Instant::now();
-                            rec.started_at = Some(now);
-                            rec.queue_delay_ms =
-                                Some(now.duration_since(rec.queued_at).as_secs_f64() * 1000.0);
-                        }
-                        rec.state = match rec.state {
-                            JobState::CancelRequested { .. } => {
-                                JobState::CancelRequested { stage: *stage }
-                            }
-                            _ => JobState::Running { stage: *stage },
-                        };
+    pub fn next_event(&mut self) -> Option<Arrival<JobEvent>> {
+        let arrival = self.sessions.receive(self.event_rx.try_recv().ok()?);
+        let (Arrival::Current(event) | Arrival::Opening(event) | Arrival::Late(event)) = &arrival;
+        self.record_event(event);
+        Some(arrival)
+    }
+
+    fn record_event(&mut self, event: &JobEvent) {
+        match event {
+            JobEvent::Stage { job_id, stage } => {
+                if let Some(rec) = self.records.iter_mut().find(|r| r.id == *job_id)
+                    && rec.state.is_active()
+                {
+                    if rec.started_at.is_none() {
+                        let now = Instant::now();
+                        rec.started_at = Some(now);
+                        rec.queue_delay_ms =
+                            Some(now.duration_since(rec.queued_at).as_secs_f64() * 1000.0);
                     }
+                    rec.state = match rec.state {
+                        JobState::CancelRequested { .. } => {
+                            JobState::CancelRequested { stage: *stage }
+                        }
+                        _ => JobState::Running { stage: *stage },
+                    };
                 }
-                JobEvent::SourceLoaded {
-                    job_id, bytes_read, ..
-                } => {
-                    self.finish_record(*job_id, JobState::Completed, Some(*bytes_read));
-                }
-                JobEvent::GraphCommitted { job_id, .. }
-                | JobEvent::WorkflowCommitted { job_id, .. } => {
-                    self.finish_record(*job_id, JobState::Completed, None);
-                }
-                JobEvent::ExportCompleted { job_id, artifacts } => {
-                    let bytes: u64 = artifacts.iter().map(|a| a.bytes as u64).sum();
-                    self.finish_record(*job_id, JobState::Completed, Some(bytes));
-                }
-                JobEvent::Cancelled { job_id, .. } => {
-                    self.finish_record(*job_id, JobState::Cancelled, None);
-                }
-                JobEvent::Failed { job_id, error, .. } => {
-                    self.finish_record(*job_id, JobState::Failed(error.clone()), None);
-                }
-                JobEvent::CatalogDiscovered { .. } => {}
             }
-            events.push(ev);
+            JobEvent::SourceLoaded {
+                job_id, bytes_read, ..
+            } => {
+                self.finish_record(*job_id, JobState::Completed, Some(*bytes_read));
+            }
+            JobEvent::GraphCommitted { job_id, .. }
+            | JobEvent::WorkflowCommitted { job_id, .. } => {
+                self.finish_record(*job_id, JobState::Completed, None);
+            }
+            JobEvent::ExportCompleted { job_id, artifacts } => {
+                let bytes: u64 = artifacts.iter().map(|a| a.bytes as u64).sum();
+                self.finish_record(*job_id, JobState::Completed, Some(bytes));
+            }
+            JobEvent::ProjectReviewed { job_id, result, .. } => {
+                self.finish_record(*job_id, outcome(result), None);
+            }
+            JobEvent::ComparisonIterationLoaded { job_id, .. } => {
+                self.finish_record(*job_id, JobState::Completed, None);
+            }
+            JobEvent::ProposalsLoaded { job_id, result, .. } => {
+                self.finish_record(*job_id, outcome(result), None);
+            }
+            JobEvent::ProposalDecided { job_id, result, .. }
+            | JobEvent::ProjectRecovered { job_id, result, .. } => {
+                self.finish_record(*job_id, outcome(result), None);
+            }
+            JobEvent::ProjectSaved { job_id, result } => {
+                self.finish_record(*job_id, outcome(result), None);
+            }
+            JobEvent::Autosaved { job_id, result, .. } => {
+                self.finish_record(*job_id, outcome(result), None);
+            }
+            JobEvent::AutosaveDeleted { job_id, result } => {
+                self.finish_record(*job_id, outcome(result), None);
+            }
+            JobEvent::HealthInspected { job_id, .. }
+            | JobEvent::RecentSourcesChecked { job_id, .. } => {
+                self.finish_record(*job_id, JobState::Completed, None);
+            }
+            JobEvent::Cancelled { job_id, .. } => {
+                self.finish_record(*job_id, JobState::Cancelled, None);
+            }
+            JobEvent::Failed { job_id, error, .. } => {
+                self.finish_record(*job_id, JobState::Failed(error.clone()), None);
+            }
+            JobEvent::CatalogDiscovered { .. } => {}
         }
-        events
     }
 
     fn push_record(&mut self, record: JobRecord) {
@@ -592,6 +918,18 @@ impl JobManager {
             rec.state = terminal;
         }
     }
+}
+
+fn outcome<T, E: ToString>(result: &Result<T, E>) -> JobState {
+    match result {
+        Ok(_) => JobState::Completed,
+        Err(error) => JobState::Failed(error.to_string()),
+    }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(|| "project".into(), |name| name.to_string_lossy().into())
 }
 
 fn catalog_from_dataset(dataset: &Dataset) -> VtuCatalog {
@@ -637,15 +975,45 @@ fn sleep_cancellable(duration: Duration, cancel: &CancellationToken) -> bool {
     !cancel.is_cancelled()
 }
 
+struct SessionEvents<'a> {
+    session: SessionId,
+    sender: &'a Sender<FromSession<JobEvent>>,
+}
+
+impl SessionEvents<'_> {
+    fn send(&self, event: JobEvent) {
+        let _ = self.sender.send(FromSession::new(self.session, event));
+    }
+}
+
 fn worker_loop(
-    receiver: isogaze_core::graph::JobReceiver<WorkerCommand>,
-    event_tx: Sender<JobEvent>,
+    receiver: isogaze_core::graph::JobReceiver<(SessionId, WorkerCommand)>,
+    event_tx: Sender<FromSession<JobEvent>>,
     sink: Arc<PublicationSink<GraphOutputs>>,
     workflow_sink: Arc<PublicationSink<WorkflowOutputs>>,
 ) {
     loop {
         match receiver.try_receive() {
-            Ok(cmd) => handle_command(cmd, &event_tx, &sink, &workflow_sink),
+            Ok((session, command)) => {
+                let events = SessionEvents {
+                    session,
+                    sender: &event_tx,
+                };
+                let (job_id, revision) = command.identity();
+                let finished = catch_unwind(AssertUnwindSafe(|| {
+                    handle_command(command, &events, &sink, &workflow_sink);
+                }));
+                if let Err(panic) = finished {
+                    events.send(JobEvent::Failed {
+                        job_id,
+                        revision,
+                        error: format!(
+                            "Isogaze stopped this job because of an internal error: {}",
+                            panic_text(panic.as_ref())
+                        ),
+                    });
+                }
+            }
             Err(mpsc::TryRecvError::Empty) => thread::sleep(Duration::from_millis(4)),
             Err(mpsc::TryRecvError::Disconnected) => break,
         }
@@ -654,7 +1022,7 @@ fn worker_loop(
 
 fn handle_command(
     cmd: WorkerCommand,
-    event_tx: &Sender<JobEvent>,
+    event_tx: &SessionEvents,
     sink: &Arc<PublicationSink<GraphOutputs>>,
     workflow_sink: &Arc<PublicationSink<WorkflowOutputs>>,
 ) {
@@ -668,13 +1036,13 @@ fn handle_command(
             budgets,
         } => {
             if cancellation.is_cancelled() {
-                let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                event_tx.send(JobEvent::Cancelled { job_id, revision });
                 return;
             }
             let budgets = match budgets {
                 Ok(budgets) => budgets,
                 Err(error) => {
-                    let _ = event_tx.send(JobEvent::Failed {
+                    event_tx.send(JobEvent::Failed {
                         job_id,
                         revision,
                         error: format!("refused: resource budgets are unavailable: {error}"),
@@ -685,7 +1053,7 @@ fn handle_command(
             let kind = match classify_source_path(&path) {
                 Ok(kind) => kind,
                 Err(err) => {
-                    let _ = event_tx.send(JobEvent::Failed {
+                    event_tx.send(JobEvent::Failed {
                         job_id,
                         revision,
                         error: err,
@@ -693,12 +1061,12 @@ fn handle_command(
                     return;
                 }
             };
-            let _ = event_tx.send(JobEvent::Stage {
+            event_tx.send(JobEvent::Stage {
                 job_id,
                 stage: JobStage::Indexing,
             });
             if !sleep_cancellable(artificial_delay / 2, &cancellation) {
-                let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                event_tx.send(JobEvent::Cancelled { job_id, revision });
                 return;
             }
 
@@ -711,7 +1079,7 @@ fn handle_command(
                     let admission = match admitted {
                         Ok(admission) => admission,
                         Err(error) => {
-                            let _ = event_tx.send(JobEvent::Failed {
+                            event_tx.send(JobEvent::Failed {
                                 job_id,
                                 revision,
                                 error: error.to_string(),
@@ -728,14 +1096,14 @@ fn handle_command(
                     };
                     match catalog_res {
                         Ok(catalog) => {
-                            let _ = event_tx.send(JobEvent::CatalogDiscovered {
+                            event_tx.send(JobEvent::CatalogDiscovered {
                                 job_id,
                                 path: path.clone(),
                                 catalog,
                             });
                         }
                         Err(error) => {
-                            let _ = event_tx.send(JobEvent::Failed {
+                            event_tx.send(JobEvent::Failed {
                                 job_id,
                                 revision,
                                 error,
@@ -744,12 +1112,12 @@ fn handle_command(
                         }
                     }
 
-                    let _ = event_tx.send(JobEvent::Stage {
+                    event_tx.send(JobEvent::Stage {
                         job_id,
                         stage: JobStage::Decoding,
                     });
                     if !sleep_cancellable(artificial_delay / 2, &cancellation) {
-                        let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                        event_tx.send(JobEvent::Cancelled { job_id, revision });
                         return;
                     }
 
@@ -757,7 +1125,7 @@ fn handle_command(
                     match open_source(&path) {
                         Ok(opened) => {
                             if cancellation.is_cancelled() {
-                                let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                                event_tx.send(JobEvent::Cancelled { job_id, revision });
                                 return;
                             }
                             let dataset = opened
@@ -769,11 +1137,16 @@ fn handle_command(
                                 }
                                 OpenedSource::Static { .. } => None,
                             };
-                            let _ = event_tx.send(JobEvent::SourceLoaded {
+                            let default_project = default_project_for_source(
+                                &opened,
+                                path.with_file_name("isogaze-desktop-preview.isogaze.json"),
+                            );
+                            event_tx.send(JobEvent::SourceLoaded {
                                 job_id,
                                 path,
                                 kind,
                                 opened_source: Some(Arc::new(opened)),
+                                default_project: default_project.ok().map(Box::new),
                                 dataset,
                                 time_series,
                                 admission: Some(Arc::new(admission)),
@@ -781,7 +1154,7 @@ fn handle_command(
                             });
                         }
                         Err(err) => {
-                            let _ = event_tx.send(JobEvent::Failed {
+                            event_tx.send(JobEvent::Failed {
                                 job_id,
                                 revision,
                                 error: err.to_string(),
@@ -794,11 +1167,11 @@ fn handle_command(
                         match MultiblockCatalog::open_with_persistent_index(&path, &cancellation) {
                             Ok((cat, _)) => cat,
                             Err(MultiblockError::Cancelled) => {
-                                let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                                event_tx.send(JobEvent::Cancelled { job_id, revision });
                                 return;
                             }
                             Err(err) => {
-                                let _ = event_tx.send(JobEvent::Failed {
+                                event_tx.send(JobEvent::Failed {
                                     job_id,
                                     revision,
                                     error: err.to_string(),
@@ -807,19 +1180,19 @@ fn handle_command(
                             }
                         };
                     let Some(first) = catalog.block(0) else {
-                        let _ = event_tx.send(JobEvent::Failed {
+                        event_tx.send(JobEvent::Failed {
                             job_id,
                             revision,
                             error: "multiblock manifest contains no dataset leaves".to_string(),
                         });
                         return;
                     };
-                    let _ = event_tx.send(JobEvent::Stage {
+                    event_tx.send(JobEvent::Stage {
                         job_id,
                         stage: JobStage::Decoding,
                     });
                     if !sleep_cancellable(artificial_delay / 2, &cancellation) {
-                        let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                        event_tx.send(JobEvent::Cancelled { job_id, revision });
                         return;
                     }
                     let leaf_bytes = std::fs::metadata(path.with_file_name(&first.file))
@@ -835,7 +1208,7 @@ fn handle_command(
                     ) {
                         Ok(admission) => admission,
                         Err(error) => {
-                            let _ = event_tx.send(JobEvent::Failed {
+                            event_tx.send(JobEvent::Failed {
                                 job_id,
                                 revision,
                                 error: error.to_string(),
@@ -853,7 +1226,7 @@ fn handle_command(
                                 },
                                 &path.display().to_string(),
                             ) {
-                                let _ = event_tx.send(JobEvent::Failed {
+                                event_tx.send(JobEvent::Failed {
                                     job_id,
                                     revision,
                                     error: error.to_string(),
@@ -861,16 +1234,17 @@ fn handle_command(
                                 return;
                             }
                             let vtu_catalog = catalog_from_dataset(&dataset);
-                            let _ = event_tx.send(JobEvent::CatalogDiscovered {
+                            event_tx.send(JobEvent::CatalogDiscovered {
                                 job_id,
                                 path: path.clone(),
                                 catalog: vtu_catalog,
                             });
-                            let _ = event_tx.send(JobEvent::SourceLoaded {
+                            event_tx.send(JobEvent::SourceLoaded {
                                 job_id,
                                 path,
                                 kind,
                                 opened_source: None,
+                                default_project: None,
                                 dataset: Arc::new(dataset),
                                 time_series: None,
                                 admission: Some(Arc::new(admission)),
@@ -878,10 +1252,10 @@ fn handle_command(
                             });
                         }
                         Err(MultiblockError::Cancelled) => {
-                            let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                            event_tx.send(JobEvent::Cancelled { job_id, revision });
                         }
                         Err(err) => {
-                            let _ = event_tx.send(JobEvent::Failed {
+                            event_tx.send(JobEvent::Failed {
                                 job_id,
                                 revision,
                                 error: err.to_string(),
@@ -891,7 +1265,7 @@ fn handle_command(
                 }
                 SourceKind::OpenFoam | SourceKind::VtkHdf | SourceKind::Exodus => {
                     let Some(format) = AdapterFormat::detect_from_path(&path) else {
-                        let _ = event_tx.send(JobEvent::Failed {
+                        event_tx.send(JobEvent::Failed {
                             job_id,
                             revision,
                             error: format!("cannot detect adapter format for {}", path.display()),
@@ -901,7 +1275,7 @@ fn handle_command(
                     let config = match AdapterConfig::discover_default() {
                         Ok(cfg) => cfg,
                         Err(err) => {
-                            let _ = event_tx.send(JobEvent::Failed {
+                            event_tx.send(JobEvent::Failed {
                                 job_id,
                                 revision,
                                 error: err.to_string(),
@@ -913,11 +1287,11 @@ fn handle_command(
                         match inspect_adapter(&config, format.as_str(), &path, &cancellation) {
                             Ok(cat) => cat,
                             Err(AdapterError::Resource(ResourceError::Cancelled)) => {
-                                let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                                event_tx.send(JobEvent::Cancelled { job_id, revision });
                                 return;
                             }
                             Err(err) => {
-                                let _ = event_tx.send(JobEvent::Failed {
+                                event_tx.send(JobEvent::Failed {
                                     job_id,
                                     revision,
                                     error: err.to_string(),
@@ -925,12 +1299,12 @@ fn handle_command(
                                 return;
                             }
                         };
-                    let _ = event_tx.send(JobEvent::Stage {
+                    event_tx.send(JobEvent::Stage {
                         job_id,
                         stage: JobStage::Decoding,
                     });
                     if !sleep_cancellable(artificial_delay / 2, &cancellation) {
-                        let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                        event_tx.send(JobEvent::Cancelled { job_id, revision });
                         return;
                     }
                     let block = inspected.default_block.or_else(|| {
@@ -966,7 +1340,7 @@ fn handle_command(
                             ) {
                                 Ok(render) => render,
                                 Err(error) => {
-                                    let _ = event_tx.send(JobEvent::Failed {
+                                    event_tx.send(JobEvent::Failed {
                                         job_id,
                                         revision,
                                         error: error.to_string(),
@@ -975,18 +1349,19 @@ fn handle_command(
                                 }
                             };
                             let vtu_catalog = catalog_from_dataset(&result.dataset);
-                            let _ = event_tx.send(JobEvent::CatalogDiscovered {
+                            event_tx.send(JobEvent::CatalogDiscovered {
                                 job_id,
                                 path: path.clone(),
                                 catalog: vtu_catalog,
                             });
                             let bytes_read = result.output_bytes;
                             let dataset = Arc::new(result.dataset);
-                            let _ = event_tx.send(JobEvent::SourceLoaded {
+                            event_tx.send(JobEvent::SourceLoaded {
                                 job_id,
                                 path,
                                 kind,
                                 opened_source: None,
+                                default_project: None,
                                 dataset,
                                 time_series: None,
                                 admission: Some(Arc::new(render)),
@@ -994,10 +1369,10 @@ fn handle_command(
                             });
                         }
                         Err(AdapterError::Resource(ResourceError::Cancelled)) => {
-                            let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                            event_tx.send(JobEvent::Cancelled { job_id, revision });
                         }
                         Err(err) => {
-                            let _ = event_tx.send(JobEvent::Failed {
+                            event_tx.send(JobEvent::Failed {
                                 job_id,
                                 revision,
                                 error: if matches!(
@@ -1027,21 +1402,21 @@ fn handle_command(
             artificial_delay,
         } => {
             let revision = graph.revision;
-            let _ = event_tx.send(JobEvent::Stage {
+            event_tx.send(JobEvent::Stage {
                 job_id,
                 stage: JobStage::Computing,
             });
             if !sleep_cancellable(artificial_delay, ticket.cancellation()) {
-                let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                event_tx.send(JobEvent::Cancelled { job_id, revision });
                 return;
             }
             match execute_ticket_and_publish(sink, &ticket, &graph, dataset) {
                 Ok(snapshot) => {
-                    let _ = event_tx.send(JobEvent::Stage {
+                    event_tx.send(JobEvent::Stage {
                         job_id,
                         stage: JobStage::Uploading,
                     });
-                    let _ = event_tx.send(JobEvent::GraphCommitted {
+                    event_tx.send(JobEvent::GraphCommitted {
                         job_id,
                         graph,
                         snapshot,
@@ -1052,10 +1427,10 @@ fn handle_command(
                 Err(
                     PublicationError::Cancelled { .. } | PublicationError::StaleRevision { .. },
                 ) => {
-                    let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                    event_tx.send(JobEvent::Cancelled { job_id, revision });
                 }
                 Err(err) => {
-                    let _ = event_tx.send(JobEvent::Failed {
+                    event_tx.send(JobEvent::Failed {
                         job_id,
                         revision,
                         error: err.to_string(),
@@ -1073,24 +1448,25 @@ fn handle_command(
         } => {
             let revision = ticket.revision();
             let quality = from_core_quality(project.quality);
-            let _ = event_tx.send(JobEvent::Stage {
+            event_tx.send(JobEvent::Stage {
                 job_id,
                 stage: JobStage::Computing,
             });
             if !sleep_cancellable(artificial_delay, ticket.cancellation()) {
-                let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                event_tx.send(JobEvent::Cancelled { job_id, revision });
                 return;
             }
             match execute_workflow(&project, &source, revision, ticket.cancellation()) {
                 Ok(outputs) => match workflow_sink.publish_ticket(&ticket, outputs) {
                     Ok(snapshot) => {
-                        let _ = event_tx.send(JobEvent::Stage {
+                        event_tx.send(JobEvent::Stage {
                             job_id,
                             stage: JobStage::Uploading,
                         });
-                        let _ = event_tx.send(JobEvent::WorkflowCommitted {
+                        event_tx.send(JobEvent::WorkflowCommitted {
                             job_id,
                             project,
+                            read_sha256: source.sha256().to_owned(),
                             snapshot,
                             quality,
                             time_frame,
@@ -1099,10 +1475,10 @@ fn handle_command(
                     Err(
                         PublicationError::Cancelled { .. } | PublicationError::StaleRevision { .. },
                     ) => {
-                        let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                        event_tx.send(JobEvent::Cancelled { job_id, revision });
                     }
                     Err(err) => {
-                        let _ = event_tx.send(JobEvent::Failed {
+                        event_tx.send(JobEvent::Failed {
                             job_id,
                             revision,
                             error: err.to_string(),
@@ -1110,10 +1486,10 @@ fn handle_command(
                     }
                 },
                 Err(WorkflowError::Cancelled) => {
-                    let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                    event_tx.send(JobEvent::Cancelled { job_id, revision });
                 }
                 Err(err) => {
-                    let _ = event_tx.send(JobEvent::Failed {
+                    event_tx.send(JobEvent::Failed {
                         job_id,
                         revision,
                         error: err.to_string(),
@@ -1131,12 +1507,12 @@ fn handle_command(
             cancellation,
             artificial_delay,
         } => {
-            let _ = event_tx.send(JobEvent::Stage {
+            event_tx.send(JobEvent::Stage {
                 job_id,
                 stage: JobStage::Exporting,
             });
             if !sleep_cancellable(artificial_delay, &cancellation) {
-                let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                event_tx.send(JobEvent::Cancelled { job_id, revision });
                 return;
             }
             for dest in [
@@ -1152,7 +1528,7 @@ fn handle_command(
                     && !parent.as_os_str().is_empty()
                     && let Err(err) = std::fs::create_dir_all(parent)
                 {
-                    let _ = event_tx.send(JobEvent::Failed {
+                    event_tx.send(JobEvent::Failed {
                         job_id,
                         revision,
                         error: err.to_string(),
@@ -1162,19 +1538,26 @@ fn handle_command(
             }
             match run_export_bundle(&outputs, &project, &source_sha256, &request, &cancellation) {
                 Ok(artifacts) => {
-                    let _ = event_tx.send(JobEvent::ExportCompleted { job_id, artifacts });
+                    event_tx.send(JobEvent::ExportCompleted { job_id, artifacts });
                 }
                 Err(ExportError::Cancelled) => {
-                    let _ = event_tx.send(JobEvent::Cancelled { job_id, revision });
+                    event_tx.send(JobEvent::Cancelled { job_id, revision });
                 }
                 Err(err) => {
-                    let _ = event_tx.send(JobEvent::Failed {
+                    event_tx.send(JobEvent::Failed {
                         job_id,
                         revision,
                         error: err.to_string(),
                     });
                 }
             }
+        }
+        WorkerCommand::Project { job_id, task } => {
+            event_tx.send(JobEvent::Stage {
+                job_id,
+                stage: JobStage::Reading,
+            });
+            event_tx.send(task(job_id));
         }
     }
 }
@@ -1186,15 +1569,20 @@ mod tests {
         graph::{Node, NodeId, Operation},
         project::QualityMode,
         synthetic::unit_cube_pressure,
-        workflow::default_project_for_source,
     };
+
+    fn drain(manager: &mut JobManager) -> Vec<JobEvent> {
+        std::iter::from_fn(|| manager.next_event())
+            .map(|(Arrival::Current(event) | Arrival::Opening(event) | Arrival::Late(event))| event)
+            .collect()
+    }
 
     fn open_and_collect(manager: &mut JobManager, path: PathBuf) -> Vec<JobEvent> {
         manager.submit_open_source(path, Duration::ZERO).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut events = Vec::new();
         while Instant::now() < deadline {
-            events.extend(manager.poll_events());
+            events.extend(drain(manager));
             if events.iter().any(|e| {
                 matches!(
                     e,
@@ -1308,7 +1696,7 @@ mod tests {
 
         let deadline = Instant::now() + Duration::from_secs(2);
         while Instant::now() < deadline {
-            let events = manager.poll_events();
+            let events = drain(&mut manager);
             if events
                 .iter()
                 .any(|e| matches!(e, JobEvent::GraphCommitted { .. }))
@@ -1352,7 +1740,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(2);
         let mut saw_cancel = false;
         while Instant::now() < deadline {
-            for ev in manager.poll_events() {
+            for ev in drain(&mut manager) {
                 if matches!(ev, JobEvent::Cancelled { revision: 2, .. }) {
                     saw_cancel = true;
                 }
@@ -1386,8 +1774,7 @@ mod tests {
 
         let deadline = Instant::now() + Duration::from_secs(3);
         while Instant::now() < deadline {
-            if manager
-                .poll_events()
+            if drain(&mut manager)
                 .iter()
                 .any(|e| matches!(e, JobEvent::WorkflowCommitted { .. }))
             {
@@ -1416,8 +1803,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(3);
         let mut cancelled = false;
         while Instant::now() < deadline {
-            if manager
-                .poll_events()
+            if drain(&mut manager)
                 .iter()
                 .any(|e| matches!(e, JobEvent::Cancelled { revision: 2, .. }))
             {

@@ -6,9 +6,10 @@ use crate::{
 use isogaze_core::{
     graph::{CancellationToken, StageOperation},
     resources::{ContainmentPolicy, MeasuredOutcome, SupervisedOutcome, supervise_process_with_io},
+    sidecar::{open_regular, read_regular},
 };
 use std::{
-    fs::{self, File},
+    fs::{self, File, OpenOptions, TryLockError},
     io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     process::Command,
@@ -18,6 +19,25 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
+const STAGING_LOCK_FILE: &str = ".isogaze-staging.lock";
+const STAGING_OWNER_FILE: &str = ".isogaze-staging-owner";
+const STAGING_OWNER_MARKER: &str = "isogaze-staging-v1";
+const SOLVE_STAGING_PREFIX: &str = "isogaze-solve-";
+const MESH_STAGING_PREFIX: &str = "isogaze-mesh-";
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RecoveredStaging {
+    pub container_name: String,
+    pub staging_path: PathBuf,
+    pub container_removed: bool,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct StagingRecovery {
+    pub recovered: Vec<RecoveredStaging>,
+    pub in_use: Vec<PathBuf>,
+}
 
 #[derive(Debug)]
 pub struct Docker {
@@ -163,7 +183,7 @@ impl Docker {
         if let Setup::Flow(setup) = &case.setup {
             setup.require_storable_result()?;
         }
-        let staging = Staging::new(staging_root, "isogaze-solve-")?;
+        let staging = Staging::new(staging_root, SOLVE_STAGING_PREFIX)?;
         let work = staging.work();
         let script = write_input(&staging.input())?;
         let platform = platform(solver);
@@ -320,17 +340,18 @@ exit "$status""#,
             "Docker container creation",
         );
         if !matches!(&created, Ok((exit, _)) if successful(exit)) {
-            let mut remove = self.command(&config);
-            remove.args(["rm", "--force", name]);
-            let _ = bounded_command(
-                remove,
-                &CancellationToken::default(),
-                "Docker container removal",
-            );
-            let (_, detail) = created?;
-            return Err(SolveError::Failed(format!(
-                "container creation failed: {detail}"
-            )));
+            let removed = self.remove_container(&config, name);
+            let cause = match created {
+                Ok((_, detail)) => {
+                    SolveError::Failed(format!("container creation failed: {}", detail.trim()))
+                }
+                Err(error) => error,
+            };
+            let Err(left) = removed else {
+                return Err(cause);
+            };
+            job.staging.keep.store(true, Ordering::Relaxed);
+            return Err(SolveError::Failed(format!("{cause}. {left}")));
         }
 
         let mut attach = self.command(&config);
@@ -384,18 +405,9 @@ exit "$status""#,
             let _ = done.send(());
             result
         });
-        let mut remove = self.command(&config);
-        remove.args(["rm", "--force", name]);
-        let (removed, detail) = bounded_command(
-            remove,
-            &CancellationToken::default(),
-            "Docker container removal",
-        )?;
-        if !successful(&removed) {
-            return Err(SolveError::Failed(format!(
-                "container cleanup failed: {detail}"
-            )));
-        }
+        self.remove_container(&config, name).inspect_err(|_| {
+            job.staging.keep.store(true, Ordering::Relaxed);
+        })?;
         let exit = run?;
         if cancellation.is_cancelled() {
             return Err(SolveError::Cancelled);
@@ -433,23 +445,201 @@ exit "$status""#,
             container_peak_bytes,
         })
     }
+
+    fn remove_container(&self, config: &Path, name: &str) -> Result<bool, SolveError> {
+        let mut remove = self.command(config);
+        remove.args(["rm", "--force", name]);
+        let (exit, detail) = bounded_command(
+            remove,
+            &CancellationToken::default(),
+            "Docker container removal",
+        )?;
+        if successful(&exit) {
+            Ok(true)
+        } else if detail.contains("No such container") {
+            Ok(false)
+        } else {
+            Err(SolveError::Failed(format!(
+                "could not remove container {name}: {}. Start Docker, then run `isogaze project recover`",
+                detail.trim()
+            )))
+        }
+    }
+
+    pub fn recover_orphaned_staging(
+        &self,
+        staging_root: &Path,
+    ) -> Result<Vec<RecoveredStaging>, SolveError> {
+        self.recover_staging(staging_root)
+            .map(|recovery| recovery.recovered)
+    }
+
+    pub(crate) fn recover_staging(
+        &self,
+        staging_root: &Path,
+    ) -> Result<StagingRecovery, SolveError> {
+        let mut recovery = StagingRecovery::default();
+        if !is_directory(staging_root)? {
+            return Ok(recovery);
+        }
+        for entry in fs::read_dir(staging_root)? {
+            let entry = entry?;
+            let path = entry.path();
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            if !is_managed_staging_dir_name(&name) || !is_directory(&path)? {
+                continue;
+            }
+            if !owns_staging(&path)? {
+                continue;
+            }
+            let lock = open_regular(
+                OpenOptions::new()
+                    .create(true)
+                    .truncate(false)
+                    .read(true)
+                    .write(true),
+                &path.join(STAGING_LOCK_FILE),
+            )?;
+            match lock.try_lock() {
+                Ok(()) => {}
+                Err(TryLockError::WouldBlock) => {
+                    recovery.in_use.push(path);
+                    continue;
+                }
+                Err(TryLockError::Error(error)) => return Err(error.into()),
+            }
+            let config = tempfile::tempdir()?;
+            let container_removed = self.remove_container(config.path(), &name)?;
+            remove_staging(&path, lock)?;
+            recovery.recovered.push(RecoveredStaging {
+                container_name: name,
+                staging_path: path,
+                container_removed,
+            });
+        }
+        Ok(recovery)
+    }
+}
+
+pub(crate) fn is_directory(path: &Path) -> io::Result<bool> {
+    has_type(path, fs::FileType::is_dir)
+}
+
+pub(crate) fn is_file(path: &Path) -> io::Result<bool> {
+    has_type(path, fs::FileType::is_file)
+}
+
+fn has_type(path: &Path, expected: impl FnOnce(&fs::FileType) -> bool) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(expected(&metadata.file_type())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+fn owns_staging(path: &Path) -> io::Result<bool> {
+    let limit = STAGING_OWNER_MARKER.len() as u64;
+    match read_regular(&path.join(STAGING_OWNER_FILE), limit) {
+        Ok(Some(marker)) => Ok(marker == STAGING_OWNER_MARKER.as_bytes()),
+        Ok(None) => holds_only_its_lock(path),
+        Err(error) if error.kind() == io::ErrorKind::FileTooLarge => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+fn holds_only_its_lock(path: &Path) -> io::Result<bool> {
+    let mut locked = false;
+    for entry in fs::read_dir(path)? {
+        if entry?.file_name() != STAGING_LOCK_FILE {
+            return Ok(false);
+        }
+        locked = true;
+    }
+    Ok(locked)
+}
+
+fn remove_if_file(path: &Path) -> io::Result<()> {
+    if is_file(path)? {
+        fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
+fn remove_staging(path: &Path, lock: File) -> io::Result<()> {
+    for name in ["input", "work", "docker"] {
+        let child = path.join(name);
+        if is_directory(&child)? {
+            fs::remove_dir_all(&child)?;
+        }
+    }
+    remove_if_file(&path.join("solver.log"))?;
+    drop(lock);
+    remove_if_file(&path.join(STAGING_LOCK_FILE))?;
+    remove_if_file(&path.join(STAGING_OWNER_FILE))?;
+    fs::remove_dir(path).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!(
+                "{} holds files that Isogaze did not write. Check them, delete the directory, then try again: {error}",
+                path.display()
+            ),
+        )
+    })
+}
+
+pub(crate) fn is_managed_staging_dir_name(name: &str) -> bool {
+    let suffix = name
+        .strip_prefix(SOLVE_STAGING_PREFIX)
+        .or_else(|| name.strip_prefix(MESH_STAGING_PREFIX));
+    suffix.is_some_and(|rest| rest.len() == 6 && rest.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
 pub(crate) struct Staging {
     root: tempfile::TempDir,
+    keep: AtomicBool,
+    lock: Option<File>,
+}
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        if self.keep.load(Ordering::Relaxed) {
+            self.root.disable_cleanup(true);
+        } else if let Some(lock) = self.lock.take() {
+            let _ = remove_staging(self.root.path(), lock);
+        }
+    }
 }
 
 impl Staging {
     pub(crate) fn new(root: &Path, prefix: &str) -> Result<Self, SolveError> {
-        let staging = Self {
-            root: tempfile::Builder::new()
-                .prefix(prefix)
-                .tempdir_in(root.canonicalize()?)?,
-        };
+        let tempdir = tempfile::Builder::new()
+            .prefix(prefix)
+            .tempdir_in(root.canonicalize()?)?;
+        let lock_path = tempdir.path().join(STAGING_LOCK_FILE);
+        let lock = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock_path)?;
+        lock.try_lock().map_err(|error| match error {
+            TryLockError::WouldBlock => SolveError::Failed("staging directory lock is busy".into()),
+            TryLockError::Error(err) => SolveError::Io(err),
+        })?;
+        fs::write(
+            tempdir.path().join(STAGING_OWNER_FILE),
+            STAGING_OWNER_MARKER,
+        )?;
         for name in ["input", "work", "docker"] {
-            fs::create_dir(staging.root.path().join(name))?;
+            fs::create_dir(tempdir.path().join(name))?;
         }
-        Ok(staging)
+        Ok(Self {
+            root: tempdir,
+            keep: AtomicBool::new(false),
+            lock: Some(lock),
+        })
     }
 
     pub(crate) fn input(&self) -> PathBuf {

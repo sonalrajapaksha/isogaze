@@ -8,3 +8,5 @@ Requires Phase 07. Use the [agent interface](../docs/agent/interface.md), [works
 4. Run an agent-driven parametric study on each P0 template with engineer approval at each step, then reproduce it from the CLI on a second machine.
 
 Exit with a complete design loop driven by an external MCP agent, reviewed in the workbench, B11 recovery for solver crash and agent disconnect, and B14 reproduction of the approved run.
+
+[Phase 08 status](../docs/product/phase-08-status.md)

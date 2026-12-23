@@ -344,7 +344,10 @@ pub(crate) fn operator(
             let lease = budget.admit_pvd_frame(path).map_err(ToolError::admission)?;
             let selected =
                 read_selected_vtu_frame_projected(path, 0, 1, None).map_err(ToolError::series)?;
-            (selected.frame.dataset, lease)
+            (
+                std::sync::Arc::unwrap_or_clone(selected.frame.dataset),
+                lease,
+            )
         }
         _ => {
             let format = AdapterFormat::detect_from_path(path).ok_or_else(|| {
@@ -577,9 +580,12 @@ pub(crate) fn export(
     loaded
         .verify_source_fingerprint()
         .map_err(ToolError::project)?;
-    let path = &loaded.project_path;
     let (source, _lease) =
         open_source_admitted(&loaded.resolved_source_path, budget).map_err(ToolError::workflow)?;
+    let loaded = loaded.with_opened_source(source.sha256());
+    loaded
+        .verify_source_fingerprint()
+        .map_err(ToolError::project)?;
     let out = execute_workflow(&loaded.project, &source, 1, token).map_err(ToolError::workflow)?;
     let export_bytes = export_bound(&out, args.format);
     let _export = budget
@@ -592,6 +598,7 @@ pub(crate) fn export(
             "agent export",
         )
         .map_err(ToolError::admission)?;
+    let path = &loaded.project_path;
     let project = &loaded.project;
     let sha = &loaded.observed_source_sha256;
     let dest = args.destination;
