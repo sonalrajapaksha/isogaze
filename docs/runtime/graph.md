@@ -33,7 +33,7 @@ A project file holds the added filters in the optional `filters` object:
 | `nodes` | Filters with an `id` from 7, the `input` node, a `kind` and the parameters of that kind |
 | `inputs` | The input of a standard node (2 to 6) when it is not the source |
 | `hidden` | Nodes that the 3D view does not draw |
-| `removed` | Standard nodes (2 to 6) that the outline does not list |
+| `removed` | Standard nodes (2 to 6) that the project does not have. They do not run, and another filter cannot use them as its input. |
 
 Node 1 is the source. Nodes 2 to 6 are the surface, slice, contour, threshold and probe that every project has. A project without `filters` opens as before, and an older version of Isogaze keeps the object unchanged. `isogaze save-project --filters <file>` stores such an object, and `isogaze execute` reports each filter.
 
@@ -71,4 +71,4 @@ Group consumers only when source version, data selectors and prerequisites are c
 
 Verify graph validation is atomic, cache keys differ when precision or quality changes, demand invalidation stays local, and superseded revisions cannot publish. For compatible sinks, report one source pass plus retries and compare exact against independent runs. Include a deliberately incompatible sink, where the planner explains separate work.
 
-A filter error leaves independent branches available. The desktop shows Failed and Skipped in the pipeline and explains both in the Inspector. `isogaze execute` writes a JSON report with status `partial` and all node summaries, then exits with a nonzero status. Failed entries give a reason. Skipped entries identify the input node that failed to produce data. Agent filter chains return the same per-step states, with input steps numbered starting at one.
+A filter error leaves independent branches available. The desktop shows Failed and Skipped in the pipeline and explains both in the Inspector. `isogaze execute` writes a JSON report with status `partial` and all node summaries, then exits with a nonzero status. The error message names the first failed filter and its reason, and the exit status is the one of that failure. A removed standard node is `null` in the JSON result. If the probe is removed and its point has no value, the history has no samples. Failed entries give a reason. Skipped entries identify the input node that failed to produce data. Agent filter chains return the same per-step states, with input steps numbered starting at one.

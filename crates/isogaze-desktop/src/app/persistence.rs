@@ -1113,6 +1113,7 @@ pub(super) enum UnsavedChoice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::tests::collect_text_rects;
     use crate::project_persistence::{autosave_project, save_project, tests::Folder};
     use isogaze_core::autosave::autosave_path_for;
     use isogaze_core::journal::append_edit;
@@ -1179,6 +1180,80 @@ mod tests {
         let saved = app.outline.saved_filters();
         assert!(saved.inputs.is_empty() && saved.nodes.is_empty());
         assert_eq!(opened(&folder).outline.saved_filters(), saved);
+    }
+
+    #[test]
+    fn a_click_on_the_trust_line_opens_the_evidence_beside_the_picture() {
+        let folder = Folder::new("trust-line");
+        folder.save("trust");
+        let mut app = opened(&folder);
+        let words = crate::design::TrustState::NotChecked("").summary();
+        let ctx = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut pass = |app: &mut DesktopApp, events: Vec<egui::Event>| {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1440.0, 900.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, &mut frame));
+            output.textures_delta.clear();
+            collect_text_rects(&output.shapes)
+        };
+        for _ in 0..3 {
+            pass(&mut app, Vec::new());
+        }
+        let shown = pass(&mut app, Vec::new());
+        let place = shown
+            .iter()
+            .find(|(text, _)| text.starts_with(&words))
+            .unwrap_or_else(|| panic!("{words} is not in {shown:?}"))
+            .1
+            .center();
+        pass(&mut app, vec![egui::Event::PointerMoved(place)]);
+        for pressed in [true, false] {
+            pass(
+                &mut app,
+                vec![egui::Event::PointerButton {
+                    pos: place,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        assert!(app.area_state.right_drawer_open);
+        assert_eq!(
+            app.area_state.right_drawer_tab,
+            work_areas::ReviewTab::Evidence
+        );
+        assert_eq!(app.area_state.active, work_areas::WorkArea::Results);
+    }
+
+    #[test]
+    fn a_project_with_a_removed_and_a_failed_filter_marks_the_failed_filter() {
+        let folder = Folder::new("failed-filter");
+        folder.save("failed");
+        let mut project = PreviewProject::load_safe(folder.manifest())
+            .unwrap()
+            .project;
+        let chain: FilterChain = serde_json::from_str(
+            r#"{"nodes":[{"id":7,"input":1,"kind":"contour","field":"absent","value":1},
+                {"id":8,"input":7,"kind":"surface"}],"removed":[4]}"#,
+        )
+        .unwrap();
+        chain.store(&mut project).unwrap();
+        project.save_atomic(folder.manifest()).unwrap();
+        let app = opened(&folder);
+        let status = |id| app.outline.node_status(NodeId(id));
+        assert_eq!(status(3), NodeStatus::Committed);
+        assert!(app.outline.nodes().iter().all(|node| node.id != NodeId(4)));
+        assert_eq!(status(7), NodeStatus::Failed);
+        assert_eq!(status(8), NodeStatus::Skipped);
+        assert!(!app.outline.is_draft_dirty());
     }
 
     #[test]

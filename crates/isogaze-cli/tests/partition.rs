@@ -513,3 +513,76 @@ fn disconnected_partition_worker_does_not_publish_a_result() {
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_worker_that_ends_after_its_reply_is_not_run_again() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempdir().unwrap();
+    let [input, launcher, attempts, plan] =
+        ["surface.vtu", "launch", "attempts", "plan.json"].map(|name| directory.path().join(name));
+    write_dataset(
+        &input,
+        Format::Vtu,
+        &patch(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            vec![1, 2, 3],
+            vec![0, 1, 2],
+        ),
+    )
+    .unwrap();
+    fs::write(
+        &launcher,
+        r#"#!/bin/sh
+echo run >> "$1"
+"$2" partition-worker
+sleep 0.3
+echo
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(
+        &plan,
+        json!({"version":1,"partitions":[{"source":input,"ssh":{
+            "command":[launcher, attempts, env!("CARGO_BIN_EXE_isogaze")],
+            "host":"local-test","executable":"isogaze"
+        }}]})
+        .to_string(),
+    )
+    .unwrap();
+    run(&plan);
+    assert_eq!(fs::read_to_string(&attempts).unwrap(), "run\n");
+}
+
+#[test]
+fn a_mesh_that_is_too_large_for_the_protocol_is_refused_with_the_limit() {
+    let directory = tempdir().unwrap();
+    let input = directory.path().join("large.vtu");
+    let plan = directory.path().join("plan.json");
+    let mut mesh = patch(
+        vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+        vec![1, 2, 3],
+        vec![0, 1, 2],
+    );
+    let mut fields = mesh.fields.to_vec();
+    fields[1].name = "\\".repeat(11 * 1024 * 1024);
+    mesh.fields = fields.into();
+    write_dataset(&input, Format::Vtu, &mesh).unwrap();
+    fs::write(
+        &plan,
+        json!({"version":1,"partitions":[{"source":input}]}).to_string(),
+    )
+    .unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+        .arg("partition")
+        .arg(&plan)
+        .output()
+        .unwrap();
+    let message = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success());
+    assert!(message.contains("refused the request"), "{message}");
+    assert!(message.contains("the limit of 20 MiB"), "{message}");
+    assert!(!message.contains("restart"), "{message}");
+}

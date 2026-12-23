@@ -71,6 +71,10 @@ impl FilterChain {
         NodeId(self.inputs.get(&id).copied().unwrap_or(SOURCE_ID))
     }
 
+    pub fn leaves_out(&self, id: NodeId) -> bool {
+        STANDARD_IDS.contains(&id.0) && self.removed.contains(&id.0)
+    }
+
     pub fn store(&self, project: &mut PreviewProject) -> Result<(), ProjectError> {
         if *self == Self::default() && project.extensions.get(FILTERS_EXTENSION).is_none() {
             return Ok(());

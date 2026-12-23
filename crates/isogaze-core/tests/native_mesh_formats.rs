@@ -171,3 +171,83 @@ fn documented_open_extensions_match_the_shared_registry() {
     let registered = isogaze_core::formats::extensions().collect::<BTreeSet<_>>();
     assert_eq!(documented, registered);
 }
+
+const PLATE: &str = "*Node, NSET=Nall
+1, 0., 0.
+2, 1., 0.
+3, 1., 1.,
+4, 0., 1., 0.5
+*Element, TYPE=S4, ELSET=Eall
+1, 1, 2, 3, 4
+";
+
+#[test]
+fn a_node_set_name_and_two_coordinates_are_read_from_an_input_deck() {
+    for header in ["*Node, NSET=Nall", "*NODE", "*node , nset = Nall"] {
+        let text = PLATE.replace("*Node, NSET=Nall", header);
+        let mesh = read_mesh_bytes(text.as_bytes(), Format::Inp, 1).unwrap();
+        assert_eq!(
+            &*mesh.points,
+            &[[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.5]]
+        );
+        assert_eq!(&*mesh.cells.types, &[9]);
+    }
+}
+
+#[test]
+fn node_sections_that_need_another_file_or_system_stay_refused() {
+    for header in [
+        "*Node, INPUT=nodes.inp",
+        "*Node, SYSTEM=C",
+        "*Node, NSET=Nall, SYSTEM=S",
+        "*Node, OTHER",
+    ] {
+        let text = PLATE.replace("*Node, NSET=Nall", header);
+        assert!(
+            matches!(
+                read_mesh_bytes(text.as_bytes(), Format::Inp, 1),
+                Err(FormatError::Unsupported(
+                    "external or parameterized INP node sections"
+                ))
+            ),
+            "{header}"
+        );
+    }
+    for row in ["1", "1, 0.", "1, , 0.", "1, 0., 0., 0., 0.", "1, 0., 0., x"] {
+        let text = PLATE.replace("1, 0., 0.\n", &format!("{row}\n"));
+        assert!(
+            read_mesh_bytes(text.as_bytes(), Format::Inp, 1).is_err(),
+            "{row}"
+        );
+    }
+}
+
+#[test]
+fn a_byte_order_mark_does_not_hide_the_start_of_a_text_file() {
+    let triangle = "0 0 0\n1 0 0\n0 1 0\n";
+    for (format, text) in [
+        (Format::Csv, "x,y,z\n0,0,0\n".to_owned()),
+        (Format::Tsv, "x\ty\tz\n0\t0\t0\n".to_owned()),
+        (Format::Inp, PLATE.to_owned()),
+        (Format::Off, format!("OFF\n3 1 0\n{triangle}3 0 1 2\n")),
+        (
+            Format::Obj,
+            "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n".to_owned(),
+        ),
+        (
+            Format::Stl,
+            "solid a\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid a\n".to_owned(),
+        ),
+        (
+            Format::Ply,
+            format!("ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n{triangle}3 0 1 2\n"),
+        ),
+    ] {
+        let plain = read_mesh_bytes(text.as_bytes(), format, 1).unwrap();
+        let marked = format!("\u{feff}{text}");
+        match read_mesh_bytes(marked.as_bytes(), format, 1) {
+            Ok(mesh) => assert_eq!(mesh, plain, "{format:?}"),
+            Err(error) => panic!("{format:?}: {error}"),
+        }
+    }
+}

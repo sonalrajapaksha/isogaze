@@ -769,14 +769,14 @@ fn export_bound(out: &isogaze_core::workflow::WorkflowOutputs, format: ExportFor
     let rows = match format {
         ExportFormat::SliceCsv => out
             .slice
-            .polygons
             .iter()
+            .flat_map(|slice| &slice.polygons)
             .map(|polygon| polygon.points.len() as u64)
             .sum(),
         _ => out.history.samples.len() as u64,
     };
     let field_bytes = match format {
-        ExportFormat::SliceCsv => out.slice.field_name.len(),
+        ExportFormat::SliceCsv => out.slice.as_ref().map_or(0, |slice| slice.field_name.len()),
         _ => out.history.field_name.len(),
     } as u64;
     let encoded_rows = rows.saturating_mul(2048_u64.saturating_add(field_bytes.saturating_mul(8)));

@@ -309,6 +309,10 @@ pub fn read_mesh_bytes(
     if bytes.len() > INPUT_LIMIT {
         return Err(FormatError::Limit);
     }
+    let bytes = match format {
+        Format::Stl => bytes,
+        _ => without_mark(bytes),
+    };
     let mesh = match format {
         Format::Stl => mesh::stl(bytes)?,
         Format::Ply => mesh::ply(bytes)?,
@@ -351,7 +355,11 @@ pub fn read_frd_bytes(bytes: &[u8], generation: u64) -> Result<Vec<FrdFrame>, Fo
     if bytes.len() > INPUT_LIMIT {
         return Err(FormatError::Limit);
     }
-    frd::parse_frames(bytes, generation)
+    frd::parse_frames(without_mark(bytes), generation)
+}
+
+fn without_mark(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
 }
 
 fn dataset(mesh: Mesh, generation: u64) -> Result<Dataset, FormatError> {

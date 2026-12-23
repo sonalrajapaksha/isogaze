@@ -1,8 +1,16 @@
 use isogaze_core::{
-    adapter::AdapterError, admission::AdmissionError, execution::ExecutionError,
-    export::ExportError, operators::OperatorError, project::ProjectError, resources::ResourceError,
-    vtk_multiblock::MultiblockError, vtk_series::SeriesError, vtk_stream::FieldStreamError,
-    vtk_xml::VtkXmlError, workflow::WorkflowError,
+    adapter::AdapterError,
+    admission::AdmissionError,
+    execution::{ExecutionError, first_failure},
+    export::ExportError,
+    operators::OperatorError,
+    project::ProjectError,
+    resources::ResourceError,
+    vtk_multiblock::MultiblockError,
+    vtk_series::SeriesError,
+    vtk_stream::FieldStreamError,
+    vtk_xml::VtkXmlError,
+    workflow::WorkflowError,
 };
 
 use crate::{ErrorCode, ToolError};
@@ -236,31 +244,14 @@ impl ToolError {
     }
 
     fn operator(error: OperatorError) -> Self {
-        let code = match error {
-            OperatorError::UnsupportedCellCount { .. }
-            | OperatorError::UnsupportedCellType { .. }
-            | OperatorError::UnsupportedHexahedronShape { .. }
-            | OperatorError::CellContourField { .. }
-            | OperatorError::UnsupportedNonLinearField { .. } => ErrorCode::Unsupported,
-            _ => ErrorCode::InvalidInput,
-        };
-        Self::new(code, error.to_string())
+        Self::new(operator_code(&error), error.to_string())
     }
 
     pub(crate) fn execution(error: ExecutionError) -> Self {
         match error {
             ExecutionError::Resource(error) => Self::resource(error),
             ExecutionError::Operator { source, .. } => Self::operator(source),
-            error => Self::new(
-                match error {
-                    ExecutionError::Cancelled => ErrorCode::Cancelled,
-                    ExecutionError::SourceGenerationMismatch { .. }
-                    | ExecutionError::StaleRevision { .. } => ErrorCode::SourceChanged,
-                    ExecutionError::UnsupportedPortConnection { .. } => ErrorCode::Unsupported,
-                    _ => ErrorCode::InvalidInput,
-                },
-                error.to_string(),
-            ),
+            error => Self::new(execution_code(&error), error.to_string()),
         }
     }
 
@@ -290,6 +281,12 @@ impl ToolError {
             WorkflowError::Project(error) => Self::project(error),
             WorkflowError::Operator(error) => Self::operator(error),
             WorkflowError::Execution(error) => Self::execution(error),
+            WorkflowError::PartialGraph(ref outputs) => Self::new(
+                first_failure(outputs)
+                    .and_then(|(_, failure)| failure.cause.as_deref())
+                    .map_or(ErrorCode::InvalidInput, execution_code),
+                error.to_string(),
+            ),
             error => Self::new(
                 match error {
                     WorkflowError::Cancelled => ErrorCode::Cancelled,
@@ -317,5 +314,69 @@ impl ToolError {
             },
             error.to_string(),
         )
+    }
+}
+
+fn operator_code(error: &OperatorError) -> ErrorCode {
+    match error {
+        OperatorError::UnsupportedCellCount { .. }
+        | OperatorError::UnsupportedCellType { .. }
+        | OperatorError::UnsupportedHexahedronShape { .. }
+        | OperatorError::CellContourField { .. }
+        | OperatorError::UnsupportedNonLinearField { .. } => ErrorCode::Unsupported,
+        _ => ErrorCode::InvalidInput,
+    }
+}
+
+fn execution_code(error: &ExecutionError) -> ErrorCode {
+    match error {
+        ExecutionError::Cancelled => ErrorCode::Cancelled,
+        ExecutionError::SourceGenerationMismatch { .. } | ExecutionError::StaleRevision { .. } => {
+            ErrorCode::SourceChanged
+        }
+        ExecutionError::UnsupportedPortConnection { .. } => ErrorCode::Unsupported,
+        ExecutionError::Operator { source, .. } => operator_code(source),
+        _ => ErrorCode::InvalidInput,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use isogaze_core::{
+        filters::FilterChain,
+        graph::CancellationToken,
+        workflow::{default_project_for_source, execute_workflow, open_source},
+    };
+
+    #[test]
+    fn a_failed_filter_keeps_its_reason_and_its_class() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase-02/f-cube.vtu");
+        let source = open_source(&path).unwrap();
+        for (nodes, code, words) in [
+            (
+                r#"[{"id":7,"input":1,"kind":"contour","field":"absent","value":1}]"#,
+                ErrorCode::InvalidInput,
+                "absent",
+            ),
+            (
+                r#"[{"id":7,"input":1,"kind":"calculator","association":"cell","name":"each","formula":"1"},
+                {"id":8,"input":7,"kind":"contour","field":"each","value":1}]"#,
+                ErrorCode::Unsupported,
+                "Filter 8 (contour)",
+            ),
+        ] {
+            let mut project =
+                default_project_for_source(&source, path.with_file_name("p.json")).unwrap();
+            let chain: FilterChain =
+                serde_json::from_str(&format!(r#"{{"nodes":{nodes}}}"#)).unwrap();
+            chain.store(&mut project).unwrap();
+            let error =
+                execute_workflow(&project, &source, 1, &CancellationToken::default()).unwrap_err();
+            let error = ToolError::workflow(error);
+            assert_eq!(error.code, code, "{error}");
+            assert!(error.message.contains(words), "{error}");
+        }
     }
 }
