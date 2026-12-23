@@ -72,6 +72,7 @@ mod picture_export;
 mod picture_view;
 mod pipeline_view;
 mod project_notices;
+mod relink_source;
 mod right_drawer;
 mod saved_look;
 mod scene;
@@ -790,40 +791,7 @@ impl DesktopApp {
     }
 
     fn poll_job_events(&mut self) {
-        self.multiblock_browser.poll();
-        if let Some(leaf) = self.multiblock_browser.take_selected_leaf()
-            && self.source_kind == Some(SourceKind::VtmMultiblock)
-            && self.source_path.as_deref() == Some(leaf.path.as_path())
-        {
-            let ds = leaf.dataset;
-            self.opened_source = None;
-            self.active_admission = Some(leaf.admission);
-            self.workflow_project = None;
-            self.committed_workflow = None;
-            self.replace_display_dataset(Arc::clone(&ds));
-            self.active_field = self
-                .active_field
-                .clone()
-                .filter(|(a, n)| ds.field(*a, n).is_some())
-                .or_else(|| default_field_choice(&ds));
-            self.time.clear_series();
-            let label = self
-                .source_path
-                .as_deref()
-                .map(file_label)
-                .unwrap_or_else(|| "multiblock leaf".to_string());
-            self.catalog.set_from_dataset(&label, &ds, None);
-            self.outline = PipelineOutline::new();
-            self.pending_field = None;
-            self.forget_filter_opacities();
-            self.outline.sync_source_generation(ds.source_generation);
-            self.run_pipeline_with_options(
-                self.requested_quality,
-                None,
-                Duration::ZERO,
-                format!("Commit {label} leaf"),
-            );
-        }
+        self.poll_multiblock_leaf();
         while let Some(ev) = self.next_event() {
             match ev {
                 JobEvent::Stage { .. } => {}
@@ -979,6 +947,7 @@ impl DesktopApp {
                     self.show_pending_field();
                     self.rebuild_render_snapshot();
                     if (fits || !had_prior)
+                        && !self.has_saved_camera()
                         && let Some(snap) = &self.render_snapshot
                     {
                         self.fit_camera_to_radius(snap.radius, false);
@@ -1011,7 +980,14 @@ impl DesktopApp {
                         let open_in_viewer = self.viewer_job_id == Some(job_id);
                         self.show_reviewed_project(project, open_in_viewer);
                     }
-                    Err(unreadable) => self.show_review_error(project_path, unreadable.error),
+                    Err(unreadable) => {
+                        if self.viewer_job_id == Some(job_id)
+                            && let Some(missing) = unreadable.missing_source
+                        {
+                            self.offer_source_relink(project_path.clone(), &missing);
+                        }
+                        self.show_review_error(project_path, unreadable.error);
+                    }
                 },
                 JobEvent::ProjectReviewed { .. } => {}
                 JobEvent::ComparisonIterationLoaded {
@@ -1043,6 +1019,13 @@ impl DesktopApp {
                 }
                 JobEvent::RecentSourcesChecked { missing, .. } => {
                     self.watching.missing_sources = missing;
+                }
+                JobEvent::SourceRelinked {
+                    job_id,
+                    project_path,
+                    result,
+                } => {
+                    self.finish_source_relink(job_id, project_path, result);
                 }
                 JobEvent::ProjectRecovered {
                     project_path,
@@ -2763,6 +2746,7 @@ impl eframe::App for DesktopApp {
         }
 
         self.show_modals(&ctx);
+        self.show_source_relink(&ctx);
         self.show_unsaved_question(&ctx);
 
         if actions.open_modal {

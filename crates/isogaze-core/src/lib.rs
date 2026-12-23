@@ -28,6 +28,7 @@ pub mod operators;
 pub mod partition;
 pub mod project;
 pub mod project_lock;
+pub mod project_source;
 pub mod publication;
 pub mod recipe;
 pub mod relink;

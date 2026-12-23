@@ -132,7 +132,11 @@ pub fn relink_preview_source(
     let expected_sha256 = project.source_sha256.clone();
     let previous_path = project.source_path.clone();
 
-    let observed_sha256 = source_fingerprint(candidate_path)?;
+    let observed_sha256 = if project.source_kind == SourceKind::Imported {
+        project.fingerprint_at(candidate_path)?
+    } else {
+        source_fingerprint(candidate_path)?
+    };
     let content_changed = observed_sha256 != expected_sha256;
     if content_changed && decision == RelinkDecision::RequireMatchingFingerprint {
         return Err(RelinkError::ContentChangedRequiresDecision {
@@ -143,13 +147,15 @@ pub fn relink_preview_source(
     }
 
     let new_path = portable_relative_source_path(project_path, candidate_path)?;
-    let new_kind =
-        SourceKind::from_path(candidate_path).ok_or_else(|| ProjectError::UnsafeSourcePath {
-            value: candidate_path.display().to_string(),
-            reason: "only .vtu and .pvd sources are supported",
+    if project.source_kind != SourceKind::Imported {
+        project.source_kind = SourceKind::from_path(candidate_path).ok_or_else(|| {
+            ProjectError::UnsafeSourcePath {
+                value: candidate_path.display().to_string(),
+                reason: "only .vtu and .pvd sources are supported by this project",
+            }
         })?;
+    }
     project.source_path = new_path.clone();
-    project.source_kind = new_kind;
     project.source_sha256 = observed_sha256.clone();
 
     append_relink(

@@ -172,6 +172,13 @@ pub fn save_project(request: SaveRequest) -> Result<SavedProject, SaveError> {
                     project.source_sha256 = stored.source_sha256;
                 }
                 project.extensions = stored.extensions;
+                let selection_key = isogaze_core::project_source::SOURCE_SELECTION;
+                if let Some(selection) = drafted.extensions.get(selection_key) {
+                    project
+                        .extensions
+                        .insert(selection_key, &selection)
+                        .map_err(other)?;
+                }
                 FilterChain::copy(&drafted, &mut project).map_err(other)?;
                 if let Some(view) = drafted.extensions.get(DESKTOP_VIEW_EXTENSION) {
                     project

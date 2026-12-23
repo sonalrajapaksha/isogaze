@@ -267,6 +267,15 @@ pub enum FormatError {
     Partition(#[from] crate::partition::PartitionError),
 }
 
+pub fn parallel_piece_paths(path: &Path) -> Result<Vec<std::path::PathBuf>, FormatError> {
+    match Format::detect(path) {
+        Some(
+            format @ (Format::Pvtu | Format::Pvtp | Format::Pvti | Format::Pvtr | Format::Pvts),
+        ) => parallel::paths(path, format),
+        _ => Ok(Vec::new()),
+    }
+}
+
 pub fn read_mesh(path: &Path, format: Format, generation: u64) -> Result<Dataset, FormatError> {
     if matches!(
         format,

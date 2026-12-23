@@ -80,6 +80,32 @@ pub struct VtuCatalog {
 }
 
 impl VtuCatalog {
+    pub fn from_dataset(dataset: &crate::Dataset) -> Self {
+        let fields = dataset
+            .fields
+            .iter()
+            .map(|field| FieldCatalogEntry {
+                name: field.name.clone(),
+                association: field.association,
+                dtype: field.values.dtype(),
+                components: field.components,
+                declared_tuples: Some(field.tuple_count()),
+                expected_tuples: match field.association {
+                    Association::Point => dataset.points.len(),
+                    Association::Cell => dataset.cells.types.len(),
+                },
+            })
+            .collect();
+        Self {
+            schema_version: dataset.schema_version,
+            number_of_points: dataset.points.len(),
+            number_of_cells: dataset.cells.types.len(),
+            points: None,
+            cells: None,
+            fields,
+        }
+    }
+
     /// Looks up a declared field by association and name.
     pub fn field(&self, association: Association, name: &str) -> Option<&FieldCatalogEntry> {
         self.fields

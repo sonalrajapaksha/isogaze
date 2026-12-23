@@ -21,6 +21,7 @@ const CHECK_EVERY: Duration = Duration::from_secs(1);
 pub(super) enum Leaving {
     Open(PathBuf),
     ShowLoaded(PathBuf),
+    ShowLeaf,
     OpenAutosave(Box<WaitingAutosave>),
     Close,
 }
@@ -30,6 +31,7 @@ impl Leaving {
         let action = match self {
             Self::Open(path) => format!("open {}", path.display()),
             Self::ShowLoaded(path) => format!("show {}, which is now loaded", path.display()),
+            Self::ShowLeaf => "show the selected block".into(),
             Self::OpenAutosave(_) => "open the autosaved version".into(),
             Self::Close => "close Isogaze".into(),
         };
@@ -73,6 +75,8 @@ enum TrackedView {
 #[derive(Default)]
 pub(super) struct ProjectSession {
     pub(super) file: Option<ProjectFile>,
+    pub(super) source_relink: Option<super::relink_source::SourceRelink>,
+    pub(super) incoming_leaf: Option<crate::multiblock_browser::SelectedLeaf>,
     pub(super) opening: Option<OpeningProject>,
     pub(super) reopening_solver_autosave: Option<WaitingAutosave>,
     pub(super) arrived: Option<JobEvent>,
@@ -225,10 +229,15 @@ impl DesktopApp {
                 .insert(DESKTOP_VIEW_EXTENSION, &look)
                 .map_err(|error| error.to_string())?;
         }
-        let source = self.opened_source.as_ref().map(|source| {
+        let source = if let Some(source) = &self.opened_source {
             project.source_sha256 = source.sha256().to_string();
-            source.path().to_path_buf()
-        });
+            source
+                .record_selection(&mut project)
+                .map_err(|error| error.to_string())?;
+            Some(source.path().to_path_buf())
+        } else {
+            None
+        };
         if source.is_none() && (self.session.file.is_none() || self.shown_run.is_none()) {
             return Err("Projects cannot reopen this kind of source".into());
         }
@@ -274,6 +283,7 @@ impl DesktopApp {
         match leaving {
             Leaving::Open(path) => self.open_path(path, Duration::ZERO),
             Leaving::ShowLoaded(_) => self.show_loaded_source(),
+            Leaving::ShowLeaf => self.show_multiblock_leaf(),
             Leaving::OpenAutosave(autosave) => self.open_autosave(*autosave),
             Leaving::Close => self.session.may_close = true,
         }
@@ -705,8 +715,12 @@ impl DesktopApp {
 
     fn stay(&mut self, instead_of: Option<Leaving>) {
         self.session.closing = false;
-        if let Some(Leaving::ShowLoaded(_)) = instead_of {
-            self.give_up_opening();
+        match instead_of {
+            Some(Leaving::ShowLoaded(_)) => self.give_up_opening(),
+            Some(Leaving::ShowLeaf) => {
+                self.session.incoming_leaf = None;
+            }
+            _ => {}
         }
     }
 
