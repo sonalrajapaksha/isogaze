@@ -61,8 +61,8 @@ pub use cell_surface::extract_surface;
 pub use model_outline::model_outline;
 pub use section::{contour_with_dataset, slice};
 
-pub(crate) use derived::gathered_field;
 use derived::{Blend, DerivedMesh};
+pub(crate) use derived::{extract_cells as select_cells, gathered_field};
 
 /// VTK cell type identifier for a linear 8-node hexahedron (`VTK_HEXAHEDRON`).
 pub const VTK_HEXAHEDRON: u8 = 12;
