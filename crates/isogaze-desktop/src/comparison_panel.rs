@@ -13,7 +13,7 @@ use isogaze_verify::{Verdict, VerificationReport};
 use crate::project_review::ReviewedProject;
 use crate::review_text::{
     Status, Tone, clean, compact_number, currency_notice, difference, number, readable_name,
-    verdict_status, with_unit,
+    short_verdict, verdict_status, with_unit,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -585,21 +585,43 @@ fn draw_slot_summary(ui: &mut egui::Ui, slot: ComparisonSlot, state: &SlotState,
         return;
     };
     ui.label(path);
-    if let Some(notice) = currency_notice(&snapshot.currency) {
-        ui.colored_label(notice.tone.color_for(ui), notice.text);
-    }
     match &snapshot.report {
         Ok(report) => {
+            let notice = currency_notice(&snapshot.currency);
             let verdict = verdict_status(report.verdict, &snapshot.currency);
-            ui.colored_label(
-                verdict.tone.color_for(ui),
-                format!("Verdict: {}", verdict.text),
-            );
+            let title = match &snapshot.currency {
+                ResultCurrency::Current => short_verdict(report.verdict, &snapshot.currency),
+                ResultCurrency::OutOfDate(_) => "OUT OF DATE".into(),
+                ResultCurrency::Unknown(_) => "NOT CONFIRMED".into(),
+                ResultCurrency::NoPipeline => "NOT CHECKED".into(),
+            };
+            egui::Frame::new()
+                .fill(Palette::for_ui(ui).chassis)
+                .inner_margin(8)
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    let status = ui.label(
+                        egui::RichText::new(title)
+                            .monospace()
+                            .size(Metrics::SECTION)
+                            .color(verdict.tone.color_for(ui)),
+                    );
+                    ui.ctx().accesskit_node_builder(status.id, |node| {
+                        node.set_label(format!("Verdict: {}", verdict.text))
+                    });
+                    if let Some(notice) = notice {
+                        let line = notice
+                            .text
+                            .split_once("] ")
+                            .map_or(notice.text.as_str(), |(_, text)| text);
+                        ui.add(egui::Label::new(line).halign(egui::Align::Min).wrap());
+                    }
+                });
         }
         Err(error) => {
             ui.colored_label(
                 Tone::Bad.color_for(ui),
-                format!("[MISSING REPORT] {}", clean(error)),
+                format!("Report unavailable · {}", clean(error)),
             );
         }
     }

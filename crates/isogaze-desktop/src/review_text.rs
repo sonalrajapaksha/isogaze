@@ -139,6 +139,15 @@ pub fn readable_name(key: &str) -> String {
     })
 }
 
+pub fn readable_parameter(key: &str, unit: Option<&str>) -> String {
+    let clean_key = clean(key);
+    let key = unit
+        .filter(|unit| !unit.is_empty())
+        .and_then(|unit| clean_key.strip_suffix(&format!("_{unit}")))
+        .unwrap_or(&clean_key);
+    readable_name(key)
+}
+
 pub fn compact_number(value: f64, limits: &[f64]) -> String {
     if !value.is_finite() {
         return number(value);

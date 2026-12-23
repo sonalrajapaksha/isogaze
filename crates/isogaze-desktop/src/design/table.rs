@@ -322,7 +322,9 @@ pub fn review_table<const N: usize>(
                     .flatten();
                 let galley_text = galley.text().to_owned();
                 let is_number = !header && matches!(columns[cell].kind, CellKind::Decimal(_));
-                let x_text = if is_number {
+                let x_text = if header && matches!(columns[cell].kind, CellKind::Decimal(_)) {
+                    (bounds.right() - galley.size().x).max(bounds.left())
+                } else if is_number {
                     let prefix = galley_text
                         .find(['.', 'e', 'E'])
                         .map_or(galley_text.as_str(), |index| &galley_text[..index]);
