@@ -1,6 +1,7 @@
 mod durability;
 mod file_formats;
 mod filters;
+mod parent_lifetime;
 mod partition;
 mod picture;
 mod pipeline;
@@ -420,7 +421,9 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
         "demo" if rest.is_empty() => demo(),
         "plugin" => plugins::run(rest),
         "partition" if rest.len() == 1 => partition::run(Path::new(&rest[0])),
-        "partition-worker" if rest.is_empty() => partition::worker(),
+        "partition-worker" if rest.is_empty() => partition::worker(false),
+        "partition-worker" if rest == ["--parent-pipe"] => partition::worker(true),
+        "plugin-worker" => plugins::worker(rest),
         "script" if rest.is_empty() => script::run(),
         "formats" if rest.is_empty() => file_formats::list(),
         "convert" if rest.len() == 2 => file_formats::convert(&rest[0], &rest[1]),

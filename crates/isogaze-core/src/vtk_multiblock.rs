@@ -8,10 +8,7 @@ use crate::{
     vtk_series::{CountingReader, SeriesError, SourceGeneration, validate_relative_vtu_path},
     vtk_xml::{VtkXmlError, read_vtu_ascii_projected_reader, with_parse_cancellation},
 };
-use quick_xml::{
-    Reader,
-    events::{BytesStart, Event},
-};
+use quick_xml::events::{BytesStart, Event};
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
@@ -307,7 +304,7 @@ impl MultiblockCatalog {
             cancellation: Some(cancellation),
             observer: None,
         };
-        let mut reader = Reader::from_reader(BufReader::with_capacity(
+        let mut reader = crate::bounded_xml::BoundedXml::new(BufReader::with_capacity(
             MANIFEST_READER_BUFFER_BYTES,
             &mut counted,
         ));
