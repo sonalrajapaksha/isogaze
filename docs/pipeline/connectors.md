@@ -151,7 +151,7 @@ Version 1 stored those pieces. It wrote each face twice, repeated each value for
 
 If the mesh alone shows that the result cannot fit, the solve is refused before it starts, with the size it would need. A stored `solve` stage from before this change is still read.
 
-The desktop opens a result file directly. A project with a `pipeline` entry opens with its solved result in the 3D view while the `solve` stage is up to date. An outdated result is not opened. After a new run, open the project again to see the new result. The desktop derives these fields when it reads the file and does not change the file:
+The desktop opens a result file directly. A project with a `pipeline` entry opens with its solved result in the 3D view while the `solve` stage is up to date. An outdated result is not opened. When a new run finishes, the desktop shows its result and keeps the camera, the field and the filters. Until then, the view keeps the result of the earlier run and says so. If another file is open in the view, a new run does not replace it. The desktop derives these fields when it reads the file and does not change the file:
 
 | Result | Fields in the desktop |
 | --- | --- |

@@ -1,13 +1,7 @@
 use super::{
-    RenderEdge, RenderSegment, RenderSnapshot, RenderTri, SLICE_OUTLINE, cell_display_scalar,
-    map_scalar_color, mesh_edge, shaded_triangle,
+    RenderEdge, RenderSegment, RenderSnapshot, RenderTri, SLICE_OUTLINE, mesh_edge, shaded_triangle,
 };
-use isogaze_core::{
-    Association,
-    execution::ExecutionOutput,
-    operators::{SlicePolygon, SliceResult},
-    publication::GraphOutputs,
-};
+use isogaze_core::{execution::ExecutionOutput, operators::SliceResult, publication::GraphOutputs};
 use std::{collections::HashMap, sync::Arc};
 
 const RELATIVE_TOLERANCE: f32 = 1e-5;
@@ -169,6 +163,7 @@ impl RenderSnapshot {
         }
         let outline = |segment: &RenderSegment| segment.color != SLICE_OUTLINE;
         snapshot.overlay_edges.retain(outline);
+        snapshot.first_contour_triangle = opened.triangles.len();
         snapshot.vertices = opened.vertices;
         snapshot.triangles = opened.triangles;
         snapshot.edges = opened.edges;
@@ -185,7 +180,11 @@ impl RenderSnapshot {
                 })
             }));
             let material = (
-                self.polygon_color(slice, polygon),
+                self.output_color(
+                    &slice.field_name,
+                    polygon.values.iter().sum::<f64>() / polygon.values.len() as f64,
+                    polygon.cell_index,
+                ),
                 polygon.cell_index as u64,
             );
             let corners = polygon.points.len();
@@ -203,41 +202,14 @@ impl RenderSnapshot {
         }
         face
     }
-
-    fn polygon_color(&self, slice: &SliceResult, polygon: &SlicePolygon) -> [u8; 3] {
-        let (Some((association, name)), Some(stats)) = (&self.active_field, &self.field_stats)
-        else {
-            return [155, 175, 198];
-        };
-        let value = if *association == Association::Point && *name == slice.field_name {
-            polygon.values.iter().sum::<f64>() / polygon.values.len() as f64
-        } else {
-            let cells = &self.dataset.cells;
-            let start = polygon
-                .cell_index
-                .checked_sub(1)
-                .map_or(0, |before| cells.offsets[before] as usize);
-            let end = cells.offsets[polygon.cell_index] as usize;
-            self.dataset
-                .field(*association, name)
-                .map_or(f64::NAN, |field| {
-                    cell_display_scalar(
-                        field,
-                        polygon.cell_index,
-                        &cells.connectivity[start..end],
-                        self.vector_display,
-                    )
-                })
-        };
-        map_scalar_color(value, stats.min, stats.max, self.colormap)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::{ColorMap, RenderQuality, VectorDisplay};
+    use crate::render::{ColorMap, RenderQuality, VectorDisplay, map_scalar_color};
     use isogaze_core::{
+        Association,
         graph::NodeId,
         operators::{Plane, slice_cells},
         vtk_xml::parse_vtu_ascii,

@@ -173,21 +173,23 @@ impl DesktopApp {
         path: PathBuf,
         delay: Duration,
         project: Option<OpeningProject>,
-    ) {
+    ) -> bool {
         if let Err(error) = classify_source_path(&path) {
             self.status_banner = Some((error, true));
-            return;
+            return false;
         }
         match self.jobs.submit_open_source(path.clone(), delay) {
             Ok(_) => {
-                self.open_path_input = path.display().to_string();
                 self.viewer_job_id = None;
+                self.opening_run = None;
                 self.session.arrived = None;
                 self.session.opening = project;
                 self.status_banner = Some((format!("Loading {}...", path.display()), false));
+                true
             }
             Err(error) => {
                 self.status_banner = Some((format!("Failed to queue open job: {error}"), true));
+                false
             }
         }
     }
@@ -196,6 +198,7 @@ impl DesktopApp {
         self.jobs.give_up_opening();
         self.session.arrived = None;
         self.session.opening = None;
+        self.give_up_opening_run();
     }
 
     pub(super) fn another_open_is_pending(&self) -> bool {
@@ -221,6 +224,7 @@ impl DesktopApp {
             return;
         };
         self.jobs.show_opening();
+        self.show_opening_run();
         if let Some(OpeningProject { project, .. }) = &self.session.opening {
             self.project_name = project.name.clone();
             self.active_field = Some((project.display_association, project.display_field.clone()));

@@ -40,9 +40,15 @@ use thiserror::Error;
 use crate::{Association, Dataset, Field, VtkDtype};
 
 pub mod balance;
+mod cell_contour;
+mod cell_shape;
 mod cell_slice;
+mod model_outline;
 
+pub use cell_contour::contour_cells;
+pub(crate) use cell_contour::contour_peak_bytes;
 pub use cell_slice::slice_cells;
+pub use model_outline::model_outline;
 
 /// VTK cell type identifier for a linear 8-node hexahedron (`VTK_HEXAHEDRON`).
 pub const VTK_HEXAHEDRON: u8 = 12;
@@ -91,8 +97,8 @@ pub enum OperatorError {
         "cell {cell_index} has unsupported VTK cell type {cell_type}; only VTK_HEXAHEDRON (12) is supported"
     )]
     UnsupportedCellType { cell_index: usize, cell_type: u8 },
-    #[error("the mesh cannot be sliced: {reason}")]
-    UnsupportedSliceMesh { reason: String },
+    #[error("the operator needs tetrahedra, hexahedra, wedges or pyramids, and the mesh has none")]
+    NoSolidCells,
     #[error("unsupported hexahedron geometry: {reason}")]
     UnsupportedHexahedronShape { reason: String },
     #[error("field name must not be empty")]
@@ -672,6 +678,22 @@ pub fn contour_hex(
     })
 }
 
+pub fn contour(
+    dataset: &Dataset,
+    scalar_point_field: &str,
+    isovalue: f64,
+) -> Result<ContourResult, OperatorError> {
+    match contour_hex(dataset, scalar_point_field, isovalue) {
+        Err(
+            OperatorError::UnsupportedCellType { .. }
+            | OperatorError::UnsupportedHexahedronShape { .. }
+            | OperatorError::UnsupportedNonLinearField { .. }
+            | OperatorError::DegenerateConstantField { .. },
+        ) => contour_cells(dataset, scalar_point_field, isovalue),
+        result => result,
+    }
+}
+
 /// (4) Selects cells whose named scalar `Cell` field value lies within `[minimum, maximum]`
 /// (inclusive). Non-finite cell values are excluded and counted in `skipped_non_finite`.
 pub fn threshold_cells(
@@ -1064,6 +1086,18 @@ fn lookup_scalar_point_field<'a>(
         });
     }
     Ok(field)
+}
+
+fn finite_value(field: &Field, index: u64) -> Result<f64, OperatorError> {
+    field
+        .values
+        .value_f64(index as usize)
+        .filter(|value| value.is_finite())
+        .ok_or_else(|| OperatorError::NonFiniteFieldValue {
+            association: field.association,
+            name: field.name.clone(),
+            index: index as usize,
+        })
 }
 
 fn extract_hex_scalar_values(field: &Field, hex: &CanonicalHex) -> Result<[f64; 8], OperatorError> {

@@ -2,6 +2,8 @@ use super::chrome::{panel_palette, ui_control};
 use super::*;
 use crate::design::{Control, ControlKind, ControlState, Metrics, emphasis_label};
 
+const DRAG_STEPS: f64 = 200.0;
+
 impl DesktopTabViewer<'_> {
     pub(super) fn ui_inspector(&mut self, ui: &mut egui::Ui) {
         let palette = panel_palette(ui);
@@ -87,22 +89,42 @@ impl DesktopTabViewer<'_> {
                 });
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Offset:");
-                    ui.add(egui::DragValue::new(offset).speed(0.05));
+                    let size = self
+                        .render_snapshot
+                        .map_or(10.0, |snapshot| f64::from(snapshot.radius));
+                    ui.add(egui::DragValue::new(offset).speed(size / DRAG_STEPS));
                 });
             }
             Operation::Contour { field, value } => {
+                let range = self
+                    .render_snapshot
+                    .filter(|snapshot| {
+                        snapshot
+                            .active_field
+                            .as_ref()
+                            .is_some_and(|(association, name)| {
+                                *association == Association::Point && name == field
+                            })
+                    })
+                    .and_then(|snapshot| snapshot.field_stats.as_ref())
+                    .map(|stats| [stats.min, stats.max]);
                 ui.horizontal_wrapped(|ui| {
                     let lbl = crate::design::field_label(
                         ui,
-                        "Linear point field:",
+                        "Point scalar field:",
                         egui::vec2(115.0, Metrics::CONTROL),
                     );
                     ui.text_edit_singleline(field).labelled_by(lbl.id);
                 });
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Isovalue:");
-                    ui.add(egui::DragValue::new(value).speed(0.5));
+                    let step = range.map_or(value.abs(), |[low, high]| high - low) / DRAG_STEPS;
+                    ui.add(egui::DragValue::new(value).speed(if step > 0.0 { step } else { 0.5 }));
                 });
+                if let Some([low, high]) = range {
+                    let [low, high] = crate::review_text::range_labels(low, high);
+                    ui.weak(format!("The field has values from {low} to {high}"));
+                }
             }
             Operation::Threshold {
                 field,

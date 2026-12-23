@@ -234,6 +234,7 @@ impl DesktopApp {
     fn open_autosave(&mut self, autosave: WaitingAutosave) {
         let directory = autosave.file.path.parent().unwrap_or(Path::new("."));
         let source = directory.join(&autosave.draft.source_path);
+        self.open_path_input = source.display().to_string();
         self.load_source(
             source,
             Duration::ZERO,

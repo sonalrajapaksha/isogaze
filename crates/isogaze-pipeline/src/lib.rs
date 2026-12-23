@@ -77,7 +77,8 @@ use serde::{Deserialize, Serialize};
 pub use solution::{Provenance, Solution, SolveResult, SolveSummary};
 pub use solved_dataset::SolvedDataset;
 pub use stage_inspect::{
-    ProjectInspection, ResultCurrency, StageEntryStatus, StageInspectionState, inspect_project,
+    FinishedSolution, ProjectInspection, ResultCurrency, StageEntryStatus, StageInspectionState,
+    inspect_project,
 };
 pub use stage_store::{StageName, StageStore};
 use std::{

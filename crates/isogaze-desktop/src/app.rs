@@ -36,9 +36,9 @@ use crate::project_persistence::ProjectFile;
 use crate::project_review::{EngineerDecision, ReviewedProject};
 use crate::proposal_review_panel::{ProposalReviewAction, ProposalReviewState};
 use crate::render::{
-    Camera, CameraMode, ColorMap, Framebuffer, PickResult, RenderQuality, RenderSnapshot,
-    RepresentationMode, VectorDisplay, dataset_bounds, default_field_choice, field_stats,
-    map_scalar_color, render_on_background, thinnest_axis,
+    Camera, CameraMode, ColorMap, Framebuffer, OutlineCache, PickResult, RenderQuality,
+    RenderSnapshot, RepresentationMode, VectorDisplay, dataset_bounds, default_field_choice,
+    field_stats, map_scalar_color, render_on_background, thinnest_axis,
 };
 use crate::review_text::{Tone, clean};
 use crate::time::{TimeController, TimeInterpolationMode, TimeSeekMode};
@@ -57,6 +57,7 @@ mod inspector;
 mod persistence;
 mod pipeline_view;
 mod project_notices;
+mod shown_run;
 mod transport;
 mod viewport;
 mod viewport_raster;
@@ -246,7 +247,13 @@ pub struct DesktopApp {
     representation: RepresentationMode,
     show_velocity_glyphs: bool,
     cut_open: bool,
+    contours_inside: bool,
+    outline_cache: OutlineCache,
     fit_next_picture: bool,
+    shown_run: Option<shown_run::ShownRun>,
+    opening_run: Option<shown_run::OpeningRun>,
+    waiting_run: Option<shown_run::WaitingRun>,
+    keep_view: bool,
     render_snapshot: Option<Arc<RenderSnapshot>>,
     render_dirty: bool,
     fb: Framebuffer,
@@ -397,7 +404,13 @@ impl DesktopApp {
             representation: RepresentationMode::SurfaceWithEdges,
             show_velocity_glyphs: false,
             cut_open: true,
+            contours_inside: true,
+            outline_cache: OutlineCache::default(),
             fit_next_picture: false,
+            shown_run: None,
+            opening_run: None,
+            waiting_run: None,
+            keep_view: false,
             render_snapshot: None,
             render_dirty: true,
             fb: Framebuffer::new(560, 400),
@@ -484,6 +497,7 @@ impl DesktopApp {
             self.open_pipeline_project(path);
             return;
         }
+        self.open_path_input = path.display().to_string();
         self.load_source(path, delay, None);
     }
 
@@ -498,6 +512,7 @@ impl DesktopApp {
     }
 
     fn review_project(&mut self, path: PathBuf) {
+        self.waiting_run = None;
         self.active_review_project = Some(path.clone());
         self.pipeline_status.set_loading(path.clone());
         self.verification_panel.set_loading(path.clone());
@@ -541,15 +556,13 @@ impl DesktopApp {
         );
         let solution = project.inspection.finished_solution();
         self.pipeline_status
-            .apply_inspection(project.path, Ok(project.inspection));
-        if open_in_viewer
-            && has_pipeline
-            && let Some(solution) = solution
-        {
-            self.load_source(solution, Duration::ZERO, None);
+            .apply_inspection(project.path.clone(), Ok(project.inspection));
+        if has_pipeline {
+            self.show_run(&project.path, solution, open_in_viewer);
         }
         if open_in_viewer && !has_pipeline {
             let loaded = project.loaded;
+            self.open_path_input = loaded.resolved_source_path.display().to_string();
             self.load_source(
                 loaded.resolved_source_path,
                 Duration::ZERO,
@@ -758,7 +771,10 @@ impl DesktopApp {
                     self.active_admission = admission;
                     self.recent_sources.push(path.clone());
                     self.replace_display_dataset(dataset.clone());
-                    self.fit_next_picture = true;
+                    self.committed_outputs = None;
+                    self.outline_cache = OutlineCache::default();
+                    let keeps_view = std::mem::take(&mut self.keep_view);
+                    self.fit_next_picture |= !keeps_view;
                     self.active_field = self
                         .active_field
                         .clone()
@@ -775,7 +791,7 @@ impl DesktopApp {
                         self.time.clear_series();
                         self.catalog.set_from_dataset(&label, &dataset, None);
                     }
-                    if opened_source.is_none() {
+                    if opened_source.is_none() && !keeps_view {
                         self.outline = PipelineOutline::new();
                     }
                     self.outline
@@ -1009,12 +1025,14 @@ impl DesktopApp {
                         ),
                         false,
                     ));
+                    self.show_model_without_filters();
                 }
                 JobEvent::Failed {
                     revision, error, ..
                 } => {
                     self.outline.mark_failed(revision, error.clone());
                     self.status_banner = Some((error, true));
+                    self.show_model_without_filters();
                 }
             }
         }
@@ -1042,6 +1060,7 @@ impl DesktopApp {
             Ok(g) => g,
             Err(err) => {
                 self.status_banner = Some((format!("Graph validation failed: {err}"), true));
+                self.show_model_without_filters();
                 return;
             }
         };
@@ -1050,6 +1069,19 @@ impl DesktopApp {
             .submit_graph_run(label, graph, dataset, quality, time_frame, delay)
         {
             self.status_banner = Some((format!("Failed to queue graph job: {err}"), true));
+            self.show_model_without_filters();
+        }
+    }
+
+    fn show_model_without_filters(&mut self) {
+        if self.committed_outputs.is_some() || self.active_dataset.is_none() {
+            return;
+        }
+        self.rebuild_render_snapshot();
+        if std::mem::take(&mut self.fit_next_picture)
+            && let Some(snapshot) = &self.render_snapshot
+        {
+            self.camera.reset_to_bounds(snapshot.radius);
         }
     }
 
@@ -1105,6 +1137,12 @@ impl DesktopApp {
         );
         let snap = match outs {
             Some(outputs) if self.cut_open => snap.cut_open(outputs),
+            _ => snap,
+        };
+        let snap = match outs {
+            Some(outputs) if self.contours_inside => {
+                snap.show_contours(outputs, &mut self.outline_cache)
+            }
             _ => snap,
         };
         self.active_field = snap.active_field.clone();
@@ -1167,6 +1205,15 @@ impl DesktopApp {
         let center = bounds.map_or([0.5, 0.5, 0.5], |b| b.centroid);
         let across = bounds.map_or(0, |b| thinnest_axis(&b));
 
+        let middle = self
+            .active_dataset
+            .as_ref()
+            .and_then(|dataset| dataset.field(Association::Point, &default_point_scalar))
+            .map(|field| field_stats(field, self.vector_display))
+            .map(|stats| 0.5 * (stats.min + stats.max))
+            .filter(|middle| middle.is_finite())
+            .unwrap_or_default();
+
         let op = match id {
             "surface" => Operation::Surface,
             "slice" => Operation::Slice {
@@ -1176,7 +1223,7 @@ impl DesktopApp {
             },
             "contour" => Operation::Contour {
                 field: default_point_scalar,
-                value: 135.0,
+                value: middle,
             },
             "threshold" => Operation::Threshold {
                 field: default_cell_scalar,
@@ -2298,6 +2345,7 @@ struct DesktopTabViewer<'a> {
     representation: &'a mut RepresentationMode,
     show_velocity_glyphs: &'a mut bool,
     cut_open: &'a mut bool,
+    contours_inside: &'a mut bool,
     render_snapshot: Option<&'a Arc<RenderSnapshot>>,
     texture: Option<&'a egui::TextureHandle>,
     last_pick: &'a mut Option<PickResult>,
@@ -2464,6 +2512,7 @@ impl eframe::App for DesktopApp {
                     representation: &mut self.representation,
                     show_velocity_glyphs: &mut self.show_velocity_glyphs,
                     cut_open: &mut self.cut_open,
+                    contours_inside: &mut self.contours_inside,
                     render_snapshot: self.render_snapshot.as_ref(),
                     texture: self.texture.as_ref(),
                     last_pick: &mut self.last_pick,
@@ -3189,7 +3238,7 @@ mod tests {
         assert_eq!(ctx.memory(|m| m.focused()), Some(origin_id));
     }
 
-    fn wait_desktop_idle(app: &mut DesktopApp, timeout_secs: u64) {
+    pub(super) fn wait_desktop_idle(app: &mut DesktopApp, timeout_secs: u64) {
         let deadline = Instant::now() + Duration::from_secs(timeout_secs);
         while (app.jobs.has_active_job() || app.multiblock_browser.is_busy())
             && Instant::now() < deadline

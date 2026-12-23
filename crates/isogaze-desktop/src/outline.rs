@@ -55,7 +55,7 @@ pub const FILTER_CATALOG: &[FilterSpec] = &[
         id: "slice",
         label: "Slice Plane",
         synonyms: "cut cross-section plane clip",
-        allowed_input: "source (1-component scalar Point field)",
+        allowed_input: "source (1-component Point field on solid cells)",
         cost_class: "Medium",
         notes: "Intersects dataset with dot(normal, x) = offset and interpolates scalar field.",
     },
@@ -63,9 +63,9 @@ pub const FILTER_CATALOG: &[FilterSpec] = &[
         id: "contour",
         label: "Isosurface Contour",
         synonyms: "iso isosurface level set",
-        allowed_input: "source (linear scalar Point field)",
+        allowed_input: "source (1-component Point field on solid cells)",
         cost_class: "Medium",
-        notes: "Computes exact planar isosurface for affine scalar point fields.",
+        notes: "Finds the surface where the field has one value. Exact for a linear field.",
     },
     FilterSpec {
         id: "threshold",
@@ -480,6 +480,14 @@ impl PipelineOutline {
     }
 }
 
+fn short_number(value: f64) -> String {
+    if value == 0.0 || (0.01..1e5).contains(&value.abs()) {
+        format!("{value:.3}")
+    } else {
+        format!("{value:.3e}")
+    }
+}
+
 /// Human-readable short label for a [`Node`] in the pipeline outline.
 pub fn node_summary(node: &Node) -> String {
     match &node.operation {
@@ -490,11 +498,21 @@ pub fn node_summary(node: &Node) -> String {
             normal,
             offset,
         } => format!(
-            "#{} Slice '{}' n=[{:.2},{:.2},{:.2}] d={:.2}",
-            node.id.0, field, normal[0], normal[1], normal[2], offset
+            "#{} Slice '{}' n=[{:.2},{:.2},{:.2}] d={}",
+            node.id.0,
+            field,
+            normal[0],
+            normal[1],
+            normal[2],
+            short_number(*offset)
         ),
         Operation::Contour { field, value } => {
-            format!("#{} Contour '{}' = {:.3}", node.id.0, field, value)
+            format!(
+                "#{} Contour '{}' = {}",
+                node.id.0,
+                field,
+                short_number(*value)
+            )
         }
         Operation::Threshold {
             field,
