@@ -396,7 +396,9 @@ impl RenderSnapshot {
                         .into_iter()
                         .flat_map(|outputs| outputs.values())
                         .filter_map(|output| match output {
-                            ExecutionOutput::Slice(slice) if !slice.is_empty() => Some(slice),
+                            ExecutionOutput::Slice(slice) if !slice.is_empty() => {
+                                Some(&slice.result)
+                            }
                             _ => None,
                         })
                         .collect::<Vec<_>>()

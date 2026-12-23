@@ -282,6 +282,7 @@ impl ChartPanel {
         let (tx, rx) = mpsc::channel();
         self.exporting = Some(rx);
         std::thread::spawn(move || {
+            let chart = &result.chart;
             let result = (|| {
                 let budget = budget?;
                 let sample_count: usize =
