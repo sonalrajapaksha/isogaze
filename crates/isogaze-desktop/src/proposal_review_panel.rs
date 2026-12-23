@@ -304,8 +304,12 @@ impl ProposalReviewState {
             Some(preview) if !self.show_full_rationale => preview.clone(),
             _ => clean(&p.rationale),
         };
-        ui.strong("Agent rationale · not checked");
-        ui.label(rationale);
+        if ui.available_width() < 460.0 {
+            ui.label(format!("Agent rationale · not checked — {rationale}"));
+        } else {
+            ui.strong("Agent rationale · not checked");
+            ui.label(rationale);
+        }
         if preview.is_some() {
             let toggle_label = if self.show_full_rationale {
                 "Collapse rationale"
@@ -349,7 +353,7 @@ impl ProposalReviewState {
             ui.add(
                 egui::Label::new(
                     egui::RichText::new(format!(
-                        "[STALE PROPOSAL] Changed since submission: {}. Cannot approve; reject instead.",
+                        "[STALE PROPOSAL] Changed since submission: {}.",
                         clean(&selected_item.staleness.to_string())
                     ))
                     .color(Tone::Caution.color_for(ui)),
