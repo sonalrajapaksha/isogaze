@@ -114,3 +114,5 @@ A formula uses field names, numbers and the position `x`, `y`, `z` or `coords`. 
 | `pi`, `e` | Constants |
 
 The parser refuses more than 4096 characters and deep nesting. A formula cannot read files, run programs or loop.
+
+A slice needs a plane normal and offset. The output interpolates point fields at the new vertices and copies cell fields from each intersected cell. Vector fields keep their components and association. An optional scalar point field supplies the legacy scalar summary and slice CSV values. To contour a cell field, first add **Cell data to point data**, then select the resulting scalar point field.

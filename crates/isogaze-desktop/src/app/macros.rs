@@ -18,7 +18,11 @@ const MAX_BYTES: u64 = 256 * 1024;
 #[serde(deny_unknown_fields)]
 struct Step {
     source: PathBuf,
+    #[serde(default)]
+    frame: usize,
     filters: Vec<SavedFilter>,
+    #[serde(default)]
+    hidden: Vec<u64>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -30,6 +34,7 @@ struct Macro {
 
 #[derive(Default)]
 pub(super) struct MacroState {
+    open: bool,
     recording: bool,
     steps: Vec<Step>,
     replay: VecDeque<Step>,
@@ -59,7 +64,25 @@ impl MacroState {
 }
 
 impl DesktopApp {
-    pub(super) fn show_macros(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn toggle_macros(&mut self) {
+        self.macro_state.open = !self.macro_state.open;
+    }
+
+    pub(super) fn show_macro_panel(&mut self, ctx: &egui::Context) {
+        if !self.macro_state.open {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new("Macros")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(370.0)
+            .show(ctx, |ui| self.show_macro_controls(ui));
+        self.macro_state.open = open;
+    }
+
+    fn show_macro_controls(&mut self, ui: &mut egui::Ui) {
         let replaying = self.macro_state.replaying();
         if ui
             .add_enabled(
@@ -81,15 +104,20 @@ impl DesktopApp {
         if replaying && ui.button("Stop replay").clicked() {
             self.macro_state.stop_replay();
         }
-        ui.label(format!("{} recorded steps", self.macro_state.steps.len()));
-        ui.horizontal(|ui| {
-            ui.label("Macro file");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.macro_state.macro_path)
-                    .hint_text("workflow.json")
-                    .desired_width(180.0),
-            );
+        let count = self.macro_state.steps.len();
+        ui.label(match count {
+            0 => "No recorded steps".into(),
+            1 => "1 recorded step".into(),
+            _ => format!("{count} recorded steps"),
         });
+        ui.add_space(8.0);
+        let macro_file = ui.label("Macro file");
+        ui.add(
+            egui::TextEdit::singleline(&mut self.macro_state.macro_path)
+                .hint_text("workflow.json")
+                .desired_width(340.0),
+        )
+        .labelled_by(macro_file.id);
         let can_save =
             !self.macro_state.steps.is_empty() && !self.macro_state.macro_path.trim().is_empty();
         if ui
@@ -119,14 +147,14 @@ impl DesktopApp {
                 Err(error) => self.macro_message(Err(error), ""),
             }
         }
-        ui.horizontal(|ui| {
-            ui.label("Python script");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.macro_state.python_path)
-                    .hint_text("workflow.py")
-                    .desired_width(180.0),
-            );
-        });
+        ui.add_space(8.0);
+        let python_file = ui.label("Python script");
+        ui.add(
+            egui::TextEdit::singleline(&mut self.macro_state.python_path)
+                .hint_text("workflow.py")
+                .desired_width(340.0),
+        )
+        .labelled_by(python_file.id);
         if ui
             .add_enabled(
                 !self.macro_state.steps.is_empty()
@@ -163,7 +191,14 @@ impl DesktopApp {
         let Some(graph) = self.outline.committed_revision() else {
             return;
         };
-        let Some(step) = step(source, graph.nodes()) else {
+        let frame = self
+            .time
+            .display_state()
+            .displayed_index
+            .unwrap_or_default();
+        let Some(step) = step(source, frame, graph.nodes(), |id| {
+            self.outline.is_visible(id)
+        }) else {
             return;
         };
         if step.filters.len() <= 64 && self.macro_state.steps.last() != Some(&step) {
@@ -204,15 +239,32 @@ impl DesktopApp {
     }
 
     fn apply_macro_step(&mut self, step: Step, generation: u64) {
+        if step.frame >= self.time.frame_count().max(1) {
+            self.macro_state.stop_replay();
+            self.macro_message(
+                Err("Recorded frame is outside this dataset's timeline".into()),
+                "",
+            );
+            return;
+        }
         let graph = nodes(step.filters, generation);
+        let ids: Vec<_> = graph.iter().map(|node| node.id).collect();
         self.outline.replace_draft_nodes(graph);
+        for id in ids {
+            self.outline.set_visible(id, !step.hidden.contains(&id.0));
+        }
         self.macro_state.awaiting_graph = true;
-        self.run_pipeline_with_options(
-            RenderQuality::Exact,
-            None,
-            std::time::Duration::ZERO,
-            "Replay macro".into(),
-        );
+        if let Some((frame, time, request)) = self.time.request_index(step.frame) {
+            self.requested_quality = RenderQuality::Exact;
+            self.seek_to_time_frame(frame, time, request, std::time::Duration::ZERO);
+        } else {
+            self.run_pipeline_with_options(
+                RenderQuality::Exact,
+                None,
+                std::time::Duration::ZERO,
+                "Replay macro".into(),
+            );
+        }
         if self.jobs.active_job().is_none() {
             self.macro_state.stop_replay();
         }
@@ -226,10 +278,15 @@ impl DesktopApp {
 }
 
 fn supports_source(path: &Path) -> bool {
-    matches!(Format::detect(path), Some(format) if !matches!(format, Format::Pvd | Format::Vtm | Format::Json))
+    matches!(Format::detect(path), Some(format) if !matches!(format, Format::Vtm | Format::Json))
 }
 
-fn step(source: PathBuf, nodes: &[Node]) -> Option<Step> {
+fn step(
+    source: PathBuf,
+    frame: usize,
+    nodes: &[Node],
+    visible: impl Fn(NodeId) -> bool,
+) -> Option<Step> {
     let mut ids = BTreeMap::new();
     for node in nodes {
         let id = if matches!(node.operation, Operation::Source { .. }) {
@@ -253,7 +310,16 @@ fn step(source: PathBuf, nodes: &[Node]) -> Option<Step> {
             })
         })
         .collect::<Option<Vec<_>>>()?;
-    Some(Step { source, filters })
+    let hidden = ids
+        .iter()
+        .filter_map(|(&node, &id)| (!visible(node)).then_some(id))
+        .collect();
+    Some(Step {
+        source,
+        frame,
+        filters,
+        hidden,
+    })
 }
 
 fn nodes(filters: Vec<SavedFilter>, generation: u64) -> Vec<Node> {
@@ -286,7 +352,7 @@ fn read_macro(path: &Path) -> Result<Macro, String> {
                 filter.id < FIRST_FILTER_ID || matches!(filter.operation, Operation::Source { .. })
             })
         {
-            return Err("Macro needs an absolute static dataset path and valid filters".into());
+            return Err("Macro needs an absolute dataset path and valid filters".into());
         }
         GraphRevision::build(1, nodes(step.filters.clone(), 1))
             .and_then(|graph| graph.plan(None).map(|_| ()))
@@ -334,7 +400,9 @@ mod tests {
                 inputs: vec![NodeId(3)],
             },
         ];
-        let step = step(source, &original).unwrap();
+        let step = step(source, 2, &original, |id| id != NodeId(3)).unwrap();
+        assert_eq!(step.frame, 2);
+        assert_eq!(step.hidden, vec![1]);
         assert_eq!(step.filters[0].input, 1);
         assert_eq!(nodes(step.filters.clone(), 4)[1].inputs, vec![NodeId(1)]);
         let document = Macro {
@@ -384,5 +452,43 @@ mod tests {
             .get(&NodeId(FIRST_FILTER_ID))
             .unwrap();
         assert_eq!(output.dataset().unwrap().cells.types.len(), 6);
+    }
+    #[test]
+    fn macro_replay_returns_to_the_recorded_calculix_result_frame() {
+        use crate::app::{DesktopConfig, tests::wait_desktop_idle};
+        use std::time::Duration;
+
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".into(),
+            false,
+        );
+        let source =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/frd/tetra-binary.frd");
+        app.open_path(source, Duration::ZERO);
+        wait_desktop_idle(&mut app, 10);
+        app.macro_state.recording = true;
+        let (frame, time, request) = app.time.request_index(1).unwrap();
+        app.seek_to_time_frame(frame, time, request, Duration::ZERO);
+        wait_desktop_idle(&mut app, 10);
+        app.macro_state.recording = false;
+        assert_eq!(app.macro_state.steps[0].frame, 1);
+        let (frame, time, request) = app.time.request_index(0).unwrap();
+        app.seek_to_time_frame(frame, time, request, Duration::ZERO);
+        wait_desktop_idle(&mut app, 10);
+        app.macro_state.replay = app.macro_state.steps.clone().into();
+        app.next_macro_step();
+        wait_desktop_idle(&mut app, 10);
+        assert!(!app.macro_state.replaying());
+        assert_eq!(app.time.display_state().displayed_index, Some(1));
+        let field = app
+            .active_dataset
+            .as_ref()
+            .unwrap()
+            .field(isogaze_core::Association::Point, "NDTEMP")
+            .unwrap();
+        assert_eq!(field.values.value_f64(3), Some(35.0));
     }
 }

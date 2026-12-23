@@ -2,7 +2,9 @@ use super::derived::{Blend, DerivedMesh, POLYLINE, QUAD, TRIANGLE, VERTEX, cell_
 use crate::Dataset;
 use std::collections::HashSet;
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, serde::Deserialize, serde::Serialize,
+)]
 pub(super) enum Dimension {
     Points,
     Lines,

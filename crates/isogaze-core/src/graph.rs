@@ -28,6 +28,7 @@ pub enum Operation {
     },
     Surface,
     Slice {
+        #[serde(default)]
         field: String,
         normal: [f64; 3],
         offset: f64,
@@ -484,13 +485,8 @@ fn topological_order(stages: &[Stage]) -> Result<Vec<usize>, GraphError> {
 
 fn validate_parameters(id: NodeId, operation: &Operation) -> Result<(), GraphError> {
     match operation {
-        Operation::Slice {
-            normal,
-            offset,
-            field,
-        } => {
-            if field.trim().is_empty()
-                || normal.iter().any(|v| !v.is_finite())
+        Operation::Slice { normal, offset, .. } => {
+            if normal.iter().any(|v| !v.is_finite())
                 || !offset.is_finite()
                 || normal.iter().all(|v| *v == 0.0)
             {

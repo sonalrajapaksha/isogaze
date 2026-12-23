@@ -222,7 +222,9 @@ impl DesktopApp {
                             }
                         }
                     });
-                    quiet_menu_button(ui, "Macros", |ui| self.show_macros(ui));
+                    if ui_control(ui, "Macros", ControlKind::Quiet, true).clicked() {
+                        self.toggle_macros();
+                    }
                     let panels = quiet_menu_button(ui, "Panels", |ui| {
                         for pane in DockPane::ALL {
                             if ui.button(pane.title()).clicked() {

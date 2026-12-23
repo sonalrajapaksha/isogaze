@@ -45,6 +45,7 @@ record!(FieldArgs {
 });
 record!(SliceArgs {
     path: PathBuf,
+    #[serde(default)]
     field: String,
     normal: [f64; 3],
     offset: f64

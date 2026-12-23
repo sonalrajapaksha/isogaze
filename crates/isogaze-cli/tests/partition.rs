@@ -195,14 +195,15 @@ fn neighbor_filters_are_refused_inside_partition_local_chains() {
     let directory = tempdir().unwrap();
     let plan = directory.path().join("neighbors.json");
     for filters in [
+        json!([{"id":7, "input":1, "kind":"convert", "to":"point"}]),
+        json!([{"id":7, "input":1, "kind":"warp", "by":{"type":"vector", "field":"velocity"}}]),
+        json!([{"id":7, "input":1, "kind":"clip", "shape":{"type":"plane","normal":[0,0,1],"offset":0},"side":"inside"}]),
+        json!([{"id":7, "input":1, "kind":"integrate"}, {"id":8, "input":7, "kind":"surface"}]),
         json!([{"id":7, "input":1, "kind":"streamlines", "field":"velocity", "association":"point"}]),
         json!([{"id":7, "input":1, "kind":"derivative", "field":"pressure", "association":"point", "quantity":"gradient"}]),
         json!([{"id":7, "input":1, "kind":"slice", "field":"pressure", "normal":[0.,0.,1.], "offset":0.},
                {"id":8, "input":7, "kind":"contour", "field":"pressure", "value":1.}]),
     ] {
-        let available =
-            serde_json::from_value::<Vec<isogaze_core::filters::SavedFilter>>(filters.clone())
-                .is_ok();
         fs::write(
             &plan,
             serde_json::to_vec(&json!({
@@ -218,14 +219,7 @@ fn neighbor_filters_are_refused_inside_partition_local_chains() {
             .unwrap();
         assert!(!result.status.success());
         let message = String::from_utf8_lossy(&result.stderr);
-        assert!(
-            message.contains(if available {
-                "global_filters"
-            } else {
-                "unknown variant"
-            }),
-            "{message}"
-        );
+        assert!(message.contains("global_filters"), "{message}");
         assert!(result.stdout.is_empty());
     }
 }
@@ -310,11 +304,6 @@ fn joined_filters_match_serial_for_gradient_streamlines_and_contour_of_slice() {
         json!([{"id":7,"input":1,"kind":"slice","field":"pressure","normal":[1.,0.,0.],"offset":0.2},
                {"id":8,"input":7,"kind":"contour","field":"pressure","value":0.65}]),
     ] {
-        if serde_json::from_value::<Vec<isogaze_core::filters::SavedFilter>>(filters.clone())
-            .is_err()
-        {
-            continue;
-        }
         let evaluate = |paths: &[&Path], name: &str| {
             let output = root.join(format!("{name}.vtu"));
             let plan = root.join(format!("{name}.json"));
@@ -426,4 +415,51 @@ printf '%s\n' "$request" | "$program" partition-worker
             assert!(!picture.exists());
         }
     }
+}
+
+#[test]
+fn local_shape_and_field_filters_and_ordered_quadrature_equal_a_serial_graph() {
+    let temp = tempdir().unwrap();
+    let points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.0]];
+    let first = patch(points[..3].to_vec(), vec![1, 2, 3], vec![0, 1, 2]);
+    let second = patch(vec![points[1], points[3], points[2]], vec![2, 4, 3], vec![0, 1, 2]);
+    let removed = patch(
+        vec![[0.0, 10.0, 0.0], [1.0, 10.0, 0.0], [0.0, 11.0, 0.0]],
+        vec![5, 6, 7], vec![0, 1, 2],
+    );
+    let serial = isogaze_core::partition::join(&[first.clone(), second.clone(), removed.clone()], 1).unwrap();
+    for (name, data) in [("first", first), ("second", second), ("removed", removed), ("serial", serial)] {
+        write_dataset(&temp.path().join(format!("{name}.vtu")), Format::Vtu, &data).unwrap();
+    }
+    let filters = json!([
+        {"id":7,"input":1,"kind":"calculator","name":"shift","association":"point","formula":"pressure + x"},
+        {"id":8,"input":7,"kind":"convert","to":"cell"},
+        {"id":9,"input":8,"kind":"warp","by":{"type":"scalar","field":"shift","direction":[0.0,0.0,1.0]},"scale":0.25},
+        {"id":10,"input":9,"kind":"clip","shape":{"type":"plane","normal":[0.0,1.0,0.0],"offset":0.5},"side":"inside","whole_cells":true},
+        {"id":11,"input":10,"kind":"integrate"}
+    ]);
+    let evaluate = |name: &str, sources: &[&str], scope| {
+        let plan = temp.path().join(format!("{name}.json"));
+        let output = temp.path().join(format!("{name}.vtu"));
+        let mut document = json!({
+            "version": 1,
+            "partitions": sources.iter().map(|name| json!({"source":temp.path().join(format!("{name}.vtu"))})).collect::<Vec<_>>(),
+            "statistics": [{"name":"shift","association":"cell"}],
+            "surface_integrals": [{"name":"pressure","association":"point"}],
+            "output":output,
+        });
+        document[scope] = filters.clone();
+        fs::write(&plan, document.to_string()).unwrap();
+        (run(&plan), read_mesh(&output, Format::Vtu, 1).unwrap())
+    };
+    let (parallel, parallel_mesh) = evaluate("local", &["first", "second", "removed"], "filters");
+    let (serial, serial_mesh) = evaluate("joined", &["serial"], "global_filters");
+    assert_eq!(parallel_mesh, serial_mesh);
+    assert_eq!(parallel_mesh.cells.types.len(), 2);
+    assert_eq!(parallel_mesh.points[0], [0.0, 0.0, 0.5]);
+    assert_eq!(parallel["statistics"], serial["statistics"]);
+    assert_eq!(parallel["surface_integrals"], serial["surface_integrals"]);
+    assert_eq!(parallel["local_integral"][0], serial["global_filters"][4]);
+    let area = parallel["local_integral"][0]["measures"]["area"][0].as_f64().unwrap();
+    assert!((area - 1.0625_f64.sqrt()).abs() < 1e-14);
 }

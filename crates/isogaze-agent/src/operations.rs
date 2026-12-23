@@ -12,6 +12,7 @@ use isogaze_core::{
     catalog::{VtuCatalog, catalog_vtu_ascii},
     execution::{
         AdmittedExecution, ExecutionOutput, estimate_graph_peak_bytes, execute_graph_admitted,
+        execute_graph_partial_admitted,
     },
     export::{
         FigureSpec, OverwritePolicy, export_history_csv, export_history_png, export_history_svg,
@@ -333,6 +334,7 @@ fn run_filters(
     budget: &ProductBudgets,
     token: &CancellationToken,
     warnings: &mut Vec<String>,
+    partial: bool,
 ) -> Result<(AdmittedExecution, u64), ToolError> {
     let (dataset, _lease) = match SourceKind::from_path(path) {
         Some(SourceKind::Vtu) => {
@@ -382,9 +384,13 @@ fn run_filters(
     let graph = GraphRevision::build(1, nodes)
         .map_err(|error| ToolError::new(ErrorCode::InvalidInput, error.to_string()))?;
     let peak = estimate_graph_peak_bytes(&graph, &dataset);
-    let outputs =
-        execute_graph_admitted(&graph, Arc::new(dataset), 1, token, budget.budget(), peak)
-            .map_err(ToolError::execution)?;
+    let execute = if partial {
+        execute_graph_partial_admitted
+    } else {
+        execute_graph_admitted
+    };
+    let outputs = execute(&graph, Arc::new(dataset), 1, token, budget.budget(), peak)
+        .map_err(ToolError::execution)?;
     Ok((outputs, generation))
 }
 
@@ -401,7 +407,8 @@ pub(crate) fn operator(
         operation,
         inputs: vec![NodeId(1)],
     };
-    let (outputs, generation) = run_filters(path, vec![filter], config, budget, token, warnings)?;
+    let (outputs, generation) =
+        run_filters(path, vec![filter], config, budget, token, warnings, false)?;
     Ok((summary(&outputs.outputs[&NodeId(2)])?, generation))
 }
 
@@ -440,7 +447,8 @@ pub(crate) fn chain(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let (outputs, generation) = run_filters(&args.path, filters, config, budget, token, warnings)?;
+    let (outputs, generation) =
+        run_filters(&args.path, filters, config, budget, token, warnings, true)?;
     let steps = outputs
         .outputs
         .iter()
@@ -522,6 +530,11 @@ fn summary(output: &ExecutionOutput) -> Result<Value, ToolError> {
                 .iter()
                 .map(|measure| json!({"name": measure.name, "values": measure.values}))
                 .collect::<Vec<_>>(),
+        }),
+        ExecutionOutput::Failed(failure) => json!({
+            "status": if failure.upstream.is_some() { "skipped" } else { "failed" },
+            "reason": failure.reason,
+            "input_step": failure.upstream.map(|id| id.0 - 1),
         }),
         ExecutionOutput::Source(_) => {
             return Err(ToolError::new(

@@ -333,7 +333,11 @@ impl DesktopHooks for CoreWorkflowHooks {
             let range = slice.value_range();
             let mean = slice.area_weighted_mean();
             ui.separator();
-            ui.strong(format!("Committed slice · {}", slice.field_name,));
+            if slice.field_name.is_empty() {
+                ui.strong("Committed slice");
+            } else {
+                ui.strong(format!("Committed slice · {}", slice.field_name));
+            }
             ui.horizontal_wrapped(|ui| {
                 ui.label(format!("{} polygons", slice.polygons.len()));
                 plot_readout(ui, "Area", Some(slice.area));
@@ -393,8 +397,13 @@ impl DesktopHooks for CoreWorkflowHooks {
                     ui.separator();
                     ui.strong("Workflow Operators (Parity with `isogaze` CLI)");
                     ui.horizontal_wrapped(|ui| {
-                        field_label(ui, "Slice field:", egui::vec2(104.0, Metrics::CONTROL));
-                        ui.text_edit_singleline(&mut proj.slice.field);
+                        let label = field_label(
+                            ui,
+                            "Optional scalar summary",
+                            egui::vec2(150.0, Metrics::CONTROL),
+                        );
+                        ui.text_edit_singleline(&mut proj.slice.field)
+                            .labelled_by(label.id);
                     });
                     ui.horizontal_wrapped(|ui| {
                         field_label(ui, "Normal:", egui::vec2(104.0, Metrics::CONTROL));

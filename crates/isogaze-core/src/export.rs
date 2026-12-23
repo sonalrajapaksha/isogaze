@@ -535,14 +535,23 @@ fn render_history_csv(outputs: &WorkflowOutputs) -> Vec<u8> {
 fn render_slice_csv(outputs: &WorkflowOutputs) -> Vec<u8> {
     let mut csv =
         String::from("polygon_index,cell_index,vertex_index,x,y,z,value,field,association,dtype\n");
-    let assoc = match outputs.slice.source_association {
-        Association::Point => "point",
-        Association::Cell => "cell",
-    };
     let field = csv_escape(&outputs.slice.field_name);
-    let dtype = format!("{:?}", outputs.slice.source_dtype);
+    let (assoc, dtype) = if outputs.slice.field_name.is_empty() {
+        ("", String::new())
+    } else {
+        let assoc = match outputs.slice.source_association {
+            Association::Point => "point",
+            Association::Cell => "cell",
+        };
+        (assoc, format!("{:?}", outputs.slice.source_dtype))
+    };
     for (poly_idx, poly) in outputs.slice.polygons.iter().enumerate() {
-        for (v_idx, (pt, val)) in poly.points.iter().zip(poly.values.iter()).enumerate() {
+        for (v_idx, pt) in poly.points.iter().enumerate() {
+            let value = poly
+                .values
+                .get(v_idx)
+                .copied()
+                .map_or_else(String::new, fmt_csv_f64);
             let _ = writeln!(
                 csv,
                 "{},{},{},{},{},{},{},{},{},{}",
@@ -552,7 +561,7 @@ fn render_slice_csv(outputs: &WorkflowOutputs) -> Vec<u8> {
                 fmt_csv_f64(pt[0]),
                 fmt_csv_f64(pt[1]),
                 fmt_csv_f64(pt[2]),
-                fmt_csv_f64(*val),
+                value,
                 field,
                 assoc,
                 dtype,

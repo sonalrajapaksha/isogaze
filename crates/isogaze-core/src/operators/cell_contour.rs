@@ -1,7 +1,7 @@
 use super::{
     ContourPolygon, ContourResult, OperatorError, add,
     cell_shape::solid_cells,
-    cross,
+    contour_scalar_field, cross,
     derived::{Blend, DerivedMesh},
     dot, finite_value, lerp3, lookup_scalar_point_field, norm, scale, sub,
 };
@@ -39,7 +39,7 @@ pub(super) fn contour_cells_into(
             parameter: "isovalue",
         });
     }
-    let field = lookup_scalar_point_field(dataset, scalar_point_field)?;
+    let field = contour_scalar_field(dataset, scalar_point_field)?;
     let mut polygons = Vec::new();
     let mut shared_faces = HashSet::new();
     let mut range: Option<(f64, f64)> = None;

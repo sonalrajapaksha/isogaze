@@ -20,6 +20,7 @@ pub enum NodeStatus {
     Running,
     Stale,
     Failed,
+    Skipped,
 }
 
 impl NodeStatus {
@@ -30,6 +31,7 @@ impl NodeStatus {
             Self::Running => "Running",
             Self::Stale => "Stale",
             Self::Failed => "Failed",
+            Self::Skipped => "Skipped",
         }
     }
 }
@@ -703,7 +705,27 @@ impl PipelineOutline {
         }
     }
 
-    /// Marks a failed run while preserving the prior committed revision.
+    pub fn mark_node_failures(
+        &mut self,
+        outputs: &isogaze_core::publication::GraphOutputs,
+    ) -> usize {
+        let mut failures = 0;
+        for (id, output) in outputs {
+            if let Some(failure) = output.failure() {
+                failures += 1;
+                if self.node_statuses.get(id) == Some(&NodeStatus::Committed) {
+                    let status = if failure.upstream.is_some() {
+                        NodeStatus::Skipped
+                    } else {
+                        NodeStatus::Failed
+                    };
+                    self.node_statuses.insert(*id, status);
+                }
+            }
+        }
+        failures
+    }
+
     pub fn mark_failed(&mut self, revision: u64, error: String) {
         if self.in_flight_revision == Some(revision) {
             self.in_flight_revision = None;

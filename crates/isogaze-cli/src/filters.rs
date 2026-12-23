@@ -1,7 +1,7 @@
 use crate::CliError;
 use isogaze_core::{
     execution::ExecutionOutput, filters::FilterChain, project::PreviewProject,
-    workflow::WorkflowOutputs,
+    publication::GraphOutputs, workflow::WorkflowOutputs,
 };
 use serde_json::{Value, json};
 
@@ -19,8 +19,11 @@ pub(crate) fn store_filters(project: &mut PreviewProject, path: &str) -> Result<
 }
 
 pub(crate) fn filters_json(outputs: &WorkflowOutputs) -> String {
+    graph_json(&outputs.filters).to_string()
+}
+
+pub(crate) fn graph_json(outputs: &GraphOutputs) -> Value {
     let filters: Vec<Value> = outputs
-        .filters
         .iter()
         .map(|(id, output)| {
             let mut entry = json!({ "id": id.0, "filter": output.kind() });
@@ -44,10 +47,20 @@ pub(crate) fn filters_json(outputs: &WorkflowOutputs) -> String {
                         entry["measures"][&measure.name] = json!(measure.values);
                     }
                 }
-                ExecutionOutput::Source(_) | ExecutionOutput::Threshold(_) => {}
+                ExecutionOutput::Threshold(output) => entry["selected_cells"] = json!(output.len()),
+                ExecutionOutput::Failed(failure) => {
+                    entry["status"] = json!(if failure.upstream.is_some() {
+                        "skipped"
+                    } else {
+                        "failed"
+                    });
+                    entry["reason"] = json!(failure.reason);
+                    entry["upstream"] = json!(failure.upstream.map(|id| id.0));
+                }
+                ExecutionOutput::Source(_) => {}
             }
             entry
         })
         .collect();
-    json!(filters).to_string()
+    json!(filters)
 }
