@@ -94,6 +94,8 @@ pub enum JournalError {
     SizeLimitExceeded { path: PathBuf, limit_bytes: u64 },
     #[error("project validation error: {0}")]
     Project(#[from] ProjectError),
+    #[error("{0}")]
+    ManifestNotSynced(ProjectError),
     #[error(
         "corrupt journal entry at line {line_number}: {reason}. Move the .journal.jsonl file beside the project to another folder to start a new journal. The project file stays as it is"
     )]
@@ -250,8 +252,22 @@ pub fn checkpoint_atomic(
     require_complete(&replay_journal(project_path)?)?;
     let base_sha = current_manifest_sha256(project_path)?;
     let prior_snapshot_saved = save_prior_snapshot_if_present(project_path)?;
-    project.save_atomic(project_path)?;
-    append_checkpoint(project_path, project, base_sha, prior_snapshot_saved)
+    let unsynced = replace_manifest(project_path, project)?;
+    let checkpoint = append_checkpoint(project_path, project, base_sha, prior_snapshot_saved)?;
+    unsynced.map_or(Ok(checkpoint), Err)
+}
+
+fn replace_manifest(
+    project_path: &Path,
+    project: &PreviewProject,
+) -> Result<Option<JournalError>, JournalError> {
+    match project.save_atomic(project_path) {
+        Ok(()) => Ok(None),
+        Err(error @ ProjectError::ReplacedNotSynced(_)) => {
+            Ok(Some(JournalError::ManifestNotSynced(error)))
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn checkpoint_stored_manifest(
@@ -349,6 +365,7 @@ pub fn recover_journal(project_path: &Path) -> Result<RecoveryResult, JournalErr
     let mut manifest_conflict = None;
     let mut damaged_manifest = None;
     let mut settled = false;
+    let mut unsynced = None;
     let found_sha256 = manifest.sha256();
     match (manifest, &replay.latest_project, replay.entries.last()) {
         (StoredManifest::Valid(disk_sha), Some(latest), Some(latest_entry))
@@ -363,7 +380,7 @@ pub fn recover_journal(project_path: &Path) -> Result<RecoveryResult, JournalErr
                 settled = true;
             } else if disk_sha == expected_base {
                 save_prior_snapshot_if_present(project_path)?;
-                latest.save_atomic(project_path)?;
+                unsynced = replace_manifest(project_path, latest)?;
                 manifest_restored = true;
             } else {
                 manifest_conflict = Some(ManifestConflict {
@@ -375,14 +392,14 @@ pub fn recover_journal(project_path: &Path) -> Result<RecoveryResult, JournalErr
         }
         (StoredManifest::Valid(_), _, _) => {}
         (StoredManifest::Missing, Some(latest), _) => {
-            latest.save_atomic(project_path)?;
+            unsynced = replace_manifest(project_path, latest)?;
             manifest_restored = true;
         }
         (StoredManifest::Damaged { bytes, .. }, Some(latest), _) => {
             let name = damaged_manifest_path_for(project_path);
             let kept = keep_copy(&name, &bytes)
                 .map_err(|source| JournalError::Io { path: name, source })?;
-            latest.save_atomic(project_path)?;
+            unsynced = replace_manifest(project_path, latest)?;
             manifest_restored = true;
             damaged_manifest = Some(kept);
         }
@@ -397,6 +414,9 @@ pub fn recover_journal(project_path: &Path) -> Result<RecoveryResult, JournalErr
 
     if manifest_restored || settled {
         checkpoint_stored_manifest(project_path, found_sha256, false)?;
+    }
+    if let Some(error) = unsynced {
+        return Err(error);
     }
 
     Ok(RecoveryResult {
@@ -1083,5 +1103,42 @@ mod tests {
         assert_eq!(replay.entries.first().unwrap().sequence, 14);
         assert_eq!(replay.entries.last().unwrap().sequence, 45);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_manifest_that_was_replaced_but_not_synced_is_checkpointed_and_named() {
+        use std::os::unix::fs::PermissionsExt;
+        for recovering in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let manifest = root.path().join("project.json");
+            let stored = sample_project("stored", 0.5);
+            if recovering {
+                checkpoint_atomic(&manifest, &sample_project("before", 0.1)).unwrap();
+                append_edit(&manifest, &stored, "edit").unwrap();
+                fs::remove_file(&manifest).unwrap();
+            }
+            let mode = |mode| {
+                fs::set_permissions(root.path(), fs::Permissions::from_mode(mode)).unwrap();
+            };
+            mode(0o300);
+            let error = if recovering {
+                recover_journal(&manifest).map(|_| ()).unwrap_err()
+            } else {
+                checkpoint_atomic(&manifest, &stored)
+                    .map(|_| ())
+                    .unwrap_err()
+            };
+            mode(0o700);
+            let raw = fs::read_to_string(&manifest).unwrap();
+            assert_eq!(PreviewProject::from_json(&raw).unwrap(), stored);
+            assert!(
+                error.to_string().contains("already holds the new content"),
+                "{error}"
+            );
+            let replay = replay_journal(&manifest).unwrap();
+            assert_eq!(replay.uncheckpointed_count, 0);
+            assert_eq!(replay.latest_project, Some(stored));
+        }
     }
 }

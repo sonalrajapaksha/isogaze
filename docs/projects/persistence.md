@@ -60,6 +60,8 @@ If a command stops with "Run `isogaze project recover` first", the journal holds
 
 After a rename, Isogaze syncs the file and its directory. A power failure can still lose the last change if the disk ignores a sync, and on Windows, where the directory is not synced. A manifest that is older than the last checkpoint is not reported. No test cuts the power.
 
+If a file was replaced but the sync of its directory failed, the error says that the file already holds the new content. The command still finishes the steps that belong to it, such as the checkpoint, and then exits with an error. Do not read it as "not saved". Check the disk, then save again.
+
 `isogaze agent serve`, `isogaze solve` and `isogaze mesh` do not record their temporary directories. After a kill, run `isogaze project recover project.json --staging-root <directory>` with the directory that holds the `isogaze-solve-` or `isogaze-mesh-` directory.
 
 The desktop uses the same lock and journal as the CLI. See [Saving from the desktop](../product/phase-08-status.md#saving-from-the-desktop).
