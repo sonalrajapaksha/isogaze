@@ -124,6 +124,21 @@ impl DesktopTabViewer<'_> {
                     }
                     self.actions.run_quality = Some(RenderQuality::Exact);
                 }
+                let bends = shown
+                    .is_some_and(|mesh| super::filter_forms::displacement_field(mesh).is_some())
+                    && !self
+                        .outline
+                        .nodes()
+                        .iter()
+                        .any(|node| matches!(node.operation, Operation::Warp(_)));
+                if bends
+                    && ui_control(ui, "Deformed shape", ControlKind::Key, true)
+                        .on_hover_text("Show the bent shape, with the original outline")
+                        .clicked()
+                {
+                    self.actions.add_filter = Some(super::filter_forms::DEFORMED_SHAPE);
+                    self.actions.run_quality = Some(RenderQuality::Exact);
+                }
                 if ui_control(ui, "Reset [R]", ControlKind::Key, true).clicked() {
                     self.actions.reset_camera = true;
                 }
@@ -362,6 +377,11 @@ impl DesktopTabViewer<'_> {
                 }
             }
             self.a11y.viewport_image_node = describe_accesskit_node(ctx, resp.id);
+            if let Some(note) = self.committed_outputs.and_then(|snapshot| {
+                super::filter_forms::exaggeration(self.outline, &snapshot.output)
+            }) {
+                super::filter_forms::picture_note(ui, resp.rect, &note, palette);
+            }
 
             if resp.dragged() {
                 let delta = resp.drag_delta();

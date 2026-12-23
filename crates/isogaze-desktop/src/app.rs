@@ -59,6 +59,7 @@ mod chrome;
 mod color_controls;
 mod dialogs;
 mod filter_chain;
+mod filter_forms;
 mod flow_view;
 mod inspector;
 mod macros;
@@ -274,6 +275,7 @@ pub struct DesktopApp {
     contours_inside: bool,
     streamlines_inside: bool,
     outline_cache: OutlineCache,
+    undeformed: Vec<(Arc<Dataset>, Arc<Dataset>)>,
     fit_next_picture: bool,
     shown_run: Option<shown_run::ShownRun>,
     opening_run: Option<shown_run::OpeningRun>,
@@ -444,6 +446,7 @@ impl DesktopApp {
             contours_inside: true,
             streamlines_inside: true,
             outline_cache: OutlineCache::default(),
+            undeformed: Vec::new(),
             fit_next_picture: false,
             shown_run: None,
             opening_run: None,
@@ -1175,6 +1178,7 @@ impl DesktopApp {
         };
         let snap = snap.show_streamlines(&cuts, &mut self.outline_cache, self.streamlines_inside);
         let snap = filter_chain::with_layers(snap, layers);
+        let snap = filter_chain::with_outlines(snap, self.undeformed_outlines());
         let source_generation = snap.source_generation;
         let snap = if let Some(geometry) = self.flow_view.displayed_geometry(
             self.time.display_state().displayed_time,

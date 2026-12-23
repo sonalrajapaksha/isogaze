@@ -24,7 +24,7 @@ Every filter returns its typed numbers and a `Dataset`. The dataset has the poin
 
 The input decides what a slice or a contour gives. Solids give polygons, surfaces give lines (cell type 4) and lines give points (cell type 1). When a dataset holds cells of several dimensions, only those of the highest dimension are cut. An empty input gives an empty output. A slice whose plane contains a whole flat input is refused, because the intersection is not a line.
 
-`execute_graph` checks for cancellation before each node. `estimate_graph_peak_bytes` counts the cells that each filter cuts in the source and uses the same count for a filter further down the chain, because a filter only makes the mesh smaller. A field that the source does not have counts as crossing every cell.
+`execute_graph` checks for cancellation before each node. `estimate_graph_peak_bytes` counts the cells that each filter cuts in the source and uses the same count for a filter further down the chain, because a slice, contour or threshold only makes the mesh smaller. A clip adds cells and a calculator adds a field, so the estimate also carries the largest possible size of each result along the chain. A field that the source does not have counts as crossing every cell.
 
 A project file holds the added filters in the optional `filters` object:
 

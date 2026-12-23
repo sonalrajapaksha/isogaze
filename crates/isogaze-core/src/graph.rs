@@ -14,6 +14,7 @@ use thiserror::Error;
 use crate::{
     Association,
     flow::{Seeds, TraceOptions},
+    operators::{Calculator, Clip, Derivative, OperatorError, Warp},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -51,6 +52,14 @@ pub enum Operation {
         #[serde(default)]
         options: TraceOptions,
     },
+    Clip(Clip),
+    Calculator(Calculator),
+    Derivative(Derivative),
+    Convert {
+        to: Association,
+    },
+    Integrate,
+    Warp(Warp),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -171,7 +180,13 @@ impl StageOperation {
                 Operation::Contour { .. } => &[PortType::Contour],
                 Operation::Threshold { .. } => &[PortType::Threshold],
                 Operation::Probe { .. } => &[PortType::Probe],
-                Operation::Streamlines { .. } => &[PortType::Filtered],
+                Operation::Streamlines { .. }
+                | Operation::Clip(_)
+                | Operation::Calculator(_)
+                | Operation::Derivative(_)
+                | Operation::Convert { .. }
+                | Operation::Integrate
+                | Operation::Warp(_) => &[PortType::Filtered],
             },
             Self::Geometry(stage)
             | Self::Mesh(stage)
@@ -514,9 +529,19 @@ fn validate_parameters(id: NodeId, operation: &Operation) -> Result<(), GraphErr
         {
             return Err(GraphError::InvalidParameters(id));
         }
+        Operation::Clip(clip) => reject(id, clip.validate())?,
+        Operation::Calculator(calculator) => reject(id, calculator.validate())?,
+        Operation::Warp(warp) => reject(id, warp.validate())?,
         _ => {}
     }
     Ok(())
+}
+
+fn reject(node: NodeId, checked: Result<(), OperatorError>) -> Result<(), GraphError> {
+    checked.map_err(|error| GraphError::RefusedParameters {
+        node,
+        reason: error.to_string(),
+    })
 }
 
 struct Signature(u64);
@@ -577,6 +602,17 @@ impl Signature {
                 self.add(
                     &serde_json::to_vec(&(field, association, seeds, options))
                         .expect("streamline parameters are serializable"),
+                );
+            }
+            Operation::Clip(_)
+            | Operation::Calculator(_)
+            | Operation::Derivative(_)
+            | Operation::Convert { .. }
+            | Operation::Integrate
+            | Operation::Warp(_) => {
+                self.add(b"filter");
+                self.add(
+                    &serde_json::to_vec(operation).expect("filter parameters are serializable"),
                 );
             }
             Operation::Probe { point } => {
@@ -650,6 +686,8 @@ pub enum GraphError {
     ZeroSourceGeneration(NodeId),
     #[error("the filters that the project saved cannot be read: {0}")]
     UnreadableFilters(String),
+    #[error("filter #{} cannot run: {reason}", node.0)]
+    RefusedParameters { node: NodeId, reason: String },
     #[error("node {0:?} has invalid operation parameters")]
     InvalidParameters(NodeId),
     #[error("node {node:?} has {actual} inputs; expected {expected}")]
