@@ -336,85 +336,110 @@ impl DesktopTabViewer<'_> {
         let mut panel = std::mem::take(self.chart_panel);
         panel.reset_source(self.source_path, mesh);
         panel.poll();
-        ui.collapsing("Field charts", |ui| {
-            panel.controls(ui, self, mesh);
-            if let Some(result) = &panel.result {
-                ui.horizontal_wrapped(|ui| {
-                    ui.checkbox(&mut panel.log[0], "Log X");
-                    ui.checkbox(&mut panel.log[1], "Log Y");
-                    let label = ui.label("Chart title");
-                    ui.text_edit_singleline(&mut panel.title)
-                        .labelled_by(label.id);
-                });
-                let title = if panel.title.is_empty() {
-                    &result.chart.title
-                } else {
-                    &panel.title
-                };
-                if let Some(value) = draw(
-                    ui,
-                    &result.chart,
-                    title,
-                    panel.log,
-                    self.time_display.displayed_time,
-                ) {
-                    panel.marker = value.position;
-                    if let Some(time) = value.time {
-                        self.actions
-                            .hook_actions
-                            .push(HookAction::SeekPhysicalTime(time));
-                    }
-                }
-                ui.horizontal_wrapped(|ui| {
-                    let label = ui.label("Export path");
-                    ui.text_edit_singleline(&mut panel.export_path)
-                        .labelled_by(label.id);
-                    if let Some((cancel, _)) = &panel.exporting
-                        && ui.button("Cancel export").clicked()
-                    {
-                        cancel.cancel();
-                    }
-                    for format in [ChartFormat::Csv, ChartFormat::Svg, ChartFormat::Png] {
-                        let enabled =
-                            panel.exporting.is_none() && !panel.export_path.trim().is_empty();
-                        if ui
-                            .add_enabled(
-                                enabled,
-                                egui::Button::new(format!(
-                                    "Save {}",
-                                    format.extension().to_uppercase()
-                                )),
-                            )
-                            .clicked()
-                        {
-                            panel.export(format, self, ui);
+        egui::CollapsingHeader::new("Field charts")
+            .default_open(true)
+            .show(ui, |ui| {
+                panel.controls(ui, self, mesh);
+                if let Some(result) = &panel.result {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.checkbox(&mut panel.log[0], "Log X");
+                        ui.checkbox(&mut panel.log[1], "Log Y");
+                        let label = ui.label("Chart title");
+                        ui.text_edit_singleline(&mut panel.title)
+                            .labelled_by(label.id);
+                    });
+                    let title = if panel.title.is_empty() {
+                        &result.chart.title
+                    } else {
+                        &panel.title
+                    };
+                    if let Some(value) = draw(
+                        ui,
+                        &result.chart,
+                        title,
+                        panel.log,
+                        self.time_display.displayed_time,
+                    ) {
+                        panel.marker = value.position;
+                        if let Some(time) = value.time {
+                            self.actions
+                                .hook_actions
+                                .push(HookAction::SeekPhysicalTime(time));
                         }
                     }
-                });
-            }
-            if !panel.message.is_empty() {
-                ui.label(&panel.message);
-            }
-        });
+                    ui.horizontal_wrapped(|ui| {
+                        let label = ui.label("Export path");
+                        ui.text_edit_singleline(&mut panel.export_path)
+                            .labelled_by(label.id);
+                        if let Some((cancel, _)) = &panel.exporting
+                            && ui.button("Cancel export").clicked()
+                        {
+                            cancel.cancel();
+                        }
+                        for format in [ChartFormat::Csv, ChartFormat::Svg, ChartFormat::Png] {
+                            let enabled =
+                                panel.exporting.is_none() && !panel.export_path.trim().is_empty();
+                            if ui
+                                .add_enabled(
+                                    enabled,
+                                    egui::Button::new(format!(
+                                        "Save {}",
+                                        format.extension().to_uppercase()
+                                    )),
+                                )
+                                .clicked()
+                            {
+                                panel.export(format, self, ui);
+                            }
+                        }
+                    });
+                }
+                if !panel.message.is_empty() {
+                    ui.label(&panel.message);
+                }
+            });
         *self.chart_panel = panel;
     }
 }
 
 impl ChartPanel {
     fn controls(&mut self, ui: &mut egui::Ui, context: &DesktopTabViewer<'_>, mesh: &Arc<Dataset>) {
-        egui::ComboBox::from_label("Chart type")
-            .selected_text(self.kind.label())
-            .show_ui(ui, |ui| {
-                for kind in [
-                    Kind::Line,
-                    Kind::Histogram,
-                    Kind::Scatter,
-                    Kind::Time,
-                    Kind::Bars,
-                ] {
-                    ui.selectable_value(&mut self.kind, kind, kind.label());
+        ui.horizontal_wrapped(|ui| {
+            for kind in [
+                Kind::Line,
+                Kind::Histogram,
+                Kind::Scatter,
+                Kind::Time,
+                Kind::Bars,
+            ] {
+                if ui
+                    .selectable_value(&mut self.kind, kind, kind.label())
+                    .changed()
+                {
+                    if kind == Kind::Scatter
+                        && let Some(y) = self.fields.first()
+                    {
+                        self.x = mesh
+                            .fields
+                            .iter()
+                            .filter(|field| {
+                                field.association == y.association && field.name != y.name
+                            })
+                            .min_by_key(|field| usize::from(field.name != "pressure_pa"))
+                            .map(|field| ChartField {
+                                association: field.association,
+                                name: field.name.clone(),
+                            })
+                            .or_else(|| Some(y.clone()));
+                    }
+                    self.result = None;
+                    self.marker = None;
+                    if let Some((cancel, _)) = self.pending.take() {
+                        cancel.cancel();
+                    }
                 }
-            });
+            }
+        });
         if matches!(self.kind, Kind::Line | Kind::Time) {
             let pick = context.last_pick.as_ref();
             coordinates(
@@ -456,21 +481,29 @@ impl ChartPanel {
                 .labelled_by(label.id);
         }
         if self.kind == Kind::Scatter {
-            egui::ComboBox::from_label("X field")
-                .selected_text(self.x.as_ref().map_or("Select field", |f| f.name.as_str()))
-                .show_ui(ui, |ui| {
-                    for field in mesh.fields.iter() {
-                        let key = ChartField {
-                            association: field.association,
-                            name: field.name.clone(),
-                        };
-                        ui.selectable_value(
-                            &mut self.x,
-                            Some(key),
-                            format!("{} ({:?})", field.name, field.association),
-                        );
-                    }
-                });
+            ui.collapsing(
+                format!(
+                    "X field · {}",
+                    self.x
+                        .as_ref()
+                        .map_or("Select field", |field| field.name.as_str())
+                ),
+                |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for field in mesh.fields.iter() {
+                            let key = ChartField {
+                                association: field.association,
+                                name: field.name.clone(),
+                            };
+                            ui.selectable_value(
+                                &mut self.x,
+                                Some(key),
+                                format!("{} ({:?})", field.name, field.association),
+                            );
+                        }
+                    });
+                },
+            );
         }
         if self.fields.is_empty()
             && let Some((association, name)) = context.active_field.as_ref()
@@ -480,7 +513,7 @@ impl ChartPanel {
                 name: name.clone(),
             });
         }
-        ui.menu_button("Series fields", |ui| {
+        ui.collapsing("Series fields", |ui| {
             for field in mesh.fields.iter() {
                 let key = ChartField {
                     association: field.association,
@@ -580,7 +613,7 @@ fn draw(
         egui::Sense::click(),
     );
     let area = egui::Rect::from_min_max(
-        response.rect.min + egui::vec2(54.0, 13.0),
+        response.rect.min + egui::vec2(73.0, 15.0),
         response.rect.max - egui::vec2(15.0, 45.0),
     );
     let palette = super::chrome::panel_palette(ui);
@@ -599,15 +632,19 @@ fn draw(
         painter.hline(area.x_range(), y, (1.0, palette.divider));
         painter.text(
             egui::pos2(x, area.bottom() + 3.0),
-            egui::Align2::CENTER_TOP,
-            crate::review_text::number(axes[0].value(t)),
+            match tick {
+                0 => egui::Align2::LEFT_TOP,
+                4 => egui::Align2::RIGHT_TOP,
+                _ => egui::Align2::CENTER_TOP,
+            },
+            axis_number(axes[0].value(t)),
             font.clone(),
             palette.ink,
         );
         painter.text(
             egui::pos2(area.left() - 3.0, y),
             egui::Align2::RIGHT_CENTER,
-            crate::review_text::number(axes[1].value(t)),
+            axis_number(axes[1].value(t)),
             font.clone(),
             palette.ink,
         );
@@ -699,6 +736,17 @@ fn draw(
         }
     }
     None
+}
+
+fn axis_number(value: f64) -> String {
+    if value != 0.0 && (value.abs() < 0.01 || value.abs() >= 10000.0) {
+        format!("{value:.3e}")
+    } else {
+        format!("{value:.4}")
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_owned()
+    }
 }
 
 fn color([r, g, b]: [u8; 3]) -> egui::Color32 {

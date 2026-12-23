@@ -2,6 +2,7 @@ mod geometry;
 mod graph;
 mod integrator;
 mod locator;
+mod steady;
 mod temporal;
 
 use schemars::JsonSchema;
@@ -16,6 +17,7 @@ pub(crate) use graph::{execute_streamlines, streamline_peak_bytes};
 use integrator::integrate;
 pub use locator::{CellLocator, CellSample, Point};
 use locator::{add, norm, scale, sub};
+pub use steady::SteadyParticleTrack;
 pub use temporal::{FlowFrame, TemporalFlow};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema, Serialize, Deserialize)]
