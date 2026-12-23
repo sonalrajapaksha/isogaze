@@ -159,3 +159,46 @@ fn a_destroyed_device_reports_a_loss() {
     let result = renderer.draw(&snapshot, &camera, &ViewStyle::default(), [64, 64], 0..1);
     assert!(result.is_err());
 }
+
+#[test]
+fn both_paths_draw_identical_temporal_geometry_colors() {
+    let Some(mut renderer) = device() else { return };
+    let geometry = Arc::new(
+        isogaze_core::Dataset::new(
+            1,
+            vec![[0.2, 0.5, 0.5], [0.8, 0.5, 0.5]],
+            isogaze_core::CellBlock {
+                types: vec![4, 1].into(),
+                offsets: vec![2, 3].into(),
+                connectivity: vec![0, 1, 1].into(),
+            },
+            Vec::new(),
+        )
+        .unwrap(),
+    );
+    let snapshot = snapshot(F_CUBE, false).with_temporal_flow(
+        geometry,
+        &mut crate::OutlineCache::default(),
+        true,
+    );
+    let size = [320, 240];
+    let mut camera = Camera::default();
+    camera.reset_to_bounds(snapshot.radius);
+    let style = ViewStyle::default();
+    let mut software = Framebuffer::new(size[0], size[1]);
+    render_view(&snapshot, &camera, &style, &mut software);
+    renderer
+        .draw(&snapshot, &camera, &style, size, 0..1)
+        .unwrap();
+    let gpu = renderer.read_pixels().unwrap();
+    for painted in [
+        software
+            .rgb
+            .chunks_exact(3)
+            .any(|pixel| pixel == [238, 170, 44]),
+        gpu.chunks_exact(4)
+            .any(|pixel| pixel[..3] == [238, 170, 44]),
+    ] {
+        assert!(painted);
+    }
+}

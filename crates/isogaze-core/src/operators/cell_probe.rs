@@ -223,7 +223,7 @@ fn solve([a, b, c]: [[f64; 3]; 3], target: [f64; 3]) -> Option<[f64; 3]> {
     ])
 }
 
-pub(super) fn shape_functions(corner_count: usize, [r, s, t]: [f64; 3]) -> (Weights, Slopes) {
+pub(crate) fn shape_functions(corner_count: usize, [r, s, t]: [f64; 3]) -> (Weights, Slopes) {
     let mut weights = [0.0; MAX_CORNERS];
     let mut slopes = [[0.0; 3]; MAX_CORNERS];
     let (r0, s0, t0) = (1.0 - r, 1.0 - s, 1.0 - t);

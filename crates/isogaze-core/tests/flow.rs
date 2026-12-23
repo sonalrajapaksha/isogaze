@@ -102,7 +102,15 @@ fn uniform_cell_velocity_traces_both_directions_to_exits() {
     let mesh = one_cell(
         HEX.to_vec(),
         12,
-        vec![velocity(Association::Cell, [[1., 0., 0.]])],
+        vec![
+            velocity(Association::Cell, [[1., 0., 0.]]),
+            Field {
+                name: "element_id".into(),
+                association: Association::Cell,
+                components: 1,
+                values: NumericBuffer::U64(vec![u64::MAX].into()),
+            },
+        ],
     );
     let (output, report) = streamlines(
         &mesh,
@@ -117,6 +125,13 @@ fn uniform_cell_velocity_traces_both_directions_to_exits() {
     assert_eq!(trace.forward_stop, Some(StopReason::LeftMesh));
     assert_eq!(trace.backward_stop, Some(StopReason::LeftMesh));
     assert_eq!(&*output.cells.types, &[4]);
+    assert_eq!(
+        output
+            .field(Association::Cell, "element_id")
+            .unwrap()
+            .values,
+        NumericBuffer::U64(vec![u64::MAX].into()),
+    );
     assert_eq!(
         output
             .field(Association::Cell, "velocity_m_s")

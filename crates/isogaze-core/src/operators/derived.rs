@@ -213,7 +213,7 @@ fn blended_field(field: &Field, blends: &[Blend]) -> Field {
     }
 }
 
-pub(super) fn gathered_field(field: &Field, tuples: &[usize]) -> Field {
+pub(crate) fn gathered_field(field: &Field, tuples: &[usize]) -> Field {
     macro_rules! gather {
         ($($variant:ident),*) => {
             match &field.values {
