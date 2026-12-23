@@ -302,6 +302,18 @@ impl DesktopTabViewer<'_> {
             });
         });
 
+        if let Some(node) = self.outline.selected_node_ref()
+            && matches!(
+                self.outline.node_status(node.id),
+                NodeStatus::Failed | NodeStatus::Skipped
+            )
+            && let Some(failure) = self
+                .committed_outputs
+                .and_then(|snapshot| snapshot.output.get(&node.id))
+                .and_then(ExecutionOutput::failure)
+        {
+            ui.label(&failure.reason);
+        }
         ui.add_space(Metrics::UNIT);
 
         egui::ScrollArea::vertical()
@@ -361,14 +373,16 @@ impl DesktopTabViewer<'_> {
                     .render_snapshot
                     .map(|s| s.dataset.as_ref())
                     .or(self.active_dataset.map(Arc::as_ref));
-                ui_scalar_field_picker(
-                    ui,
-                    "slice_field_combo",
-                    "Field",
-                    field,
-                    ds,
-                    Association::Point,
-                );
+                if !field.is_empty() {
+                    ui_scalar_field_picker(
+                        ui,
+                        "slice_field_combo",
+                        "Scalar summary",
+                        field,
+                        ds,
+                        Association::Point,
+                    );
+                }
                 ui.horizontal(|ui| {
                     ui.label("Axis");
                     for (label, axis) in [
@@ -833,6 +847,14 @@ impl DesktopTabViewer<'_> {
             for (node_id, output) in snap.output.iter() {
                 let name = wording::node_label_by_id(*node_id, all_nodes, source_name);
                 match output {
+                    ExecutionOutput::Failed(failure) => {
+                        let status = if failure.upstream.is_some() {
+                            "Skipped"
+                        } else {
+                            "Failed"
+                        };
+                        ui.label(format!("{name} · {status} · {}", failure.reason));
+                    }
                     ExecutionOutput::Source(ds) => {
                         ui.weak(format!("{name}: {} cells", ds.cells.types.len()));
                     }

@@ -1076,7 +1076,7 @@ impl DesktopApp {
                             format!("Committed rev {} ({})", snapshot.revision, quality.label())
                         } else {
                             format!(
-                                "{failures} filters failed or were skipped. See Inspector for details."
+                                "{failures} filters failed or were skipped. Select a filter to see why."
                             )
                         },
                         failures != 0,

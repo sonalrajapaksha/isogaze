@@ -338,7 +338,11 @@ fn execute_nodes(
                 Err(error) if partial && !matches!(error, ExecutionError::Cancelled) => {
                     ExecutionOutput::Failed(NodeFailure {
                         filter: operation_label(operation),
-                        reason: error.to_string(),
+                        reason: match error {
+                            ExecutionError::Operator { source, .. } => source.to_string(),
+                            ExecutionError::Flow { source, .. } => source.to_string(),
+                            other => other.to_string(),
+                        },
                         upstream: None,
                     })
                 }
