@@ -2,7 +2,9 @@ use std::collections::{HashMap, HashSet};
 
 use thiserror::Error;
 
-use crate::{Association, CellBlock, DataError, Dataset, Field, NumericBuffer};
+use crate::{
+    Association, CellBlock, DataError, Dataset, Field, NumericBuffer, operators::sample_cell,
+};
 
 pub const GLOBAL_POINT_ID: &str = "global_point_id";
 
@@ -281,6 +283,21 @@ pub fn surface_integral(dataset: &Dataset, association: Association, name: &str)
         .zip(dataset.cells.offsets.iter())
         .enumerate()
     {
+        if matches!(kind, 22 | 23 | 28) {
+            sample_cell(dataset, cell, |sample| {
+                let density = match association {
+                    Association::Cell => field.values.value_f64(cell),
+                    Association::Point => sample
+                        .nodes
+                        .iter()
+                        .map(|&(id, weight)| Some(weight * field.values.value_f64(id as usize)?))
+                        .sum(),
+                };
+                triangles.push((sample.size, density.unwrap_or(f64::NAN)));
+            });
+            start = end as usize;
+            continue;
+        }
         if !matches!(kind, 5 | 9) {
             return None;
         }

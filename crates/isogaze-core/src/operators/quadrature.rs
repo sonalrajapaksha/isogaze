@@ -2,25 +2,33 @@ use super::{
     add,
     cell_probe::shape_functions,
     cross,
+    curved::curved_element,
+    curved_samples::rule,
     derived::cell_corners,
     dot,
     flat_section::{Dimension, cell_dimension},
     norm, scale, sub,
 };
-use crate::Dataset;
+use crate::{
+    Dataset,
+    shape::{Element, MAX_NODES},
+};
 
 const GAUSS: [f64; 2] = [0.211_324_865_405_187_13, 0.788_675_134_594_812_9];
 const TRIANGLE_MIDDLES: [[f64; 2]; 3] = [[0.5, 0.0], [0.5, 0.5], [0.0, 0.5]];
 
-pub(super) struct Sample<'a> {
-    pub(super) nodes: &'a [(u64, f64)],
-    pub(super) size: f64,
-    pub(super) area_vector: [f64; 3],
+pub(crate) struct Sample<'a> {
+    pub(crate) nodes: &'a [(u64, f64)],
+    pub(crate) size: f64,
+    pub(crate) area_vector: [f64; 3],
 }
 
-pub(super) fn sample_cell(dataset: &Dataset, cell: usize, mut visit: impl FnMut(Sample<'_>)) {
+pub(crate) fn sample_cell(dataset: &Dataset, cell: usize, mut visit: impl FnMut(Sample<'_>)) {
     let ids = cell_corners(&dataset.cells, cell);
     let at = |id: u64| dataset.points[id as usize];
+    if let Some(element) = curved_element(dataset.cells.types[cell]) {
+        return sample_curved(element, ids, at, visit);
+    }
     match cell_dimension(dataset.cells.types[cell]) {
         Dimension::Points => {}
         Dimension::Lines => {
@@ -62,6 +70,50 @@ pub(super) fn sample_cell(dataset: &Dataset, cell: usize, mut visit: impl FnMut(
             }
         }
         Dimension::Solids => sample_solid(ids, at, visit),
+    }
+}
+
+pub(super) fn sample_curved(
+    element: &'static Element,
+    ids: &[u64],
+    at: impl Fn(u64) -> [f64; 3],
+    mut visit: impl FnMut(Sample<'_>),
+) {
+    let origin = at(ids[0]);
+    let rule = rule(element);
+    let samples: Vec<([f64; 3], f64)> = rule
+        .iter()
+        .map(|(functions, weight)| {
+            let mut along = [[0.0; 3]; 3];
+            for (&id, slope) in ids.iter().zip(functions.slopes) {
+                let arm = sub(at(id), origin);
+                for (tangent, part) in along.iter_mut().zip(slope) {
+                    *tangent = add(*tangent, scale(arm, part));
+                }
+            }
+            let [a, b, c] = along;
+            match element.dimension {
+                1 => ([0.0; 3], weight * norm(a)),
+                2 => {
+                    let area_vector = scale(cross(a, b), *weight);
+                    (area_vector, norm(area_vector))
+                }
+                _ => ([0.0; 3], weight * dot(cross(a, b), c)),
+            }
+        })
+        .collect();
+    let total: f64 = samples.iter().map(|(_, size)| size).sum();
+    let side = if total < 0.0 { -1.0 } else { 1.0 };
+    let mut nodes = [(0_u64, 0.0_f64); MAX_NODES];
+    for ((area_vector, size), (functions, _)) in samples.into_iter().zip(rule) {
+        for ((node, &id), weight) in nodes.iter_mut().zip(ids).zip(functions.weights) {
+            *node = (id, weight);
+        }
+        visit(Sample {
+            nodes: &nodes[..ids.len()],
+            size: side * size,
+            area_vector,
+        });
     }
 }
 

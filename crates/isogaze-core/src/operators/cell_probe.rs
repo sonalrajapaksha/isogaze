@@ -1,16 +1,24 @@
 use super::{
-    OperatorError, ProbeResult, ProbedField, add, cell_shape::solid_cells, cross, dot,
-    lookup_scalar_point_field, norm, probe_hex, scale, sub,
+    OperatorError, ProbeResult, ProbedField, add,
+    cell_shape::solid_cells,
+    cross,
+    curved::{cell_box, cell_points, refuse_turned},
+    dot, lookup_scalar_point_field, norm, probe_hex, scale, sub,
 };
 pub(crate) use crate::shape::solid_corner_functions as shape_functions;
-use crate::{Association, Dataset, Field};
+use crate::{
+    Association, Dataset, Field,
+    graph::CancellationToken,
+    shape::{Element, MAX_NODES},
+};
 
 const INSIDE_TOLERANCE: f64 = 1e-9;
 const RESIDUAL_TOLERANCE: f64 = 1e-10;
 const NEWTON_STEPS: usize = 40;
 const MAX_CORNERS: usize = 8;
 
-type Weights = [f64; MAX_CORNERS];
+type Weights = [f64; MAX_NODES];
+type CornerWeights = [f64; MAX_CORNERS];
 type Slopes = [[f64; 3]; MAX_CORNERS];
 
 pub(super) struct Location {
@@ -99,9 +107,14 @@ pub(super) fn locate(dataset: &Dataset, point: [f64; 3]) -> Result<Location, Ope
         return Err(OperatorError::NonFiniteParameter { parameter: "point" });
     }
     let mut found_solid = false;
-    for (cell, _, corners) in solid_cells(&dataset.cells) {
+    for (cell, element, corners) in solid_cells(&dataset.cells) {
         found_solid = true;
-        if let Some((parametric, weights)) = locate_in_cell(dataset, corners, point) {
+        let found = if element.is_quadratic() {
+            locate_in_curved_cell(dataset, cell, element, corners, point)?
+        } else {
+            locate_in_cell(dataset, corners, point)
+        };
+        if let Some((parametric, weights)) = found {
             return Ok(Location {
                 cell,
                 corners: corners.to_vec(),
@@ -117,6 +130,30 @@ pub(super) fn locate(dataset: &Dataset, point: [f64; 3]) -> Result<Location, Ope
         point,
         bounds: dataset.bounds().ok_or(OperatorError::NoSolidCells)?,
     })
+}
+
+fn locate_in_curved_cell(
+    dataset: &Dataset,
+    cell: usize,
+    element: &'static Element,
+    ids: &[u64],
+    point: [f64; 3],
+) -> Result<Option<([f64; 3], Weights)>, OperatorError> {
+    let is_near = cell_box(dataset, cell)
+        .iter()
+        .zip(point)
+        .all(|(&[low, high], part)| {
+            let margin = INSIDE_TOLERANCE * (high - low + part.abs());
+            part >= low - margin && part <= high + margin
+        });
+    if !is_near {
+        return Ok(None);
+    }
+    refuse_turned(dataset, [cell], &CancellationToken::default())?;
+    let nodes = cell_points(dataset, ids);
+    Ok(element
+        .locate(&nodes, point)
+        .map(|at| (at, element.functions(at).weights)))
 }
 
 fn locate_in_cell(
@@ -186,7 +223,9 @@ fn locate_in_cell(
             .all(|part| (-INSIDE_TOLERANCE..=1.0 + INSIDE_TOLERANCE).contains(part)),
     };
     let miss = norm(sub(target, position(&shape, &weights)));
-    (is_inside && miss <= RESIDUAL_TOLERANCE).then_some((at, weights))
+    let mut all = [0.0; MAX_NODES];
+    all[..MAX_CORNERS].copy_from_slice(&weights);
+    (is_inside && miss <= RESIDUAL_TOLERANCE).then_some((at, all))
 }
 
 fn start(shape: &Slopes, corner_count: usize, target: [f64; 3]) -> [f64; 3] {
@@ -203,7 +242,7 @@ fn start(shape: &Slopes, corner_count: usize, target: [f64; 3]) -> [f64; 3] {
     }
 }
 
-fn position(shape: &Slopes, weights: &Weights) -> [f64; 3] {
+fn position(shape: &Slopes, weights: &CornerWeights) -> [f64; 3] {
     shape
         .iter()
         .zip(weights)

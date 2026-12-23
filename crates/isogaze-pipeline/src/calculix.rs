@@ -36,16 +36,6 @@ const TET_CORNERS: [(usize, [usize; 3]); 4] = [
     (2, [0, 1, 3]),
     (3, [0, 2, 1]),
 ];
-const SPLIT_TETRAHEDRON: [[usize; 4]; 8] = [
-    [0, 4, 6, 7],
-    [4, 1, 5, 8],
-    [6, 5, 2, 9],
-    [7, 8, 9, 3],
-    [8, 6, 5, 4],
-    [8, 6, 9, 5],
-    [8, 6, 7, 9],
-    [8, 6, 4, 7],
-];
 const SET_LINE: usize = 12;
 const PRINTED_NODES: &str = "_NODES";
 const PRINTED_DECIMALS: i32 = 6;
@@ -273,17 +263,9 @@ fn result_cells(elements: &Elements) -> CellBlock {
             cells.iter().flatten().map(|&node| node as u64).collect(),
         ),
         Elements::QuadraticTetrahedra(cells) => (
+            24,
             10,
-            4,
-            cells
-                .iter()
-                .flat_map(|cell| {
-                    SPLIT_TETRAHEDRON
-                        .iter()
-                        .flatten()
-                        .map(|&local| cell[local] as u64)
-                })
-                .collect(),
+            cells.iter().flatten().map(|&node| node as u64).collect(),
         ),
     };
     let count = connectivity.len() as u64 / arity;
@@ -687,19 +669,29 @@ mod tests {
     }
 
     #[test]
-    fn quadratic_tetrahedra_split_into_equal_cells_that_use_every_node() {
-        let points = unit_tetrahedron();
+    fn ten_node_tetrahedra_keep_their_middle_nodes_in_the_result() {
         let elements = Elements::QuadraticTetrahedra(vec![std::array::from_fn(|node| node)]);
-        let cells = result_cells(&elements);
-        assert_eq!(cells.types.as_ref(), [10; 8]);
-        for cell in cells.connectivity.chunks_exact(4) {
-            let edge =
-                |corner: usize| subtract(points[cell[corner] as usize], points[cell[0] as usize]);
-            let volume = dot(cross(edge(1), edge(2)), edge(3)) / 6.;
-            assert!((volume - 1. / 48.).abs() < 1e-15, "{volume}");
+        let mut points = unit_tetrahedron();
+        for (middle, bend) in [(5, 0.1), (8, 0.05), (9, 0.02)] {
+            for part in &mut points[middle] {
+                *part += bend;
+            }
         }
-        let used: std::collections::BTreeSet<_> = cells.connectivity.iter().collect();
-        assert_eq!(used.len(), 10);
+        let square = |[x, y, z]: Vector| x * x + y * y + z * z;
+        let field = Field {
+            name: "square".into(),
+            association: Association::Point,
+            components: 1,
+            values: NumericBuffer::F64(points.iter().map(|&point| square(point)).collect()),
+        };
+        let dataset = Dataset::new(1, points.to_vec(), result_cells(&elements), vec![field]);
+        let dataset = dataset.unwrap();
+        assert_eq!(*dataset.cells.types, [24]);
+        assert_eq!(*dataset.cells.connectivity, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        for &middle in &points[4..] {
+            let found = isogaze_core::operators::probe(&dataset, middle).unwrap();
+            assert!((found.fields[0].values[0] - square(middle)).abs() < 1e-12);
+        }
     }
 
     #[test]

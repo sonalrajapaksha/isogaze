@@ -83,7 +83,7 @@ samples particles released from the same seed at successive times.
 
 ## Clipping, field maths and bent shapes
 
-These filters accept lines, triangles, quads, tetrahedra, hexahedra, wedges and pyramids. `crates/isogaze-core/tests/shape_and_field_filters.rs` compares them with exact answers on straight and skewed solid meshes with sizes of 1e-6 and 1e3.
+These filters accept lines, triangles, quads, tetrahedra, hexahedra, wedges and pyramids. `crates/isogaze-core/tests/shape_and_field_filters.rs` compares them with exact answers on straight and skewed solid meshes with sizes of 1e-6 and 1e3. They also accept [cells with curved edges](curved-cells.md), with the tests in `curved_filters.rs`.
 
 | Filter | Method | Exact for | Limits |
 | --- | --- | --- | --- |

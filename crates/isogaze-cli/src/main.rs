@@ -36,7 +36,8 @@ use isogaze_core::{
     formats::{Format, is_extended_vtu, supported_extensions},
     graph::CancellationToken,
     operators::{
-        CellThreshold, ContourResult, OperatorError, ProbeResult, SliceResult, SurfaceResult,
+        Approximation, CellThreshold, ContourResult, OperatorError, ProbeResult, SliceResult,
+        SurfaceResult,
     },
     project::{PreviewProject, ProjectError, QualityMode, SourceKind, json_escape},
     publication::PublicationSink,
@@ -1990,12 +1991,13 @@ fn slice_json(slice: &SliceResult) -> String {
         None => null_json(),
     };
     format!(
-        r#"{{"field":"{}","polygon_count":{},"point_count":{},"area":{},"value_range":{range},"area_weighted_mean":{}}}"#,
+        r#"{{"field":"{}","polygon_count":{},"point_count":{},"area":{},"value_range":{range},"area_weighted_mean":{}{}}}"#,
         json_escape(&slice.field_name),
         slice.polygons.len(),
         slice.points.len(),
         fmt_json_f64(slice.area),
-        json_optional_f64_short(slice.area_weighted_mean())
+        json_optional_f64_short(slice.area_weighted_mean()),
+        approximation_json(slice.approximation)
     )
 }
 
@@ -2005,12 +2007,24 @@ fn contour_json(contour: &ContourResult) -> String {
         None => null_json(),
     };
     format!(
-        r#"{{"field":"{}","isovalue":{},"polygon_count":{},"area":{},"centroid":{centroid}}}"#,
+        r#"{{"field":"{}","isovalue":{},"polygon_count":{},"area":{},"centroid":{centroid}{}}}"#,
         json_escape(&contour.field_name),
         fmt_json_f64(contour.isovalue),
         contour.polygons.len(),
-        fmt_json_f64(contour.area)
+        fmt_json_f64(contour.area),
+        approximation_json(contour.approximation)
     )
+}
+
+fn approximation_json(approximation: Option<Approximation>) -> String {
+    approximation.map_or_else(String::new, |limit| {
+        format!(
+            r#","approximation":{{"parts_per_edge":{},"largest_place_error":{},"largest_value_error":{}}}"#,
+            limit.parts_per_edge,
+            fmt_json_f64(limit.largest_place_error),
+            json_optional_f64_short(limit.largest_value_error)
+        )
+    })
 }
 
 fn threshold_json(threshold: &CellThreshold) -> String {

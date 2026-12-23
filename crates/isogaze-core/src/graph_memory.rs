@@ -3,7 +3,11 @@ use std::collections::BTreeMap;
 use crate::{
     Association, Dataset,
     graph::{GraphRevision, NodeId, Operation, StageOperation},
-    operators::{ContourPolygon, Plane, SlicePolygon, SurfaceFace, contour_pieces, sliced_cells},
+    operators::{
+        ContourPolygon, CurvedPieces, Pieces, Plane, SlicePolygon, SurfaceFace, contour_pieces,
+        curved_contour_pieces, curved_slice_pieces, first_curved, sliced_cells,
+    },
+    shape::element,
 };
 
 const SMALLEST_NODE: u64 = 4096;
@@ -19,6 +23,8 @@ const TETRAHEDRA_IN_A_CELL: u64 = 6;
 const PIECES_IN_A_TETRAHEDRON: u64 = 2;
 const PIECE_CORNERS: u64 = 6;
 const LARGEST_FORMULA: u64 = 3;
+const TETRAHEDRON_CORNERS: u64 = 4;
+const PLACE_WEIGHTS: u64 = 400;
 
 struct Tuples {
     point: u64,
@@ -41,6 +47,14 @@ impl Tuples {
         }
     }
 
+    fn straight_pieces(&self, pieces: Pieces) -> u64 {
+        let cells = pieces
+            .cells
+            .saturating_mul(self.point + self.cell + PLACE_WEIGHTS);
+        let corners = pieces.tetrahedra.saturating_mul(TETRAHEDRON_CORNERS * 8);
+        VEC_GROWTH * cells.saturating_add(corners)
+    }
+
     fn polygon(&self, corners: u64, typed: usize) -> u64 {
         let typed_result = VEC_GROWTH * (typed as u64 + 2 * corners * (POSITION + 8));
         let welded = VEC_GROWTH * corners * (WELDED_POINT + 8);
@@ -56,6 +70,7 @@ struct Extent {
     corners: u64,
     point_parts: u64,
     cell_parts: u64,
+    is_curved: bool,
 }
 
 impl Extent {
@@ -74,6 +89,7 @@ impl Extent {
             corners: dataset.cells.connectivity.len() as u64,
             point_parts: parts(Association::Point),
             cell_parts: parts(Association::Cell),
+            is_curved: first_curved(dataset).is_some(),
         }
     }
 
@@ -96,10 +112,24 @@ impl Extent {
         match operation {
             Operation::Clip(clip) => {
                 let growth = self.cells.div_ceil(source.cells.types.len().max(1) as u64);
-                let pieces = clip
-                    .cut_cells(source)
+                let curved = clip.curved_pieces(source).filter(|_| self.is_curved);
+                if let Some(CurvedPieces { all, .. }) = curved {
+                    self.is_curved = all.cells == 0;
+                    let cells = all.cells.saturating_mul(growth);
+                    let tetrahedra = all.tetrahedra.saturating_mul(growth);
+                    self.points = self.points.saturating_add(cells);
+                    self.cells = self.cells.saturating_add(cells);
+                    self.corners = self
+                        .corners
+                        .saturating_add(tetrahedra.saturating_mul(TETRAHEDRON_CORNERS));
+                }
+                let tetrahedra = curved.map_or_else(
+                    || clip.cut_cells(source).saturating_mul(TETRAHEDRA_IN_A_CELL),
+                    |pieces| pieces.cut_tetrahedra,
+                );
+                let pieces = tetrahedra
                     .saturating_mul(growth)
-                    .saturating_mul(TETRAHEDRA_IN_A_CELL * PIECES_IN_A_TETRAHEDRON);
+                    .saturating_mul(PIECES_IN_A_TETRAHEDRON);
                 self.points = self.points.saturating_add(pieces);
                 self.cells = self.cells.saturating_add(pieces);
                 self.corners = self
@@ -119,6 +149,7 @@ impl Extent {
             Operation::Convert {
                 to: Association::Point,
             } => self.point_parts += self.cell_parts,
+            Operation::Slice { .. } | Operation::Contour { .. } => self.is_curved = false,
             _ => {}
         }
         self
@@ -142,14 +173,21 @@ pub fn estimate_graph_peak_bytes(graph: &GraphRevision, source: &Dataset) -> u64
             .copied()
             .unwrap_or(start);
         let growth = input.bytes().div_ceil(start.bytes().max(1)).max(1);
-        let own = node_bytes(operation, source, source_bytes, &tuples).saturating_mul(growth);
+        let own = node_bytes(operation, source, source_bytes, &tuples, input.is_curved)
+            .saturating_mul(growth);
         total = total.saturating_add(own);
         extents.insert(stage.id, input.after(operation, source));
     }
     total
 }
 
-fn node_bytes(operation: &Operation, source: &Dataset, source_bytes: u64, tuples: &Tuples) -> u64 {
+fn node_bytes(
+    operation: &Operation,
+    source: &Dataset,
+    source_bytes: u64,
+    tuples: &Tuples,
+    is_curved: bool,
+) -> u64 {
     let distances = source.points.len() as u64 * 8;
     let own = match operation {
         Operation::Source { .. } => return 0,
@@ -162,30 +200,59 @@ fn node_bytes(operation: &Operation, source: &Dataset, source_bytes: u64, tuples
                 .cells
                 .types
                 .iter()
-                .map(|kind| match kind {
-                    10 => 4,
-                    12 => 6,
-                    13 | 14 => 5,
-                    _ => 1,
-                })
+                .map(|&kind| element(kind).map_or(1, |element| element.faces.len().max(1) as u64))
                 .sum();
             (faces / 2)
                 .saturating_mul(UNPAIRED_FACE + size_of::<SurfaceFace>() as u64)
                 .saturating_add(source_bytes)
         }
-        Operation::Slice { normal, offset, .. } => {
+        Operation::Slice {
+            normal,
+            offset,
+            field,
+        } => {
             let plane = Plane {
                 normal: *normal,
                 offset: *offset,
             };
+            let polygon = tuples.polygon(SLICE_CORNERS, size_of::<SlicePolygon>());
+            if is_curved {
+                let pieces = curved_slice_pieces(source, plane, field);
+                return pieces
+                    .cells
+                    .saturating_mul(polygon)
+                    .saturating_add(tuples.straight_pieces(pieces))
+                    .saturating_add(3 * distances + SMALLEST_NODE);
+            }
             sliced_cells(source, plane)
-                .saturating_mul(tuples.polygon(SLICE_CORNERS, size_of::<SlicePolygon>()))
+                .saturating_mul(polygon)
                 .saturating_add(distances)
+        }
+        Operation::Contour { field, value } if is_curved => {
+            let polygon = tuples.polygon(CONTOUR_CORNERS, size_of::<ContourPolygon>());
+            let pieces = curved_contour_pieces(source, field, *value);
+            pieces
+                .tetrahedra
+                .saturating_mul(polygon)
+                .saturating_add(tuples.straight_pieces(pieces))
+                .saturating_add(3 * distances)
         }
         Operation::Contour { field, value } => contour_pieces(source, field, *value)
             .saturating_mul(tuples.polygon(CONTOUR_CORNERS, size_of::<ContourPolygon>()))
             .saturating_add(distances),
-        Operation::Clip(clip) => clip_bytes(source, source_bytes, tuples, clip.cut_cells(source)),
+        Operation::Clip(clip) => match clip.curved_pieces(source).filter(|_| is_curved) {
+            Some(CurvedPieces {
+                all,
+                cut_tetrahedra,
+            }) => clip_bytes(source, source_bytes, tuples, cut_tetrahedra)
+                .saturating_add(VEC_GROWTH * tuples.straight_pieces(all)),
+            None => clip_bytes(
+                source,
+                source_bytes,
+                tuples,
+                clip.cut_cells(source).saturating_mul(TETRAHEDRA_IN_A_CELL),
+            ),
+        },
         Operation::Calculator(_) | Operation::Warp(_) => source_bytes.saturating_add(
             source.points.len().max(source.cells.types.len()) as u64 * 2 * POSITION,
         ),
@@ -212,10 +279,10 @@ fn node_bytes(operation: &Operation, source: &Dataset, source_bytes: u64, tuples
     own.saturating_add(SMALLEST_NODE)
 }
 
-fn clip_bytes(source: &Dataset, source_bytes: u64, tuples: &Tuples, cut: u64) -> u64 {
+fn clip_bytes(source: &Dataset, source_bytes: u64, tuples: &Tuples, cut_tetrahedra: u64) -> u64 {
     let points = source.points.len() as u64;
     let whole = 2 * source_bytes + VEC_GROWTH * points * (WELDED_POINT + 8 + tuples.point);
-    let pieces = cut.saturating_mul(TETRAHEDRA_IN_A_CELL * PIECES_IN_A_TETRAHEDRON);
+    let pieces = cut_tetrahedra.saturating_mul(PIECES_IN_A_TETRAHEDRON);
     whole.saturating_add(pieces.saturating_mul(
         VEC_GROWTH * (PIECE_CORNERS * 8 + tuples.cell + WELDED_POINT + tuples.point),
     ))
