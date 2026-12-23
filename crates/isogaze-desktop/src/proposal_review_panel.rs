@@ -3,7 +3,10 @@ use std::path::PathBuf;
 use eframe::egui;
 use isogaze_pipeline::{JournalTail, Proposal, ProposalId, ProposalState, Staleness};
 
-const MAX_DISPLAY_TEXT: usize = 400;
+use crate::project_review::{EngineerDecision, LoadedProposals};
+use crate::review_text::{Status, Tone, clean};
+
+const RATIONALE_PREVIEW: usize = 400;
 const MAX_JOURNAL_ROWS: usize = 100;
 
 #[derive(Debug, Clone)]
@@ -16,17 +19,11 @@ pub struct ProposalView {
 pub enum ProposalReviewAction {
     None,
     Refresh(PathBuf),
-    Approve {
+    Decide {
         project_path: PathBuf,
-        proposal: Proposal,
+        proposal: Box<Proposal>,
         engineer: String,
-        reason: Option<String>,
-    },
-    Reject {
-        project_path: PathBuf,
-        proposal: Proposal,
-        engineer: String,
-        reason: Option<String>,
+        decision: EngineerDecision,
     },
 }
 
@@ -58,7 +55,6 @@ impl ProposalReviewState {
             self.decision_reason_input.clear();
             self.decision_banner = None;
             self.show_full_rationale = false;
-            self.decision_in_flight = false;
         }
         self.project_path = Some(path);
         self.confirmed_target = None;
@@ -67,27 +63,18 @@ impl ProposalReviewState {
         self.error = None;
     }
 
-    pub fn apply_loaded(
-        &mut self,
-        project_path: PathBuf,
-        proposals: Vec<ProposalView>,
-        unreadable_proposals: Vec<String>,
-        journal: JournalTail,
-    ) {
-        let project_changed = self.project_path.as_ref() != Some(&project_path);
+    pub fn apply_loaded(&mut self, loaded: LoadedProposals) {
+        let project_changed = self.project_path.as_ref() != Some(&loaded.path);
         let prev_selected = self
             .selected_proposal_id
             .as_ref()
             .and_then(|id| self.proposals.iter().find(|v| &v.proposal.id == id))
             .map(|v| (v.proposal.clone(), v.staleness.is_stale()));
 
-        self.project_path = Some(project_path);
-        self.proposals = proposals;
-        self.unreadable_proposals = unreadable_proposals
-            .into_iter()
-            .map(|e| sanitize_text(&e))
-            .collect();
-        self.journal = journal;
+        self.project_path = Some(loaded.path);
+        self.proposals = loaded.proposals;
+        self.unreadable_proposals = loaded.unreadable;
+        self.journal = loaded.journal;
         self.loading = false;
         self.error = None;
 
@@ -138,17 +125,16 @@ impl ProposalReviewState {
         self.loading = false;
         self.confirmed_target = None;
         self.confirm_approve = false;
-        self.error = Some(sanitize_text(&error));
+        self.error = Some(error);
     }
 
     pub fn apply_decision_result(&mut self, message: String, is_error: bool) {
-        self.decision_in_flight = false;
         self.confirmed_target = None;
         self.confirm_approve = false;
         if !is_error {
             self.decision_reason_input.clear();
         }
-        self.decision_banner = Some((sanitize_text(&message), is_error));
+        self.decision_banner = Some((message, is_error));
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> ProposalReviewAction {
@@ -178,18 +164,15 @@ impl ProposalReviewState {
             ui.label("[LOADING] Reading proposals and agent journal...");
         }
         if let Some(err) = &self.error {
-            ui.colored_label(
-                egui::Color32::from_rgb(240, 100, 100),
-                format!("[ERROR] {}", sanitize_text(err)),
-            );
+            ui.colored_label(Tone::Bad.color(), format!("[ERROR] {}", clean(err)));
         }
         if let Some((msg, is_err)) = &self.decision_banner {
             let color = if *is_err {
-                egui::Color32::from_rgb(240, 100, 100)
+                Tone::Bad.color()
             } else {
-                egui::Color32::from_rgb(95, 200, 130)
+                Tone::Good.color()
             };
-            ui.colored_label(color, sanitize_text(msg));
+            ui.colored_label(color, clean(msg));
         }
 
         ui.separator();
@@ -215,8 +198,8 @@ impl ProposalReviewState {
         ui.strong(format!("Proposals ({})", self.proposals.len()));
         for err in &self.unreadable_proposals {
             ui.colored_label(
-                egui::Color32::from_rgb(240, 100, 100),
-                format!("[UNREADABLE PROPOSAL] {}", sanitize_text(err)),
+                Tone::Bad.color(),
+                format!("[UNREADABLE PROPOSAL] {}", clean(err)),
             );
         }
 
@@ -228,18 +211,18 @@ impl ProposalReviewState {
         for item in &self.proposals {
             let p = &item.proposal;
             let selected = self.selected_proposal_id.as_ref() == Some(&p.id);
-            let (badge, color) = proposal_state_badge(&p.status);
+            let state = proposal_state(&p.status);
             ui.horizontal_wrapped(|ui| {
-                ui.colored_label(color, badge);
+                ui.colored_label(state.tone.color(), &state.text);
                 if item.staleness.is_stale() && matches!(p.status, ProposalState::Pending) {
-                    ui.colored_label(egui::Color32::from_rgb(245, 190, 70), "[STALE]");
+                    ui.colored_label(Tone::Caution.color(), "[STALE]");
                 }
                 let row = ui.selectable_label(
                     selected,
                     format!(
                         "{} · {} (req #{})",
                         p.id,
-                        sanitize_text(&p.submitted_by.client),
+                        clean(&p.submitted_by.client),
                         p.submitted_by.request_id
                     ),
                 );
@@ -247,8 +230,8 @@ impl ProposalReviewState {
                     node.set_label(format!(
                         "Proposal {}, {}, submitted by {}",
                         p.id,
-                        badge,
-                        sanitize_text(&p.submitted_by.client)
+                        state.text,
+                        clean(&p.submitted_by.client)
                     ));
                 });
                 if row.clicked() && self.selected_proposal_id.as_ref() != Some(&p.id) {
@@ -272,38 +255,37 @@ impl ProposalReviewState {
 
         ui.separator();
         let p = &selected_item.proposal;
-        let (badge, color) = proposal_state_badge(&p.status);
+        let state = proposal_state(&p.status);
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!("Proposal {}", p.id));
-            ui.colored_label(color, badge);
+            ui.colored_label(state.tone.color(), &state.text);
         });
         ui.weak(format!(
             "Submitted by {} (request #{}) at {}",
-            sanitize_text(&p.submitted_by.client),
+            clean(&p.submitted_by.client),
             p.submitted_by.request_id,
-            sanitize_text(&p.submitted_at)
+            clean(&p.submitted_at)
         ));
         if let Some(decision) = p.status.decision() {
             ui.weak(format!(
                 "Decision by {} at {}{}",
-                sanitize_text(&decision.engineer),
-                sanitize_text(&decision.decided_at),
+                clean(&decision.engineer),
+                clean(&decision.decided_at),
                 decision
                     .reason
                     .as_deref()
-                    .map(|r| format!(": {}", sanitize_text(r)))
+                    .map(|r| format!(": {}", clean(r)))
                     .unwrap_or_default()
             ));
         }
 
         ui.strong("Rationale (untrusted text):");
-        let rationale_chars = p.rationale.chars().count();
-        if self.show_full_rationale || rationale_chars <= MAX_DISPLAY_TEXT {
-            ui.add(egui::Label::new(sanitize_unbounded(&p.rationale)).wrap());
-        } else {
-            ui.add(egui::Label::new(sanitize_text(&p.rationale)).wrap());
-        }
-        if rationale_chars > MAX_DISPLAY_TEXT {
+        let preview = rationale_preview(&p.rationale);
+        match &preview {
+            Some(preview) if !self.show_full_rationale => ui.label(preview),
+            _ => ui.label(clean(&p.rationale)),
+        };
+        if preview.is_some() {
             let toggle_label = if self.show_full_rationale {
                 "Collapse rationale"
             } else {
@@ -315,36 +297,15 @@ impl ProposalReviewState {
         }
 
         ui.strong("Exact Changes:");
-        egui::ScrollArea::horizontal()
-            .id_salt("proposal_changes_hscroll")
-            .show(ui, |ui| {
-                egui::Grid::new("proposal_changes_grid")
-                    .num_columns(5)
-                    .striped(true)
-                    .spacing([12.0, 4.0])
-                    .show(ui, |ui| {
-                        ui.strong("Doc");
-                        ui.strong("Parameter");
-                        ui.strong("Old");
-                        ui.strong("New");
-                        ui.strong("Unit");
-                        ui.end_row();
-
-                        for ch in &p.changes {
-                            ui.label(ch.document.to_string());
-                            ui.label(sanitize_unbounded(&ch.label));
-                            ui.label(sanitize_unbounded(&ch.old.to_string()));
-                            ui.label(sanitize_unbounded(&ch.new.to_string()));
-                            ui.label(
-                                ch.unit
-                                    .as_deref()
-                                    .map(sanitize_unbounded)
-                                    .unwrap_or_else(|| "—".into()),
-                            );
-                            ui.end_row();
-                        }
-                    });
-            });
+        for change in &p.changes {
+            ui.separator();
+            let unit = change.unit.as_deref().map_or_else(|| "none".into(), clean);
+            ui.label(format!("Doc: {}", change.document));
+            ui.label(format!("Parameter: {}", clean(&change.label)));
+            ui.label(format!("Old: {}", clean(&change.old.to_string())));
+            ui.label(format!("New: {}", clean(&change.new.to_string())));
+            ui.label(format!("Unit: {unit}"));
+        }
 
         if matches!(p.status, ProposalState::Pending) {
             ui.separator();
@@ -354,9 +315,9 @@ impl ProposalReviewState {
                     egui::Label::new(
                         egui::RichText::new(format!(
                             "[STALE PROPOSAL] Changed since submission: {}. Cannot approve; reject instead.",
-                            sanitize_text(&selected_item.staleness.to_string())
+                            clean(&selected_item.staleness.to_string())
                         ))
-                        .color(egui::Color32::from_rgb(245, 190, 70)),
+                        .color(Tone::Caution.color()),
                     )
                     .wrap(),
                 );
@@ -389,11 +350,23 @@ impl ProposalReviewState {
                 });
             });
 
+            let unreadable = !self.unreadable_proposals.is_empty();
+            if unreadable {
+                ui.colored_label(
+                    Tone::Bad.color(),
+                    "[DECISIONS BLOCKED] A proposal record cannot be read, so this project may hold an interrupted approval. Restore or repair the file named above, then refresh.",
+                );
+            }
+            if self.decision_in_flight {
+                ui.colored_label(Tone::Info.color(), "[WORKING] Recording a decision...");
+            }
+            let may_decide = !self.loading && !self.decision_in_flight && !unreadable;
+
             let expected_target = (project_path.to_path_buf(), p.clone(), is_stale);
             let mut checked =
                 self.confirm_approve && self.confirmed_target.as_ref() == Some(&expected_target);
             let cb = ui.add_enabled(
-                !self.loading && !self.decision_in_flight && !is_stale,
+                may_decide && !is_stale,
                 egui::Checkbox::new(
                     &mut checked,
                     "I have reviewed the exact changes above and confirm approval",
@@ -419,38 +392,37 @@ impl ProposalReviewState {
                 self.confirm_approve && self.confirmed_target.as_ref() == Some(&expected_target);
 
             ui.horizontal_wrapped(|ui| {
-                let approve_enabled = has_engineer
-                    && confirmed_exact
-                    && !is_stale
-                    && !self.loading
-                    && !self.decision_in_flight;
+                let approve_enabled = has_engineer && confirmed_exact && !is_stale && may_decide;
                 let approve_btn =
                     ui.add_enabled(approve_enabled, egui::Button::new("Approve Proposal"));
                 ctx.accesskit_node_builder(approve_btn.id, |node| {
                     node.set_label("Approve selected proposal");
                 });
                 if approve_btn.clicked() {
-                    *action = ProposalReviewAction::Approve {
+                    *action = ProposalReviewAction::Decide {
                         project_path: project_path.to_path_buf(),
-                        proposal: p.clone(),
+                        proposal: Box::new(p.clone()),
                         engineer: self.engineer_input.trim().to_string(),
-                        reason: reason.clone(),
+                        decision: EngineerDecision::Approve {
+                            reason: reason.clone(),
+                        },
                     };
                 }
 
-                let reject_enabled =
-                    has_engineer && reason.is_some() && !self.loading && !self.decision_in_flight;
+                let reject_enabled = has_engineer && reason.is_some() && may_decide;
                 let reject_btn =
                     ui.add_enabled(reject_enabled, egui::Button::new("Reject Proposal"));
                 ctx.accesskit_node_builder(reject_btn.id, |node| {
                     node.set_label("Reject selected proposal");
                 });
-                if reject_btn.clicked() {
-                    *action = ProposalReviewAction::Reject {
+                if let Some(reason) = reason
+                    && reject_btn.clicked()
+                {
+                    *action = ProposalReviewAction::Decide {
                         project_path: project_path.to_path_buf(),
-                        proposal: p.clone(),
+                        proposal: Box::new(p.clone()),
                         engineer: self.engineer_input.trim().to_string(),
-                        reason,
+                        decision: EngineerDecision::Reject { reason },
                     };
                 }
             });
@@ -469,7 +441,7 @@ impl ProposalReviewState {
             }
             if self.journal.unreadable_lines > 0 {
                 ui.colored_label(
-                    egui::Color32::from_rgb(245, 190, 70),
+                    Tone::Caution.color(),
                     format!(
                         "[WARN] {} unreadable journal line(s)",
                         self.journal.unreadable_lines
@@ -494,11 +466,11 @@ impl ProposalReviewState {
                 let line = format!(
                     "#{} {} · {} · {} -> {}{}",
                     entry.request_id,
-                    sanitize_text(time),
-                    sanitize_text(actor),
-                    sanitize_text(tool),
-                    sanitize_text(&entry.decision),
-                    sanitize_text(&prop),
+                    clean(time),
+                    clean(actor),
+                    clean(tool),
+                    clean(&entry.decision),
+                    clean(&prop),
                 );
                 let lbl = ui.add(egui::Label::new(&line).wrap());
                 ctx.accesskit_node_builder(lbl.id, |node| {
@@ -509,66 +481,28 @@ impl ProposalReviewState {
     }
 }
 
-pub fn proposal_state_badge(status: &ProposalState) -> (&'static str, egui::Color32) {
+pub fn proposal_state(status: &ProposalState) -> Status {
     match status {
-        ProposalState::Pending => ("[PENDING] Pending", egui::Color32::from_rgb(245, 190, 70)),
-        ProposalState::Approved { .. } => (
+        ProposalState::Pending => Status::new("[PENDING] Pending", Tone::Caution),
+        ProposalState::Approved { .. } => Status::new(
             "[APPROVED - NOT YET APPLIED] Approved (not yet applied)",
-            egui::Color32::from_rgb(100, 185, 250),
+            Tone::Info,
         ),
-        ProposalState::Applied { .. } => {
-            ("[APPLIED] Applied", egui::Color32::from_rgb(95, 200, 130))
-        }
-        ProposalState::Rejected { .. } => (
-            "[REJECTED] Rejected",
-            egui::Color32::from_rgb(240, 100, 100),
-        ),
-        ProposalState::Abandoned { .. } => (
-            "[ABANDONED] Abandoned",
-            egui::Color32::from_rgb(160, 165, 175),
-        ),
+        ProposalState::Applied { .. } => Status::new("[APPLIED] Applied", Tone::Good),
+        ProposalState::Rejected { .. } => Status::new("[REJECTED] Rejected", Tone::Bad),
+        ProposalState::Abandoned { .. } => Status::new("[ABANDONED] Abandoned", Tone::Neutral),
     }
 }
 
-fn is_bidi_control(c: char) -> bool {
-    matches!(
-        c,
-        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
-    )
-}
-
-fn sanitize_unbounded(s: &str) -> String {
-    let mut out = String::new();
-    for c in s.chars() {
-        if is_bidi_control(c) {
-            out.push_str(&format!("\\u{{{:04X}}}", c as u32));
-        } else if c.is_control() && c != ' ' {
-            out.push(' ');
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
-fn sanitize_text(s: &str) -> String {
-    let total = s.chars().count();
-    let mut out = String::new();
-    for c in s.chars().take(MAX_DISPLAY_TEXT) {
-        if is_bidi_control(c) {
-            out.push_str(&format!("\\u{{{:04X}}}", c as u32));
-        } else if c.is_control() && c != ' ' {
-            out.push(' ');
-        } else {
-            out.push(c);
-        }
-    }
-    if total > MAX_DISPLAY_TEXT {
-        out.push_str(&format!(
-            "... [truncated: showing {MAX_DISPLAY_TEXT} of {total} chars]"
-        ));
-    }
-    out
+fn rationale_preview(rationale: &str) -> Option<String> {
+    let total = rationale.chars().count();
+    (total > RATIONALE_PREVIEW).then(|| {
+        let start: String = rationale.chars().take(RATIONALE_PREVIEW).collect();
+        format!(
+            "{}... [showing {RATIONALE_PREVIEW} of {total} characters]",
+            clean(&start)
+        )
+    })
 }
 
 #[cfg(test)]
@@ -583,42 +517,21 @@ mod tests {
             reason: None,
             decided_at: "2026-12-23T00:00:00Z".into(),
         };
-        let (approved_txt, _) = proposal_state_badge(&ProposalState::Approved {
+        let approved_txt = proposal_state(&ProposalState::Approved {
             decision: decision.clone(),
-        });
-        let (applied_txt, _) = proposal_state_badge(&ProposalState::Applied { decision });
+        })
+        .text;
+        let applied_txt = proposal_state(&ProposalState::Applied { decision }).text;
         assert!(approved_txt.contains("NOT YET APPLIED"));
         assert!(!approved_txt.contains("Done"));
         assert_ne!(approved_txt, applied_txt);
     }
 
     #[test]
-    fn untrusted_rationale_control_chars_are_sanitized_and_bounded() {
-        let dirty = format!("ok\n\x1b[31m{}", "a".repeat(600));
-        let clean = sanitize_text(&dirty);
-        assert!(clean.contains("truncated"));
-        assert!(!clean.contains('\n'));
-        assert!(!clean.contains('\x1b'));
-    }
-
-    #[test]
-    fn bidi_control_characters_are_escaped_in_rationale_and_client_name() {
-        let bidi = "safe\u{202E}evil\u{2066}text\u{200F}";
-        let clean = sanitize_text(bidi);
-        assert!(clean.contains("\\u{202E}"));
-        assert!(clean.contains("\\u{2066}"));
-        assert!(clean.contains("\\u{200F}"));
-        assert!(!clean.chars().any(is_bidi_control));
-    }
-
-    #[test]
-    fn truncated_text_is_explicitly_marked() {
-        let long = "x".repeat(MAX_DISPLAY_TEXT + 50);
-        let clean = sanitize_text(&long);
-        assert!(
-            clean.contains("truncated"),
-            "expected explicit truncation marker, got: {clean}"
-        );
+    fn a_shortened_rationale_says_so() {
+        assert_eq!(rationale_preview("short"), None);
+        let preview = rationale_preview(&"x".repeat(RATIONALE_PREVIEW + 50)).unwrap();
+        assert!(preview.ends_with("[showing 400 of 450 characters]"));
     }
 
     #[test]
@@ -640,27 +553,25 @@ mod tests {
             submitted_at: "2026-12-23T00:00:00Z".into(),
             status: ProposalState::Pending,
         };
-        state.apply_loaded(
-            proj_a,
-            vec![ProposalView {
+        state.apply_loaded(LoadedProposals {
+            path: proj_a,
+            proposals: vec![ProposalView {
                 proposal: proposal.clone(),
                 staleness: Staleness::default(),
             }],
-            vec![],
-            JournalTail::default(),
-        );
+            ..Default::default()
+        });
         state.confirm_approve = true;
         state.decision_reason_input = "prior reason".into();
 
-        state.apply_loaded(
-            proj_b,
-            vec![ProposalView {
+        state.apply_loaded(LoadedProposals {
+            path: proj_b,
+            proposals: vec![ProposalView {
                 proposal,
                 staleness: Staleness::default(),
             }],
-            vec![],
-            JournalTail::default(),
-        );
+            ..Default::default()
+        });
         assert!(!state.confirm_approve);
         assert!(state.decision_reason_input.is_empty());
     }
