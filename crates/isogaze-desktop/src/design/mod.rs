@@ -13,7 +13,8 @@ pub use components::{
 };
 pub use icons::{Icon, icon_button, icon_label_button, paint_icon};
 pub use overlays::{
-    HandleVisual, TrustState, paint_trust_line, paint_trust_row, paint_viewport_handle,
+    BUSY_SHOW_DELAY_MS, BusyNotice, HandleVisual, TrustState, format_cell_count, paint_busy_line,
+    paint_trust_line, paint_trust_row, paint_viewport_handle,
 };
 pub use theme::{DEFAULT_THEME, FontSet, Metrics, Palette, Theme, ViewportBackground};
 

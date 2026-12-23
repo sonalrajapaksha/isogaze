@@ -941,14 +941,16 @@ impl DesktopTabViewer<'_> {
             .map_or_else(|| "Missing".to_owned(), |(_, name)| name.clone());
         let mut chosen = current;
         form_row(ui, "Input", |ui, field_w| {
-            egui::ComboBox::from_id_salt("filter_input")
+            let resp = egui::ComboBox::from_id_salt("filter_input")
                 .width(field_w)
                 .selected_text(shown)
                 .show_ui(ui, |ui| {
                     for (choice, name) in &choices {
                         ui.selectable_value(&mut chosen, *choice, name);
                     }
-                });
+                })
+                .response;
+            label_accesskit_node(ui.ctx(), resp.id, "Input");
         });
         if chosen != current
             && let Err(error) = self.outline.set_input(id, chosen)
@@ -1159,7 +1161,7 @@ fn ui_scalar_field_picker(
             } else {
                 wording::field_display_name(field)
             };
-            egui::ComboBox::from_id_salt(id_salt)
+            let resp = egui::ComboBox::from_id_salt(id_salt)
                 .width(field_w)
                 .selected_text(selected_text)
                 .show_ui(ui, |ui| {
@@ -1172,7 +1174,9 @@ fn ui_scalar_field_picker(
                             .selectable_value(field, candidate.name.clone(), shown)
                             .on_hover_text(wording::field_tooltip(candidate));
                     }
-                });
+                })
+                .response;
+            label_accesskit_node(ui.ctx(), resp.id, label_text);
         }
     });
 }

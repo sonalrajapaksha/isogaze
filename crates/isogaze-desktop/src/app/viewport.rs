@@ -169,6 +169,19 @@ impl DesktopTabViewer<'_> {
                     small_font,
                 );
 
+                let legend_hover_rect =
+                    egui::Rect::from_min_size(origin, egui::vec2(box_w, legend_h));
+                ui.interact(
+                    legend_hover_rect,
+                    ui.scope_id().with("viewport_legend_hover"),
+                    egui::Sense::hover(),
+                )
+                .on_hover_text(format!(
+                    "{field_title}\nRange: {} to {}",
+                    crate::review_text::number(min),
+                    crate::review_text::number(max)
+                ));
+
                 let trust_rect = egui::Rect::from_min_size(
                     egui::pos2(box_rect.left() + 1.0, box_rect.top() + legend_h),
                     egui::vec2(box_rect.width() - 2.0, trust_h - 1.0),

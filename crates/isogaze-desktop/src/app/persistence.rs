@@ -245,6 +245,19 @@ impl DesktopApp {
         Ok(Draft { source, project })
     }
 
+    pub(super) fn with_the_same_saved_state(&mut self, change: impl FnOnce(&mut Self)) {
+        let before = self.tracked_view();
+        let was_saved = before.is_some() && before == self.session.baseline;
+        let was_discarded = before.is_some() && before == self.session.discarded;
+        change(self);
+        if was_saved {
+            self.session.baseline = self.tracked_view();
+        }
+        if was_discarded {
+            self.session.discarded = self.tracked_view();
+        }
+    }
+
     pub(super) fn take_baseline(&mut self) {
         self.session.baseline = self.tracked_view();
     }
@@ -1027,6 +1040,7 @@ impl DesktopApp {
                 Some(path) if path == project => self.review_project(path),
                 _ => self.check_health(),
             },
+            NoticeAction::FindSource => self.trigger_native_open(),
             NoticeAction::Recover => {
                 match self.jobs.submit_recover_project(project.to_path_buf()) {
                     Ok(job_id) => {
@@ -1139,18 +1153,7 @@ mod tests {
     use isogaze_core::project_lock::ProjectLock;
 
     fn settle(app: &mut DesktopApp) {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            app.poll_job_events();
-            if !app.jobs.has_active_job() {
-                app.poll_job_events();
-                if !app.jobs.has_active_job() {
-                    return;
-                }
-            }
-            assert!(Instant::now() < deadline, "the jobs did not finish");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        crate::app::tests::wait_desktop_idle(app, 30);
     }
 
     fn opened(folder: &Folder) -> DesktopApp {
@@ -1343,6 +1346,7 @@ mod tests {
 
         app.outline.set_visible(NodeId(1), false);
         app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
         let sliced = app.render_snapshot.clone().unwrap();
         assert_eq!(
             (sliced.origin_f64, sliced.radius),
@@ -1354,9 +1358,11 @@ mod tests {
             app.outline.set_visible(NodeId(id), false);
         }
         app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
         assert!(app.render_snapshot.as_ref().unwrap().triangles.is_empty());
         app.outline.set_visible(NodeId(5), true);
         app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
         assert_eq!(app.render_snapshot.as_ref().unwrap().triangles.len(), 12);
 
         app.outline.select_node(NodeId(5));

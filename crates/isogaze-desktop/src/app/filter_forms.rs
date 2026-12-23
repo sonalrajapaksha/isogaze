@@ -174,12 +174,13 @@ fn choice<T: PartialEq + Copy>(
     value: &mut T,
     choices: &[(T, &str)],
 ) {
+    let clean = label.trim_end_matches(':');
     let shown = choices
         .iter()
         .find(|(choice, _)| choice == value)
         .map_or("", |(_, name)| name);
     row(ui, label, |ui, field_w| {
-        egui::ComboBox::from_id_salt(label)
+        let resp = egui::ComboBox::from_id_salt(label)
             .width(field_w)
             .selected_text(shown)
             .show_ui(ui, |ui| {
@@ -187,7 +188,9 @@ fn choice<T: PartialEq + Copy>(
                     ui.selectable_value(value, *choice, *name);
                 }
             })
-            .response
+            .response;
+        label_accesskit_node(ui.ctx(), resp.id, clean);
+        resp
     });
 }
 
@@ -198,13 +201,14 @@ fn field_choice(
     input: Option<&Dataset>,
     fits: impl Fn(&isogaze_core::Field) -> bool,
 ) {
+    let clean = label.trim_end_matches(':');
     let selected_text = if value.is_empty() {
         "No matching field".to_owned()
     } else {
         super::wording::field_display_name(value)
     };
     row(ui, label, |ui, field_w| {
-        egui::ComboBox::from_id_salt(label)
+        let resp = egui::ComboBox::from_id_salt(label)
             .width(field_w)
             .selected_text(selected_text)
             .show_ui(ui, |ui| {
@@ -216,7 +220,9 @@ fn field_choice(
                     }
                 }
             })
-            .response
+            .response;
+        label_accesskit_node(ui.ctx(), resp.id, clean);
+        resp
     });
 }
 
@@ -432,19 +438,23 @@ fn clip_settings(ui: &mut egui::Ui, clip: &mut Clip, frame: &Frame) {
 
 fn calculator_settings(ui: &mut egui::Ui, calculator: &mut Calculator, input: Option<&Dataset>) {
     row(ui, "Name", |ui, field_w| {
-        ui.add_sized(
+        let resp = ui.add_sized(
             [field_w, Metrics::CONTROL],
             egui::TextEdit::singleline(&mut calculator.name),
-        )
+        );
+        label_accesskit_node(ui.ctx(), resp.id, "Field name");
+        resp
     });
     choice(ui, "Values on", &mut calculator.association, &PLACES);
     row(ui, "Formula", |ui, field_w| {
-        ui.add_sized(
+        let resp = ui.add_sized(
             [field_w, Metrics::CONTROL * 2.0],
             egui::TextEdit::multiline(&mut calculator.formula)
                 .desired_rows(2)
                 .code_editor(),
-        )
+        );
+        label_accesskit_node(ui.ctx(), resp.id, "Formula");
+        resp
     });
     ui.menu_button("Insert field", |ui| {
         for field in input.into_iter().flat_map(|mesh| mesh.fields.iter()) {
@@ -595,7 +605,7 @@ fn measure_unit(name: &str) -> Option<&'static str> {
     if lower == "area" || lower.ends_with(" area") {
         return Some("m²");
     }
-    if lower == "length" || lower.ends_with(" length") {
+    if lower == "length" || lower.ends_with(" length") || lower == "largest shift before scaling" {
         return Some("m");
     }
     if lower == "scale factor" {
@@ -822,6 +832,7 @@ mod tests {
         ] {
             assert_eq!(short(value), text);
         }
+        assert_eq!(measure_unit("largest shift before scaling"), Some("m"));
     }
 
     #[test]
@@ -918,6 +929,7 @@ mod tests {
         );
         crate::app::tests::wait_desktop_idle(app, 15);
         app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
     }
 
     #[test]

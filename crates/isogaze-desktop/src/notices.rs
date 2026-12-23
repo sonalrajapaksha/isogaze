@@ -15,6 +15,7 @@ pub struct Message {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoticeAction {
     CheckAgain,
+    FindSource,
     Recover,
     OpenAutosave,
     DeleteAutosave,
@@ -30,6 +31,7 @@ impl NoticeAction {
     pub fn label(self) -> &'static str {
         match self {
             Self::CheckAgain => "Check again",
+            Self::FindSource => "Find file...",
             Self::Recover => "Recover project",
             Self::OpenAutosave => "Open autosaved version",
             Self::DeleteAutosave => "Keep saved version and delete autosave",
@@ -149,6 +151,45 @@ pub fn unprotected_notice(project: &Path) -> Notice {
         Tone::Caution,
         &[],
     )
+}
+
+pub fn missing_source_notice(project: &Path, source: &Path) -> Notice {
+    let name = source.file_name().map_or_else(
+        || source.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    Notice::new(
+        project,
+        format!(
+            "[MISSING SOURCE] Could not find '{}'. Choose its new location to keep working.",
+            clean(&name)
+        ),
+        Tone::Bad,
+        &[NoticeAction::FindSource, NoticeAction::CloseSaveProblem],
+    )
+}
+
+pub fn changed_source_notice(project: &Path, source: &Path) -> Notice {
+    let name = source.file_name().map_or_else(
+        || source.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    Notice::new(
+        project,
+        format!(
+            "[SOURCE CHANGED] '{}' changed on disk since this project was saved. Results may differ from the saved filters.",
+            clean(&name)
+        ),
+        Tone::Caution,
+        &[NoticeAction::CheckAgain, NoticeAction::CloseSaveProblem],
+    )
+}
+
+pub fn multiblock_source_label(file_name: &str, block_name: Option<&str>) -> String {
+    match block_name.map(str::trim).filter(|b| !b.is_empty()) {
+        Some(block) => format!("{file_name} · {}", clean(block)),
+        None => file_name.to_owned(),
+    }
 }
 
 pub fn save_notice(project: &Path, error: &SaveError) -> Notice {

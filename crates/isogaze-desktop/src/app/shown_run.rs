@@ -292,6 +292,7 @@ mod tests {
         app.camera.orbit(0.2, 0.1);
         app.representation = RepresentationMode::Wireframe;
         app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
         let field = app.active_field.clone();
         let camera = app.camera;
         let filters = app.outline.saved_filters();

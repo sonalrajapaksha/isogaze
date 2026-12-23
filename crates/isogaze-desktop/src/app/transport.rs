@@ -1,8 +1,8 @@
 use super::chrome::{panel_palette, ui_control};
 use super::*;
 use crate::design::{
-    Calibration, CellKind, Column, ControlKind, Icon, Metrics, ReviewCell, emphasis_label,
-    icon_button, quiet_menu_button, review_table, time_slider,
+    BUSY_SHOW_DELAY_MS, Calibration, CellKind, Column, ControlKind, Icon, Metrics, ReviewCell,
+    emphasis_label, icon_button, quiet_menu_button, review_table, time_slider,
 };
 
 impl DesktopApp {
@@ -21,12 +21,27 @@ impl DesktopApp {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     if let Some(active) = self.jobs.active_job() {
-                        ui.colored_label(
-                            colors.accent,
-                            format!("{} — {}", active.label, active.state.label()),
-                        );
-                        if ui_control(ui, "Cancel [X]", ControlKind::Quiet, true).clicked() {
-                            self.jobs.request_cancel();
+                        let elapsed_ms = active
+                            .started_at
+                            .unwrap_or(active.queued_at)
+                            .elapsed()
+                            .as_millis() as u64;
+                        if elapsed_ms >= BUSY_SHOW_DELAY_MS {
+                            ui.colored_label(
+                                colors.secondary,
+                                format!("{} — {}", active.label, active.state.label()),
+                            );
+                            if ui_control(ui, "Cancel", ControlKind::Quiet, true)
+                                .on_hover_text("Cancel [X]")
+                                .clicked()
+                            {
+                                self.picture_work.cancel();
+                                self.jobs.request_cancel();
+                            }
+                        } else {
+                            ui.ctx().request_repaint_after(Duration::from_millis(
+                                BUSY_SHOW_DELAY_MS.saturating_sub(elapsed_ms).max(16),
+                            ));
                         }
                     } else if let Some((msg, is_err)) = &self.status_banner
                         && (*is_err || !msg.starts_with("Committed "))
@@ -36,15 +51,24 @@ impl DesktopApp {
                         } else {
                             colors.secondary
                         };
+                        let (summary, detail) = status_presentation(msg, *is_err);
+                        let max_w = (ui.available_width() - 96.0).max(120.0);
                         let response = ui
-                            .add(
-                                egui::Label::new(
-                                    egui::RichText::new(status_summary(msg)).color(color),
-                                )
-                                .truncate(),
+                            .allocate_ui_with_layout(
+                                egui::vec2(max_w, 20.0),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(&summary).color(color),
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(&detail)
+                                },
                             )
-                            .on_hover_text(msg);
-                        label_accesskit_node(ui.ctx(), response.id, msg);
+                            .inner;
+                        label_accesskit_node(ui.ctx(), response.id, &detail);
                     } else if let Some(path) = self
                         .shown_run
                         .as_ref()
@@ -129,9 +153,10 @@ impl DesktopApp {
                                         details.push(format!("{bytes} bytes decoded"));
                                     }
                                     let state = if let JobState::Failed(reason) = &rec.state {
+                                        let (_, detail) = status_presentation(reason, true);
                                         ReviewCell::text("Failed")
                                             .semantic(rec.state.label())
-                                            .detail(reason)
+                                            .detail(detail)
                                             .color(colors.fault)
                                     } else {
                                         ReviewCell::text(rec.state.label())
@@ -432,6 +457,33 @@ impl DesktopApp {
     }
 }
 
+fn normalize_technical_error(message: &str) -> String {
+    let cleaned = clean(message);
+    cleaned.replace("XML syntax error: syntax error: ", "XML syntax error: ")
+}
+
+pub(super) fn status_presentation(message: &str, is_error: bool) -> (String, String) {
+    if !is_error {
+        return (status_summary(message), clean(message));
+    }
+    let technical = normalize_technical_error(message);
+    if technical.contains("missing required XML element <VTKFile>") {
+        let summary = "Could not open file: the file is empty.".to_owned();
+        let detail = format!("{summary}\nDetail: {technical}");
+        return (summary, detail);
+    }
+    if technical.contains("XML syntax error:")
+        || technical.contains("unexpected end of XML document")
+        || technical.contains("XML attribute error:")
+        || technical.contains("UTF-8 decoding error:")
+    {
+        let summary = "Could not open file: the file is incomplete or damaged.".to_owned();
+        let detail = format!("{summary}\nDetail: {technical}");
+        return (summary, detail);
+    }
+    (status_summary(&technical), technical)
+}
+
 pub(super) fn status_summary(message: &str) -> String {
     if let Some(path) = message
         .strip_prefix("Loading ")
@@ -457,5 +509,38 @@ pub(super) fn short_project_path(path: &Path) -> String {
         (Some(parent), Some(name)) => format!("…/{}/{}", clean(parent), clean(name)),
         (None, Some(name)) => clean(name),
         _ => clean(&path.display().to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_vtu_error_uses_plain_words_and_keeps_technical_detail() {
+        let err = isogaze_core::vtk_xml::parse_vtu_ascii("", 1)
+            .expect_err("empty vtu should fail to parse")
+            .to_string();
+        let (summary, detail) = status_presentation(&err, true);
+        assert_eq!(summary, "Could not open file: the file is empty.");
+        assert!(!summary.contains("VTKFile"));
+        assert!(detail.contains("missing required XML element <VTKFile>"));
+    }
+
+    #[test]
+    fn truncated_vtu_error_uses_plain_words_and_deduplicates_syntax_error() {
+        let err = isogaze_core::vtk_xml::parse_vtu_ascii(
+            "<VTKFile type=\"UnstructuredGrid\"><UnstructuredGrid><Piece",
+            1,
+        )
+        .expect_err("truncated vtu should fail to parse")
+        .to_string();
+        let (summary, detail) = status_presentation(&err, true);
+        assert_eq!(
+            summary,
+            "Could not open file: the file is incomplete or damaged."
+        );
+        assert!(detail.contains("XML syntax error:"));
+        assert!(!detail.contains("syntax error: syntax error:"));
     }
 }
