@@ -33,3 +33,7 @@ The node order, the faces and the local coordinates (0 to 1) are those of VTK. A
 The weights at the places on a face are the same numbers, bit by bit, from both cells that share the face. A face that is split as a triangle or quadrilateral gives the same places again. To join the pieces of neighbours, use the node numbers and weights of a place as its key. A place with one weight is a node of the mesh.
 
 The functions reproduce every field of second degree in a cell with straight edges. The pyramid is the exception, as in VTK: it reproduces such fields on its faces and along its height, but not across its inside.
+
+## Flow and point samples
+
+Streamlines, steady and time-dependent particles, probes, and line profiles locate points directly in quadratic tetrahedra, hexahedra, wedges, and pyramids. They interpolate point fields using all nodes and read cell fields from the enclosing cell. This sampling does not split the original geometry into straight pieces. Streamline and particle positions still carry the numerical error of the time integrator. An inlet with named point membership uses its curved faces when it includes their middle nodes.
