@@ -20,8 +20,7 @@ pub(super) fn format_error(error: FormatError) -> CliError {
     let code = match error {
         FormatError::Limit => EXIT_REFUSED,
         FormatError::Io(_) => EXIT_RUNTIME_IO,
-        FormatError::Unsupported(_)
-        | FormatError::Dataset(isogaze_core::DataError::QuadraticCellType(_)) => EXIT_UNSUPPORTED,
+        FormatError::Unsupported(_) => EXIT_UNSUPPORTED,
         _ => EXIT_INVALID_INPUT,
     };
     CliError {

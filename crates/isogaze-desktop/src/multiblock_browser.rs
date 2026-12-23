@@ -1,10 +1,12 @@
 use eframe::egui;
 use isogaze_core::{
     Dataset,
-    admission::{ProductBudgets, SourceAdmission, SourceEstimate},
+    admission::{ProductBudgets, SourceAdmission},
     graph::CancellationToken,
+    project_source::SourceSelection,
     publication::{PublicationSink, PublicationTicket},
     vtk_multiblock::{DISPOSABLE_INDEX_VERSION, IndexOpenStats, MultiblockCatalog, PersistentOpen},
+    workflow::{OpenedSource, open_imported_source},
 };
 use std::{
     collections::BTreeMap,
@@ -34,6 +36,7 @@ enum Event {
 pub struct SelectedLeaf {
     pub path: PathBuf,
     pub dataset: Arc<Dataset>,
+    pub source: Arc<OpenedSource>,
     pub admission: Arc<SourceAdmission>,
 }
 
@@ -66,7 +69,7 @@ pub struct MultiblockBrowser {
     ready: Option<SelectedLeaf>,
     published_admission: Option<Arc<SourceAdmission>>,
     selected: Option<Vec<usize>>,
-    sink: Arc<PublicationSink<Dataset>>,
+    sink: Arc<PublicationSink<OpenedSource>>,
     revision: u64,
     active: Option<CancellationToken>,
     cancelling: bool,
@@ -207,7 +210,13 @@ impl MultiblockBrowser {
     }
 
     pub fn snapshot(&self) -> Option<isogaze_core::publication::PublishedSnapshot<Dataset>> {
-        self.sink.snapshot().ok().flatten()
+        self.sink.snapshot().ok().flatten().and_then(|snapshot| {
+            Some(isogaze_core::publication::PublishedSnapshot {
+                revision: snapshot.revision,
+                graph_signature: snapshot.graph_signature,
+                output: snapshot.output.frame_dataset(0)?,
+            })
+        })
     }
 
     pub fn expand_block(&mut self, parent: Vec<usize>) {
@@ -341,41 +350,32 @@ impl MultiblockBrowser {
         let generation = self.generation;
         thread::spawn(move || {
             let result = budgets.and_then(|budgets| {
-                let leaf_bytes = catalog
+                let entry = catalog
                     .lookup_block(&indices)
-                    .and_then(|b| std::fs::metadata(base.with_file_name(&b.file)).ok())
-                    .map_or(0, |m| m.len());
-                let what = format!("multiblock leaf {indices:?}");
-                let mut admission = budgets
-                    .admit_decode(
-                        SourceEstimate {
-                            points: 0,
-                            cells: 0,
-                            file_bytes: leaf_bytes.saturating_mul(4),
-                        },
-                        &what,
-                    )
-                    .map_err(|e| e.to_string())?;
-                let dataset = catalog
-                    .read_block_cancellable(&indices, revision, None, ticket.cancellation())
-                    .map_err(|e| e.to_string())?;
-                admission
-                    .extend(
-                        &budgets,
-                        isogaze_core::resources::Resources {
-                            shared: SourceEstimate::from_dataset(&dataset).render_shared(),
-                            ..Default::default()
-                        },
-                        &what,
-                    )
-                    .map_err(|e| e.to_string())?;
-                sink.try_publish(revision, revision, ticket.cancellation(), dataset)
+                    .ok_or_else(|| format!("The selected block {indices:?} is missing"))?;
+                let selection = SourceSelection::Multiblock {
+                    indices,
+                    name: entry.name,
+                };
+                let (source, admission) = open_imported_source(
+                    &base,
+                    Some(&selection),
+                    &budgets,
+                    ticket.cancellation(),
+                    revision,
+                )
+                .map_err(|error| error.to_string())?;
+                sink.try_publish(revision, revision, ticket.cancellation(), source)
                     .map(|snapshot| SelectedLeaf {
                         path: base,
-                        dataset: snapshot.output,
+                        dataset: snapshot
+                            .output
+                            .frame_dataset(0)
+                            .expect("validated block has a dataset"),
+                        source: snapshot.output,
                         admission: Arc::new(admission),
                     })
-                    .map_err(|e| e.to_string())
+                    .map_err(|error| error.to_string())
             });
             let _ = tx.send((generation, Event::Selection(result)));
         });
@@ -658,7 +658,7 @@ impl MultiblockBrowser {
                 self.select(indices);
             }
         }
-        if let Ok(Some(snapshot)) = self.sink.snapshot() {
+        if let Some(snapshot) = self.snapshot() {
             ui.label(format!(
                 "Last completed block: {} points, {} cells",
                 snapshot.output.points.len(),

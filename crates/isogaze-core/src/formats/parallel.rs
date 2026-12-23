@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use quick_xml::{Reader, events::Event};
 
@@ -14,7 +14,10 @@ const INVALID: FormatError = FormatError::Malformed("invalid VTK parallel manife
 const MAX_PIECES: usize = 128;
 const MAX_PARTITION_BYTES: usize = 24 * 1024 * 1024;
 
-pub(super) fn read(path: &Path, format: Format, generation: u64) -> Result<Dataset, FormatError> {
+fn manifest(
+    path: &Path,
+    format: Format,
+) -> Result<(Manifest, Format, usize, Vec<PathBuf>), FormatError> {
     let (kind, child) = match format {
         Format::Pvtu => ("PUnstructuredGrid", Format::Vtu),
         Format::Pvtp => ("PPolyData", Format::Vtp),
@@ -27,31 +30,47 @@ pub(super) fn read(path: &Path, format: Format, generation: u64) -> Result<Datas
     let root = source.parent().ok_or(INVALID)?;
     let input = read_bounded(&source, INPUT_LIMIT)?;
     let manifest = sources(&input, kind)?;
+    let mut seen = HashSet::new();
+    let paths = manifest
+        .names
+        .iter()
+        .map(|reference| {
+            if reference.contains(['\\', ':'])
+                || Path::new(reference)
+                    .components()
+                    .any(|part| !matches!(part, Component::Normal(_)))
+            {
+                return Err(FormatError::Malformed(
+                    "VTK piece path must be relative and local",
+                ));
+            }
+            let path = root.join(reference).canonicalize()?;
+            if !path.starts_with(root)
+                || Format::detect(&path) != Some(child)
+                || !seen.insert(path.clone())
+            {
+                return Err(FormatError::Malformed(
+                    "VTK piece escapes the manifest directory, has the wrong type or is repeated",
+                ));
+            }
+            Ok(path)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((manifest, child, input.len(), paths))
+}
+
+pub(super) fn paths(path: &Path, format: Format) -> Result<Vec<PathBuf>, FormatError> {
+    manifest(path, format).map(|(_, _, _, paths)| paths)
+}
+
+pub(super) fn read(path: &Path, format: Format, generation: u64) -> Result<Dataset, FormatError> {
+    let (manifest, child, input_len, paths) = manifest(path, format)?;
     let mut remaining_bytes = INPUT_LIMIT
-        .checked_sub(input.len())
+        .checked_sub(input_len)
         .ok_or(FormatError::Limit)?;
     let mut decoded = 0_usize;
-    let mut seen = HashSet::new();
-    let mut partitions = Vec::with_capacity(manifest.names.len());
-    for reference in manifest.names {
-        if reference.contains(['\\', ':'])
-            || Path::new(&reference)
-                .components()
-                .any(|part| !matches!(part, Component::Normal(_)))
-        {
-            return Err(FormatError::Malformed(
-                "VTK piece path must be relative and local",
-            ));
-        }
-        let path = root.join(reference).canonicalize()?;
-        if !path.starts_with(root)
-            || Format::detect(&path) != Some(child)
-            || !seen.insert(path.clone())
-        {
-            return Err(FormatError::Malformed(
-                "VTK piece escapes the manifest directory, has the wrong type or is repeated",
-            ));
-        }
+    let mut partitions = Vec::with_capacity(paths.len());
+    for path in paths {
         let bytes = read_bounded(&path, remaining_bytes)?;
         remaining_bytes -= bytes.len();
         let dataset = read_mesh_bytes(&bytes, child, generation)?;

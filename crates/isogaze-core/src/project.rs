@@ -9,6 +9,7 @@ use std::path::{Component, Path, PathBuf};
 use thiserror::Error;
 
 use crate::Association;
+use crate::project_source::{IMPORTED_PROJECT_VERSION, SourceSelection};
 use crate::sidecar::{was_replaced, write_atomic};
 use crate::vtk_series::{SeriesError, catalog_vtu_series};
 
@@ -44,6 +45,7 @@ impl QualityMode {
 pub enum SourceKind {
     Vtu,
     Pvd,
+    Imported,
 }
 
 impl SourceKind {
@@ -51,6 +53,7 @@ impl SourceKind {
         match self {
             Self::Vtu => "vtu",
             Self::Pvd => "pvd",
+            Self::Imported => "imported",
         }
     }
 
@@ -58,6 +61,7 @@ impl SourceKind {
         match raw {
             "vtu" => Some(Self::Vtu),
             "pvd" => Some(Self::Pvd),
+            "imported" => Some(Self::Imported),
             _ => None,
         }
     }
@@ -187,8 +191,18 @@ pub enum ProjectError {
 impl PreviewProject {
     /// Validates all schema invariants, finite parameters, and portable path constraints without
     /// touching the filesystem or launching any operators.
+    pub fn fingerprint_at(&self, path: &Path) -> Result<String, ProjectError> {
+        match SourceSelection::from_project(self)? {
+            Some(selection) => selection.fingerprint(path),
+            None => source_fingerprint(path),
+        }
+    }
+
     pub fn validate(&self) -> Result<(), ProjectError> {
-        if self.schema_version != PROJECT_SCHEMA_VERSION {
+        if !matches!(
+            self.schema_version,
+            PROJECT_SCHEMA_VERSION | IMPORTED_PROJECT_VERSION
+        ) {
             return Err(ProjectError::UnsupportedSchemaVersion {
                 actual: self.schema_version,
                 expected: PROJECT_SCHEMA_VERSION,
@@ -201,6 +215,19 @@ impl PreviewProject {
             });
         }
         validate_source_path(&self.source_path, self.source_kind)?;
+        if (self.schema_version == IMPORTED_PROJECT_VERSION)
+            != (self.source_kind == SourceKind::Imported)
+        {
+            return Err(ProjectError::InvalidField {
+                field: "source_kind",
+                reason:
+                    "imported sources require project schema 2, and VTU and PVD require schema 1"
+                        .into(),
+            });
+        }
+        if let Some(selection) = SourceSelection::from_project(self)? {
+            selection.validate(Path::new(&self.source_path))?;
+        }
         if !is_valid_sha256_hex(&self.source_sha256) {
             return Err(ProjectError::InvalidField {
                 field: "source_sha256",
@@ -352,7 +379,10 @@ impl PreviewProject {
         })?;
 
         let schema_version = require_u32(root, "schema_version")?;
-        if schema_version != PROJECT_SCHEMA_VERSION {
+        if !matches!(
+            schema_version,
+            PROJECT_SCHEMA_VERSION | IMPORTED_PROJECT_VERSION
+        ) {
             return Err(ProjectError::UnsupportedSchemaVersion {
                 actual: schema_version,
                 expected: PROJECT_SCHEMA_VERSION,
@@ -430,6 +460,15 @@ impl PreviewProject {
             history_field,
             extensions: ManifestExtensions::default(),
         };
+        if project.source_kind == SourceKind::Imported
+            && let Some(selection) = root.get(crate::project_source::SOURCE_SELECTION)
+        {
+            let mut json = String::new();
+            selection.write_json(&mut json, 0);
+            project
+                .extensions
+                .insert(crate::project_source::SOURCE_SELECTION, &json)?;
+        }
         let owned = parse_json(&project.to_core_json()?)?;
         let mut extensions = root.clone();
         retain_extensions(
@@ -544,7 +583,7 @@ impl PreviewProject {
             }
         }
 
-        let observed_source_sha256 = source_fingerprint(&resolved_source_path)?;
+        let observed_source_sha256 = project.fingerprint_at(&resolved_source_path)?;
         let source_fingerprint_matches = observed_source_sha256 == project.source_sha256;
 
         Ok(LoadedProject {
@@ -663,6 +702,7 @@ pub fn source_fingerprint(path: impl AsRef<Path>) -> Result<String, ProjectError
         reason: "only .vtu and .pvd sources are supported",
     })?;
     match kind {
+        SourceKind::Imported => unreachable!(),
         SourceKind::Vtu => sha256_file(path).map_err(|source| ProjectError::Io {
             path: path.to_path_buf(),
             source,
@@ -724,6 +764,9 @@ fn validate_source_path(raw: &str, expected_kind: SourceKind) -> Result<(), Proj
             reason: "absolute paths are disallowed in portable project manifests",
         });
     }
+    if expected_kind == SourceKind::Imported {
+        return Ok(());
+    }
     let Some(actual_kind) = SourceKind::from_path(path) else {
         return Err(ProjectError::UnsafeSourcePath {
             value: raw.to_string(),
@@ -781,7 +824,10 @@ pub fn sha256_bytes(data: &[u8]) -> String {
 
 /// Computes the lowercase hex FIPS 180-4 SHA-256 digest of a file using streaming reads.
 pub fn sha256_file(path: impl AsRef<Path>) -> Result<String, std::io::Error> {
-    let mut file = File::open(path)?;
+    sha256_reader(File::open(path)?)
+}
+
+pub(crate) fn sha256_reader(mut file: impl Read) -> Result<String, std::io::Error> {
     let mut hasher = Sha256::new();
     let mut buf = [0_u8; 8192];
     loop {
@@ -795,7 +841,7 @@ pub fn sha256_file(path: impl AsRef<Path>) -> Result<String, std::io::Error> {
 }
 
 // Pure-stdlib FIPS 180-4 SHA-256 implementation (verified against NIST test vectors and shasum).
-struct Sha256 {
+pub(crate) struct Sha256 {
     state: [u32; 8],
     block: [u8; 64],
     block_len: usize,
@@ -816,7 +862,7 @@ impl Sha256 {
         0xc67178f2,
     ];
 
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             state: [
                 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
@@ -828,7 +874,7 @@ impl Sha256 {
         }
     }
 
-    fn update(&mut self, mut data: &[u8]) {
+    pub(crate) fn update(&mut self, mut data: &[u8]) {
         self.total_bits = self
             .total_bits
             .wrapping_add((data.len() as u64).wrapping_mul(8));
@@ -897,7 +943,7 @@ impl Sha256 {
         }
     }
 
-    fn finalize_hex(mut self) -> String {
+    pub(crate) fn finalize_hex(mut self) -> String {
         let total_bits = self.total_bits;
         self.block[self.block_len] = 0x80;
         self.block_len += 1;
