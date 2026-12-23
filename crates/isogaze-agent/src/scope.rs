@@ -18,6 +18,7 @@ use isogaze_core::{
 };
 use isogaze_pipeline::{PipelineDocument, ProposalStore, StageStore};
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
 
 use crate::{ErrorCode, ProposalStatusArgs, ToolArgs, ToolError};
 
@@ -582,7 +583,12 @@ fn located(path: PathBuf) -> PathBuf {
 }
 
 fn folded(path: &Path) -> String {
-    path.to_string_lossy().to_lowercase()
+    path.to_string_lossy()
+        .nfd()
+        .flat_map(char::to_uppercase)
+        .flat_map(char::to_lowercase)
+        .nfd()
+        .collect()
 }
 
 fn is_within(path: &Path, directory: &Path) -> bool {
