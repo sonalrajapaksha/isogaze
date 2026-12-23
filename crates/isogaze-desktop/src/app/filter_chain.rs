@@ -292,7 +292,11 @@ impl DesktopApp {
                 row.visible
                     && row.node.inputs.contains(&id)
                     && replaces_input(&row.node.operation)
-                    && !committed.output.contains_key(&row.node.id)
+                    && committed
+                        .output
+                        .get(&row.node.id)
+                        .and_then(ExecutionOutput::dataset)
+                        .is_none()
             })
         };
         let visible: Vec<(NodeId, Arc<Dataset>)> = rows
