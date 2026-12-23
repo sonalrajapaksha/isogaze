@@ -148,8 +148,15 @@ impl DesktopApp {
                     }
 
                     let matches = filter_palette_commands(&self.palette_query);
+                    let save_unavailable = self.save_unavailable_reason();
+                    let disabled_reason = |command| {
+                        (command == PaletteCommand::SaveProject)
+                            .then_some(save_unavailable)
+                            .flatten()
+                    };
                     if ui.input(|i| i.key_pressed(egui::Key::Enter))
                         && let Some(first) = matches.first()
+                        && disabled_reason(first.command).is_none()
                     {
                         chosen = Some(first.command);
                     }
@@ -160,8 +167,15 @@ impl DesktopApp {
                         .show(ui, |ui| {
                             for entry in matches {
                                 ui.horizontal(|ui| {
-                                    if ui_control(ui, entry.label, ControlKind::Quiet, true)
-                                        .clicked()
+                                    let reason = disabled_reason(entry.command);
+                                    if ui_control(
+                                        ui,
+                                        entry.label,
+                                        ControlKind::Quiet,
+                                        reason.is_none(),
+                                    )
+                                    .on_disabled_hover_text(reason.unwrap_or_default())
+                                    .clicked()
                                     {
                                         chosen = Some(entry.command);
                                     }

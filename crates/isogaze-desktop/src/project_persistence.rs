@@ -82,13 +82,16 @@ pub struct ProjectFile {
 #[derive(Debug, Clone)]
 pub struct Draft {
     pub project: PreviewProject,
-    pub source: PathBuf,
+    pub source: Option<PathBuf>,
 }
 
 impl Draft {
     fn stored_at(self, path: &Path) -> Result<PreviewProject, String> {
+        let Some(source) = self.source else {
+            return Ok(self.project);
+        };
         Ok(PreviewProject {
-            source_path: portable_relative_source_path(path, &self.source)
+            source_path: portable_relative_source_path(path, source)
                 .map_err(|error| error.to_string())?,
             ..self.project
         })
@@ -110,6 +113,8 @@ pub struct SavedProject {
     pub warning: Option<String>,
 }
 
+pub(crate) const DESKTOP_VIEW_EXTENSION: &str = "desktop_view";
+
 fn has_pipeline(project: &PreviewProject) -> bool {
     project.extensions.get("pipeline").is_some()
 }
@@ -125,11 +130,15 @@ pub fn save_project(request: SaveRequest) -> Result<SavedProject, SaveError> {
     let lock = ProjectLock::try_acquire(&request.path)?;
     let path = lock.project_path().to_path_buf();
     require_settled(&path)?;
+    let edits_solved_view = request.draft.source.is_none();
     let mut project = request.draft.stored_at(&path).map_err(SaveError::Other)?;
     let opened = request.opened.filter(|file| file.path == path);
+    if edits_solved_view && opened.is_none() {
+        return Err(other("Open the solved project before saving its view"));
+    }
     let mut replaced = None;
     match fs::read(&path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound && !edits_solved_view => {}
         Err(error) => return Err(other(error)),
         Ok(stored) => {
             let digest = sha256_bytes(&stored);
@@ -148,15 +157,28 @@ pub fn save_project(request: SaveRequest) -> Result<SavedProject, SaveError> {
             if opened.is_some() {
                 let stored = String::from_utf8(stored).map_err(other)?;
                 let drafted = project.clone();
-                project.extensions = PreviewProject::from_json(&stored)
-                    .map_err(|error| match error {
-                        ProjectError::UnsupportedSchemaVersion { .. } => other(error),
-                        error => SaveError::NeedsRecovery {
-                            reason: format!("the project file is damaged: {error}"),
-                        },
-                    })?
-                    .extensions;
+                let stored = PreviewProject::from_json(&stored).map_err(|error| match error {
+                    ProjectError::UnsupportedSchemaVersion { .. } => other(error),
+                    error => SaveError::NeedsRecovery {
+                        reason: format!("the project file is damaged: {error}"),
+                    },
+                })?;
+                if edits_solved_view {
+                    if !has_pipeline(&stored) {
+                        return Err(other("The project on disk no longer has a solver pipeline"));
+                    }
+                    project.source_path = stored.source_path;
+                    project.source_kind = stored.source_kind;
+                    project.source_sha256 = stored.source_sha256;
+                }
+                project.extensions = stored.extensions;
                 FilterChain::copy(&drafted, &mut project).map_err(other)?;
+                if let Some(view) = drafted.extensions.get(DESKTOP_VIEW_EXTENSION) {
+                    project
+                        .extensions
+                        .insert(DESKTOP_VIEW_EXTENSION, &view)
+                        .map_err(other)?;
+                }
             }
         }
     }
@@ -486,7 +508,7 @@ pub(crate) mod tests {
         pub(crate) fn draft(&self, name: &str) -> Draft {
             Draft {
                 project: self.project(name),
-                source: self.0.join("cube.vtu"),
+                source: Some(self.0.join("cube.vtu")),
             }
         }
 

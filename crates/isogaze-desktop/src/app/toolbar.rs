@@ -48,8 +48,8 @@ impl DesktopApp {
                             ui.close();
                         }
                         ui.separator();
+                        self.show_save_menu_item(ui);
                         for (label, enabled) in [
-                            ("Save", self.hook_caps.project_save_reopen),
                             ("Reopen", self.hook_caps.project_save_reopen),
                             ("Export…", self.hook_caps.exact_export),
                         ] {
@@ -58,7 +58,6 @@ impl DesktopApp {
                                 .clicked()
                             {
                                 match label {
-                                    "Save" => self.trigger_save_project(),
                                     "Reopen" => self.trigger_reopen_project(),
                                     _ => self.trigger_exact_export(),
                                 }
