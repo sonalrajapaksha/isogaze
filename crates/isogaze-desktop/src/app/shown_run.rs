@@ -252,7 +252,12 @@ mod tests {
         let mut app = started();
         app.show_run(&runs.project(), runs.finish(1.0), true);
         wait_desktop_idle(&mut app, 15);
-        app.add_default_filter("probe");
+        app.outline
+            .add_filter(Operation::Contour {
+                field: "missing".into(),
+                value: 1.0,
+            })
+            .unwrap();
         app.show_run(&runs.project(), runs.finish(2.0), false);
         wait_desktop_idle(&mut app, 15);
         assert!(app.status_banner.as_ref().unwrap().1);

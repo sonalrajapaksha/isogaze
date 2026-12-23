@@ -217,8 +217,9 @@ mod tests {
     use crate::{ColorMap, RenderQuality, VectorDisplay, map_scalar_color};
     use isogaze_core::{
         Association,
+        execution::Filtered,
         graph::NodeId,
-        operators::{Plane, slice_cells},
+        operators::{Plane, slice},
         vtk_xml::parse_vtu_ascii,
     };
 
@@ -230,7 +231,8 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(index, &(normal, offset))| {
-                let slice = slice_cells(&dataset, Plane { normal, offset }, "pressure").unwrap();
+                let slice =
+                    Filtered::new(slice(&dataset, Plane { normal, offset }, "pressure").unwrap());
                 (NodeId(index as u64 + 2), ExecutionOutput::Slice(slice))
             })
             .collect();

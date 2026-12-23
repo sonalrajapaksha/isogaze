@@ -1862,7 +1862,7 @@ mod tests {
     }
 
     #[test]
-    fn probe_history_reports_typed_errors_for_missing_field_non_scalar_outside_and_non_hex() {
+    fn probe_history_reports_typed_errors_for_missing_field_non_scalar_and_outside() {
         let series = read_vtu_series(fixture_pvd_path()).unwrap();
 
         assert!(matches!(
@@ -1897,7 +1897,6 @@ mod tests {
             })
         ));
 
-        // Unsupported geometry (tetrahedron)
         let tetra = Dataset::new(
             1,
             vec![
@@ -1924,17 +1923,10 @@ mod tests {
             dataset: tetra.into(),
         }])
         .unwrap();
-        assert!(matches!(
-            tetra_series.probe_pressure_history([0.2, 0.2, 0.2]),
-            Err(SeriesError::Operator {
-                frame_index: 0,
-                source: OperatorError::UnsupportedCellType {
-                    cell_index: 0,
-                    cell_type: 10,
-                },
-                ..
-            })
-        ));
+        let history = tetra_series
+            .probe_pressure_history([0.2, 0.2, 0.2])
+            .unwrap();
+        assert!((history.samples[0].value - 2.2).abs() < 1e-12);
 
         // Manually constructed invalid (non-ascending) TimeSeries is still rejected on probe
         let bad_manual = TimeSeries {
