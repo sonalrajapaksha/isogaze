@@ -195,9 +195,9 @@ Still open: a power failure, hard links on Windows, and an outside edit in the m
 
 - **Script**: `python3 tools/soak_b11.py --binary <path-to-isogaze> --duration <seconds>` (default `28800` s for 8 hours).
 - **8-hour soak**: Not done.
-- **10-minute soak** at `5f4abb7` with `--duration 600`, macOS arm64, debug binary, one project for the whole run:
-  - 3,563 cycles in 600.05 s without a failure. Each cycle makes a checkpoint, recovers a truncated journal, checks and discards an autosave, relinks a moved source and safe-opens the project twice.
-  - In 20 samples the journal stayed between 44,445 and 44,595 bytes and the project directory between 64,557 and 64,711 bytes. No temporary file was left. The largest Isogaze process used 14.4 MB.
+- **10-minute soak** at `b264b25` with `--duration 600`, macOS arm64, debug binary, one project for the whole run:
+  - 3,201 cycles in 600.1 s without a failure. Each cycle makes a checkpoint, recovers a truncated journal, checks and discards an autosave, relinks a moved source and safe-opens the project twice.
+  - In 20 samples the journal stayed between 44,445 and 44,563 bytes and the project directory between 64,557 and 64,679 bytes. No temporary file was left. The largest Isogaze process used 14.7 MB. Other test suites ran at the same time, so the cycle count is not a speed measurement.
   - Each command is its own process, so the run shows nothing about leaks in a long-lived process. The script counts only its own open files.
   - Not covered: 8 hours, solver runs inside the loop, and the desktop.
 
