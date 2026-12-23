@@ -30,6 +30,7 @@ use crate::{
         threshold_with_dataset,
     },
     resources::{Budget, Lease, ResourceError, Resources},
+    shape::is_quadratic,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -474,12 +475,34 @@ fn filtered(
     output.map(|output| ExecutionOutput::Filtered(Filtered::new(output)))
 }
 
+fn needs_straight_cells(operation: &Operation) -> bool {
+    !matches!(
+        operation,
+        Operation::Source { .. } | Operation::Calculator(_) | Operation::Warp(_)
+    )
+}
+
 fn execute_analysis(
     node: NodeId,
     operation: &Operation,
     dataset: &Arc<Dataset>,
     cancellation: &CancellationToken,
 ) -> Result<ExecutionOutput, ExecutionError> {
+    if needs_straight_cells(operation)
+        && let Some(cell_index) = dataset
+            .cells
+            .types
+            .iter()
+            .position(|&kind| is_quadratic(kind))
+    {
+        return Err(ExecutionError::Operator {
+            node,
+            source: OperatorError::CurvedCell {
+                cell_index,
+                cell_type: dataset.cells.types[cell_index],
+            },
+        });
+    }
     let output = match operation {
         Operation::Source { .. } => Ok(ExecutionOutput::Source(Arc::clone(dataset))),
         Operation::Surface => {
