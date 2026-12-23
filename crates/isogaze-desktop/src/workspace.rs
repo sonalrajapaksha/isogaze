@@ -99,8 +99,14 @@ impl LayoutPreset {
 /// Builds a [`DockState<DockPane>`] for `preset`.
 pub fn build_dock_state(preset: LayoutPreset) -> DockState<DockPane> {
     match preset {
-        LayoutPreset::Workstation | LayoutPreset::DefaultSplit => {
-            let mut center = vec![
+        LayoutPreset::Workstation => {
+            let mut ds = DockState::new(vec![DockPane::Viewport]);
+            let tree = ds.main_surface_mut();
+            tree.split_left(NodeIndex::root(), 0.22, vec![DockPane::Pipeline]);
+            ds
+        }
+        LayoutPreset::DefaultSplit => {
+            let center = vec![
                 DockPane::Viewport,
                 DockPane::Plot,
                 DockPane::PipelineStatus,
@@ -108,25 +114,14 @@ pub fn build_dock_state(preset: LayoutPreset) -> DockState<DockPane> {
                 DockPane::IterationComparison,
                 DockPane::AgentReview,
             ];
-            if preset == LayoutPreset::Workstation {
-                center.extend([DockPane::Analysis, DockPane::Inspector]);
-            }
             let mut ds = DockState::new(center);
             let tree = ds.main_surface_mut();
-            if preset == LayoutPreset::DefaultSplit {
-                let [center, _] = tree.split_left(
-                    NodeIndex::root(),
-                    0.20,
-                    vec![DockPane::Catalog, DockPane::Pipeline],
-                );
-                tree.split_right(center, 0.76, vec![DockPane::Inspector, DockPane::Analysis]);
-            } else {
-                tree.split_left(
-                    NodeIndex::root(),
-                    0.18,
-                    vec![DockPane::Pipeline, DockPane::Catalog],
-                );
-            }
+            let [center, _] = tree.split_left(
+                NodeIndex::root(),
+                0.20,
+                vec![DockPane::Catalog, DockPane::Pipeline],
+            );
+            tree.split_right(center, 0.76, vec![DockPane::Inspector, DockPane::Analysis]);
             ds
         }
         LayoutPreset::BottomInspector => {
@@ -450,9 +445,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_layout_presets_retain_all_six_dock_panes() {
+    fn all_layout_presets_retain_expected_dock_panes() {
+        let ws = build_dock_state(LayoutPreset::Workstation);
+        assert_eq!(ws.iter_all_tabs().count(), 2);
+        assert!(ws.find_tab(&DockPane::Viewport).is_some());
+        assert!(ws.find_tab(&DockPane::Pipeline).is_some());
         for preset in [
-            LayoutPreset::Workstation,
             LayoutPreset::DefaultSplit,
             LayoutPreset::BottomInspector,
             LayoutPreset::CompactConstrained,

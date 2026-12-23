@@ -324,6 +324,76 @@ fn edit_points(ui: &mut egui::Ui, stops: &mut Vec<ColorStop>) {
 }
 
 impl ColorEditor {
+    pub(super) fn set_range_inputs(&mut self, range: [f64; 2]) {
+        self.range_inputs = range.map(|value| value.to_string());
+        self.range_error = false;
+    }
+
+    pub(super) fn all_time_pending(&self) -> bool {
+        self.all_time
+            .as_ref()
+            .is_some_and(|cache| cache.pending.is_some())
+    }
+
+    pub(super) fn ui_custom_range_inputs(&mut self, ui: &mut egui::Ui, colormap: &mut ColorTransfer) {
+        let mut submit = false;
+        ui.horizontal(|ui| {
+            for (label, bound) in ["Min", "Max"]
+                .into_iter()
+                .zip(&mut self.range_inputs)
+            {
+                let lbl = ui.label(label);
+                let response = ui
+                    .add(egui::TextEdit::singleline(bound).desired_width(72.0))
+                    .labelled_by(lbl.id);
+                submit |= response.lost_focus()
+                    && ui.input(|input| input.key_pressed(egui::Key::Enter));
+            }
+            if ui.button("Apply").clicked() || submit {
+                let valid = match self
+                    .range_inputs
+                    .each_ref()
+                    .map(|input| input.trim().parse::<f64>())
+                {
+                    [Ok(lo), Ok(hi)] if lo.is_finite() && hi.is_finite() && lo <= hi => {
+                        Some([lo, hi])
+                    }
+                    _ => None,
+                };
+                self.range_error = valid.is_none();
+                if let Some(range) = valid {
+                    colormap.custom_range = range;
+                }
+            }
+        });
+        if self.range_error {
+            ui.colored_label(
+                super::chrome::panel_palette(ui).fault,
+                "Enter finite bounds with min at or below max.",
+            );
+        }
+    }
+
+    pub(super) fn ui_advanced_options(&mut self, ui: &mut egui::Ui, colormap: &mut ColorTransfer) {
+        ui.horizontal_wrapped(|ui| {
+            for (label, color) in [
+                ("Missing", &mut colormap.missing),
+                ("Below", &mut colormap.below),
+                ("Above", &mut colormap.above),
+            ] {
+                let label = ui.label(label);
+                ui.color_edit_button_srgb(color).labelled_by(label.id);
+            }
+        });
+        if colormap.custom.is_none() && ui.button("Edit color points").clicked() {
+            colormap.edit_stops();
+        }
+        if colormap.custom.is_some() {
+            edit_points(ui, colormap.edit_stops());
+        }
+        ui.collapsing("Share JSON", |ui| self.share(ui, colormap));
+    }
+
     fn share(&mut self, ui: &mut egui::Ui, transfer: &mut ColorTransfer) {
         ui.horizontal(|ui| {
             let label = ui.label("JSON file");

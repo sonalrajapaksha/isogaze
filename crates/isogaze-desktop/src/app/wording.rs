@@ -1,0 +1,238 @@
+use isogaze_core::graph::{Node, NodeId, Operation};
+use isogaze_core::{Association, Dataset, Field};
+
+use crate::outline::NodeStatus;
+use crate::render::field_unit;
+use crate::review_text;
+
+pub(crate) fn field_display_name(raw_name: &str) -> String {
+    let unit = field_unit(raw_name);
+    let base = match raw_name {
+        "U" => "Velocity".to_owned(),
+        "p" => "Pressure".to_owned(),
+        "T" => "Temperature".to_owned(),
+        "mag(U)" => "Speed".to_owned(),
+        _ => review_text::readable_parameter(raw_name, unit),
+    };
+    match unit {
+        Some(u) if !u.is_empty() => format!("{base} ({u})"),
+        _ => base,
+    }
+}
+
+pub(crate) fn field_tooltip(field: &Field) -> String {
+    let association = match field.association {
+        Association::Point => "Point field",
+        Association::Cell => "Cell field",
+    };
+    let kind = if field.components == 1 {
+        "scalar".to_owned()
+    } else {
+        format!("{}-component vector", field.components)
+    };
+    format!("{} · {association}, {kind}", review_text::clean(&field.name))
+}
+
+pub(crate) fn format_number(value: f64) -> String {
+    if !value.is_finite() {
+        return review_text::number(value);
+    }
+    if value == 0.0 {
+        return "0".to_owned();
+    }
+    let abs = value.abs();
+    if (1e-3..1e4).contains(&abs) {
+        let digits = 4usize;
+        let magnitude = abs.log10().floor() as isize;
+        let decimals = (digits as isize - 1 - magnitude).max(0) as usize;
+        let formatted = format!("{value:.decimals$}");
+        trim_decimal_zeros(&formatted)
+    } else {
+        let formatted = format!("{value:.3e}");
+        clean_scientific(&formatted)
+    }
+}
+
+fn trim_decimal_zeros(text: &str) -> String {
+    if !text.contains('.') {
+        return text.to_owned();
+    }
+    let trimmed = text.trim_end_matches('0').trim_end_matches('.');
+    if trimmed == "-0" {
+        "0".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn clean_scientific(text: &str) -> String {
+    let Some((mantissa, exponent)) = text.split_once('e') else {
+        return text.to_owned();
+    };
+    format!("{}e{exponent}", trim_decimal_zeros(mantissa))
+}
+
+pub(crate) fn format_with_unit(value: f64, unit: Option<&str>) -> String {
+    let text = format_number(value);
+    match unit {
+        Some(u) if !u.is_empty() => format!("{text} {u}"),
+        _ => text,
+    }
+}
+
+pub(crate) fn format_exact_with_unit(value: f64, unit: Option<&str>) -> String {
+    let text = review_text::number(value);
+    match unit {
+        Some(u) if !u.is_empty() => format!("{text} {u}"),
+        _ => text,
+    }
+}
+
+pub(crate) fn node_status_label(status: NodeStatus) -> &'static str {
+    match status {
+        NodeStatus::Committed => "Up to date",
+        NodeStatus::Dirty | NodeStatus::Stale => "Needs to run",
+        NodeStatus::Running => "Running",
+        NodeStatus::Failed => "Failed",
+    }
+}
+
+pub(crate) fn node_kind_key(op: &Operation) -> &'static str {
+    match op {
+        Operation::Source { .. } => "source",
+        Operation::Surface => "surface",
+        Operation::Slice { .. } => "slice",
+        Operation::Contour { .. } => "contour",
+        Operation::Threshold { .. } => "threshold",
+        Operation::Streamlines { .. } => "streamlines",
+        Operation::Probe { .. } => "probe",
+    }
+}
+
+pub(crate) fn clean_node_label(
+    node: &Node,
+    all_nodes: &[Node],
+    source_name: Option<&str>,
+) -> String {
+    let key = node_kind_key(&node.operation);
+    let mut same_kind_before = 0usize;
+    let mut same_kind_total = 0usize;
+    for candidate in all_nodes {
+        if node_kind_key(&candidate.operation) == key {
+            if candidate.id == node.id {
+                same_kind_before = same_kind_total;
+            }
+            same_kind_total += 1;
+        }
+    }
+    let index = same_kind_before + 1;
+    let numbered = |name: &str, always_number: bool| {
+        if always_number || same_kind_total > 1 {
+            format!("{name} {index}")
+        } else {
+            name.to_owned()
+        }
+    };
+    match &node.operation {
+        Operation::Source { .. } => source_name
+            .filter(|name| !name.is_empty())
+            .map_or_else(|| "Model".to_owned(), str::to_owned),
+        Operation::Surface => numbered("Surface", false),
+        Operation::Slice { .. } => numbered("Slice", true),
+        Operation::Contour { .. } => numbered("Contour", true),
+        Operation::Threshold { .. } => numbered("Threshold", true),
+        Operation::Streamlines { .. } => numbered("Streamlines", false),
+        Operation::Probe { .. } => numbered("Probe", true),
+    }
+}
+
+pub(crate) fn clean_node_tooltip(node: &Node, dataset: Option<&Dataset>) -> String {
+    match &node.operation {
+        Operation::Source { generation } => {
+            if let Some(ds) = dataset {
+                format!(
+                    "Source data · {} points, {} cells (generation {generation})",
+                    ds.points.len(),
+                    ds.cells.types.len()
+                )
+            } else {
+                format!("Source data (generation {generation})")
+            }
+        }
+        Operation::Surface => "Outer boundary surface".to_owned(),
+        Operation::Slice {
+            field,
+            normal,
+            offset,
+        } => format!(
+            "Slice on {} · normal [{}, {}, {}], offset {}",
+            field_display_name(field),
+            format_number(normal[0]),
+            format_number(normal[1]),
+            format_number(normal[2]),
+            format_with_unit(*offset, Some("m")),
+        ),
+        Operation::Contour { field, value } => format!(
+            "Contour on {} = {}",
+            field_display_name(field),
+            format_with_unit(*value, field_unit(field)),
+        ),
+        Operation::Threshold {
+            field,
+            minimum,
+            maximum,
+        } => {
+            let unit = field_unit(field);
+            format!(
+                "Threshold on {} from {} to {}",
+                field_display_name(field),
+                format_with_unit(*minimum, unit),
+                format_with_unit(*maximum, unit),
+            )
+        }
+        Operation::Streamlines { field, .. } => {
+            format!("Streamlines traced along {}", field_display_name(field))
+        }
+        Operation::Probe { point } => format!(
+            "Point probe at ({}, {}, {}) m",
+            format_number(point[0]),
+            format_number(point[1]),
+            format_number(point[2]),
+        ),
+    }
+}
+
+pub(crate) fn node_label_by_id(
+    id: NodeId,
+    all_nodes: &[Node],
+    source_name: Option<&str>,
+) -> String {
+    all_nodes
+        .iter()
+        .find(|n| n.id == id)
+        .map_or_else(|| "Missing".to_owned(), |n| clean_node_label(n, all_nodes, source_name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn field_names_show_human_label_and_units() {
+        assert_eq!(field_display_name("velocity_m_s"), "Velocity (m/s)");
+        assert_eq!(field_display_name("speed_m_s"), "Speed (m/s)");
+        assert_eq!(field_display_name("pressure_pa"), "Pressure (Pa)");
+        assert_eq!(field_display_name("U"), "Velocity");
+        assert_eq!(field_display_name("p"), "Pressure");
+    }
+
+    #[test]
+    fn numbers_avoid_scientific_in_common_engineering_range() {
+        assert_eq!(format_number(0.01682), "0.01682");
+        assert_eq!(format_number(0.0), "0");
+        assert_eq!(format_number(170.26), "170.3");
+        assert_eq!(format_number(100.0), "100");
+        assert_eq!(format_number(6.68e-5), "6.68e-5");
+        assert_eq!(format_number(125000.0), "1.25e5");
+    }
+}
