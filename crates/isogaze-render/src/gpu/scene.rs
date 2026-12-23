@@ -90,7 +90,15 @@ pub(super) struct Loading<'a> {
 }
 
 impl Loading<'_> {
+    fn stop_if_cancelled(&self) -> Result<(), GpuError> {
+        if self.cancellation.is_cancelled() {
+            return Err(GpuError::Stopped);
+        }
+        Ok(())
+    }
+
     fn send(&self, buffer: &wgpu::Buffer, offset: u64, part: &[u8]) -> Result<(), GpuError> {
+        self.stop_if_cancelled()?;
         self.queue.write_buffer(buffer, offset, part);
         self.queue.submit([]);
         wait_without_blocking_others(self.device, self.queue)
@@ -124,11 +132,9 @@ impl Loading<'_> {
                 self.send(&buffer, offset, &part)?;
                 offset += part.len() as u64;
                 part.clear();
-                if self.cancellation.is_cancelled() {
-                    return Err(GpuError::Stopped);
-                }
             }
         }
+        self.stop_if_cancelled()?;
         if !part.is_empty() {
             self.queue.write_buffer(&buffer, offset, &part);
         }
