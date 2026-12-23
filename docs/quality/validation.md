@@ -144,6 +144,10 @@ Clip comparisons also check the outside region for all three shapes and
 whole cells on each side. Whole-cell checks compare the exact parent cell IDs,
 cell types, and coordinates against the parents of the VTK fragments with
 nonzero volume. The run does not cover nonlinear derivative convergence, solver-specific file
-formats or changing topology in time. The CLI under test had no way to
-request a logarithmic color scale, so the constant-field log case was not
-exercised.
+formats or changing topology in time.
+
+The release picture CLI refused positive constant data, zero or negative
+data, and a range starting at zero with exit code 2 and no output file.
+A positive nonconstant field produced a PNG. A steady particle animation
+from a copy of posts-demo produced 11 distinct decoded frames in each of
+PNG, GIF, and H.264 MP4 at 640 × 420 and 11 frames per second.
