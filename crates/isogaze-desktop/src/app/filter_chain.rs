@@ -131,6 +131,20 @@ pub(super) fn produced_field(
     }
 }
 
+pub(super) fn update_filter_settings(
+    outline: &mut PipelineOutline,
+    edited: Node,
+) -> Option<(Association, String)> {
+    let field = match &edited.operation {
+        Operation::Derivative(derivative) if !derivative.field.is_empty() => {
+            Some((derivative.association, derivative.output_name()))
+        }
+        _ => None,
+    };
+    outline.update_node(edited).ok()?;
+    field
+}
+
 fn has_solid_cells(ds: &Dataset) -> bool {
     ds.cells
         .types
@@ -193,6 +207,43 @@ impl DesktopApp {
             Some((self.outline.source_node_id(), Arc::clone(ds)))
         } else {
             None
+        }
+    }
+
+    pub(super) fn perform_redo(&mut self) {
+        if self.outline.redo() {
+            self.refresh_filter_history();
+        }
+    }
+
+    pub(super) fn refresh_filter_history(&mut self) {
+        let field = self
+            .outline
+            .selected_node_ref()
+            .and_then(|node| produced_field(&node.operation, self.active_field.as_ref()));
+        if self.outline.is_draft_dirty() {
+            self.run_filter_edit(field);
+        } else {
+            if let Some(field) = field {
+                self.active_field = Some(field);
+                self.vector_display = VectorDisplay::Magnitude;
+            }
+            self.rebuild_render_snapshot();
+        }
+    }
+
+    pub(super) fn run_filter_edit(&mut self, field: Option<(Association, String)>) {
+        if self.active_dataset.is_some() {
+            self.pending_field = field;
+            if self.pending_field.is_some() {
+                self.vector_display = VectorDisplay::Magnitude;
+            }
+            self.run_pipeline_with_options(
+                RenderQuality::Exact,
+                None,
+                Duration::ZERO,
+                "Run filters".into(),
+            );
         }
     }
 
@@ -262,20 +313,9 @@ impl DesktopApp {
         let next_field = produced_field(&operation, self.active_field.as_ref());
         match self.outline.add_filter(operation) {
             Ok(_) => {
-                if let Some(field) = next_field {
-                    self.pending_field = Some(field.clone());
-                    self.active_field = Some(field);
-                }
                 self.inspector_tab = InspectorTab::Parameters;
                 self.rebuild_render_snapshot();
-                if self.active_dataset.is_some() {
-                    self.run_pipeline_with_options(
-                        RenderQuality::Exact,
-                        None,
-                        Duration::ZERO,
-                        format!("Run {id}"),
-                    );
-                }
+                self.run_filter_edit(next_field);
             }
             Err(error) => self.status_banner = Some((error.to_string(), true)),
         }
@@ -401,6 +441,7 @@ pub(super) fn chosen_layers(
     outline: &PipelineOutline,
     source: &Arc<Dataset>,
     outputs: Option<&GraphOutputs>,
+    field: Option<&(Association, String)>,
 ) -> Picture {
     let Some(outputs) = outputs else {
         return Picture {
@@ -437,7 +478,15 @@ pub(super) fn chosen_layers(
             .get(id)
             .is_none_or(|output| !belongs_to_the_main_picture(output))
     };
-    let main = visible.iter().find(is_model).or_else(|| visible.first());
+    let main = field
+        .and_then(|(association, name)| {
+            visible
+                .iter()
+                .filter(is_model)
+                .find(|(_, dataset)| dataset.field(*association, name).is_some())
+        })
+        .or_else(|| visible.iter().find(is_model))
+        .or_else(|| visible.first());
     let Some((base, shown)) = main.cloned() else {
         return Picture {
             shown: Some(Arc::new(without_cells(source))),
@@ -847,5 +896,146 @@ mod tests {
             app.active_field,
             Some((Association::Point, "velocity_m_s_q_criterion".into()))
         );
+    }
+}
+
+#[cfg(test)]
+mod history_and_derivative_tests {
+    use super::*;
+    use crate::app::{inside::tests::opened, tests::wait_desktop_idle};
+    use isogaze_core::operators::DerivativeKind;
+
+    #[test]
+    fn undo_and_redo_run_the_changed_chain_and_keep_the_source_ready() {
+        let mut app = opened("f-cube.vtu");
+        let source = app.outline.source_node_id().unwrap();
+        let cells = |app: &DesktopApp| {
+            app.render_snapshot
+                .as_ref()
+                .unwrap()
+                .dataset
+                .cells
+                .types
+                .len()
+        };
+        let original = cells(&app);
+        assert_eq!(app.outline.node_status(source), NodeStatus::Committed);
+
+        app.add_default_filter("clip");
+        wait_desktop_idle(&mut app, 10);
+        let clipped = cells(&app);
+        let clip = app.outline.selected_node().unwrap();
+        assert_ne!(original, clipped);
+        assert!(!app.outline.is_draft_dirty());
+        assert_eq!(app.outline.node_status(clip), NodeStatus::Committed);
+
+        app.perform_undo();
+        assert!(app.outline.is_running());
+        assert_eq!(app.outline.node_status(source), NodeStatus::Committed);
+        wait_desktop_idle(&mut app, 10);
+        assert_eq!(cells(&app), original);
+        assert!(!app.outline.is_draft_dirty());
+        assert_eq!(app.outline.nodes().len(), 1);
+
+        app.perform_redo();
+        assert!(app.outline.is_running());
+        assert_eq!(app.outline.node_status(source), NodeStatus::Committed);
+        wait_desktop_idle(&mut app, 10);
+        assert_eq!(cells(&app), clipped);
+        assert!(!app.outline.is_draft_dirty());
+        assert_eq!(app.outline.node_status(clip), NodeStatus::Committed);
+        assert_eq!(app.outline.selected_node(), Some(clip));
+    }
+
+    #[test]
+    fn every_velocity_derivative_becomes_the_colored_field_even_with_another_model_branch() {
+        let mut app = opened("f-cube.vtu");
+        let mut mesh = app.active_dataset.as_deref().unwrap().clone();
+        let values = mesh
+            .points
+            .iter()
+            .flat_map(|&[x, y, z]| [2.0 * x + 3.0 * y, -x + y, 0.5 * z])
+            .collect::<Vec<_>>();
+        let mut fields = mesh.fields.to_vec();
+        fields.push(isogaze_core::Field {
+            name: "velocity_m_s".into(),
+            association: Association::Point,
+            components: 3,
+            values: isogaze_core::NumericBuffer::F64(values.into()),
+        });
+        mesh.fields = fields.into();
+        app.active_dataset = Some(Arc::new(mesh));
+        app.add_default_filter("clip");
+        wait_desktop_idle(&mut app, 10);
+
+        app.outline
+            .select_node(app.outline.source_node_id().unwrap());
+        app.vector_display = VectorDisplay::Y;
+        app.add_default_filter("derivative");
+        wait_desktop_idle(&mut app, 10);
+
+        for (quantity, field_name, label, units, size, expected) in [
+            (
+                DerivativeKind::Gradient,
+                "velocity_m_s_gradient",
+                "Gradient",
+                "Velocity gradient (1/s)",
+                9,
+                15.25_f64.sqrt(),
+            ),
+            (
+                DerivativeKind::Vorticity,
+                "velocity_m_s_vorticity",
+                "Vorticity",
+                "Vorticity (1/s)",
+                3,
+                4.0,
+            ),
+            (
+                DerivativeKind::Divergence,
+                "velocity_m_s_divergence",
+                "Divergence",
+                "Divergence (1/s)",
+                1,
+                3.5,
+            ),
+            (
+                DerivativeKind::QCriterion,
+                "velocity_m_s_q_criterion",
+                "Q-criterion",
+                "Q-criterion (1/s²)",
+                1,
+                0.375,
+            ),
+        ] {
+            let mut edited = app.outline.selected_node_ref().unwrap().clone();
+            let Operation::Derivative(derivative) = &mut edited.operation else {
+                panic!("Derivative was not selected");
+            };
+            if derivative.quantity != quantity {
+                derivative.quantity = quantity;
+                let field = update_filter_settings(&mut app.outline, edited);
+                app.run_filter_edit(field);
+                wait_desktop_idle(&mut app, 10);
+            }
+            let snapshot = app.render_snapshot.as_ref().unwrap();
+            let stats = snapshot.field_stats.as_ref().unwrap();
+            assert_eq!(stats.field_name, field_name);
+            assert_eq!(stats.components, size);
+            assert_eq!(snapshot.vector_display, VectorDisplay::Magnitude);
+            assert!(
+                (stats.min - expected).abs() < 1e-9,
+                "{label}: {} vs {expected}",
+                stats.min
+            );
+            assert!((stats.max - expected).abs() < 1e-9);
+            assert_eq!(wording::field_display_name(field_name), units);
+            let chosen = app.outline.selected_node_ref().unwrap();
+            assert_eq!(
+                wording::clean_node_label(chosen, app.outline.nodes(), None),
+                label
+            );
+            assert_eq!(app.outline.node_status(chosen.id), NodeStatus::Committed);
+        }
     }
 }

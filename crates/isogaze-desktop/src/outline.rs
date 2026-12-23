@@ -40,6 +40,7 @@ impl NodeStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FilterSpec {
     pub id: &'static str,
+    pub group: FilterGroup,
     pub label: &'static str,
     pub synonyms: &'static str,
     pub allowed_input: &'static str,
@@ -47,57 +48,27 @@ pub struct FilterSpec {
     pub notes: &'static str,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilterGroup {
+    Cut,
+    Flow,
+    Values,
+    Shape,
+}
+
 pub const FILTER_CATALOG: &[FilterSpec] = &[
     FilterSpec {
-        id: "streamlines",
-        label: "Streamlines",
-        synonyms: "flow velocity trace inlet path",
-        allowed_input: "three-component point or cell velocity on solid cells",
-        cost_class: "High",
-        notes: "Trace flow in both directions from point, line, plane, sphere or inlet seeds.",
-    },
-    FilterSpec {
-        id: "surface",
-        label: "Extract Surface",
-        synonyms: "boundary shell faces exterior",
-        allowed_input: "solid or surface cells",
-        cost_class: "Low",
-        notes: "Extracts outward-oriented boundary faces with exact area.",
-    },
-    FilterSpec {
         id: "slice",
-        label: "Slice Plane",
+        group: FilterGroup::Cut,
+        label: "Slice",
         synonyms: "cut cross-section plane",
         allowed_input: "a point field with one component",
         cost_class: "Medium",
         notes: "Cuts solids into polygons and surfaces into lines where dot(normal, x) = offset.",
     },
     FilterSpec {
-        id: "contour",
-        label: "Isosurface Contour",
-        synonyms: "iso isosurface level set",
-        allowed_input: "a point field with one component",
-        cost_class: "Medium",
-        notes: "Finds the surface where the field has one value. Exact for a linear field.",
-    },
-    FilterSpec {
-        id: "threshold",
-        label: "Cell Threshold",
-        synonyms: "filter range mask cells",
-        allowed_input: "a cell field with one component",
-        cost_class: "Low",
-        notes: "Selects cells with finite values inside [minimum, maximum].",
-    },
-    FilterSpec {
-        id: "probe",
-        label: "Point Probe",
-        synonyms: "sample query xyz inspect",
-        allowed_input: "solid cells",
-        cost_class: "Low",
-        notes: "Interpolates the point fields at xyz and reads the fields of the cell.",
-    },
-    FilterSpec {
         id: "clip",
+        group: FilterGroup::Cut,
         label: "Clip",
         synonyms: "cut remove half box sphere inside",
         allowed_input: "lines, surfaces or solids",
@@ -105,7 +76,80 @@ pub const FILTER_CATALOG: &[FilterSpec] = &[
         notes: "Keeps the part on one side of a plane, box or sphere, as closed solids or whole cells.",
     },
     FilterSpec {
+        id: "threshold",
+        group: FilterGroup::Cut,
+        label: "Threshold",
+        synonyms: "filter range mask cells",
+        allowed_input: "a cell field with one component",
+        cost_class: "Low",
+        notes: "Selects cells with finite values inside [minimum, maximum].",
+    },
+    FilterSpec {
+        id: "contour",
+        group: FilterGroup::Cut,
+        label: "Contour",
+        synonyms: "iso isosurface level set",
+        allowed_input: "a point field with one component",
+        cost_class: "Medium",
+        notes: "Finds the surface where the field has one value. Exact for a linear field.",
+    },
+    FilterSpec {
+        id: "surface",
+        group: FilterGroup::Cut,
+        label: "Surface",
+        synonyms: "boundary shell faces exterior",
+        allowed_input: "solid or surface cells",
+        cost_class: "Low",
+        notes: "Extracts outward-oriented boundary faces with exact area.",
+    },
+    FilterSpec {
+        id: "streamlines",
+        group: FilterGroup::Flow,
+        label: "Streamlines",
+        synonyms: "flow velocity trace inlet path",
+        allowed_input: "three-component point or cell velocity on solid cells",
+        cost_class: "High",
+        notes: "Trace flow in both directions from point, line, plane, sphere or inlet seeds.",
+    },
+    FilterSpec {
+        id: "vorticity",
+        group: FilterGroup::Flow,
+        label: "Vorticity",
+        synonyms: "curl rotation vortex",
+        allowed_input: "a field with three components",
+        cost_class: "Medium",
+        notes: "Computes the curl of a three-component field.",
+    },
+    FilterSpec {
+        id: "q_criterion",
+        group: FilterGroup::Flow,
+        label: "Q-criterion",
+        synonyms: "q criterion vortex identification",
+        allowed_input: "a field with three components",
+        cost_class: "Medium",
+        notes: "Measures rotation relative to strain using the velocity gradient.",
+    },
+    FilterSpec {
+        id: "divergence",
+        group: FilterGroup::Flow,
+        label: "Divergence",
+        synonyms: "div expansion contraction",
+        allowed_input: "a field with three components",
+        cost_class: "Medium",
+        notes: "Measures how much a three-component field spreads out.",
+    },
+    FilterSpec {
+        id: "derivative",
+        group: FilterGroup::Flow,
+        label: "Gradient",
+        synonyms: "derivative slope",
+        allowed_input: "a field with one or three components",
+        cost_class: "Medium",
+        notes: "Derivatives of a field. Exact for a linear field.",
+    },
+    FilterSpec {
         id: "calculator",
+        group: FilterGroup::Values,
         label: "Calculator",
         synonyms: "formula math expression compute",
         allowed_input: "any field on points or cells",
@@ -113,15 +157,17 @@ pub const FILTER_CATALOG: &[FilterSpec] = &[
         notes: "Computes a new field from a typed formula.",
     },
     FilterSpec {
-        id: "derivative",
-        label: "Gradient and Vorticity",
-        synonyms: "derivative divergence curl q-criterion vortex",
-        allowed_input: "a field with one or three components",
-        cost_class: "Medium",
-        notes: "Derivatives of a field. Exact for a linear field.",
+        id: "probe",
+        group: FilterGroup::Values,
+        label: "Probe",
+        synonyms: "sample query xyz inspect",
+        allowed_input: "solid cells",
+        cost_class: "Low",
+        notes: "Interpolates the point fields at xyz and reads the fields of the cell.",
     },
     FilterSpec {
         id: "integrate",
+        group: FilterGroup::Values,
         label: "Integrate",
         synonyms: "integral average mean flow rate flux area volume length",
         allowed_input: "lines, surfaces or solids",
@@ -130,7 +176,8 @@ pub const FILTER_CATALOG: &[FilterSpec] = &[
     },
     FilterSpec {
         id: "cell_to_point",
-        label: "Cell Data to Points",
+        group: FilterGroup::Values,
+        label: "Cell to Point",
         synonyms: "convert smooth average",
         allowed_input: "cell fields",
         cost_class: "Low",
@@ -138,7 +185,8 @@ pub const FILTER_CATALOG: &[FilterSpec] = &[
     },
     FilterSpec {
         id: "point_to_cell",
-        label: "Point Data to Cells",
+        group: FilterGroup::Values,
+        label: "Point to Cell",
         synonyms: "convert average",
         allowed_input: "point fields",
         cost_class: "Low",
@@ -146,7 +194,8 @@ pub const FILTER_CATALOG: &[FilterSpec] = &[
     },
     FilterSpec {
         id: "warp",
-        label: "Deformed Shape",
+        group: FilterGroup::Shape,
+        label: "Deformed shape",
         synonyms: "warp vector displacement deformation bend",
         allowed_input: "a point field with three components",
         cost_class: "Low",
@@ -154,7 +203,8 @@ pub const FILTER_CATALOG: &[FilterSpec] = &[
     },
     FilterSpec {
         id: "warp_scalar",
-        label: "Warp by Scalar",
+        group: FilterGroup::Shape,
+        label: "Warp",
         synonyms: "elevation height relief carpet",
         allowed_input: "a point field with one component",
         cost_class: "Low",
@@ -198,6 +248,7 @@ pub enum OutlineError {
 #[derive(Debug, Clone, PartialEq)]
 struct Draft {
     nodes: Vec<Node>,
+    selected: Option<NodeId>,
     hidden: BTreeSet<NodeId>,
 }
 
@@ -274,6 +325,9 @@ impl PipelineOutline {
             .iter_mut()
             .find(|n| matches!(n.operation, Operation::Source { .. }))
         {
+            if source.operation == (Operation::Source { generation }) {
+                return;
+            }
             source.operation = Operation::Source { generation };
         } else {
             let source_id = NodeId(1);
@@ -334,10 +388,17 @@ impl PipelineOutline {
     }
 
     pub fn node_status(&self, id: NodeId) -> NodeStatus {
+        if self.source_node_id() == Some(id) {
+            return NodeStatus::Committed;
+        }
         self.node_statuses
             .get(&id)
             .copied()
             .unwrap_or(NodeStatus::Dirty)
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.in_flight_revision.is_some()
     }
 
     pub fn committed_revision(&self) -> Option<&GraphRevision> {
@@ -621,15 +682,7 @@ impl PipelineOutline {
             return false;
         };
         self.redo_stack.push(self.draft());
-        self.draft_nodes = prev.nodes;
-        self.hidden = prev.hidden;
-        if let Some(sel) = self.selected_node
-            && !self.draft_nodes.iter().any(|n| n.id == sel)
-        {
-            self.selected_node = self.draft_nodes.first().map(|n| n.id);
-        }
-        self.mark_all_draft_dirty();
-        self.revalidate_draft();
+        self.restore_draft(prev);
         true
     }
 
@@ -639,10 +692,7 @@ impl PipelineOutline {
             return false;
         };
         self.undo_stack.push(self.draft());
-        self.draft_nodes = next.nodes;
-        self.hidden = next.hidden;
-        self.mark_all_draft_dirty();
-        self.revalidate_draft();
+        self.restore_draft(next);
         true
     }
 
@@ -754,6 +804,7 @@ impl PipelineOutline {
     fn draft(&self) -> Draft {
         Draft {
             nodes: self.draft_nodes.clone(),
+            selected: self.selected_node,
             hidden: self.hidden.clone(),
         }
     }
@@ -764,6 +815,25 @@ impl PipelineOutline {
             self.undo_stack.remove(0);
         }
         self.redo_stack.clear();
+    }
+
+    fn restore_draft(&mut self, draft: Draft) {
+        self.draft_nodes = draft.nodes;
+        self.hidden = draft.hidden;
+        self.selected_node = draft.selected;
+        self.revalidate_draft();
+        if self.is_draft_dirty() {
+            self.mark_all_draft_dirty();
+        } else {
+            for node in &self.draft_nodes {
+                if !matches!(
+                    self.node_statuses.get(&node.id),
+                    Some(NodeStatus::Failed | NodeStatus::Skipped)
+                ) {
+                    self.node_statuses.insert(node.id, NodeStatus::Committed);
+                }
+            }
+        }
     }
 
     fn mark_all_draft_dirty(&mut self) {

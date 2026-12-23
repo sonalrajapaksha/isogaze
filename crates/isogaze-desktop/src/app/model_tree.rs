@@ -59,15 +59,23 @@ impl DesktopTabViewer<'_> {
         ui.horizontal(|ui| {
             emphasis_label(ui, "Model", Metrics::SECTION);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (run_label, run_kind) = if dirty {
+                let running = self.outline.is_running();
+                let needs_run = self.outline.nodes().iter().any(|node| {
+                    !matches!(self.outline.node_status(node.id), NodeStatus::Committed)
+                });
+                let (run_label, run_kind) = if running {
+                    ("Updating", ControlKind::Quiet)
+                } else if dirty || needs_run {
                     ("Run", ControlKind::Primary)
                 } else {
                     ("Up to date", ControlKind::Quiet)
                 };
-                if ui_control(ui, run_label, run_kind, ready)
+                if ui_control(ui, run_label, run_kind, ready && !running)
                     .on_hover_text(format!(
                         "{} ({})",
-                        if dirty {
+                        if running {
+                            "Updating filters"
+                        } else if dirty || needs_run {
                             "Run updated filters"
                         } else {
                             "Pipeline is up to date — click to run again"
@@ -723,7 +731,8 @@ impl DesktopTabViewer<'_> {
         }
 
         if edited != selected_node {
-            let _ = self.outline.update_node(edited);
+            self.actions.derivative_field =
+                super::filter_chain::update_filter_settings(self.outline, edited);
         }
 
         if let Some(snapshot) = self.committed_outputs {
@@ -734,7 +743,9 @@ impl DesktopTabViewer<'_> {
             ) {
                 ui.colored_label(palette.accent, warning);
             }
-            if let Some(output) = snapshot.output.get(&selected_node.id) {
+            if self.outline.node_status(selected_node.id) == NodeStatus::Committed
+                && let Some(output) = snapshot.output.get(&selected_node.id)
+            {
                 super::filter_forms::results(ui, output);
             }
         }

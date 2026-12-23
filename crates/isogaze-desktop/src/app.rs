@@ -1157,10 +1157,12 @@ impl DesktopApp {
                 return;
             }
         };
+        let revision = graph.revision;
         if let Err(err) = self
             .jobs
             .submit_graph_run(label, graph, dataset, quality, time_frame, delay)
         {
+            self.outline.mark_failed(revision, err.to_string());
             self.status_banner = Some((format!("Failed to queue graph job: {err}"), true));
             self.show_model_without_filters();
         }
@@ -1228,7 +1230,12 @@ impl DesktopApp {
             .as_ref()
             .map(|committed| Arc::clone(&committed.output));
         let mut look = self.scene_look();
-        let shown = filter_chain::chosen_layers(&look.outline, &source, outputs.as_deref());
+        let shown = filter_chain::chosen_layers(
+            &look.outline,
+            &source,
+            outputs.as_deref(),
+            look.field.as_ref(),
+        );
         if let Some(mesh) = &shown.shown {
             look.colors = self.resolved_color_transfer(mesh);
         }
@@ -1599,8 +1606,7 @@ impl DesktopApp {
                 self.perform_undo();
             }
             PaletteCommand::RedoGraph => {
-                self.outline.redo();
-                self.rebuild_render_snapshot();
+                self.perform_redo();
             }
             PaletteCommand::CycleActiveField => self.cycle_active_field(),
             PaletteCommand::ToggleVelocityGlyphs => {
@@ -2394,6 +2400,7 @@ impl DesktopApp {
 struct PendingUiActions {
     add_filter: Option<&'static str>,
     run_quality: Option<RenderQuality>,
+    derivative_field: Option<(Association, String)>,
     open_modal: bool,
     cancel_job: bool,
     reset_camera: bool,
@@ -2711,7 +2718,9 @@ impl eframe::App for DesktopApp {
         if let Some(id) = actions.add_filter {
             self.add_default_filter(id);
         }
-        if let Some(quality) = actions.run_quality {
+        if let Some(field) = actions.derivative_field {
+            self.run_filter_edit(Some(field));
+        } else if let Some(quality) = actions.run_quality {
             self.run_pipeline_with_options(
                 quality,
                 None,

@@ -347,8 +347,9 @@ impl super::DesktopApp {
             self.render_dirty = true;
             return;
         }
-        self.outline.undo();
-        self.rebuild_render_snapshot();
+        if self.outline.undo() {
+            self.refresh_filter_history();
+        }
     }
 
     pub(super) fn focus_camera_on_point(&mut self, world: [f64; 3]) {

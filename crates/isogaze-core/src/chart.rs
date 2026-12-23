@@ -96,6 +96,15 @@ pub enum ChartError {
 }
 
 pub fn field_unit(name: &str) -> Option<&'static str> {
+    if ["_m_s_gradient", "_m_s_divergence", "_m_s_vorticity"]
+        .iter()
+        .any(|suffix| name.ends_with(suffix))
+    {
+        return Some("1/s");
+    }
+    if name.ends_with("_m_s_q_criterion") {
+        return Some("1/s²");
+    }
     [
         ("_kg_m3", "kg/m³"),
         ("_kg_s", "kg/s"),

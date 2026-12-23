@@ -259,8 +259,7 @@ impl DesktopApp {
                         if ui_control(ui, "Redo", ControlKind::Quiet, self.outline.can_redo())
                             .clicked()
                         {
-                            self.outline.redo();
-                            self.rebuild_render_snapshot();
+                            self.perform_redo();
                         }
                         ui.separator();
                         ui.strong("Add Filter");
@@ -289,8 +288,7 @@ impl DesktopApp {
                     .on_hover_text(display_shortcut(&ctx, "Ctrl/Cmd+Z"))
                     .clicked()
                     {
-                        self.outline.undo();
-                        self.rebuild_render_snapshot();
+                        self.perform_undo();
                     }
                     if icon_label_button(
                         ui,
