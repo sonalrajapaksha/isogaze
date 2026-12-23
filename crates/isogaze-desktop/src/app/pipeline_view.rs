@@ -251,6 +251,7 @@ impl DesktopTabViewer<'_> {
         }
         if let Some(id) = to_remove {
             let _ = self.outline.remove_node(id);
+            filter_chain::keep_listed(&mut self.inside.opacities, self.outline);
             self.actions.rebuild_snapshot = true;
         }
         if let Some((id, visible)) = to_show {

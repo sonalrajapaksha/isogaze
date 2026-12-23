@@ -138,12 +138,26 @@ fn has_solid_cells(ds: &Dataset) -> bool {
         .any(|kind| matches!(kind, 10 | 12..=14))
 }
 
+pub(super) fn keep_listed(opacities: &mut crate::render::Opacities, outline: &PipelineOutline) {
+    let listed = outline.nodes();
+    opacities
+        .nodes
+        .retain(|id, _| listed.iter().any(|node| node.id == *id));
+}
+
 pub(super) struct PendingField {
     made: (Association, String),
     shown_meanwhile: Option<(Association, String)>,
 }
 
 impl DesktopApp {
+    pub(super) fn wait_for_field(&mut self, made: (Association, String)) {
+        self.pending_field = Some(PendingField {
+            made,
+            shown_meanwhile: self.active_field.clone(),
+        });
+    }
+
     pub(super) fn show_pending_field(&mut self) {
         let Some(pending) = self.pending_field.take() else {
             return;
@@ -166,11 +180,7 @@ impl DesktopApp {
     }
 
     pub(super) fn keep_listed_opacities(&mut self) {
-        let listed = self.outline.nodes();
-        self.inside
-            .opacities
-            .nodes
-            .retain(|id, _| listed.iter().any(|node| node.id == *id));
+        keep_listed(&mut self.inside.opacities, &self.outline);
     }
 
     pub(super) fn nearest_solid_input(&self) -> Option<(Option<NodeId>, Arc<Dataset>)> {
@@ -301,10 +311,10 @@ impl DesktopApp {
                 }
                 self.inspector_tab = InspectorTab::Parameters;
                 self.rebuild_render_snapshot();
-                self.pending_field = next_field.map(|made| PendingField {
-                    made,
-                    shown_meanwhile: self.active_field.clone(),
-                });
+                self.pending_field = None;
+                if let Some(field) = next_field {
+                    self.wait_for_field(field);
+                }
                 if self.active_dataset.is_some() {
                     self.run_pipeline_with_options(
                         RenderQuality::Exact,
@@ -988,6 +998,21 @@ mod tests {
         app.inside.opacities.nodes.insert(slice, 0.0);
         app.outline.remove_node(slice).unwrap();
         app.rebuild_render_snapshot();
+        app.run_pipeline_with_options(RenderQuality::Exact, None, Duration::ZERO, "removed".into());
+        wait_desktop_idle(&mut app, 20);
+        assert!(app.inside.opacities.nodes.is_empty());
+    }
+
+    #[test]
+    fn restored_opacities_wait_for_the_filters_of_their_project() {
+        use crate::app::{inside::tests::opened, tests::wait_desktop_idle};
+        let mut app = opened("f-cube.vtu");
+        let later = NodeId(41);
+        app.inside.opacities.nodes.insert(later, 0.25);
+        app.rebuild_render_snapshot();
+        assert_eq!(app.inside.opacities.nodes.get(&later), Some(&0.25));
+        app.add_default_filter("slice");
+        wait_desktop_idle(&mut app, 20);
         assert!(app.inside.opacities.nodes.is_empty());
     }
 

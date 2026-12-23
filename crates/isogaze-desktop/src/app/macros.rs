@@ -297,6 +297,7 @@ impl DesktopApp {
         let graph = nodes(step.filters, generation);
         let ids: Vec<_> = graph.iter().map(|node| node.id).collect();
         self.outline.replace_draft_nodes(graph);
+        self.forget_filter_opacities();
         for id in ids {
             self.outline.set_visible(id, !step.hidden.contains(&id.0));
         }

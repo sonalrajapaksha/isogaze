@@ -559,10 +559,11 @@ impl DesktopApp {
             return;
         };
         let TrackedView::Project(saved) = saved else {
-            let Some(dataset) = &self.active_dataset else {
+            let Some(dataset) = self.active_dataset.clone() else {
                 return;
             };
             self.outline = PipelineOutline::new();
+            self.forget_filter_opacities();
             self.outline
                 .sync_source_generation(dataset.source_generation);
             self.run_pipeline_with_options(

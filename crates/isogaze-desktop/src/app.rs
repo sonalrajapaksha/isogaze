@@ -893,8 +893,10 @@ impl DesktopApp {
                     if let Some(project) = self.source_loaded(default_project, keeps_view) {
                         if kind == SourceKind::SolverResult {
                             self.restore_solver_outline(&project, dataset.source_generation);
-                            self.pending_field =
-                                Some((project.display_association, project.display_field.clone()));
+                            self.wait_for_field((
+                                project.display_association,
+                                project.display_field.clone(),
+                            ));
                             self.take_baseline();
                         } else {
                             let time_frame = project
@@ -970,6 +972,7 @@ impl DesktopApp {
                     }
 
                     self.view_committed();
+                    self.keep_listed_opacities();
                     self.show_pending_field();
                     self.rebuild_render_snapshot();
                     if (fits || !had_prior)
@@ -1093,6 +1096,7 @@ impl DesktopApp {
                             );
                         }
                     }
+                    self.keep_listed_opacities();
                     if let Some(ds) = committed_ds {
                         self.replace_display_dataset(ds);
                         self.show_pending_field();
@@ -1241,7 +1245,6 @@ impl DesktopApp {
             .committed_outputs
             .as_ref()
             .map(|committed| Arc::clone(&committed.output));
-        self.keep_listed_opacities();
         let mut look = self.scene_look();
         let shown = filter_chain::chosen_layers(&look.outline, &source, outputs.as_deref());
         if let Some(mesh) = &shown.shown {
