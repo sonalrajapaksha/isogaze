@@ -219,3 +219,107 @@ fn both_paths_draw_the_same_volume() {
         .count();
     assert!(drawn > 2000, "{drawn}");
 }
+
+fn ball_above_plate() -> Arc<RenderSnapshot> {
+    let ball = crate::smooth::tests::sphere(24, 0.5);
+    let mut points = ball.points.to_vec();
+    let first = points.len() as u64;
+    points.extend([
+        [-1.5, -1.5, -0.6],
+        [1.5, -1.5, -0.6],
+        [1.5, 1.5, -0.6],
+        [-1.5, 1.5, -0.6],
+    ]);
+    let mut connectivity = ball.cells.connectivity.to_vec();
+    connectivity.extend([0, 1, 2, 0, 2, 3].map(|corner| first + corner));
+    let cells = connectivity.len() / 3;
+    crate::smooth::tests::plain(
+        isogaze_core::Dataset::new(
+            1,
+            points,
+            isogaze_core::CellBlock {
+                types: vec![5; cells].into(),
+                offsets: (1..=cells).map(|cell| 3 * cell as u64).collect(),
+                connectivity: connectivity.into(),
+            },
+            Vec::new(),
+        )
+        .unwrap(),
+    )
+}
+
+#[test]
+fn both_paths_smooth_the_same_normals() {
+    let Some(mut renderer) = device() else {
+        return;
+    };
+    let size = [200, 160];
+    let mut software = Framebuffer::new(size[0], size[1]);
+    let snapshot = ball_above_plate().with_smooth_normals();
+    for mode in [CameraMode::Perspective, CameraMode::Orthographic] {
+        let mut camera = Camera {
+            mode,
+            ..Camera::default()
+        };
+        camera.reset_to_bounds(snapshot.radius);
+        let style = ViewStyle::default();
+        renderer
+            .draw(&snapshot, &camera, &style, size, 0..1)
+            .unwrap();
+        render_view(&snapshot, &camera, &style, &mut software);
+        draw_axes(&mut software, &camera, style.has_light_background());
+        let share = different_share(&software, &renderer.read_pixels().unwrap(), 3);
+        assert!(share < 0.004, "{mode:?} {share}");
+    }
+}
+
+#[test]
+fn shadows_and_occlusion_come_close_to_the_traced_picture() {
+    let Some(mut renderer) = device() else {
+        return;
+    };
+    let size = [160, 120];
+    let snapshot = ball_above_plate().with_smooth_normals();
+    let running = Default::default();
+    let model = crate::TracedModel::build(&snapshot, &running).unwrap();
+    for mode in [CameraMode::Perspective, CameraMode::Orthographic] {
+        let mut camera = Camera {
+            mode,
+            ..Camera::default()
+        };
+        camera.reset_to_bounds(snapshot.radius);
+        for (occlusion, shadows, most) in [(false, true, 3.0), (true, false, 6.0)] {
+            let style = ViewStyle {
+                lighting: crate::Lighting { occlusion, shadows },
+                ..ViewStyle::default()
+            };
+            let projection = Projection::new(&camera, snapshot.radius, size);
+            renderer
+                .draw_projected(&snapshot, &camera, &projection, &style, size, 0..32, false)
+                .unwrap();
+            let drawn = renderer.read_pixels().unwrap();
+            let mut picture = crate::StillPicture::new(size, [0, 0]);
+            for _ in 0..32 {
+                picture.add_sample(&model, &camera, size, &style, 4, &running);
+            }
+            let mean = |a: &[u8], b: &[u8]| {
+                a.iter()
+                    .zip(b)
+                    .map(|(a, b)| f64::from(a.abs_diff(*b)))
+                    .sum::<f64>()
+                    / a.len() as f64
+            };
+            let plain = ViewStyle::default();
+            let traced = picture.pixels();
+            renderer
+                .draw_projected(&snapshot, &camera, &projection, &plain, size, 0..32, false)
+                .unwrap();
+            let without = mean(&renderer.read_pixels().unwrap(), &traced);
+            let with = mean(&drawn, &traced);
+            assert!(
+                with < most && with < 0.6 * without,
+                "{mode:?} {occlusion} {with} {without}"
+            );
+        }
+    }
+}

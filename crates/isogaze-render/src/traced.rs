@@ -133,7 +133,7 @@ impl TracedModel {
         let normal = self.snapshot.normal_at(hit.triangle as usize, hit.weights);
         let mut ambient = AMBIENT;
         let mut direct = (1.0 - AMBIENT) * dot3(normal, LIGHT).abs();
-        if style.lighting.occlusion || style.lighting.shadows {
+        if style.lighting.is_on() {
             let [a, b, c] = self.corners(hit.triangle);
             let flat = toward_eye(norm3(cross3(sub3(b, a), sub3(c, a))));
             let start = std::array::from_fn(|axis| {
@@ -157,7 +157,7 @@ impl TracedModel {
     }
 }
 
-fn lean(axis: [f32; 3], sideways: f32, turn: f32) -> [f32; 3] {
+pub(crate) fn lean(axis: [f32; 3], sideways: f32, turn: f32) -> [f32; 3] {
     let other = if axis[2].abs() < 0.9 {
         [0.0, 0.0, 1.0]
     } else {

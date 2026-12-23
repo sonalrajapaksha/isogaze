@@ -37,6 +37,7 @@ const GLYPH_POINT: u32 = 2;
 
 pub(super) struct GpuScene {
     pub(super) group: wgpu::BindGroup,
+    pub(super) light_group: wgpu::BindGroup,
     pub(super) triangles: u32,
     pub(super) first_contour_triangle: u32,
     pub(super) lines: u32,
@@ -94,7 +95,7 @@ impl GpuScene {
     pub(super) fn upload(
         (device, queue): (&wgpu::Device, &wgpu::Queue),
         (layout, volume_layout): (&wgpu::BindGroupLayout, &wgpu::BindGroupLayout),
-        frame: &wgpu::Buffer,
+        [frame, light]: [&wgpu::Buffer; 2],
         frame_size: wgpu::BufferSize,
         snapshot: &RenderSnapshot,
     ) -> Result<Self, GpuError> {
@@ -194,36 +195,47 @@ impl GpuScene {
                     kind: GLYPH_POINT,
                 })),
         )?;
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("scene"),
-            layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                        buffer: frame,
-                        offset: 0,
-                        size: Some(frame_size),
-                    }),
-                },
-                entry(1, &positions),
-                entry(2, &triangles),
-                entry(3, &lines),
-                entry(4, &points),
-            ],
-        });
+        let smooth = snapshot.smooth_normals.as_deref();
+        let normals = storage(
+            device,
+            "corner normals",
+            smooth.map_or(0, Vec::len),
+            smooth.into_iter().flatten().copied(),
+        )?;
+        let group_for = |frame| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("scene"),
+                layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: frame,
+                            offset: 0,
+                            size: Some(frame_size),
+                        }),
+                    },
+                    entry(1, &positions),
+                    entry(2, &triangles),
+                    entry(3, &lines),
+                    entry(4, &points),
+                    entry(5, &normals),
+                ],
+            })
+        };
         let volume = snapshot
             .volume
             .as_ref()
             .map(|volume| GpuVolume::upload(device, queue, volume_layout, frame, volume))
             .transpose()?;
         Ok(Self {
-            group,
+            group: group_for(frame),
+            light_group: group_for(light),
             triangles: snapshot.triangles.len() as u32,
             first_contour_triangle: snapshot.first_contour_triangle as u32,
             lines: line_count as u32,
             points: point_count as u32,
-            bytes: [&positions, &triangles, &lines, &points]
+            bytes: [&positions, &triangles, &lines, &points, &normals]
                 .iter()
                 .map(|buffer| buffer.size())
                 .sum::<u64>()

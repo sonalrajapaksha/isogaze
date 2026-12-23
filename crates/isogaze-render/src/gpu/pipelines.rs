@@ -10,6 +10,10 @@ pub(super) struct Pipelines {
     pub(super) volume_layout: wgpu::BindGroupLayout,
     pub(super) between_layout: wgpu::BindGroupLayout,
     pub(super) march_to_layer: wgpu::RenderPipeline,
+    pub(super) lights_layout: wgpu::BindGroupLayout,
+    pub(super) depths_layout: wgpu::BindGroupLayout,
+    pub(super) shade: wgpu::RenderPipeline,
+    pub(super) cast_shadows: wgpu::RenderPipeline,
     pub(super) march_to_end: wgpu::RenderPipeline,
     pub(super) solid_triangles: wgpu::RenderPipeline,
     pub(super) solid_lines: wgpu::RenderPipeline,
@@ -147,6 +151,7 @@ impl Pipelines {
                 stored,
                 stored,
                 stored,
+                stored,
             ],
         );
         let layer_layout = layout(
@@ -182,6 +187,14 @@ impl Pipelines {
                 picture(PLAIN),
             ],
         );
+        let uniform = buffer(wgpu::BufferBindingType::Uniform);
+        let lights_layout = layout(device, ShaderStages::FRAGMENT, &[uniform, uniform]);
+        let depth_picture = picture(wgpu::TextureSampleType::Depth);
+        let depths_layout = layout(
+            device,
+            ShaderStages::FRAGMENT,
+            &[depth_picture, depth_picture],
+        );
         let source_layout = layout(device, ShaderStages::FRAGMENT, &[picture(PLAIN)]);
         let joined = |groups: &[Option<&wgpu::BindGroupLayout>]| {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -200,6 +213,11 @@ impl Pipelines {
                 source: wgpu::ShaderSource::Wgsl(source.into()),
             })
         };
+        let on_depths = joined(&[Some(&lights_layout), Some(&depths_layout)]);
+        let shade = shader(
+            "shade",
+            concat!(include_str!("frame.wgsl"), include_str!("shade.wgsl")),
+        );
         let scene = shader(
             "scene",
             concat!(include_str!("frame.wgsl"), include_str!("scene.wgsl")),
@@ -292,6 +310,34 @@ impl Pipelines {
             march_to_layer: march(true),
             march_to_end: march(false),
             volume_layout,
+            shade: build(
+                device,
+                Recipe {
+                    layout: &on_depths,
+                    shader: &shade,
+                    vertex: "whole_screen",
+                    fragment: "shade",
+                    constant: None,
+                    formats: &[TextureFormat::Rgba8Unorm],
+                    blend: Some(blend(BlendFactor::Zero, BlendFactor::Src)),
+                    depth: None,
+                },
+            ),
+            cast_shadows: build(
+                device,
+                Recipe {
+                    layout: &on_scene,
+                    shader: &scene,
+                    vertex: "triangle_vertex",
+                    fragment: "depth_only",
+                    constant: Some(("WANTED", SOLID)),
+                    formats: &[],
+                    blend: None,
+                    depth: Some(CompareFunction::Greater),
+                },
+            ),
+            lights_layout,
+            depths_layout,
             between_layout,
             solid_triangles: solid(
                 "triangle_vertex",

@@ -106,6 +106,12 @@ pub struct Lighting {
     pub shadows: bool,
 }
 
+impl Lighting {
+    pub fn is_on(self) -> bool {
+        self.occlusion || self.shadows
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ViewStyle {
     pub representation: RepresentationMode,

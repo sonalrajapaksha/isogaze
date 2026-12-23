@@ -12,4 +12,5 @@ struct Frame {
     axis_points: array<vec4<f32>, 4>,
     axis_colors: array<vec4<f32>, 3>,
     march: vec4<f32>,
+    model: vec4<f32>,
 }
