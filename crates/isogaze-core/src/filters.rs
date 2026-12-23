@@ -78,6 +78,13 @@ impl FilterChain {
         project.extensions.insert(FILTERS_EXTENSION, &json)
     }
 
+    pub fn copy(from: &PreviewProject, to: &mut PreviewProject) -> Result<(), ProjectError> {
+        match from.extensions.get(FILTERS_EXTENSION) {
+            Some(json) => to.extensions.insert(FILTERS_EXTENSION, &json),
+            None => Ok(()),
+        }
+    }
+
     pub fn graph_nodes(&self) -> impl Iterator<Item = Node> + '_ {
         self.nodes.iter().map(|filter| Node {
             id: NodeId(filter.id),

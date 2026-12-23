@@ -31,7 +31,8 @@ use crate::native_open::{
 };
 use crate::notices::Message;
 use crate::outline::{
-    FILTER_CATALOG, NodeStatus, PipelineOutline, gives_dataset, node_summary, search_filters,
+    FILTER_CATALOG, NodeStatus, PipelineOutline, gives_dataset, node_summary, replaces_input,
+    search_filters,
 };
 use crate::pipeline_status_panel::{PipelineStatusAction, PipelineStatusState};
 use crate::project_persistence::ProjectFile;
@@ -1115,16 +1116,20 @@ impl DesktopApp {
     }
 
     fn rebuild_render_snapshot(&mut self) {
-        let Some(ds) = self.active_dataset.clone() else {
+        let filter_chain::Picture {
+            shown: Some(ds),
+            cuts,
+            layers,
+        } = self.picture()
+        else {
             return;
         };
         let color_transfer = self.resolved_color_transfer(&ds);
         let rev = self.committed_outputs.as_ref().map_or(0, |s| s.revision);
-        let visible = self.visible_outputs();
-        let outs = self.committed_outputs.is_some().then_some(&visible);
-        let snap = RenderSnapshot::build(
+        let snap = RenderSnapshot::build_in_frame(
+            self.active_dataset.as_deref().and_then(dataset_bounds),
             Arc::clone(&ds),
-            outs,
+            Some(&cuts),
             rev,
             self.committed_quality,
             self.active_field.clone(),
@@ -1132,16 +1137,17 @@ impl DesktopApp {
             color_transfer,
             self.show_velocity_glyphs,
         );
-        let snap = match outs {
-            Some(outputs) if self.cut_open => snap.cut_open(outputs),
-            _ => snap,
+        let snap = if self.cut_open {
+            snap.cut_open(&cuts)
+        } else {
+            snap
         };
-        let snap = match outs {
-            Some(outputs) if self.contours_inside => {
-                snap.show_contours(outputs, &mut self.outline_cache)
-            }
-            _ => snap,
+        let snap = if self.contours_inside {
+            snap.show_contours(&cuts, &mut self.outline_cache)
+        } else {
+            snap
         };
+        let snap = filter_chain::with_layers(snap, layers);
         self.active_field = snap.active_field.clone();
         self.render_snapshot = Some(snap);
         self.last_pick = None;
@@ -1149,7 +1155,7 @@ impl DesktopApp {
     }
 
     fn cycle_active_field(&mut self) {
-        let Some(ds) = &self.active_dataset else {
+        let Some(ds) = self.render_snapshot.as_ref().map(|shown| &shown.dataset) else {
             return;
         };
         if ds.fields.is_empty() {
@@ -3248,7 +3254,7 @@ mod tests {
         );
         let committed_rev = app.committed_outputs.as_ref().unwrap().revision;
 
-        app.open_path(dir.join("unsupported.cgns"), Duration::ZERO);
+        app.open_path(dir.join("unsupported.unknown"), Duration::ZERO);
         assert!(
             app.status_banner
                 .as_ref()

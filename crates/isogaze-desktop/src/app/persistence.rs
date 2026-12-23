@@ -985,6 +985,61 @@ mod tests {
             again.committed_outputs.as_ref().unwrap().output[&NodeId(7)],
             ExecutionOutput::Contour(_)
         ));
+
+        app.outline.set_input(NodeId(6), NodeId(1)).unwrap();
+        app.outline.remove_node(NodeId(7)).unwrap();
+        app.save_project_to(folder.manifest(), None, None);
+        settle(&mut app);
+        let saved = app.outline.saved_filters();
+        assert!(saved.inputs.is_empty() && saved.nodes.is_empty());
+        assert_eq!(opened(&folder).outline.saved_filters(), saved);
+    }
+
+    #[test]
+    fn hiding_the_model_shows_the_filters_and_keeps_the_camera_frame() {
+        let folder = Folder::new("visible-nodes");
+        folder.save("visible");
+        let mut app = opened(&folder);
+        let whole = app.render_snapshot.clone().unwrap();
+        assert!(whole.layers.is_empty());
+        app.outline.select_node(NodeId(3));
+        app.add_default_filter("contour");
+        app.run_pipeline_with_options(RenderQuality::Exact, None, Duration::ZERO, "Run".into());
+        settle(&mut app);
+        let chained = app.render_snapshot.clone().unwrap();
+        assert_eq!(chained.layers.len(), 1, "{:?}", app.status_banner);
+        assert!(
+            chained.layers[0]
+                .dataset
+                .cells
+                .types
+                .iter()
+                .all(|kind| *kind == 4)
+        );
+        assert_eq!(chained.dataset.cells.types[..], [12]);
+
+        app.outline.set_visible(NodeId(1), false);
+        app.rebuild_render_snapshot();
+        let sliced = app.render_snapshot.clone().unwrap();
+        assert_eq!(
+            (sliced.origin_f64, sliced.radius),
+            (whole.origin_f64, whole.radius)
+        );
+        assert!(sliced.dataset.cells.types.iter().all(|kind| *kind != 12));
+
+        for id in [3, 4, 7] {
+            app.outline.set_visible(NodeId(id), false);
+        }
+        app.rebuild_render_snapshot();
+        assert!(app.render_snapshot.as_ref().unwrap().triangles.is_empty());
+        app.outline.set_visible(NodeId(5), true);
+        app.rebuild_render_snapshot();
+        assert_eq!(app.render_snapshot.as_ref().unwrap().triangles.len(), 12);
+
+        app.outline.select_node(NodeId(5));
+        app.add_default_filter("surface");
+        assert!(!app.outline.is_visible(NodeId(5)));
+        assert_eq!(app.render_snapshot.as_ref().unwrap().triangles.len(), 12);
     }
 
     fn edit(app: &mut DesktopApp, name: &str) {

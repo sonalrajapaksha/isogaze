@@ -1,8 +1,12 @@
 use super::*;
-use isogaze_core::filters::{FilterChain, SOURCE_ID, STANDARD_IDS};
+use crate::render::{LineLook, Paint, RangeMode, Style};
+use isogaze_core::filters::{FilterChain, STANDARD_IDS};
 use isogaze_core::project::{ContourSpec, SliceSpec, ThresholdSpec};
 
 const FLAT: f64 = 1e-9;
+const LAYER_COLOR: [u8; 3] = [214, 180, 120];
+const LINE_PIXELS: f32 = 2.5;
+const POINT_SIZE: f64 = 0.012;
 
 fn scalar_field(dataset: &Dataset, association: Association) -> Option<(String, [f64; 2])> {
     let ranges: Vec<_> = dataset
@@ -203,18 +207,114 @@ impl DesktopApp {
         }
     }
 
-    pub(super) fn visible_outputs(&self) -> GraphOutputs {
-        let Some(committed) = &self.committed_outputs else {
-            return GraphOutputs::default();
+    pub(super) fn picture(&self) -> Picture {
+        let Some(source) = self.active_dataset.clone() else {
+            return Picture::default();
         };
-        committed
-            .output
+        let Some(committed) = &self.committed_outputs else {
+            return Picture {
+                shown: Some(source),
+                ..Picture::default()
+            };
+        };
+        let rows = self.outline.rows();
+        let waits_for_a_run = |id: NodeId| {
+            rows.iter().any(|row| {
+                row.visible
+                    && row.node.inputs.contains(&id)
+                    && replaces_input(&row.node.operation)
+                    && !committed.output.contains_key(&row.node.id)
+            })
+        };
+        let visible: Vec<(NodeId, Arc<Dataset>)> = rows
             .iter()
-            .filter(|(id, _)| self.outline.is_visible(**id))
-            .filter(|(id, _)| self.outline.input_of(**id).is_some() || id.0 == SOURCE_ID)
-            .map(|(id, output)| (*id, output.clone()))
-            .collect()
+            .filter(|row| row.visible || waits_for_a_run(row.node.id))
+            .filter_map(|row| {
+                let dataset = if row.node.inputs.is_empty() {
+                    &source
+                } else {
+                    committed.output.get(&row.node.id)?.dataset()?
+                };
+                Some((row.node.id, Arc::clone(dataset)))
+            })
+            .collect();
+        let Some((base, shown)) = visible.first().cloned() else {
+            return Picture {
+                shown: Some(Arc::new(without_cells(&source))),
+                ..Picture::default()
+            };
+        };
+        let mut picture = Picture {
+            shown: Some(shown),
+            ..Picture::default()
+        };
+        for (id, dataset) in visible.into_iter().skip(1) {
+            match committed.output.get(&id) {
+                Some(output @ (ExecutionOutput::Slice(_) | ExecutionOutput::Contour(_)))
+                    if self.outline.input_of(id) == Some(base) =>
+                {
+                    picture.cuts.insert(id, output.clone());
+                }
+                _ => picture.layers.push(dataset),
+            }
+        }
+        picture
     }
+}
+
+#[derive(Default)]
+pub(super) struct Picture {
+    pub(super) shown: Option<Arc<Dataset>>,
+    pub(super) cuts: GraphOutputs,
+    pub(super) layers: Vec<Arc<Dataset>>,
+}
+
+fn without_cells(dataset: &Dataset) -> Dataset {
+    Dataset {
+        points: Vec::new().into(),
+        cells: isogaze_core::CellBlock {
+            types: Vec::new().into(),
+            offsets: Vec::new().into(),
+            connectivity: Vec::new().into(),
+        },
+        fields: Vec::new().into(),
+        ..dataset.clone()
+    }
+}
+
+pub(super) fn with_layers(
+    mut snapshot: Arc<RenderSnapshot>,
+    layers: Vec<Arc<Dataset>>,
+) -> Arc<RenderSnapshot> {
+    let mut colors = snapshot.color_transfer.clone();
+    colors.range_mode = RangeMode::Custom;
+    colors.custom_range = snapshot.color_domain.range;
+    let radius = f64::from(snapshot.radius);
+    for dataset in layers {
+        let field = snapshot
+            .active_field
+            .clone()
+            .filter(|(association, name)| dataset.field(*association, name).is_some());
+        let only_points = dataset.cells.types.iter().all(|kind| *kind == 1);
+        let style = Style {
+            paint: match field {
+                Some((association, name)) => Paint::Field {
+                    association,
+                    name,
+                    display: snapshot.vector_display,
+                    colors: colors.clone(),
+                },
+                None => Paint::Solid(LAYER_COLOR),
+            },
+            lines: LineLook::Pixels(LINE_PIXELS),
+            point_radius: only_points.then_some(radius * POINT_SIZE),
+            ..Style::solid(LAYER_COLOR)
+        };
+        snapshot = Arc::clone(&snapshot)
+            .with_layer(dataset, style)
+            .unwrap_or(snapshot);
+    }
+    snapshot
 }
 
 pub(super) fn mirrored_outputs(dataset: Arc<Dataset>, outputs: &WorkflowOutputs) -> GraphOutputs {
