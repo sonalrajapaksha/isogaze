@@ -65,6 +65,7 @@ impl DesktopApp {
                                 ui.close();
                             }
                         }
+                        ui.separator();
                         if ui
                             .add_enabled(
                                 self.render_snapshot.is_some(),
@@ -72,11 +73,6 @@ impl DesktopApp {
                             )
                             .clicked()
                         {
-                            self.picture_export.is_open = true;
-                            ui.close();
-                        }
-                        ui.separator();
-                        if ui.button("Save picture or video…").clicked() {
                             self.picture_export.is_open = true;
                             ui.close();
                         }
