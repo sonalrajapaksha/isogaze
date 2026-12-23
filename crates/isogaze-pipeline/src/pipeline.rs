@@ -1,6 +1,7 @@
 use crate::{
     AdmittedCase, CaseDocument, Docker, GMSH_IMAGE, MeshJob, MeshProgress, PreparedCase, Progress,
     Solution, SolveError, SolveLimits, SolveResult, Solver, WallTime,
+    case::read_document,
     docker::{native_platform, platform},
     list,
     prepared::Setup,
@@ -13,7 +14,7 @@ use crate::{
 };
 use isogaze_core::{
     graph::{CancellationToken, GraphRevision, Stage},
-    project::PreviewProject,
+    project::{PreviewProject, sha256_bytes},
 };
 use isogaze_verify::{MeshFailure, MeshQualityOverride, VerificationReport};
 use serde::{Deserialize, Serialize};
@@ -46,6 +47,7 @@ pub struct PipelineDocument {
 pub struct Pipeline {
     mesh_request: PathBuf,
     case: CaseDocument,
+    case_sha256: String,
     limits: SolveLimits,
 }
 
@@ -125,7 +127,8 @@ impl Pipeline {
                 document.version
             )));
         }
-        let case = CaseDocument::read(&resolve(&document.case, directory)?)?;
+        let case_bytes = read_document(&resolve(&document.case, directory)?)?;
+        let case = CaseDocument::parse(&case_bytes)?;
         if matches!(case, CaseDocument::Structured(_)) {
             return Err(SolveError::Unsupported(
                 "a pipeline needs a version 2 case, because a version 1 case builds its own mesh"
@@ -135,6 +138,7 @@ impl Pipeline {
         Ok(Self {
             mesh_request: resolve(&document.mesh, directory)?,
             case,
+            case_sha256: sha256_bytes(&case_bytes),
             limits: document.wall_time_s.into(),
         })
     }
@@ -144,7 +148,11 @@ impl Pipeline {
     }
 
     pub(crate) fn mesh_job(&self) -> Result<MeshJob, SolveError> {
-        let job = MeshJob::read(&self.mesh_request)?;
+        self.hashed_mesh_job().map(|(job, _)| job)
+    }
+
+    fn hashed_mesh_job(&self) -> Result<(MeshJob, String), SolveError> {
+        let (job, sha256) = MeshJob::read_hashed(&self.mesh_request)?;
         if job.request().solver != self.case.solver() {
             return Err(SolveError::InvalidMesh(format!(
                 "the mesh request is for {:?} and the case needs {:?}",
@@ -152,7 +160,7 @@ impl Pipeline {
                 self.case.solver()
             )));
         }
-        Ok(job)
+        Ok((job, sha256))
     }
 
     pub fn run(
@@ -170,7 +178,7 @@ impl Pipeline {
         }
         let mut stages = StageRunner::new(store, token)?;
 
-        let source = self.mesh_job()?;
+        let (source, mesh_request_sha256) = self.hashed_mesh_job()?;
         let job = self.geometry(&mut stages, source)?;
 
         let mesh_inputs = mesh_signature_inputs(&job)?;
@@ -236,6 +244,7 @@ impl Pipeline {
                 Ok(report)
             },
         )?;
+        store.save_inputs(mesh_request_sha256, self.case_sha256.clone())?;
         Ok(PipelineRun {
             stages: stages.runs,
             mesher_wall_ms,
@@ -487,9 +496,7 @@ impl<'a> StageRunner<'a> {
 pub(crate) fn geometry_signature_inputs(name: &Path, content: &[u8]) -> Vec<Vec<u8>> {
     vec![
         name.to_string_lossy().as_bytes().to_vec(),
-        isogaze_core::project::sha256_bytes(content)
-            .as_bytes()
-            .to_vec(),
+        sha256_bytes(content).as_bytes().to_vec(),
     ]
 }
 

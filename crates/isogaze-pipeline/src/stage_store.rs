@@ -19,10 +19,12 @@ use std::{
 
 const RECORD_VERSION: u32 = 1;
 pub(crate) const RECORD_FILE: &str = "record.json";
+const INPUTS_VERSION: u32 = 1;
+const INPUTS_FILE: &str = "inputs.json";
 const RECORD_BYTES: u64 = 64 * 1024;
 const LOCK_FILE: &str = "lock";
 const STAGED_PREFIX: &str = "staged-";
-const TEMPORARY_PREFIXES: [&str; 2] = [".record.json.", ".active-staging.json."];
+const TEMPORARY_PREFIXES: [&str; 3] = [".record.json.", ".inputs.json.", ".active-staging.json."];
 const ACTIVE_STAGING_FILE: &str = "active-staging.json";
 pub(crate) const RUN_DIR_PREFIX: &str = "isogaze-run-";
 pub(crate) const RUN_OWNER_FILE: &str = ".isogaze-run-owner";
@@ -208,6 +210,15 @@ struct StoreRecord {
     stages: Vec<StageRecord>,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct StoredInputs {
+    version: u32,
+    record_sha256: String,
+    pub mesh_request_sha256: String,
+    pub case_sha256: String,
+}
+
 #[derive(Debug)]
 pub struct StageStore {
     root: PathBuf,
@@ -232,7 +243,7 @@ impl StageStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => fs::create_dir(root)?,
             Err(error) => return Err(error.into()),
         }
-        for name in [RECORD_FILE, ACTIVE_STAGING_FILE] {
+        for name in [RECORD_FILE, INPUTS_FILE, ACTIVE_STAGING_FILE] {
             require_regular_or_missing(&root.join(name))?;
         }
         let lock = open_regular(
@@ -490,6 +501,22 @@ impl StageStore {
         Ok(replace_regular(&self.root.join(RECORD_FILE), &bytes)?)
     }
 
+    pub(crate) fn save_inputs(
+        &self,
+        mesh_request_sha256: String,
+        case_sha256: String,
+    ) -> Result<(), SolveError> {
+        let inputs = StoredInputs {
+            version: INPUTS_VERSION,
+            record_sha256: sha256_file(self.root.join(RECORD_FILE))?,
+            mesh_request_sha256,
+            case_sha256,
+        };
+        let bytes =
+            serde_json::to_vec(&inputs).map_err(|error| SolveError::Failed(error.to_string()))?;
+        Ok(replace_regular(&self.root.join(INPUTS_FILE), &bytes)?)
+    }
+
     pub(crate) fn staging(&self) -> Result<tempfile::TempDir, SolveError> {
         Ok(tempfile::Builder::new()
             .prefix(STAGED_PREFIX)
@@ -534,6 +561,16 @@ impl StageStore {
         }
         Ok(())
     }
+}
+
+pub(crate) fn stored_inputs(root: &Path) -> Option<StoredInputs> {
+    let record = read_regular(&root.join(RECORD_FILE), RECORD_BYTES).ok()??;
+    let inputs = read_regular(&root.join(INPUTS_FILE), RECORD_BYTES).ok()??;
+    serde_json::from_slice(&inputs)
+        .ok()
+        .filter(|inputs: &StoredInputs| {
+            inputs.version == INPUTS_VERSION && inputs.record_sha256 == sha256_bytes(&record)
+        })
 }
 
 pub(crate) fn stored_stages(root: &Path) -> Result<Vec<StageRecord>, SolveError> {

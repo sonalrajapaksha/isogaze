@@ -286,6 +286,7 @@ The review of `main...7b97b40` found these defects in the agent and the pipeline
 | Severity | Defect | Change |
 | --- | --- | --- |
 | Medium | `verify_run` lost a finished report if another program held the project lock at that moment | It waits up to 3 seconds, then returns the report marked as not stored |
+| Medium | A moved mesh request or case always counted as changed, and accepting it removed the stored solver results | A completed run records the SHA-256 of both files, and relink compares with it. Without a proven SHA-256 it still asks, and says why |
 
 ### B11 soak run
 

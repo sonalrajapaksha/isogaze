@@ -24,6 +24,7 @@ use crate::docker::RecoveredStaging;
 use crate::proposal::{
     DecidedProposal, DesignDocument, ProposalError, ProposalId, ProposalState, ProposalStore,
 };
+use crate::stage_store::stored_inputs;
 use crate::{
     CaseDocument, Docker, MeshRequest, PipelineDocument, SolveError, StageName, StageStore,
 };
@@ -152,7 +153,11 @@ pub enum PipelineDurabilityError {
     #[error("candidate path {path} is not a valid file under {root}")]
     InvalidCandidatePath { path: PathBuf, root: PathBuf },
     #[error(
-        "candidate {path} content differs for {input:?} (expected {expected:?}, observed {observed}); explicit decision required, affecting {affected_stages:?}"
+        "candidate {path} {} (observed {observed}); explicit decision required, affecting {affected_stages:?}",
+        expected.as_ref().map_or_else(
+            || format!("cannot be compared with the previous {input:?}, because that file cannot be read and the project has no proven SHA-256 of it"),
+            |expected| format!("content differs for {input:?} (expected {expected})"),
+        )
     )]
     ContentChangedRequiresDecision {
         input: PipelineInputKind,
@@ -319,8 +324,12 @@ pub fn safe_open_pipeline_project(
             },
         }
     } else {
-        let candidates =
-            find_relink_candidates(project_path, &mesh_rel, None, &options.search_roots)?;
+        let candidates = find_relink_candidates(
+            project_path,
+            &mesh_rel,
+            accepted_input_sha256(project_path, &store_path, DesignDocument::Mesh).as_deref(),
+            &options.search_roots,
+        )?;
         warnings.push(format!(
             "pipeline mesh request {} is missing ({} candidate(s))",
             mesh_rel,
@@ -350,8 +359,12 @@ pub fn safe_open_pipeline_project(
             },
         }
     } else {
-        let candidates =
-            find_relink_candidates(project_path, &case_rel, None, &options.search_roots)?;
+        let candidates = find_relink_candidates(
+            project_path,
+            &case_rel,
+            accepted_input_sha256(project_path, &store_path, DesignDocument::Case).as_deref(),
+            &options.search_roots,
+        )?;
         warnings.push(format!(
             "pipeline case document {} is missing ({} candidate(s))",
             case_rel,
@@ -543,7 +556,7 @@ fn relink_settled_input(
             let expected_sha256 = if old_file.is_file() {
                 sha256_file(&old_file).ok()
             } else {
-                None
+                accepted_input_sha256(project_path, &store_path, DesignDocument::Mesh)
             };
             let content_changed = expected_sha256.as_deref() != Some(observed_sha256.as_str());
             if content_changed && decision == RelinkDecision::RequireMatchingFingerprint {
@@ -588,7 +601,7 @@ fn relink_settled_input(
             let expected_sha256 = if old_file.is_file() {
                 sha256_file(&old_file).ok()
             } else {
-                None
+                accepted_input_sha256(project_path, &store_path, DesignDocument::Case)
             };
             let content_changed = expected_sha256.as_deref() != Some(observed_sha256.as_str());
             if content_changed && decision == RelinkDecision::RequireMatchingFingerprint {
@@ -835,10 +848,27 @@ fn accepted_geometry_sha256(
     store_path: &Path,
     geometry: &Path,
 ) -> Option<String> {
-    stored_geometry_sha256(store_path, geometry).filter(|sha256| {
-        !ProposalStore::new(project_path)
-            .is_ok_and(|proposals| proposals.replaced_after(DesignDocument::Geometry, sha256))
-    })
+    stored_geometry_sha256(store_path, geometry)
+        .filter(|sha256| !was_replaced_by_approval(project_path, DesignDocument::Geometry, sha256))
+}
+
+fn accepted_input_sha256(
+    project_path: &Path,
+    store_path: &Path,
+    document: DesignDocument,
+) -> Option<String> {
+    let inputs = stored_inputs(store_path)?;
+    let sha256 = match document {
+        DesignDocument::Mesh => inputs.mesh_request_sha256,
+        DesignDocument::Case => inputs.case_sha256,
+        DesignDocument::Geometry => return None,
+    };
+    (!was_replaced_by_approval(project_path, document, &sha256)).then_some(sha256)
+}
+
+fn was_replaced_by_approval(project_path: &Path, document: DesignDocument, sha256: &str) -> bool {
+    ProposalStore::new(project_path)
+        .is_ok_and(|proposals| proposals.replaced_after(document, sha256))
 }
 
 fn stored_geometry_sha256(store_path: &Path, geometry_rel: &Path) -> Option<String> {
