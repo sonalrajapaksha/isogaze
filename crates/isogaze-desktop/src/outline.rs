@@ -1067,6 +1067,38 @@ mod tests {
     }
 
     #[test]
+    fn restoring_streamlines_and_clip_starts_with_empty_history() {
+        let mut source = PipelineOutline::new();
+        source.sync_source_generation(1);
+        let flow = source
+            .add_filter(Operation::Streamlines {
+                field: "velocity_m_s".into(),
+                association: isogaze_core::Association::Point,
+                seeds: Default::default(),
+                options: Default::default(),
+            })
+            .unwrap();
+        let clip = source
+            .add_filter(Operation::Clip(isogaze_core::operators::Clip {
+                shape: isogaze_core::operators::ClipShape::Plane {
+                    normal: [1.0, 0.0, 0.0],
+                    offset: 0.5,
+                },
+                side: isogaze_core::operators::ClipSide::Inside,
+                whole_cells: false,
+            }))
+            .unwrap();
+        let chain = source.saved_filters();
+        let graph = GraphRevision::build(2, source.nodes().to_vec()).unwrap();
+        let mut reopened = PipelineOutline::new();
+        reopened.restore(&graph, &chain);
+        assert!(!reopened.can_undo());
+        assert!(!reopened.can_redo());
+        assert!(!reopened.undo());
+        assert_eq!(reopened.input_of(clip), Some(flow));
+    }
+
+    #[test]
     fn saved_filters_bring_the_same_outline_back() {
         let (mut outline, [_, first, _, _]) = chained();
         outline.set_visible(first, false);
