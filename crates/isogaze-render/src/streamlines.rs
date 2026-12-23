@@ -3,8 +3,8 @@ use std::sync::Arc;
 use isogaze_core::{Association, Dataset, execution::ExecutionOutput, publication::GraphOutputs};
 
 use super::{
-    OutlineCache, RenderSegment, RenderSnapshot, contour::MODEL_OUTLINE, evaluate_tuple_scalar,
-    is_solid,
+    EdgeKind, ONE_PIXEL, OutlineCache, RenderEdge, RenderSegment, RenderSnapshot,
+    contour::MODEL_OUTLINE, evaluate_tuple_scalar, is_solid,
 };
 
 impl RenderSnapshot {
@@ -31,6 +31,8 @@ impl RenderSnapshot {
         }
         let mut snapshot = Arc::unwrap_or_clone(self);
         let previous_segments = snapshot.overlay_edges.len();
+        let previous_vertices = snapshot.vertices.len();
+        let previous_edges = snapshot.edges.len();
         let is_cut = outputs
             .values()
             .any(|output| matches!(output, ExecutionOutput::Slice(slice) if !slice.is_empty()))
@@ -44,8 +46,10 @@ impl RenderSnapshot {
         for trace in traces {
             snapshot.collect_streamlines(trace);
         }
-        snapshot.estimated_bytes +=
-            (snapshot.overlay_edges.len() - previous_segments) * size_of::<RenderSegment>();
+        snapshot.estimated_bytes += (snapshot.overlay_edges.len() - previous_segments)
+            * size_of::<RenderSegment>()
+            + (snapshot.vertices.len() - previous_vertices) * size_of::<[f32; 3]>()
+            + (snapshot.edges.len() - previous_edges) * size_of::<RenderEdge>();
         Arc::new(snapshot)
     }
 
@@ -119,7 +123,13 @@ impl RenderSnapshot {
             if !matches!(kind, 3 | 4) {
                 continue;
             }
-            for pair in vertices.windows(2) {
+            let start_vertex = self.vertices.len() as u32;
+            self.vertices.extend(
+                vertices
+                    .iter()
+                    .map(|&point| relative(trace.points[point as usize], self.origin_f64)),
+            );
+            for (edge, pair) in vertices.windows(2).enumerate() {
                 let a = pair[0] as usize;
                 let b = pair[1] as usize;
                 let color = field.map_or([240, 190, 84], |field| {
@@ -130,9 +140,12 @@ impl RenderSnapshot {
                     };
                     self.scalar_color(value)
                 });
-                self.overlay_edges.push(RenderSegment {
-                    a: relative(trace.points[a], self.origin_f64),
-                    b: relative(trace.points[b], self.origin_f64),
+                let left = start_vertex + edge as u32;
+                self.edges.push(RenderEdge {
+                    vertices: [left, left + 1],
+                    kind: EdgeKind::Line,
+                    width: 2 * ONE_PIXEL,
+                    opacity: u8::MAX,
                     color,
                 });
             }

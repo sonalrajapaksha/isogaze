@@ -36,3 +36,15 @@ one release. Pathlines show where that release has traveled. Streaklines
 connect particles released at successive times from each original seed.
 The viewport interpolates between accepted trajectory points and drops a
 particle after its last valid sample.
+
+
+On a steady dataset, run **Streamlines**, then use **Play particles** or
+**Pause particles** in the viewport. The slider shows signed integration
+time in seconds. Playback starts at the seeds and follows the stored
+streamlines by interpolating between accepted positions. Particles
+disappear when their individual traces end.
+
+For animation frames, `SteadyParticleTrack::geometry_at` takes signed
+integration time and `trace_geometry_at` takes physical series time.
+Both return ordinary VTK vertex or polyline datasets that can be attached
+to a render snapshot with `with_temporal_flow`.

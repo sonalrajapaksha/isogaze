@@ -66,6 +66,7 @@ impl DesktopTabViewer<'_> {
 
             self.ui_color_controls(ui, ctx);
             self.ui_temporal_flow(ui);
+            self.ui_steady_playback(ui);
 
             let rep_resp = egui::ComboBox::from_id_salt("rep_combo")
                 .selected_text(self.representation.label())
@@ -162,6 +163,12 @@ impl DesktopTabViewer<'_> {
                 "Preview"
             })
             .on_hover_text(format!("Sampling stride: {stride}"));
+            if self
+                .render_snapshot
+                .is_some_and(|snap| snap.visible_color_range_is_sampled())
+            {
+                ui.label("Visible range (sampled preview)");
+            }
             if self.showing_last_completed {
                 ui.colored_label(palette.accent, "Last completed run");
             } else if self.is_stale {
@@ -194,6 +201,8 @@ impl DesktopTabViewer<'_> {
                 }
             }
         });
+
+        self.ui_color_settings(ui);
 
         if let Some(tex) = self.texture {
             let avail = ui.available_size().max(egui::vec2(120.0, 120.0));
@@ -295,6 +304,9 @@ impl DesktopTabViewer<'_> {
                 let position = resp.rect.min + egui::vec2(x, y);
                 ui.painter_at(resp.rect)
                     .circle_stroke(position, 7.0, (2.0, palette.accent));
+            }
+            if let Some(snapshot) = self.render_snapshot {
+                self.paint_steady_particles(ui, resp.rect, snapshot);
             }
             let [width, height] = tex.size;
             if width >= 80 && height >= 80 {

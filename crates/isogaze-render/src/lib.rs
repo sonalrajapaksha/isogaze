@@ -634,6 +634,10 @@ impl RenderSnapshot {
 }
 
 impl RenderSnapshot {
+    pub fn visible_color_range_is_sampled(&self) -> bool {
+        self.color_transfer.range_mode == RangeMode::Visible && self.decimation_stride > 1
+    }
+
     pub fn scalar_color(&self, value: f64) -> [u8; 3] {
         self.color_transfer.lookup(value, self.color_domain)
     }

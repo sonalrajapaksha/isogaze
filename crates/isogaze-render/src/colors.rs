@@ -492,3 +492,58 @@ mod tests {
         assert_eq!(copy, map);
     }
 }
+
+#[cfg(test)]
+mod visible_tests {
+    use crate::{ColorTransfer, RangeMode, RenderQuality, RenderSnapshot, VectorDisplay};
+    use isogaze_core::{Association, CellBlock, Dataset, Field, NumericBuffer};
+    use std::sync::Arc;
+
+    #[test]
+    fn visible_preview_reports_sampling_and_exact_includes_an_unsampled_extremum() {
+        let mesh = Arc::new(
+            Dataset::new(
+                1,
+                vec![
+                    [0.0, 0.0, 0.0],
+                    [1.0, 0.0, 0.0],
+                    [2.0, 0.0, 0.0],
+                    [3.0, 0.0, 0.0],
+                ],
+                CellBlock {
+                    types: vec![1; 4].into(),
+                    offsets: vec![1, 2, 3, 4].into(),
+                    connectivity: vec![0, 1, 2, 3].into(),
+                },
+                vec![Field {
+                    name: "pressure_pa".into(),
+                    association: Association::Point,
+                    components: 1,
+                    values: NumericBuffer::F64(vec![1.0, 1000.0, 3.0, 4.0].into()),
+                }],
+            )
+            .unwrap(),
+        );
+        let build = |quality| {
+            RenderSnapshot::build(
+                Arc::clone(&mesh),
+                None,
+                1,
+                quality,
+                None,
+                VectorDisplay::Magnitude,
+                ColorTransfer {
+                    range_mode: RangeMode::Visible,
+                    ..Default::default()
+                },
+                false,
+            )
+        };
+        let preview = build(RenderQuality::Preview);
+        assert_eq!(preview.color_domain.range, [1.0, 3.0]);
+        assert!(preview.visible_color_range_is_sampled());
+        let exact = build(RenderQuality::Exact);
+        assert_eq!(exact.color_domain.range, [1.0, 1000.0]);
+        assert!(!exact.visible_color_range_is_sampled());
+    }
+}

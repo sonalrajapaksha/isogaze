@@ -10,6 +10,9 @@ pub(super) struct ColorEditor {
     file: String,
     json: String,
     message: String,
+    settings_open: bool,
+    range_inputs: [String; 2],
+    range_error: bool,
     all_time: Option<AllTimeRange>,
 }
 
@@ -134,65 +137,15 @@ impl DesktopTabViewer<'_> {
             .response;
         label_accesskit_node(ctx, response.id, "Color map");
         self.a11y.colormap_combo_node = describe_accesskit_node(ctx, response.id);
-        ui.menu_button("Color settings", |ui| {
-            let before = self.colormap.clone();
-            egui::ComboBox::from_label("Color range")
-                .selected_text(self.colormap.range_mode.label())
-                .show_ui(ui, |ui| {
-                    for mode in RangeMode::ALL {
-                        if ui
-                            .selectable_value(&mut self.colormap.range_mode, mode, mode.label())
-                            .changed()
-                            && mode == RangeMode::Custom
-                            && let Some(snapshot) = self.render_snapshot
-                        {
-                            self.colormap.custom_range = snapshot.color_domain.range;
-                        }
-                    }
-                });
-            if self.colormap.range_mode == RangeMode::Custom {
-                for (label, bound) in ["Minimum", "Maximum"]
-                    .into_iter()
-                    .zip(&mut self.colormap.custom_range)
-                {
-                    ui.horizontal(|ui| {
-                        let label = ui.label(label);
-                        ui.add(egui::DragValue::new(bound).speed(0.01))
-                            .labelled_by(label.id);
-                    });
-                }
-            }
-            ui.checkbox(&mut self.colormap.reversed, "Reverse map");
-            ui.checkbox(&mut self.colormap.log, "Log scale");
-            ui.horizontal(|ui| {
-                let label = ui.label("Steps (0 for continuous)");
-                ui.add(egui::DragValue::new(&mut self.colormap.steps).range(0..=256))
-                    .labelled_by(label.id);
-            });
-            for (label, color) in [
-                ("Missing value", &mut self.colormap.missing),
-                ("Below range", &mut self.colormap.below),
-                ("Above range", &mut self.colormap.above),
-            ] {
-                ui.horizontal(|ui| {
-                    let label = ui.label(label);
-                    ui.color_edit_button_srgb(color).labelled_by(label.id);
-                });
-            }
-            ui.collapsing("Color points", |ui| {
-                if self.colormap.custom.is_none() && ui.button("Edit preset color points").clicked()
-                {
-                    self.colormap.edit_stops();
-                }
-                if self.colormap.custom.is_some() {
-                    edit_points(ui, self.colormap.edit_stops());
-                }
-            });
-            ui.collapsing("Share color map JSON", |ui| {
-                self.color_editor.share(ui, self.colormap)
-            });
-            self.actions.rebuild_snapshot |= before != *self.colormap;
-        });
+        if ui
+            .toggle_value(&mut self.color_editor.settings_open, "Color settings")
+            .changed()
+            && self.color_editor.settings_open
+        {
+            self.color_editor.range_inputs =
+                self.colormap.custom_range.map(|value| value.to_string());
+            self.color_editor.range_error = false;
+        }
         if self
             .color_editor
             .all_time
@@ -210,6 +163,113 @@ impl DesktopTabViewer<'_> {
         {
             ui.colored_label(super::chrome::panel_palette(ui).fault, message);
         }
+    }
+    pub(super) fn ui_color_settings(&mut self, ui: &mut egui::Ui) {
+        if !self.color_editor.settings_open {
+            return;
+        }
+        let before = self.colormap.clone();
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for preset in ColorMap::ALL {
+                    if ui
+                        .selectable_label(
+                            self.colormap.custom.is_none() && self.colormap.preset == preset,
+                            preset.label(),
+                        )
+                        .clicked()
+                    {
+                        self.colormap.preset = preset;
+                        self.colormap.custom = None;
+                    }
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Range");
+                for mode in RangeMode::ALL {
+                    if ui
+                        .selectable_value(&mut self.colormap.range_mode, mode, mode.label())
+                        .changed()
+                        && mode == RangeMode::Custom
+                        && let Some(snapshot) = self.render_snapshot
+                    {
+                        self.colormap.custom_range = snapshot.color_domain.range;
+                        self.color_editor.range_inputs =
+                            self.colormap.custom_range.map(|value| value.to_string());
+                        self.color_editor.range_error = false;
+                    }
+                }
+                ui.separator();
+                ui.checkbox(&mut self.colormap.reversed, "Reverse map");
+                ui.checkbox(&mut self.colormap.log, "Log scale");
+                let label = ui.label("Color steps");
+                ui.add(egui::DragValue::new(&mut self.colormap.steps).range(0..=256))
+                    .labelled_by(label.id)
+                    .on_hover_text("Use zero steps for a continuous scale");
+            });
+            if self.colormap.range_mode == RangeMode::Custom {
+                ui.horizontal_wrapped(|ui| {
+                    let mut submit = false;
+                    for (label, bound) in ["Minimum", "Maximum"]
+                        .into_iter()
+                        .zip(&mut self.color_editor.range_inputs)
+                    {
+                        let label = ui.label(label);
+                        let response = ui
+                            .add(egui::TextEdit::singleline(bound).desired_width(110.0))
+                            .labelled_by(label.id);
+                        submit |= response.lost_focus()
+                            && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                    }
+                    if ui.button("Apply range").clicked() || submit {
+                        let valid = match self
+                            .color_editor
+                            .range_inputs
+                            .each_ref()
+                            .map(|input| input.trim().parse::<f64>())
+                        {
+                            [Ok(lo), Ok(hi)] if lo.is_finite() && hi.is_finite() && lo <= hi => {
+                                Some([lo, hi])
+                            }
+                            _ => None,
+                        };
+                        self.color_editor.range_error = valid.is_none();
+                        if let Some(range) = valid {
+                            self.colormap.custom_range = range;
+                        }
+                    }
+                    if self.color_editor.range_error {
+                        ui.colored_label(
+                            super::chrome::panel_palette(ui).fault,
+                            "Enter finite bounds with minimum at or below maximum.",
+                        );
+                    }
+                });
+            }
+            ui.collapsing("Color points and special colors", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for (label, color) in [
+                        ("Missing value", &mut self.colormap.missing),
+                        ("Below range", &mut self.colormap.below),
+                        ("Above range", &mut self.colormap.above),
+                    ] {
+                        let label = ui.label(label);
+                        ui.color_edit_button_srgb(color).labelled_by(label.id);
+                    }
+                });
+                if self.colormap.custom.is_none() && ui.button("Edit preset color points").clicked()
+                {
+                    self.colormap.edit_stops();
+                }
+                if self.colormap.custom.is_some() {
+                    edit_points(ui, self.colormap.edit_stops());
+                }
+            });
+            ui.collapsing("Share color map JSON", |ui| {
+                self.color_editor.share(ui, self.colormap)
+            });
+        });
+        self.actions.rebuild_snapshot |= before != *self.colormap;
     }
 }
 
