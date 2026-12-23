@@ -19,7 +19,7 @@ Use `--log-scale` with a field whose values are positive and vary. A
 constant field, values at or below zero, or invalid range bounds stop the
 export before it writes the output file.
 
-In the desktop, use **Appearance > Save picture or video**. From the command line, use `isogaze picture` and `isogaze movie`. These need no window. The dataset can be a result file or a project. A project is drawn with its filters.
+In the desktop, use **File > Save picture or video**. From the command line, use `isogaze picture` and `isogaze movie`. These need no window. The dataset can be a result file or a project. A project is drawn with its filters.
 
 ```sh
 isogaze picture result.vtu --out view.png --size 3840x2160 --field speed_m_s --background clear

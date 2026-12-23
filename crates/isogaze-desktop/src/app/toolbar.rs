@@ -66,7 +66,13 @@ impl DesktopApp {
                             }
                         }
                         ui.separator();
-                        if ui.button("Save picture or video…").clicked() {
+                        if ui
+                            .add_enabled(
+                                self.render_snapshot.is_some(),
+                                egui::Button::new("Save picture or video…"),
+                            )
+                            .clicked()
+                        {
                             self.picture_export.is_open = true;
                             ui.close();
                         }
