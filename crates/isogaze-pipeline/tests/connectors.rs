@@ -233,11 +233,11 @@ fn a_container_that_docker_could_not_remove_is_recovered_later() {
     let executable = root.path().join("docker");
     let work = root.path().join("work");
     fs::create_dir(&work).unwrap();
-    let install = |removal: &str| {
+    let install = |creation: &str, removal: &str| {
         fs::write(
             &executable,
             format!(
-                "#!/bin/sh\nshift 4\ncase \"$1\" in\nimage) echo linux/amd64 ;;\nrm) {removal} ;;\nesac\n"
+                "#!/bin/sh\nshift 4\ncase \"$1\" in\nimage) echo linux/amd64 ;;\ncreate) {creation} ;;\nrm) {removal} ;;\nesac\n"
             ),
         )
         .unwrap();
@@ -249,28 +249,35 @@ fn a_container_that_docker_could_not_remove_is_recovered_later() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase06");
     let case = Case::read(&fixtures.join("cantilever.json")).unwrap();
 
-    install("echo 'daemon stopped' >&2; exit 1");
-    let error = docker
-        .solve(
-            &case.stage().unwrap(),
-            &PreparedCase::structured(case.clone())
-                .unwrap()
-                .admit()
-                .unwrap(),
-            &work,
-            SolveLimits::default(),
-            &CancellationToken::default(),
-            |_| {},
-        )
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("daemon stopped"), "{error}");
-    assert_eq!(fs::read_dir(&work).unwrap().count(), 1);
-    assert!(docker.recover_orphaned_staging(&work).is_err());
+    let stopped = "echo 'daemon stopped' >&2; exit 1";
+    for (creation, cause) in [
+        ("exit 0", ""),
+        ("echo 'lost reply' >&2; exit 1", "lost reply"),
+    ] {
+        install(creation, stopped);
+        let error = docker
+            .solve(
+                &case.stage().unwrap(),
+                &PreparedCase::structured(case.clone())
+                    .unwrap()
+                    .admit()
+                    .unwrap(),
+                &work,
+                SolveLimits::default(),
+                &CancellationToken::default(),
+                |_| {},
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("daemon stopped"), "{error}");
+        assert!(error.contains(cause), "{error}");
+        assert_eq!(fs::read_dir(&work).unwrap().count(), 1);
+        assert!(docker.recover_orphaned_staging(&work).is_err());
 
-    install("exit 0");
-    let recovered = docker.recover_orphaned_staging(&work).unwrap();
-    assert_eq!(recovered.len(), 1);
-    assert!(recovered[0].container_removed);
-    assert_eq!(fs::read_dir(&work).unwrap().count(), 0);
+        install("exit 0", "exit 0");
+        let recovered = docker.recover_orphaned_staging(&work).unwrap();
+        assert_eq!(recovered.len(), 1);
+        assert!(recovered[0].container_removed);
+        assert_eq!(fs::read_dir(&work).unwrap().count(), 0);
+    }
 }

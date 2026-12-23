@@ -1496,6 +1496,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -1509,6 +1510,7 @@ dependencies = [
  "objc2-metal 0.3.2",
  "quick-xml 0.38.3",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "windows-sys 0.61.2",
 ]

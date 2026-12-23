@@ -1,16 +1,15 @@
 use crate::engineer_override::utc_time;
+use isogaze_core::sidecar::open_regular;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{File, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 const SUFFIX: &str = ".agent.jsonl";
-#[cfg(windows)]
-const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 const TAIL_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Debug)]
@@ -134,40 +133,10 @@ fn ends_inside_a_line(file: &mut File) -> io::Result<bool> {
     Ok(last != *b"\n")
 }
 
-fn open_regular(options: &mut OpenOptions, path: &Path) -> io::Result<File> {
-    let invalid = || {
-        io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "Project journal must be a regular file",
-        )
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(OPEN_REPARSE_POINT);
-    }
-    let file = options.open(path).map_err(|error| {
-        if fs::symlink_metadata(path).is_ok_and(|metadata| !metadata.is_file()) {
-            invalid()
-        } else {
-            error
-        }
-    })?;
-    if file.metadata()?.is_file() {
-        Ok(file)
-    } else {
-        Err(invalid())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[cfg(unix)]
     #[test]

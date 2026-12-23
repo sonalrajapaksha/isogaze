@@ -6,9 +6,10 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use thiserror::Error;
 
-use crate::journal::write_atomic_bytes;
+use crate::journal::MAX_JOURNAL_BYTES;
 use crate::project::{PreviewProject, ProjectError, sha256_bytes};
-use crate::project_lock::unix_timestamp_ms;
+use crate::project_lock::{resolve_project_path, unix_timestamp_ms};
+use crate::sidecar::{read_regular, replace_regular};
 
 pub const AUTOSAVE_VERSION: u32 = 1;
 pub const MAX_AUTOSAVE_INTERVAL: Duration = Duration::from_secs(30);
@@ -72,6 +73,7 @@ impl AutosaveSession {
                 max_ms: MAX_AUTOSAVE_INTERVAL.as_millis(),
             });
         }
+        let project_path = resolve_project_path(&project_path);
         let base_manifest_sha256 = current_manifest_sha256(&project_path).unwrap_or_default();
         Ok(Self {
             project_path,
@@ -141,7 +143,7 @@ pub fn write_autosave(
     })
     .to_string();
     let path = autosave_path_for(project_path);
-    write_atomic_bytes(&path, payload.as_bytes()).map_err(|source| AutosaveError::Io {
+    replace_regular(&path, payload.as_bytes()).map_err(|source| AutosaveError::Io {
         path: path.clone(),
         source,
     })?;
@@ -158,14 +160,12 @@ pub fn load_autosave(
     project_path: &Path,
 ) -> Result<(AutosaveRecord, PreviewProject), AutosaveError> {
     let path = autosave_path_for(project_path);
-    if !path.exists() {
-        return Err(AutosaveError::NotFound { path });
-    }
-    let raw = fs::read_to_string(&path).map_err(|source| AutosaveError::Io {
-        path: path.clone(),
-        source,
-    })?;
-    let value: Value = serde_json::from_str(&raw).map_err(|err| AutosaveError::Malformed {
+    let raw = match read_regular(&path, MAX_JOURNAL_BYTES) {
+        Ok(Some(raw)) => raw,
+        Ok(None) => return Err(AutosaveError::NotFound { path }),
+        Err(source) => return Err(AutosaveError::Io { path, source }),
+    };
+    let value: Value = serde_json::from_slice(&raw).map_err(|err| AutosaveError::Malformed {
         path: path.clone(),
         reason: err.to_string(),
     })?;
@@ -235,10 +235,11 @@ pub fn load_autosave(
 
 pub fn inspect_autosave(project_path: &Path) -> Result<Option<AutosaveStatus>, AutosaveError> {
     let path = autosave_path_for(project_path);
-    if !path.exists() {
-        return Ok(None);
-    }
-    let (record, _) = load_autosave(project_path)?;
+    let record = match load_autosave(project_path) {
+        Ok((record, _)) => record,
+        Err(AutosaveError::NotFound { .. }) => return Ok(None),
+        Err(error) => return Err(error),
+    };
     let current = current_manifest_sha256(project_path);
     let matches_current_manifest = current
         .as_deref()

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use isogaze_core::autosave::{AutosaveError, discard_autosave, inspect_autosave, load_autosave};
 use isogaze_core::journal::{JournalError, checkpoint_atomic};
 use isogaze_core::project::PreviewProject;
-use isogaze_core::project_lock::{LockState, ProjectLock, ProjectLockError};
+use isogaze_core::project_lock::{LockState, ProjectLock, ProjectLockError, resolve_project_path};
 use isogaze_core::relink::RelinkDecision;
 use isogaze_core::safe_open::{InputResolution, SafeOpenOptions};
 use isogaze_pipeline::{
@@ -18,6 +18,8 @@ use crate::{
 };
 
 const PROJECT_USAGE: &str = "usage: isogaze project safe-open <project.json> [--search-root <dir>]... | isogaze project recover <project.json> [--staging-root <dir>]... | isogaze project checkpoint <project.json> | isogaze project autosave <project.json> (--status | --discard | --restore <out.json>) | isogaze project relink <project.json> --input <source|mesh|case|geometry> --target <path> [--accept-changed]";
+
+const MANIFEST_CONFLICT: &str = "the project file was edited while a journaled edit waited, so it was left as it is. Run `isogaze project checkpoint` to keep the project file and drop the waiting edit";
 
 pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
     let Some((action, rest)) = args.split_first() else {
@@ -155,10 +157,19 @@ fn recover_cmd(args: &[String]) -> Result<(), CliError> {
             })
         })
         .collect();
+    let status = if !report.failures.is_empty() {
+        "incomplete"
+    } else if conflict.is_some() {
+        "conflict"
+    } else {
+        "recovered"
+    };
+    let failures: Vec<_> = report.failures.iter().map(ToString::to_string).collect();
     println!(
         "{}",
         json!({
-            "status": "recovered",
+            "status": status,
+            "failures": failures,
             "latest_sequence": report.journal.replay.latest_sequence,
             "checkpoint_sequence": report.journal.replay.checkpoint_sequence,
             "discarded_tail": discarded,
@@ -173,6 +184,18 @@ fn recover_cmd(args: &[String]) -> Result<(), CliError> {
             "warnings": report.warnings,
         })
     );
+    if let Some(error) = report.failures.into_iter().next() {
+        return Err(CliError {
+            message: failures.join("\n"),
+            ..from_durability(error)
+        });
+    }
+    if conflict.is_some() {
+        return Err(CliError {
+            code: EXIT_REFUSED,
+            message: MANIFEST_CONFLICT.into(),
+        });
+    }
     Ok(())
 }
 
@@ -215,7 +238,8 @@ fn autosave_cmd(args: &[String]) -> Result<(), CliError> {
     let Some((path, rest)) = args.split_first() else {
         return Err(CliError::invalid(PROJECT_USAGE));
     };
-    let project_path = Path::new(path);
+    let project_path = resolve_project_path(Path::new(path));
+    let project_path = project_path.as_path();
     match rest {
         [flag] if flag == "--status" => {
             let status = inspect_autosave(project_path).map_err(from_autosave)?;
