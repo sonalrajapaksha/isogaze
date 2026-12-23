@@ -62,14 +62,18 @@ mod dialogs;
 mod filter_chain;
 mod filter_forms;
 mod flow_view;
+mod inside;
 mod inspector;
 mod key_answers;
 mod macros;
 mod model_tree;
 mod persistence;
+mod picture_export;
+mod picture_view;
 mod pipeline_view;
 mod project_notices;
 mod right_drawer;
+mod scene;
 mod shown_run;
 mod slice_handle;
 mod steady_flow;
@@ -273,10 +277,14 @@ pub struct DesktopApp {
     bundled_fixtures: Vec<PathBuf>,
 
     camera: Camera,
+    camera_undo: Vec<Camera>,
     active_field: Option<(Association, String)>,
     vector_display: VectorDisplay,
     colormap: ColorTransfer,
     color_editor: color_controls::ColorEditor,
+    inside: inside::InsideView,
+    picture_view: picture_view::PictureView,
+    picture_export: picture_export::PictureExport,
     chart_panel: charts::ChartPanel,
     flow_view: flow_view::FlowView,
     steady_playback: steady_flow::SteadyPlayback,
@@ -287,7 +295,7 @@ pub struct DesktopApp {
     contours_inside: bool,
     streamlines_inside: bool,
     outline_cache: OutlineCache,
-    undeformed: Vec<(Arc<Dataset>, Arc<Dataset>)>,
+    undeformed: BTreeMap<NodeId, Arc<Dataset>>,
     fit_next_picture: bool,
     shown_run: Option<shown_run::ShownRun>,
     opening_run: Option<shown_run::OpeningRun>,
@@ -448,10 +456,14 @@ impl DesktopApp {
             bundled_fixtures,
 
             camera: Camera::default(),
+            camera_undo: Vec::new(),
             active_field: None,
             vector_display: VectorDisplay::Magnitude,
             colormap: ColorTransfer::default(),
             color_editor: color_controls::ColorEditor::default(),
+            inside: inside::InsideView::default(),
+            picture_view: picture_view::PictureView::default(),
+            picture_export: picture_export::PictureExport::default(),
             chart_panel: charts::ChartPanel::default(),
             flow_view: flow_view::FlowView::default(),
             steady_playback: steady_flow::SteadyPlayback::default(),
@@ -462,7 +474,7 @@ impl DesktopApp {
             contours_inside: true,
             streamlines_inside: true,
             outline_cache: OutlineCache::default(),
-            undeformed: Vec::new(),
+            undeformed: BTreeMap::new(),
             fit_next_picture: false,
             shown_run: None,
             opening_run: None,
@@ -832,6 +844,7 @@ impl DesktopApp {
                     self.recent_sources.push(path.clone());
                     self.replace_display_dataset(dataset.clone());
                     self.committed_outputs = None;
+                    self.undeformed.clear();
                     self.outline_cache = OutlineCache::default();
                     let keeps_view = std::mem::take(&mut self.keep_view);
                     self.fit_next_picture |= !keeps_view;
@@ -887,6 +900,7 @@ impl DesktopApp {
                 JobEvent::WorkflowCommitted {
                     project,
                     snapshot,
+                    undeformed,
                     quality,
                     time_frame,
                     ..
@@ -903,6 +917,7 @@ impl DesktopApp {
 
                     self.workflow_project = Some(project.clone());
                     self.committed_workflow = Some(snapshot.clone());
+                    self.undeformed = undeformed;
                     self.committed_quality = quality;
                     self.requested_quality = quality;
 
@@ -951,6 +966,8 @@ impl DesktopApp {
                         false,
                     ));
                 }
+                JobEvent::VolumeSampled { job_id, result } => self.receive_volume(job_id, result),
+                JobEvent::PictureSaved { job_id, result } => self.picture_saved(job_id, result),
                 JobEvent::ExportCompleted { artifacts, .. } => {
                     let count = artifacts.len();
                     self.last_export_artifacts = artifacts;
@@ -1010,6 +1027,7 @@ impl DesktopApp {
                     graph,
                     snapshot,
                     workflow,
+                    undeformed,
                     quality,
                     time_frame,
                     ..
@@ -1039,6 +1057,7 @@ impl DesktopApp {
                     self.outline.mark_committed(graph);
                     let failures = self.outline.mark_node_failures(&snapshot.output);
                     self.committed_outputs = Some(snapshot.clone());
+                    self.undeformed = undeformed;
                     self.committed_quality = quality;
                     if let Some((frame_idx, req_id)) = time_frame
                         && self.time.commit_frame(frame_idx, req_id)
@@ -1071,7 +1090,7 @@ impl DesktopApp {
                             format!("Committed rev {} ({})", snapshot.revision, quality.label())
                         } else {
                             format!(
-                                "{failures} filters failed or were skipped. See Inspector for details."
+                                "{failures} filters failed or were skipped. Select a filter to see why."
                             )
                         },
                         failures != 0,
@@ -1183,58 +1202,29 @@ impl DesktopApp {
     }
 
     fn rebuild_render_snapshot(&mut self) {
-        let filter_chain::Picture {
-            shown: Some(ds),
-            cuts,
-            layers,
-        } = self.picture()
-        else {
+        let Some(source) = self.active_dataset.clone() else {
             return;
         };
-        let color_transfer = self.resolved_color_transfer(&ds);
-        let rev = self.committed_outputs.as_ref().map_or(0, |s| s.revision);
-        let snap = RenderSnapshot::build_in_frame(
-            self.active_dataset.as_deref().and_then(dataset_bounds),
-            Arc::clone(&ds),
-            Some(&cuts),
-            rev,
-            self.committed_quality,
-            self.active_field.clone(),
-            self.vector_display,
-            color_transfer,
-            self.show_velocity_glyphs,
-        );
-        let snap = if self.cut_open {
-            snap.cut_open(&cuts)
-        } else {
-            snap
-        };
-        let snap = if self.contours_inside {
-            snap.show_contours(&cuts, &mut self.outline_cache)
-        } else {
-            snap
-        };
-        let snap = snap.show_streamlines(&cuts, &mut self.outline_cache, self.streamlines_inside);
-        let snap = filter_chain::with_layers(snap, layers);
-        let snap = filter_chain::with_outlines(snap, self.undeformed_outlines());
-        let source_generation = snap.source_generation;
-        let snap = if let Some(geometry) = self.flow_view.displayed_geometry(
+        let outputs = self
+            .committed_outputs
+            .as_ref()
+            .map(|committed| Arc::clone(&committed.output));
+        let mut look = self.scene_look();
+        let shown = filter_chain::chosen_layers(&look.outline, &source, outputs.as_deref());
+        if let Some(mesh) = &shown.shown {
+            look.colors = self.resolved_color_transfer(mesh);
+        }
+        let flow = self.flow_view.displayed_geometry(
             self.time.display_state().displayed_time,
             self.time.series(),
-            source_generation,
-        ) {
-            let cut_open = self.cut_open
-                && cuts.values().any(
-                    |output| matches!(output, ExecutionOutput::Slice(slice) if !slice.is_empty()),
-                );
-            snap.with_temporal_flow(
-                Arc::new(geometry),
-                &mut self.outline_cache,
-                self.streamlines_inside && !cut_open,
-            )
-        } else {
-            snap
+            source.source_generation,
+        );
+        let Some(snap) = look.build(&source, shown, flow, &mut self.outline_cache) else {
+            return;
         };
+        let snap = filter_chain::with_outlines(snap, self.undeformed_outlines());
+        let snap = self.show_inside(snap);
+        let snap = self.picture_view.finish(snap);
         self.active_field = snap.active_field.clone();
         self.render_snapshot = Some(snap);
         self.last_pick = None;
@@ -1517,6 +1507,7 @@ impl DesktopApp {
             PaletteCommand::SaveProject => self.trigger_save_project(),
             PaletteCommand::ReopenProject => self.trigger_reopen_project(),
             PaletteCommand::ExportExact => self.trigger_exact_export(),
+            PaletteCommand::OpenMacros => self.toggle_macros(),
             PaletteCommand::AddSurfaceFilter => self.add_default_filter("surface"),
             PaletteCommand::AddSliceFilter => self.add_default_filter("slice"),
             PaletteCommand::AddClipFilter => self.add_default_filter("clip"),
@@ -1582,8 +1573,7 @@ impl DesktopApp {
                 self.jobs.request_cancel();
             }
             PaletteCommand::UndoGraph => {
-                self.outline.undo();
-                self.rebuild_render_snapshot();
+                self.perform_undo();
             }
             PaletteCommand::RedoGraph => {
                 self.outline.redo();
@@ -2384,6 +2374,7 @@ struct PendingUiActions {
     open_modal: bool,
     cancel_job: bool,
     reset_camera: bool,
+    focus_world_point: Option<[f64; 3]>,
     pick_position: Option<[f32; 2]>,
     view_pixels: Option<[usize; 2]>,
     camera_moving: bool,
@@ -2430,6 +2421,8 @@ struct DesktopTabViewer<'a> {
     vector_display: &'a mut VectorDisplay,
     colormap: &'a mut ColorTransfer,
     color_editor: &'a mut color_controls::ColorEditor,
+    inside: &'a inside::InsideView,
+    picture_view: &'a picture_view::PictureView,
     chart_panel: &'a mut charts::ChartPanel,
     flow_view: &'a mut flow_view::FlowView,
     steady_playback: &'a mut steady_flow::SteadyPlayback,
@@ -2534,6 +2527,9 @@ impl eframe::App for DesktopApp {
         self.handle_dropped_files(&ctx);
         self.poll_native_open();
         self.poll_job_events();
+        self.settle_volume();
+        self.settle_picture();
+        self.ui_picture_export(&ctx);
         self.poll_color_range(&ctx);
         self.tick_autosave(now);
         self.watch_projects(&ctx);
@@ -2563,6 +2559,7 @@ impl eframe::App for DesktopApp {
         let mut actions = PendingUiActions::default();
 
         {
+            let view_texture = self.picture_view.shown().or(self.viewport_raster.shown);
             let mut viewer = DesktopTabViewer {
                 catalog: &mut self.catalog,
                 multiblock_browser: &mut self.multiblock_browser,
@@ -2609,7 +2606,9 @@ impl eframe::App for DesktopApp {
                 viewport_background: &mut self.viewport_background,
                 cut_open: &mut self.cut_open,
                 render_snapshot: self.render_snapshot.as_ref(),
-                texture: self.viewport_raster.shown,
+                texture: view_texture,
+                inside: &self.inside,
+                picture_view: &self.picture_view,
                 last_pick: &mut self.last_pick,
                 focus_marker: &mut self.focus_marker,
                 slice_drag: &mut self.slice_drag,
@@ -2635,9 +2634,11 @@ impl eframe::App for DesktopApp {
                             crate::design::Theme::Light
                         };
                         let mut dock_style = theme.dock_style(ui.style());
-                        let clean_two_pane = self.layout_preset == LayoutPreset::Workstation
-                            && self.dock_state.iter_all_tabs().count() == 2;
-                        if clean_two_pane {
+                        let all_leaves_single = self.layout_preset == LayoutPreset::Workstation
+                            && self.dock_state.iter_all_nodes().all(|(_, node)| {
+                                node.get_leaf().is_none_or(|leaf| leaf.tabs.len() <= 1)
+                            });
+                        if all_leaves_single {
                             dock_style.tab_bar.height = 0.0;
                             dock_style.tab_bar.hline_color = egui::Color32::TRANSPARENT;
                         }
@@ -2691,6 +2692,9 @@ impl eframe::App for DesktopApp {
         {
             self.camera.reset_to_bounds(snap.radius);
             self.render_dirty = true;
+        }
+        if let Some(world) = actions.focus_world_point {
+            self.focus_camera_on_point(world);
         }
         if let Some(pixels) = actions.view_pixels
             && self.viewport_raster.physical_size != pixels

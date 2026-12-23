@@ -11,6 +11,36 @@ use crate::design::{
 use crate::render::field_unit;
 
 const DRAG_STEPS: f64 = 200.0;
+pub(crate) const FORM_LABEL_W: f32 = 76.0;
+
+pub(crate) fn form_row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui, f32)) {
+    ui.horizontal(|ui| {
+        let label_w = FORM_LABEL_W.min((ui.available_width() * 0.36).max(58.0));
+        ui.allocate_ui_with_layout(
+            egui::vec2(label_w, Metrics::CONTROL),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.add(egui::Label::new(label).truncate());
+            },
+        );
+        let field_w = (ui.available_width() - 2.0).max(72.0);
+        add(ui, field_w);
+    });
+}
+
+pub(crate) fn editable_number_scope<R>(
+    ui: &mut egui::Ui,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    let palette = panel_palette(ui);
+    ui.scope(|ui| {
+        let inactive = &mut ui.visuals_mut().widgets.inactive;
+        inactive.weak_bg_fill = palette.field;
+        inactive.bg_fill = palette.field;
+        inactive.bg_stroke = egui::Stroke::new(1.0, palette.divider);
+        add(ui)
+    })
+}
 
 impl DesktopTabViewer<'_> {
     pub(super) fn ui_model_tree_and_properties(&mut self, ui: &mut egui::Ui) {
@@ -29,14 +59,19 @@ impl DesktopTabViewer<'_> {
         ui.horizontal(|ui| {
             emphasis_label(ui, "Model", Metrics::SECTION);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let run_kind = if dirty {
-                    ControlKind::Primary
+                let (run_label, run_kind) = if dirty {
+                    ("Run", ControlKind::Primary)
                 } else {
-                    ControlKind::Quiet
+                    ("Up to date", ControlKind::Quiet)
                 };
-                if ui_control(ui, "Run", run_kind, ready)
+                if ui_control(ui, run_label, run_kind, ready)
                     .on_hover_text(format!(
-                        "Run pipeline ({})",
+                        "{} ({})",
+                        if dirty {
+                            "Run updated filters"
+                        } else {
+                            "Pipeline is up to date — click to run again"
+                        },
                         crate::design::display_shortcut(&ctx, "Ctrl/Cmd+Enter")
                     ))
                     .clicked()
@@ -72,7 +107,7 @@ impl DesktopTabViewer<'_> {
         let mut to_reorder: Option<(NodeId, isize)> = None;
         let mut to_show: Option<(NodeId, bool)> = None;
 
-        let tree_max_h = (ui.available_height() * 0.34).clamp(110.0, 240.0);
+        let tree_max_h = (ui.available_height() * 0.34).clamp(96.0, 240.0);
         egui::ScrollArea::vertical()
             .id_salt("model_tree_scroll")
             .max_height(tree_max_h)
@@ -85,17 +120,36 @@ impl DesktopTabViewer<'_> {
                 }
                 for row in &outline_rows {
                     let is_selected = Some(row.node.id) == selected;
-                    let drawn = gives_dataset(&row.node.operation);
+                    let is_source = row.node.inputs.is_empty();
                     let status = self.outline.node_status(row.node.id);
+                    let failed = matches!(status, NodeStatus::Failed | NodeStatus::Skipped);
+                    let drawn = gives_dataset(&row.node.operation) && !failed;
                     let title = wording::clean_node_label(
                         &row.node,
                         &nodes_snapshot,
                         source_name.as_deref(),
                     );
-                    let tooltip = wording::clean_node_tooltip(
-                        &row.node,
-                        self.active_dataset.map(Arc::as_ref),
+                    let failure = self
+                        .committed_outputs
+                        .and_then(|snapshot| snapshot.output.get(&row.node.id))
+                        .and_then(ExecutionOutput::failure)
+                        .filter(|_| failed);
+                    let tooltip = failure.map_or_else(
+                        || {
+                            wording::clean_node_tooltip(
+                                &row.node,
+                                self.active_dataset.map(Arc::as_ref),
+                            )
+                        },
+                        |failure| failure.reason.clone(),
                     );
+                    let siblings: Vec<NodeId> = nodes_snapshot
+                        .iter()
+                        .filter(|node| node.inputs == row.node.inputs)
+                        .map(|node| node.id)
+                        .collect();
+                    let can_up = !is_source && siblings.first() != Some(&row.node.id);
+                    let can_down = !is_source && siblings.last() != Some(&row.node.id);
 
                     let row_h = 26.0;
                     let avail_w = ui.available_width().max(120.0);
@@ -162,20 +216,21 @@ impl DesktopTabViewer<'_> {
                         }
                     }
 
+                    let menu_w = if !is_source { 22.0 } else { 0.0 };
                     let indent = (row.depth.min(4) as f32) * 14.0;
                     let text_left = eye_rect.right() + 6.0 + indent;
                     let status_text = match status {
                         NodeStatus::Committed => None,
                         _ => Some(wording::node_status_label(status)),
                     };
-                    let status_w = if status_text.is_some() { 76.0 } else { 0.0 };
+                    let status_w = if status_text.is_some() { 72.0 } else { 0.0 };
                     let text_color = if !drawn || row.visible {
                         palette.ink
                     } else {
                         palette.secondary
                     };
                     let font = egui::TextStyle::Body.resolve(ui.style());
-                    let max_text_w = (rect.right() - status_w - text_left - 6.0).max(24.0);
+                    let max_text_w = (rect.right() - menu_w - status_w - text_left - 6.0).max(24.0);
                     let clipped = ui
                         .painter()
                         .layout(title.clone(), font, text_color, max_text_w);
@@ -194,7 +249,7 @@ impl DesktopTabViewer<'_> {
                         };
                         let small_font = egui::TextStyle::Small.resolve(ui.style());
                         ui.painter().text(
-                            egui::pos2(rect.right() - 6.0, rect.center().y),
+                            egui::pos2(rect.right() - menu_w - 6.0, rect.center().y),
                             egui::Align2::RIGHT_CENTER,
                             badge,
                             small_font,
@@ -202,47 +257,82 @@ impl DesktopTabViewer<'_> {
                         );
                     }
 
-                    label_accesskit_node(&ctx, row_resp.id, &title);
-                    if row_resp.on_hover_text(tooltip).clicked() && !eye_clicked {
+                    let mut menu_clicked = false;
+                    if !is_source {
+                        let menu_rect = egui::Rect::from_min_size(
+                            egui::pos2(rect.right() - 22.0, rect.top() + 3.0),
+                            egui::vec2(20.0, 20.0),
+                        );
+                        let mut child =
+                            ui.new_child(egui::UiBuilder::new().max_rect(menu_rect).layout(
+                                egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+                            ));
+                        let menu_resp = child
+                            .menu_button("...", |ui| {
+                                if ui
+                                    .add_enabled(can_up, egui::Button::new("Move up"))
+                                    .clicked()
+                                {
+                                    to_reorder = Some((row.node.id, -1));
+                                    ui.close();
+                                }
+                                if ui
+                                    .add_enabled(can_down, egui::Button::new("Move down"))
+                                    .clicked()
+                                {
+                                    to_reorder = Some((row.node.id, 1));
+                                    ui.close();
+                                }
+                                ui.separator();
+                                if ui.button("Remove").clicked() {
+                                    to_remove = Some(row.node.id);
+                                    ui.close();
+                                }
+                            })
+                            .response;
+                        label_accesskit_node(&ctx, menu_resp.id, &format!("Actions for {title}"));
+                        menu_clicked = menu_resp.clicked();
+                    }
+
+                    let _ = row_resp.context_menu(|ui| {
+                        if drawn {
+                            let label = if row.visible { "Hide" } else { "Show" };
+                            if ui.button(label).clicked() {
+                                to_show = Some((row.node.id, !row.visible));
+                                ui.close();
+                            }
+                        }
+                        if !is_source {
+                            if ui
+                                .add_enabled(can_up, egui::Button::new("Move up"))
+                                .clicked()
+                            {
+                                to_reorder = Some((row.node.id, -1));
+                                ui.close();
+                            }
+                            if ui
+                                .add_enabled(can_down, egui::Button::new("Move down"))
+                                .clicked()
+                            {
+                                to_reorder = Some((row.node.id, 1));
+                                ui.close();
+                            }
+                            ui.separator();
+                            if ui.button("Remove").clicked() {
+                                to_remove = Some(row.node.id);
+                                ui.close();
+                            }
+                        }
+                    });
+
+                    let label = status_text
+                        .map_or_else(|| title.clone(), |status| format!("{title}, {status}"));
+                    label_accesskit_node(&ctx, row_resp.id, &label);
+                    if row_resp.on_hover_text(tooltip).clicked() && !eye_clicked && !menu_clicked {
                         to_select = Some(row.node.id);
                     }
                 }
             });
-
-        if let Some(row) = selected.and_then(|id| outline_rows.iter().find(|r| r.node.id == id))
-            && !row.node.inputs.is_empty()
-        {
-            let id = row.node.id;
-            let siblings: Vec<NodeId> = nodes_snapshot
-                .iter()
-                .filter(|node| node.inputs == row.node.inputs)
-                .map(|node| node.id)
-                .collect();
-            ui.horizontal(|ui| {
-                if ui_control(ui, "Up", ControlKind::Quiet, siblings.first() != Some(&id))
-                    .on_hover_text("Move filter up")
-                    .clicked()
-                {
-                    to_reorder = Some((id, -1));
-                }
-                if ui_control(ui, "Down", ControlKind::Quiet, siblings.last() != Some(&id))
-                    .on_hover_text("Move filter down")
-                    .clicked()
-                {
-                    to_reorder = Some((id, 1));
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui_control(ui, "Remove", ControlKind::Quiet, true)
-                        .on_hover_text(
-                            "Remove this filter; downstream filters connect to its input",
-                        )
-                        .clicked()
-                    {
-                        to_remove = Some(id);
-                    }
-                });
-            });
-        }
 
         if let Some(id) = to_select {
             self.outline.select_node(id);
@@ -297,6 +387,18 @@ impl DesktopTabViewer<'_> {
             });
         });
 
+        if let Some(node) = self.outline.selected_node_ref()
+            && matches!(
+                self.outline.node_status(node.id),
+                NodeStatus::Failed | NodeStatus::Skipped
+            )
+            && let Some(failure) = self
+                .committed_outputs
+                .and_then(|snapshot| snapshot.output.get(&node.id))
+                .and_then(ExecutionOutput::failure)
+        {
+            ui.label(&failure.reason);
+        }
         ui.add_space(Metrics::UNIT);
 
         egui::ScrollArea::vertical()
@@ -356,16 +458,17 @@ impl DesktopTabViewer<'_> {
                     .render_snapshot
                     .map(|s| s.dataset.as_ref())
                     .or(self.active_dataset.map(Arc::as_ref));
-                ui_scalar_field_picker(
-                    ui,
-                    "slice_field_combo",
-                    "Field",
-                    field,
-                    ds,
-                    Association::Point,
-                );
-                ui.horizontal(|ui| {
-                    ui.label("Axis");
+                if !field.is_empty() {
+                    ui_scalar_field_picker(
+                        ui,
+                        "slice_field_combo",
+                        "Field",
+                        field,
+                        ds,
+                        Association::Point,
+                    );
+                }
+                form_row(ui, "Axis", |ui, _| {
                     for (label, axis) in [
                         ("X", [1.0, 0.0, 0.0]),
                         ("Y", [0.0, 1.0, 0.0]),
@@ -392,31 +495,40 @@ impl DesktopTabViewer<'_> {
                         }
                     }
                 });
-                ui.horizontal(|ui| {
-                    let lbl = ui.label("Offset (m)");
+                form_row(ui, "Offset (m)", |ui, field_w| {
                     let size = self
                         .render_snapshot
                         .map_or(10.0, |snapshot| f64::from(snapshot.radius));
-                    ui.add(egui::DragValue::new(offset).speed(size / DRAG_STEPS))
-                        .labelled_by(lbl.id);
+                    editable_number_scope(ui, |ui| {
+                        ui.add_sized(
+                            [field_w, Metrics::CONTROL],
+                            egui::DragValue::new(offset).speed(size / DRAG_STEPS),
+                        );
+                    });
                 });
                 ui.collapsing("Plane normal", |ui| {
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            egui::DragValue::new(&mut normal[0])
-                                .speed(0.05)
-                                .prefix("X "),
-                        );
-                        ui.add(
-                            egui::DragValue::new(&mut normal[1])
-                                .speed(0.05)
-                                .prefix("Y "),
-                        );
-                        ui.add(
-                            egui::DragValue::new(&mut normal[2])
-                                .speed(0.05)
-                                .prefix("Z "),
-                        );
+                    editable_number_scope(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let each_w = ((ui.available_width() - 12.0) / 3.0).max(52.0);
+                            ui.add_sized(
+                                [each_w, Metrics::CONTROL],
+                                egui::DragValue::new(&mut normal[0])
+                                    .speed(0.05)
+                                    .prefix("X "),
+                            );
+                            ui.add_sized(
+                                [each_w, Metrics::CONTROL],
+                                egui::DragValue::new(&mut normal[1])
+                                    .speed(0.05)
+                                    .prefix("Y "),
+                            );
+                            ui.add_sized(
+                                [each_w, Metrics::CONTROL],
+                                egui::DragValue::new(&mut normal[2])
+                                    .speed(0.05)
+                                    .prefix("Z "),
+                            );
+                        });
                     });
                 });
                 ui.scope(|ui| {
@@ -456,11 +568,14 @@ impl DesktopTabViewer<'_> {
                     Some(u) => format!("Value ({u})"),
                     None => "Value".to_owned(),
                 };
-                ui.horizontal(|ui| {
-                    let lbl = ui.label(&iso_label);
+                form_row(ui, &iso_label, |ui, field_w| {
                     let step = range.map_or(value.abs(), |[low, high]| high - low) / DRAG_STEPS;
-                    ui.add(egui::DragValue::new(value).speed(if step > 0.0 { step } else { 0.5 }))
-                        .labelled_by(lbl.id);
+                    editable_number_scope(ui, |ui| {
+                        ui.add_sized(
+                            [field_w, Metrics::CONTROL],
+                            egui::DragValue::new(value).speed(if step > 0.0 { step } else { 0.5 }),
+                        );
+                    });
                 });
                 if let Some([low, high]) = range {
                     ui.weak(format!(
@@ -488,14 +603,29 @@ impl DesktopTabViewer<'_> {
                     Association::Cell,
                 );
                 let unit = field_unit(field);
-                ui.horizontal(|ui| {
-                    ui.label("Min");
-                    ui.add(egui::DragValue::new(minimum).speed(0.5));
-                    ui.label("Max");
-                    ui.add(egui::DragValue::new(maximum).speed(0.5));
-                    if let Some(u) = unit {
-                        ui.weak(u);
-                    }
+                let min_label = match unit {
+                    Some(u) => format!("Min ({u})"),
+                    None => "Min".to_owned(),
+                };
+                let max_label = match unit {
+                    Some(u) => format!("Max ({u})"),
+                    None => "Max".to_owned(),
+                };
+                form_row(ui, &min_label, |ui, field_w| {
+                    editable_number_scope(ui, |ui| {
+                        ui.add_sized(
+                            [field_w, Metrics::CONTROL],
+                            egui::DragValue::new(minimum).speed(0.5),
+                        );
+                    });
+                });
+                form_row(ui, &max_label, |ui, field_w| {
+                    editable_number_scope(ui, |ui| {
+                        ui.add_sized(
+                            [field_w, Metrics::CONTROL],
+                            egui::DragValue::new(maximum).speed(0.5),
+                        );
+                    });
                 });
             }
             Operation::Streamlines {
@@ -517,15 +647,26 @@ impl DesktopTabViewer<'_> {
                 super::streamlines::settings(ui, mesh, association, field, seeds, options);
                 ui.add_space(Metrics::UNIT);
                 self.ui_steady_playback(ui);
+                self.ui_temporal_flow(ui);
             }
             Operation::Probe { point } => {
-                ui.horizontal(|ui| {
-                    ui.label("Position (m)");
-                });
-                ui.horizontal(|ui| {
-                    ui.add(egui::DragValue::new(&mut point[0]).speed(0.05).prefix("X "));
-                    ui.add(egui::DragValue::new(&mut point[1]).speed(0.05).prefix("Y "));
-                    ui.add(egui::DragValue::new(&mut point[2]).speed(0.05).prefix("Z "));
+                ui.label("Position (m)");
+                editable_number_scope(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let each_w = ((ui.available_width() - 12.0) / 3.0).max(52.0);
+                        ui.add_sized(
+                            [each_w, Metrics::CONTROL],
+                            egui::DragValue::new(&mut point[0]).speed(0.05).prefix("X "),
+                        );
+                        ui.add_sized(
+                            [each_w, Metrics::CONTROL],
+                            egui::DragValue::new(&mut point[1]).speed(0.05).prefix("Y "),
+                        );
+                        ui.add_sized(
+                            [each_w, Metrics::CONTROL],
+                            egui::DragValue::new(&mut point[2]).speed(0.05).prefix("Z "),
+                        );
+                    });
                 });
                 if let Some(pick) = self.last_pick.as_ref()
                     && ui_control(ui, "Use picked point", ControlKind::Quiet, true).clicked()
@@ -579,27 +720,6 @@ impl DesktopTabViewer<'_> {
         }
 
         if !is_source {
-            ui.add_space(Metrics::UNIT);
-            ui.horizontal(|ui| {
-                let dirty = self.outline.is_draft_dirty();
-                if ui_control(
-                    ui,
-                    "Run",
-                    if dirty {
-                        ControlKind::Primary
-                    } else {
-                        ControlKind::Quiet
-                    },
-                    true,
-                )
-                .clicked()
-                {
-                    self.actions.run_quality = Some(RenderQuality::Exact);
-                }
-                if ui_control(ui, "Preview", ControlKind::Quiet, true).clicked() {
-                    self.actions.run_quality = Some(RenderQuality::Preview);
-                }
-            });
             ui.add_space(Metrics::GAP);
             ui.collapsing("Color", |ui| {
                 self.ui_properties_color_section(ui, ctx);
@@ -626,10 +746,9 @@ impl DesktopTabViewer<'_> {
             let avail_w = ui.available_width().max(120.0);
             let (rect, resp) =
                 ui.allocate_exact_size(egui::vec2(avail_w, 24.0), egui::Sense::click());
-            let marked = self
-                .focus_marker
-                .as_ref()
-                .is_some_and(|m| Some(m.position) == answer.location && m.label == answer.label);
+            let marked = self.focus_marker.as_ref().is_some_and(|m| {
+                Some(m.position) == answer.location && m.label.starts_with(&answer.label)
+            });
             if marked {
                 ui.painter().rect_filled(rect, 3.0, palette.selected);
             } else if resp.hovered() {
@@ -667,6 +786,7 @@ impl DesktopTabViewer<'_> {
                         position: pos,
                         label: format!("{}: {}", answer.label, answer.value_text),
                     });
+                    self.actions.focus_world_point = Some(pos);
                 }
                 if self.active_field.as_ref() != Some(&answer.field_binding) {
                     *self.active_field = Some(answer.field_binding);
@@ -702,18 +822,15 @@ impl DesktopTabViewer<'_> {
             .find(|(choice, _)| *choice == current)
             .map_or_else(|| "Missing".to_owned(), |(_, name)| name.clone());
         let mut chosen = current;
-        ui.horizontal(|ui| {
-            let label = ui.label("Input");
+        form_row(ui, "Input", |ui, field_w| {
             egui::ComboBox::from_id_salt("filter_input")
-                .width((ui.available_width() - 4.0).max(110.0))
+                .width(field_w)
                 .selected_text(shown)
                 .show_ui(ui, |ui| {
                     for (choice, name) in &choices {
                         ui.selectable_value(&mut chosen, *choice, name);
                     }
-                })
-                .response
-                .labelled_by(label.id);
+                });
         });
         if chosen != current
             && let Err(error) = self.outline.set_input(id, chosen)
@@ -838,6 +955,19 @@ impl DesktopTabViewer<'_> {
             for (node_id, output) in snap.output.iter() {
                 let name = wording::node_label_by_id(*node_id, all_nodes, source_name);
                 match output {
+                    ExecutionOutput::Failed(failure) => {
+                        let status = if failure.upstream.is_some() {
+                            "Skipped"
+                        } else {
+                            "Failed"
+                        };
+                        let color = if failure.upstream.is_some() {
+                            palette.secondary
+                        } else {
+                            palette.fault
+                        };
+                        ui.colored_label(color, format!("{name} · {status} · {}", failure.reason));
+                    }
                     ExecutionOutput::Source(ds) => {
                         ui.weak(format!("{name}: {} cells", ds.cells.types.len()));
                     }
@@ -876,9 +1006,6 @@ impl DesktopTabViewer<'_> {
                     ExecutionOutput::Probe(p) => {
                         ui.weak(format!("{name}: {} fields sampled", p.fields.len()));
                     }
-                    ExecutionOutput::Failed(failure) => {
-                        ui.colored_label(palette.fault, format!("{name}: {}", failure.reason));
-                    }
                 }
             }
         }
@@ -901,26 +1028,25 @@ fn ui_scalar_field_picker(
                 .collect()
         })
         .unwrap_or_default();
-    ui.horizontal(|ui| {
-        let lbl = ui.label(label_text);
+    form_row(ui, label_text, |ui, field_w| {
         if candidates.is_empty() {
-            ui.text_edit_singleline(field).labelled_by(lbl.id);
+            ui.add_sized(
+                [field_w, Metrics::CONTROL],
+                egui::TextEdit::singleline(field),
+            );
         } else {
             let selected_text = wording::field_display_name(field);
             egui::ComboBox::from_id_salt(id_salt)
-                .width((ui.available_width() - 4.0).max(110.0))
+                .width(field_w)
                 .selected_text(selected_text)
                 .show_ui(ui, |ui| {
                     for candidate in candidates {
                         let shown = wording::field_display_name(&candidate.name);
-                        let resp = ui
+                        let _ = ui
                             .selectable_value(field, candidate.name.clone(), shown)
                             .on_hover_text(wording::field_tooltip(candidate));
-                        let _ = resp;
                     }
-                })
-                .response
-                .labelled_by(lbl.id);
+                });
         }
     });
 }

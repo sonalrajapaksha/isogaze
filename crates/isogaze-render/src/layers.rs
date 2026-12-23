@@ -127,6 +127,7 @@ impl RenderSnapshot {
             }
         };
         let mut snapshot = Arc::unwrap_or_clone(self);
+        snapshot.smooth_normals = None;
         let layer = snapshot.layers.len() as u32 + 1;
         let opacity = (style.opacity * 255.0).round() as u8;
         let request = MeshRequest {

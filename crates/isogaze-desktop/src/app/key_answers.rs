@@ -176,10 +176,10 @@ pub(crate) fn summarize_dataset(
         let drop = ext.max - ext.min;
         if drop > 0.0 {
             answers.push(KeyAnswer {
-                label: "Pressure drop".to_owned(),
+                label: "Pressure range".to_owned(),
                 value_text: wording::format_with_unit(drop, unit),
                 exact_tooltip: format!(
-                    "Range: {} to {}\nDrop: {}{}",
+                    "Range: {} to {}\nSpread (max − min): {}{}",
                     wording::format_exact_with_unit(ext.min, unit),
                     wording::format_exact_with_unit(ext.max, unit),
                     wording::format_exact_with_unit(drop, unit),
@@ -275,4 +275,69 @@ pub(crate) fn summarize_dataset(
     }
 
     answers
+}
+
+impl super::DesktopApp {
+    pub(super) fn can_undo(&self) -> bool {
+        self.outline.can_undo() || !self.camera_undo.is_empty()
+    }
+
+    pub(super) fn perform_undo(&mut self) {
+        if let Some(previous) = self.camera_undo.pop() {
+            self.camera = previous;
+            self.render_dirty = true;
+            return;
+        }
+        self.outline.undo();
+        self.rebuild_render_snapshot();
+    }
+
+    pub(super) fn focus_camera_on_point(&mut self, world: [f64; 3]) {
+        let Some(snapshot) = self.render_snapshot.as_ref() else {
+            return;
+        };
+        let Some(bounds) = crate::render::dataset_bounds(&snapshot.dataset) else {
+            return;
+        };
+        let rel = [
+            (world[0] - bounds.centroid[0]) as f32,
+            (world[1] - bounds.centroid[1]) as f32,
+            (world[2] - bounds.centroid[2]) as f32,
+        ];
+        let horiz = (rel[0] * rel[0] + rel[1] * rel[1]).sqrt();
+        let dist = (horiz * horiz + rel[2] * rel[2]).sqrt();
+        if dist <= 1e-6 {
+            return;
+        }
+        let eye_dir = [
+            self.camera.pitch.cos() * self.camera.yaw.cos(),
+            self.camera.pitch.cos() * self.camera.yaw.sin(),
+            self.camera.pitch.sin(),
+        ];
+        let facing = (rel[0] * eye_dir[0] + rel[1] * eye_dir[1] + rel[2] * eye_dir[2]) / dist;
+        let size = [
+            self.viewport_raster.physical_size[0].max(1) as f32,
+            self.viewport_raster.physical_size[1].max(1) as f32,
+        ];
+        let projected = crate::render::world_projection(&self.camera, snapshot, size)(world);
+        let in_frame = projected.is_some_and(|[x, y]| {
+            x >= size[0] * 0.08 && x <= size[0] * 0.92 && y >= size[1] * 0.08 && y <= size[1] * 0.92
+        });
+        if facing >= 0.25 && in_frame {
+            return;
+        }
+        self.camera_undo.push(self.camera);
+        if self.camera_undo.len() > 16 {
+            self.camera_undo.remove(0);
+        }
+        self.camera.yaw = rel[1].atan2(rel[0]);
+        let raw_pitch = rel[2].atan2(horiz.max(1e-6)).clamp(-1.2, 1.2);
+        self.camera.pitch = if raw_pitch.abs() < 0.28 {
+            0.38
+        } else {
+            raw_pitch
+        };
+        self.camera.distance = self.camera.distance.max(snapshot.radius * 2.2);
+        self.render_dirty = true;
+    }
 }

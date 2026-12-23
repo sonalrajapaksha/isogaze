@@ -1,0 +1,55 @@
+# ADR 0007. Drawing with the graphics card
+
+Accepted for the ParaView parity work on 24 December 2026 from tests and measurements on an Apple M2 with 8 GB of memory.
+
+## Decision
+
+The crate `isogaze-render` draws the 3D view with `wgpu` 30.0.2. The same version is already in the tree through `eframe`, so the desktop shares its device. The crate has no window. The desktop and the command line use the same code, and a picture from the command line needs no display.
+
+The software path stays. It draws the same scene on the processor, takes over when no device is usable or a device is lost, and gives the tests a second answer. The view and the command line name the path in use.
+
+| Subject | Choice | Reason and limit |
+| --- | --- | --- |
+| Overlapping see-through surfaces | Depth peeling with 8 layers, 4 while the camera moves | The order is correct for each pixel, also where surfaces cross. Layers after the eighth are left out. Weighted blending needs one pass, but its colors depend on the depth range |
+| Volume | Values on a regular grid of at most 240 samples a side, drawn by ray marching between the peeled layers | It works for every solid cell that the app opens. It is an approximation, and the view states the grid size |
+| Corners and shadows on the card | Occlusion from the depth of the picture, and a 2048 × 2048 shadow map with a light that moves for each sample | Fast and close to the traced picture. Occlusion does not know what is outside the picture. See-through surfaces neither cast nor receive shadows |
+| Still picture | A path on the processor with a bounding-volume tree | Exact shadows and occlusion for the triangles in the view, no need for ray-tracing hardware. Up to 64 layers |
+| Huge models | Outer faces only, prepared once and kept on the card | No simplification while the camera moves. The measurements below did not call for it |
+| Pictures larger than 1536 pixels | Tiles with one shared projection | Screen-space occlusion would leave seams, so such a picture is ray traced when occlusion is on |
+
+## Measured frame times
+
+`cargo run --release -p isogaze-render --example frame_times -- <solid|shell> <millions>` makes a curved block of hexahedra or a curved sheet of quadrilaterals. It draws at 1920 × 1080 with one sample, turns the camera 60 times, and waits for the card after each frame. The time includes the wait and excludes the window. Measured once on 24 December 2026 on an Apple M2 with 8 GB, while other builds used the computer.
+
+| Model | Triangles drawn | Prepare once | First frame | Surface, median and slowest | Surface and edges, median | Processor, surface | Most memory |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1.0 million hexahedra | 120,000 | 157 ms | 13 ms | 1.1 and 3.1 ms | 1.4 ms | 7 ms | 0.4 GB |
+| 5.0 million hexahedra | 350,892 | 1,907 ms | 24 ms | 2.2 and 6.9 ms | 2.9 ms | 12 ms | 1.9 GB |
+| 1.0 million quadrilaterals | 2,000,000 | 220 ms | 112 ms | 9.7 and 11.1 ms | 10.2 ms | 67 ms | 0.7 GB |
+| 5.0 million quadrilaterals | 9,999,392 | 1,371 ms | 1,046 ms | 45.7 and 52.7 ms | 45.8 ms | 208 ms | 3.2 GB |
+
+The number of outer triangles sets the frame time, not the number of cells. The 5 million cell sheet runs at about 22 frames a second, which is below the 60 that a smooth view needs. "Prepare once" runs on the window thread, so the window waits that long when a field or a filter changes on such a model.
+
+## Dependencies
+
+All were already in `Cargo.lock`. `isogaze-render` now names them directly.
+
+| Crate | License | Use |
+| --- | --- | --- |
+| `wgpu` | MIT or Apache-2.0 | Metal, Vulkan and Direct3D 12 from one source |
+| `bytemuck` | Zlib, Apache-2.0 or MIT | Checked views of plain data for upload |
+| `pollster` | Apache-2.0 or MIT | Waits for the device without an async runtime |
+| `png` | MIT or Apache-2.0 | Picture files |
+| `weezl` | MIT or Apache-2.0 | LZW compression for GIF |
+| `skrifa` | MIT or Apache-2.0 | Outlines of letters in exported pictures |
+| `epaint_default_fonts` | MIT or Apache-2.0, fonts under OFL-1.1 and Ubuntu-font-1.0 | The Hack font that the desktop already carries |
+
+Pictures use only the Hack font from that crate. Hack is under MIT and the Bitstream Vera license.
+
+`ffmpeg` is not a dependency. MP4 export runs the program when the user has installed it. It is a separate process that receives pixels and is neither linked nor bundled.
+
+## Consequences
+
+- The tests compare both paths and skip with a message on a computer without a device. They ran on Metal only. Vulkan and Direct3D 12 are untested.
+- Prepared triangles take 74 bytes each in memory and a similar amount on the card. A scene that does not fit in one buffer of the card goes to the software path.
+- ParaView draws in parallel on many computers, compresses levels of detail and has path-traced materials. This decision covers none of these.

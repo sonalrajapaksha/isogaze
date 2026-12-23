@@ -77,7 +77,8 @@ impl DesktopApp {
             .title_bar(false)
             .collapsible(false)
             .resizable(false)
-            .default_width(370.0)
+            .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 52.0))
+            .default_width(340.0)
             .show(ctx, |ui| {
                 let colors = crate::design::Palette::for_ui(ui);
                 ui.horizontal(|ui| {

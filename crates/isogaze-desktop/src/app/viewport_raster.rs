@@ -121,14 +121,14 @@ impl Default for ViewportRaster {
 }
 
 impl ViewportRaster {
-    fn sharpening_due(&self) -> Option<Duration> {
+    pub(super) fn sharpening_due(&self) -> Option<Duration> {
         self.last_motion
             .map(|motion| SHARPEN_AFTER.saturating_sub(motion.elapsed()))
             .filter(|until| !until.is_zero())
     }
 }
 
-fn cap_pixels([width, height]: [usize; 2]) -> [usize; 2] {
+pub(super) fn cap_pixels([width, height]: [usize; 2]) -> [usize; 2] {
     let width = width.clamp(1, MAX_PIXELS);
     let height = height.clamp(1, MAX_PIXELS);
     if width.saturating_mul(height) <= MAX_PIXELS {
@@ -158,6 +158,7 @@ impl DesktopApp {
         if self.viewport_raster.gpu.is_none() {
             self.draw_viewport_texture(ctx, false);
         }
+        self.trace_view(ctx);
     }
 
     pub(super) fn pick_viewport(&mut self, ctx: &egui::Context, position: [f32; 2]) {
@@ -197,13 +198,15 @@ impl DesktopApp {
         self.wgpu_available = false;
     }
 
-    fn view_style(&self, theme: egui::Theme, moving: bool) -> ViewStyle {
+    pub(super) fn view_style(&self, theme: egui::Theme, moving: bool) -> ViewStyle {
         let design_theme = match theme {
             egui::Theme::Dark => crate::design::Theme::Dark,
             egui::Theme::Light => crate::design::Theme::Light,
         };
         ViewStyle {
             representation: self.representation,
+            opacity: self.inside.whole,
+            lighting: self.picture_view.lighting,
             background: self.viewport_background.rgba(design_theme),
             moving,
             ..ViewStyle::default()

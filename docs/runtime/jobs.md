@@ -14,3 +14,5 @@ Use bounded I/O and work-stealing CPU pools, admission by estimated peak, explic
 Cancellation and output commit need a defined atomic boundary. Once a commit is accepted, report the committed outcome. Before commit a cancelled job leaves the prior result and any destination intact. Worker supervisor isolates native allocations and termination. Import failures must not affect unrelated work.
 
 Expose queue delay, elapsed/CPU/GPU, reader calls, physical bytes and decode bytes, allocations, cache behavior, device transfers and per-node plans. Rotating logs stay local. Support bundles show the contents for review and redact credentials and sensitive paths/default data. Validate B03, B09 and B11 with admitted, blocked, shared, late, device-draining and worker-failure cases.
+
+The desktop builds the undeformed outlines for successful warp filters from the committed filter input. The graph job prepares it with a memory reservation before publication. The viewport can toggle the prepared outlines without recomputing mesh edges on the window thread. If the outline exceeds the memory budget, the graph can still publish its filter datasets.

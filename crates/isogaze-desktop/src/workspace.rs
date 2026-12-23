@@ -194,6 +194,7 @@ pub enum PaletteCommand {
     SaveProject,
     ReopenProject,
     ExportExact,
+    OpenMacros,
     AddSurfaceFilter,
     AddSliceFilter,
     AddClipFilter,
@@ -270,6 +271,12 @@ pub const COMMAND_PALETTE_ENTRIES: &[CommandPaletteEntry] = &[
         label: "Export Exact Artifacts (CSV / SVG / PNG)",
         shortcut: "",
         keywords: "export exact csv svg png figure",
+    },
+    CommandPaletteEntry {
+        command: PaletteCommand::OpenMacros,
+        label: "Open Macros",
+        shortcut: "",
+        keywords: "macro record replay python automation",
     },
     CommandPaletteEntry {
         command: PaletteCommand::AddSurfaceFilter,

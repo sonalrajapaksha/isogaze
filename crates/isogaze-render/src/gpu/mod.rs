@@ -1,9 +1,11 @@
 mod pipelines;
 mod scene;
+mod volume;
 
 use crate::{
     Camera, CameraMode, Projection, RenderSnapshot, RepresentationMode, ViewStyle, axis_markers,
-    software::PEELED_LAYERS,
+    software::{LIGHT, PEELED_LAYERS, march_steps},
+    traced::{LIGHT_SPREAD, lean},
 };
 use bytemuck::{Pod, Zeroable};
 use pipelines::Pipelines;
@@ -15,6 +17,7 @@ use std::sync::{
 use thiserror::Error;
 
 pub const SETTLED_SAMPLES: u32 = 16;
+const SHADOW_SIDE: u32 = 2048;
 const MOVING_LAYERS: usize = 4;
 const NO_PRIMITIVE: u32 = u32::MAX;
 
@@ -45,6 +48,8 @@ struct Frame {
     counts: [u32; 4],
     axis_points: [[f32; 4]; 4],
     axis_colors: [[f32; 4]; 3],
+    march: [f32; 4],
+    model: [f32; 4],
 }
 
 fn with_fourth([x, y, z]: [f32; 3], w: f32) -> [f32; 4] {
@@ -62,6 +67,7 @@ impl Frame {
         projection: &Projection,
         style: &ViewStyle,
         size: [u32; 2],
+        sample: u32,
         shows_axes: bool,
     ) -> Self {
         let (across, upward) = match projection.mode {
@@ -132,6 +138,18 @@ impl Frame {
             ],
             axis_points,
             axis_colors,
+            march: {
+                let (stride, offset) = march_steps(sample, style.moving);
+                [stride, offset, 0.0, 0.0]
+            },
+            model: [
+                snapshot.radius,
+                f32::from(
+                    u8::from(style.lighting.occlusion) | u8::from(style.lighting.shadows) << 1,
+                ),
+                sample as f32,
+                f32::from(u8::from(snapshot.smooth_normals.is_some())),
+            ],
         }
     }
 }
@@ -147,6 +165,7 @@ struct LayerTargets {
     nearest: wgpu::TextureView,
     behind: [wgpu::BindGroup; 2],
     blended: [wgpu::BindGroup; 2],
+    between: [wgpu::BindGroup; 2],
     front: wgpu::TextureView,
     front_source: wgpu::BindGroup,
 }
@@ -168,6 +187,9 @@ pub struct GpuRenderer {
     queue: wgpu::Queue,
     pipelines: Pipelines,
     frame: wgpu::Buffer,
+    light: wgpu::Buffer,
+    lights: wgpu::BindGroup,
+    shadow: Option<wgpu::TextureView>,
     scene: Option<(Weak<RenderSnapshot>, GpuScene)>,
     targets: Option<Targets>,
     is_lost: Arc<AtomicBool>,
@@ -222,7 +244,7 @@ impl GpuRenderer {
     ) -> Result<Self, GpuError> {
         let supported = adapter.get_downlevel_capabilities().flags;
         if !supported.contains(wgpu::DownlevelFlags::VERTEX_STORAGE)
-            || device.limits().max_storage_buffers_per_shader_stage < 4
+            || device.limits().max_storage_buffers_per_shader_stage < 5
         {
             return Err(GpuError::Unsupported(
                 "it has no storage buffers for vertices".into(),
@@ -233,11 +255,23 @@ impl GpuRenderer {
         device.set_device_lost_callback(move |_, _| lost.store(true, Ordering::Release));
         let pipelines = guarded(&device, || Ok(Pipelines::new(&device)))?;
         let frame = scene::frame_buffer::<Frame>(&device);
+        let light = scene::frame_buffer::<Frame>(&device);
+        let lights = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("lights"),
+            layout: &pipelines.lights_layout,
+            entries: &[(0, &frame), (1, &light)].map(|(binding, buffer)| wgpu::BindGroupEntry {
+                binding,
+                resource: buffer.as_entire_binding(),
+            }),
+        });
         Ok(Self {
             device,
             queue,
             pipelines,
             frame,
+            light,
+            lights,
+            shadow: None,
             scene: None,
             targets: None,
             is_lost,
@@ -291,8 +325,15 @@ impl GpuRenderer {
     ) -> Result<(), GpuError> {
         self.check_lost()?;
         let size = size.map(|side| side as u32);
-        self.prepare(snapshot, size, snapshot.has_see_through(style))?;
+        self.upload(snapshot)?;
+        let has_surfaces = style.opacity < 1.0 || self.current_scene()?.is_see_through;
+        self.prepare(snapshot, size, has_surfaces || snapshot.volume.is_some())?;
         let device = self.device.clone();
+        if style.lighting.is_on() && self.shadow.is_none() {
+            self.shadow = Some(guarded(&device, || {
+                Ok(self.view([SHADOW_SIDE; 2], wgpu::TextureFormat::Depth32Float))
+            })?);
+        }
         guarded(&device, || {
             for sample in samples {
                 let [x, y] = sample_shift(sample);
@@ -302,11 +343,15 @@ impl GpuRenderer {
                     &projection.moved([x, y]),
                     style,
                     size,
+                    sample,
                     shows_axes,
                 );
                 self.queue
                     .write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
-                self.draw_sample(style, sample, snapshot.has_see_through(style), shows_axes);
+                if style.lighting.shadows {
+                    self.aim_light(snapshot, style, sample);
+                }
+                self.draw_sample(style, sample, has_surfaces, shows_axes);
             }
             Ok(())
         })?;
@@ -325,7 +370,7 @@ impl GpuRenderer {
         self.upload(snapshot)?;
         let projection =
             Projection::new(camera, snapshot.radius, picture).moved([x as f32, y as f32]);
-        let frame = Frame::new(snapshot, camera, &projection, style, [1, 1], false);
+        let frame = Frame::new(snapshot, camera, &projection, style, [1, 1], 0, false);
         self.queue
             .write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
         let order = self.texture([1, 1], wgpu::TextureFormat::R32Uint);
@@ -396,9 +441,9 @@ impl GpuRenderer {
         self.scene = None;
         let scene = guarded(&self.device, || {
             GpuScene::upload(
-                &self.device,
-                &self.pipelines.scene_layout,
-                &self.frame,
+                (&self.device, &self.queue),
+                (&self.pipelines.scene_layout, &self.pipelines.volume_layout),
+                [&self.frame, &self.light],
                 wgpu::BufferSize::new(size_of::<Frame>() as u64)
                     .ok_or_else(|| GpuError::Device("the frame has no size".into()))?,
                 snapshot,
@@ -497,12 +542,11 @@ impl GpuRenderer {
             depth: self.view(size, wgpu::TextureFormat::R32Float),
             order: self.view(size, wgpu::TextureFormat::R32Uint),
         });
-        let behind = std::array::from_fn(|index| {
-            let layer: &Layer = &layers[index];
+        let joined = |layout, views: [&wgpu::TextureView; 3]| {
             self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: None,
-                layout: &self.pipelines.layer_layout,
-                entries: &[&targets.depth, &layer.depth, &layer.order]
+                layout,
+                entries: &views
                     .into_iter()
                     .enumerate()
                     .map(|(binding, view)| wgpu::BindGroupEntry {
@@ -511,6 +555,19 @@ impl GpuRenderer {
                     })
                     .collect::<Vec<_>>(),
             })
+        };
+        let behind = std::array::from_fn(|index| {
+            let layer: &Layer = &layers[index];
+            joined(
+                &self.pipelines.layer_layout,
+                [&targets.depth, &layer.depth, &layer.order],
+            )
+        });
+        let between = std::array::from_fn(|last| {
+            joined(
+                &self.pipelines.between_layout,
+                [&targets.depth, &layers[last].depth, &layers[1 - last].depth],
+            )
         });
         let front = self.view(size, wgpu::TextureFormat::Rgba16Float);
         LayerTargets {
@@ -518,12 +575,13 @@ impl GpuRenderer {
             layers,
             nearest: self.view(size, wgpu::TextureFormat::Depth32Float),
             behind,
+            between,
             front_source: self.source(&front),
             front,
         }
     }
 
-    fn draw_sample(&self, style: &ViewStyle, sample: u32, has_layers: bool, shows_axes: bool) {
+    fn draw_sample(&self, style: &ViewStyle, sample: u32, has_surfaces: bool, shows_axes: bool) {
         let (Some(targets), Some((_, scene))) = (&self.targets, &self.scene) else {
             return;
         };
@@ -537,13 +595,24 @@ impl GpuRenderer {
             pass.set_bind_group(0, &scene.group, &[]);
             pass.set_pipeline(&self.pipelines.solid_triangles);
             pass.draw(first_vertex(scene, style)..scene.triangles * 3, 0..1);
+        }
+        self.shade(&mut encoder, targets, scene, style);
+        {
+            let mut pass = begin_on(
+                &mut encoder,
+                &[(&targets.color, wgpu::LoadOp::Load)],
+                Some((&targets.depth, wgpu::LoadOp::Load)),
+            );
+            pass.set_bind_group(0, &scene.group, &[]);
             pass.set_pipeline(&self.pipelines.solid_lines);
             pass.draw(0..scene.lines * 6, 0..1);
             pass.set_pipeline(&self.pipelines.solid_points);
             pass.draw(0..scene.points * 6, 0..1);
         }
-        if has_layers && let Some(layers) = &targets.layers {
-            self.draw_layers(&mut encoder, targets, layers, scene, style);
+        if (has_surfaces || scene.volume.is_some())
+            && let Some(layers) = &targets.layers
+        {
+            self.draw_layers(&mut encoder, targets, layers, scene, style, has_surfaces);
         }
         if shows_axes && targets.size.iter().all(|&side| side >= 80) {
             let mut pass = begin(&mut encoder, &[(&targets.color, wgpu::LoadOp::Load)], None);
@@ -590,6 +659,64 @@ impl GpuRenderer {
         self.queue.submit([encoder.finish()]);
     }
 
+    fn aim_light(&self, snapshot: &RenderSnapshot, style: &ViewStyle, sample: u32) {
+        let direction = if sample == 0 {
+            LIGHT
+        } else {
+            let [across, turn] = [2, 3].map(|base| radical_inverse(sample, base));
+            lean(LIGHT, LIGHT_SPREAD * across.sqrt(), turn)
+        };
+        let camera = Camera {
+            yaw: direction[1].atan2(direction[0]),
+            pitch: direction[2].asin(),
+            distance: 2.0 * snapshot.radius,
+            mode: CameraMode::Orthographic,
+            fov_y_rad: 2.0 * 0.55_f32.atan(),
+        };
+        let size = [SHADOW_SIDE; 2];
+        let projection = Projection::new(&camera, snapshot.radius, size.map(|side| side as usize));
+        let style = ViewStyle {
+            moving: false,
+            ..*style
+        };
+        let frame = Frame::new(snapshot, &camera, &projection, &style, size, 0, false);
+        self.queue
+            .write_buffer(&self.light, 0, bytemuck::bytes_of(&frame));
+    }
+
+    fn shade(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        targets: &Targets,
+        scene: &GpuScene,
+        style: &ViewStyle,
+    ) {
+        let Some(shadow) = self.shadow.as_ref().filter(|_| style.lighting.is_on()) else {
+            return;
+        };
+        if style.lighting.shadows {
+            let mut pass = begin(encoder, &[], Some(shadow));
+            pass.set_bind_group(0, &scene.light_group, &[]);
+            pass.set_pipeline(&self.pipelines.cast_shadows);
+            pass.draw(first_vertex(scene, style)..scene.triangles * 3, 0..1);
+        }
+        let depths = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("depths"),
+            layout: &self.pipelines.depths_layout,
+            entries: &[(0, &targets.depth), (1, shadow)].map(|(binding, view)| {
+                wgpu::BindGroupEntry {
+                    binding,
+                    resource: wgpu::BindingResource::TextureView(view),
+                }
+            }),
+        });
+        let mut pass = begin(encoder, &[(&targets.color, wgpu::LoadOp::Load)], None);
+        pass.set_pipeline(&self.pipelines.shade);
+        pass.set_bind_group(0, &self.lights, &[]);
+        pass.set_bind_group(1, &depths, &[]);
+        pass.draw(0..3, 0..1);
+    }
+
     fn draw_layers(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -597,7 +724,17 @@ impl GpuRenderer {
         layers: &LayerTargets,
         scene: &GpuScene,
         style: &ViewStyle,
+        has_surfaces: bool,
     ) {
+        let march = |encoder: &mut _, last: usize, pipeline| {
+            if let Some(volume) = &scene.volume {
+                let mut pass = begin(encoder, &[(&layers.front, wgpu::LoadOp::Load)], None);
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, &volume.group, &[]);
+                pass.set_bind_group(1, &layers.between[last], &[]);
+                pass.draw(0..3, 0..1);
+            }
+        };
         let clear = |value: f64| {
             wgpu::LoadOp::Clear(wgpu::Color {
                 r: value,
@@ -615,7 +752,9 @@ impl GpuRenderer {
             ],
             None,
         );
-        let count = if style.moving {
+        let count = if !has_surfaces {
+            0
+        } else if style.moving {
             MOVING_LAYERS
         } else {
             PEELED_LAYERS
@@ -642,11 +781,13 @@ impl GpuRenderer {
                 pass.set_pipeline(&self.pipelines.peel_lines);
                 pass.draw(0..scene.lines * 6, 0..1);
             }
+            march(encoder, last, &self.pipelines.march_to_layer);
             let mut pass = begin(encoder, &[(&layers.front, wgpu::LoadOp::Load)], None);
             pass.set_pipeline(&self.pipelines.blend_behind);
             pass.set_bind_group(0, &layers.blended[current], &[]);
             pass.draw(0..3, 0..1);
         }
+        march(encoder, (count + 1) % 2, &self.pipelines.march_to_end);
         let mut pass = begin(encoder, &[(&targets.color, wgpu::LoadOp::Load)], None);
         pass.set_pipeline(&self.pipelines.blend_in_front);
         pass.set_bind_group(0, &layers.front_source, &[]);
@@ -739,6 +880,18 @@ fn begin<'a>(
     colors: &[(&wgpu::TextureView, wgpu::LoadOp<wgpu::Color>)],
     depth: Option<&wgpu::TextureView>,
 ) -> wgpu::RenderPass<'a> {
+    begin_on(
+        encoder,
+        colors,
+        depth.map(|view| (view, wgpu::LoadOp::Clear(0.0))),
+    )
+}
+
+fn begin_on<'a>(
+    encoder: &'a mut wgpu::CommandEncoder,
+    colors: &[(&wgpu::TextureView, wgpu::LoadOp<wgpu::Color>)],
+    depth: Option<(&wgpu::TextureView, wgpu::LoadOp<f32>)>,
+) -> wgpu::RenderPass<'a> {
     let colors: Vec<_> = colors
         .iter()
         .map(|&(view, load)| {
@@ -755,13 +908,15 @@ fn begin<'a>(
         .collect();
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         color_attachments: &colors,
-        depth_stencil_attachment: depth.map(|view| wgpu::RenderPassDepthStencilAttachment {
-            view,
-            depth_ops: Some(wgpu::Operations {
-                load: wgpu::LoadOp::Clear(0.0),
-                store: wgpu::StoreOp::Store,
-            }),
-            stencil_ops: None,
+        depth_stencil_attachment: depth.map(|(view, load)| {
+            wgpu::RenderPassDepthStencilAttachment {
+                view,
+                depth_ops: Some(wgpu::Operations {
+                    load,
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }
         }),
         ..Default::default()
     })

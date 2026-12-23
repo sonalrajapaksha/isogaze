@@ -8,9 +8,6 @@ impl DesktopTabViewer<'_> {
     pub(super) fn ui_viewport(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let palette = panel_palette(ui);
 
-        let has_temporal_flow = self
-            .time_series
-            .is_some_and(|series| series.frames.len() > 1);
         let has_sampled_range = self
             .render_snapshot
             .is_some_and(|snap| snap.visible_color_range_is_sampled());
@@ -19,11 +16,8 @@ impl DesktopTabViewer<'_> {
             .and_then(|snapshot| snapshot.field_stats.as_ref())
             .is_some_and(|stats| stats.is_constant || stats.non_finite_count > 0);
 
-        if has_temporal_flow || has_sampled_range || has_stats_notice {
+        if has_sampled_range || has_stats_notice {
             ui.horizontal_wrapped(|ui| {
-                if has_temporal_flow {
-                    self.ui_temporal_flow(ui);
-                }
                 if has_sampled_range {
                     ui.weak("Visible range (preview)");
                 }
@@ -184,6 +178,7 @@ impl DesktopTabViewer<'_> {
                     self.actions.open_evidence = true;
                 }
             }
+            self.ui_view_notes(ui, resp.rect);
 
             if let Some(marker) = self.focus_marker.as_ref()
                 && let Some(snapshot) = self.render_snapshot

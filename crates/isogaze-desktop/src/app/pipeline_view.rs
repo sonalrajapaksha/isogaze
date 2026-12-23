@@ -202,7 +202,14 @@ impl DesktopTabViewer<'_> {
                             .semantic(status.label())
                             .color(color),
                             ReviewCell::text(
-                                match (gives_dataset(&row.node.operation), row.visible) {
+                                match (
+                                    gives_dataset(&row.node.operation)
+                                        && !matches!(
+                                            status,
+                                            NodeStatus::Failed | NodeStatus::Skipped
+                                        ),
+                                    row.visible,
+                                ) {
                                     (false, _) => "-",
                                     (true, true) => "Shown",
                                     (true, false) => "Hidden",
@@ -219,7 +226,7 @@ impl DesktopTabViewer<'_> {
                     },
                     Column {
                         label: "State",
-                        fraction: 1.0,
+                        fraction: 1.2,
                         kind: CellKind::Text,
                     },
                     Column {

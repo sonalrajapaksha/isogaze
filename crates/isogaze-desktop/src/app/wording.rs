@@ -10,8 +10,14 @@ pub(crate) fn field_display_name(raw_name: &str) -> String {
     let base = match raw_name {
         "U" => "Velocity".to_owned(),
         "p" => "Pressure".to_owned(),
-        "T" => "Temperature".to_owned(),
+        "T" | "TEMP" | "NT" => "Temperature".to_owned(),
         "mag(U)" => "Speed".to_owned(),
+        "DISP" => "Displacement".to_owned(),
+        "STRESS" => "Stress".to_owned(),
+        "TOSTRAIN" | "STRAIN" => "Strain".to_owned(),
+        "FORC" => "Force".to_owned(),
+        "PEEQ" => "Plastic strain".to_owned(),
+        "MISES" | "Mises" => "Von Mises stress".to_owned(),
         _ => review_text::readable_parameter(raw_name, unit),
     };
     match unit {
@@ -197,14 +203,20 @@ pub(crate) fn clean_node_tooltip(node: &Node, dataset: Option<&Dataset>) -> Stri
             field,
             normal,
             offset,
-        } => format!(
-            "Slice on {} · normal [{}, {}, {}], offset {}",
-            field_display_name(field),
-            format_number(normal[0]),
-            format_number(normal[1]),
-            format_number(normal[2]),
-            format_with_unit(*offset, Some("m")),
-        ),
+        } => {
+            let label = if field.is_empty() {
+                "Slice plane".into()
+            } else {
+                format!("Slice on {}", field_display_name(field))
+            };
+            format!(
+                "{label} · normal [{}, {}, {}], offset {}",
+                format_number(normal[0]),
+                format_number(normal[1]),
+                format_number(normal[2]),
+                format_with_unit(*offset, Some("m")),
+            )
+        }
         Operation::Contour { field, value } => format!(
             "Contour on {} = {}",
             field_display_name(field),

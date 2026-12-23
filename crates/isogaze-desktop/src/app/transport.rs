@@ -221,46 +221,48 @@ impl DesktopApp {
                             }
                             let index = state.displayed_index.map_or(0, |number| number + 1);
                             ui.label(
-                                egui::RichText::new(format!("{index} / {}", state.frame_count))
-                                    .small()
-                                    .color(colors.secondary),
+                                egui::RichText::new(format!(
+                                    "Step {index} of {}",
+                                    state.frame_count
+                                ))
+                                .small()
+                                .color(colors.secondary),
                             );
                         });
                         ui.separator();
-                        if icon_button(ui, Icon::StepFirst, "First frame", colors, false).clicked()
+                        if icon_button(ui, Icon::StepFirst, "First step", colors, false).clicked()
                             && let Some((index, time, request)) = self.time.request_index(0)
                         {
                             self.seek_to_time_frame(index, time, request, Duration::ZERO);
                         }
-                        if icon_button(ui, Icon::StepBack, "Previous frame [", colors, false)
+                        if icon_button(ui, Icon::StepBack, "Previous step ([)", colors, false)
                             .clicked()
                             && let Some((index, time, request)) = self.time.step(-1)
                         {
                             self.seek_to_time_frame(index, time, request, Duration::ZERO);
                         }
                         let (play_icon, play_tip) = if self.time.playing {
-                            (Icon::Pause, "Pause [Space]")
+                            (Icon::Pause, "Pause (Space)")
                         } else {
-                            (Icon::Play, "Play [Space]")
+                            (Icon::Play, "Play (Space)")
                         };
                         if icon_button(ui, play_icon, play_tip, colors, self.time.playing).clicked()
                         {
                             self.time.playing = !self.time.playing;
                         }
-                        if icon_button(ui, Icon::StepForward, "Next frame ]", colors, false)
+                        if icon_button(ui, Icon::StepForward, "Next step (])", colors, false)
                             .clicked()
                             && let Some((index, time, request)) = self.time.step(1)
                         {
                             self.seek_to_time_frame(index, time, request, Duration::ZERO);
                         }
-                        if icon_button(ui, Icon::StepLast, "Last frame", colors, false).clicked()
-                            && state.frame_count > 0
-                            && let Some((index, time, request)) =
-                                self.time.request_index(state.frame_count - 1)
+                        let last_idx = state.frame_count.saturating_sub(1);
+                        if icon_button(ui, Icon::StepLast, "Last step", colors, false).clicked()
+                            && let Some((index, time, request)) = self.time.request_index(last_idx)
                         {
                             self.seek_to_time_frame(index, time, request, Duration::ZERO);
                         }
-                        let width = (console_width - 557.0).max(80.0);
+                        let width = (console_width - 490.0).max(80.0);
                         ui.vertical(|ui| {
                             ui.spacing_mut().slider_width = width;
                             let (response, start, end, shown) = match self.time.seek_mode {
@@ -364,15 +366,16 @@ impl DesktopApp {
                                 egui::TextStyle::Small.resolve(ui.style()),
                             );
                         });
-                        let edit = ui.add(
-                            egui::TextEdit::singleline(&mut self.time_input_text)
-                                .desired_width(64.0),
-                        );
+                        let edit = ui
+                            .add(
+                                egui::TextEdit::singleline(&mut self.time_input_text)
+                                    .desired_width(64.0),
+                            )
+                            .on_hover_text("Enter time and press Return to jump");
                         label_accesskit_node(ui.ctx(), edit.id, "Physical time");
                         self.a11y.time_entry_node = describe_accesskit_node(ui.ctx(), edit.id);
-                        let seek = (edit.lost_focus()
-                            && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-                            || ui.button("Seek").clicked();
+                        let seek =
+                            edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         if seek
                             && let Ok(parsed) = self.time_input_text.trim().parse::<f64>()
                             && let Some((index, time, request)) =
