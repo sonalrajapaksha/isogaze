@@ -1908,6 +1908,47 @@ impl DesktopApp {
                     self.catalog.selected_ids().len()
                 ));
 
+                let Some(channel_path) = channel_pvd.as_deref() else {
+                    self.fail_smoke(
+                        ctx,
+                        "the bundled OpenFOAM channel fixture is missing".into(),
+                    );
+                    return;
+                };
+                let already_loaded = self.source_path.as_deref().is_some_and(|source| {
+                    std::fs::canonicalize(source)
+                        .ok()
+                        .zip(std::fs::canonicalize(channel_path).ok())
+                        .is_some_and(|(source, channel)| source == channel)
+                });
+                if !already_loaded {
+                    self.smoke_log.push(format!(
+                        "step2_reference_fixture: {}",
+                        file_label(channel_path)
+                    ));
+                    self.open_path(channel_path.to_path_buf(), Duration::ZERO);
+                }
+                self.smoke_step = 25;
+                self.smoke_step_started = Instant::now();
+            }
+            25 if !self.jobs.has_active_job() && !self.another_open_is_pending() => {
+                let reference_loaded = self
+                    .source_path
+                    .as_deref()
+                    .zip(channel_pvd.as_deref())
+                    .is_some_and(|(source, channel)| {
+                        std::fs::canonicalize(source)
+                            .ok()
+                            .zip(std::fs::canonicalize(channel).ok())
+                            .is_some_and(|(source, channel)| source == channel)
+                    });
+                if !reference_loaded {
+                    self.fail_smoke(
+                        ctx,
+                        "the bundled OpenFOAM channel fixture could not be opened".into(),
+                    );
+                    return;
+                }
                 if let Some(mut proj) = self.workflow_project.clone() {
                     proj.selected_frame_index = 2;
                     proj.selected_time = Some(0.75);
@@ -1930,7 +1971,8 @@ impl DesktopApp {
                     );
                     self.smoke_step = 3;
                 } else {
-                    self.smoke_step = 9;
+                    self.fail_smoke(ctx, "the OpenFOAM channel workflow is unavailable".into());
+                    return;
                 }
                 self.smoke_step_started = Instant::now();
             }

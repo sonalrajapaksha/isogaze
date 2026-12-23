@@ -64,3 +64,8 @@ Preview artifacts modify no system directories, registries, or global state. Wit
 - **Local macOS desktop and accessibility:** The unpacked macOS package passed `--smoke` on Apple M2 Metal. An OS-level accessibility-tree and keyboard audit verified the named time and viewport controls, button focus, and shortcuts. The two `egui_dock` splitter nodes remain unnamed. VoiceOver speech has not been tested.
 - **Isolated Linux and Windows checks:** An Xvfb/Mesa Lavapipe Linux container passed `--smoke`, exposed the desktop through AT-SPI2, and drove GNOME Orca 43.1/`speech-dispatcher`/`espeak-ng` WAV speech on keyboard focus, but is containerized/emulated and not native Linux desktop evidence. Windows package and CI tests run on hosted Windows; Wine GUI testing did not provide a usable GPU, so native Windows desktop rendering remains unverified. See [Phase 03 implementation status](../product/phase-03-status.md) for measured benchmark and audit records.
 - **Pilot feedback:** Pilot discovery and recruitment remain deferred at the user's direction; no participant feedback or permissioned pilot data is claimed.
+
+When `--smoke --open` supplies a different dataset, the desktop checks
+that dataset's initial render and interaction, then opens the bundled
+OpenFOAM channel for the analytic workflow, cancellation, persistence,
+and export assertions.
