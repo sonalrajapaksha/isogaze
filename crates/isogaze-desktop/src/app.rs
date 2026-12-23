@@ -4984,6 +4984,10 @@ mod tests {
             assert!(text.contains(shown), "{text}");
             assert!(!text.contains("/work/design/"));
         }
+        let refused = "Run Exact: its result is not shown, because it was computed from another dataset than the open one. Run it again";
+        app.report(refused.into(), true);
+        let text = drawn_text(|ui| app.show_notices(ui));
+        assert!(text.contains(refused), "{text}");
     }
 
     #[test]

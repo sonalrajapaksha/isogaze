@@ -32,10 +32,19 @@ impl DesktopApp {
     }
 
     fn current_event(&mut self, event: JobEvent) -> Option<JobEvent> {
-        if let JobEvent::WorkflowCommitted { project, .. } = &event
+        if let JobEvent::WorkflowCommitted {
+            job_id,
+            read_sha256,
+            ..
+        } = &event
             && let Some(source) = &self.opened_source
-            && project.source_sha256 != source.sha256()
+            && read_sha256 != source.sha256()
         {
+            let label = self.jobs.label(*job_id).unwrap_or("An earlier run");
+            self.report(
+                format!("{label}: its result is not shown, because it was computed from another dataset than the open one. Run it again"),
+                true,
+            );
             return None;
         }
         if matches!(

@@ -386,7 +386,11 @@ impl DesktopApp {
         let Some(session) = self.session.undo_due.take() else {
             return;
         };
-        if session != self.jobs.session() || self.session.discarded != self.view() {
+        if session != self.jobs.session() {
+            return;
+        }
+        if self.session.discarded != self.view() {
+            self.session.discarded = None;
             return;
         }
         if self.session.restored {
@@ -1668,6 +1672,88 @@ mod tests {
             .unwrap();
         settle(&mut app);
         assert_eq!(app.workflow_project, Some(second));
+        let messages = &app.messages;
+        assert!(messages.iter().any(|message| message.is_error
+            && message.text.contains("Wrong dataset")
+            && message.text.contains("another dataset")));
+    }
+
+    #[test]
+    fn a_project_whose_dataset_changed_opens_runs_and_saves() {
+        let folder = Folder::new("changed-dataset");
+        folder.save("saved");
+        let dataset = folder.0.join("cube.vtu");
+        let solved_again = std::fs::read_to_string(&dataset)
+            .unwrap()
+            .replace("135.0", "136.0");
+        std::fs::write(&dataset, solved_again).unwrap();
+        let observed = isogaze_core::workflow::open_source(&dataset).unwrap();
+        assert_ne!(folder.stored().source_sha256, observed.sha256());
+
+        let mut app = opened(&folder);
+        let warned = |app: &DesktopApp| {
+            let messages = &app.messages;
+            messages.iter().any(|message| {
+                message.text.contains("changed after the project was saved")
+                    && message.text.contains(observed.sha256())
+            })
+        };
+        assert!(warned(&app));
+        let ran = |job: &crate::jobs::JobRecord| job.state == crate::jobs::JobState::Completed;
+        assert!(app.jobs.records().iter().all(ran));
+        let outputs = |app: &DesktopApp| {
+            let committed = app.committed_workflow.as_ref().expect("results are shown");
+            committed.output.revision
+        };
+        let first = outputs(&app);
+        assert!(!app.has_unsaved_work());
+
+        let mut changed = app.workflow_project.clone().unwrap();
+        changed.contour.isovalue = 101.0;
+        app.run_shared_workflow(changed, None, Duration::ZERO, "Changed contour".into());
+        settle(&mut app);
+        assert!(outputs(&app) > first);
+        let shown = app.workflow_project.as_ref().unwrap();
+        assert_eq!(shown.contour.isovalue, 101.0);
+        assert!(app.has_unsaved_work());
+
+        app.trigger_save_project();
+        settle(&mut app);
+        assert!(!app.has_unsaved_work());
+        assert_eq!(folder.stored().source_sha256, observed.sha256());
+        assert_eq!(folder.stored().contour.isovalue, 101.0);
+        let after_save = outputs(&app);
+        let again = app.workflow_project.clone().unwrap();
+        app.run_shared_workflow(again, None, Duration::ZERO, "Same again".into());
+        settle(&mut app);
+        assert!(outputs(&app) > after_save);
+
+        let reopened = opened(&folder);
+        outputs(&reopened);
+        assert!(!warned(&reopened));
+        assert_eq!(
+            reopened.workflow_project.as_ref().unwrap().contour.isovalue,
+            101.0
+        );
+    }
+
+    #[test]
+    fn work_like_the_discarded_work_counts_as_unsaved_again() {
+        let folder = Folder::new("discarded-again");
+        folder.save("saved");
+        let other = second_dataset(&folder);
+        let mut app = opened(&folder);
+        edit(&mut app, "first");
+        app.request_open(other);
+        app.answer(UnsavedChoice::Discard);
+        edit(&mut app, "second");
+        settle(&mut app);
+        assert!(app.session.question.is_some());
+        app.answer(UnsavedChoice::Cancel);
+        settle(&mut app);
+        edit(&mut app, "first");
+        app.request(Leaving::Close);
+        assert_eq!(app.session.question, Some(Leaving::Close));
     }
 
     #[test]

@@ -16,7 +16,7 @@ A session is one opened dataset or project. `session::SessionId` names it. The w
 
 Values of a new project apply together with its dataset. The desktop asks about unsaved work when an open is requested and again when the dataset arrives. After **Discard changes**, the saved values return if nothing replaces the view. This undo is tied to its session, so it never reaches the next dataset. Discarding covers the work as it was when the button was pressed. If the engineer edits again while the autosave is deleted, the desktop asks again.
 
-A workflow result is also refused if it was computed from a dataset with another SHA-256 than the open one.
+A workflow result names the SHA-256 of the dataset that its job read. If that is not the open dataset, the result is refused and a message says so. The SHA-256 in the project file is not used for this, because the dataset can change after a save. Such a project still opens and runs, with a warning, and the next save records the dataset as it is now.
 
 ## A project is watched while it is shown
 
