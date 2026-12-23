@@ -254,7 +254,7 @@ mod tests {
             ]
         };
         let [verification, stages, comparison] = drawn(&mut app);
-        assert!(verification.contains("PASS") && comparison.contains("PASS"));
+        assert!(verification.contains("Checked, all checks passed") && comparison.contains("PASS"));
         assert!(stages.contains("STAGES MATCH"));
 
         folder.project("changed").save_atomic(path).unwrap();
