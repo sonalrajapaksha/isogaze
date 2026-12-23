@@ -225,6 +225,10 @@ pub enum JobEvent {
         project_path: PathBuf,
         result: Result<String, String>,
     },
+    PictureSaved {
+        job_id: u64,
+        result: Result<PathBuf, String>,
+    },
     VolumeSampled {
         job_id: u64,
         result: Result<SampledVolume, String>,
@@ -925,6 +929,9 @@ impl JobManager {
             JobEvent::HealthInspected { job_id, .. }
             | JobEvent::RecentSourcesChecked { job_id, .. } => {
                 self.finish_record(*job_id, JobState::Completed, None);
+            }
+            JobEvent::PictureSaved { job_id, result } => {
+                self.finish_record(*job_id, outcome(result), None);
             }
             JobEvent::VolumeSampled { job_id, result } => {
                 self.finish_record(*job_id, outcome(result), None);

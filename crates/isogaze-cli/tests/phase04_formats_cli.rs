@@ -66,7 +66,7 @@ fn cli_inspect_and_validate_support_vtm_and_reject_unsupported_extensions() {
     assert!(validate_out.contains("\"name\":\"pressure\",\"association\":\"cell\""));
 
     let unsupported = Command::new(env!("CARGO_BIN_EXE_isogaze"))
-        .args(["inspect", "dataset.xyz"])
+        .args(["inspect", "dataset.unknown"])
         .output()
         .unwrap();
     assert_eq!(unsupported.status.code(), Some(3));

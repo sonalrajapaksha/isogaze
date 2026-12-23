@@ -171,6 +171,15 @@ impl DesktopApp {
     }
 }
 
+pub(super) fn settings_menu(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui)) {
+    egui::containers::menu::MenuButton::new(title)
+        .config(
+            egui::containers::menu::MenuConfig::new()
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+        )
+        .ui(ui, contents);
+}
+
 fn percent(ui: &mut egui::Ui, name: &str, share: &mut f32) -> bool {
     let mut shown = *share * 100.0;
     let changed = ui
@@ -192,7 +201,7 @@ fn percent(ui: &mut egui::Ui, name: &str, share: &mut f32) -> bool {
 
 impl DesktopTabViewer<'_> {
     pub(super) fn ui_inside(&mut self, ui: &mut egui::Ui) {
-        ui.menu_button("Inside", |ui| {
+        settings_menu(ui, "Inside", |ui| {
             ui.set_min_width(300.0);
             ui.strong("Opacity");
             if percent(ui, "Everything", &mut self.inside.whole) {
@@ -317,11 +326,11 @@ impl DesktopTabViewer<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::app::tests::wait_desktop_idle;
 
-    fn opened(fixture: &str) -> DesktopApp {
+    pub(in crate::app) fn opened(fixture: &str) -> DesktopApp {
         let mut app = DesktopApp::new_internal(
             DesktopConfig::default(),
             Box::new(crate::CoreWorkflowHooks::default()),

@@ -93,6 +93,7 @@ impl DesktopTabViewer<'_> {
             self.a11y.rep_combo_node = describe_accesskit_node(ctx, rep_resp.id);
 
             self.ui_inside(ui);
+            self.ui_picture(ui);
 
             ui.separator();
             ui.horizontal(|ui| {

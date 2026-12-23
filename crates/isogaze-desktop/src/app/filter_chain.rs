@@ -219,61 +219,61 @@ impl DesktopApp {
             self.outline.restore(&graph, &chain);
         }
     }
+}
 
-    pub(super) fn picture(&self) -> Picture {
-        let Some(source) = self.active_dataset.clone() else {
-            return Picture::default();
-        };
-        let Some(committed) = &self.committed_outputs else {
-            return Picture {
-                shown: Some(source),
-                ..Picture::default()
-            };
-        };
-        let rows = self.outline.rows();
-        let waits_for_a_run = |id: NodeId| {
-            rows.iter().any(|row| {
-                row.visible
-                    && row.node.inputs.contains(&id)
-                    && replaces_input(&row.node.operation)
-                    && !committed.output.contains_key(&row.node.id)
-            })
-        };
-        let visible: Vec<(NodeId, Arc<Dataset>)> = rows
-            .iter()
-            .filter(|row| row.visible || waits_for_a_run(row.node.id))
-            .filter_map(|row| {
-                let dataset = if row.node.inputs.is_empty() {
-                    &source
-                } else {
-                    committed.output.get(&row.node.id)?.dataset()?
-                };
-                Some((row.node.id, Arc::clone(dataset)))
-            })
-            .collect();
-        let Some((base, shown)) = visible.first().cloned() else {
-            return Picture {
-                shown: Some(Arc::new(without_cells(&source))),
-                ..Picture::default()
-            };
-        };
-        let mut picture = Picture {
-            shown: Some(shown),
+pub(super) fn chosen_layers(
+    outline: &PipelineOutline,
+    source: &Arc<Dataset>,
+    outputs: Option<&GraphOutputs>,
+) -> Picture {
+    let Some(outputs) = outputs else {
+        return Picture {
+            shown: Some(Arc::clone(source)),
             ..Picture::default()
         };
-        for (id, dataset) in visible.into_iter().skip(1) {
-            match committed.output.get(&id) {
-                Some(output)
-                    if belongs_to_the_main_picture(output)
-                        && self.outline.input_of(id) == Some(base) =>
-                {
-                    picture.cuts.insert(id, output.clone());
-                }
-                _ => picture.layers.push((id, dataset)),
+    };
+    let rows = outline.rows();
+    let waits_for_a_run = |id: NodeId| {
+        rows.iter().any(|row| {
+            row.visible
+                && row.node.inputs.contains(&id)
+                && replaces_input(&row.node.operation)
+                && !outputs.contains_key(&row.node.id)
+        })
+    };
+    let visible: Vec<(NodeId, Arc<Dataset>)> = rows
+        .iter()
+        .filter(|row| row.visible || waits_for_a_run(row.node.id))
+        .filter_map(|row| {
+            let dataset = if row.node.inputs.is_empty() {
+                source
+            } else {
+                outputs.get(&row.node.id)?.dataset()?
+            };
+            Some((row.node.id, Arc::clone(dataset)))
+        })
+        .collect();
+    let Some((base, shown)) = visible.first().cloned() else {
+        return Picture {
+            shown: Some(Arc::new(without_cells(source))),
+            ..Picture::default()
+        };
+    };
+    let mut picture = Picture {
+        shown: Some(shown),
+        ..Picture::default()
+    };
+    for (id, dataset) in visible.into_iter().skip(1) {
+        match outputs.get(&id) {
+            Some(output)
+                if belongs_to_the_main_picture(output) && outline.input_of(id) == Some(base) =>
+            {
+                picture.cuts.insert(id, output.clone());
             }
+            _ => picture.layers.push((id, dataset)),
         }
-        picture
     }
+    picture
 }
 
 #[derive(Default)]

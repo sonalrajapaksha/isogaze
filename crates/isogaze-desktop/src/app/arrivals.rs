@@ -85,6 +85,7 @@ impl DesktopApp {
             | JobEvent::GraphCommitted { .. }
             | JobEvent::WorkflowCommitted { .. }
             | JobEvent::VolumeSampled { .. }
+            | JobEvent::PictureSaved { .. }
             | JobEvent::Cancelled { .. } => None,
             JobEvent::Autosaved {
                 project_path,
