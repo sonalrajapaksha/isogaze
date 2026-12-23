@@ -1739,7 +1739,7 @@ mod tests {
 
     #[test]
     fn rejects_unsupported_cell_types_and_wrong_vertex_counts() {
-        for unsupported in [0_u8, 7, 8, 11, 22, 42, 255] {
+        for unsupported in [0_u8, 7, 8, 11, 42, 255] {
             let xml = format!(
                 r#"
 <VTKFile type="UnstructuredGrid" version="0.1">

@@ -41,6 +41,14 @@ Use `isogaze convert INPUT OUTPUT` to write a dataset by file extension.
 | .p3d | PLOT3D ASCII single-block XYZ geometry | |
 | .xdmf, .xmf | XDMF 2 inline XML triangle | |
 | .nc | Classic NetCDF coordinate grid and scalar variable using VTK's coordinate interpretation | |
+| .png, .jpg, .bmp, .tiff, .ppm, .tga | Static 2D raster point samples via VTK, decoded as pixel quads | |
+| .mha, .nii, .nrrd, .mrc | Static 3D raster point samples via VTK, decoded as hexahedra | |
+| .byu, .facet, .mni | Static triangle surfaces via VTK | |
+| .xyz | ASCII XYZ point vertices via VTK | |
+| .ucd | AVS UCD ASCII triangle via VTK | |
+| .geojson | Planar polygon geometry via VTK. Generated string feature IDs are discarded. | |
+| .gltf | Static embedded triangle geometry with identity transforms via VTK. Material metadata is excluded from the dataset. | |
+| .vtpd, .vtpc | VTK XML partition dataset and collection via VTK, selecting a static leaf | |
 | .json | Isogaze project and solver result open | |
 | .stl | ASCII single solid and little-endian binary triangles | ASCII triangles |
 | .obj | XYZ vertices, triangles, quads, polylines and point cells. Texture coordinates, normals, groups and materials are discarded. External material files are never opened. | |
@@ -93,3 +101,16 @@ The two fixtures in `fixtures/frd` were generated offline with CalculiX 2.23.
 The input uses an elastic tetrahedron and two known loads and temperatures.
 For the binary fixture, replace `NODE FILE` with `NODE OUTPUT` and `EL FILE`
 with `ELEMENT OUTPUT` in the input before invoking CalculiX.
+
+The registry contains 22 native dataset families and 29 adapter-backed
+families, counting format aliases and variants under their reader.
+Isogaze project and result JSON is a separate entry.
+
+### Quadratic cell refusal
+
+Native VTK readers report an unsupported quadratic cell for types 21 through
+27. The current dataset model and its analysis operators share one linear
+topology. Replacing the imported curved elements with subdivisions there
+would change the geometry and interpolation seen by scientific filters.
+A separate display representation and higher-order source model are needed
+before these inputs can be opened safely.

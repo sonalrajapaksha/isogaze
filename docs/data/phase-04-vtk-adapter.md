@@ -31,3 +31,44 @@ full VTK read and converts a selected leaf to the native VTU subset.
 `test_compatibility.py` generates one example per format and exercises the
 supervised CLI with VTK 9.7.2. The generated CGNS and NetCDF fixtures use the
 libraries bundled in that VTK install.
+
+## Additional VTK 9.7.2 readers
+
+The generated fixtures in `test_additional_formats.py` exercise the confined
+CLI. The raster reader converts implicit VTK pixels or voxels to explicit
+quads or hexahedra and retains numeric sample arrays. Geometry and partition
+collections are still subject to the native cell and array schemas. The
+tests use synthetic image and geometry data with known topology.
+
+| Format | Reader exported by the installed wheel |
+| --- | --- |
+| PNG | `vtkPNGReader` |
+| JPEG | `vtkJPEGReader` |
+| BMP | `vtkBMPReader` |
+| TIFF | `vtkTIFFReader` |
+| Netpbm PPM | `vtkPNMReader` |
+| MetaImage | `vtkMetaImageReader` |
+| NIfTI | `vtkNIFTIImageReader` |
+| NRRD | `vtkNrrdReader` |
+| MRC | `vtkMRCReader` |
+| Targa | `vtkTGAReader` |
+| BYU | `vtkBYUReader` |
+| FACET | `vtkFacetReader` |
+| MNI Object | `vtkMNIObjectReader` |
+| XYZ points | `vtkSimplePointsReader` |
+| AVS UCD | `vtkAVSucdReader` |
+| GeoJSON | `vtkGeoJSONReader` |
+| glTF | `vtkGLTFReader` |
+| VTK XML partitioned dataset | `vtkXMLPartitionedDataSetReader` |
+| VTK XML partitioned collection | `vtkXMLPartitionedDataSetCollectionReader` |
+
+The other fixture-tested readers are `vtkOpenFOAMReader`,
+`vtkPOpenFOAMReader`, `vtkHDFReader`, `vtkExodusIIReader`,
+`vtkGenericEnSightReader`, `vtkCGNSReader`, `vtkFLUENTReader`,
+`vtkTecplotReader`, `vtkMultiBlockPLOT3DReader`, `vtkXdmfReader` and
+`vtkNetCDFCFReader`. OpenFOAM's two readers cover one file family.
+
+To inventory the reader classes exported by the installed wheel, run
+`~/.cache/isogaze-ci/vtk/bin/python -c 'import vtk; print("\n".join(n for n in dir(vtk) if n.startswith("vtk") and n.endswith("Reader")))' `.
+An installed class alone does not establish that Isogaze can decode its
+output or preserve its scientific semantics.
