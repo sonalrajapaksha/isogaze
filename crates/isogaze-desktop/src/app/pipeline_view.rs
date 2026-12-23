@@ -157,7 +157,13 @@ impl DesktopTabViewer<'_> {
                         };
                         [
                             ReviewCell::text(name).emphasis(),
-                            ReviewCell::text(status.label()).color(color),
+                            ReviewCell::text(if status == NodeStatus::Committed {
+                                "Current"
+                            } else {
+                                status.label()
+                            })
+                            .semantic(status.label())
+                            .color(color),
                         ]
                     })
                     .collect();

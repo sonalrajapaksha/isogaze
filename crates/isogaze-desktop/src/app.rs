@@ -194,6 +194,7 @@ pub struct DesktopApp {
     layout_preset: LayoutPreset,
     review_sidebar_active: bool,
     review_sidebar_auto: bool,
+    review_sidebar_fraction: Option<f32>,
     theme: ThemePreference,
 
     jobs: JobManager,
@@ -337,6 +338,7 @@ impl DesktopApp {
             layout_preset,
             review_sidebar_active: false,
             review_sidebar_auto: false,
+            review_sidebar_fraction: None,
             theme: ThemePreference::Light,
 
             jobs,
@@ -1118,6 +1120,7 @@ impl DesktopApp {
         self.dock_state = build_dock_state(self.layout_preset);
         self.review_sidebar_active = false;
         self.review_sidebar_auto = false;
+        self.review_sidebar_fraction = None;
     }
 
     fn add_default_filter(&mut self, id: &str) {
@@ -2413,7 +2416,7 @@ impl eframe::App for DesktopApp {
         let mut actions = PendingUiActions::default();
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE)
+            .frame(egui::Frame::new().fill(crate::design::Palette::for_ui(ui).panel))
             .show(ui, |ui| {
                 let mut viewer = DesktopTabViewer {
                     catalog: &mut self.catalog,

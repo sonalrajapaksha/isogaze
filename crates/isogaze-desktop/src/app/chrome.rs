@@ -61,8 +61,16 @@ impl DesktopApp {
     fn set_review_bay(&mut self, collapsed: bool) {
         if let Some(path) = self.workstation_bay() {
             self.dock_state[path].set_collapsed(collapsed);
-            self.dock_state[egui_dock::NodePath::MAIN_ROOT]
-                .set_collapsed_leaf_count(i32::from(collapsed));
+            let root = &mut self.dock_state[egui_dock::NodePath::MAIN_ROOT];
+            root.set_collapsed_leaf_count(i32::from(collapsed));
+            if let egui_dock::Node::Horizontal(split) = root {
+                if collapsed {
+                    self.review_sidebar_fraction.get_or_insert(split.fraction);
+                    split.fraction = 0.018;
+                } else if let Some(width) = self.review_sidebar_fraction.take() {
+                    split.fraction = width;
+                }
+            }
         }
     }
 
@@ -88,6 +96,10 @@ impl DesktopApp {
                         )
                     })
         });
+        if reviewing && self.review_sidebar_auto && !self.dock_state[path].is_collapsed() {
+            self.set_review_bay(false);
+            self.review_sidebar_auto = false;
+        }
         if reviewing != self.review_sidebar_active {
             if reviewing && !self.dock_state[path].is_collapsed() {
                 self.set_review_bay(true);

@@ -513,6 +513,24 @@ fn draw_path_row(
         ctx.accesskit_node_builder(edit.id, |node| {
             node.set_label(format!("Iteration {letter} project path"));
         });
+        if !edit.has_focus() && !slot.path_input.is_empty() {
+            let clip = edit.rect.shrink(2.0);
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let painter = ui.painter_at(clip);
+            let palette = Palette::for_ui(ui);
+            let galley = painter.layout_no_wrap(clean(&slot.path_input), font.clone(), palette.ink);
+            if galley.size().x > clip.width() - 8.0 {
+                painter.rect_filled(clip, 0, palette.field);
+                painter.galley(
+                    egui::pos2(
+                        clip.right() - 4.0 - galley.size().x,
+                        clip.center().y - galley.size().y * 0.5,
+                    ),
+                    galley,
+                    palette.ink,
+                );
+            }
+        }
         let label = format!("Load {letter}");
         let load = Control {
             label: &label,
