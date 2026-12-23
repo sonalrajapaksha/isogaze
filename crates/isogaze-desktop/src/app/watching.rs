@@ -197,6 +197,8 @@ mod tests {
 
     #[test]
     fn watcher_withdraws_every_cached_current_result_before_a_reload_finishes() {
+        use crate::app::tests::{drawn_text, passing_report};
+
         let folder = Folder::new("watched-all-panels");
         folder.save("saved");
         let path = folder.manifest();
@@ -216,7 +218,12 @@ mod tests {
             app.load_comparison_iteration(slot, path.clone());
         }
         poll_until(&mut app, |app| !app.jobs.has_active_job());
-        claim_current(&mut app, &folder);
+        let passing = passing_report();
+        app.verification_panel.apply_report(
+            path.clone(),
+            Ok(passing.clone()),
+            ResultCurrency::Current,
+        );
         app.pipeline_status
             .inspection
             .as_mut()
@@ -225,13 +232,34 @@ mod tests {
             .unwrap()
             .currency = ResultCurrency::Current;
         for slot in slots {
-            app.comparison_panel
+            let snapshot = app
+                .comparison_panel
                 .slot_mut(slot)
                 .snapshot
                 .as_mut()
-                .unwrap()
-                .currency = ResultCurrency::Current;
+                .unwrap();
+            snapshot.currency = ResultCurrency::Current;
+            snapshot.report = Ok(passing.clone());
         }
+        let drawn = |app: &mut DesktopApp| {
+            [
+                drawn_text(|ui| {
+                    let ctx = ui.ctx().clone();
+                    app.verification_panel.ui(ui, &ctx);
+                }),
+                drawn_text(|ui| {
+                    let ctx = ui.ctx().clone();
+                    app.pipeline_status.ui(ui, &ctx);
+                }),
+                drawn_text(|ui| {
+                    let ctx = ui.ctx().clone();
+                    app.comparison_panel.ui(ui, &ctx);
+                }),
+            ]
+        };
+        let [verification, stages, comparison] = drawn(&mut app);
+        assert!(verification.contains("PASS") && comparison.contains("PASS"));
+        assert!(stages.contains("STAGES MATCH"));
 
         folder.project("changed").save_atomic(path).unwrap();
         app.watching.watcher.check_now();
@@ -246,6 +274,15 @@ mod tests {
         for slot in slots {
             let state = app.comparison_panel.slot_mut(slot);
             assert!(state.rechecking && state.snapshot.is_none() && state.pending_job.is_some());
+        }
+        for panel in drawn(&mut app) {
+            assert!(panel.contains("CHECKING"), "{panel}");
+            assert!(
+                !["PASS", "CURRENT", "STAGES MATCH"]
+                    .iter()
+                    .any(|label| panel.contains(label)),
+                "{panel}"
+            );
         }
     }
 

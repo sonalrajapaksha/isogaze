@@ -4536,7 +4536,7 @@ mod tests {
         );
     }
 
-    fn drawn_text(draw: impl FnMut(&mut egui::Ui)) -> String {
+    pub(super) fn drawn_text(draw: impl FnMut(&mut egui::Ui)) -> String {
         let mut draw = draw;
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -4556,7 +4556,7 @@ mod tests {
             .join("\n")
     }
 
-    fn passing_report() -> isogaze_verify::VerificationReport {
+    pub(super) fn passing_report() -> isogaze_verify::VerificationReport {
         let long_reason = format!("{} the end of the reason", "word ".repeat(200));
         serde_json::from_value(serde_json::json!({
             "schema_version": 1,
