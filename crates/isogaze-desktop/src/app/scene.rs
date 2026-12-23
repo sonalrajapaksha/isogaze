@@ -76,6 +76,16 @@ impl SceneLook {
         else {
             return None;
         };
+        let display = if self
+            .field
+            .as_ref()
+            .and_then(|(association, name)| mesh.field(*association, name))
+            .is_some_and(|field| field.components > 3)
+        {
+            VectorDisplay::Magnitude
+        } else {
+            self.display
+        };
         let mut snapshot = RenderSnapshot::build_in_frame(
             dataset_bounds(source),
             mesh,
@@ -83,7 +93,7 @@ impl SceneLook {
             self.revision,
             self.quality,
             self.field.clone(),
-            self.display,
+            display,
             self.colors.clone(),
             self.shows_glyphs,
         )
@@ -165,6 +175,7 @@ impl SceneLook {
         budgets: &ProductBudgets,
         cancellation: &CancellationToken,
     ) -> Result<Option<[f64; 2]>, String> {
+        let field = (association, name.to_owned());
         let mut range: Option<[f64; 2]> = None;
         for (index, (time, source)) in steps.iter().enumerate() {
             if cancellation.is_cancelled() {
@@ -172,7 +183,7 @@ impl SceneLook {
             }
             let run = self.run_step(source, budgets, cancellation)?;
             let outputs = run.as_ref().map(|run| &run.outputs);
-            let chosen = filter_chain::chosen_layers(&self.outline, source, outputs);
+            let chosen = filter_chain::chosen_layers(&self.outline, source, outputs, Some(&field));
             let Some(mesh) = chosen.shown else { continue };
             if index == 0 && Arc::ptr_eq(&mesh, source) {
                 return Ok(whole_range(steps, association, name, self.display));
@@ -194,7 +205,8 @@ impl SceneLook {
     ) -> Result<Arc<RenderSnapshot>, String> {
         let run = self.run_step(source, budgets, cancellation)?;
         let outputs = run.as_ref().map(|run| &run.outputs);
-        let chosen = filter_chain::chosen_layers(&self.outline, source, outputs);
+        let chosen =
+            filter_chain::chosen_layers(&self.outline, source, outputs, self.field.as_ref());
         let mut outlines = OutlineCache::default();
         let mut snapshot = self
             .build(source, chosen, None, &mut outlines)

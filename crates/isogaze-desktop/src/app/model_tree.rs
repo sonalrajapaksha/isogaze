@@ -42,6 +42,19 @@ pub(crate) fn editable_number_scope<R>(
     })
 }
 
+fn settings_input<'a>(
+    input: Option<NodeId>,
+    source_node: Option<NodeId>,
+    outputs: Option<&'a GraphOutputs>,
+    source: Option<&'a Arc<Dataset>>,
+) -> Option<&'a Dataset> {
+    let id = input?;
+    if Some(id) == source_node {
+        return source.map(Arc::as_ref);
+    }
+    outputs?.get(&id)?.dataset().map(Arc::as_ref)
+}
+
 impl DesktopTabViewer<'_> {
     pub(super) fn ui_model_tree_and_properties(&mut self, ui: &mut egui::Ui) {
         let palette = panel_palette(ui);
@@ -59,15 +72,23 @@ impl DesktopTabViewer<'_> {
         ui.horizontal(|ui| {
             emphasis_label(ui, "Model", Metrics::SECTION);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (run_label, run_kind) = if dirty {
+                let running = self.outline.is_running();
+                let needs_run = self.outline.nodes().iter().any(|node| {
+                    !matches!(self.outline.node_status(node.id), NodeStatus::Committed)
+                });
+                let (run_label, run_kind) = if running {
+                    ("Updating", ControlKind::Quiet)
+                } else if dirty || needs_run {
                     ("Run", ControlKind::Primary)
                 } else {
                     ("Up to date", ControlKind::Quiet)
                 };
-                if ui_control(ui, run_label, run_kind, ready)
+                if ui_control(ui, run_label, run_kind, ready && !running)
                     .on_hover_text(format!(
                         "{} ({})",
-                        if dirty {
+                        if running {
+                            "Updating filters"
+                        } else if dirty || needs_run {
                             "Run updated filters"
                         } else {
                             "Pipeline is up to date — click to run again"
@@ -455,6 +476,13 @@ impl DesktopTabViewer<'_> {
         }
 
         let is_source = matches!(edited.operation, Operation::Source { .. });
+        let input = settings_input(
+            edited.inputs.first().copied(),
+            self.outline.source_node_id(),
+            self.committed_outputs
+                .map(|snapshot| snapshot.output.as_ref()),
+            self.active_dataset,
+        );
         match &mut edited.operation {
             Operation::Source { .. } => {
                 self.ui_key_answers_block(ui, palette);
@@ -475,20 +503,15 @@ impl DesktopTabViewer<'_> {
                 normal,
                 offset,
             } => {
-                let ds = self
-                    .render_snapshot
-                    .map(|s| s.dataset.as_ref())
-                    .or(self.active_dataset.map(Arc::as_ref));
-                if !field.is_empty() {
-                    ui_scalar_field_picker(
-                        ui,
-                        "slice_field_combo",
-                        "Field",
-                        field,
-                        ds,
-                        Association::Point,
-                    );
-                }
+                ui_scalar_field_picker(
+                    ui,
+                    "slice_field_combo",
+                    "Field",
+                    field,
+                    input,
+                    Association::Point,
+                    true,
+                );
                 form_row(ui, "Axis", |ui, _| {
                     for (label, axis) in [
                         ("X", [1.0, 0.0, 0.0]),
@@ -508,7 +531,7 @@ impl DesktopTabViewer<'_> {
                             .clicked()
                         {
                             *normal = axis;
-                            if let Some(bounds) = ds.and_then(dataset_bounds) {
+                            if let Some(bounds) = input.and_then(dataset_bounds) {
                                 *offset = bounds.centroid[0] * axis[0]
                                     + bounds.centroid[1] * axis[1]
                                     + bounds.centroid[2] * axis[2];
@@ -517,9 +540,9 @@ impl DesktopTabViewer<'_> {
                     }
                 });
                 form_row(ui, "Offset (m)", |ui, field_w| {
-                    let size = self
-                        .render_snapshot
-                        .map_or(10.0, |snapshot| f64::from(snapshot.radius));
+                    let size = input
+                        .and_then(dataset_bounds)
+                        .map_or(10.0, |bounds| f64::from(bounds.radius));
                     editable_number_scope(ui, |ui| {
                         ui.add_sized(
                             [field_w, Metrics::CONTROL],
@@ -565,19 +588,16 @@ impl DesktopTabViewer<'_> {
                 ui.weak("Drag the arrow handle in the 3D view to slide the plane.");
             }
             Operation::Contour { field, value } => {
-                let ds = self
-                    .render_snapshot
-                    .map(|s| s.dataset.as_ref())
-                    .or(self.active_dataset.map(Arc::as_ref));
                 ui_scalar_field_picker(
                     ui,
                     "contour_field_combo",
                     "Field",
                     field,
-                    ds,
+                    input,
                     Association::Point,
+                    false,
                 );
-                let range = ds
+                let range = input
                     .and_then(|d| d.field(Association::Point, field))
                     .map(|f| {
                         let st = field_stats(f, VectorDisplay::Magnitude);
@@ -611,17 +631,14 @@ impl DesktopTabViewer<'_> {
                 minimum,
                 maximum,
             } => {
-                let ds = self
-                    .render_snapshot
-                    .map(|s| s.dataset.as_ref())
-                    .or(self.active_dataset.map(Arc::as_ref));
                 ui_scalar_field_picker(
                     ui,
                     "threshold_field_combo",
                     "Field",
                     field,
-                    ds,
+                    input,
                     Association::Cell,
+                    false,
                 );
                 let unit = field_unit(field);
                 let min_label = match unit {
@@ -655,17 +672,7 @@ impl DesktopTabViewer<'_> {
                 seeds,
                 options,
             } => {
-                let mesh = edited
-                    .inputs
-                    .first()
-                    .and_then(|id| {
-                        self.committed_outputs
-                            .and_then(|snapshot| snapshot.output.get(id))
-                            .and_then(ExecutionOutput::dataset)
-                            .map(Arc::as_ref)
-                    })
-                    .or(self.active_dataset.map(Arc::as_ref));
-                super::streamlines::settings(ui, mesh, association, field, seeds, options);
+                super::streamlines::settings(ui, input, association, field, seeds, options);
                 ui.add_space(Metrics::UNIT);
                 self.ui_steady_playback(ui);
                 self.ui_temporal_flow(ui);
@@ -696,16 +703,6 @@ impl DesktopTabViewer<'_> {
                 }
             }
             other => {
-                let input = edited
-                    .inputs
-                    .first()
-                    .and_then(|id| {
-                        self.committed_outputs
-                            .and_then(|snapshot| snapshot.output.get(id))
-                            .and_then(ExecutionOutput::dataset)
-                            .map(Arc::as_ref)
-                    })
-                    .or(self.active_dataset.map(Arc::as_ref));
                 super::filter_forms::settings(
                     ui,
                     other,
@@ -724,7 +721,8 @@ impl DesktopTabViewer<'_> {
         }
 
         if edited != selected_node {
-            let _ = self.outline.update_node(edited);
+            self.actions.derivative_field =
+                super::filter_chain::update_filter_settings(self.outline, edited);
         }
 
         if let Some(snapshot) = self.committed_outputs {
@@ -735,7 +733,9 @@ impl DesktopTabViewer<'_> {
             ) {
                 ui.colored_label(palette.accent, warning);
             }
-            if let Some(output) = snapshot.output.get(&selected_node.id) {
+            if self.outline.node_status(selected_node.id) == NodeStatus::Committed
+                && let Some(output) = snapshot.output.get(&selected_node.id)
+            {
                 super::filter_forms::results(ui, output);
             }
         }
@@ -850,20 +850,21 @@ impl DesktopTabViewer<'_> {
     fn ui_key_answers_block(&mut self, ui: &mut egui::Ui, palette: Palette) {
         let Some(ds) = self
             .render_snapshot
-            .map(|s| s.dataset.as_ref())
-            .or(self.active_dataset.map(Arc::as_ref))
+            .map(|s| &s.dataset)
+            .or(self.active_dataset)
         else {
             ui.weak("Open a result to see key measurements.");
             return;
         };
         let answers =
-            key_answers::summarize_dataset(ds, self.active_field.as_ref(), self.boundary_flow);
+            self.key_answers_cache
+                .answers(ds, self.active_field.as_ref(), self.boundary_flow);
         if answers.is_empty() {
             return;
         }
         emphasis_label(ui, "Key results", Metrics::BODY);
         ui.add_space(Metrics::UNIT);
-        for answer in answers {
+        for answer in answers.iter() {
             let avail_w = ui.available_width().max(120.0);
             let (rect, resp) =
                 ui.allocate_exact_size(egui::vec2(avail_w, 24.0), egui::Sense::click());
@@ -910,7 +911,7 @@ impl DesktopTabViewer<'_> {
                     self.actions.focus_world_point = Some(pos);
                 }
                 if self.active_field.as_ref() != Some(&answer.field_binding) {
-                    *self.active_field = Some(answer.field_binding);
+                    *self.active_field = Some(answer.field_binding.clone());
                     self.actions.rebuild_snapshot = true;
                 }
             }
@@ -1140,6 +1141,7 @@ fn ui_scalar_field_picker(
     field: &mut String,
     dataset: Option<&Dataset>,
     association: Association,
+    can_show_geometry: bool,
 ) {
     let candidates: Vec<&isogaze_core::Field> = dataset
         .map(|ds| {
@@ -1150,17 +1152,24 @@ fn ui_scalar_field_picker(
         })
         .unwrap_or_default();
     form_row(ui, label_text, |ui, field_w| {
-        if candidates.is_empty() {
+        if candidates.is_empty() && !can_show_geometry {
             ui.add_sized(
                 [field_w, Metrics::CONTROL],
                 egui::TextEdit::singleline(field),
             );
         } else {
-            let selected_text = wording::field_display_name(field);
+            let selected_text = if field.is_empty() && can_show_geometry {
+                "Geometry only".to_owned()
+            } else {
+                wording::field_display_name(field)
+            };
             egui::ComboBox::from_id_salt(id_salt)
                 .width(field_w)
                 .selected_text(selected_text)
                 .show_ui(ui, |ui| {
+                    if can_show_geometry {
+                        ui.selectable_value(field, String::new(), "Geometry only");
+                    }
                     for candidate in candidates {
                         let shown = wording::field_display_name(&candidate.name);
                         let _ = ui
@@ -1170,4 +1179,28 @@ fn ui_scalar_field_picker(
                 });
         }
     });
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+
+    #[test]
+    fn review_23_a_hidden_calculator_still_supplies_its_field_to_its_filters() {
+        let mut app = crate::app::inside::tests::opened("f-cube.vtu");
+        let source = app.active_dataset.clone().unwrap();
+        app.add_default_filter("calculator");
+        crate::app::tests::wait_desktop_idle(&mut app, 10);
+        let calculator = app.outline.selected_node().unwrap();
+        let outputs = &app.committed_outputs.as_ref().unwrap().output;
+        let input = settings_input(
+            Some(calculator),
+            app.outline.source_node_id(),
+            Some(outputs),
+            Some(&source),
+        )
+        .unwrap();
+        assert!(source.field(Association::Point, "result").is_none());
+        assert!(input.field(Association::Point, "result").is_some());
+    }
 }

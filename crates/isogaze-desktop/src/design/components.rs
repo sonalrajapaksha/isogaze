@@ -210,6 +210,44 @@ pub fn quiet_menu_button<R>(
     .inner
 }
 
+pub fn menu_item(
+    ui: &mut Ui,
+    label: impl Into<egui::WidgetText>,
+    shortcut: &str,
+    enabled: bool,
+    checked: Option<bool>,
+) -> Response {
+    let colors = Palette::for_ui(ui);
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = egui::vec2(Metrics::GAP, Metrics::UNIT);
+        let widgets = &mut ui.visuals_mut().widgets;
+        for style in [
+            &mut widgets.inactive,
+            &mut widgets.hovered,
+            &mut widgets.active,
+            &mut widgets.open,
+        ] {
+            style.bg_stroke = Stroke::NONE;
+            style.expansion = 0.0;
+        }
+        widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+        widgets.inactive.bg_fill = egui::Color32::TRANSPARENT;
+        let mut item = egui::Button::new(label)
+            .min_size(egui::vec2(ui.available_width(), Metrics::CONTROL - 2.0))
+            .stroke(Stroke::NONE);
+        if !shortcut.is_empty() {
+            item = item.shortcut_text(shortcut);
+        }
+        if let Some(checked) = checked {
+            item = item.selected(checked);
+        }
+        let response = ui.add_enabled(enabled, item);
+        focus_ring(ui, &response, colors);
+        response
+    })
+    .inner
+}
+
 pub fn segmented_control<T: Copy + PartialEq>(
     ui: &mut Ui,
     colors: Palette,

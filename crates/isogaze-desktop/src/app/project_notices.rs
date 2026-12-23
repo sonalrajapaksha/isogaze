@@ -95,12 +95,7 @@ impl DesktopApp {
     pub(super) fn show_save_menu_item(&mut self, ui: &mut egui::Ui) {
         let shortcut = crate::design::display_shortcut(ui.ctx(), "Ctrl/Cmd+S");
         let reason = self.save_unavailable_reason();
-        let response = ui_control(
-            ui,
-            &format!("Save ({shortcut})"),
-            ControlKind::Quiet,
-            reason.is_none(),
-        );
+        let response = crate::design::menu_item(ui, "Save", &shortcut, reason.is_none(), None);
         if response
             .on_disabled_hover_text(reason.unwrap_or_default())
             .clicked()

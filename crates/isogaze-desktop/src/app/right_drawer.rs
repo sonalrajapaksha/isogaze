@@ -61,7 +61,7 @@ impl DesktopTabViewer<'_> {
             }
         });
         ui.separator();
-        self.ui_review_tab_body(ui, ctx, self.area_state.review_tab);
+        self.ui_review_tab_body(ui, ctx, self.area_state.review_tab, false);
     }
 
     pub(super) fn ui_right_drawer(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -106,14 +106,28 @@ impl DesktopTabViewer<'_> {
                     });
                 });
                 ui.separator();
-                self.ui_review_tab_body(ui, ctx, self.area_state.right_drawer_tab);
+                self.ui_review_tab_body(ui, ctx, self.area_state.right_drawer_tab, true);
             });
     }
 
-    fn ui_review_tab_body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, tab: ReviewTab) {
+    fn ui_review_tab_body(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        tab: ReviewTab,
+        for_viewport: bool,
+    ) {
         match tab {
             ReviewTab::Evidence => {
-                if self.verification_panel.shown.is_none() && self.active_dataset.is_some() {
+                let report_matches = !for_viewport
+                    || self.shown_project.is_some_and(|project| {
+                        self.verification_panel.project_path.as_deref() == Some(project)
+                    });
+                if self.active_dataset.is_some()
+                    && (!report_matches
+                        || self.verification_panel.shown.is_none()
+                            && !self.verification_panel.loading)
+                {
                     self.ui_unverified_file_evidence(ui);
                 } else {
                     let act = self.verification_panel.ui(ui, ctx);

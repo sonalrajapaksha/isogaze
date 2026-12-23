@@ -96,7 +96,7 @@ impl DesktopTabViewer<'_> {
         &self,
         ui: &egui::Ui,
         rect: egui::Rect,
-        snapshot: &RenderSnapshot,
+        project: impl Fn([f64; 3]) -> Option<egui::Pos2>,
     ) {
         if self.time_series.is_some() {
             return;
@@ -110,12 +110,9 @@ impl DesktopTabViewer<'_> {
         let Some(track) = SteadyParticleTrack::new(&mesh) else {
             return;
         };
-        let project =
-            crate::render::world_projection(self.camera, snapshot, [rect.width(), rect.height()]);
         let palette = super::chrome::panel_palette(ui);
         let painter = ui.painter_at(rect);
-        for [x, y] in track.positions(time).into_iter().filter_map(project) {
-            let position = rect.min + egui::vec2(x, y);
+        for position in track.positions(time).into_iter().filter_map(project) {
             painter.circle_filled(position, 4.0, palette.caution);
             painter.circle_stroke(position, 4.0, (1.0, palette.ink));
         }

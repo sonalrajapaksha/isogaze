@@ -46,9 +46,9 @@ A slice accepts tetrahedra, hexahedra, wedges and pyramids, also mixed in one me
 
 ## Chains of filters in the view
 
-A new filter takes the node that is selected in the Pipeline panel. When a probe is selected, the new filter takes the input of the probe. The panel lists each filter below its input, and **Input** in the Inspector changes the input. A node cannot take its own result or that of a filter that depends on it. **Remove** gives the input of the removed node to the filters that used it. Undo brings the node back.
+A new filter takes the node that is selected in the Pipeline panel. When a probe is selected, the new filter takes the input of the probe. The panel lists each filter below its input, and **Input** in the Inspector changes the input. A node cannot take its own result or that of a filter that depends on it. **Remove** gives the input of the removed node to the filters that used it. Undo and Redo restore the filter setup and rerun changed filters. While that runs, Model shows **Updating**. A loaded source stays available while its filters update.
 
-**Hide** and **Show** change what the view draws. The first visible node that is not a slice, a contour or a set of streamlines is the main picture. When only those are visible, it is the first of them. The legend, the fields in the menu and the view modes belong to it. Its slices and contours cut it open or stand inside it. Every other visible node is a layer over it in the same color range. A layer that does not have the displayed field has one plain color. Lines are 2.5 pixels wide. The camera frame stays that of the source, so the view does not move when a node is hidden.
+**Hide** and **Show** change what the view draws. The view uses a visible model that contains the selected field when one is available. The first visible model is the default. Slice, contour and streamline overlays belong to the model they take as input. When only those are visible, it is the first of them. The legend, the fields in the menu and the view modes belong to it. Its slices and contours cut it open or stand inside it. Every other visible node is a layer over it in the same color range. A layer that does not have the displayed field has one plain color. Lines are 2.5 pixels wide. The camera frame stays that of the source, so the view does not move when a node is hidden.
 
 A surface, a threshold, a clip, a warp and every filter that computes fields hide their input, because they show the same shape or a part of it. The input stays visible until the filter has run. Opening another dataset starts a new outline.
 
@@ -58,7 +58,9 @@ A saved project keeps the added filters, their inputs and the hidden nodes. [Sto
 
 **Clip** keeps one side of a plane, a box or a sphere. The cut faces are closed, so the inside shows as solid. **Keep whole cells** leaves the cells uncut and keeps each cell that reaches the chosen side.
 
-**Calculator** shows an error below the formula while you type, with the position of the first wrong character. **Integrate** lists its numbers in the Inspector under **Result**.
+**Calculator** shows an error below the formula while you type, with the position of the first wrong character. **Integrate** lists its values under **Result**. The values line up on the right, and hovering shows their full precision.
+
+**Gradient**, **Vorticity**, **Divergence** and **Q-criterion** are in the flow group of the **Filters** menu. Changing **Quantity** runs the derivative and colors the result by the new field. A velocity gradient contains nine components and the view colors by their magnitude in inverse seconds when the velocity is in meters per second.
 
 When the model has a point field with three components and "displacement" or "deformation" in its name, the viewport shows the button **Deformed shape**. One click bends the model along that field and runs the filter. Gray lines show the original outline. The automatic scale makes the largest shift a tenth of the diagonal of the model, so the picture usually exaggerates the shift. The picture states the scale factor, also when a later filter uses the bent shape. The Inspector warns when sizes and integrals belong to a scaled shape. For real sizes, integrate before the warp. Clear **Automatic scale** and enter 1 to see the true shape.
 
