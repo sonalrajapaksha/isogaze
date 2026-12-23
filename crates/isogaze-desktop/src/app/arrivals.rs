@@ -32,11 +32,20 @@ impl DesktopApp {
     }
 
     fn current_event(&mut self, event: JobEvent) -> Option<JobEvent> {
-        if let JobEvent::WorkflowCommitted {
-            job_id,
-            read_sha256,
-            ..
-        } = &event
+        let workflow_source = match &event {
+            JobEvent::WorkflowCommitted {
+                job_id,
+                read_sha256,
+                ..
+            }
+            | JobEvent::GraphCommitted {
+                job_id,
+                workflow: Some((_, read_sha256)),
+                ..
+            } => Some((job_id, read_sha256)),
+            _ => None,
+        };
+        if let Some((job_id, read_sha256)) = workflow_source
             && let Some(source) = &self.opened_source
             && read_sha256 != source.sha256()
         {

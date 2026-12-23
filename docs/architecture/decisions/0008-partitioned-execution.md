@@ -13,13 +13,22 @@ Start with disjoint owned linear cells and explicit UInt64 `global_point_id`
 point fields. Join shared points by identifier. Require identical coordinates
 and typed point values at repeated IDs, and reject duplicate cells and schema
 mismatches. Coincident points with different IDs remain independent.
+Workers remove VTK cells with the duplicate-cell ghost bit before running
+a local filter and refuse unknown ghost cell bits.
 
-A partition-local threshold chain can run before the join. Filters that need
-neighborhoods or a shared surface execute after the join. The coordinator
-reduces canonical point and cell streams in partition order with the same
-algorithms as serial execution. It does not add independently rounded worker
-totals. Surface integrals are for scalar fields on linear triangles, or quads
-split along the first-to-third vertex diagonal.
+A partition-local chain can apply thresholds, calculators, point-to-cell
+conversion, whole-cell plane clips and explicitly scaled warp. Whole-cell
+plane clipping bases its tie tolerance on each cell so the decision agrees
+across piece boundaries. Filters that need neighbors, shared point numbering
+or the full mesh bounds execute after the join.
+
+A local chain can end with integration. Each worker sends ordered
+quadrature terms for its highest-dimensional owned cells. The coordinator
+selects the global dimension, checks boundary orientation on the joined
+mesh for surface flux and adds the terms in the same cell and sample order
+as a serial run. Statistics and the separate scalar surface integral use the
+joined point and cell streams. The scalar surface integral supports linear
+triangles and quads split along their first-to-third vertex diagonal.
 
 For pictures, the coordinator extracts the global boundary before splitting
 its triangles and quads. Workers share the full surface point bounds and the
@@ -32,9 +41,11 @@ overlays or axes.
 
 The bounded protocol uses full VTU transfers. It allows eight partitions,
 dispatches at most two at once, and caps both worker messages and picture
-dimensions. Source mesh and VTU limits still apply. It does not implement
-adaptive decomposition, ghost halos, distributed isosurface ownership,
-reconnect, checkpointing or a cluster scheduler.
+dimensions. Source mesh and VTU limits still apply. Quadrature terms count
+toward the worker message limit. A broken process can be restarted once
+from its request. Adaptive decomposition, ghost halo exchange, distributed
+isosurface ownership, resumable execution and cluster scheduling remain
+outside the implementation.
 
 The CLI integration test generates three local partitions with a shared edge
 and overlapping depth, then compares complete geometry and fields, statistics,

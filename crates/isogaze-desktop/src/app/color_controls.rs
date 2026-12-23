@@ -5,6 +5,7 @@ use crate::render::{ColorMap, ColorStop, RangeMode, default_field_choice};
 
 type Range = Option<[f64; 2]>;
 
+#[allow(dead_code)]
 #[derive(Default)]
 pub(super) struct ColorEditor {
     file: String,
@@ -111,6 +112,7 @@ impl DesktopApp {
     }
 }
 
+#[allow(dead_code)]
 impl DesktopTabViewer<'_> {
     pub(super) fn ui_color_controls(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let response = egui::ComboBox::from_id_salt("colormap_combo")
@@ -120,18 +122,17 @@ impl DesktopTabViewer<'_> {
                 self.colormap.preset.label()
             })
             .show_ui(ui, |ui| {
+                let palette = super::chrome::panel_palette(ui);
                 for preset in ColorMap::ALL {
-                    if ui
-                        .selectable_label(
-                            self.colormap.custom.is_none() && self.colormap.preset == preset,
-                            preset.label(),
-                        )
-                        .clicked()
-                    {
-                        self.colormap.preset = preset;
-                        self.colormap.custom = None;
-                        self.actions.rebuild_snapshot = true;
-                    }
+                    let selected = self.colormap.custom.is_none() && self.colormap.preset == preset;
+                    ui.horizontal(|ui| {
+                        paint_colormap_swatch(ui, preset, palette);
+                        if ui.selectable_label(selected, preset.label()).clicked() {
+                            self.colormap.preset = preset;
+                            self.colormap.custom = None;
+                            self.actions.rebuild_snapshot = true;
+                        }
+                    });
                 }
             })
             .response;
@@ -207,6 +208,9 @@ impl DesktopTabViewer<'_> {
                     .labelled_by(label.id)
                     .on_hover_text("Use zero steps for a continuous scale");
             });
+            if self.colormap.range_mode == RangeMode::Visible {
+                ui.weak("Primary shown mesh, including occluded samples. Hidden nodes are excluded. Slice cutaways apply at full resolution.");
+            }
             if self.colormap.range_mode == RangeMode::Custom {
                 ui.horizontal_wrapped(|ui| {
                     let mut submit = false;
@@ -324,6 +328,77 @@ fn edit_points(ui: &mut egui::Ui, stops: &mut Vec<ColorStop>) {
 }
 
 impl ColorEditor {
+    pub(super) fn set_range_inputs(&mut self, range: [f64; 2]) {
+        self.range_inputs = range.map(|value| value.to_string());
+        self.range_error = false;
+    }
+
+    pub(super) fn all_time_pending(&self) -> bool {
+        self.all_time
+            .as_ref()
+            .is_some_and(|cache| cache.pending.is_some())
+    }
+
+    pub(super) fn ui_custom_range_inputs(
+        &mut self,
+        ui: &mut egui::Ui,
+        colormap: &mut ColorTransfer,
+    ) {
+        let mut submit = false;
+        ui.horizontal(|ui| {
+            for (label, bound) in ["Min", "Max"].into_iter().zip(&mut self.range_inputs) {
+                let lbl = ui.label(label);
+                let response = ui
+                    .add(egui::TextEdit::singleline(bound).desired_width(72.0))
+                    .labelled_by(lbl.id);
+                submit |=
+                    response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+            }
+            if ui.button("Apply").clicked() || submit {
+                let valid = match self
+                    .range_inputs
+                    .each_ref()
+                    .map(|input| input.trim().parse::<f64>())
+                {
+                    [Ok(lo), Ok(hi)] if lo.is_finite() && hi.is_finite() && lo <= hi => {
+                        Some([lo, hi])
+                    }
+                    _ => None,
+                };
+                self.range_error = valid.is_none();
+                if let Some(range) = valid {
+                    colormap.custom_range = range;
+                }
+            }
+        });
+        if self.range_error {
+            ui.colored_label(
+                super::chrome::panel_palette(ui).fault,
+                "Enter finite bounds with min at or below max.",
+            );
+        }
+    }
+
+    pub(super) fn ui_advanced_options(&mut self, ui: &mut egui::Ui, colormap: &mut ColorTransfer) {
+        ui.horizontal_wrapped(|ui| {
+            for (label, color) in [
+                ("Missing", &mut colormap.missing),
+                ("Below", &mut colormap.below),
+                ("Above", &mut colormap.above),
+            ] {
+                let label = ui.label(label);
+                ui.color_edit_button_srgb(color).labelled_by(label.id);
+            }
+        });
+        if colormap.custom.is_none() && ui.button("Edit color points").clicked() {
+            colormap.edit_stops();
+        }
+        if colormap.custom.is_some() {
+            edit_points(ui, colormap.edit_stops());
+        }
+        ui.collapsing("Share JSON", |ui| self.share(ui, colormap));
+    }
+
     fn share(&mut self, ui: &mut egui::Ui, transfer: &mut ColorTransfer) {
         ui.horizontal(|ui| {
             let label = ui.label("JSON file");
@@ -368,4 +443,30 @@ impl ColorEditor {
             ui.label(&self.message);
         }
     }
+}
+
+fn paint_colormap_swatch(ui: &mut egui::Ui, preset: ColorMap, palette: crate::design::Palette) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(36.0, 10.0), egui::Sense::hover());
+    let painter = ui.painter();
+    let mut transfer = ColorTransfer::default();
+    transfer.preset = preset;
+    let domain = transfer.domain(Some([0.0, 1.0]), None);
+    let steps = 12;
+    for i in 0..steps {
+        let t = i as f64 / (steps - 1) as f64;
+        let rgb = transfer.lookup(t, domain);
+        let x0 = rect.left() + rect.width() * i as f32 / steps as f32;
+        let w = rect.width() / steps as f32 + 0.5;
+        painter.rect_filled(
+            egui::Rect::from_min_size(egui::pos2(x0, rect.top()), egui::vec2(w, rect.height())),
+            0,
+            egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]),
+        );
+    }
+    painter.rect_stroke(
+        rect,
+        0,
+        egui::Stroke::new(1.0, palette.divider),
+        egui::StrokeKind::Inside,
+    );
 }

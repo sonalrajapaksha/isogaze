@@ -24,7 +24,7 @@ Every filter returns its typed numbers and a `Dataset`. The dataset has the poin
 
 The input decides what a slice or a contour gives. Solids give polygons, surfaces give lines (cell type 4) and lines give points (cell type 1). When a dataset holds cells of several dimensions, only those of the highest dimension are cut. An empty input gives an empty output. A slice whose plane contains a whole flat input is refused, because the intersection is not a line.
 
-`execute_graph` checks for cancellation before each node. `estimate_graph_peak_bytes` counts the cells that each filter cuts in the source and uses the same count for a filter further down the chain, because a filter only makes the mesh smaller. A field that the source does not have counts as crossing every cell.
+`execute_graph` checks for cancellation before each node. `estimate_graph_peak_bytes` counts the cells that each filter cuts in the source and uses the same count for a filter further down the chain, because a slice, contour or threshold only makes the mesh smaller. A clip adds cells and a calculator adds a field, so the estimate also carries the largest possible size of each result along the chain. A field that the source does not have counts as crossing every cell.
 
 A project file holds the added filters in the optional `filters` object:
 
@@ -70,3 +70,5 @@ Publication uses the existing revision ticket. A newer revision invalidates olde
 Group consumers only when source version, data selectors and prerequisites are compatible. Read each legal time/chunk once, execute shared upstream work once, update reducers and release the frame after dependent consumers finish. Track moment state and weights explicitly. Operators with temporal neighborhoods, topology dependence, exact global sort or random access declare their restrictions; surface multipass and spill when required.
 
 Verify graph validation is atomic, cache keys differ when precision or quality changes, demand invalidation stays local, and superseded revisions cannot publish. For compatible sinks, report one source pass plus retries and compare exact against independent runs. Include a deliberately incompatible sink, where the planner explains separate work.
+
+A filter error leaves independent branches available. The desktop shows Failed and Skipped in the pipeline and explains both in the Inspector. `isogaze execute` writes a JSON report with status `partial` and all node summaries, then exits with a nonzero status. Failed entries give a reason. Skipped entries identify the input node that failed to produce data. Agent filter chains return the same per-step states, with input steps numbered starting at one.

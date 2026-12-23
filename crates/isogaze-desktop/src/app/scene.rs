@@ -115,6 +115,8 @@ impl SceneLook {
         let mut snapshot = self
             .build(source, chosen, None, &mut outlines)
             .ok_or("There is nothing to show at this time step")?;
+        let before = filter_chain::outlines_before_warp(&self.outline, &outputs);
+        snapshot = filter_chain::with_outlines(snapshot, before);
         if self.opacities.source == 0.0 {
             snapshot = snapshot.with_model_outline(&mut outlines);
         }

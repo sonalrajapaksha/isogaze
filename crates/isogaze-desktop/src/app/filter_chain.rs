@@ -1,9 +1,12 @@
 use super::*;
 use crate::render::{LineLook, Paint, RangeMode, Style};
 use isogaze_core::filters::{FilterChain, STANDARD_IDS};
+use isogaze_core::operators::outline_dataset;
 use isogaze_core::project::{ContourSpec, SliceSpec, ThresholdSpec};
 
 const FLAT: f64 = 1e-9;
+const CREASE_DEGREES: f64 = 30.0;
+const OUTLINE_COLOR: [u8; 3] = [128, 132, 138];
 const LAYER_COLOR: [u8; 3] = [214, 180, 120];
 const LINE_PIXELS: f32 = 2.5;
 const POINT_SIZE: f64 = 0.012;
@@ -52,7 +55,7 @@ pub(super) fn default_operation(id: &str, input: Option<&Dataset>) -> Option<Ope
         "slice" => {
             let (normal, offset) = input.map_or(([1.0, 0.0, 0.0], 0.5), cut_through_the_middle);
             Operation::Slice {
-                field: scalar(Association::Point).0,
+                field: String::new(),
                 normal,
                 offset,
             }
@@ -87,36 +90,58 @@ pub(super) fn default_operation(id: &str, input: Option<&Dataset>) -> Option<Ope
                 options: Default::default(),
             }
         }
-        _ => return None,
+        _ => {
+            let middle = input.map_or(([1.0, 0.0, 0.0], 0.5), cut_through_the_middle);
+            return filter_forms::default_filter(id, input, middle);
+        }
     })
 }
 
-impl DesktopApp {
-    pub(super) fn dataset_of(&self, id: NodeId) -> Option<Arc<Dataset>> {
-        let mut current = Some(id);
-        for _ in 0..=self.outline.nodes().len() {
-            let node = current?;
-            if let Some(dataset) = self
-                .committed_outputs
-                .as_ref()
-                .and_then(|outputs| outputs.output.get(&node))
-                .and_then(ExecutionOutput::dataset)
-            {
-                return Some(Arc::clone(dataset));
-            }
-            current = self.outline.input_of(node);
-            if current.is_none() {
-                return self.active_dataset.clone();
-            }
+pub(super) fn nearest_dataset(
+    outline: &PipelineOutline,
+    committed: Option<&GraphOutputs>,
+    source: Option<&Arc<Dataset>>,
+    id: NodeId,
+) -> Option<Arc<Dataset>> {
+    let mut node = id;
+    for _ in 0..=outline.nodes().len() {
+        if let Some(dataset) = committed
+            .and_then(|outputs| outputs.get(&node))
+            .and_then(ExecutionOutput::dataset)
+        {
+            return Some(Arc::clone(dataset));
         }
-        None
+        match outline.input_of(node) {
+            Some(input) => node = input,
+            None => break,
+        }
     }
+    source.cloned()
+}
 
+impl DesktopApp {
     pub(super) fn add_default_filter(&mut self, id: &str) {
+        let id = if id == filter_forms::DEFORMED_SHAPE {
+            if let Some(source) = self.outline.source_node_id() {
+                self.outline.select_node(source);
+            }
+            "warp"
+        } else {
+            id
+        };
         let input = self
             .outline
             .input_for_new_filter()
-            .and_then(|node| self.dataset_of(node))
+            .and_then(|node| {
+                nearest_dataset(
+                    &self.outline,
+                    self.committed_outputs
+                        .as_ref()
+                        .map(|snapshot| snapshot.output.as_ref()),
+                    self.active_dataset.as_ref(),
+                    node,
+                )
+            })
             .or_else(|| self.active_dataset.clone());
         let Some(operation) = default_operation(id, input.as_deref()) else {
             self.status_banner = Some((
@@ -129,6 +154,14 @@ impl DesktopApp {
             Ok(_) => {
                 self.inspector_tab = InspectorTab::Parameters;
                 self.rebuild_render_snapshot();
+                if self.active_dataset.is_some() {
+                    self.run_pipeline_with_options(
+                        RenderQuality::Exact,
+                        None,
+                        Duration::ZERO,
+                        format!("Run {id}"),
+                    );
+                }
             }
             Err(error) => self.status_banner = Some((error.to_string(), true)),
         }
@@ -219,6 +252,29 @@ impl DesktopApp {
             self.outline.restore(&graph, &chain);
         }
     }
+
+    pub(super) fn undeformed_outlines(&mut self) -> Vec<Arc<Dataset>> {
+        let Some(committed) = &self.committed_outputs else {
+            return Vec::new();
+        };
+        let inputs = warped_inputs(&self.outline, &committed.output);
+        self.undeformed
+            .retain(|(input, _)| inputs.iter().any(|shown| Arc::ptr_eq(shown, input)));
+        for input in inputs {
+            if self
+                .undeformed
+                .iter()
+                .all(|(known, _)| !Arc::ptr_eq(known, &input))
+                && let Ok(outline) = outline_dataset(&input, CREASE_DEGREES)
+            {
+                self.undeformed.push((input, Arc::new(outline)));
+            }
+        }
+        self.undeformed
+            .iter()
+            .map(|(_, outline)| Arc::clone(outline))
+            .collect()
+    }
 }
 
 pub(super) fn chosen_layers(
@@ -238,7 +294,10 @@ pub(super) fn chosen_layers(
             row.visible
                 && row.node.inputs.contains(&id)
                 && replaces_input(&row.node.operation)
-                && !outputs.contains_key(&row.node.id)
+                && outputs
+                    .get(&row.node.id)
+                    .and_then(ExecutionOutput::dataset)
+                    .is_none()
         })
     };
     let visible: Vec<(NodeId, Arc<Dataset>)> = rows
@@ -253,7 +312,13 @@ pub(super) fn chosen_layers(
             Some((row.node.id, Arc::clone(dataset)))
         })
         .collect();
-    let Some((base, shown)) = visible.first().cloned() else {
+    let is_model = |(id, _): &&(NodeId, Arc<Dataset>)| {
+        outputs
+            .get(id)
+            .is_none_or(|output| !belongs_to_the_main_picture(output))
+    };
+    let main = visible.iter().find(is_model).or_else(|| visible.first());
+    let Some((base, shown)) = main.cloned() else {
         return Picture {
             shown: Some(Arc::new(without_cells(source))),
             ..Picture::default()
@@ -263,7 +328,7 @@ pub(super) fn chosen_layers(
         shown: Some(shown),
         ..Picture::default()
     };
-    for (id, dataset) in visible.into_iter().skip(1) {
+    for (id, dataset) in visible.into_iter().filter(|(id, _)| *id != base) {
         match outputs.get(&id) {
             Some(output)
                 if belongs_to_the_main_picture(output) && outline.input_of(id) == Some(base) =>
@@ -358,6 +423,40 @@ pub(super) fn mirrored_outputs(dataset: Arc<Dataset>, outputs: &WorkflowOutputs)
         (NodeId(6), ExecutionOutput::Probe(outputs.probe.clone())),
     ]);
     mirrored
+}
+
+fn warped_inputs(outline: &PipelineOutline, outputs: &GraphOutputs) -> Vec<Arc<Dataset>> {
+    outline
+        .rows()
+        .iter()
+        .filter(|row| row.visible && matches!(row.node.operation, Operation::Warp(_)))
+        .filter(|row| outputs.contains_key(&row.node.id))
+        .filter_map(|row| outputs.get(row.node.inputs.first()?)?.dataset())
+        .cloned()
+        .collect()
+}
+
+pub(super) fn outlines_before_warp(
+    outline: &PipelineOutline,
+    outputs: &GraphOutputs,
+) -> Vec<Arc<Dataset>> {
+    warped_inputs(outline, outputs)
+        .iter()
+        .filter_map(|input| outline_dataset(input, CREASE_DEGREES).ok())
+        .map(Arc::new)
+        .collect()
+}
+
+pub(super) fn with_outlines(
+    mut snapshot: Arc<RenderSnapshot>,
+    outlines: Vec<Arc<Dataset>>,
+) -> Arc<RenderSnapshot> {
+    for outline in outlines {
+        snapshot = Arc::clone(&snapshot)
+            .with_layer(outline, Style::solid(OUTLINE_COLOR))
+            .unwrap_or(snapshot);
+    }
+    snapshot
 }
 
 fn short_name(node: &Node) -> String {

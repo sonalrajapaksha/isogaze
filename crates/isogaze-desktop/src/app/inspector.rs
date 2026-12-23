@@ -49,6 +49,16 @@ impl DesktopTabViewer<'_> {
             .into_iter()
             .collect();
 
+        let input = edited.inputs.first().and_then(|&id| {
+            super::filter_chain::nearest_dataset(
+                self.outline,
+                self.committed_outputs
+                    .map(|snapshot| snapshot.output.as_ref()),
+                self.active_dataset,
+                id,
+            )
+        });
+
         match &mut edited.operation {
             Operation::Source { generation } => {
                 ui.label(format!("Source generation: {generation}"));
@@ -67,14 +77,16 @@ impl DesktopTabViewer<'_> {
                 normal,
                 offset,
             } => {
-                ui.horizontal_wrapped(|ui| {
-                    let lbl = crate::design::field_label(
-                        ui,
-                        "Point scalar field:",
-                        egui::vec2(115.0, Metrics::CONTROL),
-                    );
-                    ui.text_edit_singleline(field).labelled_by(lbl.id);
-                });
+                if !field.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        let lbl = crate::design::field_label(
+                            ui,
+                            "Scalar summary field",
+                            egui::vec2(115.0, Metrics::CONTROL),
+                        );
+                        ui.text_edit_singleline(field).labelled_by(lbl.id);
+                    });
+                }
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Normal:");
                     ui.add(
@@ -158,17 +170,25 @@ impl DesktopTabViewer<'_> {
                 seeds,
                 options,
             } => {
-                let mesh = edited
-                    .inputs
-                    .first()
-                    .and_then(|id| {
-                        self.committed_outputs
-                            .and_then(|snapshot| snapshot.output.get(id))
-                            .and_then(ExecutionOutput::dataset)
-                            .map(Arc::as_ref)
-                    })
-                    .or(self.active_dataset.map(Arc::as_ref));
-                super::streamlines::settings(ui, mesh, association, field, seeds, options);
+                super::streamlines::settings(
+                    ui,
+                    input.as_deref(),
+                    association,
+                    field,
+                    seeds,
+                    options,
+                );
+            }
+            operation @ (Operation::Clip(_)
+            | Operation::Calculator(_)
+            | Operation::Derivative(_)
+            | Operation::Convert { .. }
+            | Operation::Integrate
+            | Operation::Warp(_)) => {
+                let context = super::filter_forms::FormContext {
+                    input: input.as_deref(),
+                };
+                super::filter_forms::settings(ui, operation, &context);
             }
             Operation::Probe { point } => {
                 ui.horizontal_wrapped(|ui| {
@@ -197,6 +217,21 @@ impl DesktopTabViewer<'_> {
                 self.actions.run_quality = Some(RenderQuality::Exact);
             }
         });
+        if let Some(output) = self
+            .committed_outputs
+            .and_then(|snapshot| snapshot.output.get(&selected_node.id))
+        {
+            super::filter_forms::results(ui, output);
+            if let Some(note) = self.committed_outputs.and_then(|snapshot| {
+                super::filter_forms::results_of_a_bent_shape(
+                    self.outline,
+                    &snapshot.output,
+                    &selected_node,
+                )
+            }) {
+                ui.label(note);
+            }
+        }
     }
 
     fn ui_inspector_data(&mut self, ui: &mut egui::Ui) {
@@ -301,6 +336,17 @@ impl DesktopTabViewer<'_> {
             ui.heading("Committed Graph Outputs");
             for (node_id, output) in snap.output.iter() {
                 match output {
+                    ExecutionOutput::Failed(failure) => {
+                        let status = if failure.upstream.is_some() {
+                            "Skipped"
+                        } else {
+                            "Failed"
+                        };
+                        ui.label(format!(
+                            "#{} {} ({status}): {}",
+                            node_id.0, failure.filter, failure.reason
+                        ));
+                    }
                     ExecutionOutput::Source(ds) => {
                         ui.label(format!(
                             "#{} Source: {} cells (Stored)",

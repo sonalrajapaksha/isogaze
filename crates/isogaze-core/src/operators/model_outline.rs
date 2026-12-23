@@ -1,4 +1,10 @@
-use super::{add, cell_shape::solid_cells, cross, dot, norm, scale, sub};
+use super::{
+    OperatorError, add,
+    cell_shape::solid_cells,
+    cross,
+    derived::{Blend, DerivedMesh, POLYLINE},
+    dot, norm, scale, sub,
+};
 use crate::Dataset;
 use std::collections::HashMap;
 
@@ -13,6 +19,20 @@ struct BoundaryEdge {
     faces: u32,
     first_normal: [f64; 3],
     is_crease: bool,
+}
+
+pub fn outline_dataset(dataset: &Dataset, crease_degrees: f64) -> Result<Dataset, OperatorError> {
+    let edges = model_outline(dataset, crease_degrees);
+    let mut mesh = DerivedMesh::default();
+    for ends in edges {
+        let ends = ends.map(|end| mesh.point(Blend::vertex(end)));
+        mesh.cell(POLYLINE, &ends, 0);
+    }
+    let bare = Dataset {
+        fields: Vec::new().into(),
+        ..dataset.clone()
+    };
+    mesh.into_dataset(&bare)
 }
 
 pub fn model_outline(dataset: &Dataset, crease_degrees: f64) -> Vec<[u64; 2]> {

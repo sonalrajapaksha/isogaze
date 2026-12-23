@@ -12,6 +12,10 @@ pub const FIRST_FILTER_ID: u64 = 7;
 const SURFACE_ID: u64 = 2;
 const THRESHOLD_ID: u64 = 5;
 
+pub fn operation_schema() -> serde_json::Value {
+    schemars::schema_for!(Operation).to_value()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SavedFilter {
     pub id: u64,

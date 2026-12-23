@@ -40,16 +40,27 @@ use thiserror::Error;
 use crate::{Association, DataError, Dataset, Field, VtkDtype};
 
 pub mod balance;
+mod calculator;
 mod cell_contour;
 mod cell_probe;
 mod cell_shape;
+pub(crate) use cell_shape::solid_cells;
 mod cell_slice;
 mod cell_surface;
+mod clip;
+mod convert;
+mod derivative;
 mod derived;
+mod filter;
 mod flat_section;
+mod integrate;
 mod model_outline;
+mod neighbours;
+mod quadrature;
 mod section;
+mod warp;
 
+pub use calculator::Calculator;
 pub use cell_contour::contour_cells;
 pub(crate) use cell_contour::contour_pieces;
 pub use cell_probe::probe;
@@ -57,11 +68,18 @@ pub(crate) use cell_probe::shape_functions;
 pub use cell_slice::slice_cells;
 pub(crate) use cell_slice::sliced_cells;
 pub use cell_surface::extract_surface;
-pub use model_outline::model_outline;
+pub use clip::{Clip, ClipShape, ClipSide};
+pub use convert::convert;
+pub use derivative::{Derivative, DerivativeKind};
+pub use integrate::{
+    IntegralSamples, collect_integral_samples, combine_integral_samples, integrate,
+};
+pub use model_outline::{model_outline, outline_dataset};
 pub use section::{contour_with_dataset, slice};
+pub use warp::{Warp, WarpBy};
 
-pub(crate) use derived::gathered_field;
 use derived::{Blend, DerivedMesh};
+pub(crate) use derived::{extract_cells as select_cells, gathered_field};
 
 /// VTK cell type identifier for a linear 8-node hexahedron (`VTK_HEXAHEDRON`).
 pub const VTK_HEXAHEDRON: u8 = 12;
@@ -124,6 +142,25 @@ pub enum OperatorError {
     InvalidOutput(#[from] DataError),
     #[error("unsupported hexahedron geometry: {reason}")]
     UnsupportedHexahedronShape { reason: String },
+    #[error("cancelled")]
+    Cancelled,
+    #[error("{0}")]
+    InvalidShape(&'static str),
+    #[error("the formula is not valid: {0}")]
+    Formula(#[from] crate::formula::FormulaError),
+    #[error(
+        "{association:?} field '{name}' has {components} component(s); this filter needs {needed}"
+    )]
+    WrongComponents {
+        association: Association,
+        name: String,
+        components: usize,
+        needed: String,
+    },
+    #[error(
+        "Contour needs a scalar Point field. Convert Cell field '{name}' to Point data before contouring."
+    )]
+    CellContourField { name: String },
     #[error("field name must not be empty")]
     EmptyFieldName,
     #[error("missing {association:?} field '{name}'")]
@@ -212,6 +249,38 @@ pub struct SliceResult {
 }
 
 impl SliceResult {
+    fn new(plane: Plane, unit_normal: [f64; 3], field: Option<&Field>) -> Self {
+        Self {
+            plane,
+            unit_normal,
+            field_name: field.map_or_else(String::new, |field| field.name.clone()),
+            source_association: Association::Point,
+            source_dtype: field.map_or(VtkDtype::Float64, |field| field.values.dtype()),
+            points: Vec::new(),
+            values: Vec::new(),
+            area: 0.0,
+            polygons: Vec::new(),
+        }
+    }
+
+    fn add_polygon(&mut self, cell_index: usize, hits: &[Hit], area: f64) {
+        let points: Vec<_> = hits.iter().map(|hit| hit.position).collect();
+        let values: Vec<_> = if self.field_name.is_empty() {
+            Vec::new()
+        } else {
+            hits.iter().map(|hit| hit.value).collect()
+        };
+        self.area += area;
+        self.points.extend_from_slice(&points);
+        self.values.extend_from_slice(&values);
+        self.polygons.push(SlicePolygon {
+            cell_index,
+            points,
+            values,
+            area,
+        });
+    }
+
     /// Returns `true` when the plane does not produce a non-degenerate polygon intersection.
     pub fn is_empty(&self) -> bool {
         self.polygons.is_empty()
@@ -238,7 +307,7 @@ impl SliceResult {
 
     /// Exact area-weighted mean scalar value over all slice polygons (exact for linear fields).
     pub fn area_weighted_mean(&self) -> Option<f64> {
-        if self.polygons.is_empty() || self.area <= 0.0 {
+        if self.values.is_empty() || self.polygons.is_empty() || self.area <= 0.0 {
             return None;
         }
         let mut integral = 0.0;
@@ -525,7 +594,8 @@ pub fn slice_hex(
     scalar_point_field: &str,
 ) -> Result<SliceResult, OperatorError> {
     let mut mesh = DerivedMesh::default();
-    match slice_hex_into(dataset, plane, scalar_point_field, &mut mesh)? {
+    let field = slice_scalar_field(dataset, scalar_point_field)?;
+    match slice_hex_into(dataset, plane, field, &mut mesh)? {
         HexSlice::Sliced(result) => Ok(result),
         HexSlice::NeedsGeneralCells => slice_cells(dataset, plane, scalar_point_field),
     }
@@ -539,7 +609,7 @@ enum HexSlice {
 fn slice_hex_into(
     dataset: &Dataset,
     plane: Plane,
-    scalar_point_field: &str,
+    field: Option<&Field>,
     mesh: &mut DerivedMesh,
 ) -> Result<HexSlice, OperatorError> {
     let hexes = match CanonicalHex::all_from_dataset(dataset) {
@@ -550,17 +620,14 @@ fn slice_hex_into(
         hexes => hexes?,
     };
     let (unit_normal, normal_len) = validate_plane(plane)?;
-    let field = lookup_scalar_point_field(dataset, scalar_point_field)?;
-
-    let mut polygons = Vec::new();
-    let mut all_points = Vec::new();
-    let mut all_values = Vec::new();
-    let mut total_area = 0.0;
+    let mut result = SliceResult::new(plane, unit_normal, field);
     let tolerance = Tolerance::for_boxes(&hexes);
     let mut seen_coplanar_faces: HashSet<[usize; 4]> = HashSet::new();
 
     for hex in &hexes {
-        let vertex_values = extract_hex_scalar_values(field, hex)?;
+        let vertex_values = field
+            .map(|field| extract_hex_scalar_values(field, hex))
+            .transpose()?;
         let signed_distances: [f64; 8] = std::array::from_fn(|i| {
             (dot(plane.normal, hex.vertices[i]) - plane.offset) / normal_len
         });
@@ -575,7 +642,7 @@ fn slice_hex_into(
             &hex.vertices,
             &signed_distances,
             &HEX_EDGES,
-            Some(&vertex_values),
+            vertex_values.as_ref().map(|values| values.as_slice()),
             unit_normal,
             tolerance,
         );
@@ -586,31 +653,11 @@ fn slice_hex_into(
                 &hex.point_indices.map(|id| id as u64),
                 hex.cell_index,
             );
-            let points: Vec<_> = hits.iter().map(|hit| hit.position).collect();
-            let values: Vec<_> = hits.iter().map(|hit| hit.value).collect();
-            total_area += area;
-            all_points.extend_from_slice(&points);
-            all_values.extend_from_slice(&values);
-            polygons.push(SlicePolygon {
-                cell_index: hex.cell_index,
-                points,
-                values,
-                area,
-            });
+            result.add_polygon(hex.cell_index, &hits, area);
         }
     }
 
-    Ok(HexSlice::Sliced(SliceResult {
-        plane,
-        unit_normal,
-        field_name: field.name.clone(),
-        source_association: field.association,
-        source_dtype: field.values.dtype(),
-        points: all_points,
-        values: all_values,
-        area: total_area,
-        polygons,
-    }))
+    Ok(HexSlice::Sliced(result))
 }
 
 /// (3) Extracts exact planar scalar contour polygons across one or more canonical axis-aligned
@@ -637,7 +684,7 @@ fn contour_hex_into(
         });
     }
     let hexes = CanonicalHex::all_from_dataset(dataset)?;
-    let field = lookup_scalar_point_field(dataset, scalar_point_field)?;
+    let field = contour_scalar_field(dataset, scalar_point_field)?;
 
     let mut polygons = Vec::new();
     let mut all_points = Vec::new();
@@ -1155,6 +1202,30 @@ fn coplanar_face_key(
         }
     }
     None
+}
+
+fn slice_scalar_field<'a>(
+    dataset: &'a Dataset,
+    name: &str,
+) -> Result<Option<&'a Field>, OperatorError> {
+    if name.trim().is_empty() {
+        Ok(None)
+    } else {
+        lookup_scalar_point_field(dataset, name).map(Some)
+    }
+}
+
+fn contour_scalar_field<'a>(dataset: &'a Dataset, name: &str) -> Result<&'a Field, OperatorError> {
+    match lookup_scalar_point_field(dataset, name) {
+        Err(OperatorError::MissingField { .. })
+            if dataset.field(Association::Cell, name).is_some() =>
+        {
+            Err(OperatorError::CellContourField {
+                name: name.to_owned(),
+            })
+        }
+        result => result,
+    }
 }
 
 fn lookup_scalar_point_field<'a>(

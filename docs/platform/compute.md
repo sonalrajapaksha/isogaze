@@ -39,13 +39,30 @@ A minimal plan joins two local inputs with explicitly assigned global point IDs.
 }
 ```
 
-Set `filters` to a chain of cell thresholds using the saved filter schema.
-Use `global_filters` for other filters after shared point reconciliation.
-These chains each start from source node 1. The final node must produce
-a dataset. Use `surface_integrals` for selected scalar fields on a surface
-and `picture` with `path`, `width` and `height` for a depth-composited PNG.
+Set `filters` to a linked chain of thresholds, calculators, point-to-cell
+conversion, whole-cell plane clips, or warp with an explicit scale. It can
+end with `integrate`. Workers calculate quadrature terms for their owned
+cells, and the coordinator adds the terms in serial order. The
+`local_integral` report contains those measures.
+
+Use `global_filters` for cell-to-point conversion, gradients, streamlines,
+contouring a slice, clips that split cells, box and sphere clips, and
+automatic warp scaling. These run on the joined dataset with the serial
+operators. A plan placing one of them in `filters` is refused before workers
+start. The `global_filters` report contains the joined filter results.
+
+Both chains start from source node 1 and their final node must produce a
+dataset. Workers remove duplicate VTK ghost cells and discard points used
+only by those cells before filtering. Use `surface_integrals` for selected
+scalar fields on a surface and `picture` with `path`, `width` and `height`
+for a depth-composited PNG.
 
 Add `"ssh":{"command":["ssh","-o","BatchMode=yes"],"host":"engineer@worker1","executable":"/usr/local/bin/isogaze"}`
 to an entry to run it on a nominated host. Use the source path as seen by
 that host and the same Isogaze protocol version on all workers.
 Several real computers were not tested.
+
+A disconnected worker is restarted once with the same request. A second
+interruption identifies the failing partition and ends the run. A worker
+that responds with a dataset or filter error ends the run immediately.
+Mesh and picture outputs are published after all partition work completes.

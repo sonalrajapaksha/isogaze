@@ -67,6 +67,9 @@ class Session:
                 raise IsogazeError(result["error"])
             return result["result"]
 
+    def filter_schema(self):
+        return self._request("filter_schema")
+
     def open(self, path, *, frame=0):
         with self._lock:
             result = self._request("open", path=os.fspath(path), frame=frame)
@@ -149,6 +152,6 @@ def replay_macro(session, macro):
         raise IsogazeError("unsupported macro version")
     result = []
     for step in macro["steps"]:
-        session.open(step["source"])
+        session.open(step["source"], frame=step.get("frame", 0))
         result.append(session._request("apply", generation=session._generation, filters=step["filters"]))
     return result

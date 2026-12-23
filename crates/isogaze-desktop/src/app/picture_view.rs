@@ -273,16 +273,20 @@ impl DesktopApp {
     }
 }
 
-impl DesktopTabViewer<'_> {
-    pub(super) fn ui_picture(&mut self, ui: &mut egui::Ui) {
-        settings_menu(ui, "Picture", |ui| {
-            ui.set_min_width(260.0);
+impl DesktopApp {
+    pub(super) fn ui_appearance(&mut self, ui: &mut egui::Ui) {
+        settings_menu(ui, "Appearance", |ui| {
+            ui.set_min_width(300.0);
+            self.ui_inside(ui);
+            ui.separator();
+            ui.strong("Light");
+            let mut rebuilds = false;
             if ui
                 .checkbox(&mut self.picture_view.is_smooth, "Smooth shading")
                 .on_hover_text("Rounds the light across faces that meet at less than 35°. The shape and the values do not change.")
                 .changed()
             {
-                self.actions.rebuild_snapshot = true;
+                rebuilds = true;
             }
             let lighting = &mut self.picture_view.lighting;
             let mut changed = ui
@@ -297,7 +301,10 @@ impl DesktopTabViewer<'_> {
                 .checkbox(&mut self.picture_view.is_traced, "Ray trace when the view rests")
                 .on_hover_text("Draws an exact still picture, with shadows and dark corners, that gets smoother with each sample.")
                 .changed();
-            self.actions.mark_render_dirty |= changed;
+            self.render_dirty |= changed;
+            if rebuilds {
+                self.rebuild_render_snapshot();
+            }
             ui.separator();
             if ui.button("Save picture or video…").clicked() {
                 self.picture_export.is_open = true;
@@ -305,7 +312,9 @@ impl DesktopTabViewer<'_> {
             }
         });
     }
+}
 
+impl DesktopTabViewer<'_> {
     pub(super) fn ui_view_notes(&self, ui: &mut egui::Ui, view: egui::Rect) {
         let palette = Palette::for_ui(ui);
         let notes = [

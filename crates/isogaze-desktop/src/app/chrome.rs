@@ -28,6 +28,7 @@ pub(super) fn ui_control(
 
 impl DesktopApp {
     pub(super) fn apply_theme(&self, ctx: &egui::Context) {
+        FontSet::install_system_fonts(ctx);
         for (target, theme) in [
             (egui::Theme::Light, Theme::Light),
             (egui::Theme::Dark, Theme::Dark),
@@ -166,6 +167,7 @@ impl DesktopApp {
         }
     }
 
+    #[allow(dead_code)]
     pub(super) fn show_top_bar(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let colors = panel_palette(ui);
@@ -221,7 +223,9 @@ impl DesktopApp {
                             }
                         }
                     });
-                    ui.menu_button("Macros", |ui| self.show_macros(ui));
+                    if ui_control(ui, "Macros", ControlKind::Quiet, true).clicked() {
+                        self.toggle_macros();
+                    }
                     let panels = ui.menu_button("Panels", |ui| {
                         for pane in DockPane::ALL {
                             if ui.button(pane.title()).clicked() {

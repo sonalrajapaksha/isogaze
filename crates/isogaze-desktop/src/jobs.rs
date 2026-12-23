@@ -31,7 +31,7 @@ use isogaze_core::{
     project::PreviewProject,
     publication::{
         GraphOutputs, PublicationError, PublicationSink, PublicationTicket, PublishedSnapshot,
-        execute_ticket_and_publish,
+        execute_partial_ticket_and_publish,
     },
     resources::{Lease, ResourceError, Resources},
     vtk_multiblock::{MultiblockCatalog, MultiblockError},
@@ -42,7 +42,7 @@ use isogaze_core::{
     },
 };
 
-use isogaze_pipeline::{ProjectEvidence, Proposal, read_solver_result};
+use isogaze_pipeline::{ProjectEvidence, Proposal, read_solver_result_cancellable};
 
 use crate::comparison_panel::{ComparisonSlot, IterationSnapshot};
 use crate::hooks::ExportRequest;
@@ -164,6 +164,7 @@ pub enum JobEvent {
         job_id: u64,
         graph: GraphRevision,
         snapshot: PublishedSnapshot<GraphOutputs>,
+        workflow: Option<(Box<PreviewProject>, String)>,
         quality: RenderQuality,
         time_frame: Option<(usize, u64)>,
     },
@@ -312,6 +313,8 @@ fn panic_text(panic: &(dyn std::any::Any + Send)) -> &str {
         .unwrap_or("no details")
 }
 
+type WorkflowRun = Result<Arc<WorkflowOutputs>, Arc<GraphOutputs>>;
+
 fn displayed_dataset(
     project: &PreviewProject,
     source: &OpenedSource,
@@ -348,7 +351,7 @@ pub struct JobManager {
     sessions: Sessions,
     exports: BTreeSet<u64>,
     sink: Arc<PublicationSink<GraphOutputs>>,
-    workflow_sink: Arc<PublicationSink<WorkflowOutputs>>,
+    workflow_sink: Arc<PublicationSink<WorkflowRun>>,
     active_cancellation: Option<(u64, CancellationToken)>,
     view_cancellation: Option<(u64, CancellationToken)>,
     next_job_id: u64,
@@ -374,7 +377,7 @@ impl JobManager {
             bounded_job_queue::<(SessionId, WorkerCommand)>(queue_capacity)?;
         let (event_tx, event_rx) = mpsc::channel();
         let sink = Arc::new(PublicationSink::<GraphOutputs>::new());
-        let workflow_sink = Arc::new(PublicationSink::<WorkflowOutputs>::new());
+        let workflow_sink = Arc::new(PublicationSink::<WorkflowRun>::new());
         let worker_sink = Arc::clone(&sink);
         let worker_wf_sink = Arc::clone(&workflow_sink);
 
@@ -412,7 +415,12 @@ impl JobManager {
     }
 
     pub fn committed_workflow_snapshot(&self) -> Option<PublishedSnapshot<WorkflowOutputs>> {
-        self.workflow_sink.snapshot().ok().flatten()
+        let snapshot = self.workflow_sink.snapshot().ok().flatten()?;
+        Some(PublishedSnapshot {
+            revision: snapshot.revision,
+            graph_signature: snapshot.graph_signature,
+            output: Arc::clone(snapshot.output.as_ref().as_ref().ok()?),
+        })
     }
 
     pub fn authoritative_revision(&self) -> u64 {
@@ -577,7 +585,7 @@ impl JobManager {
     }
 
     /// Submits the unified shared-core [`PreviewProject`] workflow for background execution and
-    /// atomic [`PublicationSink<WorkflowOutputs>`] publication.
+    /// atomic [`PublicationSink<WorkflowRun>`] publication.
     pub fn submit_workflow_run(
         &mut self,
         label: impl Into<String>,
@@ -1046,7 +1054,7 @@ fn worker_loop(
     receiver: isogaze_core::graph::JobReceiver<(SessionId, WorkerCommand)>,
     event_tx: Sender<FromSession<JobEvent>>,
     sink: Arc<PublicationSink<GraphOutputs>>,
-    workflow_sink: Arc<PublicationSink<WorkflowOutputs>>,
+    workflow_sink: Arc<PublicationSink<WorkflowRun>>,
 ) {
     loop {
         match receiver.try_receive() {
@@ -1080,7 +1088,7 @@ fn handle_command(
     cmd: WorkerCommand,
     event_tx: &SessionEvents,
     sink: &Arc<PublicationSink<GraphOutputs>>,
-    workflow_sink: &Arc<PublicationSink<WorkflowOutputs>>,
+    workflow_sink: &Arc<PublicationSink<WorkflowRun>>,
 ) {
     match cmd {
         WorkerCommand::OpenSource {
@@ -1383,7 +1391,7 @@ fn handle_command(
                                 ),
                                 _ => (
                                     Arc::new(
-                                        read_solver_result(&path)
+                                        read_solver_result_cancellable(&path, &cancellation)
                                             .map_err(|error| error.to_string())?,
                                     ),
                                     None,
@@ -1591,7 +1599,7 @@ fn handle_command(
                     return;
                 }
             };
-            match execute_ticket_and_publish(sink, &ticket, &graph, dataset) {
+            match execute_partial_ticket_and_publish(sink, &ticket, &graph, dataset) {
                 Ok(snapshot) => {
                     event_tx.send(JobEvent::Stage {
                         job_id,
@@ -1601,6 +1609,7 @@ fn handle_command(
                         job_id,
                         graph,
                         snapshot,
+                        workflow: None,
                         quality,
                         time_frame,
                     });
@@ -1641,10 +1650,11 @@ fn handle_command(
             let reserved = displayed_dataset(&project, &source).and_then(|dataset| {
                 let graph = build_workflow_graph(&project, dataset.source_generation, revision)
                     .map_err(|error| error.to_string())?;
-                reserve_for_graph(&budgets, &graph, &dataset)
+                let lease = reserve_for_graph(&budgets, &graph, &dataset)?;
+                Ok((graph, lease))
             });
-            let _memory = match reserved {
-                Ok(lease) => lease,
+            let (graph, _memory) = match reserved {
+                Ok(run) => run,
                 Err(error) => {
                     event_tx.send(JobEvent::Failed {
                         job_id,
@@ -1654,43 +1664,67 @@ fn handle_command(
                     return;
                 }
             };
-            match execute_workflow(&project, &source, revision, ticket.cancellation()) {
-                Ok(outputs) => match workflow_sink.publish_ticket(&ticket, outputs) {
-                    Ok(snapshot) => {
-                        event_tx.send(JobEvent::Stage {
-                            job_id,
-                            stage: JobStage::Uploading,
-                        });
-                        event_tx.send(JobEvent::WorkflowCommitted {
-                            job_id,
-                            project,
-                            read_sha256: source.sha256().to_owned(),
-                            snapshot,
-                            quality,
-                            time_frame,
-                        });
-                    }
-                    Err(
-                        PublicationError::Cancelled { .. } | PublicationError::StaleRevision { .. },
-                    ) => {
-                        event_tx.send(JobEvent::Cancelled { job_id, revision });
-                    }
-                    Err(err) => {
-                        event_tx.send(JobEvent::Failed {
-                            job_id,
-                            revision,
-                            error: err.to_string(),
-                        });
-                    }
-                },
+            let run = match execute_workflow(&project, &source, revision, ticket.cancellation()) {
+                Ok(outputs) => Ok(Arc::new(outputs)),
+                Err(WorkflowError::PartialGraph(outputs)) => Err(Arc::new(outputs)),
                 Err(WorkflowError::Cancelled) => {
                     event_tx.send(JobEvent::Cancelled { job_id, revision });
+                    return;
                 }
-                Err(err) => {
+                Err(error) => {
                     event_tx.send(JobEvent::Failed {
                         job_id,
                         revision,
-                        error: err.to_string(),
+                        error: error.to_string(),
+                    });
+                    return;
+                }
+            };
+            match workflow_sink.publish_ticket(&ticket, run) {
+                Ok(snapshot) => {
+                    event_tx.send(JobEvent::Stage {
+                        job_id,
+                        stage: JobStage::Uploading,
+                    });
+                    let read_sha256 = source.sha256().to_owned();
+                    let event = match snapshot.output.as_ref() {
+                        Ok(outputs) => JobEvent::WorkflowCommitted {
+                            job_id,
+                            project,
+                            read_sha256,
+                            quality,
+                            time_frame,
+                            snapshot: PublishedSnapshot {
+                                revision,
+                                graph_signature: snapshot.graph_signature,
+                                output: Arc::clone(outputs),
+                            },
+                        },
+                        Err(outputs) => JobEvent::GraphCommitted {
+                            job_id,
+                            graph,
+                            quality,
+                            time_frame,
+                            workflow: Some((project, read_sha256)),
+                            snapshot: PublishedSnapshot {
+                                revision,
+                                graph_signature: snapshot.graph_signature,
+                                output: Arc::clone(outputs),
+                            },
+                        },
+                    };
+                    event_tx.send(event);
+                }
+                Err(
+                    PublicationError::Cancelled { .. } | PublicationError::StaleRevision { .. },
+                ) => {
+                    event_tx.send(JobEvent::Cancelled { job_id, revision });
+                }
+                Err(error) => {
+                    event_tx.send(JobEvent::Failed {
+                        job_id,
+                        revision,
+                        error: error.to_string(),
                     });
                 }
             }
@@ -1950,6 +1984,50 @@ mod tests {
         }
         assert!(saw_cancel);
         assert_eq!(manager.committed_snapshot().unwrap().revision, 1);
+    }
+
+    #[test]
+    fn workflow_publishes_independent_nodes_when_a_filter_fails() {
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu");
+        let source = Arc::new(open_source(&path).unwrap());
+        let mut project =
+            default_project_for_source(&source, path.with_file_name("p.json")).unwrap();
+        project.contour.field = "absent".into();
+        let mut chain = isogaze_core::filters::FilterChain::default();
+        chain.inputs.insert(5, 4);
+        chain.store(&mut project).unwrap();
+
+        let mut manager = JobManager::new(8).unwrap();
+        manager
+            .submit_workflow_run("Partial graph", project, source, None, Duration::ZERO)
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            for event in drain(&mut manager) {
+                if let JobEvent::GraphCommitted {
+                    snapshot, workflow, ..
+                } = event
+                {
+                    assert!(workflow.is_some());
+                    assert!(snapshot.output[&NodeId(2)].dataset().is_some());
+                    assert!(
+                        snapshot.output[&NodeId(4)]
+                            .failure()
+                            .unwrap()
+                            .reason
+                            .contains("absent")
+                    );
+                    assert_eq!(
+                        snapshot.output[&NodeId(5)].failure().unwrap().upstream,
+                        Some(NodeId(4))
+                    );
+                    return;
+                }
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        panic!("partial workflow did not publish");
     }
 
     #[test]

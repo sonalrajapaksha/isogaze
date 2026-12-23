@@ -12,7 +12,7 @@ use crate::{
     Association, Dataset, FieldRange,
     admission::{AdmissionError, ProductBudgets, SourceAdmission},
     catalog::{FieldCatalogEntry, VtuCatalog, catalog_vtu_ascii},
-    execution::{ExecutionError, ExecutionOutput, Filtered, execute_graph},
+    execution::{ExecutionError, ExecutionOutput, Filtered, execute_graph_partial},
     filters::FilterChain,
     graph::{CancellationToken, GraphError, GraphRevision, Node, NodeId, Operation},
     operators::{
@@ -180,6 +180,8 @@ pub enum WorkflowError {
         frame_index: usize,
         frame_count: usize,
     },
+    #[error("One or more workflow filters failed or were skipped")]
+    PartialGraph(GraphOutputs),
     #[error("workflow graph produced unexpected output variants")]
     UnexpectedOutputs,
     #[error("workflow cancelled")]
@@ -469,12 +471,15 @@ pub fn execute_workflow(
     let physical_time = source.frame_time(frame_index);
 
     let graph = build_workflow_graph(project, dataset.source_generation, revision)?;
-    let mut outputs = execute_graph(&graph, Arc::clone(&dataset), revision, cancellation).map_err(
-        |err| match err {
-            ExecutionError::Cancelled => WorkflowError::Cancelled,
-            other => WorkflowError::Execution(other),
-        },
-    )?;
+    let mut outputs = execute_graph_partial(&graph, Arc::clone(&dataset), revision, cancellation)
+        .map_err(|err| match err {
+        ExecutionError::Cancelled => WorkflowError::Cancelled,
+        other => WorkflowError::Execution(other),
+    })?;
+
+    if outputs.values().any(|output| output.failure().is_some()) {
+        return Err(WorkflowError::PartialGraph(outputs));
+    }
 
     let (
         Some(ExecutionOutput::Surface(surface)),

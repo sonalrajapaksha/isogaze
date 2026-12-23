@@ -5,12 +5,18 @@ use std::sync::Arc;
 
 use isogaze_core::{
     Association, CellBlock, Dataset,
-    execution::{estimate_graph_peak_bytes, execute_graph_admitted},
+    execution::{
+        AdmittedExecution, ExecutionOutput, Filtered, estimate_graph_peak_bytes,
+        execute_graph_admitted,
+    },
     filters::SavedFilter,
     formats::{Format, INPUT_LIMIT, read_mesh_bytes, write_dataset},
     graph::{CancellationToken, NodeId, Operation},
-    operators::extract_surface,
-    partition::{join, surface_integral},
+    operators::{
+        ClipShape, IntegralSamples, collect_integral_samples, combine_integral_samples,
+        extract_surface,
+    },
+    partition::{GLOBAL_POINT_ID, join, owned_vtk_cells, surface_integral, vtk_global_ids},
     resources::Resources,
     sidecar::read_regular,
     vtk_stream::FieldStats,
@@ -102,6 +108,7 @@ struct Message {
 enum Reply {
     Mesh {
         vtu: String,
+        integral: Option<IntegralSamples>,
     },
     Pixels {
         rgb: Vec<u8>,
@@ -181,7 +188,10 @@ fn raster(work: Dataset, width: usize, height: usize) -> Result<Reply, CliError>
     })
 }
 
-fn apply(dataset: Arc<Dataset>, filters: Vec<SavedFilter>) -> Result<Arc<Dataset>, CliError> {
+fn apply(
+    dataset: Arc<Dataset>,
+    filters: Vec<SavedFilter>,
+) -> Result<(Arc<Dataset>, AdmittedExecution), CliError> {
     let last = filters.last().map_or(1, |filter| filter.id);
     let graph = script::graph(&dataset, filters)?;
     let budgets = product_budgets()?;
@@ -195,38 +205,97 @@ fn apply(dataset: Arc<Dataset>, filters: Vec<SavedFilter>) -> Result<Arc<Dataset
         estimate,
     )
     .map_err(error)?;
-    execution
+    let dataset = execution
         .outputs
         .get(&NodeId(last))
-        .and_then(|result| result.dataset())
+        .and_then(ExecutionOutput::dataset)
         .cloned()
-        .ok_or_else(|| error("partition graph output must contain a dataset"))
+        .ok_or_else(|| error("partition graph output must contain a dataset"))?;
+    Ok((dataset, execution))
 }
 
-fn local_filters(filters: &[SavedFilter]) -> bool {
+fn validate_local_filters(filters: &[SavedFilter]) -> Result<(), CliError> {
     let mut previous = 1;
-    filters.iter().all(|filter| {
-        let allowed = filter.id >= 7
-            && filter.input == previous
-            && matches!(filter.operation, Operation::Threshold { .. });
+    for (index, filter) in filters.iter().enumerate() {
+        if filter.id < 7 || filter.input != previous {
+            return Err(error(
+                "partition-local filters must form a chain starting at source node 1",
+            ));
+        }
+        let reason = match &filter.operation {
+            Operation::Threshold { .. }
+            | Operation::Convert {
+                to: Association::Cell,
+            } => None,
+            Operation::Calculator(calculator)
+                if calculator.association == Association::Point
+                    && calculator.name == GLOBAL_POINT_ID =>
+            {
+                return Err(error(
+                    "A partition-local calculator cannot replace global_point_id",
+                ));
+            }
+            Operation::Calculator(_) => None,
+            Operation::Clip(clip)
+                if clip.whole_cells && matches!(clip.shape, ClipShape::Plane { .. }) =>
+            {
+                None
+            }
+            Operation::Warp(warp) if warp.scale.is_some() => None,
+            Operation::Integrate if index + 1 == filters.len() => None,
+            Operation::Clip(_) => Some("This clip needs shared point numbering and geometry"),
+            Operation::Warp(_) => {
+                Some("Automatic warp scaling needs the bounds and values of the whole mesh")
+            }
+            Operation::Integrate => Some("Integration must end a partition-local chain"),
+            _ => Some("This filter may need neighbors across partition boundaries"),
+        };
+        if let Some(reason) = reason {
+            return Err(error(format!(
+                "{reason}. Use global_filters to run it on the joined mesh"
+            )));
+        }
         previous = filter.id;
-        allowed
-    })
+    }
+    Ok(())
 }
 
 pub(super) fn worker() -> Result<(), CliError> {
     let request: Message = read(io::stdin().lock())?;
     let response = match request.work {
         _ if request.version != VERSION => Err(error("unsupported partition protocol version")),
-        Work::Filter { source, filters } if filters.len() <= 64 && local_filters(&filters) => {
-            (|| {
-                let budgets = product_budgets()?;
-                let (dataset, _admission) =
-                    script::open(&source, 0, &budgets, &CancellationToken::default())?;
-                let result = apply(dataset, filters)?;
-                Ok(Reply::Mesh { vtu: vtu(&result)? })
-            })()
-        }
+        Work::Filter {
+            source,
+            mut filters,
+        } if filters.len() <= 64 => (|| {
+            validate_local_filters(&filters)?;
+            let integrate = filters
+                .last()
+                .is_some_and(|filter| filter.operation == Operation::Integrate);
+            if integrate {
+                filters.pop();
+            }
+            let budgets = product_budgets()?;
+            let (dataset, _admission) =
+                script::open(&source, 0, &budgets, &CancellationToken::default())?;
+            let owned = owned_vtk_cells(dataset.as_ref().clone(), false).map_err(error)?;
+            let owned = vtk_global_ids(owned, None).map_err(error)?;
+            let (result, _execution) = apply(Arc::new(owned), filters)?;
+            let vtu = vtu(&result)?;
+            let integral = if integrate {
+                let term_limit = (MAX_MESSAGE as usize)
+                    .saturating_sub(vtu.len())
+                    .saturating_sub(1024)
+                    / 22;
+                Some(
+                    collect_integral_samples(&result, &CancellationToken::default(), term_limit)
+                        .map_err(error)?,
+                )
+            } else {
+                None
+            };
+            Ok(Reply::Mesh { vtu, integral })
+        })(),
         Work::Raster { vtu, width, height } => (|| {
             let budgets = product_budgets()?;
             dims(width, height)?;
@@ -242,9 +311,7 @@ pub(super) fn worker() -> Result<(), CliError> {
             let data = read_mesh_bytes(vtu.as_bytes(), Format::Vtu, 1).map_err(error)?;
             raster(data, width, height)
         })(),
-        _ => Err(error(
-            "only threshold chains can run independently on each partition",
-        )),
+        _ => Err(error("partition-local chains are limited to 64 filters")),
     };
     let reply = response.unwrap_or_else(|failure| Reply::Failed {
         error: failure.message,
@@ -252,7 +319,45 @@ pub(super) fn worker() -> Result<(), CliError> {
     write(&mut io::stdout().lock(), &reply)
 }
 
+enum WorkerFailure {
+    Interrupted(CliError),
+    Refused(CliError),
+}
+
 fn process(part: &Partition, work: Work) -> Result<Reply, CliError> {
+    let request = Message {
+        version: VERSION,
+        work,
+    };
+    let endpoint = part.ssh.as_ref().map_or("local", |ssh| ssh.host.as_str());
+    match attempt(part, &request) {
+        Ok(reply) => Ok(reply),
+        Err(WorkerFailure::Refused(failure)) => Err(error(format!(
+            "partition {} on {endpoint} refused the request: {}",
+            part.source.display(),
+            failure.message
+        ))),
+        Err(WorkerFailure::Interrupted(first)) => match attempt(part, &request) {
+            Ok(reply) => Ok(reply),
+            Err(second) => {
+                let failure = match second {
+                    WorkerFailure::Interrupted(failure) | WorkerFailure::Refused(failure) => {
+                        failure
+                    }
+                };
+                Err(error(format!(
+                    "partition {} on {endpoint} failed after one restart: {} (first attempt: {})",
+                    part.source.display(),
+                    failure.message,
+                    first.message
+                )))
+            }
+        },
+    }
+}
+
+fn attempt(part: &Partition, request: &Message) -> Result<Reply, WorkerFailure> {
+    let interrupted = |error_value: io::Error| WorkerFailure::Interrupted(error(error_value));
     let mut command = if let Some(ssh) = &part.ssh {
         let mut command = Command::new(&ssh.command[0]);
         command
@@ -262,45 +367,41 @@ fn process(part: &Partition, work: Work) -> Result<Reply, CliError> {
             .arg(&ssh.executable);
         command
     } else {
-        Command::new(std::env::current_exe().map_err(error)?)
+        Command::new(std::env::current_exe().map_err(interrupted)?)
     };
     let mut child = command
         .arg("partition-worker")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
-        .map_err(error)?;
+        .map_err(interrupted)?;
     let outcome = (|| {
         let mut stdin = child
             .stdin
             .take()
             .ok_or_else(|| error("worker stdin unavailable"))?;
-        write(
-            &mut stdin,
-            &Message {
-                version: VERSION,
-                work,
-            },
-        )?;
+        write(&mut stdin, request)?;
         drop(stdin);
         let stdout = child
             .stdout
             .take()
             .ok_or_else(|| error("worker stdout unavailable"))?;
-        let reply: Reply = read(io::BufReader::new(stdout))?;
-        if let Reply::Failed { error: message } = reply {
-            return Err(error(message));
-        }
-        Ok(reply)
+        read::<Reply>(io::BufReader::new(stdout))
     })();
     if outcome.is_err() {
         let _ = child.kill();
     }
-    let status = child.wait().map_err(error)?;
+    let status = child.wait().map_err(interrupted)?;
     match outcome {
+        Ok(Reply::Failed { error: failure }) => Err(WorkerFailure::Refused(error(failure))),
         Ok(reply) if status.success() => Ok(reply),
-        Ok(_) => Err(error(format!("partition worker ended with {status}"))),
-        Err(error) => Err(error),
+        Ok(_) => Err(WorkerFailure::Interrupted(error(format!(
+            "partition worker ended with {status}"
+        )))),
+        Err(problem) => Err(WorkerFailure::Interrupted(error(format!(
+            "partition worker ended with {status}: {}",
+            problem.message
+        )))),
     }
 }
 
@@ -353,7 +454,7 @@ fn surface_piece(surface: &Dataset, start: usize, end: usize) -> Result<Dataset,
     .map_err(error)
 }
 
-fn picture(data: &Dataset, spec: &Picture, partitions: &[Partition]) -> Result<(), CliError> {
+fn picture(data: &Dataset, spec: &Picture, partitions: &[Partition]) -> Result<Vec<u8>, CliError> {
     dims(spec.width, spec.height)?;
     let (_, surface) = extract_surface(data).map_err(error)?;
     if surface
@@ -411,15 +512,7 @@ fn picture(data: &Dataset, spec: &Picture, partitions: &[Partition]) -> Result<(
             }
         }
     }
-    script::write_picture(
-        &spec.path,
-        &rgb,
-        spec.width as u32,
-        spec.height as u32,
-        data,
-        Path::new(""),
-        1,
-    )
+    Ok(rgb)
 }
 
 fn safe_ssh(ssh: &Ssh) -> bool {
@@ -447,7 +540,6 @@ pub(super) fn run(path: &Path) -> Result<(), CliError> {
         || plan.partitions.len() > MAX_PARTITIONS
         || plan.filters.len() > 64
         || plan.global_filters.len() > 64
-        || !local_filters(&plan.filters)
         || plan
             .partitions
             .iter()
@@ -457,6 +549,7 @@ pub(super) fn run(path: &Path) -> Result<(), CliError> {
             "invalid partition plan, launch configuration or local filter chain",
         ));
     }
+    validate_local_filters(&plan.filters)?;
     let budgets = product_budgets()?;
     let _lease = budgets
         .reserve(
@@ -468,7 +561,12 @@ pub(super) fn run(path: &Path) -> Result<(), CliError> {
             "partitioned execution",
         )
         .map_err(error)?;
-    let parts = parallel(&plan.partitions, |part, _| {
+    let integral_id = plan
+        .filters
+        .last()
+        .filter(|filter| filter.operation == Operation::Integrate)
+        .map(|filter| NodeId(filter.id));
+    let replies = parallel(&plan.partitions, |part, _| {
         let source = if part.ssh.is_some() {
             part.source.clone()
         } else {
@@ -481,14 +579,35 @@ pub(super) fn run(path: &Path) -> Result<(), CliError> {
                 filters: plan.filters.clone(),
             },
         )?;
-        let Reply::Mesh { vtu } = reply else {
+        let Reply::Mesh { vtu, integral } = reply else {
             return Err(error("partition worker returned a non-mesh reply"));
         };
-        read_mesh_bytes(vtu.as_bytes(), Format::Vtu, 1).map_err(error)
+        if integral.is_some() != integral_id.is_some() {
+            return Err(error(
+                "partition worker did not supply the requested quadrature",
+            ));
+        }
+        let mesh = read_mesh_bytes(vtu.as_bytes(), Format::Vtu, 1).map_err(error)?;
+        Ok((mesh, integral))
     })?;
+    let (parts, samples): (Vec<_>, Vec<_>) = replies.into_iter().unzip();
     let joined = join(&parts, 1).map_err(error)?;
     drop(parts);
-    let result = apply(Arc::new(joined), plan.global_filters)?;
+    let local_integral = integral_id
+        .map(|id| {
+            let integral =
+                combine_integral_samples(&joined, samples.iter().flatten()).map_err(error)?;
+            let output = ExecutionOutput::Filtered(Filtered::new(integral));
+            Ok::<_, CliError>(crate::filters::graph_json(
+                &[(id, output)].into_iter().collect(),
+            ))
+        })
+        .transpose()?;
+    drop(samples);
+    let (result, global) = apply(Arc::new(joined), plan.global_filters)?;
+    let mut global_outputs = global.outputs;
+    global_outputs.remove(&NodeId(1));
+    let global_filters = crate::filters::graph_json(&global_outputs);
     let statistics = plan.statistics.iter().map(|field| {
         let values = &result.field(field.association, &field.name).ok_or_else(|| error(format!("missing field {}", field.name)))?.values;
         let stats = FieldStats::from_buffer(values, &CancellationToken::default()).map_err(error)?;
@@ -504,17 +623,30 @@ pub(super) fn run(path: &Path) -> Result<(), CliError> {
             Ok(json!({"name": field.name, "association": field.association, "value": value}))
         })
         .collect::<Result<Vec<_>, CliError>>()?;
+    let picture = plan
+        .picture
+        .as_ref()
+        .map(|spec| picture(&result, spec, &plan.partitions))
+        .transpose()?;
     if let Some(output) = plan.output {
         let format =
             Format::detect(&output).ok_or_else(|| error("unknown partition result format"))?;
         write_dataset(&output, format, &result).map_err(error)?;
     }
-    if let Some(spec) = plan.picture {
-        picture(&result, &spec, &plan.partitions)?;
+    if let (Some(spec), Some(rgb)) = (plan.picture, picture) {
+        script::write_picture(
+            &spec.path,
+            &rgb,
+            spec.width as u32,
+            spec.height as u32,
+            &result,
+            Path::new(""),
+            1,
+        )?;
     }
     println!(
         "{}",
-        json!({"points": result.points.len(), "cells": result.cells.types.len(), "statistics": statistics, "surface_integrals": integrals})
+        json!({"points": result.points.len(), "cells": result.cells.types.len(), "statistics": statistics, "surface_integrals": integrals, "local_integral": local_integral, "global_filters": global_filters})
     );
     Ok(())
 }

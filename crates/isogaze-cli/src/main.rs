@@ -60,7 +60,7 @@ const EXIT_RUNTIME_IO: u8 = 5;
 const EXIT_REFUSED: u8 = 6;
 const EXIT_VERIFICATION_FAILED: u8 = 7;
 
-const USAGE: &str = "usage: isogaze project <safe-open|recover|checkpoint|autosave|relink> <project.json> [options] | verify <result-or-project> [--project <manifest>] | run <project.json> [--out <result.json>] | accept-mesh <project.json> --engineer <name> --reason <text> | proposal list <project.json> | proposal show <project.json> <id> | proposal approve <project.json> <id> --engineer <name> [--reason <text>] | proposal reject <project.json> <id> --engineer <name> --reason <text> | proposal resolve <project.json> <id> --keep <current|approved> --engineer <name> --reason <text> | solve <case.json> [--mesh <polyMesh|mesh.inp>] [--wall-time <seconds>] [--out <result.json>] [--project <manifest>] | mesh <request.json> [--wall-time <seconds>] [--out <mesh.json>] [--export <new-directory>] [--wall <region>]... | case write <case.json> [--mesh <polyMesh|mesh.inp>] --out <directory> | case template <laminar-pipe|linear-cantilever> | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | script | plugin <install|enable|disable|run> | partition <plan.json> | formats | convert <source> <destination> | inspect <dataset> [--format <fmt>] | validate <dataset> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [--filters <filters.json>] [options] | execute <project.json> [options] | export <project.json> [options] | picture <dataset|project.json> --out <file.png> [view options] | movie <dataset|project.json> --out <folder|file.gif|file.mp4> (--orbit | --time-steps | --particles <velocity>) [--frames <n>] [--fps <n>] [view options] (view options: --size <WxH> --field <name|none> --association <point|cell> --component <magnitude|x|y|z> --color-map <name> --range <min,max> --background <light|dark|clear|#rrggbb> --show <surface|edges|wireframe|points> --camera <yaw,pitch,zoom> --orthographic --opacity <0..1> --node-opacity <id=0..1> --volume <samples> --smooth --occlusion --shadows --traced --samples <n> --time <t> --no-legend --no-axes --processor --overwrite) | benchmark <series.pvd> [--trials <n>]";
+const USAGE: &str = "usage: isogaze project <safe-open|recover|checkpoint|autosave|relink> <project.json> [options] | verify <result-or-project> [--project <manifest>] | run <project.json> [--out <result.json>] | accept-mesh <project.json> --engineer <name> --reason <text> | proposal list <project.json> | proposal show <project.json> <id> | proposal approve <project.json> <id> --engineer <name> [--reason <text>] | proposal reject <project.json> <id> --engineer <name> --reason <text> | proposal resolve <project.json> <id> --keep <current|approved> --engineer <name> --reason <text> | solve <case.json> [--mesh <polyMesh|mesh.inp>] [--wall-time <seconds>] [--out <result.json>] [--project <manifest>] | mesh <request.json> [--wall-time <seconds>] [--out <mesh.json>] [--export <new-directory>] [--wall <region>]... | case write <case.json> [--mesh <polyMesh|mesh.inp>] --out <directory> | case template <laminar-pipe|linear-cantilever> | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | script | plugin <install|enable|disable|run> | partition <plan.json> | formats | convert <source> <destination> | inspect <dataset> [--format <fmt>] | validate <dataset> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [--filters <filters.json>] [options] | execute <project.json> [--node-vtu <id>] [options] | export <project.json> [options] | picture <dataset|project.json> --out <file.png> [view options] | movie <dataset|project.json> --out <folder|file.gif|file.mp4> (--orbit | --time-steps | --particles <velocity>) [--frames <n>] [--fps <n>] [view options] (view options: --size <WxH> --field <name|none> --association <point|cell> --component <magnitude|x|y|z> --color-map <name> --range <min,max> --background <light|dark|clear|#rrggbb> --show <surface|edges|wireframe|points> --camera <yaw,pitch,zoom> --orthographic --opacity <0..1> --node-opacity <id=0..1> --volume <samples> --smooth --occlusion --shadows --traced --samples <n> --time <t> --no-legend --no-axes --processor --overwrite) | benchmark <series.pvd> [--trials <n>]";
 
 #[derive(Debug)]
 struct CliError {
@@ -373,6 +373,7 @@ fn classify_operator(error: &OperatorError) -> u8 {
         OperatorError::UnsupportedCellCount { .. }
         | OperatorError::UnsupportedCellType { .. }
         | OperatorError::UnsupportedHexahedronShape { .. }
+        | OperatorError::CellContourField { .. }
         | OperatorError::UnsupportedNonLinearField { .. } => EXIT_UNSUPPORTED,
         _ => EXIT_INVALID_INPUT,
     }
@@ -1644,6 +1645,7 @@ fn execute_project(args: &[String]) -> Result<(), CliError> {
     let mut revision = 1_u64;
     let mut strict_fingerprint = true;
     let mut cancel_before_run = false;
+    let mut node_vtu = None;
 
     let mut i = 1;
     while i < args.len() {
@@ -1653,6 +1655,12 @@ fn execute_project(args: &[String]) -> Result<(), CliError> {
             }
             "--allow-changed-source" => strict_fingerprint = false,
             "--cancel-before-run" => cancel_before_run = true,
+            "--node-vtu" => {
+                node_vtu = Some(parse_u64_arg(
+                    take_value(args, &mut i, "--node-vtu")?,
+                    "--node-vtu",
+                )?);
+            }
             other => return Err(CliError::invalid(format!("unknown flag '{other}'"))),
         }
         i += 1;
@@ -1663,10 +1671,37 @@ fn execute_project(args: &[String]) -> Result<(), CliError> {
         token.cancel();
     }
     let budgets = product_budgets()?;
-    let (loaded, _source, outputs, _admission) =
-        run_project_file_admitted(project_path, revision, strict_fingerprint, &token, &budgets)
-            .map_err(CliError::from_workflow)?;
+    let (loaded, _source, outputs, _admission) = match run_project_file_admitted(
+        project_path,
+        revision,
+        strict_fingerprint,
+        &token,
+        &budgets,
+    ) {
+        Ok(run) => run,
+        Err(WorkflowError::PartialGraph(outputs)) => {
+            if let Some(node) = node_vtu {
+                return Err(filters::partial_vtu_error(&outputs, node));
+            }
+            println!(
+                "{}",
+                serde_json::json!({
+                    "project": project_path,
+                    "revision": revision,
+                    "status": "partial",
+                    "filters": filters::graph_json(&outputs),
+                })
+            );
+            return Err(CliError::invalid(
+                "One or more workflow filters failed or were skipped",
+            ));
+        }
+        Err(error) => return Err(CliError::from_workflow(error)),
+    };
 
+    if let Some(node) = node_vtu {
+        return filters::print_node_vtu(&outputs, node);
+    }
     println!(
         "{}",
         format_workflow_json(

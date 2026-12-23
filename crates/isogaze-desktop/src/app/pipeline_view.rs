@@ -3,6 +3,7 @@ use super::*;
 use crate::design::{Calibration, CellKind, Column, ReviewCell, review_table};
 use crate::design::{ControlKind, Metrics, display_shortcut, emphasis_label};
 
+#[allow(dead_code)]
 impl DesktopTabViewer<'_> {
     pub(super) fn ui_pipeline(&mut self, ui: &mut egui::Ui) {
         let palette = panel_palette(ui);
@@ -127,7 +128,6 @@ impl DesktopTabViewer<'_> {
                 .map(|node| node.id)
                 .collect();
             let is_source = row.node.inputs.is_empty();
-            ui.separator();
             ui.horizontal_wrapped(|ui| {
                 let label = if row.visible { "Hide" } else { "Show" };
                 if ui_control(ui, label, ControlKind::Quiet, drawn)
@@ -189,7 +189,7 @@ impl DesktopTabViewer<'_> {
                         let color = match status {
                             NodeStatus::Committed => palette.pass,
                             NodeStatus::Dirty | NodeStatus::Stale => palette.accent,
-                            NodeStatus::Running => palette.secondary,
+                            NodeStatus::Running | NodeStatus::Skipped => palette.secondary,
                             NodeStatus::Failed => palette.fault,
                         };
                         [

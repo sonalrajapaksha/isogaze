@@ -198,44 +198,41 @@ fn percent(ui: &mut egui::Ui, name: &str, share: &mut f32) -> bool {
     changed
 }
 
-impl DesktopTabViewer<'_> {
+impl DesktopApp {
     pub(super) fn ui_inside(&mut self, ui: &mut egui::Ui) {
-        settings_menu(ui, "Inside", |ui| {
-            ui.set_min_width(300.0);
-            ui.strong("Opacity");
-            if percent(ui, "Everything", &mut self.inside.whole) {
-                self.actions.mark_render_dirty = true;
-            }
-            let mut rebuilds = percent(ui, "Model surface", &mut self.inside.opacities.source);
-            if let Some(outputs) = self.committed_outputs {
-                for (&node, output) in outputs.output.iter() {
-                    let is_layer = !matches!(output, ExecutionOutput::Source(_))
-                        && output.kind() != "streamlines"
-                        && output.dataset().is_some();
-                    if !is_layer {
-                        continue;
-                    }
-                    let share = self.inside.opacities.nodes.entry(node).or_insert(1.0);
-                    rebuilds |= percent(ui, &format!("#{} {}", node.0, output.kind()), share);
+        ui.strong("See inside");
+        if percent(ui, "Everything", &mut self.inside.whole) {
+            self.render_dirty = true;
+        }
+        let mut rebuilds = percent(ui, "Model surface", &mut self.inside.opacities.source);
+        if let Some(outputs) = &self.committed_outputs {
+            for (&node, output) in outputs.output.iter() {
+                let is_layer = !matches!(output, ExecutionOutput::Source(_))
+                    && output.kind() != "streamlines"
+                    && output.dataset().is_some();
+                if !is_layer {
+                    continue;
                 }
+                let share = self.inside.opacities.nodes.entry(node).or_insert(1.0);
+                rebuilds |= percent(ui, &format!("#{} {}", node.0, output.kind()), share);
             }
-            ui.weak(
-                "Up to 8 see-through layers are sorted for each pixel. A result at 0 % is hidden.",
-            );
-            ui.separator();
-            let mut shows = self.inside.shows_volume;
-            if ui
-                .checkbox(&mut shows, "Show the field as a volume")
-                .changed()
-            {
-                self.inside.show_volume(shows);
-                rebuilds = true;
-            }
-            if shows {
-                rebuilds |= self.volume_settings(ui);
-            }
-            self.actions.rebuild_snapshot |= rebuilds;
-        });
+        }
+        ui.weak("Up to 8 see-through layers are sorted for each pixel. A result at 0 % is hidden.");
+        ui.separator();
+        let mut shows = self.inside.shows_volume;
+        if ui
+            .checkbox(&mut shows, "Show the field as a volume")
+            .changed()
+        {
+            self.inside.show_volume(shows);
+            rebuilds = true;
+        }
+        if shows {
+            rebuilds |= self.volume_settings(ui);
+        }
+        if rebuilds {
+            self.rebuild_render_snapshot();
+        }
     }
 
     fn volume_settings(&mut self, ui: &mut egui::Ui) -> bool {

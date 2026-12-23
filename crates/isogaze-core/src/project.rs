@@ -221,12 +221,6 @@ impl PreviewProject {
                 reason: "field name must not be empty".to_string(),
             });
         }
-        if self.slice.field.trim().is_empty() {
-            return Err(ProjectError::InvalidField {
-                field: "slice.field",
-                reason: "field name must not be empty".to_string(),
-            });
-        }
         if self.slice.normal.iter().any(|v| !v.is_finite())
             || self.slice.normal.iter().all(|v| *v == 0.0)
         {
@@ -396,7 +390,11 @@ impl PreviewProject {
 
         let slice_obj = require_object(root, "slice")?;
         let slice = SliceSpec {
-            field: require_string(slice_obj, "field")?,
+            field: if slice_obj.contains_key("field") {
+                require_string(slice_obj, "field")?
+            } else {
+                String::new()
+            },
             normal: require_vec3(slice_obj, "normal")?,
             offset: require_f64(slice_obj, "offset")?,
         };
