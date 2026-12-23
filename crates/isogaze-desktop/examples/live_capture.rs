@@ -24,6 +24,7 @@ struct Capture {
     completion: Option<mpsc::Receiver<io::Result<()>>>,
     moving: bool,
     guarded_capture: bool,
+    check_painted_window: bool,
 }
 
 impl eframe::App for Capture {
@@ -72,8 +73,24 @@ impl eframe::App for Capture {
             );
             let (tx, rx) = mpsc::channel();
             let path = self.output.clone();
+            let check_painted = self.check_painted_window;
             ctx.request_screenshot(move |image| {
-                let _ = tx.send(write_ppm(&path, &image));
+                let result = write_ppm(&path, &image).and_then(|()| {
+                    if check_painted {
+                        let uncovered = image
+                            .pixels()
+                            .iter()
+                            .filter(|pixel| pixel.r() <= 12 && pixel.g() <= 12 && pixel.b() <= 12)
+                            .count();
+                        if uncovered != 0 {
+                            return Err(io::Error::other(format!(
+                                "{uncovered} pixels use the unpainted workbench background"
+                            )));
+                        }
+                    }
+                    Ok(())
+                });
+                let _ = tx.send(result);
             });
             self.completion = Some(rx);
         }
@@ -249,6 +266,7 @@ fn main() -> eframe::Result {
                 completion: None,
                 moving: flag("--measure-camera"),
                 guarded_capture: screen == "unsaved-changes",
+                check_painted_window: flag("--check-painted-window"),
             }))
         }),
     )

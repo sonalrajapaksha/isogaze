@@ -196,14 +196,6 @@ impl DesktopApp {
                     });
                     self.a11y.dock_button_node = describe_accesskit_node(&ctx, panels.response.id);
                     self.a11y.dock_button_id = Some(panels.response.id);
-                    if self
-                        .workstation_bay()
-                        .is_some_and(|path| self.dock_state[path].is_collapsed())
-                        && ui_control(ui, "Show pipeline", ControlKind::Quiet, true).clicked()
-                    {
-                        self.set_review_bay(false);
-                        self.review_sidebar_auto = false;
-                    }
                     ui.menu_button("Edit", |ui| {
                         if ui_control(ui, "Redo", ControlKind::Quiet, self.outline.can_redo())
                             .clicked()
@@ -249,6 +241,14 @@ impl DesktopApp {
                         .clicked()
                         {
                             self.toggle_command_palette(&ctx);
+                        }
+                        if self
+                            .workstation_bay()
+                            .is_some_and(|path| self.dock_state[path].is_collapsed())
+                            && ui_control(ui, "Show pipeline", ControlKind::Quiet, true).clicked()
+                        {
+                            self.set_review_bay(false);
+                            self.review_sidebar_auto = false;
                         }
                         ui.separator();
                         let toggle_label = if self.tasks_drawer_open {

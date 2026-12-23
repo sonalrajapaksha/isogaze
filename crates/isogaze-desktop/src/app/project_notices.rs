@@ -20,8 +20,16 @@ impl DesktopApp {
             )
             .show(ui, |ui| {
                 for notice in &notices {
-                    ui.colored_label(notice.tone.color_for(ui), &notice.text);
                     ui.horizontal_wrapped(|ui| {
+                        let message = notice
+                            .text
+                            .strip_prefix('[')
+                            .and_then(|text| text.split_once("] "))
+                            .map_or_else(
+                                || notice.text.clone(),
+                                |(title, text)| format!("{title} · {text}"),
+                            );
+                        ui.colored_label(notice.tone.color_for(ui), message);
                         for action in &notice.actions {
                             if ui_control(ui, action.label(), ControlKind::Secondary, true)
                                 .clicked()

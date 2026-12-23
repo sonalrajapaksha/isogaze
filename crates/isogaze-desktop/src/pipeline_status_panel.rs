@@ -90,7 +90,7 @@ impl PipelineStatusState {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 let banner = match &inspection.currency {
-                    ResultCurrency::Current => ("CURRENT", Tone::Good),
+                    ResultCurrency::Current => ("STAGES MATCH", Tone::Good),
                     ResultCurrency::OutOfDate(_) => ("OUT OF DATE", Tone::Caution),
                     ResultCurrency::Unknown(_) => ("NOT CONFIRMED", Tone::Caution),
                     ResultCurrency::NoPipeline => ("NO PIPELINE", Tone::Neutral),
@@ -150,12 +150,7 @@ impl PipelineStatusState {
                                 },
                             )
                             .detail(reuse_label(&entry.state)),
-                            ReviewCell::text(
-                                entry
-                                    .wall_ms
-                                    .map_or_else(|| "—".into(), |time| time.to_string()),
-                            ),
-                            ReviewCell::text(if entry.wall_ms.is_some() { "ms" } else { "—" }),
+                            ReviewCell::text(time_label(entry)),
                             ReviewCell::text(preview).detail(
                                 reason.unwrap_or_else(|| "No failure reason recorded.".into()),
                             ),
@@ -194,11 +189,6 @@ impl PipelineStatusState {
                         kind: CellKind::Decimal(2),
                     },
                     Column {
-                        label: "Unit",
-                        fraction: 0.5,
-                        kind: CellKind::Unit,
-                    },
-                    Column {
                         label: "Reason",
                         fraction: 1.8,
                         kind: CellKind::Text,
@@ -216,13 +206,15 @@ impl PipelineStatusState {
                         &format!("{} evidence", stage_label(stage.stage)),
                         Metrics::SECTION,
                     );
-                    ui.label(format!(
-                        "Stage store: {}",
-                        clean(&inspection.store_path.display().to_string())
-                    ));
-                    if let Some(signature) = &stage.signature {
-                        ui.monospace(format!("Signature: {}", clean(signature)));
-                    }
+                    egui::CollapsingHeader::new("Stage details").show(ui, |ui| {
+                        ui.label(format!(
+                            "Stage store: {}",
+                            clean(&inspection.store_path.display().to_string())
+                        ));
+                        if let Some(signature) = &stage.signature {
+                            ui.monospace(format!("Signature: {}", clean(signature)));
+                        }
+                    });
                     ui.label(format!("Reuse: {}", reuse_label(&stage.state)));
                     if let Some(reason) = stage_reason(stage) {
                         ui.label(reason);
