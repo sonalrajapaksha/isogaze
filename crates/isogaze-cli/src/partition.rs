@@ -10,7 +10,7 @@ use isogaze_core::{
     formats::{Format, INPUT_LIMIT, read_mesh_bytes, write_dataset},
     graph::{CancellationToken, NodeId, Operation},
     operators::extract_surface,
-    partition::{join, surface_integral},
+    partition::{join, owned_vtk_cells, surface_integral, vtk_global_ids},
     resources::Resources,
     sidecar::read_regular,
     vtk_stream::FieldStats,
@@ -203,30 +203,38 @@ fn apply(dataset: Arc<Dataset>, filters: Vec<SavedFilter>) -> Result<Arc<Dataset
         .ok_or_else(|| error("partition graph output must contain a dataset"))
 }
 
-fn local_filters(filters: &[SavedFilter]) -> bool {
+fn validate_local_filters(filters: &[SavedFilter]) -> Result<(), CliError> {
     let mut previous = 1;
-    filters.iter().all(|filter| {
-        let allowed = filter.id >= 7
-            && filter.input == previous
-            && matches!(filter.operation, Operation::Threshold { .. });
+    for filter in filters {
+        if filter.id < 7 || filter.input != previous {
+            return Err(error(
+                "partition-local filters must form a threshold chain starting at source node 1",
+            ));
+        }
+        if !matches!(filter.operation, Operation::Threshold { .. }) {
+            return Err(error(
+                "only threshold can execute on isolated partitions, because other filters can need neighbors across boundaries; place those filters in global_filters to run on the joined mesh",
+            ));
+        }
         previous = filter.id;
-        allowed
-    })
+    }
+    Ok(())
 }
 
 pub(super) fn worker() -> Result<(), CliError> {
     let request: Message = read(io::stdin().lock())?;
     let response = match request.work {
         _ if request.version != VERSION => Err(error("unsupported partition protocol version")),
-        Work::Filter { source, filters } if filters.len() <= 64 && local_filters(&filters) => {
-            (|| {
-                let budgets = product_budgets()?;
-                let (dataset, _admission) =
-                    script::open(&source, 0, &budgets, &CancellationToken::default())?;
-                let result = apply(dataset, filters)?;
-                Ok(Reply::Mesh { vtu: vtu(&result)? })
-            })()
-        }
+        Work::Filter { source, filters } if filters.len() <= 64 => (|| {
+            validate_local_filters(&filters)?;
+            let budgets = product_budgets()?;
+            let (dataset, _admission) =
+                script::open(&source, 0, &budgets, &CancellationToken::default())?;
+            let owned = owned_vtk_cells(dataset.as_ref().clone(), false).map_err(error)?;
+            let owned = vtk_global_ids(owned, None).map_err(error)?;
+            let result = apply(Arc::new(owned), filters)?;
+            Ok(Reply::Mesh { vtu: vtu(&result)? })
+        })(),
         Work::Raster { vtu, width, height } => (|| {
             let budgets = product_budgets()?;
             dims(width, height)?;
@@ -252,7 +260,45 @@ pub(super) fn worker() -> Result<(), CliError> {
     write(&mut io::stdout().lock(), &reply)
 }
 
+enum WorkerFailure {
+    Interrupted(CliError),
+    Refused(CliError),
+}
+
 fn process(part: &Partition, work: Work) -> Result<Reply, CliError> {
+    let request = Message {
+        version: VERSION,
+        work,
+    };
+    let endpoint = part.ssh.as_ref().map_or("local", |ssh| ssh.host.as_str());
+    match attempt(part, &request) {
+        Ok(reply) => Ok(reply),
+        Err(WorkerFailure::Refused(failure)) => Err(error(format!(
+            "partition {} on {endpoint} refused the request: {}",
+            part.source.display(),
+            failure.message
+        ))),
+        Err(WorkerFailure::Interrupted(first)) => match attempt(part, &request) {
+            Ok(reply) => Ok(reply),
+            Err(second) => {
+                let failure = match second {
+                    WorkerFailure::Interrupted(failure) | WorkerFailure::Refused(failure) => {
+                        failure
+                    }
+                };
+                Err(error(format!(
+                    "partition {} on {endpoint} failed after one restart: {} (first attempt: {})",
+                    part.source.display(),
+                    failure.message,
+                    first.message
+                )))
+            }
+        },
+    }
+}
+
+fn attempt(part: &Partition, request: &Message) -> Result<Reply, WorkerFailure> {
+    let interrupted = |error_value: io::Error| WorkerFailure::Interrupted(error(error_value));
     let mut command = if let Some(ssh) = &part.ssh {
         let mut command = Command::new(&ssh.command[0]);
         command
@@ -262,45 +308,41 @@ fn process(part: &Partition, work: Work) -> Result<Reply, CliError> {
             .arg(&ssh.executable);
         command
     } else {
-        Command::new(std::env::current_exe().map_err(error)?)
+        Command::new(std::env::current_exe().map_err(interrupted)?)
     };
     let mut child = command
         .arg("partition-worker")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
-        .map_err(error)?;
+        .map_err(interrupted)?;
     let outcome = (|| {
         let mut stdin = child
             .stdin
             .take()
             .ok_or_else(|| error("worker stdin unavailable"))?;
-        write(
-            &mut stdin,
-            &Message {
-                version: VERSION,
-                work,
-            },
-        )?;
+        write(&mut stdin, request)?;
         drop(stdin);
         let stdout = child
             .stdout
             .take()
             .ok_or_else(|| error("worker stdout unavailable"))?;
-        let reply: Reply = read(io::BufReader::new(stdout))?;
-        if let Reply::Failed { error: message } = reply {
-            return Err(error(message));
-        }
-        Ok(reply)
+        read::<Reply>(io::BufReader::new(stdout))
     })();
     if outcome.is_err() {
         let _ = child.kill();
     }
-    let status = child.wait().map_err(error)?;
+    let status = child.wait().map_err(interrupted)?;
     match outcome {
+        Ok(Reply::Failed { error: failure }) => Err(WorkerFailure::Refused(error(failure))),
         Ok(reply) if status.success() => Ok(reply),
-        Ok(_) => Err(error(format!("partition worker ended with {status}"))),
-        Err(error) => Err(error),
+        Ok(_) => Err(WorkerFailure::Interrupted(error(format!(
+            "partition worker ended with {status}"
+        )))),
+        Err(problem) => Err(WorkerFailure::Interrupted(error(format!(
+            "partition worker ended with {status}: {}",
+            problem.message
+        )))),
     }
 }
 
@@ -353,7 +395,7 @@ fn surface_piece(surface: &Dataset, start: usize, end: usize) -> Result<Dataset,
     .map_err(error)
 }
 
-fn picture(data: &Dataset, spec: &Picture, partitions: &[Partition]) -> Result<(), CliError> {
+fn picture(data: &Dataset, spec: &Picture, partitions: &[Partition]) -> Result<Vec<u8>, CliError> {
     dims(spec.width, spec.height)?;
     let (_, surface) = extract_surface(data).map_err(error)?;
     if surface
@@ -411,15 +453,7 @@ fn picture(data: &Dataset, spec: &Picture, partitions: &[Partition]) -> Result<(
             }
         }
     }
-    script::write_picture(
-        &spec.path,
-        &rgb,
-        spec.width as u32,
-        spec.height as u32,
-        data,
-        Path::new(""),
-        1,
-    )
+    Ok(rgb)
 }
 
 fn safe_ssh(ssh: &Ssh) -> bool {
@@ -447,7 +481,6 @@ pub(super) fn run(path: &Path) -> Result<(), CliError> {
         || plan.partitions.len() > MAX_PARTITIONS
         || plan.filters.len() > 64
         || plan.global_filters.len() > 64
-        || !local_filters(&plan.filters)
         || plan
             .partitions
             .iter()
@@ -457,6 +490,7 @@ pub(super) fn run(path: &Path) -> Result<(), CliError> {
             "invalid partition plan, launch configuration or local filter chain",
         ));
     }
+    validate_local_filters(&plan.filters)?;
     let budgets = product_budgets()?;
     let _lease = budgets
         .reserve(
@@ -504,13 +538,26 @@ pub(super) fn run(path: &Path) -> Result<(), CliError> {
             Ok(json!({"name": field.name, "association": field.association, "value": value}))
         })
         .collect::<Result<Vec<_>, CliError>>()?;
+    let picture = plan
+        .picture
+        .as_ref()
+        .map(|spec| picture(&result, spec, &plan.partitions))
+        .transpose()?;
     if let Some(output) = plan.output {
         let format =
             Format::detect(&output).ok_or_else(|| error("unknown partition result format"))?;
         write_dataset(&output, format, &result).map_err(error)?;
     }
-    if let Some(spec) = plan.picture {
-        picture(&result, &spec, &plan.partitions)?;
+    if let (Some(spec), Some(rgb)) = (plan.picture, picture) {
+        script::write_picture(
+            &spec.path,
+            &rgb,
+            spec.width as u32,
+            spec.height as u32,
+            &result,
+            Path::new(""),
+            1,
+        )?;
     }
     println!(
         "{}",

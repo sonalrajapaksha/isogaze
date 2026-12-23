@@ -189,3 +189,241 @@ fn the_shared_face_of_two_owned_tetrahedra_is_internal() {
         assert!((report.total_area - expected).abs() <= expected * 1e-14);
     }
 }
+
+#[test]
+fn neighbor_filters_are_refused_inside_partition_local_chains() {
+    let directory = tempdir().unwrap();
+    let plan = directory.path().join("neighbors.json");
+    for filters in [
+        json!([{"id":7, "input":1, "kind":"streamlines", "field":"velocity", "association":"point"}]),
+        json!([{"id":7, "input":1, "kind":"derivative", "field":"pressure", "association":"point", "quantity":"gradient"}]),
+        json!([{"id":7, "input":1, "kind":"slice", "field":"pressure", "normal":[0.,0.,1.], "offset":0.},
+               {"id":8, "input":7, "kind":"contour", "field":"pressure", "value":1.}]),
+    ] {
+        let available =
+            serde_json::from_value::<Vec<isogaze_core::filters::SavedFilter>>(filters.clone())
+                .is_ok();
+        fs::write(
+            &plan,
+            serde_json::to_vec(&json!({
+                "version":1, "partitions":[{"source":"must-not-open.vtu"}], "filters":filters,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+            .arg("partition")
+            .arg(&plan)
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        let message = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            message.contains(if available {
+                "global_filters"
+            } else {
+                "unknown variant"
+            }),
+            "{message}"
+        );
+        assert!(result.stdout.is_empty());
+    }
+}
+
+#[test]
+fn joined_filters_match_serial_for_gradient_streamlines_and_contour_of_slice() {
+    let directory = tempdir().unwrap();
+    let root = directory.path();
+    let tetrahedra = |both: bool, upper: bool| {
+        let points = vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]];
+        let mut points = points;
+        if upper || both {
+            points.push([0., 0., 1.]);
+        }
+        if !upper || both {
+            points.push([0., 0., -1.]);
+        }
+        let point_ids = if both {
+            vec![1, 2, 3, 4, 5]
+        } else if upper {
+            vec![1, 2, 3, 4]
+        } else {
+            vec![1, 2, 3, 5]
+        };
+        let connectivity = if both {
+            vec![0, 1, 2, 3, 0, 2, 1, 4]
+        } else if upper {
+            vec![0, 1, 2, 3]
+        } else {
+            vec![0, 2, 1, 3]
+        };
+        let point_count = points.len();
+        let count = connectivity.len() / 4;
+        let pressure = points
+            .iter()
+            .map(|point| point[0] + 2.0 * point[1] + 3.0 * point[2])
+            .collect();
+        Dataset::new(
+            1,
+            points,
+            CellBlock {
+                types: vec![10; count].into(),
+                offsets: (1..=count as u64).map(|index| 4 * index).collect(),
+                connectivity: connectivity.into(),
+            },
+            vec![
+                Field {
+                    name: "global_point_id".into(),
+                    components: 1,
+                    association: Association::Point,
+                    values: NumericBuffer::U64(point_ids.into()),
+                },
+                Field {
+                    name: "pressure".into(),
+                    components: 1,
+                    association: Association::Point,
+                    values: NumericBuffer::F64(pressure),
+                },
+                Field {
+                    name: "velocity".into(),
+                    components: 3,
+                    association: Association::Point,
+                    values: NumericBuffer::F64([0.0, 0.0, 1.0].repeat(point_count).into()),
+                },
+            ],
+        )
+        .unwrap()
+    };
+    let upper = root.join("upper.vtu");
+    let lower = root.join("lower.vtu");
+    let serial = root.join("serial.vtu");
+    for (path, data) in [
+        (&upper, tetrahedra(false, true)),
+        (&lower, tetrahedra(false, false)),
+        (&serial, tetrahedra(true, true)),
+    ] {
+        write_dataset(path, Format::Vtu, &data).unwrap();
+    }
+    for filters in [
+        json!([{"id":7,"input":1,"kind":"derivative","field":"pressure","association":"point","quantity":"gradient"}]),
+        json!([{"id":7,"input":1,"kind":"streamlines","field":"velocity","association":"point","seeds":{"point":[0.1,0.1,-0.25]}}]),
+        json!([{"id":7,"input":1,"kind":"slice","field":"pressure","normal":[1.,0.,0.],"offset":0.2},
+               {"id":8,"input":7,"kind":"contour","field":"pressure","value":0.65}]),
+    ] {
+        if serde_json::from_value::<Vec<isogaze_core::filters::SavedFilter>>(filters.clone())
+            .is_err()
+        {
+            continue;
+        }
+        let evaluate = |paths: &[&Path], name: &str| {
+            let output = root.join(format!("{name}.vtu"));
+            let plan = root.join(format!("{name}.json"));
+            fs::write(&plan, serde_json::to_vec(&json!({
+                "version":1, "partitions":paths.iter().map(|path| json!({"source":path})).collect::<Vec<_>>(),
+                "global_filters":filters, "output":output,
+            })).unwrap()).unwrap();
+            let report = run(&plan);
+            assert!(report["cells"].as_u64().unwrap() > 0);
+            (report, fs::read(output).unwrap())
+        };
+        assert_eq!(
+            evaluate(&[&upper, &lower], "joined"),
+            evaluate(&[&serial], "one")
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn interrupted_workers_retry_once_and_publish_only_complete_runs() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempdir().unwrap();
+    let root = directory.path();
+    let input = root.join("surface.vtu");
+    let output = root.join("result.vtu");
+    let picture = root.join("result.png");
+    let launcher = root.join("launch");
+    let attempts = root.join("attempts");
+    let plan = root.join("plan.json");
+    write_dataset(
+        &input,
+        Format::Vtu,
+        &patch(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            vec![1, 2, 3],
+            vec![0, 1, 2],
+        ),
+    )
+    .unwrap();
+
+    fs::write(
+        &launcher,
+        r#"#!/bin/sh
+mode="$1"
+attempts="$2"
+program="$3"
+request="$(cat)"
+case "$request" in
+    *'"operation":"raster"'*) stage=raster ;;
+    *) stage=filter ;;
+esac
+first=false
+if [ ! -s "$attempts" ]; then first=true; fi
+printf '%s\n' "$stage" >> "$attempts"
+case "$mode:$stage:$first" in
+    first:filter:true|always:filter:*|picture:raster:*) exit 75 ;;
+esac
+printf '%s\n' "$request" | "$program" partition-worker
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
+
+    for (mode, expected, success) in [
+        ("first", "filter\nfilter\n", true),
+        ("always", "filter\nfilter\n", false),
+        ("picture", "filter\nraster\nraster\n", false),
+    ] {
+        fs::write(&attempts, []).unwrap();
+        fs::write(&output, b"prior bytes").unwrap();
+        let picture_request =
+            (mode == "picture").then(|| json!({"path":picture,"width":64,"height":64}));
+        fs::write(&plan, serde_json::to_vec(&json!({
+            "version":1,"output":output,"picture":picture_request,
+            "partitions":[{
+                "source":input, "ssh":{
+                    "command":[launcher.to_str().unwrap(), mode, attempts.to_str().unwrap(), env!("CARGO_BIN_EXE_isogaze")],
+                    "host":"local-test", "executable":"isogaze"
+                }
+            }]
+        })).unwrap()).unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+            .arg("partition")
+            .arg(&plan)
+            .output()
+            .unwrap();
+        assert_eq!(
+            result.status.success(),
+            success,
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(fs::read_to_string(&attempts).unwrap(), expected);
+        if success {
+            assert_eq!(
+                read_mesh(&output, Format::Vtu, 1)
+                    .unwrap()
+                    .cells
+                    .types
+                    .len(),
+                1
+            );
+        } else {
+            assert!(String::from_utf8_lossy(&result.stderr).contains("failed after one restart"));
+            assert!(result.stdout.is_empty());
+            assert_eq!(fs::read(&output).unwrap(), b"prior bytes");
+            assert!(!picture.exists());
+        }
+    }
+}

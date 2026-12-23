@@ -263,6 +263,8 @@ pub enum FormatError {
     Limit,
     #[error("invalid dataset: {0}")]
     Dataset(#[from] DataError),
+    #[error(transparent)]
+    Partition(#[from] crate::partition::PartitionError),
 }
 
 pub fn read_mesh(path: &Path, format: Format, generation: u64) -> Result<Dataset, FormatError> {
@@ -270,7 +272,7 @@ pub fn read_mesh(path: &Path, format: Format, generation: u64) -> Result<Dataset
         format,
         Format::Pvtu | Format::Pvtp | Format::Pvti | Format::Pvtr | Format::Pvts
     ) {
-        return dataset(parallel::read(path, format, generation)?, generation);
+        return parallel::read(path, format, generation);
     }
     read_mesh_bytes(&read_bounded(path, INPUT_LIMIT)?, format, generation)
 }

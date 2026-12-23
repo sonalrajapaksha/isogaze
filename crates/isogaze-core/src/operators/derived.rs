@@ -128,7 +128,7 @@ pub(super) fn empty_like(source: &Dataset) -> Result<Dataset, OperatorError> {
     DerivedMesh::default().into_dataset(source)
 }
 
-pub(super) fn extract_cells(source: &Dataset, cells: &[usize]) -> Result<Dataset, OperatorError> {
+pub(crate) fn extract_cells(source: &Dataset, cells: &[usize]) -> Result<Dataset, OperatorError> {
     let mut types = Vec::with_capacity(cells.len());
     let mut offsets = Vec::with_capacity(cells.len());
     let mut connectivity = Vec::new();
