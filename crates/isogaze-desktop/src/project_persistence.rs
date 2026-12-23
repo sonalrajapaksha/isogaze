@@ -7,8 +7,10 @@ use isogaze_core::journal::{JournalError, ManifestUpdate, replay_journal, requir
 use isogaze_core::project::{
     PreviewProject, ProjectError, portable_relative_source_path, sha256_bytes,
 };
-use isogaze_core::project_lock::{LockState, ProjectLock, ProjectLockError};
-use isogaze_pipeline::{ProposalState, ProposalStore, StageStore, recover_pipeline_project};
+use isogaze_core::project_lock::{LockState, ProjectLock, ProjectLockError, resolve_project_path};
+use isogaze_pipeline::{
+    ApprovalConflict, ProposalState, ProposalStore, StageStore, recover_pipeline_project,
+};
 use thiserror::Error;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -106,13 +108,14 @@ pub fn save_project(request: SaveRequest) -> Result<SavedProject, SaveError> {
     require_settled(&path)?;
     let mut project = request.draft.stored_at(&path).map_err(SaveError::Other)?;
     let opened = request.opened.filter(|file| file.path == path);
+    let mut replaced = None;
     match fs::read(&path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(other(error)),
         Ok(stored) => {
-            let unchanged = opened
-                .as_ref()
-                .is_some_and(|file| file.digest == sha256_bytes(&stored));
+            let digest = sha256_bytes(&stored);
+            let unchanged = opened.as_ref().is_some_and(|file| file.digest == digest);
+            replaced = Some(digest);
             if !unchanged && !request.replace {
                 return Err(match opened {
                     Some(_) => SaveError::ChangedOnDisk,
@@ -130,11 +133,21 @@ pub fn save_project(request: SaveRequest) -> Result<SavedProject, SaveError> {
         }
     }
     let update = ManifestUpdate::begin(&lock)?;
-    project.save_atomic(&path).map_err(other)?;
+    let unsynced = match project.save_atomic(&path) {
+        Ok(()) => None,
+        Err(error) => match fs::read(&path) {
+            Ok(stored) if Some(sha256_bytes(&stored)) != replaced => Some(format!(
+                "The project was saved, but a power failure could still lose it: {error}"
+            )),
+            _ => return Err(other(error)),
+        },
+    };
     let digest = sha256_bytes(&fs::read(&path).map_err(other)?);
-    let warning = update.commit().err().map(|error| {
+    let unjournaled = update.commit().err().map(|error| {
         format!("The project was saved, but its recovery journal could not be written: {error}")
     });
+    let warnings: Vec<_> = unsynced.into_iter().chain(unjournaled).collect();
+    let warning = (!warnings.is_empty()).then(|| warnings.join(". "));
     Ok(SavedProject {
         file: ProjectFile { path, digest },
         project,
@@ -237,7 +250,7 @@ pub struct ProjectHealth {
 }
 
 pub fn inspect_health(path: &Path) -> ProjectHealth {
-    let path = resolved(path);
+    let path = resolve_project_path(path);
     let mut health = ProjectHealth {
         path: path.clone(),
         ..Default::default()
@@ -251,36 +264,17 @@ pub fn inspect_health(path: &Path) -> ProjectHealth {
         Err(error) => health.problems.push(error.to_string()),
     }
     inspect_journal(&path, &mut health);
-    match ProposalStore::new(&path).and_then(|proposals| proposals.list()) {
-        Ok(listed) => {
-            health.recoverable.extend(
-                listed
-                    .proposals
-                    .iter()
-                    .filter(|proposal| matches!(proposal.status, ProposalState::Approved { .. }))
-                    .map(|proposal| {
-                        format!(
-                            "The approval of proposal {} was interrupted, so its files can hold old and new values",
-                            proposal.id
-                        )
-                    }),
-            );
-            health
-                .problems
-                .extend(listed.unreadable.iter().map(|error| {
-                    format!(
-                        "A proposal record cannot be read, so proposals cannot be decided: {error}"
-                    )
-                }));
-        }
-        Err(error) if path.exists() => health.problems.push(error.to_string()),
-        Err(_) => {}
-    }
-    let abandoned = StageStore::inspect_abandoned_containers(&StageStore::path_for(&path)).len();
+    inspect_proposals(&path, &mut health);
+    let store = StageStore::path_for(&path);
+    let abandoned = StageStore::inspect_abandoned_containers(&store).len();
     if abandoned > 0 {
         health.recoverable.push(format!(
             "{abandoned} solver container(s) of an interrupted run may still exist. Removing them needs Docker"
         ));
+    } else {
+        health
+            .recoverable
+            .extend(StageStore::describe_active_run(&store));
     }
     match waiting_autosave(&path) {
         Ok(found) => health.autosave = found,
@@ -291,13 +285,54 @@ pub fn inspect_health(path: &Path) -> ProjectHealth {
     health
 }
 
-fn resolved(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| {
-        let name = path.file_name().unwrap_or_default();
-        path.parent()
-            .and_then(|parent| parent.canonicalize().ok())
-            .map_or_else(|| path.to_path_buf(), |parent| parent.join(name))
-    })
+fn inspect_proposals(path: &Path, health: &mut ProjectHealth) {
+    let stored = ProposalStore::new(path)
+        .and_then(|proposals| proposals.list().map(|listed| (proposals, listed)));
+    let (proposals, listed) = match stored {
+        Ok(stored) => stored,
+        Err(error) => {
+            if path.exists() {
+                health.problems.push(error.to_string());
+            }
+            return;
+        }
+    };
+    for proposal in listed
+        .proposals
+        .iter()
+        .filter(|proposal| matches!(proposal.status, ProposalState::Approved { .. }))
+    {
+        match proposals.conflict(&proposal.id) {
+            Ok(conflict) => health.problems.push(conflict_choice(path, &conflict)),
+            Err(_) => health.recoverable.push(format!(
+                "The approval of proposal {} was interrupted, so its files can hold old and new values",
+                proposal.id
+            )),
+        }
+    }
+    health
+        .problems
+        .extend(listed.unreadable.iter().map(|error| {
+            format!("A proposal record cannot be read, so proposals cannot be decided: {error}")
+        }));
+}
+
+fn conflict_choice(path: &Path, conflict: &ApprovalConflict) -> String {
+    let inputs: Vec<_> = conflict
+        .inputs
+        .iter()
+        .map(|input| format!("{} {}", input.path, input.state))
+        .collect();
+    format!(
+        "The approval of proposal {id} was interrupted and an input was edited, so you must choose which version to keep ({}). To keep the files as they are now, run this in a terminal: isogaze proposal resolve {} {id} --keep current --engineer 'Your name' --reason 'Your reason'. To write the approved values instead, use --keep approved. Isogaze first stores every version beside its file",
+        inputs.join(", "),
+        quoted(path),
+        id = conflict.id,
+    )
+}
+
+fn quoted(path: &Path) -> String {
+    format!("'{}'", path.display().to_string().replace('\'', "'\\''"))
 }
 
 fn inspect_journal(path: &Path, health: &mut ProjectHealth) {
@@ -336,10 +371,11 @@ fn inspect_journal(path: &Path, health: &mut ProjectHealth) {
 
 pub fn recover_project(path: &Path) -> Result<String, String> {
     let report = recover_pipeline_project(path, &[]).map_err(|error| error.to_string())?;
+    let mut open: Vec<_> = report.failures.iter().map(ToString::to_string).collect();
     if report.journal.manifest_conflict.is_some() {
-        return Err(format!(
-            "The project file and an interrupted change both hold different work, so neither was changed. To keep the project file as it is, run `isogaze project checkpoint {}`",
-            path.display()
+        open.push(format!(
+            "the project file and an interrupted change both hold different work, so neither was changed. To keep the project file as it is, run `isogaze project checkpoint {}`",
+            quoted(path)
         ));
     }
     let mut done = Vec::new();
@@ -367,6 +403,17 @@ pub fn recover_project(path: &Path) -> Result<String, String> {
         ));
     }
     done.extend(report.warnings);
+    if !open.is_empty() {
+        let finished = if done.is_empty() {
+            String::new()
+        } else {
+            format!(". These steps are done: {}", done.join("; "))
+        };
+        return Err(format!(
+            "Recovery is not complete: {}{finished}",
+            open.join("; ")
+        ));
+    }
     if done.is_empty() {
         done.push("nothing needed recovery".into());
     }
@@ -551,6 +598,54 @@ pub(crate) mod tests {
         assert_eq!(inspect_health(&folder.manifest()).recoverable.len(), 1);
         recover_project(&folder.manifest()).unwrap();
         assert!(inspect_health(&folder.manifest()).recoverable.is_empty());
+    }
+
+    #[test]
+    fn looking_at_a_project_changes_nothing() {
+        let folder = Folder::new("look");
+        folder.save("saved");
+        let edited = folder.project("edited");
+        append_edit(&folder.manifest(), &edited, "edit").unwrap();
+        edited.save_atomic(folder.manifest()).unwrap();
+        let journal = || fs::read(journal_path_for(&folder.manifest())).unwrap();
+        let before = journal();
+        assert!(inspect_health(&folder.manifest()).recoverable.is_empty());
+        assert!(journal() == before);
+    }
+
+    #[test]
+    fn a_recovery_that_stops_part_way_says_what_is_left() {
+        let folder = Folder::new("part-way");
+        folder.save("saved");
+        append_edit(&folder.manifest(), &folder.project("pending"), "edit").unwrap();
+        let store = StageStore::path_for(&folder.manifest());
+        fs::create_dir(&store).unwrap();
+        fs::write(store.join("active-staging.json"), "damaged").unwrap();
+        assert_eq!(inspect_health(&folder.manifest()).recoverable.len(), 2);
+        let shown = recover_project(&folder.manifest()).unwrap_err();
+        assert_eq!(folder.stored().name, "pending");
+        for expected in [
+            "not complete",
+            "active-staging.json",
+            "restored the project",
+        ] {
+            assert!(shown.contains(expected), "{shown}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_save_that_only_missed_its_last_step_is_not_called_unsaved() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = Folder::new("unsynced");
+        let mode = |mode| fs::set_permissions(&folder.0, fs::Permissions::from_mode(mode)).unwrap();
+        let request = folder.request("first", None);
+        mode(0o300);
+        let saved = save_project(request);
+        mode(0o700);
+        let saved = saved.unwrap();
+        assert!(saved.warning.unwrap().contains("The project was saved"));
+        assert_eq!(folder.stored().name, "first");
     }
 
     #[test]
