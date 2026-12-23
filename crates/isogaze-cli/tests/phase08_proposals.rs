@@ -4,6 +4,7 @@ mod mcp;
 mod terminal;
 
 use isogaze_core::{journal::append_relink, project::PreviewProject};
+use isogaze_desktop::project_persistence::{inspect_health, recover_project};
 use isogaze_pipeline::{
     Docker, ProposalError, ProposalStore, SolveError, Solver, StageStore, Template,
 };
@@ -707,6 +708,14 @@ fn project_recovery_finishes_a_killed_approval_that_safe_open_only_shows() {
         assert_eq!(code, Some(0), "{opened}");
         assert_eq!(opened["interrupted_approvals"], json!([killed.resize]));
         assert!(opened["warnings"].to_string().contains("interrupted"));
+        let shown = inspect_health(&killed.design.project.manifest);
+        assert!(
+            shown
+                .recoverable
+                .iter()
+                .any(|text| text.contains(&killed.resize)),
+            "{shown:?}"
+        );
         assert!(killed.design.inputs() == before);
         let (code, recovered) = killed.design.project("recover", &[]);
         assert_eq!(code, Some(0), "{recovered}");
@@ -720,6 +729,19 @@ fn project_recovery_finishes_a_killed_approval_that_safe_open_only_shows() {
         assert_eq!(again["finished_approvals"], json!([]));
         killed.require_settled("applied", &killed.after);
     }
+}
+
+#[test]
+fn the_desktop_finishes_a_killed_approval_when_the_engineer_asks() {
+    let killed = Killed::approval_with(1..3);
+    let manifest = &killed.design.project.manifest;
+    let recovered = recover_project(manifest).unwrap();
+    assert!(
+        recovered.contains(&format!("{} is now applied", killed.resize)),
+        "{recovered}"
+    );
+    assert!(inspect_health(manifest).recoverable.is_empty());
+    killed.require_settled("applied", &killed.after);
 }
 
 #[test]

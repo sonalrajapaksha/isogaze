@@ -19,13 +19,11 @@ use isogaze_pipeline::{
 };
 use isogaze_verify::{ReportError, VerificationReport};
 use std::{
-    env,
     io::{BufRead, IsTerminal, Write},
     path::{Path, PathBuf},
 };
 
 const SCOPE_EXTENSION: &str = "agent_scope";
-const STATE_VARIABLE: &str = "ISOGAZE_STATE_DIR";
 const CONFIRMATION_CHARACTERS: usize = 12;
 const STORED_STAGES: u64 = 4;
 
@@ -81,25 +79,14 @@ impl Entry {
 
     fn open(&self) -> Result<Project, CliError> {
         let directory = self.loaded.project_path.parent().unwrap_or(Path::new("/"));
-        let agent_writable = self
-            .loaded
-            .project
-            .extensions
-            .get(SCOPE_EXTENSION)
-            .map(|json| serde_json::from_str::<AgentScope>(&json))
-            .transpose()
-            .map_err(|error| CliError::invalid(format!("agent_scope: {error}")))?
-            .map(|scope| scope.writable_roots)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|root| directory.join(root))
-            .collect();
+        if let Some(scope) = self.loaded.project.extensions.get(SCOPE_EXTENSION) {
+            serde_json::from_str::<AgentScope>(&scope)
+                .map_err(|error| CliError::invalid(format!("agent_scope: {error}")))?;
+        }
         Ok(Project {
             pipeline: Pipeline::new(&self.document, directory).map_err(CliError::from_case)?,
-            overrides: OverrideStore::new(
-                state_directory()?.join("mesh-overrides"),
-                agent_writable,
-            ),
+            overrides: OverrideStore::of_project(&self.loaded.project, directory)
+                .map_err(CliError::invalid)?,
         })
     }
 }
@@ -248,16 +235,4 @@ pub(crate) fn runtime(error: std::io::Error) -> CliError {
         code: EXIT_RUNTIME_IO,
         message: error.to_string(),
     }
-}
-
-fn state_directory() -> Result<PathBuf, CliError> {
-    env::var_os(STATE_VARIABLE)
-        .map(PathBuf::from)
-        .or_else(|| env::home_dir().map(|home| home.join(".isogaze")))
-        .filter(|path| path.is_absolute())
-        .ok_or_else(|| {
-            CliError::invalid(format!(
-                "set {STATE_VARIABLE} or HOME to an absolute directory"
-            ))
-        })
 }

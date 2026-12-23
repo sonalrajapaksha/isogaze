@@ -27,6 +27,7 @@ mod section;
 mod solid;
 mod solution;
 mod solved_dataset;
+mod stage_inspect;
 mod stage_store;
 #[cfg(test)]
 #[path = "../tests/support/mod.rs"]
@@ -61,14 +62,18 @@ pub use pipeline::{
 };
 pub use prepared::{CaseSummary, PreparedCase};
 pub use proposal::{
-    ChangeRequest, DecidedProposal, Decision, DesignDocument, DesignParameter, DocumentRevision,
-    ParameterValue, ProjectRevision, Proposal, ProposalAction, ProposalDraft, ProposalError,
-    ProposalId, ProposalList, ProposalState, ProposalStore, ProposedChange, Staleness, Submitter,
+    ChangeRequest, DecidedProposal, Decision, DesignDocument, DesignInputs, DesignParameter,
+    DesignValue, DocumentRevision, ParameterValue, ProjectRevision, Proposal, ProposalAction,
+    ProposalDraft, ProposalError, ProposalId, ProposalList, ProposalState, ProposalStore,
+    ProposedChange, Staleness, Submitter, design_inputs,
 };
 pub use quality::AdmittedCase;
 use serde::{Deserialize, Serialize};
 pub use solution::{Provenance, Solution, SolveResult, SolveSummary};
 pub use solved_dataset::SolvedDataset;
+pub use stage_inspect::{
+    ProjectInspection, ResultCurrency, StageEntryStatus, StageInspectionState, inspect_project,
+};
 pub use stage_store::{StageName, StageStore};
 use std::{
     fs::File,

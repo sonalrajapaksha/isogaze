@@ -19,10 +19,7 @@ use isogaze_core::{
     workflow::{OpenedSource, WorkflowOutputs},
 };
 
-use crate::hooks::{
-    DesktopHooks, ExportRequest, HookAction, HookCapabilities, HookContext, ProjectRestore,
-    ProjectSnapshot,
-};
+use crate::hooks::{DesktopHooks, ExportRequest, HookAction, HookCapabilities, HookContext};
 use crate::render::RenderQuality;
 
 /// Converts desktop [`RenderQuality`] to shared-core [`QualityMode`].
@@ -538,55 +535,13 @@ impl DesktopHooks for CoreWorkflowHooks {
         actions
     }
 
-    fn save_project(&mut self, snapshot: &ProjectSnapshot) -> Result<String, String> {
-        let target = PathBuf::from(self.project_path.trim());
-        let project = if let Some(mut proj) = self.draft_project.clone() {
-            proj.name = snapshot.project_name.clone();
-            proj.quality = to_core_quality(snapshot.render_quality);
-            if let Some((assoc, field)) = &snapshot.active_field {
-                proj.display_association = *assoc;
-                proj.display_field = field.clone();
-            }
-            proj
-        } else if let Some(src_path) = &snapshot.source_path {
-            let opened =
-                isogaze_core::workflow::open_source(src_path).map_err(|e| e.to_string())?;
-            isogaze_core::workflow::default_project_for_source(&opened, &target)
-                .map_err(|e| e.to_string())?
-        } else {
-            return Err("No active source loaded to save".to_string());
-        };
-        if let Some(parent) = target.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        project.save_atomic(&target).map_err(|e| e.to_string())?;
-        Ok(format!("Saved project atomically to {}", target.display()))
+    fn draft_project(&self) -> Option<&PreviewProject> {
+        self.draft_project.as_ref()
     }
 
-    fn reopen_project(&mut self) -> Result<Option<ProjectRestore>, String> {
-        let target = PathBuf::from(self.project_path.trim());
-        let loaded = PreviewProject::load_safe(&target).map_err(|e| e.to_string())?;
-        self.draft_project = Some(loaded.project.clone());
-        Ok(Some(ProjectRestore {
-            project_name: loaded.project.name.clone(),
-            source_path: Some(loaded.resolved_source_path),
-            graph_nodes: Vec::new(),
-            active_field: Some((
-                loaded.project.display_association,
-                loaded.project.display_field.clone(),
-            )),
-            vector_display: crate::render::VectorDisplay::Magnitude,
-            colormap: crate::render::ColorMap::Viridis,
-            representation: crate::render::RepresentationMode::SurfaceWithEdges,
-            show_velocity_glyphs: false,
-            render_quality: from_core_quality(loaded.project.quality),
-            camera: None,
-            requested_time: loaded.project.selected_time,
-            layout_preset: None,
-            theme: None,
-        }))
+    fn reset_draft(&mut self) {
+        self.draft_project = None;
+        self.synced_source_sha = None;
     }
 
     fn export_exact(&mut self, ctx: &HookContext<'_>) -> Result<String, String> {

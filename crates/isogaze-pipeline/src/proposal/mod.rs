@@ -5,10 +5,10 @@ mod store;
 
 use crate::engineer_override::alters_display;
 pub use error::ProposalError;
-pub use parameter::{ChangeRequest, DesignParameter, ParameterValue, ProposedChange};
+pub use parameter::{ChangeRequest, DesignParameter, DesignValue, ParameterValue, ProposedChange};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::fmt;
+use std::{fmt, path::Path};
 pub use store::{DecidedProposal, ProposalAction, ProposalList, ProposalStore};
 
 const RATIONALE_CHARACTERS: usize = 4000;
@@ -24,6 +24,16 @@ pub enum DesignDocument {
     Geometry,
     Mesh,
     Case,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DesignInputs {
+    pub values: Vec<DesignValue>,
+    pub documents: Vec<DocumentRevision>,
+}
+
+pub fn design_inputs(project: &Path) -> Result<DesignInputs, ProposalError> {
+    design::Design::read(&project.canonicalize()?)?.inputs()
 }
 
 impl fmt::Display for DesignDocument {

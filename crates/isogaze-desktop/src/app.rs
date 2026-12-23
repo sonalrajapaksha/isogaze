@@ -20,22 +20,29 @@ use isogaze_core::{
 };
 
 use crate::catalog::{CatalogId, SortOrder, VirtualCatalog};
-use crate::hooks::{
-    DesktopHooks, ExportRequest, HookAction, HookCapabilities, HookContext, ProjectRestore,
-    ProjectSnapshot,
+use crate::comparison_panel::{
+    ComparisonPanelAction, ComparisonPanelState, ComparisonSlot, IterationSnapshot,
 };
+use crate::hooks::{DesktopHooks, ExportRequest, HookAction, HookCapabilities, HookContext};
 use crate::jobs::{JobEvent, JobManager, JobState};
 use crate::native_open::{
     NativeOpenResult, RecentSources, SourceKind, classify_source_path, discover_workspace_fixtures,
     open_dataset_dialog_async,
 };
+use crate::notices::Message;
 use crate::outline::{FILTER_CATALOG, NodeStatus, PipelineOutline, node_summary, search_filters};
+use crate::pipeline_status_panel::{PipelineStatusAction, PipelineStatusState};
+use crate::project_persistence::ProjectFile;
+use crate::project_review::{EngineerDecision, ReviewedProject};
+use crate::proposal_review_panel::{ProposalReviewAction, ProposalReviewState};
 use crate::render::{
     Camera, CameraMode, ColorMap, Framebuffer, PickResult, RenderQuality, RenderSnapshot,
     RepresentationMode, VectorDisplay, dataset_bounds, default_field_choice, field_stats,
     map_scalar_color, render_snapshot,
 };
+use crate::review_text::{Tone, clean};
 use crate::time::{TimeController, TimeInterpolationMode, TimeSeekMode};
+use crate::verification_panel::{VerificationPanelAction, VerificationPanelState};
 use crate::workflow_bridge::{from_core_quality, run_export_bundle, to_core_quality};
 use crate::workspace::{
     DockPane, LayoutPreset, PaletteCommand, ThemePreference, build_dock_state,
@@ -43,10 +50,17 @@ use crate::workspace::{
 };
 
 /// Launch configuration for [`run_desktop`].
+mod persistence;
+
+use persistence::{OpeningProject, ProjectSession, UnsavedChoice};
+
 #[derive(Debug, Clone)]
 pub struct DesktopConfig {
     pub title: String,
     pub initial_source: Option<PathBuf>,
+    pub compare_a: Option<PathBuf>,
+    pub compare_b: Option<PathBuf>,
+    pub focus_pane: Option<DockPane>,
     pub virtual_catalog_entries: usize,
     pub viewport_size: [f32; 2],
     pub smoke_mode: bool,
@@ -58,6 +72,9 @@ impl Default for DesktopConfig {
         Self {
             title: "Isogaze Desktop Preview (Phase 03)".to_string(),
             initial_source: None,
+            compare_a: None,
+            compare_b: None,
+            focus_pane: None,
             virtual_catalog_entries: 50_000,
             viewport_size: [1280.0, 800.0],
             smoke_mode: false,
@@ -176,6 +193,16 @@ pub struct DesktopApp {
     outline: PipelineOutline,
     filter_search: String,
     inspector_tab: InspectorTab,
+    pipeline_status: PipelineStatusState,
+    verification_panel: VerificationPanelState,
+    comparison_panel: ComparisonPanelState,
+    proposal_review: ProposalReviewState,
+    active_review_project: Option<PathBuf>,
+    latest_inspect_job_id: Option<u64>,
+    latest_proposals_job_id: Option<u64>,
+    pending_decisions: BTreeMap<u64, PathBuf>,
+    viewer_job_id: Option<u64>,
+    messages: Vec<Message>,
 
     time: TimeController,
     time_input_text: String,
@@ -189,7 +216,7 @@ pub struct DesktopApp {
     committed_outputs: Option<PublishedSnapshot<GraphOutputs>>,
     workflow_project: Option<PreviewProject>,
     committed_workflow: Option<PublishedSnapshot<WorkflowOutputs>>,
-    pending_reopen_project: Option<PreviewProject>,
+    session: ProjectSession,
     last_export_artifacts: Vec<ExportArtifact>,
     committed_quality: RenderQuality,
     requested_quality: RenderQuality,
@@ -236,6 +263,7 @@ pub struct DesktopApp {
     smoke_velocity_hash: u64,
     smoke_temp_dir: Option<PathBuf>,
     smoke_saved_sig: u64,
+    smoke_saving: Option<PathBuf>,
     smoke_exact_rev: u64,
     smoke_finished: bool,
     smoke_failure: Option<Arc<Mutex<Option<String>>>>,
@@ -304,6 +332,16 @@ impl DesktopApp {
             outline: PipelineOutline::new(),
             filter_search: String::new(),
             inspector_tab: InspectorTab::Parameters,
+            pipeline_status: PipelineStatusState::default(),
+            verification_panel: VerificationPanelState::default(),
+            comparison_panel: ComparisonPanelState::default(),
+            proposal_review: ProposalReviewState::default(),
+            active_review_project: None,
+            latest_inspect_job_id: None,
+            latest_proposals_job_id: None,
+            pending_decisions: BTreeMap::new(),
+            viewer_job_id: None,
+            messages: Vec::new(),
 
             time: TimeController::default(),
             time_input_text: "0.0".to_string(),
@@ -317,7 +355,7 @@ impl DesktopApp {
             committed_outputs: None,
             workflow_project: None,
             committed_workflow: None,
-            pending_reopen_project: None,
+            session: ProjectSession::default(),
             last_export_artifacts: Vec::new(),
             committed_quality: RenderQuality::Exact,
             requested_quality: RenderQuality::Exact,
@@ -364,10 +402,15 @@ impl DesktopApp {
             smoke_velocity_hash: 0,
             smoke_temp_dir: None,
             smoke_saved_sig: 0,
+            smoke_saving: None,
             smoke_exact_rev: 0,
             smoke_finished: false,
             smoke_failure: None,
         };
+
+        let focus_pane = config.focus_pane;
+        let compare_a = config.compare_a.clone();
+        let compare_b = config.compare_b.clone();
 
         if auto_open {
             let startup_path = config
@@ -376,6 +419,15 @@ impl DesktopApp {
             if let Some(path) = startup_path {
                 app.open_path(path, Duration::ZERO);
             }
+        }
+        if let Some(a) = compare_a {
+            app.load_comparison_iteration(ComparisonSlot::Baseline, a);
+        }
+        if let Some(b) = compare_b {
+            app.load_comparison_iteration(ComparisonSlot::Candidate, b);
+        }
+        if let Some(pane) = focus_pane {
+            app.focus_dock_pane(pane);
         }
         app
     }
@@ -396,11 +448,21 @@ impl DesktopApp {
     }
 
     fn open_path(&mut self, path: PathBuf, delay: Duration) {
+        if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+        {
+            self.open_pipeline_project(path);
+            return;
+        }
         if let Err(err) = classify_source_path(&path) {
             self.status_banner = Some((err, true));
             return;
         }
         self.open_path_input = path.display().to_string();
+        self.viewer_job_id = None;
+        self.session.opening = None;
         match self.jobs.submit_open_source(path.clone(), delay) {
             Ok(_) => {
                 self.status_banner = Some((format!("Loading {}...", path.display()), false));
@@ -408,6 +470,160 @@ impl DesktopApp {
             Err(err) => {
                 self.status_banner = Some((format!("Failed to queue open job: {err}"), true));
             }
+        }
+    }
+
+    fn open_pipeline_project(&mut self, path: PathBuf) {
+        self.catalog = VirtualCatalog::new(0, 0);
+        self.open_path_input = path.display().to_string();
+        self.status_banner = Some((format!("Inspecting project {}...", path.display()), false));
+        self.review_project(path);
+        self.viewer_job_id = self.latest_inspect_job_id;
+    }
+
+    fn review_project(&mut self, path: PathBuf) {
+        self.active_review_project = Some(path.clone());
+        self.pipeline_status.set_loading(path.clone());
+        self.verification_panel.set_loading(path.clone());
+        self.proposal_review.set_loading(path.clone());
+        self.latest_inspect_job_id = None;
+        self.latest_proposals_job_id = None;
+        match self.jobs.submit_review_project(path.clone()) {
+            Ok(job_id) => self.latest_inspect_job_id = Some(job_id),
+            Err(error) => self.show_review_error(path.clone(), error),
+        }
+        match self.jobs.submit_load_proposals(path.clone()) {
+            Ok(job_id) => self.latest_proposals_job_id = Some(job_id),
+            Err(error) => self.proposal_review.apply_load_error(error),
+        }
+        self.reload_comparison_slots(&path);
+        self.session.health = None;
+        self.check_health();
+    }
+
+    fn show_review_error(&mut self, path: PathBuf, error: String) {
+        self.pipeline_status
+            .apply_inspection(path.clone(), Err(error.clone()));
+        self.verification_panel.apply_report(
+            path,
+            Err(error.clone()),
+            isogaze_pipeline::ResultCurrency::Unknown(error.clone()),
+        );
+        self.status_banner = Some((error, true));
+    }
+
+    fn show_reviewed_project(&mut self, project: ReviewedProject, open_in_viewer: bool) {
+        let has_pipeline = project.loaded.project.extensions.get("pipeline").is_some();
+        self.active_review_project = Some(project.path.clone());
+        self.status_banner = Some((
+            format!("Inspected project {}", project.path.display()),
+            false,
+        ));
+        self.verification_panel.apply_report(
+            project.path.clone(),
+            project.report,
+            project.inspection.currency.clone(),
+        );
+        self.pipeline_status
+            .apply_inspection(project.path, Ok(project.inspection));
+        if open_in_viewer && !has_pipeline {
+            let loaded = project.loaded;
+            self.open_in_viewer(
+                loaded.resolved_source_path,
+                OpeningProject {
+                    project: loaded.project,
+                    file: Some(ProjectFile {
+                        path: loaded.project_path,
+                        digest: project.digest,
+                    }),
+                    autosave: None,
+                },
+            );
+            if !loaded.source_fingerprint_matches {
+                self.messages.push(Message {
+                    text: format!(
+                        "The dataset of this project changed after the project was saved. Saving will record the dataset as it is now ({})",
+                        loaded.observed_source_sha256
+                    ),
+                    is_error: true,
+                });
+            }
+        }
+    }
+
+    fn reload_comparison_slots(&mut self, path: &Path) {
+        for slot in self.comparison_panel.slots_showing(path) {
+            self.load_comparison_iteration(slot, path.to_path_buf());
+        }
+    }
+
+    fn load_comparison_iteration(&mut self, slot: ComparisonSlot, path: PathBuf) {
+        match self
+            .jobs
+            .submit_load_comparison_iteration(slot, path.clone())
+        {
+            Ok(job_id) => self.comparison_panel.set_loading(slot, &path, job_id),
+            Err(error) => self
+                .comparison_panel
+                .set_snapshot(slot, IterationSnapshot::unreadable(path, error)),
+        }
+    }
+
+    fn decide_proposal(
+        &mut self,
+        project_path: PathBuf,
+        proposal: isogaze_pipeline::Proposal,
+        engineer: String,
+        decision: EngineerDecision,
+    ) {
+        match self
+            .jobs
+            .submit_decide_proposal(project_path.clone(), proposal, engineer, decision)
+        {
+            Ok(job_id) => {
+                self.pending_decisions.insert(job_id, project_path);
+            }
+            Err(error) => self.proposal_review.apply_decision_result(error, true),
+        }
+        self.show_pending_decision();
+    }
+
+    fn show_pending_decision(&mut self) {
+        self.proposal_review.decision_in_flight = self
+            .pending_decisions
+            .values()
+            .any(|path| Some(path) == self.proposal_review.project_path.as_ref());
+    }
+
+    fn finish_decision(
+        &mut self,
+        job_id: u64,
+        project_path: PathBuf,
+        result: Result<String, String>,
+    ) {
+        self.pending_decisions.remove(&job_id);
+        let (message, is_error) = match result {
+            Ok(message) => (message, false),
+            Err(error) => (error, true),
+        };
+        if self.proposal_review.project_path.as_ref() == Some(&project_path) {
+            self.review_project(project_path);
+            self.proposal_review
+                .apply_decision_result(message, is_error);
+        } else {
+            self.reload_comparison_slots(&project_path);
+            self.messages.push(Message {
+                text: format!("{}: {message}", project_path.display()),
+                is_error,
+            });
+        }
+    }
+
+    pub fn focus_dock_pane(&mut self, pane: DockPane) {
+        if let Some(tab_path) = self.dock_state.find_tab(&pane) {
+            let _ = self.dock_state.set_active_tab(tab_path);
+            self.dock_state
+                .set_focused_node_and_surface(tab_path.node_path());
         }
     }
 
@@ -438,7 +654,7 @@ impl DesktopApp {
             Ok(NativeOpenResult::Selected(path)) => {
                 self.native_open_rx = None;
                 self.open_modal_open = false;
-                self.open_path(path, Duration::ZERO);
+                self.request_open(path);
             }
             Ok(NativeOpenResult::Cancelled) => {
                 self.native_open_rx = None;
@@ -541,9 +757,7 @@ impl DesktopApp {
                     self.outline
                         .sync_source_generation(dataset.source_generation);
 
-                    if let Some(reopened) = self.pending_reopen_project.take()
-                        && opened_source.is_some()
-                    {
+                    if let Some(reopened) = self.source_loaded() {
                         self.workflow_project = Some(reopened.clone());
                         let time_frame = reopened
                             .selected_time
@@ -650,6 +864,7 @@ impl DesktopApp {
                         }
                     }
 
+                    self.view_committed();
                     self.rebuild_render_snapshot();
                     if !had_prior && let Some(snap) = &self.render_snapshot {
                         self.camera.reset_to_bounds(snap.radius);
@@ -671,6 +886,48 @@ impl DesktopApp {
                         false,
                     ));
                 }
+                JobEvent::ProjectReviewed {
+                    job_id,
+                    project_path,
+                    result,
+                } if self.latest_inspect_job_id == Some(job_id) => match *result {
+                    Ok(project) => {
+                        let open_in_viewer = self.viewer_job_id == Some(job_id);
+                        self.show_reviewed_project(project, open_in_viewer);
+                    }
+                    Err(error) => self.show_review_error(project_path, error),
+                },
+                JobEvent::ProjectReviewed { .. } => {}
+                JobEvent::ComparisonIterationLoaded { job_id, iteration } => {
+                    self.comparison_panel.apply_loaded(job_id, *iteration);
+                }
+                JobEvent::ProposalsLoaded { job_id, result, .. }
+                    if self.latest_proposals_job_id == Some(job_id) =>
+                {
+                    match result {
+                        Ok(loaded) => self.proposal_review.apply_loaded(loaded),
+                        Err(error) => self.proposal_review.apply_load_error(error),
+                    }
+                }
+                JobEvent::ProposalsLoaded { .. } => {}
+                JobEvent::ProposalDecided {
+                    job_id,
+                    project_path,
+                    result,
+                } => self.finish_decision(job_id, project_path, result),
+                JobEvent::ProjectSaved { job_id, result } => self.finish_save(job_id, *result),
+                JobEvent::Autosaved { job_id, result } => self.finish_autosave(job_id, result),
+                JobEvent::AutosaveDeleted { job_id, result } => {
+                    self.finish_delete_autosave(job_id, result);
+                }
+                JobEvent::HealthInspected { job_id, health } => {
+                    self.apply_health(job_id, *health);
+                }
+                JobEvent::ProjectRecovered {
+                    project_path,
+                    result,
+                    ..
+                } => self.finish_recovery(project_path, result),
                 JobEvent::GraphCommitted {
                     graph,
                     snapshot,
@@ -712,6 +969,7 @@ impl DesktopApp {
                             self.camera.reset_to_bounds(snap.radius);
                         }
                     }
+                    self.view_committed();
                     self.status_banner = Some((
                         format!("Committed rev {} ({})", snapshot.revision, quality.label()),
                         false,
@@ -735,6 +993,7 @@ impl DesktopApp {
                 }
             }
         }
+        self.show_pending_decision();
     }
 
     fn run_pipeline_with_options(
@@ -923,61 +1182,6 @@ impl DesktopApp {
         }
     }
 
-    fn build_project_snapshot(&self) -> ProjectSnapshot {
-        let ts = self.time.display_state();
-        ProjectSnapshot {
-            project_name: self.project_name.clone(),
-            source_path: self.source_path.clone(),
-            source_kind: self.source_kind,
-            graph_revision: self.committed_outputs.as_ref().map_or(0, |s| s.revision),
-            graph_nodes: self.outline.nodes().to_vec(),
-            active_field: self.active_field.clone(),
-            vector_display: self.vector_display,
-            colormap: self.colormap,
-            representation: self.representation,
-            show_velocity_glyphs: self.show_velocity_glyphs,
-            render_quality: self.requested_quality,
-            camera: self.camera,
-            requested_time: ts.requested_time,
-            displayed_time: ts.displayed_time,
-            seek_mode: self.time.seek_mode,
-            interpolation_mode: self.time.interpolation_mode,
-            layout_preset: self.layout_preset,
-            theme: self.theme,
-            selected_catalog_ids: self.catalog.selected_ids().clone(),
-            hidden_catalog_ids: self.catalog.hidden_ids().clone(),
-            locked_catalog_ids: self.catalog.locked_ids().clone(),
-        }
-    }
-
-    fn apply_project_restore(&mut self, restore: ProjectRestore) {
-        self.project_name = restore.project_name;
-        self.active_field = restore.active_field;
-        self.vector_display = restore.vector_display;
-        self.colormap = restore.colormap;
-        self.representation = restore.representation;
-        self.show_velocity_glyphs = restore.show_velocity_glyphs;
-        self.requested_quality = restore.render_quality;
-        if let Some(cam) = restore.camera {
-            self.camera = cam;
-        }
-        if let Some(preset) = restore.layout_preset {
-            self.layout_preset = preset;
-            self.dock_state = build_dock_state(preset);
-        }
-        if let Some(theme) = restore.theme {
-            self.theme = theme;
-        }
-        if !restore.graph_nodes.is_empty() {
-            self.outline.replace_draft_nodes(restore.graph_nodes);
-        }
-        if let Some(path) = restore.source_path {
-            self.open_path(path, Duration::ZERO);
-        } else {
-            self.rebuild_render_snapshot();
-        }
-    }
-
     fn run_shared_workflow(
         &mut self,
         project: PreviewProject,
@@ -1049,16 +1253,14 @@ impl DesktopApp {
             ));
             return;
         }
-        if let Some(dest) = self.hooks.default_project_path() {
-            if let Err(err) = self.save_project_to(dest) {
-                self.status_banner = Some((err, true));
+        match self.save_target() {
+            Some(path) => self.save_project_to(path, false, None),
+            None => {
+                self.status_banner = Some((
+                    "Enter a project file in the Analysis panel, then save".into(),
+                    true,
+                ));
             }
-            return;
-        }
-        let snap = self.build_project_snapshot();
-        match self.hooks.save_project(&snap) {
-            Ok(msg) => self.status_banner = Some((msg, false)),
-            Err(err) => self.status_banner = Some((err, true)),
         }
     }
 
@@ -1070,16 +1272,14 @@ impl DesktopApp {
             ));
             return;
         }
-        if let Some(path) = self.hooks.default_project_path() {
-            if let Err(err) = self.reopen_project_from(path) {
-                self.status_banner = Some((err, true));
+        match self.save_target() {
+            Some(path) => self.request_open(path),
+            None => {
+                self.status_banner = Some((
+                    "Enter a project file in the Analysis panel, then reopen it".into(),
+                    true,
+                ));
             }
-            return;
-        }
-        match self.hooks.reopen_project() {
-            Ok(Some(restore)) => self.apply_project_restore(restore),
-            Ok(None) => {}
-            Err(err) => self.status_banner = Some((err, true)),
         }
     }
 
@@ -1143,58 +1343,6 @@ impl DesktopApp {
         }
     }
 
-    fn save_project_to(&mut self, dest: PathBuf) -> Result<PathBuf, String> {
-        let Some(source) = self.opened_source.as_ref() else {
-            return Err("No opened source to save".to_string());
-        };
-        let mut proj = match self.workflow_project.clone() {
-            Some(p) => p,
-            None => default_project_for_source(source, &dest).map_err(|e| e.to_string())?,
-        };
-        proj.source_path =
-            isogaze_core::project::portable_relative_source_path(&dest, source.path())
-                .map_err(|e| e.to_string())?;
-        proj.source_sha256 = source.sha256().to_string();
-        proj.quality = to_core_quality(self.committed_quality);
-        if let Some((assoc, field)) = &self.active_field {
-            proj.display_association = *assoc;
-            proj.display_field = field.clone();
-        }
-        let ts = self.time.display_state();
-        if let Some(fi) = ts.displayed_index {
-            proj.selected_frame_index = fi;
-        }
-        if let Some(t) = ts.displayed_time {
-            proj.selected_time = Some(t);
-        }
-        if let Some(parent) = dest.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        proj.save_atomic(&dest).map_err(|e| e.to_string())?;
-        self.workflow_project = Some(proj);
-        self.status_banner = Some((
-            format!("Saved project atomically to {}", dest.display()),
-            false,
-        ));
-        Ok(dest)
-    }
-
-    fn reopen_project_from(&mut self, path: PathBuf) -> Result<bool, String> {
-        let loaded = PreviewProject::load_safe(&path).map_err(|e| e.to_string())?;
-        let fp_match = loaded.source_fingerprint_matches;
-        self.project_name = loaded.project.name.clone();
-        self.active_field = Some((
-            loaded.project.display_association,
-            loaded.project.display_field.clone(),
-        ));
-        self.requested_quality = from_core_quality(loaded.project.quality);
-        self.pending_reopen_project = Some(loaded.project);
-        self.open_path(loaded.resolved_source_path, Duration::ZERO);
-        Ok(fp_match)
-    }
-
     fn apply_hook_actions(&mut self, actions: Vec<HookAction>) {
         for action in actions {
             match action {
@@ -1239,16 +1387,8 @@ impl DesktopApp {
                 HookAction::RunExactExport(request) => {
                     self.run_exact_export(request, Duration::ZERO, "Exact Export".to_string());
                 }
-                HookAction::SaveProjectTo(dest) => {
-                    if let Err(err) = self.save_project_to(dest) {
-                        self.status_banner = Some((err, true));
-                    }
-                }
-                HookAction::ReopenProjectFrom(path) => {
-                    if let Err(err) = self.reopen_project_from(path) {
-                        self.status_banner = Some((err, true));
-                    }
-                }
+                HookAction::SaveProjectTo(path) => self.save_project_to(path, false, None),
+                HookAction::ReopenProjectFrom(path) => self.request_open(path),
                 HookAction::SelectField { association, name } => {
                     self.active_field = Some((association, name));
                     self.rebuild_render_snapshot();
@@ -1258,7 +1398,6 @@ impl DesktopApp {
                         self.seek_to_time_frame(idx, resolved, req_id, Duration::ZERO);
                     }
                 }
-                HookAction::RestoreProject(restore) => self.apply_project_restore(restore),
                 HookAction::Notify { message, is_error } => {
                     self.status_banner = Some((message, is_error));
                 }
@@ -1423,6 +1562,18 @@ impl DesktopApp {
             PaletteCommand::CycleTheme => {
                 self.theme = self.theme.next();
             }
+            PaletteCommand::FocusPipelineStatus => {
+                self.focus_dock_pane(DockPane::PipelineStatus);
+            }
+            PaletteCommand::FocusVerificationReport => {
+                self.focus_dock_pane(DockPane::VerificationReport);
+            }
+            PaletteCommand::FocusIterationComparison => {
+                self.focus_dock_pane(DockPane::IterationComparison);
+            }
+            PaletteCommand::FocusAgentReview => {
+                self.focus_dock_pane(DockPane::AgentReview);
+            }
         }
     }
 
@@ -1435,7 +1586,7 @@ impl DesktopApp {
                 .collect()
         });
         if let Some(path) = dropped.into_iter().next() {
-            self.open_path(path, Duration::ZERO);
+            self.request_open(path);
         }
     }
 
@@ -1444,7 +1595,7 @@ impl DesktopApp {
             ctx.text_edit_focused(),
             ctx.egui_wants_keyboard_input(),
             ctx.any_popup_open(),
-            self.palette_open || self.open_modal_open,
+            self.palette_open || self.open_modal_open || self.session.question.is_some(),
         );
         let mut command_to_run: Option<PaletteCommand> = None;
         let mut orbit_delta = (0.0_f32, 0.0_f32);
@@ -1456,7 +1607,7 @@ impl DesktopApp {
         ctx.input(|i| {
             let cmd = i.modifiers.command;
             if i.key_pressed(egui::Key::Escape) {
-                if self.palette_open || self.open_modal_open {
+                if self.palette_open || self.open_modal_open || self.session.question.is_some() {
                     dismiss_modal = true;
                 } else {
                     do_quit = true;
@@ -1538,6 +1689,7 @@ impl DesktopApp {
         });
 
         if dismiss_modal {
+            self.answer(UnsavedChoice::Cancel);
             self.palette_open = false;
             self.palette_needs_focus = false;
             self.palette_query.clear();
@@ -1990,7 +2142,7 @@ impl DesktopApp {
                 self.open_modal_open = false;
                 self.open_modal_needs_focus = false;
                 self.restore_modal_focus(ctx);
-                self.open_path(path, Duration::ZERO);
+                self.request_open(path);
             } else if closed_via_x {
                 self.open_modal_needs_focus = false;
                 self.restore_modal_focus(ctx);
@@ -2346,21 +2498,33 @@ impl DesktopApp {
                     let proj_file = tmp.join("channel-smoke.isogaze.json");
                     self.smoke_temp_dir = Some(tmp);
 
-                    let saved_ok = self.save_project_to(proj_file.clone()).is_ok();
-                    let fp_match = self.reopen_project_from(proj_file.clone()).unwrap_or(false);
+                    self.save_project_to(proj_file.clone(), false, None);
+                    self.smoke_saving = Some(proj_file);
+                    self.smoke_step = 55;
+                    self.smoke_step_started = Instant::now();
+                }
+            }
+            55 => {
+                if !self.jobs.has_active_job()
+                    && let Some(proj_file) = self.smoke_saving.take()
+                {
+                    let saved = self
+                        .session
+                        .file
+                        .as_ref()
+                        .is_some_and(|file| file.path.ends_with("channel-smoke.isogaze.json"));
                     self.smoke_log.push(format!(
-                        "step5_save_and_safe_reopen: saved={} fingerprint_matches={} path={}",
-                        saved_ok,
-                        fp_match,
+                        "step5_save_and_safe_reopen: saved={saved} path={}",
                         proj_file.display()
                     ));
-                    if !saved_ok || !fp_match {
+                    if !saved {
                         self.fail_smoke(
                             ctx,
-                            format!("save/reopen failed: saved={saved_ok} fp_match={fp_match}"),
+                            format!("save failed: {:?}", self.session.save_problem),
                         );
                         return;
                     }
+                    self.open_path(proj_file, Duration::ZERO);
                     self.smoke_step = 6;
                     self.smoke_step_started = Instant::now();
                 }
@@ -2570,6 +2734,10 @@ struct PendingUiActions {
     rebuild_snapshot: bool,
     mark_render_dirty: bool,
     hook_actions: Vec<HookAction>,
+    pipeline_action: Option<PipelineStatusAction>,
+    verification_action: Option<VerificationPanelAction>,
+    comparison_action: Option<ComparisonPanelAction>,
+    proposal_action: Option<ProposalReviewAction>,
 }
 
 struct DesktopTabViewer<'a> {
@@ -2581,6 +2749,10 @@ struct DesktopTabViewer<'a> {
     outline: &'a mut PipelineOutline,
     filter_search: &'a mut String,
     inspector_tab: &'a mut InspectorTab,
+    pipeline_status: &'a mut PipelineStatusState,
+    verification_panel: &'a mut VerificationPanelState,
+    comparison_panel: &'a mut ComparisonPanelState,
+    proposal_review: &'a mut ProposalReviewState,
     source_path: Option<&'a PathBuf>,
     source_kind: Option<SourceKind>,
     opened_source: Option<&'a Arc<OpenedSource>>,
@@ -2629,10 +2801,34 @@ impl TabViewer for DesktopTabViewer<'_> {
         match tab {
             DockPane::Catalog => self.ui_catalog(ui, &ctx),
             DockPane::Pipeline => self.ui_pipeline(ui),
+            DockPane::PipelineStatus => {
+                let act = self.pipeline_status.ui(ui, &ctx);
+                if act != PipelineStatusAction::None {
+                    self.actions.pipeline_action = Some(act);
+                }
+            }
             DockPane::Viewport => self.ui_viewport(ui, &ctx),
             DockPane::Inspector => self.ui_inspector(ui),
             DockPane::Plot => self.ui_plot(ui),
             DockPane::Analysis => self.ui_analysis(ui),
+            DockPane::VerificationReport => {
+                let act = self.verification_panel.ui(ui, &ctx);
+                if act != VerificationPanelAction::None {
+                    self.actions.verification_action = Some(act);
+                }
+            }
+            DockPane::IterationComparison => {
+                let act = self.comparison_panel.ui(ui, &ctx);
+                if act != ComparisonPanelAction::None {
+                    self.actions.comparison_action = Some(act);
+                }
+            }
+            DockPane::AgentReview => {
+                let act = self.proposal_review.ui(ui, &ctx);
+                if act != ProposalReviewAction::None {
+                    self.actions.proposal_action = Some(act);
+                }
+            }
         }
     }
 }
@@ -3428,6 +3624,8 @@ impl eframe::App for DesktopApp {
         self.handle_dropped_files(&ctx);
         self.poll_native_open();
         self.poll_job_events();
+        self.tick_autosave(now);
+        self.guard_close(&ctx);
 
         if let Some((idx, resolved, req_id)) = self.time.tick_playback(dt) {
             self.seek_to_time_frame(idx, resolved, req_id, Duration::ZERO);
@@ -3437,6 +3635,7 @@ impl eframe::App for DesktopApp {
         self.refresh_texture(&ctx);
 
         self.show_top_bar(ui);
+        self.show_notices(ui);
         self.show_time_and_tasks_bars(ui);
 
         let is_stale = self.is_view_stale();
@@ -3453,6 +3652,10 @@ impl eframe::App for DesktopApp {
                 outline: &mut self.outline,
                 filter_search: &mut self.filter_search,
                 inspector_tab: &mut self.inspector_tab,
+                pipeline_status: &mut self.pipeline_status,
+                verification_panel: &mut self.verification_panel,
+                comparison_panel: &mut self.comparison_panel,
+                proposal_review: &mut self.proposal_review,
                 source_path: self.source_path.as_ref(),
                 source_kind: self.source_kind,
                 opened_source: self.opened_source.as_ref(),
@@ -3491,6 +3694,7 @@ impl eframe::App for DesktopApp {
         });
 
         self.show_modals(&ctx);
+        self.show_unsaved_question(&ctx);
 
         if let Some(id) = actions.add_filter {
             self.add_default_filter(id);
@@ -3518,6 +3722,38 @@ impl eframe::App for DesktopApp {
             self.refresh_texture(&ctx);
             self.last_pick = self.fb.pick(&snap, self.fb.width / 2, self.fb.height / 2);
         }
+        if let Some(PipelineStatusAction::Refresh(path)) = actions.pipeline_action {
+            self.review_project(path);
+        }
+        if let Some(VerificationPanelAction::Refresh(path)) = actions.verification_action {
+            self.review_project(path);
+        }
+        match actions.comparison_action {
+            None | Some(ComparisonPanelAction::None) => {}
+            Some(ComparisonPanelAction::Swap) => self.comparison_panel.swap(),
+            Some(ComparisonPanelAction::UseCurrentProject(slot)) => {
+                match self.active_review_project.clone() {
+                    Some(path) => self.load_comparison_iteration(slot, path),
+                    None => {
+                        self.status_banner =
+                            Some(("Open a project before you compare it".into(), true));
+                    }
+                }
+            }
+            Some(ComparisonPanelAction::LoadProjectFile(slot, path)) => {
+                self.load_comparison_iteration(slot, path);
+            }
+        }
+        match actions.proposal_action {
+            None | Some(ProposalReviewAction::None) => {}
+            Some(ProposalReviewAction::Refresh(path)) => self.review_project(path),
+            Some(ProposalReviewAction::Decide {
+                project_path,
+                proposal,
+                engineer,
+                decision,
+            }) => self.decide_proposal(project_path, *proposal, engineer, decision),
+        }
         if actions.rebuild_snapshot {
             self.rebuild_render_snapshot();
         } else if actions.mark_render_dirty {
@@ -3529,6 +3765,8 @@ impl eframe::App for DesktopApp {
 
         if self.jobs.has_active_job() || self.time.playing || self.native_open_rx.is_some() {
             ctx.request_repaint_after(Duration::from_millis(12));
+        } else if self.session.file.is_some() {
+            ctx.request_repaint_after(Duration::from_secs(1));
         }
 
         self.advance_smoke(&ctx);
@@ -3659,6 +3897,7 @@ fn file_label(path: &Path) -> String {
 mod tests {
     use super::*;
     use crate::jobs::JobStage;
+    use crate::project_review::{LoadedProposals, read_inputs};
 
     fn run_headless_pass(ctx: &egui::Context, f: impl FnMut(&mut egui::Ui)) -> egui::FullOutput {
         let mut output = ctx.run_ui(egui::RawInput::default(), f);
@@ -4370,5 +4609,1348 @@ mod tests {
                 "missing render snapshot for {rel}"
             );
         }
+    }
+
+    #[test]
+    fn phase08_review_panels_expose_accesskit_names_and_keyboard_route() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".to_string(),
+            false,
+        );
+
+        app.execute_palette_command(PaletteCommand::FocusPipelineStatus, &ctx);
+        app.pipeline_status
+            .apply_inspection(PathBuf::from("project.json"), Err("No project".into()));
+        app.verification_panel.apply_report(
+            PathBuf::from("project.json"),
+            Err("No report".to_string()),
+            isogaze_pipeline::ResultCurrency::NoPipeline,
+        );
+        app.proposal_review.apply_loaded(LoadedProposals {
+            path: PathBuf::from("project.json"),
+            ..Default::default()
+        });
+
+        let mut labels: Vec<String> = Vec::new();
+        for pane in [
+            DockPane::PipelineStatus,
+            DockPane::VerificationReport,
+            DockPane::IterationComparison,
+            DockPane::AgentReview,
+        ] {
+            app.focus_dock_pane(pane);
+            let output = run_headless_pass(&ctx, |ui| {
+                let c = ui.ctx().clone();
+                match pane {
+                    DockPane::PipelineStatus => {
+                        let _ = app.pipeline_status.ui(ui, &c);
+                    }
+                    DockPane::VerificationReport => {
+                        let _ = app.verification_panel.ui(ui, &c);
+                    }
+                    DockPane::IterationComparison => {
+                        let _ = app.comparison_panel.ui(ui, &c);
+                    }
+                    DockPane::AgentReview => {
+                        let _ = app.proposal_review.ui(ui, &c);
+                    }
+                    _ => {}
+                }
+            });
+            if let Some(update) = output.platform_output.accesskit_update {
+                for (_, node) in update.nodes {
+                    if let Some(lbl) = node.label() {
+                        labels.push(lbl.to_string());
+                    }
+                }
+            }
+        }
+
+        assert!(
+            labels.iter().any(|l| l == "Refresh pipeline status"),
+            "missing pipeline refresh AccessKit label in {labels:?}"
+        );
+        assert!(
+            labels.iter().any(|l| l == "Reload verification report"),
+            "missing verification reload AccessKit label in {labels:?}"
+        );
+        assert!(
+            labels
+                .iter()
+                .any(|l| l == "Swap baseline and candidate iterations"),
+            "missing comparison swap AccessKit label in {labels:?}"
+        );
+        assert!(
+            labels.iter().any(|l| l == "Iteration A project path"),
+            "missing comparison A input AccessKit label in {labels:?}"
+        );
+        assert!(
+            labels.iter().any(|l| l == "Iteration B project path"),
+            "missing comparison B input AccessKit label in {labels:?}"
+        );
+        assert!(
+            labels
+                .iter()
+                .any(|l| l == "Refresh proposals and agent journal"),
+            "missing agent review refresh AccessKit label in {labels:?}"
+        );
+    }
+
+    #[test]
+    fn phase08_pipeline_project_inspection_runs_off_ui_thread_and_flags_unfinished() {
+        let dir = std::env::temp_dir().join(format!(
+            "isogaze-desktop-phase08-inspect-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let proj_path = dir.join("beam.isogaze.json");
+        let cube = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase-02/f-cube.vtu")
+            .canonicalize()
+            .unwrap();
+        let project = isogaze_core::workflow::default_project_for_source(
+            &isogaze_core::workflow::open_source(&cube).unwrap(),
+            &proj_path,
+        )
+        .unwrap();
+        project.save_atomic(&proj_path).unwrap();
+
+        isogaze_verify::VerificationReport::mark_unfinished_run(project, &proj_path).unwrap();
+
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".to_string(),
+            false,
+        );
+        app.open_path(proj_path.clone(), Duration::ZERO);
+        wait_desktop_idle(&mut app, 15);
+
+        let shown = app.verification_panel.shown.as_ref().unwrap();
+        assert!(!shown.currency.is_current());
+        let error = shown.report.as_ref().unwrap_err();
+        assert!(error.contains("did not finish"), "{error}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn phase08_proposal_review_loads_approves_and_handles_stale_off_ui_thread() {
+        let dir = std::env::temp_dir().join(format!(
+            "isogaze-desktop-phase08-proposals-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let phase07 = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase07/mesh")
+            .canonicalize()
+            .unwrap();
+        let cube = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase-02/f-cube.vtu")
+            .canonicalize()
+            .unwrap();
+        std::fs::copy(&cube, dir.join("cube.vtu")).unwrap();
+        std::fs::copy(phase07.join("cantilever.step"), dir.join("cantilever.step")).unwrap();
+        std::fs::copy(phase07.join("cantilever.json"), dir.join("mesh.json")).unwrap();
+        std::fs::write(
+            dir.join("case.json"),
+            isogaze_pipeline::Template::LinearCantilever.document(),
+        )
+        .unwrap();
+
+        let proj_path = dir.join("project.json");
+        let mut project = isogaze_core::workflow::default_project_for_source(
+            &isogaze_core::workflow::open_source(dir.join("cube.vtu")).unwrap(),
+            &proj_path,
+        )
+        .unwrap();
+        project
+            .extensions
+            .insert(
+                "pipeline",
+                &serde_json::to_string(&serde_json::json!({
+                    "version": 1,
+                    "mesh": "mesh.json",
+                    "case": "case.json",
+                    "wall_time_s": 120
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        project.save_atomic(&proj_path).unwrap();
+
+        let store = isogaze_pipeline::ProposalStore::new(&proj_path).unwrap();
+        let draft = isogaze_pipeline::ProposalDraft {
+            changes: vec![isogaze_pipeline::ChangeRequest {
+                document: isogaze_pipeline::DesignDocument::Mesh,
+                parameter: "/maximum_size_m".into(),
+                old: isogaze_pipeline::ParameterValue::Number(
+                    serde_json::Number::from_f64(0.02).unwrap(),
+                ),
+                new: isogaze_pipeline::ParameterValue::Number(
+                    serde_json::Number::from_f64(0.015).unwrap(),
+                ),
+            }],
+            rationale: "Refine cantilever mesh\nfor accuracy".into(),
+        };
+        let p1 = store
+            .submit(draft, isogaze_pipeline::Submitter::new("claude-test", 1))
+            .unwrap();
+
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".to_string(),
+            false,
+        );
+        app.open_path(proj_path.clone(), Duration::ZERO);
+        wait_desktop_idle(&mut app, 15);
+
+        assert_eq!(app.proposal_review.proposals.len(), 1);
+        assert_eq!(app.proposal_review.proposals[0].proposal.id, p1.id);
+        assert!(!app.proposal_review.proposals[0].staleness.is_stale());
+
+        app.decide_proposal(
+            app.proposal_review.project_path.clone().unwrap(),
+            p1,
+            "ada".into(),
+            EngineerDecision::Approve {
+                reason: Some("Looks good".into()),
+            },
+        );
+        assert!(app.proposal_review.decision_in_flight);
+        wait_desktop_idle(&mut app, 15);
+        assert!(
+            matches!(
+                app.proposal_review.proposals[0].proposal.status,
+                isogaze_pipeline::ProposalState::Applied { .. }
+            ),
+            "expected Applied state after approval"
+        );
+        assert!(!app.proposal_review.decision_in_flight);
+        assert!(!app.proposal_review.loading);
+        let (banner, is_error) = app.proposal_review.decision_banner.as_ref().unwrap();
+        assert!(!is_error && banner.contains("approved and applied"));
+        assert!(!app.proposal_review.journal.entries.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn phase08_review_item2_extract_inputs_includes_boundaries_arrays_and_geometry_digest() {
+        let dir = std::env::temp_dir().join(format!(
+            "isogaze-desktop-phase08-item2-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let phase07 = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase07/mesh")
+            .canonicalize()
+            .unwrap();
+        let cube = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase-02/f-cube.vtu")
+            .canonicalize()
+            .unwrap();
+        std::fs::copy(&cube, dir.join("cube.vtu")).unwrap();
+        std::fs::copy(phase07.join("pipe.step"), dir.join("pipe.step")).unwrap();
+        std::fs::copy(phase07.join("pipe.json"), dir.join("mesh.json")).unwrap();
+        std::fs::write(
+            dir.join("case.json"),
+            isogaze_pipeline::Template::LaminarPipe.document(),
+        )
+        .unwrap();
+
+        let proj_path = dir.join("project.json");
+        let mut project = isogaze_core::workflow::default_project_for_source(
+            &isogaze_core::workflow::open_source(dir.join("cube.vtu")).unwrap(),
+            &proj_path,
+        )
+        .unwrap();
+        project
+            .extensions
+            .insert(
+                "pipeline",
+                &serde_json::to_string(&serde_json::json!({
+                    "version": 1,
+                    "mesh": "mesh.json",
+                    "case": "case.json",
+                    "wall_time_s": 120
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        project.save_atomic(&proj_path).unwrap();
+
+        let params = read_inputs(&project, &proj_path).unwrap();
+        assert!(
+            params.iter().any(|p| p.key.contains("mean_velocity_m_s")),
+            "expected inlet mean_velocity_m_s in {params:?}"
+        );
+        assert!(
+            params
+                .iter()
+                .any(|p| p.key.contains("geometry") && p.key.contains("sha256")),
+            "expected geometry sha256 in {params:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn phase08_review_item1_changed_case_marks_stages_report_and_comparison_out_of_date() {
+        let dir = std::env::temp_dir().join(format!(
+            "isogaze-desktop-phase08-item1-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let phase07 = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase07/mesh")
+            .canonicalize()
+            .unwrap();
+        let cube = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase-02/f-cube.vtu")
+            .canonicalize()
+            .unwrap();
+        std::fs::copy(&cube, dir.join("cube.vtu")).unwrap();
+        std::fs::copy(phase07.join("cantilever.step"), dir.join("cantilever.step")).unwrap();
+        std::fs::copy(phase07.join("cantilever.json"), dir.join("mesh.json")).unwrap();
+        std::fs::write(
+            dir.join("case.json"),
+            isogaze_pipeline::Template::LinearCantilever.document(),
+        )
+        .unwrap();
+
+        let proj_path = dir.join("project.json");
+        let mut project = isogaze_core::workflow::default_project_for_source(
+            &isogaze_core::workflow::open_source(dir.join("cube.vtu")).unwrap(),
+            &proj_path,
+        )
+        .unwrap();
+        project
+            .extensions
+            .insert(
+                "pipeline",
+                &serde_json::to_string(&serde_json::json!({
+                    "version": 1,
+                    "mesh": "mesh.json",
+                    "case": "case.json",
+                    "wall_time_s": 120
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        project.save_atomic(&proj_path).unwrap();
+
+        let store_dir = isogaze_pipeline::StageStore::path_for(&proj_path);
+        std::fs::create_dir_all(store_dir.join("geometry")).unwrap();
+        std::fs::write(
+            store_dir.join("record.json"),
+            serde_json::json!({
+                "version": 1,
+                "stages": [
+                    {
+                        "stage": "geometry",
+                        "signature": "0000000000000000000000000000000000000000000000000000000000000000",
+                        "artifact_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".to_string(),
+            false,
+        );
+        app.open_path(proj_path.clone(), Duration::ZERO);
+        wait_desktop_idle(&mut app, 15);
+
+        let inspection = app.pipeline_status.inspection.as_ref().unwrap();
+        let inspection = inspection.as_ref().unwrap();
+        assert!(matches!(
+            inspection.currency,
+            isogaze_pipeline::ResultCurrency::OutOfDate(_)
+        ));
+        assert!(matches!(
+            inspection.stages[0].state,
+            isogaze_pipeline::StageInspectionState::OutOfDate(_)
+        ));
+        let shown = app.verification_panel.shown.as_ref().unwrap();
+        assert_eq!(shown.currency, inspection.currency);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn phase08_review_item8_normal_saved_project_without_pipeline_still_opens() {
+        let dir = std::env::temp_dir().join(format!(
+            "isogaze-desktop-phase08-item8-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let cube = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase-02/f-cube.vtu")
+            .canonicalize()
+            .unwrap();
+        let proj_path = dir.join("plain.isogaze.json");
+        let project = isogaze_core::workflow::default_project_for_source(
+            &isogaze_core::workflow::open_source(&cube).unwrap(),
+            &proj_path,
+        )
+        .unwrap();
+        project.save_atomic(&proj_path).unwrap();
+
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".to_string(),
+            false,
+        );
+        app.open_path(proj_path.clone(), Duration::ZERO);
+        wait_desktop_idle(&mut app, 15);
+
+        assert!(app.active_dataset.is_some());
+        assert!(app.render_snapshot.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn pending_proposal() -> isogaze_pipeline::Proposal {
+        isogaze_pipeline::Proposal {
+            id: "p-0001".parse().unwrap(),
+            project: isogaze_pipeline::ProjectRevision {
+                name: "kbd".into(),
+                manifest: "project.json".into(),
+                pipeline_sha256: "0".repeat(64),
+            },
+            inputs: vec![],
+            changes: vec![],
+            rationale: "Keyboard route test".into(),
+            submitted_by: isogaze_pipeline::Submitter::new("agent", 1),
+            submitted_at: "2026-12-23T00:00:00Z".into(),
+            status: isogaze_pipeline::ProposalState::Pending,
+        }
+    }
+
+    #[test]
+    fn phase08_review_item10_keyboard_tab_and_space_drive_proposal_review() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".to_string(),
+            false,
+        );
+        let proj_path = PathBuf::from("/tmp/kbd-test/project.json");
+        let proposal = pending_proposal();
+        let proposal_2 = isogaze_pipeline::Proposal {
+            id: "p-0002".parse().unwrap(),
+            ..proposal.clone()
+        };
+        app.proposal_review.apply_loaded(LoadedProposals {
+            path: proj_path.clone(),
+            proposals: vec![
+                crate::proposal_review_panel::ProposalView {
+                    proposal: proposal.clone(),
+                    staleness: isogaze_pipeline::Staleness::default(),
+                },
+                crate::proposal_review_panel::ProposalView {
+                    proposal: proposal_2,
+                    staleness: isogaze_pipeline::Staleness::default(),
+                },
+            ],
+            ..Default::default()
+        });
+        app.proposal_review.engineer_input = "ada".into();
+
+        let mut confirm_id = None;
+        let mut approve_id = None;
+        let mut reject_id = None;
+        let mut select_row_id = None;
+        let mut select_row_2_id = None;
+        let mut find_ids = |output: &egui::FullOutput| {
+            if let Some(update) = &output.platform_output.accesskit_update {
+                for (nid, node) in &update.nodes {
+                    match node.label() {
+                        Some("Confirm proposal approval") => confirm_id = Some(*nid),
+                        Some("Approve selected proposal") => approve_id = Some(*nid),
+                        Some("Reject selected proposal") => reject_id = Some(*nid),
+                        Some(l) if l.starts_with("Proposal p-0001") => select_row_id = Some(*nid),
+                        Some(l) if l.starts_with("Proposal p-0002") => select_row_2_id = Some(*nid),
+                        _ => {}
+                    }
+                }
+            }
+        };
+
+        let out1 = run_headless_pass(&ctx, |ui| {
+            let c = ui.ctx().clone();
+            let _ = app.proposal_review.ui(ui, &c);
+        });
+        find_ids(&out1);
+        assert!(select_row_id.is_some());
+        assert!(select_row_2_id.is_some());
+        assert!(confirm_id.is_some());
+        assert!(approve_id.is_some());
+        assert!(reject_id.is_some());
+
+        let press_key = |key: egui::Key| {
+            let mut inp = egui::RawInput::default();
+            inp.events.push(egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+            inp
+        };
+
+        let mut saw_selected_second = false;
+        let mut saw_approve = false;
+        let mut saw_reject = false;
+        app.proposal_review.decision_reason_input = "needs refinement".into();
+        for _ in 0..40 {
+            let mut out_tab = ctx.run_ui(press_key(egui::Key::Tab), |ui| {
+                let c = ui.ctx().clone();
+                let _ = app.proposal_review.ui(ui, &c);
+            });
+            out_tab.textures_delta.clear();
+            if ctx.text_edit_focused() {
+                continue;
+            }
+            let mut action = crate::proposal_review_panel::ProposalReviewAction::None;
+            let mut out_space = ctx.run_ui(press_key(egui::Key::Space), |ui| {
+                let c = ui.ctx().clone();
+                action = app.proposal_review.ui(ui, &c);
+            });
+            out_space.textures_delta.clear();
+            if app
+                .proposal_review
+                .selected_proposal_id
+                .as_ref()
+                .map(|id| id.as_str())
+                == Some("p-0002")
+            {
+                saw_selected_second = true;
+                if app.proposal_review.decision_reason_input.is_empty() {
+                    app.proposal_review.decision_reason_input = "needs refinement".into();
+                }
+            }
+            match action {
+                ProposalReviewAction::Decide {
+                    decision: EngineerDecision::Approve { .. },
+                    ..
+                } => saw_approve = true,
+                ProposalReviewAction::Decide {
+                    decision: EngineerDecision::Reject { .. },
+                    ..
+                } => saw_reject = true,
+                _ => {}
+            }
+            if saw_selected_second && saw_approve && saw_reject {
+                break;
+            }
+        }
+        assert!(
+            saw_selected_second,
+            "Tab+Space should select between multiple proposals"
+        );
+        assert!(
+            app.proposal_review.confirm_approve,
+            "Tab+Space should toggle confirm"
+        );
+        assert!(saw_approve, "Tab+Space should trigger Approve");
+        assert!(saw_reject, "Tab+Space should trigger Reject");
+    }
+
+    #[test]
+    fn phase08_review_item5_failed_inspect_job_clears_loading_state() {
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".to_string(),
+            false,
+        );
+        app.open_path(
+            PathBuf::from("/nonexistent/phase08-missing/project.json"),
+            Duration::ZERO,
+        );
+        wait_desktop_idle(&mut app, 15);
+        assert!(!app.pipeline_status.loading);
+        assert!(!app.verification_panel.loading);
+        assert!(!app.proposal_review.loading);
+    }
+
+    fn collect_text_rects_from_shape(
+        shape: &egui::epaint::Shape,
+        out: &mut Vec<(String, egui::Rect)>,
+    ) {
+        match shape {
+            egui::epaint::Shape::Text(ts) => {
+                let text = ts.galley.text().to_string();
+                if !text.trim().is_empty() {
+                    let rect = ts.visual_bounding_rect();
+                    if rect.width() > 0.5 && rect.height() > 0.5 {
+                        out.push((text, rect));
+                    }
+                }
+            }
+            egui::epaint::Shape::Vec(children) => {
+                for ch in children {
+                    collect_text_rects_from_shape(ch, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn collect_text_rects(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Rect)> {
+        let mut out = Vec::new();
+        for cs in shapes {
+            collect_text_rects_from_shape(&cs.shape, &mut out);
+        }
+        out
+    }
+
+    fn assert_no_text_overlaps(rects: &[(String, egui::Rect)], label: &str) {
+        for i in 0..rects.len() {
+            for j in (i + 1)..rects.len() {
+                let inter = rects[i].1.intersect(rects[j].1);
+                assert!(
+                    inter.width() <= 1.5 || inter.height() <= 1.5,
+                    "{label}: overlapping text {:?} ({:?}) and {:?} ({:?})",
+                    rects[i].0,
+                    rects[i].1,
+                    rects[j].0,
+                    rects[j].1
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn phase08_layout_panels_have_no_text_overlap_at_default_and_min_sizes() {
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".to_string(),
+            false,
+        );
+        let proj = PathBuf::from("/tmp/layout-test/project.json");
+        app.pipeline_status.apply_inspection(
+            proj.clone(),
+            Ok(isogaze_pipeline::ProjectInspection {
+                store_path: PathBuf::from("/tmp/layout-test/project.json.stages"),
+                currency: isogaze_pipeline::ResultCurrency::OutOfDate("the case changed".into()),
+                stages: isogaze_pipeline::StageName::ALL
+                    .map(|stage| isogaze_pipeline::StageEntryStatus {
+                        stage,
+                        code_revision: 1,
+                        state: isogaze_pipeline::StageInspectionState::OutOfDate(
+                            "the inputs of the case stage changed since the last run".into(),
+                        ),
+                        signature: None,
+                        wall_ms: Some(1200),
+                        failure_reason: None,
+                    })
+                    .to_vec(),
+            }),
+        );
+        let check = isogaze_verify::ReportCheck {
+            id: "fea.convergence".into(),
+            version: 3,
+            method: "Equilibrium residual over unconstrained degrees of freedom".into(),
+            thresholds: serde_json::json!({"residual_to_load_max": 0.00001}),
+            outcome: isogaze_verify::CheckOutcome {
+                verdict: isogaze_verify::Verdict::Pass,
+                reason: "The solver completed and the equilibrium residual computed by Isogaze is within the declared tolerance limit.".into(),
+                evidence: vec![
+                    isogaze_verify::Evidence {
+                        quantity: "equilibrium_residual_norm".into(),
+                        unit: "N".into(),
+                        value: Some(1.7612345678e-6),
+                    },
+                    isogaze_verify::Evidence {
+                        quantity: "largest_unconstrained_nodal_residual_component".into(),
+                        unit: "N".into(),
+                        value: Some(0.12345678901234567),
+                    },
+                ],
+            },
+        };
+        let report = isogaze_verify::VerificationReport {
+            schema_version: 1,
+            kind: isogaze_verify::ResultKind::CalculixLinearCantilever,
+            result: isogaze_verify::ResultIdentity {
+                id: "res-1".into(),
+                source_sha256: "0".repeat(64),
+                source_generation: 1,
+                supporting_sha256: Default::default(),
+            },
+            provenance: isogaze_verify::SolverProvenance {
+                case_id: "case-1".into(),
+                solver_version: "2.23".into(),
+            },
+            verdict: isogaze_verify::Verdict::Pass,
+            checks: vec![check],
+            coverage: isogaze_verify::Coverage {
+                not_applicable_checks: vec![],
+                limitations: vec!["Physical validation is outside coverage.".into()],
+            },
+            plots: vec![],
+            mesh_quality_override: None,
+        };
+        app.verification_panel.apply_report(
+            proj.clone(),
+            Ok(report.clone()),
+            isogaze_pipeline::ResultCurrency::Current,
+        );
+
+        let iteration = |name: &str, young_modulus_pa| IterationSnapshot {
+            project_path: PathBuf::from(format!("/tmp/layout-test/{name}/project.json")),
+            inputs: Ok(vec![crate::comparison_panel::InputParam {
+                key: "materials.beam.young_modulus_pa".into(),
+                label: "materials.beam.young_modulus_pa".into(),
+                value: crate::comparison_panel::InputValue::Number(young_modulus_pa),
+                unit: "Pa".into(),
+            }]),
+            report: Ok(report.clone()),
+            currency: isogaze_pipeline::ResultCurrency::Current,
+        };
+        app.comparison_panel
+            .set_snapshot(ComparisonSlot::Baseline, iteration("before", 210e9));
+        app.comparison_panel
+            .set_snapshot(ComparisonSlot::Candidate, iteration("after", 180e9));
+
+        let proposal = isogaze_pipeline::Proposal {
+            id: "p-0001".parse().unwrap(),
+            project: isogaze_pipeline::ProjectRevision {
+                name: "cantilever".into(),
+                manifest: "project.json".into(),
+                pipeline_sha256: "0".repeat(64),
+            },
+            inputs: vec![],
+            changes: vec![isogaze_pipeline::ProposedChange {
+                document: isogaze_pipeline::DesignDocument::Mesh,
+                parameter: "/maximum_size_m".into(),
+                label: "maximum_size_m".into(),
+                unit: Some("m".into()),
+                old: isogaze_pipeline::ParameterValue::Number(
+                    serde_json::Number::from_f64(0.02).unwrap(),
+                ),
+                new: isogaze_pipeline::ParameterValue::Number(
+                    serde_json::Number::from_f64(0.015).unwrap(),
+                ),
+            }],
+            rationale: "Refine cantilever mesh size to 0.015 m for tighter discretization check across the full span of the beam.".into(),
+            submitted_by: isogaze_pipeline::Submitter::new("demo-agent", 1),
+            submitted_at: "2026-12-23T00:00:00Z".into(),
+            status: isogaze_pipeline::ProposalState::Pending,
+        };
+        app.proposal_review.apply_loaded(LoadedProposals {
+            path: proj,
+            proposals: vec![crate::proposal_review_panel::ProposalView {
+                proposal,
+                staleness: isogaze_pipeline::Staleness {
+                    project: false,
+                    documents: vec![isogaze_pipeline::DesignDocument::Case],
+                },
+            }],
+            unreadable: vec![],
+            journal: isogaze_pipeline::JournalTail {
+                entries: vec![isogaze_pipeline::JournalEntry {
+                    request_id: 42,
+                    decision: "accepted".into(),
+                    recorded_at: Some("2026-12-23T00:00:01Z".into()),
+                    actor: Some("agent".into()),
+                    tool: Some("proposal_submit".into()),
+                    proposal_id: Some("p-0001".into()),
+                    arguments: None,
+                    duration_ms: Some(12),
+                    summary: None,
+                }],
+                unreadable_lines: 0,
+                older_entries_omitted: false,
+            },
+        });
+
+        for (size_name, screen_rect) in [
+            (
+                "default-center-720x640",
+                egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(720.0, 640.0)),
+            ),
+            (
+                "smallest-420x440",
+                egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(420.0, 440.0)),
+            ),
+        ] {
+            for pane in [
+                DockPane::PipelineStatus,
+                DockPane::VerificationReport,
+                DockPane::IterationComparison,
+                DockPane::AgentReview,
+            ] {
+                let ctx = egui::Context::default();
+                let raw = egui::RawInput {
+                    screen_rect: Some(screen_rect),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(raw, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let c = ui.ctx().clone();
+                        match pane {
+                            DockPane::PipelineStatus => {
+                                let _ = app.pipeline_status.ui(ui, &c);
+                            }
+                            DockPane::VerificationReport => {
+                                let _ = app.verification_panel.ui(ui, &c);
+                            }
+                            DockPane::IterationComparison => {
+                                let _ = app.comparison_panel.ui(ui, &c);
+                            }
+                            DockPane::AgentReview => {
+                                let _ = app.proposal_review.ui(ui, &c);
+                            }
+                            _ => {}
+                        }
+                    });
+                });
+                out.textures_delta.clear();
+                let rects = collect_text_rects(&out.shapes);
+                assert_no_text_overlaps(&rects, &format!("{size_name}/{pane:?}"));
+                for (text, rect) in &rects {
+                    assert!(
+                        rect.max.x <= screen_rect.max.x,
+                        "{size_name}/{pane:?} cuts {text:?} at {rect:?}"
+                    );
+                }
+                let texts: Vec<&str> = rects.iter().map(|(t, _)| t.as_str()).collect();
+                match pane {
+                    DockPane::PipelineStatus => {
+                        for req in ["Refresh", "Stage", "State", "Revision", "Reuse", "Time"] {
+                            assert!(
+                                texts.iter().any(|t| t.contains(req)),
+                                "{size_name}/{pane:?} missing {req} in {texts:?}"
+                            );
+                        }
+                    }
+                    DockPane::VerificationReport => {
+                        for req in [
+                            "Reload Report",
+                            "Check",
+                            "Verdict",
+                            "Value & Units",
+                            "Limit",
+                            "Reason",
+                        ] {
+                            let found = rects.iter().find(|(t, _)| t.contains(req));
+                            assert!(
+                                found.is_some(),
+                                "{size_name}/{pane:?} missing {req} in {texts:?}"
+                            );
+                            if size_name == "default-center-720x640" {
+                                let (_, r) = found.unwrap();
+                                assert!(
+                                    r.max.x <= 720.0,
+                                    "{size_name}/{pane:?} column {req} overflows 720px: {r:?}"
+                                );
+                            }
+                        }
+                    }
+                    DockPane::IterationComparison => {
+                        for req in [
+                            "Swap A <-> B",
+                            "Load A",
+                            "Load B",
+                            "Parameter",
+                            "Old (A)",
+                            "New (B)",
+                            "Delta",
+                            "Status",
+                        ] {
+                            let found = rects.iter().find(|(t, _)| t.contains(req));
+                            assert!(
+                                found.is_some(),
+                                "{size_name}/{pane:?} missing {req} in {texts:?}"
+                            );
+                            if size_name == "default-center-720x640" {
+                                let (_, r) = found.unwrap();
+                                assert!(
+                                    r.max.x <= 720.0,
+                                    "{size_name}/{pane:?} column {req} overflows 720px: {r:?}"
+                                );
+                            }
+                        }
+                    }
+                    DockPane::AgentReview => {
+                        for req in [
+                            "Refresh",
+                            "Doc",
+                            "Parameter",
+                            "Old",
+                            "New",
+                            "Unit",
+                            "Approve Proposal",
+                            "Reject Proposal",
+                        ] {
+                            assert!(
+                                texts.iter().any(|t| t.contains(req)),
+                                "{size_name}/{pane:?} missing {req} in {texts:?}"
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn drawn_text(draw: impl FnMut(&mut egui::Ui)) -> String {
+        let mut draw = draw;
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(720.0, 6000.0),
+            )),
+            ..Default::default()
+        };
+        let mut output = egui::Context::default().run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| draw(ui));
+        });
+        output.textures_delta.clear();
+        collect_text_rects(&output.shapes)
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn passing_report() -> isogaze_verify::VerificationReport {
+        let long_reason = format!("{} the end of the reason", "word ".repeat(200));
+        serde_json::from_value(serde_json::json!({
+            "schema_version": 1,
+            "kind": "calculix-linear-cantilever",
+            "result": {
+                "id": "result",
+                "source_sha256": "0".repeat(64),
+                "source_generation": 1,
+                "supporting_sha256": {},
+            },
+            "provenance": {"case_id": "case", "solver_version": "2.23"},
+            "verdict": "pass",
+            "checks": [{
+                "id": "fea.convergence",
+                "version": 3,
+                "method": "residual",
+                "thresholds": {"areas_m2": [1, 2, 3, 4, 5, 6]},
+                "verdict": "pass",
+                "reason": long_reason,
+                "evidence": [{"quantity": "residual", "unit": "N", "value": 1.5}],
+            }],
+            "coverage": {
+                "not_applicable_checks": [],
+                "limitations": (1..=20).map(|n| format!("limitation {n}.")).collect::<Vec<_>>(),
+            },
+            "plots": [],
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn only_a_current_project_draws_a_plain_pass() {
+        use isogaze_pipeline::ResultCurrency;
+        for (currency, plain) in [
+            (ResultCurrency::Current, true),
+            (ResultCurrency::OutOfDate("the case changed".into()), false),
+            (ResultCurrency::Unknown("the case is gone".into()), false),
+            (ResultCurrency::NoPipeline, false),
+        ] {
+            let mut report_panel = VerificationPanelState::default();
+            report_panel.apply_report(
+                "/p/project.json".into(),
+                Ok(passing_report()),
+                currency.clone(),
+            );
+            let mut comparison = ComparisonPanelState::default();
+            for slot in [ComparisonSlot::Baseline, ComparisonSlot::Candidate] {
+                comparison.set_snapshot(
+                    slot,
+                    IterationSnapshot {
+                        project_path: "/p/project.json".into(),
+                        inputs: Ok(vec![]),
+                        report: Ok(passing_report()),
+                        currency: currency.clone(),
+                    },
+                );
+            }
+            for text in [
+                drawn_text(|ui| {
+                    let ctx = ui.ctx().clone();
+                    report_panel.ui(ui, &ctx);
+                }),
+                drawn_text(|ui| {
+                    let ctx = ui.ctx().clone();
+                    comparison.ui(ui, &ctx);
+                }),
+            ] {
+                assert_eq!(text.contains("PASS"), plain, "{currency:?}: {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_report_is_drawn_whole() {
+        let mut panel = VerificationPanelState::default();
+        panel.apply_report(
+            "/p/project.json".into(),
+            Ok(passing_report()),
+            isogaze_pipeline::ResultCurrency::Current,
+        );
+        let text = drawn_text(|ui| {
+            let ctx = ui.ctx().clone();
+            panel.ui(ui, &ctx);
+        });
+        for shown in [
+            "the end of the reason",
+            "[1, 2, 3, 4, 5, 6]",
+            "residual = 1.5 N",
+            "limitation 20.",
+        ] {
+            assert!(text.contains(shown), "{shown} is missing in {text}");
+        }
+    }
+
+    #[test]
+    fn an_older_result_does_not_replace_a_newer_one() {
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".to_string(),
+            false,
+        );
+        app.open_path("/nonexistent/first/project.json".into(), Duration::ZERO);
+        app.open_path("/nonexistent/second/project.json".into(), Duration::ZERO);
+        wait_desktop_idle(&mut app, 15);
+        let shown = |path: &Option<PathBuf>| path.as_ref().unwrap().display().to_string();
+        assert!(shown(&app.pipeline_status.project_path).contains("second"));
+        assert!(shown(&app.verification_panel.project_path).contains("second"));
+        let error = app.pipeline_status.inspection.as_ref().unwrap();
+        assert!(error.as_ref().unwrap_err().contains("second"));
+        assert!(
+            app.proposal_review
+                .error
+                .as_ref()
+                .unwrap()
+                .contains("second")
+        );
+    }
+
+    #[test]
+    fn an_unreadable_proposal_record_blocks_decisions() {
+        let mut panel = ProposalReviewState::default();
+        panel.apply_loaded(LoadedProposals {
+            path: "/p/project.json".into(),
+            proposals: vec![crate::proposal_review_panel::ProposalView {
+                proposal: pending_proposal(),
+                staleness: isogaze_pipeline::Staleness::default(),
+            }],
+            unreadable: vec!["p-0002.json: expected value at line 1".into()],
+            ..Default::default()
+        });
+        let text = drawn_text(|ui| {
+            let ctx = ui.ctx().clone();
+            panel.ui(ui, &ctx);
+        });
+        assert!(text.contains("p-0002.json"), "{text}");
+        assert!(text.contains("[DECISIONS BLOCKED]"), "{text}");
+    }
+
+    #[test]
+    fn phase08_review_item7_and_item8_no_duplicate_young_modulus_and_no_sample_catalog() {
+        let dir = std::env::temp_dir().join(format!(
+            "isogaze-desktop-phase08-item78-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let phase07 = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase07/mesh")
+            .canonicalize()
+            .unwrap();
+        let cube = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase-02/f-cube.vtu")
+            .canonicalize()
+            .unwrap();
+        std::fs::copy(&cube, dir.join("cube.vtu")).unwrap();
+        std::fs::copy(phase07.join("cantilever.step"), dir.join("cantilever.step")).unwrap();
+        std::fs::copy(phase07.join("cantilever.json"), dir.join("mesh.json")).unwrap();
+        std::fs::write(
+            dir.join("case.json"),
+            isogaze_pipeline::Template::LinearCantilever.document(),
+        )
+        .unwrap();
+
+        let proj_path = dir.join("project.json");
+        let mut project = isogaze_core::workflow::default_project_for_source(
+            &isogaze_core::workflow::open_source(dir.join("cube.vtu")).unwrap(),
+            &proj_path,
+        )
+        .unwrap();
+        project
+            .extensions
+            .insert(
+                "pipeline",
+                &serde_json::to_string(&serde_json::json!({
+                    "version": 1,
+                    "mesh": "mesh.json",
+                    "case": "case.json",
+                    "wall_time_s": 120
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        project.save_atomic(&proj_path).unwrap();
+
+        let params = read_inputs(&project, &proj_path).unwrap();
+        let ym_count = params
+            .iter()
+            .filter(|p| p.key.contains("young_modulus_pa") || p.label.contains("young_modulus_pa"))
+            .count();
+        assert_eq!(
+            ym_count, 1,
+            "expected young_modulus_pa once, got {params:?}"
+        );
+
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".to_string(),
+            false,
+        );
+        assert_eq!(
+            app.catalog
+                .fetch_page("", SortOrder::IdAsc, 0, 1)
+                .total_entries,
+            50_000
+        );
+        app.open_path(proj_path, Duration::ZERO);
+        wait_desktop_idle(&mut app, 15);
+        assert_eq!(
+            app.catalog
+                .fetch_page("", SortOrder::IdAsc, 0, 1)
+                .total_entries,
+            0,
+            "sample catalog should be hidden when a real pipeline project is open"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn neon_finding1_damaged_stage_does_not_show_unqualified_pass() {
+        let dir =
+            std::env::temp_dir().join(format!("isogaze-desktop-neon-f1-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let phase07 = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase07/mesh")
+            .canonicalize()
+            .unwrap();
+        let cube = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/phase-02/f-cube.vtu")
+            .canonicalize()
+            .unwrap();
+        std::fs::copy(&cube, dir.join("cube.vtu")).unwrap();
+        std::fs::copy(phase07.join("cantilever.step"), dir.join("cantilever.step")).unwrap();
+        std::fs::copy(phase07.join("cantilever.json"), dir.join("mesh.json")).unwrap();
+        std::fs::write(
+            dir.join("case.json"),
+            isogaze_pipeline::Template::LinearCantilever.document(),
+        )
+        .unwrap();
+
+        let proj_path = dir.join("project.json");
+        let mut project = isogaze_core::workflow::default_project_for_source(
+            &isogaze_core::workflow::open_source(dir.join("cube.vtu")).unwrap(),
+            &proj_path,
+        )
+        .unwrap();
+        project
+            .extensions
+            .insert(
+                "pipeline",
+                &serde_json::to_string(&serde_json::json!({
+                    "version": 1,
+                    "mesh": "mesh.json",
+                    "case": "case.json",
+                    "wall_time_s": 120
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        project.save_atomic(&proj_path).unwrap();
+
+        let store_dir = isogaze_pipeline::StageStore::path_for(&proj_path);
+        std::fs::create_dir_all(store_dir.join("geometry")).unwrap();
+        std::fs::write(store_dir.join("geometry/extra"), "corrupt").unwrap();
+        std::fs::write(
+            store_dir.join("record.json"),
+            serde_json::json!({
+                "version": 1,
+                "stages": [
+                    {
+                        "stage": "geometry",
+                        "signature": "0000000000000000000000000000000000000000000000000000000000000000",
+                        "artifact_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".to_string(),
+            false,
+        );
+        app.open_path(proj_path, Duration::ZERO);
+        wait_desktop_idle(&mut app, 15);
+
+        let shown = app.verification_panel.shown.as_ref().unwrap();
+        assert!(!shown.currency.is_current());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn neon_finding4_switching_project_during_decision_does_not_lock_decision_in_flight() {
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".to_string(),
+            false,
+        );
+        let decided = PathBuf::from("/projects/decided/project.json");
+        app.proposal_review.set_loading(decided.clone());
+        app.pending_decisions.insert(900, decided.clone());
+        app.show_pending_decision();
+        assert!(app.proposal_review.decision_in_flight);
+
+        app.open_path(
+            PathBuf::from("/nonexistent/other-project/project.json"),
+            Duration::ZERO,
+        );
+        wait_desktop_idle(&mut app, 15);
+        assert!(!app.proposal_review.decision_in_flight);
+
+        app.proposal_review.set_loading(decided.clone());
+        app.show_pending_decision();
+        assert!(app.proposal_review.decision_in_flight);
+
+        app.proposal_review
+            .set_loading(PathBuf::from("/projects/open/project.json"));
+        app.finish_decision(900, decided.clone(), Ok("Proposal p-0001 rejected".into()));
+        assert_eq!(app.messages.len(), 1);
+        assert!(app.messages[0].text.contains("/projects/decided"));
+        assert!(app.messages[0].text.contains("p-0001 rejected"));
+        assert!(app.proposal_review.decision_banner.is_none());
+
+        app.proposal_review.set_loading(decided);
+        app.show_pending_decision();
+        assert!(!app.proposal_review.decision_in_flight);
+    }
+
+    #[test]
+    fn neon_finding6_reordered_boundaries_do_not_misalign_in_compare_inputs() {
+        let dir =
+            std::env::temp_dir().join(format!("isogaze-desktop-neon-f6-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (name, reverse) in [("a", false), ("b", true)] {
+            let sub = dir.join(name);
+            std::fs::create_dir_all(&sub).unwrap();
+            let phase07 = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/phase07/mesh")
+                .canonicalize()
+                .unwrap();
+            let cube = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/phase-02/f-cube.vtu")
+                .canonicalize()
+                .unwrap();
+            std::fs::copy(&cube, sub.join("cube.vtu")).unwrap();
+            std::fs::copy(phase07.join("pipe.step"), sub.join("pipe.step")).unwrap();
+            std::fs::copy(phase07.join("pipe.json"), sub.join("mesh.json")).unwrap();
+            let mut case_val: serde_json::Value =
+                serde_json::from_str(isogaze_pipeline::Template::LaminarPipe.document()).unwrap();
+            if reverse {
+                case_val["boundaries"].as_array_mut().unwrap().reverse();
+            }
+            std::fs::write(
+                sub.join("case.json"),
+                serde_json::to_vec(&case_val).unwrap(),
+            )
+            .unwrap();
+            let proj_path = sub.join("project.json");
+            let mut project = isogaze_core::workflow::default_project_for_source(
+                &isogaze_core::workflow::open_source(sub.join("cube.vtu")).unwrap(),
+                &proj_path,
+            )
+            .unwrap();
+            project
+                .extensions
+                .insert(
+                    "pipeline",
+                    &serde_json::to_string(&serde_json::json!({
+                        "version": 1,
+                        "mesh": "mesh.json",
+                        "case": "case.json",
+                        "wall_time_s": 120
+                    }))
+                    .unwrap(),
+                )
+                .unwrap();
+            project.save_atomic(&proj_path).unwrap();
+        }
+        let pa = dir.join("a/project.json");
+        let pb = dir.join("b/project.json");
+        let la = isogaze_core::project::PreviewProject::load_safe(&pa).unwrap();
+        let lb = isogaze_core::project::PreviewProject::load_safe(&pb).unwrap();
+        let ia = read_inputs(&la.project, &pa).unwrap();
+        let ib = read_inputs(&lb.project, &pb).unwrap();
+        let diffs = crate::comparison_panel::compare_inputs(&ia, &ib, true);
+        assert!(
+            diffs.is_empty(),
+            "reordering identical boundaries should produce 0 changed inputs, got {diffs:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

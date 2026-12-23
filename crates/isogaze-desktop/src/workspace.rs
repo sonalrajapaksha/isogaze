@@ -12,10 +12,14 @@ use egui_dock::{DockState, NodeIndex};
 pub enum DockPane {
     Catalog,
     Pipeline,
+    PipelineStatus,
     Viewport,
     Inspector,
     Plot,
     Analysis,
+    VerificationReport,
+    IterationComparison,
+    AgentReview,
 }
 
 impl DockPane {
@@ -24,10 +28,14 @@ impl DockPane {
         match self {
             Self::Catalog => "isogaze.panel.catalog",
             Self::Pipeline => "isogaze.panel.pipeline",
+            Self::PipelineStatus => "isogaze.panel.pipeline_status",
             Self::Viewport => "isogaze.panel.viewport",
             Self::Inspector => "isogaze.panel.inspector",
             Self::Plot => "isogaze.panel.plot",
             Self::Analysis => "isogaze.panel.analysis",
+            Self::VerificationReport => "isogaze.panel.verification_report",
+            Self::IterationComparison => "isogaze.panel.iteration_comparison",
+            Self::AgentReview => "isogaze.panel.agent_review",
         }
     }
 
@@ -35,10 +43,14 @@ impl DockPane {
         match self {
             Self::Catalog => "Catalog",
             Self::Pipeline => "Pipeline",
+            Self::PipelineStatus => "Pipeline Status",
             Self::Viewport => "3D Viewport",
             Self::Inspector => "Inspector",
             Self::Plot => "Plot (03C)",
             Self::Analysis => "Analysis (03C)",
+            Self::VerificationReport => "Verification Report",
+            Self::IterationComparison => "Iteration Compare",
+            Self::AgentReview => "Agent & Proposals",
         }
     }
 }
@@ -73,23 +85,37 @@ impl LayoutPreset {
 pub fn build_dock_state(preset: LayoutPreset) -> DockState<DockPane> {
     match preset {
         LayoutPreset::DefaultSplit => {
-            let mut ds = DockState::new(vec![DockPane::Viewport, DockPane::Plot]);
+            let mut ds = DockState::new(vec![
+                DockPane::Viewport,
+                DockPane::Plot,
+                DockPane::PipelineStatus,
+                DockPane::VerificationReport,
+                DockPane::IterationComparison,
+                DockPane::AgentReview,
+            ]);
             let tree = ds.main_surface_mut();
             let [center, _left] = tree.split_left(
                 NodeIndex::root(),
-                0.24,
+                0.20,
                 vec![DockPane::Catalog, DockPane::Pipeline],
             );
             let [_center, _right] =
-                tree.split_right(center, 0.72, vec![DockPane::Inspector, DockPane::Analysis]);
+                tree.split_right(center, 0.76, vec![DockPane::Inspector, DockPane::Analysis]);
             ds
         }
         LayoutPreset::BottomInspector => {
-            let mut ds = DockState::new(vec![DockPane::Viewport, DockPane::Plot]);
+            let mut ds = DockState::new(vec![
+                DockPane::Viewport,
+                DockPane::Plot,
+                DockPane::PipelineStatus,
+                DockPane::VerificationReport,
+                DockPane::IterationComparison,
+                DockPane::AgentReview,
+            ]);
             let tree = ds.main_surface_mut();
             let [center, _left] = tree.split_left(
                 NodeIndex::root(),
-                0.24,
+                0.20,
                 vec![DockPane::Catalog, DockPane::Pipeline],
             );
             let [_top, _bottom] =
@@ -100,6 +126,10 @@ pub fn build_dock_state(preset: LayoutPreset) -> DockState<DockPane> {
             DockPane::Viewport,
             DockPane::Catalog,
             DockPane::Pipeline,
+            DockPane::PipelineStatus,
+            DockPane::VerificationReport,
+            DockPane::IterationComparison,
+            DockPane::AgentReview,
             DockPane::Inspector,
             DockPane::Plot,
             DockPane::Analysis,
@@ -164,6 +194,10 @@ pub enum PaletteCommand {
     CycleDockLayout,
     ToggleTasksDrawer,
     CycleTheme,
+    FocusPipelineStatus,
+    FocusVerificationReport,
+    FocusIterationComparison,
+    FocusAgentReview,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -343,6 +377,30 @@ pub const COMMAND_PALETTE_ENTRIES: &[CommandPaletteEntry] = &[
         shortcut: "T",
         keywords: "theme dark light system",
     },
+    CommandPaletteEntry {
+        command: PaletteCommand::FocusPipelineStatus,
+        label: "Show Pipeline Status Panel",
+        shortcut: "",
+        keywords: "pipeline status stage store revision reuse",
+    },
+    CommandPaletteEntry {
+        command: PaletteCommand::FocusVerificationReport,
+        label: "Show Verification Report Panel",
+        shortcut: "",
+        keywords: "verification report check verdict pass warn fail",
+    },
+    CommandPaletteEntry {
+        command: PaletteCommand::FocusIterationComparison,
+        label: "Show Iteration Comparison Panel",
+        shortcut: "",
+        keywords: "compare iteration diff baseline candidate",
+    },
+    CommandPaletteEntry {
+        command: PaletteCommand::FocusAgentReview,
+        label: "Show Agent Activity & Proposal Review Panel",
+        shortcut: "",
+        keywords: "agent activity proposal approve reject journal",
+    },
 ];
 
 /// Filters [`COMMAND_PALETTE_ENTRIES`] by case-insensitive substring match.
@@ -373,7 +431,7 @@ mod tests {
             LayoutPreset::CompactConstrained,
         ] {
             let ds = build_dock_state(preset);
-            assert_eq!(ds.iter_all_tabs().count(), 6);
+            assert_eq!(ds.iter_all_tabs().count(), 10);
         }
     }
 

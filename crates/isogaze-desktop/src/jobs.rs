@@ -7,7 +7,7 @@
 //! - Immediate cancel acknowledgement (`CancelRequested`) independent of worker drain.
 //! - Prior committed output and export destinations preserved unchanged on cancel or failure.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
     mpsc::{self, Receiver, Sender},
@@ -38,8 +38,19 @@ use isogaze_core::{
     },
 };
 
+use isogaze_pipeline::Proposal;
+
+use crate::comparison_panel::{ComparisonSlot, IterationSnapshot};
 use crate::hooks::ExportRequest;
 use crate::native_open::{SourceKind, classify_source_path};
+use crate::project_persistence::{
+    AutosaveRefusal, Draft, ProjectFile, ProjectHealth, SaveError, SaveRequest, SavedProject,
+    autosave_project, delete_autosave, inspect_health, recover_project, save_project,
+};
+use crate::project_review::{
+    EngineerDecision, LoadedProposals, ReviewedProject, decide_proposal, load_proposals,
+    review_project,
+};
 use crate::render::RenderQuality;
 use crate::workflow_bridge::{from_core_quality, run_export_bundle};
 
@@ -158,6 +169,46 @@ pub enum JobEvent {
         job_id: u64,
         artifacts: Vec<ExportArtifact>,
     },
+    ProjectReviewed {
+        job_id: u64,
+        project_path: PathBuf,
+        result: Box<Result<ReviewedProject, String>>,
+    },
+    ComparisonIterationLoaded {
+        job_id: u64,
+        iteration: Box<IterationSnapshot>,
+    },
+    ProposalsLoaded {
+        job_id: u64,
+        project_path: PathBuf,
+        result: Result<LoadedProposals, String>,
+    },
+    ProposalDecided {
+        job_id: u64,
+        project_path: PathBuf,
+        result: Result<String, String>,
+    },
+    ProjectSaved {
+        job_id: u64,
+        result: Box<Result<SavedProject, SaveError>>,
+    },
+    Autosaved {
+        job_id: u64,
+        result: Result<u64, AutosaveRefusal>,
+    },
+    AutosaveDeleted {
+        job_id: u64,
+        result: Result<(), AutosaveRefusal>,
+    },
+    HealthInspected {
+        job_id: u64,
+        health: Box<ProjectHealth>,
+    },
+    ProjectRecovered {
+        job_id: u64,
+        project_path: PathBuf,
+        result: Result<String, String>,
+    },
     Cancelled {
         job_id: u64,
         revision: u64,
@@ -204,6 +255,10 @@ enum WorkerCommand {
         request: Box<ExportRequest>,
         cancellation: CancellationToken,
         artificial_delay: Duration,
+    },
+    Project {
+        job_id: u64,
+        task: Box<dyn FnOnce(u64) -> JobEvent + Send>,
     },
 }
 
@@ -494,6 +549,145 @@ impl JobManager {
         Ok(job_id)
     }
 
+    fn submit_project_task(
+        &mut self,
+        label: String,
+        task: impl FnOnce(u64) -> JobEvent + Send + 'static,
+    ) -> Result<u64, String> {
+        let job_id = self.next_job_id;
+        self.next_job_id += 1;
+        self.submitter
+            .try_submit(WorkerCommand::Project {
+                job_id,
+                task: Box::new(task),
+            })
+            .map_err(|error| error.to_string())?;
+        self.push_record(JobRecord {
+            id: job_id,
+            label,
+            revision: self.authoritative_revision(),
+            quality: RenderQuality::Exact,
+            state: JobState::Queued,
+            queued_at: Instant::now(),
+            started_at: None,
+            finished_at: None,
+            queue_delay_ms: None,
+            elapsed_ms: None,
+            bytes_decoded: None,
+        });
+        Ok(job_id)
+    }
+
+    pub fn submit_review_project(&mut self, project_path: PathBuf) -> Result<u64, String> {
+        self.submit_project_task(format!("Inspect {}", file_name(&project_path)), |job_id| {
+            JobEvent::ProjectReviewed {
+                job_id,
+                result: Box::new(review_project(&project_path)),
+                project_path,
+            }
+        })
+    }
+
+    pub fn submit_load_comparison_iteration(
+        &mut self,
+        slot: ComparisonSlot,
+        project_path: PathBuf,
+    ) -> Result<u64, String> {
+        let label = format!("Load {} ({})", slot.label(), file_name(&project_path));
+        self.submit_project_task(label, |job_id| JobEvent::ComparisonIterationLoaded {
+            job_id,
+            iteration: Box::new(match review_project(&project_path) {
+                Ok(project) => project.into(),
+                Err(error) => IterationSnapshot::unreadable(project_path, error),
+            }),
+        })
+    }
+
+    pub fn submit_load_proposals(&mut self, project_path: PathBuf) -> Result<u64, String> {
+        self.submit_project_task(
+            format!("Proposals {}", file_name(&project_path)),
+            |job_id| JobEvent::ProposalsLoaded {
+                job_id,
+                result: load_proposals(&project_path),
+                project_path,
+            },
+        )
+    }
+
+    pub fn submit_decide_proposal(
+        &mut self,
+        project_path: PathBuf,
+        proposal: Proposal,
+        engineer: String,
+        decision: EngineerDecision,
+    ) -> Result<u64, String> {
+        let action = match decision {
+            EngineerDecision::Approve { .. } => "Approve",
+            EngineerDecision::Reject { .. } => "Reject",
+        };
+        self.submit_project_task(format!("{action} {}", proposal.id), move |job_id| {
+            JobEvent::ProposalDecided {
+                job_id,
+                result: decide_proposal(&project_path, &proposal, &engineer, &decision),
+                project_path,
+            }
+        })
+    }
+
+    pub fn submit_save_project(&mut self, request: SaveRequest) -> Result<u64, String> {
+        self.submit_project_task(format!("Save {}", file_name(&request.path)), |job_id| {
+            JobEvent::ProjectSaved {
+                job_id,
+                result: Box::new(save_project(request)),
+            }
+        })
+    }
+
+    pub fn submit_autosave(
+        &mut self,
+        file: ProjectFile,
+        draft: Draft,
+        own: Option<u64>,
+    ) -> Result<u64, String> {
+        let label = format!("Autosave {}", file_name(&file.path));
+        self.submit_project_task(label, move |job_id| JobEvent::Autosaved {
+            job_id,
+            result: autosave_project(&file, draft, own),
+        })
+    }
+
+    pub fn submit_delete_autosave(
+        &mut self,
+        project_path: PathBuf,
+        saved_at_ms: u64,
+    ) -> Result<u64, String> {
+        let label = format!("Delete autosave of {}", file_name(&project_path));
+        self.submit_project_task(label, move |job_id| JobEvent::AutosaveDeleted {
+            job_id,
+            result: delete_autosave(&project_path, saved_at_ms),
+        })
+    }
+
+    pub fn submit_inspect_health(&mut self, project_path: PathBuf) -> Result<u64, String> {
+        self.submit_project_task(
+            format!("Check {}", file_name(&project_path)),
+            move |job_id| JobEvent::HealthInspected {
+                job_id,
+                health: Box::new(inspect_health(&project_path)),
+            },
+        )
+    }
+
+    pub fn submit_recover_project(&mut self, project_path: PathBuf) -> Result<u64, String> {
+        self.submit_project_task(format!("Recover {}", file_name(&project_path)), |job_id| {
+            JobEvent::ProjectRecovered {
+                job_id,
+                result: recover_project(&project_path),
+                project_path,
+            }
+        })
+    }
+
     /// Requests cancellation of the currently active job, acknowledging immediately.
     pub fn request_cancel(&mut self) -> bool {
         let _ = self.sink.cancel_active();
@@ -551,6 +745,31 @@ impl JobManager {
                     let bytes: u64 = artifacts.iter().map(|a| a.bytes as u64).sum();
                     self.finish_record(*job_id, JobState::Completed, Some(bytes));
                 }
+                JobEvent::ProjectReviewed { job_id, result, .. } => {
+                    self.finish_record(*job_id, outcome(result), None);
+                }
+                JobEvent::ComparisonIterationLoaded { job_id, .. } => {
+                    self.finish_record(*job_id, JobState::Completed, None);
+                }
+                JobEvent::ProposalsLoaded { job_id, result, .. } => {
+                    self.finish_record(*job_id, outcome(result), None);
+                }
+                JobEvent::ProposalDecided { job_id, result, .. }
+                | JobEvent::ProjectRecovered { job_id, result, .. } => {
+                    self.finish_record(*job_id, outcome(result), None);
+                }
+                JobEvent::ProjectSaved { job_id, result } => {
+                    self.finish_record(*job_id, outcome(result), None);
+                }
+                JobEvent::Autosaved { job_id, result } => {
+                    self.finish_record(*job_id, outcome(result), None);
+                }
+                JobEvent::AutosaveDeleted { job_id, result } => {
+                    self.finish_record(*job_id, outcome(result), None);
+                }
+                JobEvent::HealthInspected { job_id, .. } => {
+                    self.finish_record(*job_id, JobState::Completed, None);
+                }
                 JobEvent::Cancelled { job_id, .. } => {
                     self.finish_record(*job_id, JobState::Cancelled, None);
                 }
@@ -592,6 +811,18 @@ impl JobManager {
             rec.state = terminal;
         }
     }
+}
+
+fn outcome<T, E: ToString>(result: &Result<T, E>) -> JobState {
+    match result {
+        Ok(_) => JobState::Completed,
+        Err(error) => JobState::Failed(error.to_string()),
+    }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(|| "project".into(), |name| name.to_string_lossy().into())
 }
 
 fn catalog_from_dataset(dataset: &Dataset) -> VtuCatalog {
@@ -1175,6 +1406,13 @@ fn handle_command(
                     });
                 }
             }
+        }
+        WorkerCommand::Project { job_id, task } => {
+            let _ = event_tx.send(JobEvent::Stage {
+                job_id,
+                stage: JobStage::Reading,
+            });
+            let _ = event_tx.send(task(job_id));
         }
     }
 }

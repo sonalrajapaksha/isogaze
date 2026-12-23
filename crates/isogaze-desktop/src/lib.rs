@@ -7,19 +7,26 @@
 
 pub mod app;
 pub mod catalog;
+pub mod comparison_panel;
 pub mod hooks;
 pub mod jobs;
 pub mod multiblock_browser;
 pub mod native_open;
+pub mod notices;
 pub mod outline;
+pub mod pipeline_status_panel;
+pub mod project_persistence;
+pub mod project_review;
+pub mod proposal_review_panel;
 pub mod render;
+pub mod review_text;
 pub mod time;
+pub mod verification_panel;
 pub mod workflow_bridge;
 pub mod workspace;
 
 pub use app::{DesktopApp, DesktopConfig, run_desktop};
 pub use hooks::{
     DesktopHooks, ExportRequest, HookAction, HookCapabilities, HookContext, NoopHooks,
-    ProjectRestore, ProjectSnapshot,
 };
 pub use workflow_bridge::CoreWorkflowHooks;
