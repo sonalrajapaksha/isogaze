@@ -35,6 +35,7 @@ pub use colors::{ColorDomain, ColorMap, ColorStop, ColorTransfer, RangeMode, fie
 pub use contour::OutlineCache;
 pub use encode::png_bytes;
 pub use layers::{Layer, LayerError, LineLook, Paint, Style};
+pub use legend::draw_axis_lines;
 pub use look::Opacities;
 use mesh::{Coloring, MESH_EDGE, MeshRequest, PLAIN_COLOR};
 pub use movie::{Movie, MovieFormat, Scene, find_ffmpeg, orbit, write_picture};

@@ -88,6 +88,14 @@ pub(crate) fn draw_legend(picture: &mut Picture, snapshot: &RenderSnapshot, styl
 }
 
 pub(crate) fn draw_axis_marks(picture: &mut Picture, camera: &Camera, style: &ViewStyle) {
+    mark_axes(picture, camera, style, true);
+}
+
+pub fn draw_axis_lines(picture: &mut Picture, camera: &Camera, style: &ViewStyle) {
+    mark_axes(picture, camera, style, false);
+}
+
+fn mark_axes(picture: &mut Picture, camera: &Camera, style: &ViewStyle, has_letters: bool) {
     let [width, height] = picture.size;
     if width < 80 || height < 80 {
         return;
@@ -109,6 +117,9 @@ pub(crate) fn draw_axis_marks(picture: &mut Picture, camera: &Camera, style: &Vi
                 [2.0 * half; 2],
                 color,
             );
+        }
+        if !has_letters {
+            continue;
         }
         let letter = LETTER * scale;
         let place = [end[0] - 0.3 * letter, end[1] - 0.3 * letter];

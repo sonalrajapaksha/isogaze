@@ -1,4 +1,3 @@
-use super::chrome::panel_palette;
 use super::*;
 use crate::render::{MOST_SAMPLES, Opacities, OpacityCurve, VolumeRequest};
 use crate::view_jobs::SampledVolume;
@@ -237,17 +236,6 @@ impl DesktopTabViewer<'_> {
             }
             self.actions.rebuild_snapshot |= rebuilds;
         });
-        if let Some((message, is_error)) = self.inside.status() {
-            let palette = panel_palette(ui);
-            let color = if is_error {
-                palette.fault
-            } else {
-                palette.secondary
-            };
-            ui.colored_label(color, message).on_hover_text(
-                "The volume is an approximation. It is drawn from values on a regular grid, not from the cells.",
-            );
-        }
     }
 
     fn volume_settings(&mut self, ui: &mut egui::Ui) -> bool {

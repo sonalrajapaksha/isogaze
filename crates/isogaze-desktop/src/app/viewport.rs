@@ -315,6 +315,7 @@ impl DesktopTabViewer<'_> {
                 )
                 .paint(&painter, axis, palette, &[&labels[0], &labels[1]], font);
             }
+            self.ui_view_notes(ui, resp.rect);
             if let Some(world) = self.chart_panel.marker(self.source_path)
                 && let Some(snapshot) = self.render_snapshot
                 && let Some([x, y]) = crate::render::world_projection(

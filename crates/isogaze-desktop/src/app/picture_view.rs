@@ -1,6 +1,6 @@
 use super::{inside::settings_menu, viewport_raster::ViewTexture, *};
 use crate::design::Palette;
-use crate::render::{Lighting, StillPicture, TracedModel, ViewStyle};
+use crate::render::{Lighting, Picture, StillPicture, TracedModel, ViewStyle, draw_axis_lines};
 use isogaze_core::{
     graph::CancellationToken,
     resources::{Lease, Resources},
@@ -180,8 +180,13 @@ fn trace(
             return;
         }
         if sample.is_power_of_two() || sample % 16 == 0 {
+            let mut picture = Picture {
+                size: subject.size,
+                rgba: still.pixels(),
+            };
+            draw_axis_lines(&mut picture, &subject.camera, &subject.style);
             if progress
-                .send(Progress::Drawn(sample, still.pixels()))
+                .send(Progress::Drawn(sample, picture.rgba))
                 .is_err()
             {
                 return;
@@ -299,14 +304,39 @@ impl DesktopTabViewer<'_> {
                 ui.close();
             }
         });
-        if let Some((message, is_error)) = self.picture_view.status() {
-            let palette = Palette::for_ui(ui);
-            let color = if is_error {
-                palette.fault
-            } else {
-                palette.secondary
+    }
+
+    pub(super) fn ui_view_notes(&self, ui: &mut egui::Ui, view: egui::Rect) {
+        let palette = Palette::for_ui(ui);
+        let notes = [
+            (
+                self.inside.status(),
+                "The volume is an approximation. It is drawn from values on a regular grid, not from the cells.",
+            ),
+            (
+                self.picture_view.status(),
+                "The picture gets smoother with each sample. It starts again when you move the view.",
+            ),
+        ];
+        let mut top = view.min + egui::vec2(8.0, 8.0);
+        for (note, hint) in notes {
+            let Some((message, is_error)) = note else {
+                continue;
             };
-            ui.colored_label(color, message);
+            let color = if is_error { palette.fault } else { palette.ink };
+            let room = egui::Rect::from_min_max(top, view.max - egui::vec2(8.0, 8.0));
+            let shown = ui
+                .scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
+                    egui::Frame::new()
+                        .fill(palette.panel)
+                        .inner_margin(egui::Margin::symmetric(8, 4))
+                        .show(ui, |ui| {
+                            ui.colored_label(color, message).on_hover_text(hint)
+                        })
+                })
+                .inner
+                .response;
+            top.y = shown.rect.bottom() + 4.0;
         }
     }
 }
