@@ -29,7 +29,7 @@ fn reads_only_the_selected_payload_and_preserves_values() {
     fs::copy(&fixture, &selected).unwrap();
     let result = read_selected_vtu_frame(&manifest, 1, 42).unwrap();
     assert_eq!(result.frame.time, 1.0);
-    assert_eq!(result.frame.dataset, read_vtu_ascii(&fixture, 42).unwrap());
+    assert_eq!(*result.frame.dataset, read_vtu_ascii(&fixture, 42).unwrap());
     assert_eq!(
         result
             .frame

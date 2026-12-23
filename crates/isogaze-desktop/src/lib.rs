@@ -19,10 +19,13 @@ pub mod pipeline_status_panel;
 pub mod project_persistence;
 pub mod project_review;
 pub mod proposal_review_panel;
+pub mod quit;
 pub mod render;
 pub mod review_text;
+pub mod session;
 pub mod time;
 pub mod verification_panel;
+pub mod watcher;
 pub mod workflow_bridge;
 pub mod workspace;
 

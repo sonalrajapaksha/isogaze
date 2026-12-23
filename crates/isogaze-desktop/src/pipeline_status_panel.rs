@@ -23,6 +23,7 @@ pub struct PipelineStatusState {
     pub project_path: Option<PathBuf>,
     pub inspection: Option<Result<ProjectInspection, String>>,
     pub loading: bool,
+    pub rechecking: bool,
     pub selected_stage: usize,
 }
 
@@ -31,6 +32,7 @@ impl PipelineStatusState {
         self.project_path = Some(path);
         self.inspection = None;
         self.loading = true;
+        self.rechecking = false;
     }
 
     pub fn apply_inspection(
@@ -41,6 +43,7 @@ impl PipelineStatusState {
         self.project_path = Some(project_path);
         self.inspection = Some(inspection);
         self.loading = false;
+        self.rechecking = false;
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> PipelineStatusAction {
@@ -73,7 +76,12 @@ impl PipelineStatusState {
         };
         ui.label(format!("Project: {}", clean(&path.display().to_string())));
         if self.loading {
-            ui.label("[LOADING] Checking the stored stages...");
+            let text = if self.rechecking {
+                "The project changed. Checking the stored stages again."
+            } else {
+                "Reading the stored stages."
+            };
+            crate::design::checking_notice(ui, text);
         }
         let inspection = match &self.inspection {
             Some(Ok(inspection)) => inspection,

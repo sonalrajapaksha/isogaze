@@ -115,6 +115,12 @@ impl Fixture {
         }
     }
 
+    fn conflict(&self) -> String {
+        let error = self.store.recover(&self.store.lock().unwrap()).unwrap_err();
+        assert!(matches!(error, ProposalError::Conflict { .. }), "{error}");
+        error.to_string()
+    }
+
     fn recover(&self) -> Vec<ProposalState> {
         self.store
             .recover(&self.store.lock().unwrap())
@@ -253,7 +259,7 @@ fn a_changed_project_makes_a_proposal_stale() {
         );
         fixture
             .store
-            .reject(&proposal.id, "A. Engineer", "Out of date")
+            .reject(&proposal, "A. Engineer", "Out of date")
             .unwrap();
         assert_eq!(fixture.design(), before);
     }
@@ -324,41 +330,272 @@ fn an_edit_after_a_file_was_replaced_is_kept_and_the_approval_is_finished() {
 }
 
 #[test]
-fn edits_on_both_sides_of_an_interruption_change_nothing_until_one_is_undone() {
-    let fixture = Fixture::new();
-    let before = fixture.design();
-    let proposal = fixture.submit(resize()).unwrap();
-    fixture.interrupt(&proposal, 1);
-    let kept = fixture.text(DESIGN[0]) + "\n";
-    fixture.write(0, &kept);
-    fixture.write(2, "edited by hand");
-    let edited = fixture.design();
-    let error = fixture
-        .store
-        .recover(&fixture.store.lock().unwrap())
-        .unwrap_err();
-    assert!(matches!(error, ProposalError::Interrupted { .. }));
-    assert!(error.to_string().contains("content of case.json back"));
-    assert_eq!(fixture.design(), edited);
-    fixture.write(2, &before[2]);
-    assert_eq!(fixture.recover()[0].name(), "applied");
-    let after = fixture.design();
-    assert_eq!(after[0], kept);
-    assert!(after[1].contains("0.0018") && after[2].contains("0.006"));
+fn a_file_that_the_engineer_put_back_is_never_overwritten_by_recovery() {
+    for written in 1..=3 {
+        for restored in 0..written {
+            let fixture = Fixture::new();
+            let before = fixture.design();
+            let proposal = fixture.submit(resize()).unwrap();
+            fixture.interrupt(&proposal, written);
+            fixture.write(restored, &before[restored]);
+            let found = fixture.design();
+            for _ in 0..2 {
+                let conflict = fixture.conflict();
+                assert!(conflict.contains(DESIGN[restored]), "{conflict}");
+                assert!(conflict.contains("isogaze proposal resolve"), "{conflict}");
+                assert_eq!(fixture.design(), found, "{written} {restored}");
+            }
+            assert_eq!(
+                fixture.store.read(&proposal.id).unwrap().status.name(),
+                "approved"
+            );
+        }
+    }
 }
 
 #[test]
-fn an_approval_is_finished_when_its_staged_files_were_removed() {
+fn an_approval_without_its_staged_files_is_not_guessed() {
     for written in 0..=3 {
         let fixture = Fixture::new();
         let proposal = fixture.submit(resize()).unwrap();
         fixture.interrupt(&proposal, written);
         fixture.store.discard_staged(&proposal);
-        assert_eq!(fixture.recover()[0].name(), "applied");
-        let after = fixture.design();
-        assert!(after[0].contains("radius = 0.006;"));
-        assert!(after[1].contains("0.0018") && after[2].contains("0.006"));
+        let found = fixture.design();
+        if written == 3 {
+            assert_eq!(fixture.recover()[0].name(), "applied");
+        } else {
+            fixture.conflict();
+        }
+        assert_eq!(fixture.design(), found);
     }
+}
+
+fn edited_on_both_sides() -> (Fixture, Proposal, [String; 3], [String; 3]) {
+    let fixture = Fixture::new();
+    let before = fixture.design();
+    let proposal = fixture.submit(resize()).unwrap();
+    fixture.interrupt(&proposal, 1);
+    fixture.write(0, &(fixture.text(DESIGN[0]) + "\n"));
+    fixture.write(2, "edited by hand");
+    let edited = fixture.design();
+    (fixture, proposal, before, edited)
+}
+
+#[test]
+fn a_conflict_keeps_every_version_beside_the_input() {
+    let (fixture, proposal, before, edited) = edited_on_both_sides();
+    let version = |index: usize, kind: &str| {
+        fixture.text(&format!("{}.{}.{kind}", DESIGN[index], proposal.id))
+    };
+    fixture.conflict();
+    let after = version(0, "approved");
+    assert_eq!(after, before[0].replace("0.005", "0.006"));
+    for (index, content) in before.iter().enumerate() {
+        assert_eq!(&version(index, "before"), content);
+    }
+    assert!(version(1, "approved").contains("0.0018"));
+    assert!(version(2, "approved").contains("0.006"));
+    assert_eq!(version(0, "edited"), edited[0]);
+    assert_eq!(version(2, "edited"), edited[2]);
+
+    fixture.write(2, "edited again");
+    fixture.conflict();
+    fixture.conflict();
+    assert_eq!(version(2, "edited"), edited[2]);
+    let again = format!("case.json.{}-2.edited", proposal.id);
+    assert_eq!(fixture.text(&again), "edited again");
+    assert_eq!(fs::read_dir(fixture.root.path()).unwrap().count(), 12);
+}
+
+#[test]
+fn an_undone_edit_ends_a_conflict() {
+    let (fixture, _, before, edited) = edited_on_both_sides();
+    fixture.conflict();
+    fixture.write(2, &before[2]);
+    assert_eq!(fixture.recover()[0].name(), "applied");
+    let after = fixture.design();
+    assert_eq!(after[0], edited[0]);
+    assert!(after[1].contains("0.0018") && after[2].contains("0.006"));
+}
+
+#[test]
+fn an_engineer_continues_with_either_version_of_a_conflict() {
+    for choice in [KeptVersion::Current, KeptVersion::Approved] {
+        let (fixture, proposal, _, edited) = edited_on_both_sides();
+        let conflict = fixture.store.conflict(&proposal.id).unwrap();
+        assert_eq!(fixture.design(), edited);
+        let resolved = fixture
+            .store
+            .resolve(&conflict, choice, "B. Engineer", "Checked both")
+            .unwrap();
+        let design = fixture.design();
+        let state = match choice {
+            KeptVersion::Current => {
+                assert_eq!(design, edited);
+                let ProposalState::Abandoned { cause, .. } = &resolved.proposal.status else {
+                    panic!("{resolved:?}");
+                };
+                assert!(cause.contains("B. Engineer") && cause.contains("Checked both"));
+                "abandoned"
+            }
+            KeptVersion::Approved => {
+                assert!(design[0].contains("radius = 0.006;") && !design[0].ends_with("\n\n"));
+                assert!(design[1].contains("0.0018") && design[2].contains("0.006"));
+                "applied"
+            }
+        };
+        assert_eq!(resolved.proposal.status.name(), state);
+        assert_eq!(
+            resolved.proposal.status.decision().unwrap().engineer,
+            "A. Engineer"
+        );
+        let kept = fixture.text(&format!("case.json.{}.edited", proposal.id));
+        assert_eq!(kept, "edited by hand");
+        assert_eq!(
+            fixture.journal(),
+            ["received", state].map(|decision| ("proposal_resolve".into(), decision.into()))
+        );
+        assert_eq!(fixture.recover(), []);
+        fixture.require_nothing_staged();
+        assert!(fixture.store.conflict(&proposal.id).is_err());
+    }
+}
+
+#[test]
+fn a_conflict_that_changed_after_the_review_is_not_resolved() {
+    let (fixture, proposal, _, _) = edited_on_both_sides();
+    let reviewed = fixture.store.conflict(&proposal.id).unwrap();
+    fixture.write(2, "edited after the review");
+    let found = fixture.design();
+    for choice in [KeptVersion::Current, KeptVersion::Approved] {
+        assert!(matches!(
+            fixture
+                .store
+                .resolve(&reviewed, choice, "A. Engineer", "Because"),
+            Err(ProposalError::ReviewedAnother(_))
+        ));
+        assert_eq!(fixture.design(), found);
+    }
+    assert_eq!(
+        fixture.store.read(&proposal.id).unwrap().status.name(),
+        "approved"
+    );
+}
+
+#[test]
+fn an_approval_that_recovery_can_finish_needs_no_resolution() {
+    let fixture = Fixture::new();
+    let proposal = fixture.submit(resize()).unwrap();
+    assert!(fixture.store.conflict(&proposal.id).is_err());
+    fixture.interrupt(&proposal, 1);
+    let error = fixture
+        .store
+        .conflict(&proposal.id)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("isogaze project recover"), "{error}");
+}
+
+#[test]
+fn an_unreadable_record_stops_every_run_and_decision() {
+    let fixture = Fixture::new();
+    let proposal = fixture.submit(resize()).unwrap();
+    let other = fixture.submit(vec![velocity(0.002, 0.001)]).unwrap();
+    fixture.interrupt(&proposal, 1);
+    let file = fixture.store.file(&proposal.id);
+    let stored = fs::read_to_string(&file).unwrap();
+    fs::write(&file, format!("<<<<<<< ours\n{stored}")).unwrap();
+    let design = fixture.design();
+    let recovered = fixture.store.recover(&fixture.store.lock().unwrap());
+    let refusals = [
+        recovered.map(|_| ()).unwrap_err(),
+        fixture.store.interrupted().unwrap_err(),
+        fixture.submit(vec![velocity(0.002, 0.001)]).unwrap_err(),
+        fixture.approve(&other).unwrap_err(),
+        fixture
+            .store
+            .reject(&other, "A. Engineer", "Because")
+            .unwrap_err(),
+    ];
+    for error in refusals {
+        assert!(matches!(error, ProposalError::Damaged { .. }), "{error}");
+        assert!(error.to_string().contains("p-0001.json"), "{error}");
+        assert!(error.to_string().contains("backup"), "{error}");
+    }
+    assert_eq!(fixture.design(), design);
+    fs::write(&file, stored).unwrap();
+    fs::write(fixture.store.root.join(".DS_Store"), "Finder").unwrap();
+    assert_eq!(fixture.recover()[0].name(), "applied");
+}
+
+#[test]
+fn a_record_that_names_a_file_outside_the_project_is_damaged() {
+    let fixture = Fixture::new();
+    let proposal = fixture.submit(resize()).unwrap();
+    let file = fixture.store.file(&proposal.id);
+    let stored = fs::read_to_string(&file).unwrap();
+    for path in ["../case.json", "/case.json"] {
+        fs::write(&file, stored.replace("\"case.json\"", &format!("{path:?}"))).unwrap();
+        assert!(matches!(
+            fixture.store.read(&proposal.id),
+            Err(ProposalError::Damaged { .. })
+        ));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_approval_whose_record_was_stored_is_never_reported_as_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new();
+    let before = fixture.design();
+    let proposal = fixture.submit(resize()).unwrap();
+    let design = Design::read(&fixture.store.manifest).unwrap();
+    let (_, rewrites) = design.change(&resize()).unwrap();
+    let mut record = fixture.store.record(&proposal.id).unwrap();
+    record.proposal.status = ProposalState::Approved {
+        decision: decision("A. Engineer", None).unwrap(),
+    };
+    record.rewrites = Some(rewrites);
+    let mode = |mode| {
+        fs::set_permissions(&fixture.store.root, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    mode(0o300);
+    let error = fixture.store.store_intent(&record).unwrap_err();
+    mode(0o700);
+    assert!(
+        matches!(error, ProposalError::Interrupted { .. }),
+        "{error}"
+    );
+    assert_eq!(
+        fixture.store.read(&proposal.id).unwrap().status.name(),
+        "approved"
+    );
+    assert_eq!(fixture.design(), before);
+
+    fixture.write(0, &before[0].replace("0.1", "0.2"));
+    let edited = fixture.design();
+    assert_eq!(fixture.recover()[0].name(), "abandoned");
+    assert_eq!(fixture.design(), edited);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_approval_whose_record_was_not_stored_leaves_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new();
+    let proposal = fixture.submit(resize()).unwrap();
+    let mut record = fixture.store.record(&proposal.id).unwrap();
+    let design = Design::read(&fixture.store.manifest).unwrap();
+    record.rewrites = Some(design.change(&resize()).unwrap().1);
+    let mode = |mode| {
+        fs::set_permissions(&fixture.store.root, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    mode(0o500);
+    assert!(fixture.store.store_intent(&record).is_err());
+    mode(0o700);
+    assert_eq!(fixture.store.read(&proposal.id).unwrap(), proposal);
+    fixture.require_nothing_staged();
 }
 
 #[test]
@@ -393,7 +630,7 @@ fn a_submission_waits_for_an_approval_that_is_writing_the_design() {
     let first = fixture.submit(vec![velocity(0.002, 0.001)]).unwrap();
     fixture
         .store
-        .reject(&first.id, "A. Engineer", "Not needed")
+        .reject(&first, "A. Engineer", "Not needed")
         .unwrap();
     std::thread::scope(|scope| {
         let writing = fixture.store.writing().unwrap();
@@ -445,11 +682,11 @@ fn text_direction_characters_are_refused() {
         let error = fixture.submit(vec![profile]).unwrap_err().to_string();
         assert!(error.contains("text direction"), "{error}");
         let proposal = fixture.submit(vec![velocity(0.002, 0.001)]).unwrap();
-        assert!(fixture.store.reject(&proposal.id, &hidden, "No").is_err());
+        assert!(fixture.store.reject(&proposal, &hidden, "No").is_err());
         assert!(
             fixture
                 .store
-                .reject(&proposal.id, "A. Engineer", &hidden)
+                .reject(&proposal, "A. Engineer", &hidden)
                 .is_err()
         );
     }
@@ -602,6 +839,10 @@ fn a_record_that_was_altered_or_replaced_is_not_approved() {
         fixture.approve(&proposal),
         Err(ProposalError::ReviewedAnother(_))
     ));
+    assert!(matches!(
+        fixture.store.reject(&proposal, "A. Engineer", "Not needed"),
+        Err(ProposalError::ReviewedAnother(_))
+    ));
     fs::write(
         &file,
         original.replace(
@@ -645,12 +886,7 @@ fn a_running_project_an_unnamed_engineer_or_a_blocked_journal_stops_a_decision()
     assert!(error.contains("another run"), "{error}");
     drop(running);
     assert!(fixture.store.approve(&proposal, " ", None).is_err());
-    assert!(
-        fixture
-            .store
-            .reject(&proposal.id, "A. Engineer", "")
-            .is_err()
-    );
+    assert!(fixture.store.reject(&proposal, "A. Engineer", "").is_err());
     let journal = AgentJournal::path_for(&fixture.store.manifest);
     fs::remove_file(&journal).unwrap();
     fs::create_dir(&journal).unwrap();
@@ -678,7 +914,7 @@ fn pending_proposals_are_limited() {
     for proposal in &listed[..2] {
         fixture
             .store
-            .reject(&proposal.id, "A. Engineer", "Not needed")
+            .reject(proposal, "A. Engineer", "Not needed")
             .unwrap();
     }
     let accepted = std::thread::scope(|scope| {

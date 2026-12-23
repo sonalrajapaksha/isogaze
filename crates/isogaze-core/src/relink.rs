@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
-use crate::journal::{JournalError, append_relink, checkpoint_atomic, require_settled};
+use crate::journal::{JournalError, append_relink, checkpoint_atomic, settle_pending_edit};
 use crate::project::{
     PreviewProject, ProjectError, SourceKind, portable_relative_source_path, sha256_file,
     source_fingerprint,
@@ -123,7 +123,7 @@ pub fn relink_preview_source(
             path: candidate_path.to_path_buf(),
         });
     }
-    require_settled(project_path)?;
+    settle_pending_edit(project_path)?;
     let raw = fs::read_to_string(project_path).map_err(|source| RelinkError::Io {
         path: project_path.to_path_buf(),
         source,

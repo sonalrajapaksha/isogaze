@@ -119,14 +119,6 @@ pub trait DesktopHooks: Send {
 
     fn reset_draft(&mut self) {}
 
-    /// Runs exact CSV/figure export through the `03C` export hook.
-    fn export_exact(&mut self, _ctx: &HookContext<'_>) -> Result<String, String> {
-        Err(
-            "Exact CSV/figure export is disabled in 03A/03B preview until 03C export hook is attached"
-                .to_string(),
-        )
-    }
-
     /// Optional configured [`ExportRequest`] so toolbar/palette Export commands route through the
     /// desktop shell's asynchronous `JobManager` path without duplicating exporter logic.
     fn default_export_request(&self, _ctx: &HookContext<'_>) -> Option<ExportRequest> {

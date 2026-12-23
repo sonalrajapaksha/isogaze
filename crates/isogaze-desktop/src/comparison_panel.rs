@@ -306,6 +306,7 @@ pub struct SlotState {
     pub path_input: String,
     pub pending_job: Option<u64>,
     pub snapshot: Option<IterationSnapshot>,
+    pub rechecking: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -338,6 +339,7 @@ impl ComparisonPanelState {
             path_input: path.display().to_string(),
             pending_job: Some(job_id),
             snapshot: None,
+            rechecking: false,
         };
     }
 
@@ -346,6 +348,7 @@ impl ComparisonPanelState {
             path_input: snapshot.project_path.display().to_string(),
             pending_job: None,
             snapshot: Some(snapshot),
+            rechecking: false,
         };
     }
 
@@ -356,6 +359,18 @@ impl ComparisonPanelState {
                 return;
             }
         }
+    }
+
+    pub fn fail_loading(&mut self, job_id: u64, error: &str) -> bool {
+        for slot in [ComparisonSlot::Baseline, ComparisonSlot::Candidate] {
+            let state = self.slot_mut(slot);
+            if state.pending_job == Some(job_id) {
+                let path = PathBuf::from(&state.path_input);
+                self.set_snapshot(slot, IterationSnapshot::unreadable(path, error.to_owned()));
+                return true;
+            }
+        }
+        false
     }
 
     pub fn slots_showing(&self, path: &Path) -> Vec<ComparisonSlot> {
@@ -584,7 +599,12 @@ pub fn shown_paths(a: Option<&Path>, b: Option<&Path>) -> [String; 2] {
 fn draw_slot_summary(ui: &mut egui::Ui, slot: ComparisonSlot, state: &SlotState, path: &str) {
     ui.strong(slot.label());
     if state.pending_job.is_some() {
-        ui.label("[LOADING] Reading iteration...");
+        let text = if state.rechecking {
+            "The project changed. Checking this iteration again."
+        } else {
+            "Reading iteration."
+        };
+        crate::design::checking_notice(ui, text);
         return;
     }
     let Some(snapshot) = &state.snapshot else {

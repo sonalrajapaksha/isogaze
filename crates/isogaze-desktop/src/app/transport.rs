@@ -68,9 +68,15 @@ impl DesktopApp {
                                         if let Some(bytes) = rec.bytes_decoded {
                                             details.push(format!("{bytes} bytes decoded"));
                                         }
+                                        let state = ReviewCell::text(rec.state.label());
+                                        let state = if let JobState::Failed(reason) = &rec.state {
+                                            state.detail(reason).color(colors.fault)
+                                        } else {
+                                            state
+                                        };
                                         [
                                             ReviewCell::text(&rec.label).detail(details.join("\n")),
-                                            ReviewCell::text(rec.state.label()),
+                                            state,
                                             ReviewCell::text(quality),
                                             ReviewCell::text(rec.elapsed_ms.map_or_else(
                                                 || "—".into(),

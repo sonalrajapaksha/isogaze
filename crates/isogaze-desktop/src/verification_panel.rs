@@ -26,6 +26,7 @@ pub struct VerificationPanelState {
     pub project_path: Option<PathBuf>,
     pub shown: Option<ShownReport>,
     pub loading: bool,
+    pub rechecking: bool,
     pub selected_check: usize,
 }
 
@@ -82,7 +83,12 @@ impl VerificationPanelState {
         });
 
         if self.loading {
-            ui.label("[LOADING] Reading verification report...");
+            let text = if self.rechecking {
+                "The project changed. Checking the verification result again."
+            } else {
+                "Reading verification report."
+            };
+            crate::design::checking_notice(ui, text);
             return action;
         }
         let Some(shown) = &self.shown else {

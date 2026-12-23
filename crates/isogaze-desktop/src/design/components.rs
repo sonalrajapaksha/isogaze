@@ -160,6 +160,18 @@ pub fn focus_ring(ui: &Ui, response: &Response, colors: Palette) {
     }
 }
 
+pub fn checking_notice(ui: &mut Ui, text: &str) {
+    let palette = Palette::for_ui(ui);
+    egui::Frame::new()
+        .fill(palette.chassis)
+        .inner_margin(Metrics::PANEL_INSET)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.colored_label(palette.accent, RichText::new("CHECKING").monospace());
+            ui.label(text);
+        });
+}
+
 fn paint_focus(ui: &Ui, rect: egui::Rect, colors: Palette) {
     ui.painter().rect_stroke(
         rect,

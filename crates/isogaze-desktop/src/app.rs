@@ -49,6 +49,7 @@ use crate::workspace::{
     filter_palette_commands,
 };
 
+mod arrivals;
 mod catalog_view;
 mod chrome;
 mod dialogs;
@@ -59,6 +60,7 @@ mod project_notices;
 mod transport;
 mod viewport;
 mod viewport_raster;
+mod watching;
 mod workflow_views;
 
 use persistence::{OpeningProject, ProjectSession, UnsavedChoice};
@@ -230,6 +232,7 @@ pub struct DesktopApp {
     workflow_project: Option<PreviewProject>,
     committed_workflow: Option<PublishedSnapshot<WorkflowOutputs>>,
     session: ProjectSession,
+    watching: watching::Watching,
     last_export_artifacts: Vec<ExportArtifact>,
     committed_quality: RenderQuality,
     requested_quality: RenderQuality,
@@ -291,6 +294,7 @@ impl DesktopApp {
         hooks: Box<dyn DesktopHooks>,
     ) -> Self {
         cc.egui_ctx.enable_accesskit();
+        crate::quit::install(&cc.egui_ctx);
 
         let (wgpu_available, wgpu_adapter_summary) = match &cc.wgpu_render_state {
             Some(rs) => {
@@ -377,6 +381,7 @@ impl DesktopApp {
             workflow_project: None,
             committed_workflow: None,
             session: ProjectSession::default(),
+            watching: watching::Watching::default(),
             last_export_artifacts: Vec::new(),
             committed_quality: RenderQuality::Exact,
             requested_quality: RenderQuality::Exact,
@@ -474,25 +479,13 @@ impl DesktopApp {
             self.open_pipeline_project(path);
             return;
         }
-        if let Err(err) = classify_source_path(&path) {
-            self.status_banner = Some((err, true));
-            return;
-        }
-        self.open_path_input = path.display().to_string();
-        self.viewer_job_id = None;
-        self.session.opening = None;
-        match self.jobs.submit_open_source(path.clone(), delay) {
-            Ok(_) => {
-                self.status_banner = Some((format!("Loading {}...", path.display()), false));
-            }
-            Err(err) => {
-                self.status_banner = Some((format!("Failed to queue open job: {err}"), true));
-            }
-        }
+        self.load_source(path, delay, None);
     }
 
     fn open_pipeline_project(&mut self, path: PathBuf) {
-        self.catalog = VirtualCatalog::new(0, 0);
+        if self.active_dataset.is_none() {
+            self.catalog = VirtualCatalog::new(0, 0);
+        }
         self.open_path_input = path.display().to_string();
         self.status_banner = Some((format!("Inspecting project {}...", path.display()), false));
         self.review_project(path);
@@ -515,7 +508,6 @@ impl DesktopApp {
             Err(error) => self.proposal_review.apply_load_error(error),
         }
         self.reload_comparison_slots(&path);
-        self.session.health = None;
         self.check_health();
     }
 
@@ -546,16 +538,17 @@ impl DesktopApp {
             .apply_inspection(project.path, Ok(project.inspection));
         if open_in_viewer && !has_pipeline {
             let loaded = project.loaded;
-            self.open_in_viewer(
+            self.load_source(
                 loaded.resolved_source_path,
-                OpeningProject {
+                Duration::ZERO,
+                Some(OpeningProject {
                     project: loaded.project,
                     file: Some(ProjectFile {
                         path: loaded.project_path,
                         digest: project.digest,
                     }),
                     autosave: None,
-                },
+                }),
             );
             if !loaded.source_fingerprint_matches {
                 self.messages.push(Message {
@@ -727,8 +720,7 @@ impl DesktopApp {
                 format!("Commit {label} leaf"),
             );
         }
-        let events = self.jobs.poll_events();
-        for ev in events {
+        while let Some(ev) = self.next_event() {
             match ev {
                 JobEvent::Stage { .. } => {}
                 JobEvent::CatalogDiscovered { path, catalog, .. } => {
@@ -740,6 +732,7 @@ impl DesktopApp {
                     path,
                     kind,
                     opened_source,
+                    default_project,
                     dataset,
                     time_series,
                     admission,
@@ -779,8 +772,7 @@ impl DesktopApp {
                     self.outline
                         .sync_source_generation(dataset.source_generation);
 
-                    if let Some(reopened) = self.source_loaded() {
-                        self.workflow_project = Some(reopened.clone());
+                    if let Some(reopened) = self.source_loaded(default_project) {
                         let time_frame = reopened
                             .selected_time
                             .and_then(|t| self.time.request_physical_time(t))
@@ -792,15 +784,6 @@ impl DesktopApp {
                             format!("Reopen workflow {label}"),
                         );
                     } else {
-                        if let Some(opened) = &opened_source {
-                            let default_proj_path =
-                                path.with_file_name("isogaze-desktop-preview.isogaze.json");
-                            self.workflow_project =
-                                default_project_for_source(opened, &default_proj_path).ok();
-                        } else {
-                            self.workflow_project = None;
-                            self.committed_workflow = None;
-                        }
                         self.run_pipeline_with_options(
                             self.requested_quality,
                             None,
@@ -920,7 +903,9 @@ impl DesktopApp {
                     Err(error) => self.show_review_error(project_path, error),
                 },
                 JobEvent::ProjectReviewed { .. } => {}
-                JobEvent::ComparisonIterationLoaded { job_id, iteration } => {
+                JobEvent::ComparisonIterationLoaded {
+                    job_id, iteration, ..
+                } => {
                     self.comparison_panel.apply_loaded(job_id, *iteration);
                 }
                 JobEvent::ProposalsLoaded { job_id, result, .. }
@@ -944,6 +929,9 @@ impl DesktopApp {
                 }
                 JobEvent::HealthInspected { job_id, health } => {
                     self.apply_health(job_id, *health);
+                }
+                JobEvent::RecentSourcesChecked { missing, .. } => {
+                    self.watching.missing_sources = missing;
                 }
                 JobEvent::ProjectRecovered {
                     project_path,
@@ -1063,7 +1051,7 @@ impl DesktopApp {
         let Some(frame) = series.frames.get(frame_idx) else {
             return;
         };
-        let ds = Arc::new(frame.dataset.clone());
+        let ds = Arc::clone(&frame.dataset);
         self.active_dataset = Some(ds);
         self.run_pipeline_with_options(
             self.requested_quality,
@@ -1252,7 +1240,7 @@ impl DesktopApp {
             return;
         }
         match self.save_target() {
-            Some(path) => self.save_project_to(path, false, None),
+            Some(path) => self.save_project_to(path, None, None),
             None => {
                 self.status_banner = Some((
                     "Enter a project file in the Analysis panel, then save".into(),
@@ -1316,28 +1304,8 @@ impl DesktopApp {
         };
         if let Some(request) = async_request {
             self.run_exact_export(request, Duration::ZERO, "Exact Export".to_string());
-            return;
-        }
-        let hook_ctx = HookContext {
-            source_path: self.source_path.as_ref(),
-            opened_source: self.opened_source.as_ref(),
-            dataset: self.active_dataset.as_ref(),
-            time_series: self.time.series(),
-            graph_revision: self.outline.committed_revision(),
-            graph_outputs: self.committed_outputs.as_ref().map(|s| &s.output),
-            workflow_project: self.workflow_project.as_ref(),
-            workflow_outputs: self.committed_workflow.as_ref(),
-            last_export_artifacts: &self.last_export_artifacts,
-            active_field: self.active_field.as_ref().map(|(a, n)| (*a, n.as_str())),
-            last_pick: self.last_pick.as_ref(),
-            displayed_time: ts.displayed_time,
-            requested_time: ts.requested_time,
-            is_stale,
-            quality: self.committed_quality,
-        };
-        match self.hooks.export_exact(&hook_ctx) {
-            Ok(msg) => self.status_banner = Some((msg, false)),
-            Err(err) => self.status_banner = Some((err, true)),
+        } else {
+            self.status_banner = Some(("There is nothing to export yet".into(), true));
         }
     }
 
@@ -1385,7 +1353,7 @@ impl DesktopApp {
                 HookAction::RunExactExport(request) => {
                     self.run_exact_export(request, Duration::ZERO, "Exact Export".to_string());
                 }
-                HookAction::SaveProjectTo(path) => self.save_project_to(path, false, None),
+                HookAction::SaveProjectTo(path) => self.save_project_to(path, None, None),
                 HookAction::ReopenProjectFrom(path) => self.request_open(path),
                 HookAction::SelectField { association, name } => {
                     self.active_field = Some((association, name));
@@ -1578,9 +1546,7 @@ impl DesktopApp {
                 .map(|f| f.path().to_path_buf())
                 .collect()
         });
-        if let Some(path) = dropped.into_iter().next() {
-            self.request_open(path);
-        }
+        self.open_dropped(dropped);
     }
 
     fn handle_keyboard(&mut self, ctx: &egui::Context) {
@@ -1755,6 +1721,10 @@ impl DesktopApp {
             return;
         }
         ctx.request_repaint();
+        if !crate::quit::is_installed() {
+            self.fail_smoke(ctx, "quitting does not ask about unsaved work".into());
+            return;
+        }
 
         if self.startup_instant.elapsed() > Duration::from_secs(30) {
             self.fail_smoke(
@@ -2017,7 +1987,7 @@ impl DesktopApp {
                     let proj_file = tmp.join("channel-smoke.isogaze.json");
                     self.smoke_temp_dir = Some(tmp);
 
-                    self.save_project_to(proj_file.clone(), false, None);
+                    self.save_project_to(proj_file.clone(), None, None);
                     self.smoke_saving = Some(proj_file);
                     self.smoke_step = 55;
                     self.smoke_step_started = Instant::now();
@@ -2392,6 +2362,7 @@ impl eframe::App for DesktopApp {
         self.poll_native_open();
         self.poll_job_events();
         self.tick_autosave(now);
+        self.watch_projects(&ctx);
         self.guard_close(&ctx);
 
         if let Some((idx, resolved, req_id)) = self.time.tick_playback(dt) {
@@ -3827,7 +3798,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    fn pending_proposal() -> isogaze_pipeline::Proposal {
+    pub(super) fn pending_proposal() -> isogaze_pipeline::Proposal {
         isogaze_pipeline::Proposal {
             id: "p-0001".parse().unwrap(),
             project: isogaze_pipeline::ProjectRevision {
@@ -3841,6 +3812,95 @@ mod tests {
             submitted_by: isogaze_pipeline::Submitter::new("agent", 1),
             submitted_at: "2026-12-23T00:00:00Z".into(),
             status: isogaze_pipeline::ProposalState::Pending,
+        }
+    }
+
+    #[test]
+    fn the_keyboard_moves_between_several_proposals() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let ids = ["p-0001", "p-0002", "p-0003"];
+        let mut panel = ProposalReviewState::default();
+        panel.apply_loaded(LoadedProposals {
+            path: "/p/project.json".into(),
+            proposals: ids
+                .map(|id| crate::proposal_review_panel::ProposalView {
+                    proposal: isogaze_pipeline::Proposal {
+                        id: id.parse().unwrap(),
+                        rationale: format!("rationale of {id}"),
+                        ..pending_proposal()
+                    },
+                    staleness: isogaze_pipeline::Staleness::default(),
+                })
+                .to_vec(),
+            ..Default::default()
+        });
+        panel.engineer_input = "ada".into();
+        let frame = |panel: &mut ProposalReviewState, pressed: Option<(egui::Key, bool)>| {
+            let mut raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(720.0, 2000.0),
+                )),
+                ..Default::default()
+            };
+            raw.events
+                .extend(pressed.map(|(key, backwards)| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: if backwards {
+                        egui::Modifiers::SHIFT
+                    } else {
+                        egui::Modifiers::NONE
+                    },
+                }));
+            let mut output = ctx.run_ui(raw, |ui| {
+                let ctx = ui.ctx().clone();
+                let action = panel.ui(ui, &ctx);
+                assert_eq!(action, ProposalReviewAction::None);
+            });
+            output.textures_delta.clear();
+            let update = output.platform_output.accesskit_update.unwrap();
+            let focused = update
+                .nodes
+                .iter()
+                .find(|(id, _)| *id == update.focus)
+                .and_then(|(_, node)| node.label())
+                .unwrap_or_default()
+                .to_owned();
+            let text: String = collect_text_rects(&output.shapes)
+                .into_iter()
+                .map(|(text, _)| text + "\n")
+                .collect();
+            (focused, text)
+        };
+        frame(&mut panel, None);
+        for (target, backwards, key) in [
+            ("p-0002", false, egui::Key::Space),
+            ("p-0003", false, egui::Key::Enter),
+            ("p-0002", true, egui::Key::Enter),
+            ("p-0001", true, egui::Key::Space),
+        ] {
+            panel.confirm_approve = true;
+            panel.confirmed_target = Some(("/p/project.json".into(), pending_proposal(), false));
+            panel.decision_reason_input = "reason for another proposal".into();
+            let steps = (0..30).position(|_| {
+                frame(&mut panel, Some((egui::Key::Tab, backwards)));
+                let (focused, _) = frame(&mut panel, None);
+                focused.starts_with(&format!("Proposal {target}"))
+            });
+            assert!(steps.is_some(), "the keyboard never reached {target}");
+            frame(&mut panel, Some((key, false)));
+            let (_, text) = frame(&mut panel, None);
+            assert_eq!(panel.selected_proposal_id, Some(target.parse().unwrap()));
+            for id in ids {
+                let shown = text.contains(&format!("rationale of {id}"));
+                assert_eq!(shown, id == target, "{text}");
+            }
+            assert!(!panel.confirm_approve && panel.confirmed_target.is_none());
+            assert!(panel.decision_reason_input.is_empty());
         }
     }
 
@@ -4334,6 +4394,125 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn beam_report() -> isogaze_verify::VerificationReport {
+        let checks = [
+            (
+                "fea.convergence",
+                r#"{"residual_to_load_max":0.00001}"#,
+                "solver_converged:1 allowed_residual_norm:N equilibrium_residual_norm:N maximum_nodal_residual:N output_rounding_norm:N free_degrees_of_freedom:1",
+            ),
+            (
+                "fea.mesh-quality",
+                r#"{"maximum_aspect_ratio":20,"maximum_distortion":0.75,"minimum_scaled_jacobian":0.2}"#,
+                "minimum_scaled_jacobian:1 maximum_aspect_ratio:1 maximum_distortion:1",
+            ),
+            (
+                "fea.force-balance",
+                r#"{"relative":0.000101}"#,
+                "net_force_norm:N allowed_net_force_norm:N reaction.x:N applied_load.x:N net_force.x:N reaction.y:N applied_load.y:N net_force.y:N reaction.z:N applied_load.z:N net_force.z:N",
+            ),
+            (
+                "fea.physical-bounds",
+                r#"{"maximum_displacement_ratio":0.01}"#,
+                "maximum_displacement:m displacement_to_length:1 maximum_absolute_stress_component:Pa",
+            ),
+        ]
+        .map(|(id, thresholds, evidence)| isogaze_verify::ReportCheck {
+            id: id.into(),
+            version: 3,
+            method: "method".into(),
+            thresholds: serde_json::from_str(thresholds).unwrap(),
+            outcome: isogaze_verify::CheckOutcome {
+                verdict: isogaze_verify::Verdict::Pass,
+                reason: "The solver completed and the equilibrium residual computed by Isogaze is within the declared tolerance limit.".into(),
+                evidence: evidence
+                    .split(' ')
+                    .map(|item| item.split_once(':').unwrap())
+                    .map(|(quantity, unit)| isogaze_verify::Evidence {
+                        quantity: quantity.into(),
+                        unit: unit.into(),
+                        value: Some(-0.0001390625),
+                    })
+                    .collect(),
+            },
+        });
+        isogaze_verify::VerificationReport {
+            schema_version: 1,
+            kind: isogaze_verify::ResultKind::CalculixLinearCantilever,
+            result: isogaze_verify::ResultIdentity {
+                id: "result".into(),
+                source_sha256: "0".repeat(64),
+                source_generation: 1,
+                supporting_sha256: Default::default(),
+            },
+            provenance: isogaze_verify::SolverProvenance {
+                case_id: "46d7914cfca74f8d".repeat(4),
+                solver_version: "2.23".into(),
+            },
+            verdict: isogaze_verify::Verdict::Pass,
+            checks: checks.to_vec(),
+            coverage: isogaze_verify::Coverage {
+                not_applicable_checks: vec![],
+                limitations: vec!["Physical validation is outside coverage.".into()],
+            },
+            plots: vec![],
+            mesh_quality_override: None,
+        }
+    }
+
+    #[test]
+    fn a_whole_beam_report_has_no_overlapping_or_cut_text() {
+        let mut panel = VerificationPanelState::default();
+        panel.apply_report(
+            "/p/project.json".into(),
+            Ok(beam_report()),
+            isogaze_pipeline::ResultCurrency::Current,
+        );
+        let mut overlapping = Vec::new();
+        let mut cut = Vec::new();
+        for width in [420.0, 560.0, 720.0, 1100.0] {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 6000.0));
+            let ctx = egui::Context::default();
+            let mut texts = Vec::new();
+            for _ in 0..3 {
+                let raw = egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(raw, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let ctx = ui.ctx().clone();
+                        let _ = panel.ui(ui, &ctx);
+                    });
+                });
+                output.textures_delta.clear();
+                texts = collect_text_rects(&output.shapes);
+            }
+            for (index, (text, rect)) in texts.iter().enumerate() {
+                if rect.max.x > screen.max.x {
+                    cut.push(format!("{width}: {text}"));
+                }
+                for (other, found) in &texts[index + 1..] {
+                    let shared = rect.intersect(*found);
+                    if shared.width() > 1.5 && shared.height() > 1.5 {
+                        overlapping.push(format!("{width}: {text} / {other}"));
+                    }
+                }
+            }
+            let reasons = texts
+                .iter()
+                .filter(|(text, _)| text.contains("within the declared tolerance limit"))
+                .count();
+            if reasons != 4 {
+                cut.push(format!("{width}: {reasons} of 4 reasons are visible"));
+            }
+        }
+        assert!(
+            overlapping.is_empty() && cut.is_empty(),
+            "overlapping: {overlapping:#?}\ncut: {cut:#?}"
+        );
     }
 
     fn drawn_text(draw: impl FnMut(&mut egui::Ui)) -> String {

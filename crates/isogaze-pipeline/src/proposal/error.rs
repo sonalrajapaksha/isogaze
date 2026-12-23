@@ -40,9 +40,18 @@ pub enum ProposalError {
         "proposal {id} is approved but was not fully applied: {cause}. Fix the cause, then run the project or decide another proposal to finish it"
     )]
     Interrupted { id: ProposalId, cause: String },
+    #[error(
+        "the approval of proposal {id} was interrupted, and Isogaze cannot tell which version of the inputs you want: {inputs}. Nothing was overwritten. Beside each input, the names that end in .{id}.before, .{id}.approved and .{id}.edited hold its versions. To continue, run `isogaze proposal resolve {} {id} --keep current` or `--keep approved`, with --engineer and --reason",
+        project.display()
+    )]
+    Conflict {
+        id: ProposalId,
+        project: PathBuf,
+        inputs: String,
+    },
     #[error("proposal {id} was approved but not applied: {cause}")]
     Abandoned { id: ProposalId, cause: String },
-    #[error("{} is not a readable proposal record: {reason}", path.display())]
+    #[error("{} is not a readable proposal record: {reason}. Restore it from a backup. Without one, compare the design inputs with their earlier versions, then move the record to another folder", path.display())]
     Damaged { path: PathBuf, reason: String },
     #[error("the agent journal cannot be written, so nothing was decided: {0}")]
     Journal(std::io::Error),

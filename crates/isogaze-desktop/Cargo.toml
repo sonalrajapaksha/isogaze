@@ -14,5 +14,12 @@ thiserror.workspace = true
 eframe = { version = "=0.38.1", default-features = false, features = ["wgpu", "accesskit", "default_fonts", "wayland", "x11"] }
 egui_dock = "=0.23.0"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+
 [dev-dependencies]
 isogaze-test-support = { path = "../isogaze-test-support" }
+
+[[test]]
+name = "quit"
+harness = false

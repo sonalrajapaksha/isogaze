@@ -1,31 +1,19 @@
 use crate::{
-    MeshJob, MeshResult, OverrideStore, Pipeline, PipelineDocument, PreparedCase, ProposalState,
-    ProposalStore, Solution, SolveError, StageName, StageStore,
+    MeshJob, MeshResult, OverrideStore, Pipeline, PipelineDocument, PreparedCase, ProjectEvidence,
+    ProposalState, ProposalStore, Solution, SolveError, StageName, StageStore,
     pipeline::{
         REPORT, SOLUTION, case_signature_inputs, geometry_signature_inputs, mesh_signature_inputs,
         solve_signature_inputs, verify_signature_inputs,
     },
-    stage_store::{StageRecord, StageSignature, read_json, tree_sha256},
+    project_evidence::same_project,
+    stage_store::{StageRecord, StageSignature, read_json, stored_stages, tree_sha256},
 };
 use isogaze_core::{graph::CancellationToken, journal::require_settled, project::PreviewProject};
 use isogaze_verify::{ReportError, Verdict, VerificationReport};
-use serde::Deserialize;
 use std::{
-    fs::File,
-    io::{self, Read},
+    io,
     path::{Path, PathBuf},
 };
-
-const RECORD_VERSION: u32 = 1;
-const RECORD_FILE: &str = "record.json";
-const RECORD_BYTES: u64 = 64 * 1024;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StoredRecord {
-    version: u32,
-    stages: Vec<StageRecord>,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResultCurrency {
@@ -73,7 +61,8 @@ pub fn inspect_project(
     project: &PreviewProject,
     shown_report: Option<&VerificationReport>,
     overrides: Result<&OverrideStore, &str>,
-) -> ProjectInspection {
+) -> (ProjectInspection, ProjectEvidence) {
+    let evidence = ProjectEvidence::collect(project_path, project, overrides.ok());
     let store_path = StageStore::path_for(project_path);
     let mut stages: Vec<_> = StageName::ALL
         .into_iter()
@@ -96,14 +85,31 @@ pub fn inspect_project(
             inspect_stages(&store_path, expected, &mut stages, &mut doubt);
             doubt
                 .or_else(|| report_doubt(&store_path, shown_report))
+                .or_else(|| changed_since(&evidence, project_path, project))
                 .unwrap_or(ResultCurrency::Current)
         }
     };
-    ProjectInspection {
-        store_path,
-        currency,
-        stages,
-    }
+    (
+        ProjectInspection {
+            store_path,
+            currency,
+            stages,
+        },
+        evidence,
+    )
+}
+
+fn changed_since(
+    evidence: &ProjectEvidence,
+    project_path: &Path,
+    project: &PreviewProject,
+) -> Option<ResultCurrency> {
+    let doubt = match same_project(project_path, project) {
+        Ok(true) => evidence.doubt()?,
+        Ok(false) => "the project file changed while the results were checked".into(),
+        Err(error) => format!("the project file cannot be read: {error}"),
+    };
+    Some(ResultCurrency::Unknown(doubt))
 }
 
 fn unsettled(project_path: &Path, project: &PreviewProject) -> Option<ResultCurrency> {
@@ -145,7 +151,7 @@ fn inspect_stages(
     stages: &mut [StageEntryStatus],
     doubt: &mut Option<ResultCurrency>,
 ) {
-    let records = stored_records(store_path).unwrap_or_else(|error| {
+    let records = stored_stages(store_path).unwrap_or_else(|error| {
         doubt.get_or_insert(ResultCurrency::Unknown(format!(
             "the stage record cannot be read: {error}"
         )));
@@ -202,24 +208,6 @@ fn inspect_stages(
             }
         };
     }
-}
-
-fn stored_records(store_path: &Path) -> Result<Vec<StageRecord>, SolveError> {
-    let mut bytes = Vec::new();
-    match File::open(store_path.join(RECORD_FILE)) {
-        Ok(file) => file.take(RECORD_BYTES).read_to_end(&mut bytes)?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error.into()),
-    };
-    let stored: StoredRecord =
-        serde_json::from_slice(&bytes).map_err(|error| SolveError::Failed(error.to_string()))?;
-    if stored.version != RECORD_VERSION {
-        return Err(SolveError::Unsupported(format!(
-            "stage record version {}",
-            stored.version
-        )));
-    }
-    Ok(stored.stages)
 }
 
 fn cannot_check(error: &SolveError) -> ResultCurrency {

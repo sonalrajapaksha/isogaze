@@ -81,7 +81,7 @@ impl DesktopApp {
                         ui.strong("Recent Sources");
                         for path in self.recent_sources.entries() {
                             ui.horizontal(|ui| {
-                                let exists = path.is_file();
+                                let exists = !self.watching.is_missing(path);
                                 if exists {
                                     if ui.add(egui::Button::new(path.display().to_string()).frame(false).wrap()).clicked() {
                                         submit_path = Some(path.clone());

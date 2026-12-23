@@ -1,6 +1,7 @@
 use super::chrome::{panel_palette, ui_control};
 use super::*;
 use crate::design::{ControlKind, Metrics, emphasis_label};
+use crate::notices::NoticeAction;
 
 impl DesktopApp {
     pub(super) fn show_notices(&mut self, ui: &mut egui::Ui) {
@@ -19,22 +20,31 @@ impl DesktopApp {
                     .inner_margin(Metrics::PANEL_INSET),
             )
             .show(ui, |ui| {
-                for notice in &notices {
+                for (index, notice) in notices.iter().enumerate() {
+                    if index > 0 {
+                        ui.separator();
+                    }
+                    let (heading, message) = notice
+                        .text
+                        .strip_prefix('[')
+                        .and_then(|text| text.split_once("] "))
+                        .unwrap_or(("PROJECT NOTICE", &notice.text));
                     ui.horizontal_wrapped(|ui| {
-                        let message = notice
-                            .text
-                            .strip_prefix('[')
-                            .and_then(|text| text.split_once("] "))
-                            .map_or_else(
-                                || notice.text.clone(),
-                                |(title, text)| format!("{title} · {text}"),
-                            );
-                        ui.colored_label(notice.tone.color_for(ui), message);
+                        ui.colored_label(
+                            notice.tone.color_for(ui),
+                            egui::RichText::new(heading).monospace().strong(),
+                        );
+                        ui.label(message);
+                    });
+                    ui.horizontal_wrapped(|ui| {
                         for action in &notice.actions {
-                            if ui_control(ui, action.label(), ControlKind::Secondary, true)
-                                .clicked()
-                            {
-                                chosen = Some(*action);
+                            let kind = match action {
+                                NoticeAction::StayOpen => ControlKind::Primary,
+                                NoticeAction::CloseSaveProblem => ControlKind::Quiet,
+                                _ => ControlKind::Secondary,
+                            };
+                            if ui_control(ui, action.label(), kind, true).clicked() {
+                                chosen = Some((notice.project.clone(), *action));
                             }
                         }
                     });
@@ -45,18 +55,20 @@ impl DesktopApp {
                     } else {
                         Tone::Good
                     };
-                    ui.colored_label(tone.color_for(ui), clean(&message.text));
-                    let dismiss = ui_control(ui, "Dismiss", ControlKind::Quiet, true);
-                    ctx.accesskit_node_builder(dismiss.id, |node| {
-                        node.set_label(format!("Dismiss message {}", index + 1));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.colored_label(tone.color_for(ui), clean(&message.text));
+                        let dismiss = ui_control(ui, "Dismiss", ControlKind::Quiet, true);
+                        ctx.accesskit_node_builder(dismiss.id, |node| {
+                            node.set_label(format!("Dismiss message {}", index + 1));
+                        });
+                        if dismiss.clicked() {
+                            dismissed = Some(index);
+                        }
                     });
-                    if dismiss.clicked() {
-                        dismissed = Some(index);
-                    }
                 }
             });
-        if let Some(action) = chosen {
-            self.follow_notice(action);
+        if let Some((project, action)) = chosen {
+            self.follow_notice(&project, action);
         }
         if let Some(index) = dismissed {
             self.messages.remove(index);
