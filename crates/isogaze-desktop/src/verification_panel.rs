@@ -165,18 +165,39 @@ fn draw_report(
         .checks
         .iter()
         .map(|check| {
-            let bounds = numeric_limits(&check.thresholds);
-            let representative = check
-                .outcome
-                .evidence
-                .iter()
-                .find(|item| item.value.is_some());
-            let display_value = representative
-                .and_then(|item| item.value)
-                .map_or_else(|| "—".into(), |value| compact_number(value, &bounds));
-            let value = ReviewCell::text(display_value)
-                .detail(evidence_lines(&check.outcome.evidence).join("\n"));
+            let pair = summary_measurement(check);
             let limits = threshold_lines(&check.thresholds);
+            let (value, limit, unit) = if let Some((measurement, limit)) = pair {
+                (
+                    measurement
+                        .value
+                        .map_or_else(|| "—".into(), |value| compact_number(value, &[limit])),
+                    number(limit),
+                    clean(&measurement.unit),
+                )
+            } else {
+                let count = check
+                    .outcome
+                    .evidence
+                    .iter()
+                    .filter(|item| item.value.is_some())
+                    .count();
+                (
+                    if count == 0 {
+                        "—".into()
+                    } else {
+                        format!("{count} measured")
+                    },
+                    if limits.len() == 1 {
+                        limits[0].chars().take(40).collect()
+                    } else {
+                        format!("{} limits", limits.len())
+                    },
+                    "—".into(),
+                )
+            };
+            let value =
+                ReviewCell::text(value).detail(evidence_lines(&check.outcome.evidence).join("\n"));
             let reason = clean(&check.outcome.reason);
             let summary: String = reason.chars().take(113).collect();
             let summary = if reason.starts_with(&summary) && summary.len() < reason.len() {
@@ -190,15 +211,8 @@ fn draw_report(
                     .detail(check_accessible_label(check, currency))
                     .emphasis(),
                 value,
-                ReviewCell::text(if bounds.len() == 1 {
-                    number(bounds[0])
-                } else if limits.len() == 1 {
-                    limits[0].chars().take(26).collect()
-                } else {
-                    format!("{} limits", limits.len())
-                })
-                .detail(limits.join("\n")),
-                ReviewCell::text(representative.map_or_else(String::new, |item| clean(&item.unit))),
+                ReviewCell::text(limit).detail(limits.join("\n")),
+                ReviewCell::text(unit),
                 ReviewCell::text(summary).detail(reason),
                 ReviewCell::text(short_verdict(check.outcome.verdict, currency))
                     .color(status.tone.color_for(ui))
@@ -302,6 +316,52 @@ fn draw_report(
     for limitation in &report.coverage.limitations {
         ui.weak(format!("• {}", clean(limitation)));
     }
+}
+
+fn summary_measurement(check: &ReportCheck) -> Option<(&Evidence, f64)> {
+    let find = |quantity| {
+        check
+            .outcome
+            .evidence
+            .iter()
+            .find(|item| item.quantity == quantity)
+    };
+    let (quantity, evidence_limit, threshold) = match (check.id.as_str(), check.version) {
+        ("fea.convergence", 3) => (
+            "equilibrium_residual_norm",
+            Some("allowed_residual_norm"),
+            None,
+        ),
+        ("fea.force-balance", 1) => ("net_force_norm", Some("allowed_net_force_norm"), None),
+        ("fea.physical-bounds", 1) => (
+            "displacement_to_length",
+            None,
+            Some("maximum_displacement_ratio"),
+        ),
+        ("fea.mesh-quality", 1) => (
+            "minimum_scaled_jacobian",
+            None,
+            Some("minimum_scaled_jacobian"),
+        ),
+        ("fea.reference-comparison", 3) | ("cfd.reference-comparison", 1) => {
+            ("absolute_error", Some("allowed_error"), None)
+        }
+        _ => return None,
+    };
+    let measurement = find(quantity)?;
+    let limit = if let Some(quantity) = evidence_limit {
+        let limit = find(quantity)?;
+        if limit.unit != measurement.unit {
+            return None;
+        }
+        limit.value?
+    } else {
+        if measurement.unit != "1" {
+            return None;
+        }
+        check.thresholds.get(threshold?)?.as_f64()?
+    };
+    Some((measurement, limit))
 }
 
 fn numeric_limits(thresholds: &Value) -> Vec<f64> {
