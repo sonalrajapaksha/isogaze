@@ -8,15 +8,46 @@ import uuid
 
 from linux_check import until
 
-WORKER = """#!/bin/sh
-set -eu
-printf '%s\n' "$$" >> /test/launches
-case "$(cat /test/behavior)" in
-    slow) sleep 2 ;;
-    stopped) kill -STOP "$$" ;;
-    version) exec /test/alternate "$@" ;;
-esac
-exec /test/isogaze "$@"
+WORKER = """#!/usr/bin/python3
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+behavior = Path("/test/behavior").read_text().strip()
+binary = "/test/alternate" if behavior == "version" else "/test/isogaze"
+args = [binary, *sys.argv[1:]]
+
+def launched(pid):
+    with open("/test/launches", "a") as log:
+        print(pid, file=log)
+
+if behavior == "stopped":
+    child = subprocess.Popen(args, stdin=subprocess.PIPE)
+    os.kill(child.pid, signal.SIGSTOP)
+    launched(child.pid)
+
+    def forward():
+        try:
+            while data := os.read(0, 8192):
+                child.stdin.write(data)
+                child.stdin.flush()
+        except BrokenPipeError:
+            pass
+        finally:
+            child.stdin.close()
+
+    threading.Thread(target=forward, daemon=True).start()
+    status = child.wait()
+    sys.exit(128 - status if status < 0 else status)
+
+launched(os.getpid())
+if behavior == "slow":
+    time.sleep(2)
+os.execv(binary, args)
 """
 
 SERVER = """Port 22
@@ -96,7 +127,8 @@ def job(coordinator, partitions, label, picture=False):
     put(coordinator, f"/test/{label}.json", json.dumps(plan).encode())
     shell = 'echo "$$" > "/test/$1.pid"; exec /test/isogaze partition "/test/$1.json"'
     return subprocess.Popen(
-        ["docker", "exec", coordinator, "sh", "-c", shell, "sh", label],
+        ["docker", "exec", "-e", "ISOGAZE_MEMORY_BUDGET_BYTES=1073741824",
+         coordinator, "sh", "-c", shell, "sh", label],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
 
@@ -242,7 +274,7 @@ def main():
     coordinator, *workers = names
     try:
         docker("run", "--name", setup, "rust:1.96", "sh", "-ec",
-               "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-server && mkdir -p /test /run/sshd")
+               "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-server python3-minimal && mkdir -p /test /run/sshd")
         docker("commit", setup, image, stdout=subprocess.DEVNULL)
         docker("network", "create", "--internal", run_id, stdout=subprocess.DEVNULL)
         for name, alias in zip(names, ["coordinator", *aliases]):
