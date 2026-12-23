@@ -197,14 +197,19 @@ impl DesktopApp {
         };
         let style = self.view_style(ctx.theme(), false);
         let size = cap_pixels(self.viewport_raster.physical_size);
+        let camera = self.camera;
+        let with_node = |pick: Option<PickResult>| {
+            pick.map(|pick| pick.with_nearest_node(&snapshot, &camera, position, size))
+        };
         if let Some(gpu) = &mut self.viewport_raster.gpu {
             match gpu
                 .renderer
                 .pick(&snapshot, &self.camera, &style, size, at(size))
             {
                 Ok(primitive) => {
-                    self.last_pick =
-                        primitive.and_then(|primitive| pick_primitive(&snapshot, primitive));
+                    self.last_pick = with_node(
+                        primitive.and_then(|primitive| pick_primitive(&snapshot, primitive)),
+                    );
                     return;
                 }
                 Err(error) => self.use_software(&error),
@@ -212,7 +217,7 @@ impl DesktopApp {
         }
         self.draw_viewport_texture(ctx, true);
         let [x, y] = at([self.fb.width, self.fb.height]);
-        self.last_pick = self.fb.pick(&snapshot, x, y);
+        self.last_pick = with_node(self.fb.pick(&snapshot, x, y));
     }
 
     fn use_software(&mut self, error: &GpuError) {

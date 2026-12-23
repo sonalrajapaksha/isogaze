@@ -20,13 +20,33 @@ A solid mesh is drawn as its outer faces only. A face that two cells share is ne
 
 `RenderSnapshot::with_layer` adds any `Dataset` to the picture with a `Style`: one color or a field, opacity, line width in pixels or tubes, and balls for single points. A pick tells which layer it hit. Layer 0 is the model.
 
+### Large models
+
+The window never builds a picture itself. `app/picture_work.rs` gives each request to one worker thread, which builds the picture, copies it to the graphics card in parts of 8 MB and hands it over complete. Until then the old picture stays, and its camera fit, picks, markers and overlays stay with it. The view says **Preparing 5.0 million cells** after 300 ms.
+
+- Only the newest request waits. A running build stops when the model or its results changed, or when it has run for 400 ms. A shorter build finishes, so that a slider still shows steps on the way.
+- The worker reserves the memory of the new picture, in main memory and on the graphics card, while the old one still holds its own. If there is too little, the old picture stays and the view gives the reason.
+- **Cancel** stops the build. The camera fit that belonged to it is kept for the next picture.
+- The bounds and field ranges in the panels are computed by the same worker, once for each dataset.
+
+A model with more than 600,000 triangles also gets a simpler one with at most 400,000. The worker measures how long the graphics card needs for the full model. If that is more than 30 ms, the view draws the simpler model while you turn it, and the full model when you stop. The simpler model joins nearby corners and leaves out the lines of the mesh. Picks, saved pictures, movies and ray tracing always use the full model.
+
+### Cells with curved edges
+
+Faces of [quadratic cells](../science/curved-cells.md) are drawn as curved. Each face is split into flat triangles along its true shape: 8 parts along each edge, 4 parts when the model would need more than 2 million triangles, and 2 parts for still larger ones. All faces of one picture use the same number, so neighbours meet without gaps. The distance to the true surface becomes four times smaller each time the number doubles.
+
+- The color of each triangle is the value of the quadratic field in its middle. A linear mesh uses the average of the corners, as before. The color range runs from the lowest to the highest node, so a place where the field goes past all its nodes has the end color.
+- The lines show only the true edges of the cells, and they follow the curve. **Points** shows only true nodes.
+- A pick gives the source cell, the value in its middle, and the node nearest to the pointer on the screen. This can be a middle node, or a node on the far side of the cell.
+- A sampled volume finds the place inside the curved cell for each sample and uses the quadratic field there.
+
 The decision, its limits and measured frame times are in [ADR 0007](../architecture/decisions/0007-gpu-rendering.md).
 
 ## Seeing inside
 
 **View > Appearance > See inside** sets the opacity of the whole picture, of the model surface and of each filter that is drawn as a layer. Surfaces that overlap are sorted for each pixel, up to 8 of them, and 4 while the camera moves. Layers behind these are left out, so a model with many see-through walls can look lighter in the depth than it is. At 0 % a surface is hidden. When the model surface is hidden, its outline stays.
 
-**Show the field as a volume** draws the displayed field as a colored cloud. The app samples the field on a regular grid with 16 to 240 samples along the long side, and keeps a mask for places outside the mesh. Each solid cell is split into tetrahedra for this, and the field is linear in each of them. The view states the size of the grid with the word "approximate": details smaller than one grid step are lost, and thin walls can look thicker or thinner. Raise the number of samples to see whether the picture changes. The opacity points say how dense each part of the color range is. A mesh without solid cells is refused. The work runs in the background, can be cancelled, and reserves its memory first.
+**Show the field as a volume** draws the displayed field as a colored cloud. The app samples the field on a regular grid with 16 to 240 samples along the long side, and keeps a mask for places outside the mesh. Each solid cell with straight edges is split into tetrahedra for this, and the field is linear in each of them. The view states the size of the grid with the word "approximate": details smaller than one grid step are lost, and thin walls can look thicker or thinner. Raise the number of samples to see whether the picture changes. The opacity points say how dense each part of the color range is. A mesh without solid cells is refused. The work runs in the background, can be cancelled, and reserves its memory first.
 
 ## Light and ray tracing
 

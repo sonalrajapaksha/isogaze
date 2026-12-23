@@ -242,6 +242,9 @@ impl DesktopTabViewer<'_> {
                     "Cell ID: {} (VTK type {}) · Source gen {}",
                     p.cell_id, p.cell_type, p.source_generation
                 ));
+                if let Some(node) = p.node {
+                    ui.label(format!("Nearest node: {}", node.label()));
+                }
                 ui.label(if p.from_preview {
                     "Method: Source f64 lookup from Preview pick"
                 } else {
@@ -299,15 +302,14 @@ impl DesktopTabViewer<'_> {
                 ds.points.len(),
                 ds.cells.types.len()
             ));
-            if let Some(b) = dataset_bounds(ds) {
+            if let Some(b) = self.dataset_facts.and_then(|facts| facts.bounds) {
                 ui.monospace(format!(
                     "Bounds X:[{:.3}, {:.3}] Y:[{:.3}, {:.3}] Z:[{:.3}, {:.3}]",
                     b.min[0], b.max[0], b.min[1], b.max[1], b.min[2], b.max[2]
                 ));
             }
             ui.label("Provenance: Stored source arrays (f64 geometry)");
-            for field in ds.fields.iter() {
-                let st = field_stats(field, *self.vector_display);
+            for st in self.dataset_facts.iter().flat_map(|facts| &facts.fields) {
                 ui.monospace(format!(
                     "• {} ({:?}, {:?} x{}): [{:.4} .. {:.4}] valid={} nan={}",
                     st.field_name,

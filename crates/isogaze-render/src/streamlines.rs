@@ -96,7 +96,7 @@ impl RenderSnapshot {
             self.hides_skin = true;
             let origin = self.origin_f64;
             for edge in outline.of(&self.dataset) {
-                let [a, b] = edge.map(|id| relative(self.dataset.points[id as usize], origin));
+                let [a, b] = edge.map(|point| relative(point, origin));
                 self.overlay_edges.push(RenderSegment {
                     a,
                     b,

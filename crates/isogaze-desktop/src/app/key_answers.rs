@@ -420,7 +420,7 @@ impl super::DesktopApp {
         let Some(snapshot) = self.render_snapshot.as_ref() else {
             return;
         };
-        let Some(bounds) = crate::render::dataset_bounds(&snapshot.dataset) else {
+        let Some(bounds) = snapshot.bounds else {
             return;
         };
         let rel = [

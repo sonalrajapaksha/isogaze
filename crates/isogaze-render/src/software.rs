@@ -1,6 +1,6 @@
 use crate::{
     Association, Camera, EdgeKind, Field, Paint, Projection, RenderPoint, RenderQuality,
-    RenderSnapshot, RepresentationMode, ViewStyle, axis_markers, cell_centroid_f64,
+    RenderSnapshot, RepresentationMode, VectorDisplay, ViewStyle, axis_markers, cell_centroid_f64,
     cell_display_scalar, dot3,
 };
 use std::ops::Range;
@@ -16,6 +16,7 @@ pub struct PickResult {
     pub layer: usize,
     pub cell_id: u64,
     pub cell_type: u8,
+    pub node: Option<PickedNode>,
     pub world_centroid_f64: [f64; 3],
     pub field_name: Option<String>,
     pub field_association: Option<Association>,
@@ -23,6 +24,63 @@ pub struct PickResult {
     pub vector_value_f64: Option<[f64; 3]>,
     pub source_generation: u64,
     pub from_preview: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PickedNode {
+    pub id: u64,
+    pub is_middle: bool,
+    pub place: [f64; 3],
+}
+
+impl PickedNode {
+    pub fn label(&self) -> String {
+        if self.is_middle {
+            format!("{} (middle node)", self.id)
+        } else {
+            self.id.to_string()
+        }
+    }
+}
+
+impl PickResult {
+    pub fn with_nearest_node(
+        mut self,
+        snapshot: &RenderSnapshot,
+        camera: &Camera,
+        at: [f32; 2],
+        size: [usize; 2],
+    ) -> Self {
+        let dataset = match self.layer.checked_sub(1) {
+            None => &snapshot.dataset,
+            Some(layer) => match snapshot.layers.get(layer) {
+                Some(layer) => &layer.dataset,
+                None => return self,
+            },
+        };
+        let projection = Projection::new(camera, snapshot.radius, size);
+        let click: [f32; 2] = std::array::from_fn(|axis| at[axis] * size[axis] as f32);
+        let corners = isogaze_core::shape::element(self.cell_type)
+            .map_or(usize::MAX, |element| element.corners);
+        self.node = crate::outer_faces::corners_of(&dataset.cells, self.cell_id as usize)
+            .iter()
+            .enumerate()
+            .filter_map(|(index, &id)| {
+                let place = dataset.points[id as usize];
+                let [x, y, depth] = projection.pixel(std::array::from_fn(|axis| {
+                    (place[axis] - snapshot.origin_f64[axis]) as f32
+                }))?;
+                let node = PickedNode {
+                    id,
+                    is_middle: index >= corners,
+                    place,
+                };
+                Some(((x - click[0]).hypot(y - click[1]), depth, node))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)))
+            .map(|(_, _, node)| node);
+        self
+    }
 }
 
 pub struct Framebuffer {
@@ -145,11 +203,22 @@ pub fn pick_cell(snapshot: &RenderSnapshot, layer: usize, cell_id: u64) -> Optio
 
     let (field_name, field_association, field_value_f64, vector_value_f64) = match active_field {
         Some(f) => {
-            let scalar = cell_display_scalar(f, cell_idx, verts, display);
+            let middle = crate::curved::cell_middle(dataset.cells.types[cell_idx])
+                .filter(|_| f.association == Association::Point);
+            let scalar = match &middle {
+                Some((_, weights)) => crate::curved::scalar(f, verts, weights, display),
+                None => cell_display_scalar(f, cell_idx, verts, display),
+            };
             let vec3 = if f.components == 3 {
                 match f.association {
                     Association::Cell => read_vec3_f64(f, cell_idx),
-                    Association::Point => average_vec3_f64(f, verts),
+                    Association::Point => match &middle {
+                        Some((_, weights)) => Some(
+                            [VectorDisplay::X, VectorDisplay::Y, VectorDisplay::Z]
+                                .map(|axis| crate::curved::scalar(f, verts, weights, axis)),
+                        ),
+                        None => average_vec3_f64(f, verts),
+                    },
                 }
             } else {
                 None
@@ -168,6 +237,7 @@ pub fn pick_cell(snapshot: &RenderSnapshot, layer: usize, cell_id: u64) -> Optio
         layer,
         cell_id,
         cell_type: dataset.cells.types[cell_idx],
+        node: None,
         world_centroid_f64,
         field_name,
         field_association,

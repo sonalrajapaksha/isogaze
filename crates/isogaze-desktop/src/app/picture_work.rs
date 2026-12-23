@@ -1,4 +1,4 @@
-use super::{flow_view::ShownFlow, scene::SceneLook, *};
+use super::{dataset_facts::DatasetFacts, flow_view::ShownFlow, scene::SceneLook, *};
 use crate::design::{BUSY_SHOW_DELAY_MS, format_cell_count};
 use crate::render::{
     OpacityCurve, VolumeGrid,
@@ -45,6 +45,7 @@ pub(super) struct PictureOrder {
     pub(super) volume: Option<(Arc<VolumeGrid>, OpacityCurve)>,
     pub(super) is_smooth: bool,
     pub(super) outlines: Arc<Mutex<OutlineCache>>,
+    pub(super) known_facts: Option<Arc<DatasetFacts>>,
     pub(super) fit: CameraFit,
 }
 
@@ -94,6 +95,7 @@ impl PictureOrder {
 }
 
 struct Prepared {
+    facts: Arc<DatasetFacts>,
     snapshot: Arc<RenderSnapshot>,
     loaded: Option<LoadedPicture>,
     lease: Lease,
@@ -192,6 +194,12 @@ fn prepare(
         Err(_) if cancellation.is_cancelled() => return Ok(None),
         Err(error) => return Err(error.to_string()),
     };
+    let display = order.look.display;
+    let facts = order
+        .known_facts
+        .clone()
+        .filter(|facts| facts.is_current(&order.source, display))
+        .unwrap_or_else(|| Arc::new(DatasetFacts::of(&order.source, display)));
     let Some(snapshot) = order.draw(cancellation) else {
         return Ok(None);
     };
@@ -216,6 +224,7 @@ fn prepare(
     }
     lease.shrink(needed);
     Ok(Some(Prepared {
+        facts,
         snapshot,
         loaded,
         lease,
@@ -380,6 +389,7 @@ impl DesktopApp {
             volume: self.shown_volume(&mesh, display),
             is_smooth: self.picture_view.is_smooth,
             outlines: Arc::clone(&self.outline_cache),
+            known_facts: self.dataset_facts.clone(),
             look,
             source,
             outputs,
@@ -441,6 +451,7 @@ impl DesktopApp {
         let fit = std::mem::take(&mut self.picture_work.owed_fit);
         let fits = self.will_fit(fit);
         let Prepared {
+            facts,
             snapshot,
             loaded,
             lease,
@@ -460,6 +471,7 @@ impl DesktopApp {
         let radius = snapshot.radius;
         self.render_snapshot = Some(snapshot);
         self.picture_work.shown_lease = Some(lease);
+        self.dataset_facts = Some(facts);
         self.last_pick = None;
         self.render_dirty = true;
         if fits {

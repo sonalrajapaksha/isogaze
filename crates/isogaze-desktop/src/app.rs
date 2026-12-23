@@ -58,6 +58,7 @@ mod charts;
 mod chrome;
 mod color_controls;
 mod color_swatch;
+mod dataset_facts;
 mod dialogs;
 mod filter_chain;
 mod filter_forms;
@@ -69,6 +70,8 @@ mod macros;
 mod model_tree;
 mod persistence;
 mod picture_export;
+#[cfg(test)]
+mod picture_timing;
 mod picture_view;
 mod picture_work;
 mod pipeline_view;
@@ -302,6 +305,7 @@ pub struct DesktopApp {
     streamlines_inside: bool,
     outline_cache: Arc<Mutex<OutlineCache>>,
     picture_work: picture_work::PictureWork,
+    dataset_facts: Option<Arc<dataset_facts::DatasetFacts>>,
     undeformed: BTreeMap<NodeId, Arc<Dataset>>,
     fit_next_picture: bool,
     shown_run: Option<shown_run::ShownRun>,
@@ -485,6 +489,7 @@ impl DesktopApp {
             streamlines_inside: true,
             outline_cache: Arc::default(),
             picture_work: picture_work::PictureWork::default(),
+            dataset_facts: None,
             undeformed: BTreeMap::new(),
             fit_next_picture: false,
             shown_run: None,
@@ -2440,12 +2445,12 @@ struct DesktopTabViewer<'a> {
     showing_last_completed: bool,
     camera: &'a mut Camera,
     active_field: &'a mut Option<(Association, String)>,
-    vector_display: &'a mut VectorDisplay,
     colormap: &'a mut ColorTransfer,
     color_editor: &'a mut color_controls::ColorEditor,
     inside: &'a mut inside::InsideView,
     picture_view: &'a mut picture_view::PictureView,
     picture_state: Option<picture_work::PictureState>,
+    dataset_facts: Option<&'a dataset_facts::DatasetFacts>,
     chart_panel: &'a mut charts::ChartPanel,
     flow_view: &'a mut flow_view::FlowView,
     steady_playback: &'a mut steady_flow::SteadyPlayback,
@@ -2625,7 +2630,6 @@ impl eframe::App for DesktopApp {
                     }),
                 camera: &mut self.camera,
                 active_field: &mut self.active_field,
-                vector_display: &mut self.vector_display,
                 colormap: &mut self.colormap,
                 color_editor: &mut self.color_editor,
                 chart_panel: &mut self.chart_panel,
@@ -2639,6 +2643,11 @@ impl eframe::App for DesktopApp {
                 inside: &mut self.inside,
                 picture_view: &mut self.picture_view,
                 picture_state: self.picture_work.state(),
+                dataset_facts: self.active_dataset.as_ref().and_then(|dataset| {
+                    self.dataset_facts
+                        .as_deref()
+                        .filter(|facts| facts.is_about(dataset))
+                }),
                 last_pick: &mut self.last_pick,
                 focus_marker: &mut self.focus_marker,
                 key_answers_cache: &mut self.key_answers_cache,
