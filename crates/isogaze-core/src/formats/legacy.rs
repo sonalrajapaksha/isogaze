@@ -89,6 +89,31 @@ fn value<T: std::str::FromStr>(words: &mut dyn Iterator<Item = &str>) -> Result<
     words.next().ok_or(BAD)?.parse().map_err(|_| BAD)
 }
 
+fn decoded(name: &str) -> Result<String, FormatError> {
+    let bytes = name.as_bytes();
+    let digit = |at: usize| {
+        bytes
+            .get(at)
+            .and_then(|byte| char::from(*byte).to_digit(16))
+            .map(|value| value as u8)
+    };
+    let mut plain = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        match (byte, digit(at + 1), digit(at + 2)) {
+            (b'%', Some(high), Some(low)) => {
+                plain.push(high * 16 + low);
+                at += 3;
+            }
+            _ => {
+                plain.push(byte);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8(plain).map_err(|_| BAD)
+}
+
 fn no_extra(words: &mut dyn Iterator<Item = &str>) -> Result<(), FormatError> {
     if words.next().is_some() {
         Err(BAD)
@@ -336,7 +361,7 @@ fn fields<'a>(
                         components.checked_mul(tuples).ok_or(FormatError::Limit)?,
                     )?;
                     mesh.fields.push(Field {
-                        name: name.into(),
+                        name: decoded(name)?,
                         association,
                         components,
                         values,
@@ -373,7 +398,7 @@ fn fields<'a>(
                     components.checked_mul(count).ok_or(FormatError::Limit)?,
                 )?;
                 mesh.fields.push(Field {
-                    name: name.into(),
+                    name: decoded(name)?,
                     association,
                     components,
                     values,
