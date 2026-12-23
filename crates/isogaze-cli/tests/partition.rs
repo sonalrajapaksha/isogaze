@@ -420,15 +420,32 @@ printf '%s\n' "$request" | "$program" partition-worker
 #[test]
 fn local_shape_and_field_filters_and_ordered_quadrature_equal_a_serial_graph() {
     let temp = tempdir().unwrap();
-    let points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.0]];
+    let points = [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [1.0, 1.0, 0.0],
+    ];
     let first = patch(points[..3].to_vec(), vec![1, 2, 3], vec![0, 1, 2]);
-    let second = patch(vec![points[1], points[3], points[2]], vec![2, 4, 3], vec![0, 1, 2]);
+    let second = patch(
+        vec![points[1], points[3], points[2]],
+        vec![2, 4, 3],
+        vec![0, 1, 2],
+    );
     let removed = patch(
         vec![[0.0, 10.0, 0.0], [1.0, 10.0, 0.0], [0.0, 11.0, 0.0]],
-        vec![5, 6, 7], vec![0, 1, 2],
+        vec![5, 6, 7],
+        vec![0, 1, 2],
     );
-    let serial = isogaze_core::partition::join(&[first.clone(), second.clone(), removed.clone()], 1).unwrap();
-    for (name, data) in [("first", first), ("second", second), ("removed", removed), ("serial", serial)] {
+    let serial =
+        isogaze_core::partition::join(&[first.clone(), second.clone(), removed.clone()], 1)
+            .unwrap();
+    for (name, data) in [
+        ("first", first),
+        ("second", second),
+        ("removed", removed),
+        ("serial", serial),
+    ] {
         write_dataset(&temp.path().join(format!("{name}.vtu")), Format::Vtu, &data).unwrap();
     }
     let filters = json!([
@@ -460,6 +477,8 @@ fn local_shape_and_field_filters_and_ordered_quadrature_equal_a_serial_graph() {
     assert_eq!(parallel["statistics"], serial["statistics"]);
     assert_eq!(parallel["surface_integrals"], serial["surface_integrals"]);
     assert_eq!(parallel["local_integral"][0], serial["global_filters"][4]);
-    let area = parallel["local_integral"][0]["measures"]["area"][0].as_f64().unwrap();
+    let area = parallel["local_integral"][0]["measures"]["area"][0]
+        .as_f64()
+        .unwrap();
     assert!((area - 1.0625_f64.sqrt()).abs() < 1e-14);
 }
