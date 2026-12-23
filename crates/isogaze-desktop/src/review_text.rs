@@ -74,7 +74,7 @@ pub fn currency_notice(currency: &ResultCurrency) -> Option<Status> {
         ResultCurrency::Current => return None,
         ResultCurrency::OutOfDate(reason) => format!(
             "[OUT OF DATE] {}. These results are from an earlier run.",
-            clean(reason)
+            capitalize_reason(reason)
         ),
         ResultCurrency::Unknown(reason) => format!(
             "[NOT CONFIRMED] {}. Isogaze cannot tell whether these results match the project.",
@@ -86,6 +86,14 @@ pub fn currency_notice(currency: &ResultCurrency) -> Option<Status> {
         }
     };
     Some(Status::new(text, Tone::Caution))
+}
+
+fn capitalize_reason(reason: &str) -> String {
+    let reason = clean(reason);
+    let mut chars = reason.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
 }
 
 pub fn stage_status(state: &StageInspectionState, currency: &ResultCurrency) -> Status {

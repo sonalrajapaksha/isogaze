@@ -481,7 +481,7 @@ fn draw_check_evidence(ui: &mut egui::Ui, check: &ReportCheck) {
             kind: CellKind::Label,
         },
         Column {
-            label: "Value & Units",
+            label: "Value",
             fraction: 1.2,
             kind: CellKind::Decimal(5),
         },

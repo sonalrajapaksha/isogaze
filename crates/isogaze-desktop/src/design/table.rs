@@ -76,7 +76,7 @@ fn draw_cell(
     kind: CellKind,
     header: bool,
 ) -> Option<f32> {
-    let ink = if header || matches!(kind, CellKind::Unit) {
+    let ink = if !header && matches!(kind, CellKind::Unit) {
         p.secondary
     } else {
         p.ink
@@ -100,7 +100,7 @@ fn draw_cell(
             let reserved = painter.layout_no_wrap(tail, mono.clone(), ink).size().x;
             let anchor = cell.right() - reserved;
             let x = if header {
-                cell.right() - galley.size().x
+                anchor - galley.size().x
             } else if let Some(prefix) = decimal_prefix(text) {
                 anchor
                     - painter
@@ -117,7 +117,7 @@ fn draw_cell(
     let x = x.max(cell.left());
     let position = pos2(x, cell.center().y - galley.size().y / 2.0);
     let overflow = galley.size().x > cell.right() - x + 0.5 || galley.size().y > cell.height();
-    if header || matches!(kind, CellKind::Label) {
+    if !header && matches!(kind, CellKind::Label) {
         painter.galley(position + vec2(0.29, 0.0), galley.clone(), ink);
     }
     painter.galley(position, galley, ink);
@@ -274,11 +274,7 @@ pub fn review_table<const N: usize>(
                     egui::TextStyle::Body
                 }
                 .resolve(ui.style());
-                let color = data.and_then(|value| value.color).unwrap_or(if header {
-                    palette.secondary
-                } else {
-                    palette.ink
-                });
+                let color = data.and_then(|value| value.color).unwrap_or(palette.ink);
                 ui.painter()
                     .layout(text.to_owned(), font, color, text_widths[cell])
             });
@@ -322,8 +318,9 @@ pub fn review_table<const N: usize>(
                     .flatten();
                 let galley_text = galley.text().to_owned();
                 let is_number = !header && matches!(columns[cell].kind, CellKind::Decimal(_));
+                let anchor = bounds.left() + bounds.width() * 0.45;
                 let x_text = if header && matches!(columns[cell].kind, CellKind::Decimal(_)) {
-                    (bounds.right() - galley.size().x).max(bounds.left())
+                    (anchor - galley.size().x).max(bounds.left())
                 } else if is_number {
                     let prefix = galley_text
                         .find(['.', 'e', 'E'])
@@ -336,8 +333,7 @@ pub fn review_table<const N: usize>(
                         .x;
                     let right = (bounds.right() - galley.size().x).max(bounds.left());
                     if galley_text.parse::<f64>().is_ok() {
-                        (bounds.left() + bounds.width() * 0.45 - prefix_width)
-                            .clamp(bounds.left(), right)
+                        (anchor - prefix_width).clamp(bounds.left(), right)
                     } else {
                         right
                     }
@@ -346,7 +342,7 @@ pub fn review_table<const N: usize>(
                 };
                 let point = pos2(x_text, bounds.center().y - galley.size().y * 0.5);
                 let painter = ui.painter_at(bounds);
-                if header || data.is_some_and(|value| value.emphasis) {
+                if data.is_some_and(|value| value.emphasis) {
                     painter.galley(point + vec2(0.29, 0.0), galley.clone(), palette.ink);
                 }
                 painter.galley(point, galley, palette.ink);

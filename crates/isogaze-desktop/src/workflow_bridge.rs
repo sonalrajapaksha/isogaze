@@ -182,6 +182,14 @@ impl CoreWorkflowHooks {
     }
 }
 
+fn plot_readout(ui: &mut egui::Ui, name: &str, value: Option<f64>) {
+    ui.label(name);
+    ui.monospace(value.map_or_else(
+        || "Unavailable".into(),
+        |value| crate::review_text::compact_number(value, &[]),
+    ));
+}
+
 impl DesktopHooks for CoreWorkflowHooks {
     fn capabilities(&self) -> HookCapabilities {
         HookCapabilities {
@@ -204,12 +212,12 @@ impl DesktopHooks for CoreWorkflowHooks {
             ctx.workflow_outputs.map(|snap| &snap.output.history);
 
         if let Some(snap) = ctx.workflow_outputs {
-            let quality_label = snap.output.quality.as_str();
+            let quality = match snap.output.quality {
+                QualityMode::Exact => "Exact",
+                QualityMode::Preview => "Preview",
+            };
             ui.horizontal_wrapped(|ui| {
-                ui.label(format!(
-                    "Rev {} · sig {:#010x} · quality={quality_label}",
-                    snap.revision, snap.graph_signature as u32
-                ));
+                ui.label(format!("Revision {} · Quality: {quality}", snap.revision));
                 if ctx.is_stale {
                     ui.colored_label(
                         Palette::for_ui(ui).accent,
@@ -222,22 +230,17 @@ impl DesktopHooks for CoreWorkflowHooks {
         if let Some(hist) = history {
             ui.horizontal_wrapped(|ui| {
                 ui.strong(format!(
-                    "{} ({:?}, {:?}) at [{:.3}, {:.3}, {:.3}]",
-                    hist.field_name,
-                    hist.source_association,
-                    hist.source_dtype,
-                    hist.point[0],
-                    hist.point[1],
-                    hist.point[2]
+                    "{} at ({:.3}, {:.3}, {:.3})",
+                    hist.field_name, hist.point[0], hist.point[1], hist.point[2]
                 ));
-                if let Some(sm) = hist.sample_mean() {
-                    ui.monospace(format!("sample_mean={sm:.4}"));
-                }
-                if let Some(twm) = hist.time_weighted_mean() {
-                    ui.monospace(format!("time_weighted_mean={twm:.4}"));
-                }
-                if let Some(integ) = hist.trapezoidal_time_integral() {
-                    ui.monospace(format!("integral={integ:.4}"));
+            });
+            ui.horizontal_wrapped(|ui| {
+                for (name, value) in [
+                    ("Sample mean", hist.sample_mean()),
+                    ("Time-weighted mean", hist.time_weighted_mean()),
+                    ("Time integral", hist.trapezoidal_time_integral()),
+                ] {
+                    plot_readout(ui, name, value);
                 }
             });
 
@@ -246,10 +249,15 @@ impl DesktopHooks for CoreWorkflowHooks {
             }
 
             ui.separator();
-            ui.strong("Exact Samples (click row to seek physical time)");
+            ui.strong(format!("Exact samples ({})", hist.samples.len()));
+            ui.weak(if hist.samples.len() > 4 {
+                "Scroll for all samples. Select a row to seek its physical time."
+            } else {
+                "Select a row to seek its physical time."
+            });
             egui::ScrollArea::vertical()
                 .id_salt("plot_samples_table")
-                .max_height(130.0)
+                .max_height(Metrics::ROW * 5.0 + 2.0)
                 .show(ui, |ui| {
                     let names: Vec<_> = hist
                         .samples
@@ -322,15 +330,40 @@ impl DesktopHooks for CoreWorkflowHooks {
 
         if let Some(snap) = ctx.workflow_outputs {
             let slice = &snap.output.slice;
+            let range = slice.value_range();
+            let mean = slice.area_weighted_mean();
             ui.separator();
-            ui.strong(format!(
-                "Committed Slice '{}' ({} polygons, area={:.6}, range={:?}, area_mean={:?})",
-                slice.field_name,
-                slice.polygons.len(),
-                slice.area,
-                slice.value_range(),
-                slice.area_weighted_mean()
-            ));
+            ui.strong(format!("Committed slice · {}", slice.field_name,));
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("{} polygons", slice.polygons.len()));
+                plot_readout(ui, "Area", Some(slice.area));
+                plot_readout(ui, "Minimum", range.map(|(minimum, _)| minimum));
+                plot_readout(ui, "Maximum", range.map(|(_, maximum)| maximum));
+                plot_readout(ui, "Area-weighted mean", mean);
+            });
+            ui.collapsing("Exact plot details", |ui| {
+                ui.monospace(format!("Graph signature: {:#018x}", snap.graph_signature));
+                ui.monospace(format!("Quality key: {}", snap.output.quality.as_str()));
+                let history = &snap.output.history;
+                ui.monospace(format!(
+                    "Probe: {:?} · {:?}, {:?}",
+                    history.point, history.source_association, history.source_dtype
+                ));
+                for (name, value) in [
+                    ("Sample mean", history.sample_mean()),
+                    ("Time-weighted mean", history.time_weighted_mean()),
+                    ("Time integral", history.trapezoidal_time_integral()),
+                    ("Slice area", Some(slice.area)),
+                    ("Slice minimum", range.map(|(minimum, _)| minimum)),
+                    ("Slice maximum", range.map(|(_, maximum)| maximum)),
+                    ("Slice area-weighted mean", mean),
+                ] {
+                    ui.monospace(format!(
+                        "{name}: {}",
+                        value.map_or_else(|| "Unavailable".into(), |value| value.to_string())
+                    ));
+                }
+            });
         }
 
         actions
