@@ -142,3 +142,32 @@ fn generated_frd_joins_noncontiguous_node_identifiers() {
     assert_eq!(mesh.bounds().unwrap(), [[0., 1.], [0., 1.], [0., 0.]]);
     assert!(read_mesh_bytes(frd.replace(" 9999", "").as_bytes(), Format::Frd, 1).is_err());
 }
+
+#[test]
+fn numeric_csv_and_tsv_preserve_extra_scalar_columns() {
+    for (format, separator) in [(Format::Csv, ","), (Format::Tsv, "\t")] {
+        let header = ["pressure", "Z", "x", "y"].join(separator);
+        let row = ["135", "3", "1", "2"].join(separator);
+        let csv = format!("{header}\n{row}\n");
+        let mesh = read_mesh_bytes(csv.as_bytes(), format, 1).unwrap();
+        assert_eq!(&*mesh.points, &[[1.0, 2.0, 3.0]]);
+        assert_eq!(&*mesh.cells.types, &[1]);
+        assert_eq!(mesh.fields[0].name, "pressure");
+        assert_eq!(mesh.fields[0].values.value_f64(0), Some(135.0));
+    }
+}
+
+#[test]
+fn documented_open_extensions_match_the_shared_registry() {
+    use std::collections::BTreeSet;
+
+    let docs = include_str!("../../../docs/data/formats.md");
+    let documented = docs
+        .lines()
+        .filter_map(|line| line.strip_prefix("| ."))
+        .filter_map(|line| line.split_once(" |").map(|(extensions, _)| extensions))
+        .flat_map(|extensions| extensions.split(", ."))
+        .collect::<BTreeSet<_>>();
+    let registered = isogaze_core::formats::extensions().collect::<BTreeSet<_>>();
+    assert_eq!(documented, registered);
+}

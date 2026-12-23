@@ -788,7 +788,7 @@ impl DesktopApp {
                     path,
                     kind,
                     opened_source,
-                    default_project,
+                    mut default_project,
                     dataset,
                     time_series,
                     admission,
@@ -832,7 +832,11 @@ impl DesktopApp {
                     self.outline
                         .sync_source_generation(dataset.source_generation);
 
-                    if self.resume_macro_source(&path, dataset.source_generation) {
+                    if self.resume_macro_source(
+                        &path,
+                        dataset.source_generation,
+                        &mut default_project,
+                    ) {
                         continue;
                     }
                     if let Some(reopened) = self.source_loaded(default_project) {

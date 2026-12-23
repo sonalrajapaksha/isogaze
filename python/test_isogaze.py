@@ -1,4 +1,6 @@
 import os
+import shutil
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -29,6 +31,26 @@ class Scripting(unittest.TestCase):
             self.assertEqual(session.open(data).describe()["cells"], 6)
             with self.assertRaises(IsogazeError):
                 surface.describe()
+
+    def test_saved_project_and_macro(self):
+        with Session(CLI) as session, tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "cube.vtu"
+            project = root / "case.json"
+            shutil.copyfile(CUBE, source)
+            subprocess.run(
+                [CLI, "save-project", source, "--out", project],
+                capture_output=True,
+                check=True,
+            )
+            self.assertEqual(session.run_project(project)["frame"], 0)
+            from isogaze import replay_macro
+
+            results = replay_macro(session, {
+                "version": 1,
+                "steps": [{"source": str(source), "filters": [{"id": 7, "input": 1, "kind": "surface"}]}],
+            })
+            self.assertEqual(results[0][0]["cells"], 6)
 
 
 if __name__ == "__main__":

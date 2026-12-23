@@ -120,26 +120,37 @@ fn read_face(
     mesh.face(&indices[..count])
 }
 
-pub(super) fn ply(input: &str) -> Result<Mesh, FormatError> {
-    let mut lines = input.lines().map(str::trim);
-    if lines.next() != Some("ply") || lines.next() != Some("format ascii 1.0") {
-        return Err(FormatError::Unsupported("expected ASCII PLY 1.0"));
+pub(super) fn ply(mut input: &[u8]) -> Result<Mesh, FormatError> {
+    fn line<'a>(input: &mut &'a [u8]) -> Result<&'a str, FormatError> {
+        let end =
+            memchr::memchr(b'\n', input).ok_or(FormatError::Malformed("truncated PLY header"))?;
+        let line = std::str::from_utf8(input[..end].trim_ascii()).map_err(|_| TOKEN)?;
+        *input = &input[end + 1..];
+        Ok(line)
     }
+
+    if line(&mut input)? != "ply" {
+        return Err(FormatError::Malformed("missing PLY header"));
+    }
+    let byte_order = match line(&mut input)? {
+        "format ascii 1.0" => None,
+        "format binary_little_endian 1.0" => Some(false),
+        "format binary_big_endian 1.0" => Some(true),
+        _ => return Err(FormatError::Unsupported("expected PLY version 1.0")),
+    };
     let mut points = None;
     let mut faces = None;
-    let mut coordinates = 0;
-    let mut face_property = false;
+    let mut coordinates = Vec::with_capacity(3);
+    let mut face_property = None;
     loop {
-        let row = lines
-            .next()
-            .ok_or(FormatError::Malformed("truncated PLY header"))?;
+        let row = line(&mut input)?;
         let mut parts = row.split_ascii_whitespace();
         match parts.next() {
             Some("comment" | "obj_info") => continue,
             Some("end_header") => break,
             Some("element") => match parts.next() {
                 Some("vertex") if points.is_none() => points = Some(value::<usize>(&mut parts)?),
-                Some("face") if coordinates == 3 && faces.is_none() => {
+                Some("face") if coordinates.len() == 3 && faces.is_none() => {
                     faces = Some(value::<usize>(&mut parts)?)
                 }
                 _ => {
@@ -148,42 +159,113 @@ pub(super) fn ply(input: &str) -> Result<Mesh, FormatError> {
                     ));
                 }
             },
-            Some("property") if points.is_some() && faces.is_none() && coordinates < 3 => {
-                if !matches!(
-                    parts.next(),
-                    Some("float" | "float32" | "double" | "float64")
-                ) || parts.next() != Some(["x", "y", "z"][coordinates])
-                {
+            Some("property") if points.is_some() && faces.is_none() && coordinates.len() < 3 => {
+                let size = match parts.next() {
+                    Some("float" | "float32") => 4,
+                    Some("double" | "float64") => 8,
+                    _ => {
+                        return Err(FormatError::Unsupported(
+                            "PLY coordinates require float or double properties",
+                        ));
+                    }
+                };
+                if parts.next() != Some(["x", "y", "z"][coordinates.len()]) {
                     return Err(FormatError::Unsupported(
                         "PLY vertex properties must be x, y, z in order",
                     ));
                 }
-                coordinates += 1;
+                coordinates.push(size);
             }
-            Some("property") if faces.is_some() && !face_property => {
-                if parts.next() != Some("list")
-                    || !matches!(parts.next(), Some("uchar" | "uint8"))
-                    || !matches!(parts.next(), Some("int" | "int32" | "uint" | "uint32"))
-                    || !matches!(parts.next(), Some("vertex_indices" | "vertex_index"))
+            Some("property") if faces.is_some() && face_property.is_none() => {
+                if parts.next() != Some("list") || !matches!(parts.next(), Some("uchar" | "uint8"))
                 {
+                    return Err(FormatError::Unsupported("unsupported PLY face list type"));
+                }
+                let signed = match parts.next() {
+                    Some("int" | "int32") => true,
+                    Some("uint" | "uint32") => false,
+                    _ => return Err(FormatError::Unsupported("unsupported PLY face index type")),
+                };
+                if !matches!(parts.next(), Some("vertex_indices" | "vertex_index")) {
                     return Err(FormatError::Unsupported("unsupported PLY face property"));
                 }
-                face_property = true;
+                face_property = Some(signed);
             }
             _ => return Err(FormatError::Unsupported("unsupported PLY header")),
         }
         no_extra(&mut parts)?;
     }
-    if coordinates != 3 || (faces.unwrap_or(0) > 0 && !face_property) {
+    if coordinates.len() != 3 || (faces.unwrap_or(0) > 0 && face_property.is_none()) {
         return Err(FormatError::Malformed("missing PLY geometry properties"));
     }
+    let points = points.ok_or(TOKEN)?;
+    let faces = faces.unwrap_or(0);
+    if let Some(big) = byte_order {
+        let mut mesh = Mesh::default();
+        for _ in 0..points {
+            let mut xyz = [0.0; 3];
+            for (coordinate, &size) in xyz.iter_mut().zip(&coordinates) {
+                let (bytes, remaining) = input.split_at_checked(size).ok_or(TOKEN)?;
+                input = remaining;
+                *coordinate = if size == 4 {
+                    let bytes = bytes.try_into().unwrap();
+                    f64::from(if big {
+                        f32::from_be_bytes(bytes)
+                    } else {
+                        f32::from_le_bytes(bytes)
+                    })
+                } else {
+                    let bytes = bytes.try_into().unwrap();
+                    if big {
+                        f64::from_be_bytes(bytes)
+                    } else {
+                        f64::from_le_bytes(bytes)
+                    }
+                };
+            }
+            mesh.point(xyz)?;
+        }
+        for _ in 0..faces {
+            let (&count, remaining) = input.split_first().ok_or(TOKEN)?;
+            input = remaining;
+            if !matches!(count, 3 | 4) {
+                return Err(FormatError::Unsupported(
+                    "expected a triangle or quadrilateral",
+                ));
+            }
+            let mut indices = [0; 4];
+            for index in &mut indices[..count as usize] {
+                let (bytes, remaining) = input.split_first_chunk::<4>().ok_or(TOKEN)?;
+                input = remaining;
+                let value = if big {
+                    u32::from_be_bytes(*bytes)
+                } else {
+                    u32::from_le_bytes(*bytes)
+                };
+                if face_property == Some(true) && value > i32::MAX as u32 {
+                    return Err(INDEX);
+                }
+                *index = u64::from(value);
+            }
+            mesh.face(&indices[..count as usize])?;
+        }
+        if !input.is_empty() {
+            return Err(FormatError::Malformed("extra PLY data"));
+        }
+        return Ok(mesh);
+    }
+
+    let mut lines = std::str::from_utf8(input)
+        .map_err(|_| TOKEN)?
+        .lines()
+        .map(str::trim);
     let mut mesh = Mesh::default();
-    for _ in 0..points.ok_or(TOKEN)? {
+    for _ in 0..points {
         let mut tokens = lines.next().ok_or(TOKEN)?.split_ascii_whitespace();
         mesh.point(xyz(&mut tokens)?)?;
         no_extra(&mut tokens)?;
     }
-    for _ in 0..faces.unwrap_or(0) {
+    for _ in 0..faces {
         let mut tokens = lines.next().ok_or(TOKEN)?.split_ascii_whitespace();
         let count = value(&mut tokens)?;
         read_face(&mut mesh, count, &mut tokens)?;
