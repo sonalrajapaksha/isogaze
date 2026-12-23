@@ -273,6 +273,7 @@ pub struct DesktopApp {
     bundled_fixtures: Vec<PathBuf>,
 
     camera: Camera,
+    camera_undo: Vec<Camera>,
     active_field: Option<(Association, String)>,
     vector_display: VectorDisplay,
     colormap: ColorTransfer,
@@ -448,6 +449,7 @@ impl DesktopApp {
             bundled_fixtures,
 
             camera: Camera::default(),
+            camera_undo: Vec::new(),
             active_field: None,
             vector_display: VectorDisplay::Magnitude,
             colormap: ColorTransfer::default(),
@@ -1582,8 +1584,7 @@ impl DesktopApp {
                 self.jobs.request_cancel();
             }
             PaletteCommand::UndoGraph => {
-                self.outline.undo();
-                self.rebuild_render_snapshot();
+                self.perform_undo();
             }
             PaletteCommand::RedoGraph => {
                 self.outline.redo();
@@ -2384,6 +2385,7 @@ struct PendingUiActions {
     open_modal: bool,
     cancel_job: bool,
     reset_camera: bool,
+    focus_world_point: Option<[f64; 3]>,
     pick_position: Option<[f32; 2]>,
     view_pixels: Option<[usize; 2]>,
     camera_moving: bool,
@@ -2635,9 +2637,12 @@ impl eframe::App for DesktopApp {
                             crate::design::Theme::Light
                         };
                         let mut dock_style = theme.dock_style(ui.style());
-                        let clean_two_pane = self.layout_preset == LayoutPreset::Workstation
-                            && self.dock_state.iter_all_tabs().count() == 2;
-                        if clean_two_pane {
+                        let all_leaves_single = self.layout_preset == LayoutPreset::Workstation
+                            && self
+                                .dock_state
+                                .iter_all_nodes()
+                                .all(|(_, node)| node.get_leaf().is_none_or(|leaf| leaf.tabs.len() <= 1));
+                        if all_leaves_single {
                             dock_style.tab_bar.height = 0.0;
                             dock_style.tab_bar.hline_color = egui::Color32::TRANSPARENT;
                         }
@@ -2691,6 +2696,9 @@ impl eframe::App for DesktopApp {
         {
             self.camera.reset_to_bounds(snap.radius);
             self.render_dirty = true;
+        }
+        if let Some(world) = actions.focus_world_point {
+            self.focus_camera_on_point(world);
         }
         if let Some(pixels) = actions.view_pixels
             && self.viewport_raster.physical_size != pixels

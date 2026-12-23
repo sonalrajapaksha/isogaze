@@ -2,8 +2,9 @@ use eframe::egui;
 
 use super::chrome::{panel_palette, ui_control};
 use super::work_areas::{ReviewTab, SetUpTab, WorkArea};
+use super::wording;
 use super::*;
-use crate::design::{Control, ControlKind, ControlState, Metrics};
+use crate::design::{Control, ControlKind, ControlState, Metrics, emphasis_label};
 
 impl DesktopTabViewer<'_> {
     pub(super) fn ui_setup_area(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -112,9 +113,13 @@ impl DesktopTabViewer<'_> {
     fn ui_review_tab_body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, tab: ReviewTab) {
         match tab {
             ReviewTab::Evidence => {
-                let act = self.verification_panel.ui(ui, ctx);
-                if act != VerificationPanelAction::None {
-                    self.actions.verification_action = Some(act);
+                if self.verification_panel.shown.is_none() && self.active_dataset.is_some() {
+                    self.ui_unverified_file_evidence(ui);
+                } else {
+                    let act = self.verification_panel.ui(ui, ctx);
+                    if act != VerificationPanelAction::None {
+                        self.actions.verification_action = Some(act);
+                    }
                 }
             }
             ReviewTab::Comparison => {
@@ -130,5 +135,97 @@ impl DesktopTabViewer<'_> {
                 }
             }
         }
+    }
+
+    fn ui_unverified_file_evidence(&mut self, ui: &mut egui::Ui) {
+        let palette = panel_palette(ui);
+        egui::ScrollArea::vertical()
+            .id_salt("unverified_evidence_scroll")
+            .show(ui, |ui| {
+                emphasis_label(ui, "What is known", Metrics::SECTION);
+                ui.add_space(Metrics::UNIT);
+
+                if let Some(path) = self.source_path {
+                    let name = path
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("Result file");
+                    ui.horizontal(|ui| {
+                        ui.weak("Source");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(name).on_hover_text(path.display().to_string());
+                        });
+                    });
+                }
+                if let Some(kind) = self.source_kind {
+                    ui.horizontal(|ui| {
+                        ui.weak("Reader");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(kind.label());
+                        });
+                    });
+                }
+                if let Some(ds) = self.active_dataset {
+                    ui.horizontal(|ui| {
+                        ui.weak("Mesh");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.monospace(format!(
+                                "{} points · {} cells",
+                                ds.points.len(),
+                                ds.cells.types.len()
+                            ));
+                        });
+                    });
+                    if let Some(bounds) = dataset_bounds(ds) {
+                        ui.horizontal(|ui| {
+                            ui.weak("Size");
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.monospace(format!(
+                                        "{} × {} × {} m",
+                                        wording::format_number(bounds.max[0] - bounds.min[0]),
+                                        wording::format_number(bounds.max[1] - bounds.min[1]),
+                                        wording::format_number(bounds.max[2] - bounds.min[2]),
+                                    ));
+                                },
+                            );
+                        });
+                    }
+                    ui.add_space(Metrics::GAP);
+                    emphasis_label(ui, "Fields and units", Metrics::BODY);
+                    ui.add_space(Metrics::UNIT);
+                    for field in ds.fields.iter() {
+                        let unit = crate::render::field_unit(&field.name).unwrap_or("unit unknown");
+                        ui.horizontal(|ui| {
+                            ui.label(wording::field_display_name(&field.name))
+                                .on_hover_text(wording::field_tooltip(field));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.weak(unit);
+                                },
+                            );
+                        });
+                    }
+                }
+
+                ui.separator();
+                emphasis_label(ui, "Missing for a check", Metrics::BODY);
+                ui.add_space(Metrics::UNIT);
+                ui.colored_label(
+                    palette.secondary,
+                    "This file was opened directly without a project manifest, solver case, residuals, or verification report. Isogaze cannot confirm mesh convergence or pass/fail limits from the mesh file alone.",
+                );
+
+                ui.add_space(Metrics::GAP);
+                emphasis_label(ui, "Next step", Metrics::BODY);
+                ui.add_space(Metrics::UNIT);
+                ui.weak("Open a project.json that records the case and verification checks.");
+                ui.add_space(Metrics::UNIT);
+                if ui_control(ui, "Open project…", ControlKind::Primary, true).clicked() {
+                    self.actions.open_modal = true;
+                }
+            });
     }
 }

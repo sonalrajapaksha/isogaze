@@ -1,11 +1,10 @@
 use super::*;
-use crate::design::{Metrics, field_label};
+use crate::design::Metrics;
 use isogaze_core::operators::{
     Calculator, Clip, ClipShape, ClipSide, Derivative, DerivativeKind, Warp, WarpBy,
 };
 
 pub(super) const DEFORMED_SHAPE: &str = "deformed_shape";
-const LABEL: egui::Vec2 = egui::vec2(84.0, Metrics::CONTROL);
 const DRAG_STEPS: f64 = 200.0;
 const DISPLACEMENT_WORDS: [&str; 2] = ["displacement", "deformation"];
 
@@ -138,10 +137,10 @@ pub(super) fn default_filter(
     })
 }
 
-fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui) -> egui::Response) {
-    ui.horizontal_wrapped(|ui| {
-        let label = field_label(ui, label, LABEL);
-        add(ui).labelled_by(label.id);
+fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui, f32) -> egui::Response) {
+    let clean = label.trim_end_matches(':');
+    super::model_tree::form_row(ui, clean, |ui, field_w| {
+        let _ = add(ui, field_w);
     });
 }
 
@@ -155,8 +154,9 @@ fn choice<T: PartialEq + Copy>(
         .iter()
         .find(|(choice, _)| choice == value)
         .map_or("", |(_, name)| name);
-    row(ui, label, |ui| {
+    row(ui, label, |ui, field_w| {
         egui::ComboBox::from_id_salt(label)
+            .width(field_w)
             .selected_text(shown)
             .show_ui(ui, |ui| {
                 for (choice, name) in choices {
@@ -179,9 +179,9 @@ fn field_choice(
     } else {
         super::wording::field_display_name(value)
     };
-    row(ui, label, |ui| {
+    row(ui, label, |ui, field_w| {
         egui::ComboBox::from_id_salt(label)
-            .width((ui.available_width() - 4.0).max(110.0))
+            .width(field_w)
             .selected_text(selected_text)
             .show_ui(ui, |ui| {
                 for field in input.into_iter().flat_map(|mesh| mesh.fields.iter()) {
@@ -197,24 +197,36 @@ fn field_choice(
 }
 
 fn place(ui: &mut egui::Ui, label: &str, value: &mut [f64; 3], speed: f64) {
-    ui.label(label);
-    ui.horizontal(|ui| {
-        for (part, axis) in value.iter_mut().zip(["X", "Y", "Z"]) {
-            let response = ui.add(
-                egui::DragValue::new(part)
-                    .speed(speed)
-                    .prefix(format!("{axis} ")),
-            );
-            response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::SpinButton, true, format!("{label} {axis}"))
-            });
-        }
+    let clean = label.trim_end_matches(':');
+    ui.label(clean);
+    super::model_tree::editable_number_scope(ui, |ui| {
+        ui.horizontal(|ui| {
+            let each_w = ((ui.available_width() - 12.0) / 3.0).max(52.0);
+            for (part, axis) in value.iter_mut().zip(["X", "Y", "Z"]) {
+                let response = ui.add_sized(
+                    [each_w, Metrics::CONTROL],
+                    egui::DragValue::new(part)
+                        .speed(speed)
+                        .prefix(format!("{axis} ")),
+                );
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::Role::SpinButton,
+                        true,
+                        format!("{clean} {axis}"),
+                    )
+                });
+            }
+        });
     });
 }
 
 fn amount(ui: &mut egui::Ui, label: &str, value: &mut f64, speed: f64) {
-    row(ui, label, |ui| {
-        ui.add(egui::DragValue::new(value).speed(speed))
+    row(ui, label, |ui, field_w| {
+        super::model_tree::editable_number_scope(ui, |ui| {
+            ui.add_sized([field_w, Metrics::CONTROL], egui::DragValue::new(value).speed(speed))
+        })
+        .inner
     });
 }
 
@@ -320,8 +332,7 @@ fn clip_settings(ui: &mut egui::Ui, clip: &mut Clip, frame: &Frame) {
     match &mut clip.shape {
         ClipShape::Plane { normal, offset } => {
             let palette = crate::design::Palette::for_ui(ui);
-            ui.horizontal(|ui| {
-                ui.label("Axis");
+            super::model_tree::form_row(ui, "Axis", |ui, _| {
                 for (label, axis) in [
                     ("X", [1.0, 0.0, 0.0]),
                     ("Y", [0.0, 1.0, 0.0]),
@@ -371,12 +382,13 @@ fn clip_settings(ui: &mut egui::Ui, clip: &mut Clip, frame: &Frame) {
 }
 
 fn calculator_settings(ui: &mut egui::Ui, calculator: &mut Calculator, input: Option<&Dataset>) {
-    row(ui, "Result name:", |ui| {
-        ui.text_edit_singleline(&mut calculator.name)
+    row(ui, "Name", |ui, field_w| {
+        ui.add_sized([field_w, Metrics::CONTROL], egui::TextEdit::singleline(&mut calculator.name))
     });
-    choice(ui, "Values on:", &mut calculator.association, &PLACES);
-    row(ui, "Formula:", |ui| {
-        ui.add(
+    choice(ui, "Values on", &mut calculator.association, &PLACES);
+    row(ui, "Formula", |ui, field_w| {
+        ui.add_sized(
+            [field_w, Metrics::CONTROL * 2.0],
             egui::TextEdit::multiline(&mut calculator.formula)
                 .desired_rows(2)
                 .code_editor(),
@@ -443,6 +455,7 @@ pub(super) fn results(ui: &mut egui::Ui, output: &ExecutionOutput) {
         .spacing([Metrics::GAP * 2.0, Metrics::GAP])
         .show(ui, |ui| {
             for measure in &filtered.measures {
+                let unit = measure_unit(&measure.name);
                 ui.label(sentence(&measure.name));
                 let shown: Vec<String> = measure.values.iter().copied().map(short).collect();
                 let exact: Vec<String> = measure
@@ -450,11 +463,41 @@ pub(super) fn results(ui: &mut egui::Ui, output: &ExecutionOutput) {
                     .iter()
                     .map(|value| crate::review_text::number(*value))
                     .collect();
-                ui.monospace(shown.join(", "))
-                    .on_hover_text(format!("Full value: {}", exact.join(", ")));
+                let display = match unit {
+                    Some("×") => format!("{}×", shown.join(", ")),
+                    Some(u) => format!("{} {u}", shown.join(", ")),
+                    None => shown.join(", "),
+                };
+                let tip = match unit {
+                    Some(u) => format!("Full value: {} {u}", exact.join(", ")),
+                    None => format!("Full value: {}", exact.join(", ")),
+                };
+                ui.monospace(display).on_hover_text(tip);
                 ui.end_row();
             }
         });
+}
+
+fn measure_unit(name: &str) -> Option<&'static str> {
+    let lower = name.to_ascii_lowercase();
+    if lower == "volume" || lower.ends_with(" volume") {
+        return Some("m³");
+    }
+    if lower == "area" || lower.ends_with(" area") {
+        return Some("m²");
+    }
+    if lower == "length" || lower.ends_with(" length") {
+        return Some("m");
+    }
+    if lower == "scale factor" {
+        return Some("×");
+    }
+    for prefix in ["average of ", "mean of "] {
+        if let Some(field) = lower.strip_prefix(prefix) {
+            return crate::render::field_unit(field);
+        }
+    }
+    None
 }
 
 fn sentence(name: &str) -> String {

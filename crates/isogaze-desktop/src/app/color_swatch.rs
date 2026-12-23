@@ -110,10 +110,9 @@ impl DesktopTabViewer<'_> {
             short_preset_name(self.colormap.preset)
         };
 
-        ui.horizontal(|ui| {
-            ui.label("Map");
+        super::model_tree::form_row(ui, "Map", |ui, field_w| {
             let combo = egui::ComboBox::from_id_salt("colormap_combo")
-                .width((ui.available_width() - 4.0).max(120.0))
+                .width(field_w)
                 .selected_text(current_name)
                 .show_ui(ui, |ui| {
                     for preset in ColorMap::ALL {
@@ -136,11 +135,10 @@ impl DesktopTabViewer<'_> {
         paint_colormap_bar(ui.painter(), bar_rect, self.colormap, None, palette);
 
         ui.add_space(Metrics::UNIT);
-        ui.horizontal(|ui| {
-            ui.label("Range");
+        super::model_tree::form_row(ui, "Range", |ui, field_w| {
             let mut mode = self.colormap.range_mode;
             egui::ComboBox::from_id_salt("color_range_mode_combo")
-                .width((ui.available_width() - 4.0).max(100.0))
+                .width(field_w)
                 .selected_text(mode.label())
                 .show_ui(ui, |ui| {
                     for candidate in RangeMode::ALL {
@@ -171,21 +169,22 @@ impl DesktopTabViewer<'_> {
             });
         });
 
-        ui.horizontal(|ui| {
-            let label = ui.label("Steps");
-            ui.add(
-                egui::DragValue::new(&mut self.colormap.steps)
-                    .range(0..=256)
-                    .custom_formatter(|v, _| {
-                        if v == 0.0 {
-                            "Continuous".to_owned()
-                        } else {
-                            format!("{}", v as u16)
-                        }
-                    }),
-            )
-            .labelled_by(label.id)
-            .on_hover_text("0 uses a continuous color scale");
+        super::model_tree::form_row(ui, "Steps", |ui, field_w| {
+            super::model_tree::editable_number_scope(ui, |ui| {
+                ui.add_sized(
+                    [field_w, Metrics::CONTROL],
+                    egui::DragValue::new(&mut self.colormap.steps)
+                        .range(0..=256)
+                        .custom_formatter(|v, _| {
+                            if v == 0.0 {
+                                "Continuous".to_owned()
+                            } else {
+                                format!("{}", v as u16)
+                            }
+                        }),
+                )
+                .on_hover_text("0 uses a continuous color scale");
+            });
         });
 
         if self.color_editor.all_time_pending() {

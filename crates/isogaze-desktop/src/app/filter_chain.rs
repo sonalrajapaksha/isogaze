@@ -120,6 +120,42 @@ pub(super) fn nearest_dataset(
 }
 
 impl DesktopApp {
+    pub(super) fn nearest_solid_velocity_input(&self) -> Option<(Option<NodeId>, Arc<Dataset>)> {
+        let mut current = self.outline.input_for_new_filter();
+        for _ in 0..=self.outline.nodes().len() {
+            let Some(node_id) = current else { break };
+            if let Some(ds) = nearest_dataset(
+                &self.outline,
+                self.committed_outputs
+                    .as_ref()
+                    .map(|snapshot| snapshot.output.as_ref()),
+                self.active_dataset.as_ref(),
+                node_id,
+            ) && streamlines::velocity_field(&ds).is_some()
+                && ds
+                    .cells
+                    .types
+                    .iter()
+                    .any(|kind| matches!(kind, 10 | 12..=14))
+            {
+                return Some((Some(node_id), ds));
+            }
+            current = self.outline.input_of(node_id);
+        }
+        let ds = self.active_dataset.as_ref()?;
+        if streamlines::velocity_field(ds).is_some()
+            && ds
+                .cells
+                .types
+                .iter()
+                .any(|kind| matches!(kind, 10 | 12..=14))
+        {
+            Some((self.outline.source_node_id(), Arc::clone(ds)))
+        } else {
+            None
+        }
+    }
+
     pub(super) fn add_default_filter(&mut self, id: &str) {
         let id = if id == filter_forms::DEFORMED_SHAPE {
             if let Some(source) = self.outline.source_node_id() {
@@ -129,20 +165,30 @@ impl DesktopApp {
         } else {
             id
         };
-        let input = self
-            .outline
-            .input_for_new_filter()
-            .and_then(|node| {
-                nearest_dataset(
-                    &self.outline,
-                    self.committed_outputs
-                        .as_ref()
-                        .map(|snapshot| snapshot.output.as_ref()),
-                    self.active_dataset.as_ref(),
-                    node,
-                )
-            })
-            .or_else(|| self.active_dataset.clone());
+        let input = if id == "streamlines" {
+            if let Some((parent, ds)) = self.nearest_solid_velocity_input() {
+                if let Some(parent_id) = parent {
+                    self.outline.select_node(parent_id);
+                }
+                Some(ds)
+            } else {
+                None
+            }
+        } else {
+            self.outline
+                .input_for_new_filter()
+                .and_then(|node| {
+                    nearest_dataset(
+                        &self.outline,
+                        self.committed_outputs
+                            .as_ref()
+                            .map(|snapshot| snapshot.output.as_ref()),
+                        self.active_dataset.as_ref(),
+                        node,
+                    )
+                })
+                .or_else(|| self.active_dataset.clone())
+        };
         let Some(operation) = default_operation(id, input.as_deref()) else {
             self.status_banner = Some((
                 "Open a solid dataset with a three-component velocity field.".into(),

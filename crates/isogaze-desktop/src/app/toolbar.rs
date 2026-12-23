@@ -62,14 +62,13 @@ impl DesktopApp {
 
                     let undo_tip = format!("Undo ({})", display_shortcut(&ctx, "Ctrl/Cmd+Z"));
                     if ui
-                        .add_enabled_ui(self.outline.can_undo(), |ui| {
+                        .add_enabled_ui(self.can_undo(), |ui| {
                             icon_button(ui, Icon::Undo, &undo_tip, colors, false)
                         })
                         .inner
                         .clicked()
                     {
-                        self.outline.undo();
-                        self.rebuild_render_snapshot();
+                        self.perform_undo();
                     }
                     if !compact {
                         let redo_tip =
@@ -261,23 +260,7 @@ impl DesktopApp {
         let selected = self.outline.selected_node_ref();
         let rerun =
             selected.is_some_and(|node| matches!(node.operation, Operation::Streamlines { .. }));
-        let trace_input = selected
-            .and_then(|node| {
-                self.committed_outputs
-                    .as_ref()
-                    .and_then(|snapshot| snapshot.output.get(&node.id))
-                    .and_then(ExecutionOutput::dataset)
-            })
-            .or(self.active_dataset.as_ref());
-        let can_trace = rerun
-            || trace_input.is_some_and(|mesh| {
-                super::streamlines::velocity_field(mesh).is_some()
-                    && mesh
-                        .cells
-                        .types
-                        .iter()
-                        .any(|kind| matches!(kind, 10 | 12..=14))
-            });
+        let can_trace = rerun || self.nearest_solid_velocity_input().is_some();
 
         if !compact
             && icon_label_button(
