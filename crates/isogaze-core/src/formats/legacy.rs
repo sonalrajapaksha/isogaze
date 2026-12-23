@@ -29,31 +29,59 @@ impl<'a> Input<'a> {
     fn array(&mut self, kind: VtkDtype, count: usize) -> Result<NumericBuffer, FormatError> {
         let size = count.checked_mul(width(kind)).ok_or(FormatError::Limit)?;
         debit(&mut self.budget, size)?;
-        if self.binary {
+        let values = if self.binary {
             let (array, rest) = self.bytes.split_at_checked(size).ok_or(BAD)?;
             self.bytes = rest
                 .strip_prefix(b"\r\n")
                 .or_else(|| rest.strip_prefix(b"\n"))
                 .or_else(|| rest.is_empty().then_some(rest))
                 .ok_or(BAD)?;
-            return binary(kind, array, true);
-        }
-        let start = self.bytes;
-        for _ in 0..count {
-            self.bytes = self.bytes.trim_ascii_start();
-            if self.bytes.is_empty() {
-                return Err(BAD);
+            binary(kind, array, true)?
+        } else {
+            let start = self.bytes;
+            for _ in 0..count {
+                self.bytes = self.bytes.trim_ascii_start();
+                if self.bytes.is_empty() {
+                    return Err(BAD);
+                }
+                let end = self
+                    .bytes
+                    .iter()
+                    .position(u8::is_ascii_whitespace)
+                    .unwrap_or(self.bytes.len());
+                self.bytes = &self.bytes[end..];
             }
-            let end = self
-                .bytes
-                .iter()
-                .position(u8::is_ascii_whitespace)
-                .unwrap_or(self.bytes.len());
-            self.bytes = &self.bytes[end..];
+            let text =
+                std::str::from_utf8(&start[..start.len() - self.bytes.len()]).map_err(|_| BAD)?;
+            parse_numeric_buffer(kind, text, "legacy array").map_err(|_| BAD)?
+        };
+        self.skip_cached_range()?;
+        Ok(values)
+    }
+
+    fn skip_cached_range(&mut self) -> Result<(), FormatError> {
+        let rest = self.bytes.trim_ascii_start();
+        if !(rest.starts_with(b"METADATA\n") || rest.starts_with(b"METADATA\r\n")) {
+            return Ok(());
         }
-        let text =
-            std::str::from_utf8(&start[..start.len() - self.bytes.len()]).map_err(|_| BAD)?;
-        parse_numeric_buffer(kind, text, "legacy array").map_err(|_| BAD)
+        self.line()?;
+        match self.line()? {
+            Some("INFORMATION 0") => Ok(()),
+            Some("INFORMATION 1")
+                if self.line()? == Some("NAME L2_NORM_RANGE LOCATION vtkDataArray") =>
+            {
+                let mut data = self.line()?.ok_or(BAD)?.split_ascii_whitespace();
+                if data.next() != Some("DATA") || value::<usize>(&mut data)? != 2 {
+                    return Err(BAD);
+                }
+                value::<f64>(&mut data)?;
+                value::<f64>(&mut data)?;
+                no_extra(&mut data)
+            }
+            _ => Err(FormatError::Unsupported(
+                "unsupported legacy VTK array metadata",
+            )),
+        }
     }
 }
 
