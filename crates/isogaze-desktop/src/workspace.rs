@@ -194,6 +194,7 @@ pub enum PaletteCommand {
     SaveProject,
     ReopenProject,
     ExportExact,
+    SavePictureOrVideo,
     OpenMacros,
     AddSurfaceFilter,
     AddSliceFilter,
@@ -276,6 +277,12 @@ pub const COMMAND_PALETTE_ENTRIES: &[CommandPaletteEntry] = &[
         label: "Export Exact Artifacts (CSV / SVG / PNG)",
         shortcut: "",
         keywords: "export exact csv svg png figure",
+    },
+    CommandPaletteEntry {
+        command: PaletteCommand::SavePictureOrVideo,
+        label: "Save Picture or Video…",
+        shortcut: "",
+        keywords: "picture screenshot png video movie gif mp4 export image",
     },
     CommandPaletteEntry {
         command: PaletteCommand::OpenMacros,
@@ -598,6 +605,16 @@ mod tests {
             filter_palette_commands("reopen")
                 .iter()
                 .any(|c| c.command == PaletteCommand::ReopenProject)
+        );
+        assert!(
+            filter_palette_commands("picture")
+                .iter()
+                .any(|c| c.command == PaletteCommand::SavePictureOrVideo)
+        );
+        assert!(
+            filter_palette_commands("video")
+                .iter()
+                .any(|c| c.command == PaletteCommand::SavePictureOrVideo)
         );
     }
 }

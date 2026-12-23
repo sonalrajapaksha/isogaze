@@ -144,10 +144,10 @@ impl DesktopApp {
                         } else {
                             format!("Commands {shortcut}")
                         };
-                        if ui_control(ui, &cmd_label, ControlKind::Quiet, true)
-                            .on_hover_text("Open command search")
-                            .clicked()
-                        {
+                        let cmd_resp = ui_control(ui, &cmd_label, ControlKind::Quiet, true)
+                            .on_hover_text("Open command search");
+                        label_accesskit_node(&ctx, cmd_resp.id, &format!("Commands ({shortcut})"));
+                        if cmd_resp.clicked() {
                             self.toggle_command_palette(&ctx);
                         }
 

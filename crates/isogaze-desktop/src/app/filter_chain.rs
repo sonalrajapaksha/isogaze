@@ -149,7 +149,14 @@ fn has_solid_cells(ds: &Dataset) -> bool {
     ds.cells
         .types
         .iter()
-        .any(|kind| matches!(kind, 10 | 12..=14))
+        .any(|kind| matches!(kind, 10 | 12..=14 | 24..=27 | 29))
+}
+
+fn has_surface_or_solid_cells(ds: &Dataset) -> bool {
+    ds.cells
+        .types
+        .iter()
+        .any(|kind| matches!(kind, 5..=10 | 12..=14 | 22..=29))
 }
 
 pub(super) fn keep_listed(opacities: &mut crate::render::Opacities, outline: &PipelineOutline) {
@@ -230,24 +237,14 @@ impl DesktopApp {
                 self.active_dataset.as_ref(),
                 node_id,
             ) && streamlines::velocity_field(&ds).is_some()
-                && ds
-                    .cells
-                    .types
-                    .iter()
-                    .any(|kind| matches!(kind, 10 | 12..=14))
+                && has_solid_cells(&ds)
             {
                 return Some((Some(node_id), ds));
             }
             current = self.outline.input_of(node_id);
         }
         let ds = self.active_dataset.as_ref()?;
-        if streamlines::velocity_field(ds).is_some()
-            && ds
-                .cells
-                .types
-                .iter()
-                .any(|kind| matches!(kind, 10 | 12..=14))
-        {
+        if streamlines::velocity_field(ds).is_some() && has_solid_cells(ds) {
             Some((self.outline.source_node_id(), Arc::clone(ds)))
         } else {
             None
@@ -332,6 +329,30 @@ impl DesktopApp {
                 Some(ds)
             } else {
                 self.active_dataset.clone()
+            }
+        } else if id == "calculator" {
+            let selected_ds = self.outline.input_for_new_filter().and_then(|node| {
+                nearest_dataset(
+                    &self.outline,
+                    self.committed_outputs
+                        .as_ref()
+                        .map(|snapshot| snapshot.output.as_ref()),
+                    self.active_dataset.as_ref(),
+                    node,
+                )
+            });
+            if selected_ds
+                .as_deref()
+                .is_some_and(has_surface_or_solid_cells)
+            {
+                selected_ds
+            } else if let Some((parent, ds)) = self.nearest_solid_input() {
+                if let Some(parent_id) = parent {
+                    self.outline.select_node(parent_id);
+                }
+                Some(ds)
+            } else {
+                selected_ds.or_else(|| self.active_dataset.clone())
             }
         } else {
             self.outline
@@ -730,7 +751,7 @@ mod tests {
         ];
         let velocity: Vec<f32> = points.iter().flat_map(|_| [1.0_f32, 0.2, 0.0]).collect();
         let pressure: Vec<f32> = points.iter().map(|p| p[0] as f32).collect();
-        let offsets = vec![0_u64, connectivity.len() as u64];
+        let offsets = vec![connectivity.len() as u64];
         Dataset {
             schema_version: 1,
             source_generation: 1,
@@ -942,6 +963,26 @@ mod tests {
             app.active_field,
             Some((Association::Point, "velocity_m_s_q_criterion".into()))
         );
+    }
+
+    #[test]
+    fn calculator_after_streamlines_uses_solid_input_and_quadratic_solids_are_recognized() {
+        let mut quad_tet = hex_cube_dataset(24, vec![0, 1, 2, 3, 4, 5, 6, 7]);
+        assert!(has_solid_cells(&quad_tet));
+        quad_tet.cells.types = vec![29].into();
+        assert!(has_solid_cells(&quad_tet));
+        let (mut app, source, _) = app_with_solid_source();
+        let stream = add_filter_without_job(&mut app, "streamlines");
+        record_output(
+            &mut app,
+            stream,
+            filtered_output("streamlines", line_only_dataset()),
+        );
+        app.outline.select_node(stream);
+        app.add_default_filter("calculator");
+        let calc = app.outline.selected_node().expect("calculator selected");
+        assert_eq!(app.outline.input_of(calc), Some(source));
+        assert!(app.outline.is_visible(stream));
     }
 
     #[test]
