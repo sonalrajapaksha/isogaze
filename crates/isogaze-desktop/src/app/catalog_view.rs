@@ -18,10 +18,10 @@ impl DesktopTabViewer<'_> {
         });
 
         ui.horizontal_wrapped(|ui| {
-            for (sort, label) in [
-                (SortOrder::IdAsc, "ID asc"),
-                (SortOrder::IdDesc, "ID desc"),
-                (SortOrder::NameAsc, "Name"),
+            for (sort, label, accessible_name) in [
+                (SortOrder::IdAsc, "ID asc", "ID ↑"),
+                (SortOrder::IdDesc, "ID desc", "ID ↓"),
+                (SortOrder::NameAsc, "Name", "Name"),
             ] {
                 let control = Control {
                     label,
@@ -31,10 +31,9 @@ impl DesktopTabViewer<'_> {
                         ControlState::Ready
                     },
                 };
-                if control
-                    .show_kind(ui, Palette::for_ui(ui), ControlKind::Segment)
-                    .clicked()
-                {
+                let button = control.show_kind(ui, Palette::for_ui(ui), ControlKind::Segment);
+                ctx.accesskit_node_builder(button.id, |node| node.set_label(accessible_name));
+                if button.clicked() {
                     *self.catalog_sort = sort;
                 }
             }
