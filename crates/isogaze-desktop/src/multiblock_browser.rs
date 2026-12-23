@@ -533,9 +533,12 @@ impl MultiblockBrowser {
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         self.poll();
         ui.separator();
-        ui.label("Multiblock browser (.vtm)");
-        ui.horizontal(|ui| {
-            ui.text_edit_singleline(&mut self.path);
+        ui.strong("Multiblock browser (.vtm)");
+        ui.add(
+            egui::TextEdit::singleline(&mut self.path)
+                .desired_width(ui.available_width().min(480.0)),
+        );
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(
                     self.active.is_none() && !self.path.trim().is_empty(),
@@ -556,7 +559,11 @@ impl MultiblockBrowser {
             let mut query = self.search_query.clone();
             ui.horizontal(|ui| {
                 ui.label("Filter:");
-                if ui.text_edit_singleline(&mut query).changed() {
+                let width = ui.available_width().clamp(36.0, 320.0);
+                if ui
+                    .add(egui::TextEdit::singleline(&mut query).desired_width(width))
+                    .changed()
+                {
                     self.set_search_query(query);
                 }
             });
@@ -570,57 +577,73 @@ impl MultiblockBrowser {
             egui::ScrollArea::vertical()
                 .id_salt("multiblock_rows")
                 .max_height(200.0)
-                .show_rows(ui, 20.0, total_rows, |ui, range| {
-                    for row in &self.visible_rows[range] {
-                        match row {
-                            VisibleRow::Group {
-                                indices,
-                                depth,
-                                label,
-                                expanded,
-                            } => {
-                                let indent = "  ".repeat(*depth);
-                                let prefix = if *expanded { "v" } else { ">" };
-                                if ui.button(format!("{indent}{prefix} {label}")).clicked() {
-                                    toggle_expand = Some((indices.clone(), !*expanded));
+                .show_rows(
+                    ui,
+                    crate::design::Metrics::CONTROL,
+                    total_rows,
+                    |ui, range| {
+                        for row in &self.visible_rows[range] {
+                            match row {
+                                VisibleRow::Group {
+                                    indices,
+                                    depth,
+                                    label,
+                                    expanded,
+                                } => {
+                                    let indent = "  ".repeat(*depth);
+                                    let prefix = if *expanded { "v" } else { ">" };
+                                    if ui
+                                        .add(
+                                            egui::Button::new(format!("{indent}{prefix} {label}"))
+                                                .frame(false)
+                                                .truncate(),
+                                        )
+                                        .clicked()
+                                    {
+                                        toggle_expand = Some((indices.clone(), !*expanded));
+                                    }
                                 }
-                            }
-                            VisibleRow::Leaf {
-                                indices,
-                                depth,
-                                label,
-                            } => {
-                                let indent = "  ".repeat(*depth);
-                                if ui
-                                    .add_enabled(
-                                        self.active.is_none(),
-                                        egui::Button::selectable(
-                                            self.selected.as_ref() == Some(indices),
-                                            format!("{indent}{label}"),
-                                        ),
-                                    )
-                                    .clicked()
-                                {
-                                    select = Some(indices.clone());
+                                VisibleRow::Leaf {
+                                    indices,
+                                    depth,
+                                    label,
+                                } => {
+                                    let indent = "  ".repeat(*depth);
+                                    if ui
+                                        .add_enabled(
+                                            self.active.is_none(),
+                                            egui::Button::selectable(
+                                                self.selected.as_ref() == Some(indices),
+                                                format!("{indent}{label}"),
+                                            )
+                                            .frame(false)
+                                            .truncate(),
+                                        )
+                                        .clicked()
+                                    {
+                                        select = Some(indices.clone());
+                                    }
                                 }
-                            }
-                            VisibleRow::LoadMore {
-                                parent,
-                                depth,
-                                shown,
-                                total,
-                            } => {
-                                let indent = "  ".repeat(*depth);
-                                if ui
-                                    .button(format!("{indent}Load more ({shown}/{total} shown)…"))
-                                    .clicked()
-                                {
-                                    load_more = Some(parent.clone());
+                                VisibleRow::LoadMore {
+                                    parent,
+                                    depth,
+                                    shown,
+                                    total,
+                                } => {
+                                    let indent = "  ".repeat(*depth);
+                                    if ui
+                                        .button(format!(
+                                            "{indent}Load more ({shown}/{total} shown)…"
+                                        ))
+                                        .clicked()
+                                    {
+                                        load_more = Some(parent.clone());
+                                    }
                                 }
                             }
                         }
-                    }
-                });
+                    },
+                );
             if let Some((parent, expand)) = toggle_expand {
                 if expand {
                     self.expand_block(parent);

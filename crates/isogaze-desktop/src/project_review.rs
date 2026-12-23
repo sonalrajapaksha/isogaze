@@ -1,9 +1,10 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use isogaze_core::project::{LoadedProject, PreviewProject, sha256_bytes};
 use isogaze_pipeline::{
-    AgentJournal, DesignDocument, JournalTail, OverrideStore, PipelineDocument, ProjectInspection,
-    Proposal, ProposalState, ProposalStore, design_inputs, inspect_project,
+    AgentJournal, DesignDocument, JournalTail, OverrideStore, PipelineDocument, ProjectEvidence,
+    ProjectInspection, Proposal, ProposalState, ProposalStore, design_inputs, inspect_project,
 };
 use isogaze_verify::{ReportError, VerificationReport};
 use serde_json::Value;
@@ -18,6 +19,7 @@ pub struct ReviewedProject {
     pub loaded: LoadedProject,
     pub digest: String,
     pub inspection: ProjectInspection,
+    pub evidence: Arc<ProjectEvidence>,
     pub report: Result<VerificationReport, String>,
     pub inputs: Result<Vec<InputParam>, String>,
 }
@@ -49,7 +51,7 @@ pub fn review_project(path: &Path) -> Result<ReviewedProject, String> {
     .map_err(|error| error.to_string());
     let directory = path.parent().unwrap_or(Path::new("."));
     let overrides = OverrideStore::of_project(&loaded.project, directory);
-    let inspection = inspect_project(
+    let (inspection, evidence) = inspect_project(
         &path,
         &loaded.project,
         report.as_ref().ok(),
@@ -61,6 +63,7 @@ pub fn review_project(path: &Path) -> Result<ReviewedProject, String> {
         loaded,
         digest,
         inspection,
+        evidence: Arc::new(evidence),
         report,
     })
 }
@@ -140,7 +143,7 @@ pub fn decide_proposal(
         EngineerDecision::Approve { reason } => {
             store.approve(proposal, engineer, reason.as_deref())
         }
-        EngineerDecision::Reject { reason } => store.reject(&proposal.id, engineer, reason),
+        EngineerDecision::Reject { reason } => store.reject(proposal, engineer, reason),
     }
     .map_err(|error| error.to_string())?;
     let state = match &decided.proposal.status {

@@ -81,6 +81,7 @@ impl ToolError {
             ProposalError::TooManyPending(_) => ErrorCode::BudgetRefused,
             ProposalError::ApprovalInProgress(_)
             | ProposalError::Interrupted { .. }
+            | ProposalError::Conflict { .. }
             | ProposalError::Abandoned { .. }
             | ProposalError::Damaged { .. }
             | ProposalError::Journal(_)

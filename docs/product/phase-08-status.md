@@ -4,7 +4,7 @@
 
 ## 08A
 
-08A adds `proposal_submit` and `proposal_status` for agents, and `isogaze proposal list`, `show`, `approve` and `reject` for engineers. The evidence comes from macOS arm64 with Docker Desktop.
+08A adds `proposal_submit` and `proposal_status` for agents, and `isogaze proposal list`, `show`, `approve`, `reject` and `resolve` for engineers. The evidence comes from macOS arm64 with Docker Desktop.
 
 ### B17 cases
 
@@ -12,7 +12,7 @@ The B17 tests in `phase08_proposals` drive the real server over stdio and the re
 
 | Case | Result |
 | --- | --- |
-| Approval, rejection and recovery called as tools, also when the scope names them | Refused and journaled |
+| Approval, rejection, recovery and resolution called as tools, also when the scope names them | Refused and journaled |
 | `case_write`, `mesh_generate` and `export_result` aimed at design inputs, proposal records, the stage store and reserved names, including links, `..` and changed letter case | Refused and journaled |
 | Extra fields, oversized values, values out of range, a command in a geometry value, a path in the `geometry` field | Refused and journaled |
 | Design input that links outside the project, lies outside it or is outside the readable roots | Refused and journaled |
@@ -24,7 +24,7 @@ One test makes 83 refused tool calls and finds 83 refusals in the journal.
 
 ### Interrupted approval
 
-Unit tests stop an approval after 0, 1, 2 and 3 of its three files. Recovery finishes each one once. They also edit each file before and after it was replaced, and check every row of the [recovery table](../agent/proposals.md#states-and-recovery). A CLI test makes one file unwritable. The approval is refused, no file changes, and the proposal stays pending.
+Unit tests stop an approval after 0, 1, 2 and 3 of its three files. Recovery finishes each one once. They also edit each file before and after it was replaced, put each file back, and check every row of the [recovery table](../agent/proposals.md#states-and-recovery). A CLI test makes one file unwritable. The approval is refused, no file changes, and the proposal stays pending.
 
 Six tests start the real `isogaze proposal approve` in a pseudo-terminal and kill it with SIGKILL. The test watches the project files to choose the moment, so the program has no test switch.
 
@@ -38,6 +38,8 @@ Six tests start the real `isogaze proposal approve` in a pseudo-terminal and kil
 | All three files replaced, final state not stored | `isogaze run` after an edit to one of them | Applied. The edit stays |
 
 Afterwards both proposals are readable, the journal holds one outcome, a replayed approval is refused, and a new decision can take the lock. SIGKILL stops the process, not the machine, so a power failure is not covered.
+
+One more test puts a file back after such a kill. The run, recovery and the next decision refuse, and `isogaze proposal resolve` continues with either version.
 
 ### Independent review
 
@@ -88,14 +90,21 @@ The desktop shows the pipeline status, the verification report, a comparison of 
 - The engineer override in effect is the one that the run used. The inspector reads it from the same place and with the same rules as `isogaze run`.
 - The report on the screen is the report of the verify stage.
 - No run is unfinished, and no approved proposal waits to be applied.
+- Nothing changed during the check, and no other program holds the project lock.
 
 Only `Current` shows a plain PASS. In every other case the panels name the earlier verdict and say that it is out of date, not confirmed or not checked. A project with a report and no pipeline is its own case.
+
+While a project is shown, the desktop compares it every 2 seconds and withdraws a result that is no longer proved. See [Desktop sessions, watching and quitting](../runtime/desktop-sessions.md).
 
 | Behavior | Test |
 | --- | --- |
 | Each proof is needed | `phase07_pipeline::a_result_is_current_only_with_proof_for_every_stage_and_the_shown_report` |
+| Every change that can end a result is noticed, and a run is noticed at its start and end | `project_evidence::tests` |
+| A result leaves the screen within 5 seconds of a change, also during a long job | `app::watching::tests` |
 | Only a current project draws a plain PASS | `app::tests::only_a_current_project_draws_a_plain_pass` |
 | Reasons, thresholds, evidence and limitations are drawn whole | `app::tests::a_report_is_drawn_whole` |
+| Text of a full beam report does not overlap and is not cut at four widths. The test fails on the layouts of `cf67abf`, `dffec16` and `58a33fc`. The overlapping report rows are in `dffec16` | `app::tests::a_whole_beam_report_has_no_overlapping_or_cut_text` |
+| The keyboard moves between proposals, and a confirmation does not carry over | `app::tests::the_keyboard_moves_between_several_proposals` |
 | A result reaches the comparison slot that asked for it | `comparison_panel::tests::a_result_reaches_the_slot_that_waits_for_it` |
 | Ambiguous inputs, different units and results that are not current are not compared | `comparison_panel::tests` |
 | An unreadable proposal record blocks decisions | `app::tests::an_unreadable_proposal_record_blocks_decisions` |
@@ -107,17 +116,25 @@ A worker thread takes `ProjectLock`, writes through `ManifestUpdate` and release
 | Situation | What the desktop does |
 | --- | --- |
 | Another program holds the lock | Names the process, keeps the edit open and offers to save again |
-| Another program changed the file after it was opened | Refuses to save. Offers to replace the file or to open it |
+| Another program changed the file after it was opened | Refuses to save. Offers to replace the file or to open it. A replacement covers only the version that was refused |
 | A change, an approval or a run was interrupted, or the project file is damaged | Says what was interrupted and offers recovery |
+| An input was edited while an approval was interrupted | Changes nothing. Shows both choices and the exact `isogaze proposal resolve` command, because a decision between versions needs a terminal |
+| A proposal record cannot be read | Names the file and blocks decisions and recovery of approvals |
+| Recovery stops part way | Says what is left and which steps are done |
 | An autosave from another session exists | Offers to open it as unsaved work or to delete it. Never overwrites it |
-| Unsaved work would be lost by opening, reopening or closing | Asks whether to save it, discard it or stay |
+| Unsaved work would be lost by opening, reopening, closing or quitting | Asks whether to save it, discard it or stay. Asks again if work was done while a dataset loaded |
+| The window is closed while a save, a decision, a recovery or an export runs | Says what it waits for, then closes. Stays open if it fails. Offers to close without waiting |
+| A job crashes | Reports it. The other jobs continue |
+| Another program keeps the autosave waiting | Says that the changes are not autosaved |
+| One project is viewed and another is reviewed | Shows the problems and the autosave of both, with their names |
 
 `phase08_desktop` kills a real process during repeated saves until one kill lands between the project file and its journal record. Every confirmed save is still there, and the next save succeeds. In the same file, a real CLI and the desktop write the same project in turn, and the journal shows no save based on a version that its writer had not opened.
 
 ### Limits
 
 - Autosave starts after a project has a file.
-- The desktop does not watch the project files. **Refresh** and **Check again** read them.
+- Quitting on macOS needs a check by hand. [Checks](../runtime/desktop-sessions.md#quitting-on-macos)
+- Discarding an autosaved version that is open leaves it on the screen until the project is opened again. The desktop says so.
 - The outline graph is not part of the project format, so it is not saved.
 - The displayed time is part of the project, so moving it counts as an unsaved change.
 
@@ -149,13 +166,13 @@ A worker thread takes `ProjectLock`, writes through `ManifestUpdate` and release
 
 | B11 fault / criterion | Status | What is covered / open | Proving test(s) |
 | --- | --- | --- | --- |
-| No committed edit loss | Met | CLI and MCP writers journal their changes. A command refuses to run while a journaled edit waits for recovery. Desktop saves use the same lock and journal | `phase08_recovery::*`, `phase08_durability::journal_checkpoint_replay_undo_and_corruption_recovery`, `phase08_desktop::a_desktop_killed_during_a_save_loses_no_confirmed_save` |
+| No committed edit loss | Met | CLI and MCP writers journal their changes. A command that writes the manifest, `save-project` included, refuses while a journaled edit waits for recovery. Desktop saves use the same lock and journal | `phase08_recovery::*`, `phase08_durability::journal_checkpoint_replay_undo_and_corruption_recovery`, `phase08_desktop::a_desktop_killed_during_a_save_loses_no_confirmed_save` |
 | Autosave interval <= 30 s during edits without replacing saved project | Met for a project that has a file | Core `AutosaveSession` and CLI `--status/--restore/--discard` tested; the desktop writes an autosave 15 seconds after an edit and retries every 5 seconds while the project is locked | `autosave::tests::autosave_respects_interval_and_never_overwrites_saved_manifest`, `phase08_durability::autosave_interval_and_non_destructive_restore` |
 | Kill `isogaze run` (`SIGKILL`) during mesh and during solve | Met | Mesh kill fires when `docker start` begins for gmsh; solve kill waits until OpenFOAM writes `Time = 5` to `solver.log` (active mid-solve computation) before `SIGKILL`. Both verify `unfinished-run`, orphan container removal, staging cleanup, and clean continuation (reusing mesh after solve kill) | `phase08_durability::real_sigkill_during_mesh_and_solve_cleans_containers_and_continues`, `stage_store::tests::active_staging_rejects_absolute_parent_symlink_and_unowned_dirs`, `stage_store::tests::staging_without_lock_file_is_never_treated_as_abandoned`, `stage_store::tests::failed_docker_removal_preserves_staging_dir_and_returns_error` |
 | Kill MCP client during a solve job | Partly met | The test closes the pipes of the server, which is what a dead client causes, but it does not kill a client process. `isogaze agent serve` exits, removes its container and staging directory, and writes no partial result | `phase08_durability::real_sigkill_of_mcp_client_and_mcp_server_during_solve` |
 | Kill MCP server (`SIGKILL`) during a solve job | Met | Sends `SIGKILL` to `isogaze agent serve` as `docker start` begins for `solve_run`; verifies no partial output, `project recover --staging-root` removes orphan container and staging dir, and manifest stays intact | `phase08_durability::real_sigkill_of_mcp_client_and_mcp_server_during_solve` |
 | Disk-full / write refusal | Partly met | `project checkpoint` under a 64 byte file size limit and in a read-only directory leaves the project unchanged and no temporary file. A journal that cannot be written stops `verify --project` before it changes the project. No test fills a real volume | `phase08_durability::disk_refusal_via_rlimit_fsize_and_readonly_dir_preserves_committed_project`, `phase08_recovery::a_failed_journal_write_is_reported` |
-| Truncated and corrupted journal | Met | A damaged final line is discarded and reported. A damaged earlier line is refused with an instruction. Safe-open still shows the project | `journal::tests::corrupt_middle_entry_is_rejected_while_corrupt_final_entry_is_discarded`, `phase08_recovery::a_damaged_journal_does_not_hide_the_project` |
+| Truncated and corrupted journal | Met | A damaged final line is discarded and reported. A recovered edit does not return or block a later run. A damaged earlier line is refused with an instruction. Safe-open still shows the project | `journal::tests::corrupt_middle_entry_is_rejected_while_corrupt_final_entry_is_discarded`, `phase08_recovery::a_damaged_journal_does_not_hide_the_project`, `a_recovered_edit_does_not_come_back_after_the_engineer_undoes_it`, `a_failed_run_after_a_settled_edit_does_not_block_the_project` |
 | Concurrent writer | Met | A second writer is refused with exit 6, or with an error result from an MCP tool. The desktop says which process holds the lock and keeps the edit open | `phase08_recovery::a_project_lock_survives_other_attempts_and_inspections_in_its_process`, `a_verification_tool_takes_the_project_lock_and_keeps_the_previous_project`, `phase08_proposals::decisions_relinks_and_recoveries_are_refused_during_a_run`, `phase08_desktop::the_desktop_and_the_cli_never_overwrite_each_other_unseen` |
 | Moved / changed input with selective stage invalidation | Met | Matching fingerprint invalidates 0 stages; changed `case` invalidates `case..verify` only; changed `geometry` invalidates all stages; refused without explicit `--accept-changed` | `phase08_durability::relink_requires_decision_on_content_change_and_invalidates_only_affected_stages` |
 | Malformed input and unsupported schema versions | Met | Typed error and exit code 3 on unsupported schema version | `project::tests::round_trips_valid_project_json_and_rejects_bad_schema_or_paths`, `phase08_durability::safe_open_runs_no_external_tools_and_keeps_readable_parts_usable` |
@@ -196,9 +213,9 @@ A review of `7cfab73` during the merge confirmed these defects. Each has a test 
 | High | `run`, `verify --project` and another relink dropped a relink that waited for recovery | Refused until `project recover` |
 | High | `project checkpoint` deleted an autosave with unsaved work | Kept, and reported as `autosave_kept` |
 | Medium | MCP tools stored reports without the lock and the journal | They use both |
-| Medium | A link to a project had its own lock and journal | Both follow the link |
+| Medium | A link to a project had its own lock and journal | Both follow the link. `save-project` and safe-open did so only after the [third review](#third-review) |
 | Medium | A damaged journal line made safe-open fail, and recovery ignored a lost project if the journal had no open edit | Safe-open shows the project. Recovery restores the last checkpoint and keeps a damaged file |
-| Medium | If Docker could not remove a container after a run, its staging directory and record were deleted, so nothing could find the container | Both stay for the next recovery |
+| Medium | If Docker could not remove a container after a run, its staging directory and record were deleted, so nothing could find the container | Both stay for the next recovery. A failed creation was fixed after the [third review](#third-review) |
 | Low | Relink suggested the journal files of the project as candidates, and a mistyped path created directories | Fixed |
 
 Known limit: a run does not journal its `unfinished-run` mark. If the manifest is lost or damaged after a killed run, recovery restores the version from before that run, with its earlier report. Run the project again to replace the report.
@@ -210,20 +227,38 @@ An approval changes the mesh request, the case and the geometry, but not the man
 | Situation | Result |
 | --- | --- |
 | Decision, relink or recovery during `isogaze run` | Refused with exit 6. The decision works after the run |
-| Approval at the same time as a relink or a recovery | Applied in full, or refused with no change |
+| Approval started close to a relink or a recovery | Applied in full, or refused with no change. The test varies the delay and does not require an overlap |
 | Approval killed at any of three moments, then `project safe-open` | The interrupted approval is shown and nothing changes |
 | The same, then `project recover` or `isogaze run` | Applied once |
 | The same, then `project relink` | The approval is finished first, then the input is compared |
-| Relink killed before the manifest changed, then an approval | Refused until `project recover`. The proposal is then stale |
+| Journal entry of a relink without its manifest change, then an approval | Refused until `project recover`. The proposal is then stale. The test writes the entry and kills no relink |
 | Relink to a geometry from before an approval | Needs `--accept-changed`, also when the stage store still holds that older geometry |
+
+### Third review
+
+A review of `6e131aa` found these defects. Each has a test that fails with the old behavior, with two exceptions. `proposal resolve` is new, so its tests have no earlier behavior to fail against. The test that `accept-mesh` holds no lock was not run against the old code.
+
+| Severity | Defect | Change |
+| --- | --- | --- |
+| High | A link named like a lock or journal file made Isogaze empty the linked file | One shared function opens every record and refuses links, hard links and other kinds of file |
+| High | A recovered edit stayed pending. It could replace newer work, or block the project after a failed run | Every settled edit gets a checkpoint |
+| Medium | Recovery of an approval overwrote a file that the engineer had put back, and edits on both sides had no way out | Recovery stops, keeps every version beside the input, and an engineer chooses with `proposal resolve` |
+| Medium | An unreadable proposal record was skipped, and the run used half-changed inputs | Runs, submissions, decisions and recovery stop and name it |
+| Medium | An approval could be reported as refused and applied later | The record is read again after a failed save |
+| Medium | A container record was deleted if `TMPDIR` had changed, and staging was deleted after a failed creation | The record names the temporary directory for comparison. Staging stays until Docker confirms the removal |
+| Medium | `save-project` and safe-open did not follow a link to the project, and `save-project` dropped a waiting edit | The path is resolved once, and `save-project` refuses |
+| Medium | `project recover` could fail without its report, and called a conflict `recovered` | Status `incomplete` or `conflict`, always with the report |
+| Low | A second damaged manifest replaced the first kept copy. A decomposed accent bypassed a reserved name. A kill during cleanup needed a manual deletion. A geometry relink changed the mode of the mesh request. A source relink and `accept-mesh` skipped an interrupted approval. `accept-mesh` held the project lock while it waited for the engineer | Fixed |
+
+Still open: a power failure, hard links on Windows, and an outside edit in the moment before a file is replaced. [Durable projects](../projects/persistence.md#recovery-and-locks) and [design proposals](../agent/proposals.md#states-and-recovery) describe them.
 
 ### B11 soak run
 
 - **Script**: `python3 tools/soak_b11.py --binary <path-to-isogaze> --duration <seconds>` (default `28800` s for 8 hours).
 - **8-hour soak**: Not done.
-- **10-minute soak** at `5f4abb7` with `--duration 600`, macOS arm64, debug binary, one project for the whole run:
-  - 3,563 cycles in 600.05 s without a failure. Each cycle makes a checkpoint, recovers a truncated journal, checks and discards an autosave, relinks a moved source and safe-opens the project twice.
-  - In 20 samples the journal stayed between 44,445 and 44,595 bytes and the project directory between 64,557 and 64,711 bytes. No temporary file was left. The largest Isogaze process used 14.4 MB.
+- **10-minute soak** at `b264b25` with `--duration 600`, macOS arm64, debug binary, one project for the whole run:
+  - 3,201 cycles in 600.1 s without a failure. Each cycle makes a checkpoint, recovers a truncated journal, checks and discards an autosave, relinks a moved source and safe-opens the project twice.
+  - In 20 samples the journal stayed between 44,445 and 44,563 bytes and the project directory between 64,557 and 64,679 bytes. No temporary file was left. The largest Isogaze process used 14.7 MB. Other test suites ran at the same time, so the cycle count is not a speed measurement.
   - Each command is its own process, so the run shows nothing about leaks in a long-lived process. The script counts only its own open files.
   - Not covered: 8 hours, solver runs inside the loop, and the desktop.
 

@@ -36,6 +36,10 @@ impl OverrideStore {
         }
     }
 
+    pub(crate) fn directory(&self) -> &Path {
+        &self.directory
+    }
+
     pub fn of_project(project: &PreviewProject, directory: &Path) -> Result<Self, String> {
         let agent_writable = project
             .extensions

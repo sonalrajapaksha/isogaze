@@ -1,5 +1,7 @@
 # Desktop workspace and screen specifications
 
+[Design system](design-system.md) · [Screen redesign and action inventory](screen-redesign.md) · [Design research](research.md)
+
 [Master §3](../archive/paraview-alternative-master-spec.md) · UX-01, UX-04, UX-05
 
 | Surface | Default structure | Interaction and state contract |

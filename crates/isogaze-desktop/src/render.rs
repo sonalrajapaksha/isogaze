@@ -7,7 +7,7 @@
 //! Quantitative picking reads the pixel's cell ID only and evaluates exact `f64` centroid and
 //! field values from the source [`Dataset`] (`docs/visualization/viewport.md`).
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use isogaze_core::{
     Association, Dataset, Field, VtkDtype, execution::ExecutionOutput, publication::GraphOutputs,
@@ -281,7 +281,7 @@ pub fn default_field_choice(dataset: &Dataset) -> Option<(Association, String)> 
 
 #[derive(Debug, Clone, Copy)]
 pub struct RenderTri {
-    pub p: [[f32; 3]; 3],
+    vertices: [usize; 3],
     pub normal: [f32; 3],
     pub color: [u8; 3],
     pub source_cell_id: u64,
@@ -295,8 +295,14 @@ pub struct RenderSegment {
 }
 
 #[derive(Debug, Clone, Copy)]
+struct RenderEdge {
+    vertices: [usize; 2],
+    color: [u8; 3],
+}
+
+#[derive(Debug, Clone, Copy)]
 pub struct RenderPoint {
-    pub p: [f32; 3],
+    vertex: usize,
     pub color: [u8; 3],
     pub source_cell_id: u64,
 }
@@ -316,7 +322,8 @@ pub struct RenderSnapshot {
     pub vector_display: VectorDisplay,
     pub colormap: ColorMap,
     pub triangles: Vec<RenderTri>,
-    pub edges: Vec<RenderSegment>,
+    vertices: Vec<[f32; 3]>,
+    edges: Vec<RenderEdge>,
     pub glyphs: Vec<RenderSegment>,
     pub overlay_edges: Vec<RenderSegment>,
     pub points: Vec<RenderPoint>,
@@ -374,6 +381,31 @@ impl RenderSnapshot {
             ]
         };
 
+        let mut preview_indices = HashMap::new();
+        let positions: Vec<_> = if stride == 1 {
+            dataset.points.iter().copied().map(to_rel).collect()
+        } else {
+            let mut sampled = Vec::new();
+            for cell in (0..cell_count).step_by(stride) {
+                let start = dataset.cells.offsets[..cell].last().copied().unwrap_or(0) as usize;
+                let end = dataset.cells.offsets[cell] as usize;
+                for &index in &dataset.cells.connectivity[start..end] {
+                    preview_indices.entry(index).or_insert_with(|| {
+                        let vertex = sampled.len();
+                        sampled.push(to_rel(dataset.points[index as usize]));
+                        vertex
+                    });
+                }
+            }
+            sampled
+        };
+        let position_index = |index: u64| {
+            if stride == 1 {
+                index as usize
+            } else {
+                preview_indices[&index]
+            }
+        };
         let mut triangles = Vec::new();
         let mut edges = Vec::new();
         let mut points = Vec::new();
@@ -396,56 +428,56 @@ impl RenderSnapshot {
                 _ => [155, 175, 198],
             };
 
-            let rel_v = |local_i: usize| -> [f32; 3] {
-                let pt_idx = verts[local_i] as usize;
-                to_rel(dataset.points[pt_idx])
-            };
+            let vertex = |local_i: usize| position_index(verts[local_i]);
 
             match cell_type {
                 1 => {
-                    let p0 = rel_v(0);
+                    let p0 = vertex(0);
                     points.push(RenderPoint {
-                        p: p0,
+                        vertex: p0,
                         color,
                         source_cell_id: cell_idx as u64,
                     });
                 }
                 3 | 4 => {
                     for seg in 0..verts.len().saturating_sub(1) {
-                        edges.push(RenderSegment {
-                            a: rel_v(seg),
-                            b: rel_v(seg + 1),
+                        edges.push(RenderEdge {
+                            vertices: [vertex(seg), vertex(seg + 1)],
                             color,
                         });
                     }
                 }
                 5 => {
-                    let (a, b, c) = (rel_v(0), rel_v(1), rel_v(2));
-                    push_tri(&mut triangles, &mut edges, a, b, c, color, cell_idx as u64);
+                    let (a, b, c) = (vertex(0), vertex(1), vertex(2));
+                    push_tri(
+                        &mut triangles,
+                        &mut edges,
+                        &positions,
+                        [a, b, c],
+                        (color, cell_idx as u64),
+                    );
                 }
                 9 => {
-                    let (a, b, c, d) = (rel_v(0), rel_v(1), rel_v(2), rel_v(3));
+                    let (a, b, c, d) = (vertex(0), vertex(1), vertex(2), vertex(3));
                     push_quad(
                         &mut triangles,
                         &mut edges,
+                        &positions,
                         [a, b, c, d],
-                        color,
-                        cell_idx as u64,
+                        (color, cell_idx as u64),
                     );
                 }
                 10 => {
                     // VTK_TETRA: 4 triangular faces
-                    let v = [rel_v(0), rel_v(1), rel_v(2), rel_v(3)];
+                    let v = [vertex(0), vertex(1), vertex(2), vertex(3)];
                     const TET_FACES: [[usize; 3]; 4] = [[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]];
                     for f in TET_FACES {
                         push_tri(
                             &mut triangles,
                             &mut edges,
-                            v[f[0]],
-                            v[f[1]],
-                            v[f[2]],
-                            color,
-                            cell_idx as u64,
+                            &positions,
+                            [v[f[0]], v[f[1]], v[f[2]]],
+                            (color, cell_idx as u64),
                         );
                     }
                 }
@@ -476,79 +508,80 @@ impl RenderSnapshot {
                         push_quad(
                             &mut triangles,
                             &mut edges,
+                            &positions,
                             [
-                                rel_v(face[0]),
-                                rel_v(face[1]),
-                                rel_v(face[2]),
-                                rel_v(face[3]),
+                                vertex(face[0]),
+                                vertex(face[1]),
+                                vertex(face[2]),
+                                vertex(face[3]),
                             ],
-                            face_color,
-                            cell_idx as u64,
+                            (face_color, cell_idx as u64),
                         );
                     }
                 }
                 13 => {
                     // VTK_WEDGE: 2 triangles + 3 quads
-                    let v = [rel_v(0), rel_v(1), rel_v(2), rel_v(3), rel_v(4), rel_v(5)];
+                    let v = [
+                        vertex(0),
+                        vertex(1),
+                        vertex(2),
+                        vertex(3),
+                        vertex(4),
+                        vertex(5),
+                    ];
                     push_tri(
                         &mut triangles,
                         &mut edges,
-                        v[0],
-                        v[1],
-                        v[2],
-                        color,
-                        cell_idx as u64,
+                        &positions,
+                        [v[0], v[1], v[2]],
+                        (color, cell_idx as u64),
                     );
                     push_tri(
                         &mut triangles,
                         &mut edges,
-                        v[3],
-                        v[5],
-                        v[4],
-                        color,
-                        cell_idx as u64,
+                        &positions,
+                        [v[3], v[5], v[4]],
+                        (color, cell_idx as u64),
                     );
                     push_quad(
                         &mut triangles,
                         &mut edges,
+                        &positions,
                         [v[0], v[3], v[4], v[1]],
-                        color,
-                        cell_idx as u64,
+                        (color, cell_idx as u64),
                     );
                     push_quad(
                         &mut triangles,
                         &mut edges,
+                        &positions,
                         [v[1], v[4], v[5], v[2]],
-                        color,
-                        cell_idx as u64,
+                        (color, cell_idx as u64),
                     );
                     push_quad(
                         &mut triangles,
                         &mut edges,
+                        &positions,
                         [v[2], v[5], v[3], v[0]],
-                        color,
-                        cell_idx as u64,
+                        (color, cell_idx as u64),
                     );
                 }
                 14 => {
                     // VTK_PYRAMID: 1 quad base + 4 triangular sides
-                    let v = [rel_v(0), rel_v(1), rel_v(2), rel_v(3), rel_v(4)];
+                    let v = [vertex(0), vertex(1), vertex(2), vertex(3), vertex(4)];
                     push_quad(
                         &mut triangles,
                         &mut edges,
+                        &positions,
                         [v[0], v[3], v[2], v[1]],
-                        color,
-                        cell_idx as u64,
+                        (color, cell_idx as u64),
                     );
                     for side in [[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]] {
                         push_tri(
                             &mut triangles,
                             &mut edges,
-                            v[side[0]],
-                            v[side[1]],
-                            v[side[2]],
-                            color,
-                            cell_idx as u64,
+                            &positions,
+                            [v[side[0]], v[side[1]], v[side[2]]],
+                            (color, cell_idx as u64),
                         );
                     }
                 }
@@ -556,7 +589,7 @@ impl RenderSnapshot {
             }
             for &pt_idx in verts {
                 points.push(RenderPoint {
-                    p: to_rel(dataset.points[pt_idx as usize]),
+                    vertex: position_index(pt_idx),
                     color,
                     source_cell_id: cell_idx as u64,
                 });
@@ -649,8 +682,9 @@ impl RenderSnapshot {
         }
 
         let estimated_bytes = triangles.len() * std::mem::size_of::<RenderTri>()
-            + (edges.len() + glyphs.len() + overlay_edges.len())
-                * std::mem::size_of::<RenderSegment>()
+            + positions.len() * std::mem::size_of::<[f32; 3]>()
+            + edges.len() * std::mem::size_of::<RenderEdge>()
+            + (glyphs.len() + overlay_edges.len()) * std::mem::size_of::<RenderSegment>()
             + points.len() * std::mem::size_of::<RenderPoint>();
 
         Arc::new(Self {
@@ -666,6 +700,7 @@ impl RenderSnapshot {
             vector_display,
             colormap,
             triangles,
+            vertices: positions,
             edges,
             glyphs,
             overlay_edges,
@@ -759,80 +794,48 @@ fn cell_centroid_f64(dataset: &Dataset, cell_idx: usize) -> [f64; 3] {
     [sum[0] * inv, sum[1] * inv, sum[2] * inv]
 }
 
-fn push_tri(
-    tris: &mut Vec<RenderTri>,
-    edges: &mut Vec<RenderSegment>,
-    a: [f32; 3],
-    b: [f32; 3],
-    c: [f32; 3],
-    color: [u8; 3],
-    source_cell_id: u64,
-) {
-    let normal = tri_normal(a, b, c);
-    tris.push(RenderTri {
-        p: [a, b, c],
-        normal,
+fn shaded_triangle(
+    positions: &[[f32; 3]],
+    vertices: [usize; 3],
+    (color, source_cell_id): ([u8; 3], u64),
+) -> RenderTri {
+    let [a, b, c] = vertices.map(|vertex| positions[vertex]);
+    RenderTri {
+        vertices,
+        normal: tri_normal(a, b, c),
         color,
         source_cell_id,
-    });
-    let edge_color = [32, 38, 48];
-    edges.push(RenderSegment {
-        a,
-        b,
-        color: edge_color,
-    });
-    edges.push(RenderSegment {
-        a: b,
-        b: c,
-        color: edge_color,
-    });
-    edges.push(RenderSegment {
-        a: c,
-        b: a,
-        color: edge_color,
-    });
+    }
+}
+
+fn push_tri(
+    triangles: &mut Vec<RenderTri>,
+    edges: &mut Vec<RenderEdge>,
+    positions: &[[f32; 3]],
+    [a, b, c]: [usize; 3],
+    material: ([u8; 3], u64),
+) {
+    triangles.push(shaded_triangle(positions, [a, b, c], material));
+    edges.extend([[a, b], [b, c], [c, a]].map(mesh_edge));
 }
 
 fn push_quad(
-    tris: &mut Vec<RenderTri>,
-    edges: &mut Vec<RenderSegment>,
-    q: [[f32; 3]; 4],
-    color: [u8; 3],
-    source_cell_id: u64,
+    triangles: &mut Vec<RenderTri>,
+    edges: &mut Vec<RenderEdge>,
+    positions: &[[f32; 3]],
+    [a, b, c, d]: [usize; 4],
+    material: ([u8; 3], u64),
 ) {
-    tris.push(RenderTri {
-        p: [q[0], q[1], q[2]],
-        normal: tri_normal(q[0], q[1], q[2]),
-        color,
-        source_cell_id,
-    });
-    tris.push(RenderTri {
-        p: [q[0], q[2], q[3]],
-        normal: tri_normal(q[0], q[2], q[3]),
-        color,
-        source_cell_id,
-    });
-    let edge_color = [32, 38, 48];
-    edges.push(RenderSegment {
-        a: q[0],
-        b: q[1],
-        color: edge_color,
-    });
-    edges.push(RenderSegment {
-        a: q[1],
-        b: q[2],
-        color: edge_color,
-    });
-    edges.push(RenderSegment {
-        a: q[2],
-        b: q[3],
-        color: edge_color,
-    });
-    edges.push(RenderSegment {
-        a: q[3],
-        b: q[0],
-        color: edge_color,
-    });
+    triangles.push(shaded_triangle(positions, [a, b, c], material));
+    triangles.push(shaded_triangle(positions, [a, c, d], material));
+    edges.extend([[a, b], [b, c], [c, d], [d, a]].map(mesh_edge));
+}
+
+fn mesh_edge(vertices: [usize; 2]) -> RenderEdge {
+    RenderEdge {
+        vertices,
+        color: [32, 38, 48],
+    }
 }
 
 /// Maps `val` into `[min, max]` with perceptually ordered color stops; NaN/Inf render magenta.
@@ -896,12 +899,17 @@ pub struct PickResult {
 }
 
 /// CPU Z-buffered framebuffer + cell-ID pick buffer uploaded as a `wgpu` texture in `eframe`.
+const NO_PICK: u32 = u32::MAX;
+
 pub struct Framebuffer {
     pub width: usize,
     pub height: usize,
     pub rgb: Vec<u8>,
     pub depth: Vec<f32>,
-    pub pick_cell_id: Vec<Option<u64>>,
+    pick_index: Vec<u32>,
+    projected: Vec<Option<[f32; 3]>>,
+    #[cfg(test)]
+    legacy_picks: Option<Vec<Option<u64>>>,
     pub rasterized_pixels: usize,
 }
 
@@ -913,8 +921,24 @@ impl Framebuffer {
             height,
             rgb: vec![0; count * 3],
             depth: vec![f32::INFINITY; count],
-            pick_cell_id: vec![None; count],
+            pick_index: vec![NO_PICK; count],
+            projected: Vec::new(),
+            #[cfg(test)]
+            legacy_picks: None,
             rasterized_pixels: 0,
+        }
+    }
+
+    pub(crate) fn resize(&mut self, width: usize, height: usize) {
+        let pixels = width * height;
+        self.width = width;
+        self.height = height;
+        self.rgb.resize(3 * pixels, 0);
+        self.depth.resize(pixels, f32::INFINITY);
+        self.pick_index.resize(pixels, NO_PICK);
+        #[cfg(test)]
+        if let Some(legacy) = &mut self.legacy_picks {
+            legacy.resize(pixels, None);
         }
     }
 
@@ -925,7 +949,11 @@ impl Framebuffer {
             px[2] = bg[2];
         }
         self.depth.fill(f32::INFINITY);
-        self.pick_cell_id.fill(None);
+        self.pick_index.fill(NO_PICK);
+        #[cfg(test)]
+        if let Some(legacy) = &mut self.legacy_picks {
+            legacy.fill(None);
+        }
         self.rasterized_pixels = 0;
     }
 
@@ -934,8 +962,27 @@ impl Framebuffer {
         if x >= self.width || y >= self.height {
             return None;
         }
-        let cell_id = self.pick_cell_id[y * self.width + x]?;
-        let cell_idx = cell_id as usize;
+        let cell_id = self.source_cell_at(snapshot, y * self.width + x)?;
+        Self::pick_cell(snapshot, cell_id)
+    }
+
+    fn source_cell_at(&self, snapshot: &RenderSnapshot, pixel: usize) -> Option<u64> {
+        let index = self.pick_index[pixel];
+        if index == NO_PICK {
+            return None;
+        }
+        let index = index as usize;
+        if let Some(triangle) = snapshot.triangles.get(index) {
+            return Some(triangle.source_cell_id);
+        }
+        snapshot
+            .points
+            .get(index - snapshot.triangles.len())
+            .map(|point| point.source_cell_id)
+    }
+
+    fn pick_cell(snapshot: &RenderSnapshot, cell_id: u64) -> Option<PickResult> {
+        let cell_idx = usize::try_from(cell_id).ok()?;
         if cell_idx >= snapshot.dataset.cells.types.len() {
             return None;
         }
@@ -1031,7 +1078,27 @@ pub fn render_snapshot(
     representation: RepresentationMode,
     fb: &mut Framebuffer,
 ) {
-    fb.clear([18, 22, 28]);
+    render_on_background(snapshot, cam, representation, fb, [18, 22, 28], false);
+}
+
+pub(crate) fn render_on_background(
+    snapshot: &RenderSnapshot,
+    cam: &Camera,
+    representation: RepresentationMode,
+    fb: &mut Framebuffer,
+    background: [u8; 3],
+    moving: bool,
+) {
+    fb.clear(background);
+    let light_canvas = background.iter().all(|channel| *channel >= 128);
+    if snapshot
+        .triangles
+        .len()
+        .saturating_add(snapshot.points.len())
+        >= NO_PICK as usize
+    {
+        return;
+    }
 
     let eye = [
         cam.distance * cam.pitch.cos() * cam.yaw.cos(),
@@ -1066,33 +1133,47 @@ pub fn render_snapshot(
         Some([sx, sy, cz])
     };
 
+    fb.projected.clear();
+    fb.projected
+        .extend(snapshot.vertices.iter().copied().map(project));
+
     if matches!(
         representation,
         RepresentationMode::Surface | RepresentationMode::SurfaceWithEdges
     ) {
-        for tri in &snapshot.triangles {
-            let (Some(s0), Some(s1), Some(s2)) =
-                (project(tri.p[0]), project(tri.p[1]), project(tri.p[2]))
+        for (primitive, tri) in snapshot.triangles.iter().enumerate() {
+            let [Some(s0), Some(s1), Some(s2)] = tri.vertices.map(|vertex| fb.projected[vertex])
             else {
                 continue;
             };
+            let min_x_f = (s0[0].min(s1[0]).min(s2[0]) - 0.5).ceil().max(0.0);
+            let max_x_f = (s0[0].max(s1[0]).max(s2[0]) - 0.5).floor().min(w_f - 1.0);
+            let min_y_f = (s0[1].min(s1[1]).min(s2[1]) - 0.5).ceil().max(0.0);
+            let max_y_f = (s0[1].max(s1[1]).max(s2[1]) - 0.5).floor().min(h_f - 1.0);
+            if min_x_f > max_x_f || min_y_f > max_y_f {
+                continue;
+            }
             let area = edge(s0, s1, s2[0], s2[1]);
             if area.abs() < 1e-4 {
                 continue;
             }
-            let inv_area = 1.0 / area;
-
-            let min_x_f = s0[0].min(s1[0]).min(s2[0]);
-            let max_x_f = s0[0].max(s1[0]).max(s2[0]);
-            let min_y_f = s0[1].min(s1[1]).min(s2[1]);
-            let max_y_f = s0[1].max(s1[1]).max(s2[1]);
-            if max_x_f < 0.0 || min_x_f >= w_f || max_y_f < 0.0 || min_y_f >= h_f {
+            if moving
+                && cam.distance > snapshot.radius
+                && area < 0.0
+                && matches!(
+                    snapshot
+                        .dataset
+                        .cells
+                        .types
+                        .get(tri.source_cell_id as usize),
+                    Some(10 | 12 | 14)
+                )
+            {
                 continue;
             }
-            let min_x = min_x_f.floor().max(0.0) as usize;
-            let max_x = max_x_f.ceil().min(w_f - 1.0) as usize;
-            let min_y = min_y_f.floor().max(0.0) as usize;
-            let max_y = max_y_f.ceil().min(h_f - 1.0) as usize;
+            let inv_area = 1.0 / area;
+            let (min_x, max_x) = (min_x_f as usize, max_x_f as usize);
+            let (min_y, max_y) = (min_y_f as usize, max_y_f as usize);
 
             let diffuse = dot3(tri.normal, light_dir).abs();
             let shade = 0.38 + 0.62 * diffuse;
@@ -1117,7 +1198,11 @@ pub fn render_snapshot(
                                 fb.rasterized_pixels += 1;
                             }
                             fb.depth[idx] = z;
-                            fb.pick_cell_id[idx] = Some(tri.source_cell_id);
+                            fb.pick_index[idx] = primitive as u32;
+                            #[cfg(test)]
+                            if let Some(legacy) = &mut fb.legacy_picks {
+                                legacy[idx] = Some(tri.source_cell_id);
+                            }
                             let off = idx * 3;
                             fb.rgb[off] = shaded[0];
                             fb.rgb[off + 1] = shaded[1];
@@ -1134,21 +1219,33 @@ pub fn render_snapshot(
         RepresentationMode::SurfaceWithEdges | RepresentationMode::Wireframe
     ) {
         let wire_override = if representation == RepresentationMode::Wireframe {
-            Some([180, 210, 240])
+            Some(if light_canvas {
+                [64, 73, 82]
+            } else {
+                [180, 210, 240]
+            })
         } else {
             None
         };
         for seg in &snapshot.edges {
-            if let (Some(a), Some(b)) = (project(seg.a), project(seg.b)) {
-                draw_line(fb, a, b, wire_override.unwrap_or(seg.color), -0.005);
+            if let [Some(a), Some(b)] = seg.vertices.map(|vertex| fb.projected[vertex]) {
+                let screen_span = (a[0] - b[0]).abs().max((a[1] - b[1]).abs());
+                if moving
+                    && representation == RepresentationMode::SurfaceWithEdges
+                    && screen_span < 1.0
+                {
+                    continue;
+                }
+                let face_offset = ((a[2] - b[2]).abs() / screen_span.max(1.0) * 0.75).max(0.0001);
+                draw_line(fb, a, b, wire_override.unwrap_or(seg.color), -face_offset);
             }
         }
     }
 
     if representation == RepresentationMode::Points || snapshot.triangles.is_empty() {
-        for pt in &snapshot.points {
-            if let Some(s) = project(pt.p) {
-                draw_point(fb, s, pt.color, pt.source_cell_id);
+        for (primitive, pt) in snapshot.points.iter().enumerate() {
+            if let Some(s) = fb.projected[pt.vertex] {
+                draw_point(fb, s, pt, (snapshot.triangles.len() + primitive) as u32);
             }
         }
     }
@@ -1166,7 +1263,12 @@ pub fn render_snapshot(
         }
     }
 
-    draw_axes_triad(fb, right, up);
+    if fb.width >= 80 && fb.height >= 80 {
+        let (origin, axes) = axis_markers(cam, fb.width, fb.height, light_canvas);
+        for (end, color) in axes {
+            draw_line(fb, origin, end, color, -1000.0);
+        }
+    }
 }
 
 fn draw_line(fb: &mut Framebuffer, a: [f32; 3], b: [f32; 3], color: [u8; 3], z_bias: f32) {
@@ -1199,7 +1301,7 @@ fn draw_line(fb: &mut Framebuffer, a: [f32; 3], b: [f32; 3], color: [u8; 3], z_b
     }
 }
 
-fn draw_point(fb: &mut Framebuffer, s: [f32; 3], color: [u8; 3], cell_id: u64) {
+fn draw_point(fb: &mut Framebuffer, s: [f32; 3], point: &RenderPoint, primitive: u32) {
     let cx = s[0].round() as isize;
     let cy = s[1].round() as isize;
     for dy in -2..=2 {
@@ -1215,11 +1317,15 @@ fn draw_point(fb: &mut Framebuffer, s: [f32; 3], color: [u8; 3], cell_id: u64) {
                     fb.rasterized_pixels += 1;
                 }
                 fb.depth[idx] = s[2];
-                fb.pick_cell_id[idx] = Some(cell_id);
+                fb.pick_index[idx] = primitive;
+                #[cfg(test)]
+                if let Some(legacy) = &mut fb.legacy_picks {
+                    legacy[idx] = Some(point.source_cell_id);
+                }
                 let off = idx * 3;
-                fb.rgb[off] = color[0];
-                fb.rgb[off + 1] = color[1];
-                fb.rgb[off + 2] = color[2];
+                fb.rgb[off] = point.color[0];
+                fb.rgb[off + 1] = point.color[1];
+                fb.rgb[off + 2] = point.color[2];
             }
         }
     }
@@ -1242,22 +1348,44 @@ fn draw_point_marker(fb: &mut Framebuffer, s: [f32; 3], color: [u8; 3]) {
     }
 }
 
-fn draw_axes_triad(fb: &mut Framebuffer, right: [f32; 3], up: [f32; 3]) {
-    if fb.width < 80 || fb.height < 80 {
-        return;
-    }
-    let origin = [36.0_f32, (fb.height - 36) as f32, 0.0];
-    let len = 24.0_f32;
-    let axes = [
-        ([1.0, 0.0, 0.0], [235, 85, 85]),
-        ([0.0, 1.0, 0.0], [95, 220, 110]),
-        ([0.0, 0.0, 1.0], [95, 155, 245]),
+type AxisEndpoint = ([f32; 3], [u8; 3]);
+
+pub(crate) fn axis_markers(
+    camera: &Camera,
+    width: usize,
+    height: usize,
+    light_canvas: bool,
+) -> ([f32; 3], [AxisEndpoint; 3]) {
+    let eye = [
+        camera.distance * camera.pitch.cos() * camera.yaw.cos(),
+        camera.distance * camera.pitch.cos() * camera.yaw.sin(),
+        camera.distance * camera.pitch.sin(),
     ];
-    for (axis, color) in axes {
-        let sx = origin[0] + dot3(axis, right) * len;
-        let sy = origin[1] - dot3(axis, up) * len;
-        draw_line(fb, origin, [sx, sy, 0.0], color, -1000.0);
-    }
+    let forward = norm3([-eye[0], -eye[1], -eye[2]]);
+    let right = norm3(cross3(forward, [0.0, 0.0, 1.0]));
+    let up = cross3(right, forward);
+    let scale = (width as f32 / 1000.0).clamp(1.0, 2.0);
+    let inset = (28.0 * scale) as usize;
+    let origin = [inset as f32, height.saturating_sub(inset) as f32, 0.0];
+    let len = 23.0 * scale;
+    let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let colors = if light_canvas {
+        [[148, 42, 39], [39, 104, 61], [34, 80, 149]]
+    } else {
+        [[235, 85, 85], [95, 220, 110], [95, 155, 245]]
+    };
+    let endpoints = std::array::from_fn(|index| {
+        let direction = axes[index];
+        (
+            [
+                origin[0] + dot3(direction, right) * len,
+                origin[1] - dot3(direction, up) * len,
+                0.0,
+            ],
+            colors[index],
+        )
+    });
+    (origin, endpoints)
 }
 
 fn sub3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
@@ -1354,6 +1482,121 @@ mod tests {
         let pick_v = fb.pick(&snap_velocity, 160, 120).expect("center hit");
         assert_eq!(pick_v.field_name.as_deref(), Some("velocity"));
         assert!(pick_v.vector_value_f64.is_some());
+    }
+
+    #[test]
+    fn moving_surface_keeps_the_visible_faces_and_exact_source_ids() {
+        let dataset = Arc::new(parse_vtu_ascii(F_CUBE, 1).unwrap());
+        let snapshot = RenderSnapshot::build(
+            dataset,
+            None,
+            1,
+            RenderQuality::Exact,
+            Some((Association::Point, "pressure".into())),
+            VectorDisplay::Magnitude,
+            ColorMap::Viridis,
+            false,
+        );
+        let mut camera = Camera::default();
+        camera.reset_to_bounds(snapshot.radius);
+        let mut exact = Framebuffer::new(240, 160);
+        let mut moving = Framebuffer::new(240, 160);
+        for _ in 0..8 {
+            render_snapshot(&snapshot, &camera, RepresentationMode::Surface, &mut exact);
+            render_on_background(
+                &snapshot,
+                &camera,
+                RepresentationMode::Surface,
+                &mut moving,
+                [18, 22, 28],
+                true,
+            );
+            assert_eq!(exact.rgb, moving.rgb);
+            assert_eq!(exact.pick_index, moving.pick_index);
+            camera.orbit(0.45, 0.05);
+        }
+    }
+
+    #[test]
+    fn mesh_edge_pixels_are_continuous_and_nearer_surfaces_occlude_them() {
+        let mut fb = Framebuffer::new(32, 8);
+        let color = [17, 23, 29];
+        for y in 0..fb.height {
+            for x in 0..fb.width {
+                let z = 3.0 + (x as f32 + 0.5) * 0.01;
+                fb.depth[y * fb.width + x] = if (14..20).contains(&x) { z - 0.5 } else { z };
+            }
+        }
+        draw_line(&mut fb, [1.0, 4.0, 3.01], [30.0, 4.0, 3.30], color, -0.0075);
+        for x in 1..=30 {
+            let offset = (4 * fb.width + x) * 3;
+            assert_eq!(fb.rgb[offset..offset + 3] == color, !(14..20).contains(&x));
+        }
+    }
+
+    #[test]
+    fn compact_picking_matches_legacy_for_every_pixel_and_keeps_wide_ids() {
+        let wide_id = u64::from(u32::MAX) + 17;
+        let mut fb = Framebuffer::new(560, 400);
+        fb.legacy_picks = Some(vec![None; fb.width * fb.height]);
+        for fixture in [F_MESH, F_CUBE] {
+            for (field, glyphs, representation, wide_ids) in [
+                (
+                    "pressure",
+                    false,
+                    RepresentationMode::SurfaceWithEdges,
+                    false,
+                ),
+                (
+                    "velocity",
+                    true,
+                    RepresentationMode::SurfaceWithEdges,
+                    false,
+                ),
+                ("velocity", true, RepresentationMode::Points, false),
+                ("pressure", false, RepresentationMode::Surface, true),
+                ("pressure", false, RepresentationMode::Points, true),
+            ] {
+                let dataset = Arc::new(parse_vtu_ascii(fixture, 1).unwrap());
+                let mut snapshot = RenderSnapshot::build(
+                    dataset,
+                    None,
+                    1,
+                    RenderQuality::Exact,
+                    Some((Association::Point, field.into())),
+                    VectorDisplay::Magnitude,
+                    ColorMap::Viridis,
+                    glyphs,
+                );
+                if wide_ids {
+                    let snapshot = Arc::make_mut(&mut snapshot);
+                    for triangle in &mut snapshot.triangles {
+                        triangle.source_cell_id = wide_id;
+                    }
+                    for point in &mut snapshot.points {
+                        point.source_cell_id = wide_id;
+                    }
+                }
+                let mut camera = Camera::default();
+                camera.reset_to_bounds(snapshot.radius);
+                render_snapshot(&snapshot, &camera, representation, &mut fb);
+                let legacy = fb.legacy_picks.as_ref().unwrap();
+                assert!(
+                    legacy
+                        .iter()
+                        .flatten()
+                        .any(|&id| !wide_ids || id == wide_id)
+                );
+                for (pixel, &expected) in legacy.iter().enumerate() {
+                    assert_eq!(fb.source_cell_at(&snapshot, pixel), expected);
+                    if expected.is_some() {
+                        let old = expected.and_then(|id| Framebuffer::pick_cell(&snapshot, id));
+                        let new = fb.pick(&snapshot, pixel % fb.width, pixel / fb.width);
+                        assert_eq!(new, old);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

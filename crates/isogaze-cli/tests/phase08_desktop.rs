@@ -11,6 +11,7 @@ use isogaze_desktop::{
         AutosaveRefusal, Draft, ProjectFile, SaveError, SaveRequest, SavedProject, inspect_health,
     },
     project_review::{ReviewedProject, review_project},
+    session::Arrival,
 };
 use std::{
     fs::{self, OpenOptions},
@@ -94,12 +95,13 @@ fn file(reviewed: &ReviewedProject) -> ProjectFile {
 fn finished(jobs: &mut JobManager) -> JobEvent {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        let event = jobs
-            .poll_events()
-            .into_iter()
-            .find(|event| !matches!(event, JobEvent::Stage { .. }));
-        if let Some(event) = event {
-            return event;
+        if let Some(arrival) = jobs.next_event() {
+            let (Arrival::Current(event) | Arrival::Opening(event) | Arrival::Late(event)) =
+                arrival;
+            if !matches!(event, JobEvent::Stage { .. }) {
+                return event;
+            }
+            continue;
         }
         assert!(Instant::now() < deadline, "the desktop job did not finish");
         std::thread::sleep(Duration::from_micros(200));
@@ -115,7 +117,7 @@ fn desktop_save(
         path: opened.path.clone(),
         draft,
         opened: Some(opened),
-        replace: false,
+        replace: None,
     })
     .unwrap();
     match finished(jobs) {
@@ -159,7 +161,7 @@ fn the_desktop_and_the_cli_never_overwrite_each_other_unseen() {
                     from_desktop.push((name, reviewed.digest));
                     std::thread::sleep(Duration::from_millis(10));
                 }
-                Err(SaveError::Locked { .. } | SaveError::ChangedOnDisk) => refused += 1,
+                Err(SaveError::Locked { .. } | SaveError::ChangedOnDisk { .. }) => refused += 1,
                 Err(error) => panic!("{error}"),
             }
         }

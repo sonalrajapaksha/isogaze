@@ -25,6 +25,7 @@ pub mod recipe;
 pub mod relink;
 pub mod resources;
 pub mod safe_open;
+pub mod sidecar;
 pub mod synthetic;
 pub mod vtk_bounds;
 pub mod vtk_multiblock;

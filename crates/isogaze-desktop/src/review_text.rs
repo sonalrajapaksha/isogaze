@@ -13,6 +13,16 @@ pub enum Tone {
 }
 
 impl Tone {
+    pub fn color_for(self, ui: &eframe::egui::Ui) -> Color32 {
+        let palette = crate::design::Palette::for_ui(ui);
+        match self {
+            Self::Good => palette.pass,
+            Self::Caution => palette.accent,
+            Self::Bad => palette.fault,
+            Self::Info | Self::Neutral => palette.secondary,
+        }
+    }
+
     pub fn color(self) -> Color32 {
         match self {
             Self::Good => Color32::from_rgb(95, 200, 130),
@@ -64,7 +74,7 @@ pub fn currency_notice(currency: &ResultCurrency) -> Option<Status> {
         ResultCurrency::Current => return None,
         ResultCurrency::OutOfDate(reason) => format!(
             "[OUT OF DATE] {}. These results are from an earlier run.",
-            clean(reason)
+            capitalize_reason(reason)
         ),
         ResultCurrency::Unknown(reason) => format!(
             "[NOT CONFIRMED] {}. Isogaze cannot tell whether these results match the project.",
@@ -76,6 +86,14 @@ pub fn currency_notice(currency: &ResultCurrency) -> Option<Status> {
         }
     };
     Some(Status::new(text, Tone::Caution))
+}
+
+pub(crate) fn capitalize_reason(reason: &str) -> String {
+    let reason = clean(reason);
+    let mut chars = reason.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
 }
 
 pub fn stage_status(state: &StageInspectionState, currency: &ResultCurrency) -> Status {
@@ -120,6 +138,80 @@ pub fn number(value: f64) -> String {
     }
 }
 
+pub fn readable_name(key: &str) -> String {
+    let key = key.rsplit('.').next().unwrap_or(key);
+    let spaced = key.replace(['_', '-'], " ");
+    let mut chars = spaced.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
+
+pub fn readable_parameter(key: &str, unit: Option<&str>) -> String {
+    let clean_key = clean(key);
+    let suffix = unit.filter(|unit| !unit.is_empty()).map(|unit| {
+        unit.to_ascii_lowercase()
+            .replace('/', "_")
+            .replace('²', "2")
+            .replace('³', "3")
+    });
+    let key = suffix
+        .as_deref()
+        .and_then(|unit| clean_key.strip_suffix(&format!("_{unit}")))
+        .unwrap_or(&clean_key);
+    readable_name(key)
+}
+
+pub fn parameter_identity(document: &str, key: &str, unit: Option<&str>) -> String {
+    format!(
+        "{}\n{} · {}",
+        readable_parameter(key, unit),
+        clean(document),
+        clean(key)
+    )
+}
+
+pub fn evidence_identity(key: &str) -> String {
+    if key.contains('.') {
+        format!("{} · {}", readable_name(key), clean(key))
+    } else {
+        readable_name(key)
+    }
+}
+
+pub fn compact_number(value: f64, limits: &[f64]) -> String {
+    if !value.is_finite() {
+        return number(value);
+    }
+    for precision in 5..=16 {
+        let rounded = format!("{value:.precision$e}")
+            .parse::<f64>()
+            .unwrap_or(value);
+        if limits
+            .iter()
+            .all(|limit| value.partial_cmp(limit) == rounded.partial_cmp(limit))
+        {
+            return number(rounded);
+        }
+    }
+    number(value)
+}
+
+pub fn short_verdict(verdict: Verdict, currency: &ResultCurrency) -> String {
+    let word = match verdict {
+        Verdict::Pass => "pass",
+        Verdict::Warn => "warning",
+        Verdict::Fail => "fail",
+        Verdict::NotApplicable => "not applicable",
+    };
+    match currency {
+        ResultCurrency::Current => word.to_uppercase(),
+        ResultCurrency::OutOfDate(_) => format!("Earlier: {word}"),
+        ResultCurrency::Unknown(_) => format!("Unconfirmed: {word}"),
+        ResultCurrency::NoPipeline => format!("Stored: {word}"),
+    }
+}
+
 pub fn difference(value: f64) -> String {
     let rounded = format!("{value:.5e}").parse().unwrap_or(value);
     let sign = if value > 0.0 { "+" } else { "" };
@@ -157,6 +249,22 @@ pub fn json_text(value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rounding_preserves_which_side_of_each_limit_a_measurement_is_on() {
+        for (value, limits) in [
+            (0.0009999999999999992, vec![0.001]),
+            (1.000000000001, vec![1.0, 2.0]),
+            (-0.9999999999, vec![-1.0]),
+            (0.001, vec![0.001]),
+        ] {
+            let displayed = compact_number(value, &limits).parse::<f64>().unwrap();
+            for limit in limits {
+                assert_eq!(value.partial_cmp(&limit), displayed.partial_cmp(&limit));
+            }
+        }
+        assert_eq!(compact_number(9.999999999999992e-4, &[2.0]), "0.001");
+    }
 
     #[test]
     fn only_a_current_result_shows_a_plain_verdict() {

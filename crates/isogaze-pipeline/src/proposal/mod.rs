@@ -1,9 +1,11 @@
+mod conflict;
 mod design;
 mod error;
 mod parameter;
 mod store;
 
 use crate::engineer_override::alters_display;
+pub use conflict::{ApprovalConflict, ConflictInput, InputState, KeptVersion};
 pub use error::ProposalError;
 pub use parameter::{ChangeRequest, DesignParameter, DesignValue, ParameterValue, ProposedChange};
 use schemars::JsonSchema;

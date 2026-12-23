@@ -1,26 +1,34 @@
 use super::*;
-use crate::notices::{Notice, NoticeAction, health_notices, save_notice};
+use crate::comparison_panel::shown_paths;
+use crate::notices::{
+    Notice, NoticeAction, closing_notice, health_notices, save_notice, unprotected_notice,
+};
 use crate::project_persistence::{
     AutosaveRefusal, Draft, ProjectFile, ProjectHealth, SaveError, SaveRequest, SavedProject,
     WaitingAutosave,
 };
+use crate::quit;
+use crate::session::SessionId;
 use isogaze_core::project::ManifestExtensions;
 
 const AUTOSAVE_AFTER: Duration = Duration::from_secs(15);
 const AUTOSAVE_RETRY: Duration = Duration::from_secs(5);
+const AUTOSAVES_REFUSED_IN_SILENCE: u32 = 2;
 const CHECK_EVERY: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Leaving {
     Open(PathBuf),
+    ShowLoaded(PathBuf),
     OpenAutosave(Box<WaitingAutosave>),
     Close,
 }
 
 impl Leaving {
-    fn question(&self) -> String {
+    pub(super) fn question(&self) -> String {
         let action = match self {
             Self::Open(path) => format!("open {}", path.display()),
+            Self::ShowLoaded(path) => format!("show {}, which is now loaded", path.display()),
             Self::OpenAutosave(_) => "open the autosaved version".into(),
             Self::Close => "close Isogaze".into(),
         };
@@ -28,6 +36,13 @@ impl Leaving {
             "You have changes that are not saved. What should happen to them before you {action}?"
         )
     }
+}
+
+#[derive(Default)]
+struct ProjectCheck {
+    path: Option<PathBuf>,
+    job: Option<u64>,
+    health: Option<ProjectHealth>,
 }
 
 struct PendingSave {
@@ -40,29 +55,72 @@ struct PendingSave {
 struct PendingAutosave {
     job_id: u64,
     view: PreviewProject,
-    discard_for: Option<Leaving>,
+    discard_for: Option<Discard>,
+}
+
+struct Discard {
+    view: Option<PreviewProject>,
+    then: Leaving,
 }
 
 #[derive(Default)]
 pub(super) struct ProjectSession {
     pub(super) file: Option<ProjectFile>,
     pub(super) opening: Option<OpeningProject>,
-    pub(super) health: Option<ProjectHealth>,
+    pub(super) arrived: Option<JobEvent>,
+    pub(super) released: Option<JobEvent>,
+    pub(super) edited_before_commit: bool,
+    viewed: ProjectCheck,
+    reviewed: ProjectCheck,
     pub(super) question: Option<Leaving>,
     pub(super) save_problem: Option<(PathBuf, SaveError)>,
     pub(super) own_autosave: Option<u64>,
     pub(super) may_close: bool,
+    closing: bool,
+    recovering: BTreeMap<u64, PathBuf>,
     baseline: Option<PreviewProject>,
+    discarded: Option<PreviewProject>,
+    undo_due: Option<SessionId>,
     baseline_due: bool,
     restored: bool,
-    health_job: Option<u64>,
     save: Option<PendingSave>,
     autosave: Option<PendingAutosave>,
     autosaved: Option<PreviewProject>,
-    discard: Option<(u64, Leaving)>,
+    refused_autosaves: u32,
+    discard: Option<(u64, Discard)>,
     changed_since: Option<Instant>,
     next_autosave: Option<Instant>,
     next_check: Option<Instant>,
+}
+
+impl ProjectSession {
+    pub(super) fn next(&mut self) -> Self {
+        Self {
+            baseline_due: true,
+            reviewed: std::mem::take(&mut self.reviewed),
+            save: self.save.take(),
+            may_close: self.may_close,
+            closing: self.closing,
+            recovering: std::mem::take(&mut self.recovering),
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn open_file(&mut self, file: Option<ProjectFile>, autosave: Option<u64>) {
+        self.file = file;
+        self.restored = autosave.is_some();
+        self.own_autosave = autosave;
+    }
+
+    pub(super) fn waits_for_an_answer(&self) -> bool {
+        self.question.is_some()
+            || self.save.is_some()
+            || self.discard.is_some()
+            || self
+                .autosave
+                .as_ref()
+                .is_some_and(|autosave| autosave.discard_for.is_some())
+    }
 }
 
 pub(super) struct OpeningProject {
@@ -101,6 +159,7 @@ impl DesktopApp {
     pub(super) fn has_unsaved_work(&self) -> bool {
         match (&self.session.baseline, self.view()) {
             (_, None) => false,
+            (_, view) if view == self.session.discarded => false,
             (_, Some(_)) if self.session.restored => true,
             (Some(saved), Some(view)) => *saved != view,
             (None, Some(_)) => false,
@@ -127,33 +186,25 @@ impl DesktopApp {
         })
     }
 
-    pub(super) fn source_loaded(&mut self) -> Option<PreviewProject> {
-        self.hooks.reset_draft();
-        let opening = self.session.opening.take();
-        let health = self.session.health.take();
-        let health_job = self.session.health_job;
-        self.session = ProjectSession {
-            baseline_due: true,
-            health,
-            health_job,
-            save: self.session.save.take(),
-            may_close: self.session.may_close,
-            ..Default::default()
-        };
-        let opening = opening.filter(|_| self.opened_source.is_some())?;
-        self.session.file = opening.file;
-        self.session.restored = opening.autosave.is_some();
-        self.session.own_autosave = opening.autosave;
-        Some(opening.project)
+    pub(super) fn take_baseline(&mut self) {
+        self.session.baseline = self.view();
     }
 
     pub(super) fn view_committed(&mut self) {
-        if std::mem::take(&mut self.session.baseline_due) {
-            self.session.baseline = self.view();
+        let edited = std::mem::take(&mut self.session.edited_before_commit);
+        if std::mem::take(&mut self.session.baseline_due) && !edited {
+            self.take_baseline();
+        }
+        if self.session.baseline == self.view() {
+            self.session.discarded = None;
         }
     }
 
     pub(super) fn request(&mut self, leaving: Leaving) {
+        if leaving == Leaving::Close && !self.protected_jobs().is_empty() {
+            self.session.closing = true;
+            return;
+        }
         if let Some(save) = &mut self.session.save {
             save.then = Some(leaving);
         } else if self.has_unsaved_work() {
@@ -170,6 +221,7 @@ impl DesktopApp {
     fn leave(&mut self, leaving: Leaving) {
         match leaving {
             Leaving::Open(path) => self.open_path(path, Duration::ZERO),
+            Leaving::ShowLoaded(_) => self.show_loaded_source(),
             Leaving::OpenAutosave(autosave) => self.open_autosave(*autosave),
             Leaving::Close => self.session.may_close = true,
         }
@@ -178,25 +230,15 @@ impl DesktopApp {
     fn open_autosave(&mut self, autosave: WaitingAutosave) {
         let directory = autosave.file.path.parent().unwrap_or(Path::new("."));
         let source = directory.join(&autosave.draft.source_path);
-        self.open_in_viewer(
+        self.load_source(
             source,
-            OpeningProject {
+            Duration::ZERO,
+            Some(OpeningProject {
                 project: *autosave.draft,
                 file: Some(autosave.file),
                 autosave: Some(autosave.saved_at_ms),
-            },
+            }),
         );
-    }
-
-    pub(super) fn open_in_viewer(&mut self, source: PathBuf, opening: OpeningProject) {
-        self.project_name = opening.project.name.clone();
-        self.active_field = Some((
-            opening.project.display_association,
-            opening.project.display_field.clone(),
-        ));
-        self.requested_quality = from_core_quality(opening.project.quality);
-        self.open_path(source, Duration::ZERO);
-        self.session.opening = Some(opening);
     }
 
     pub(super) fn save_target(&self) -> Option<PathBuf> {
@@ -207,7 +249,12 @@ impl DesktopApp {
             .or_else(|| self.hooks.default_project_path())
     }
 
-    pub(super) fn save_project_to(&mut self, path: PathBuf, replace: bool, then: Option<Leaving>) {
+    pub(super) fn save_project_to(
+        &mut self,
+        path: PathBuf,
+        replace: Option<String>,
+        then: Option<Leaving>,
+    ) {
         if self.session.save.is_some() {
             self.status_banner = Some(("The project is already being saved".into(), false));
             return;
@@ -254,6 +301,7 @@ impl DesktopApp {
             Err(error) => {
                 self.status_banner = Some((error.to_string(), true));
                 self.session.save_problem = Some((save.path, error));
+                self.stay(save.then);
                 return;
             }
         };
@@ -303,35 +351,193 @@ impl DesktopApp {
             return;
         };
         match choice {
-            UnsavedChoice::Cancel => {}
+            UnsavedChoice::Cancel => self.stay(Some(leaving)),
             UnsavedChoice::Save => match self.save_target() {
-                Some(path) => self.save_project_to(path, false, Some(leaving)),
+                Some(path) => self.save_project_to(path, None, Some(leaving)),
                 None => {
                     self.status_banner = Some((
                         "Enter a project file in the Analysis panel, then save".into(),
                         true,
                     ));
+                    self.stay(Some(leaving));
                 }
             },
-            UnsavedChoice::Discard => self.discard_and_leave(leaving),
+            UnsavedChoice::Discard => self.discard_and_leave(Discard {
+                view: self.view(),
+                then: leaving,
+            }),
         }
     }
 
-    fn discard_and_leave(&mut self, leaving: Leaving) {
+    fn leave_discarded(&mut self, discard: Discard) {
+        if self.view() != discard.view && self.has_unsaved_work() {
+            self.session.question.get_or_insert(discard.then);
+            return;
+        }
+        self.session.discarded = discard.view;
+        self.session.undo_due = Some(self.jobs.session());
+        self.leave(discard.then);
+    }
+
+    pub(super) fn undo_discarded(&mut self) {
+        if self.session.may_close || self.another_open_is_pending() {
+            return;
+        }
+        let Some(session) = self.session.undo_due.take() else {
+            return;
+        };
+        if session != self.jobs.session() {
+            return;
+        }
+        if self.session.discarded != self.view() {
+            self.session.discarded = None;
+            return;
+        }
+        if self.session.restored {
+            self.session.discarded = None;
+            self.session.restored = false;
+            self.take_baseline();
+            self.report(
+                "The autosaved version was deleted. It is still on the screen. Open the project again to see the saved version".into(),
+                false,
+            );
+            return;
+        }
+        let (Some(saved), Some(current)) = (&self.session.baseline, &self.workflow_project) else {
+            return;
+        };
+        let project = PreviewProject {
+            source_path: current.source_path.clone(),
+            extensions: current.extensions.clone(),
+            ..saved.clone()
+        };
+        self.hooks.reset_draft();
+        self.active_field = Some((project.display_association, project.display_field.clone()));
+        self.workflow_project = Some(project.clone());
+        self.session.discarded = self.view();
+        let time_frame = project
+            .selected_time
+            .and_then(|time| self.time.request_physical_time(time))
+            .map(|(index, _, request)| (index, request));
+        self.run_shared_workflow(
+            project,
+            time_frame,
+            Duration::ZERO,
+            "Undo discarded changes".into(),
+        );
+    }
+
+    pub(super) fn recovery_is_in_flight(&self, path: &Path) -> bool {
+        self.session
+            .recovering
+            .values()
+            .any(|recovering| recovering == path)
+    }
+
+    fn protected_jobs(&self) -> Vec<String> {
+        let save = self.session.save.as_ref().map(|save| &save.job_id);
+        save.into_iter()
+            .chain(self.pending_decisions.keys())
+            .chain(self.session.recovering.keys())
+            .copied()
+            .chain(self.jobs.active_exports())
+            .map(|job_id| self.jobs.label(job_id).unwrap_or("Earlier work").to_owned())
+            .collect()
+    }
+
+    pub(super) fn close_when_finished(&mut self) {
+        if self.session.closing
+            && !self.session.waits_for_an_answer()
+            && self.protected_jobs().is_empty()
+        {
+            self.session.closing = false;
+            self.request(Leaving::Close);
+        }
+    }
+
+    pub(super) fn settle_project_job(&mut self, event: &JobEvent) {
+        let failed = match event {
+            JobEvent::ProjectRecovered { job_id, result, .. } => {
+                self.session.recovering.remove(job_id);
+                result.is_err()
+            }
+            JobEvent::ProposalDecided { result, .. } => result.is_err(),
+            _ => false,
+        };
+        if failed {
+            self.session.closing = false;
+        }
+    }
+
+    pub(super) fn fail_job(&mut self, job_id: u64, error: &str) -> bool {
+        if self.jobs.is_export(job_id) {
+            self.session.closing = false;
+            return false;
+        }
+        let failed = || AutosaveRefusal::Failed(error.to_owned());
+        let is = |job: Option<u64>| job == Some(job_id);
+        let checked = [&self.session.viewed, &self.session.reviewed]
+            .into_iter()
+            .find(|check| is(check.job))
+            .map(|check| check.path.clone());
+        if is(self.session.save.as_ref().map(|save| save.job_id)) {
+            self.finish_save(job_id, Err(SaveError::Other(error.to_owned())));
+        } else if is(self
+            .session
+            .autosave
+            .as_ref()
+            .map(|autosave| autosave.job_id))
+        {
+            self.finish_autosave(job_id, Err(failed()));
+        } else if is(self.session.discard.as_ref().map(|(job_id, _)| *job_id)) {
+            self.finish_delete_autosave(job_id, Err(failed()));
+        } else if let Some(path) = self.pending_decisions.get(&job_id).cloned() {
+            self.session.closing = false;
+            self.finish_decision(job_id, path, Err(error.to_owned()));
+        } else if let Some(path) = self.session.recovering.remove(&job_id) {
+            self.session.closing = false;
+            self.finish_recovery(path, Err(error.to_owned()));
+        } else if is(self.latest_inspect_job_id)
+            && let Some(path) = self.active_review_project.clone()
+        {
+            self.show_review_error(path, error.to_owned());
+        } else if is(self.latest_proposals_job_id) {
+            self.proposal_review.apply_load_error(error.to_owned());
+        } else if let Some(path) = checked {
+            let health = ProjectHealth {
+                path: path.unwrap_or_default(),
+                problems: vec![error.to_owned()],
+                ..Default::default()
+            };
+            self.apply_health(job_id, health);
+        } else {
+            return self.comparison_panel.fail_loading(job_id, error);
+        }
+        true
+    }
+
+    fn stay(&mut self, instead_of: Option<Leaving>) {
+        self.session.closing = false;
+        if let Some(Leaving::ShowLoaded(_)) = instead_of {
+            self.give_up_opening();
+        }
+    }
+
+    fn discard_and_leave(&mut self, discard: Discard) {
         if let Some(autosave) = &mut self.session.autosave {
-            autosave.discard_for = Some(leaving);
+            autosave.discard_for = Some(discard);
             return;
         }
         let Some((file, autosave)) = self.session.file.clone().zip(self.session.own_autosave)
         else {
-            self.leave(leaving);
+            self.leave_discarded(discard);
             return;
         };
         match self.jobs.submit_delete_autosave(file.path, autosave) {
-            Ok(job_id) => self.session.discard = Some((job_id, leaving)),
+            Ok(job_id) => self.session.discard = Some((job_id, discard)),
             Err(error) => {
                 self.report_autosave_problem(&AutosaveRefusal::Failed(error));
-                self.leave(leaving);
+                self.leave_discarded(discard);
             }
         }
     }
@@ -345,10 +551,10 @@ impl DesktopApp {
             Err(refusal) => self.report_autosave_problem(&refusal),
             Ok(()) => self.check_health(),
         }
-        if let Some((_, leaving)) = self.session.discard.take_if(|(job, _)| *job == job_id) {
+        if let Some((_, discard)) = self.session.discard.take_if(|(job, _)| *job == job_id) {
             self.session.own_autosave = None;
             self.session.autosaved = None;
-            self.leave(leaving);
+            self.leave_discarded(discard);
         }
     }
 
@@ -369,6 +575,7 @@ impl DesktopApp {
         self.session.next_check = Some(now + CHECK_EVERY);
         if !self.has_unsaved_work() {
             self.session.changed_since = None;
+            self.session.refused_autosaves = 0;
             return;
         }
         let since = *self.session.changed_since.get_or_insert(now);
@@ -413,8 +620,10 @@ impl DesktopApp {
             Ok(saved_at_ms) => {
                 self.session.own_autosave = Some(saved_at_ms);
                 self.session.autosaved = Some(autosave.view);
+                self.session.refused_autosaves = 0;
             }
             Err(AutosaveRefusal::Locked { .. }) => {
+                self.session.refused_autosaves += 1;
                 self.session.next_autosave = Some(Instant::now() + AUTOSAVE_RETRY);
             }
             Err(refusal) => {
@@ -422,87 +631,163 @@ impl DesktopApp {
                 self.check_health();
             }
         }
-        if let Some(leaving) = autosave.discard_for {
-            self.discard_and_leave(leaving);
+        if let Some(discard) = autosave.discard_for {
+            self.discard_and_leave(discard);
         }
     }
 
     pub(super) fn check_health(&mut self) {
-        let path = self
+        let viewed = self.session.file.as_ref().map(|file| file.path.clone());
+        let reviewed = self
             .active_review_project
             .clone()
-            .or_else(|| self.session.file.as_ref().map(|file| file.path.clone()));
-        let Some(path) = path else { return };
-        match self.jobs.submit_inspect_health(path) {
-            Ok(job_id) => self.session.health_job = Some(job_id),
-            Err(error) => self.status_banner = Some((error, true)),
+            .filter(|path| Some(path) != viewed.as_ref());
+        let earlier = std::mem::take(&mut self.session.viewed);
+        self.session.viewed = self.start_check(viewed, earlier);
+        let earlier = std::mem::take(&mut self.session.reviewed);
+        self.session.reviewed = self.start_check(reviewed, earlier);
+    }
+
+    fn start_check(&mut self, path: Option<PathBuf>, earlier: ProjectCheck) -> ProjectCheck {
+        let Some(path) = path else {
+            return ProjectCheck::default();
+        };
+        let health = earlier.health.filter(|health| health.path == path);
+        let job = match self.jobs.submit_inspect_health(path.clone()) {
+            Ok(job_id) => Some(job_id),
+            Err(error) => {
+                self.status_banner = Some((error, true));
+                None
+            }
+        };
+        ProjectCheck {
+            path: Some(path),
+            job,
+            health,
+        }
+    }
+
+    pub(super) fn check_viewed_health(&mut self) {
+        let path = self.session.file.as_ref().map(|file| &file.path);
+        if path.is_some() && path != self.session.reviewed.path.as_ref() {
+            self.check_health();
         }
     }
 
     pub(super) fn apply_health(&mut self, job_id: u64, health: ProjectHealth) {
-        if self.session.health_job == Some(job_id) {
-            self.session.health_job = None;
-            self.session.health = Some(health);
+        for check in [&mut self.session.viewed, &mut self.session.reviewed] {
+            if check.job == Some(job_id) {
+                check.job = None;
+                check.health = Some(health);
+                return;
+            }
         }
     }
 
-    fn recover_project(&mut self) {
-        let path = match &self.session.save_problem {
-            Some((path, SaveError::NeedsRecovery { .. })) => path.clone(),
-            _ => match &self.session.health {
-                Some(health) => health.path.clone(),
-                None => return,
-            },
-        };
-        if let Err(error) = self.jobs.submit_recover_project(path) {
-            self.status_banner = Some((error, true));
+    fn shown_health(&self) -> Vec<&ProjectHealth> {
+        let mut shown: Vec<&ProjectHealth> = Vec::new();
+        for check in [&self.session.viewed, &self.session.reviewed] {
+            if let Some(health) = &check.health
+                && shown.iter().all(|earlier| earlier.path != health.path)
+            {
+                shown.push(health);
+            }
         }
+        shown
     }
 
     pub(super) fn finish_recovery(&mut self, path: PathBuf, result: Result<String, String>) {
         let recovered = result.is_ok();
         if recovered {
-            self.session.save_problem = None;
+            self.session
+                .save_problem
+                .take_if(|(target, _)| *target == path);
         }
+        let shown = self
+            .session
+            .file
+            .as_ref()
+            .is_some_and(|file| file.path == path);
+        let reviewed = self.active_review_project.as_ref() == Some(&path);
         let (text, is_error) = match result {
             Ok(text) => (text, false),
             Err(error) => (error, true),
         };
-        self.messages.push(Message { text, is_error });
-        if recovered && !self.has_unsaved_work() && self.session.save.is_none() {
-            self.open_pipeline_project(path);
+        let superseded = self.another_open_is_pending() || !(shown || reviewed);
+        let text = if !superseded {
+            text
         } else {
+            format!("{}: {text}", path.display())
+        };
+        self.report(text, is_error);
+        if superseded {
+            self.reload_comparison_slots(&path);
+        } else if recovered && !self.has_unsaved_work() && self.session.save.is_none() {
+            self.open_pipeline_project(path);
+        } else if reviewed {
             self.review_project(path);
+        } else {
+            self.check_health();
         }
     }
 
     pub(super) fn notices(&self) -> Vec<Notice> {
         let mut notices = Vec::new();
-        if let Some((path, error)) = &self.session.save_problem {
-            notices.push(save_notice(&path.display().to_string(), error));
+        let closes_after_the_save = self
+            .session
+            .save
+            .as_ref()
+            .is_some_and(|save| save.then == Some(Leaving::Close));
+        if self.session.closing || closes_after_the_save {
+            notices.push(closing_notice(&self.protected_jobs()));
         }
-        if let Some(health) = &self.session.health {
+        if let Some(file) = &self.session.file
+            && self.session.refused_autosaves >= AUTOSAVES_REFUSED_IN_SILENCE
+        {
+            notices.push(unprotected_notice(&file.path));
+        }
+        if let Some((path, error)) = &self.session.save_problem {
+            notices.push(save_notice(path, error));
+        }
+        let shown = self.shown_health();
+        let names = match shown[..] {
+            [viewed, reviewed] => shown_paths(Some(&viewed.path), Some(&reviewed.path)).to_vec(),
+            _ => Vec::new(),
+        };
+        for (index, health) in shown.into_iter().enumerate() {
             let mut health = health.clone();
             health.autosave = health
                 .autosave
                 .filter(|found| Some(found.saved_at_ms) != self.session.own_autosave);
-            notices.extend(health_notices(&health));
+            notices.extend(health_notices(
+                &health,
+                names.get(index).map(String::as_str),
+            ));
         }
         notices
     }
 
-    pub(super) fn follow_notice(&mut self, action: NoticeAction) {
+    pub(super) fn follow_notice(&mut self, project: &Path, action: NoticeAction) {
         let autosave = self
-            .session
-            .health
-            .as_ref()
+            .shown_health()
+            .into_iter()
+            .find(|health| health.path == project)
             .and_then(|health| health.autosave.clone());
         match action {
             NoticeAction::CheckAgain => match self.active_review_project.clone() {
-                Some(path) => self.review_project(path),
-                None => self.check_health(),
+                Some(path) if path == project => self.review_project(path),
+                _ => self.check_health(),
             },
-            NoticeAction::Recover => self.recover_project(),
+            NoticeAction::Recover => {
+                match self.jobs.submit_recover_project(project.to_path_buf()) {
+                    Ok(job_id) => {
+                        self.session
+                            .recovering
+                            .insert(job_id, project.to_path_buf());
+                    }
+                    Err(error) => self.status_banner = Some((error, true)),
+                }
+            }
             NoticeAction::OpenAutosave => {
                 if let Some(autosave) = autosave {
                     self.request(Leaving::OpenAutosave(Box::new(autosave)));
@@ -517,10 +802,18 @@ impl DesktopApp {
                     self.status_banner = Some((error, true));
                 }
             }
-            NoticeAction::SaveAgain | NoticeAction::ReplaceStored => {
+            NoticeAction::SaveAgain => {
                 if let Some((path, _)) = self.session.save_problem.take() {
-                    let replace = action == NoticeAction::ReplaceStored;
-                    self.save_project_to(path, replace, None);
+                    self.save_project_to(path, None, None);
+                }
+            }
+            NoticeAction::ReplaceStored => {
+                if let Some((
+                    path,
+                    SaveError::ChangedOnDisk { found } | SaveError::AlreadyExists { found, .. },
+                )) = self.session.save_problem.take()
+                {
+                    self.save_project_to(path, Some(found), None);
                 }
             }
             NoticeAction::OpenStored => {
@@ -529,91 +822,34 @@ impl DesktopApp {
                 }
             }
             NoticeAction::CloseSaveProblem => self.session.save_problem = None,
+            NoticeAction::CloseNow => self.session.may_close = true,
+            NoticeAction::StayOpen => {
+                self.session.closing = false;
+                if let Some(save) = &mut self.session.save {
+                    save.then.take_if(|then| *then == Leaving::Close);
+                }
+            }
         }
     }
 
     pub(super) fn guard_close(&mut self, ctx: &egui::Context) {
-        if ctx.input(|input| input.viewport().close_requested())
-            && !self.smoke_mode
-            && !self.session.may_close
-        {
+        quit::set_work_at_risk(!self.smoke_mode && self.has_work_at_risk());
+        let closing = ctx.input(|input| input.viewport().close_requested());
+        let quitting = quit::take_request();
+        if (closing || quitting) && !self.smoke_mode && !self.session.may_close {
             self.request(Leaving::Close);
-            if !self.session.may_close {
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+        if self.session.may_close {
+            if !closing {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
-        } else if self.session.may_close {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else if closing && !self.smoke_mode {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
     }
 
-    pub(super) fn show_notices(&mut self, ui: &mut egui::Ui) {
-        let notices = self.notices();
-        if notices.is_empty() && self.messages.is_empty() {
-            return;
-        }
-        let ctx = ui.ctx().clone();
-        let mut chosen = None;
-        let mut dismissed = None;
-        egui::Panel::top("isogaze_notices").show(ui, |ui| {
-            for notice in &notices {
-                ui.colored_label(notice.tone.color(), &notice.text);
-                ui.horizontal_wrapped(|ui| {
-                    for action in &notice.actions {
-                        if ui.button(action.label()).clicked() {
-                            chosen = Some(*action);
-                        }
-                    }
-                });
-            }
-            for (index, message) in self.messages.iter().enumerate() {
-                let tone = if message.is_error {
-                    Tone::Bad
-                } else {
-                    Tone::Good
-                };
-                ui.colored_label(tone.color(), clean(&message.text));
-                let dismiss = ui.button("Dismiss");
-                ctx.accesskit_node_builder(dismiss.id, |node| {
-                    node.set_label(format!("Dismiss message {}", index + 1));
-                });
-                if dismiss.clicked() {
-                    dismissed = Some(index);
-                }
-            }
-        });
-        if let Some(action) = chosen {
-            self.follow_notice(action);
-        }
-        if let Some(index) = dismissed {
-            self.messages.remove(index);
-        }
-    }
-
-    pub(super) fn show_unsaved_question(&mut self, ctx: &egui::Context) {
-        let Some(leaving) = &self.session.question else {
-            return;
-        };
-        let question = leaving.question();
-        let mut choice = None;
-        egui::Modal::new(egui::Id::unique("isogaze_unsaved_changes")).show(ctx, |ui| {
-            ui.set_max_width(420.0);
-            ui.heading("Unsaved changes");
-            ui.label(question);
-            ui.horizontal_wrapped(|ui| {
-                for (label, option) in [
-                    ("Save changes", UnsavedChoice::Save),
-                    ("Discard changes", UnsavedChoice::Discard),
-                    ("Cancel", UnsavedChoice::Cancel),
-                ] {
-                    if ui.button(label).clicked() {
-                        choice = Some(option);
-                    }
-                }
-            });
-        });
-        if let Some(choice) = choice {
-            self.answer(choice);
-        }
+    fn has_work_at_risk(&self) -> bool {
+        !self.protected_jobs().is_empty() || self.has_unsaved_work()
     }
 }
 
@@ -672,10 +908,24 @@ mod tests {
     }
 
     fn autosave(app: &mut DesktopApp) {
+        app.session.next_check = None;
+        app.session.next_autosave = None;
         let start = Instant::now();
         app.tick_autosave(start);
         app.tick_autosave(start + AUTOSAVE_AFTER + CHECK_EVERY);
         settle(app);
+    }
+
+    fn follow(app: &mut DesktopApp, action: NoticeAction) {
+        let notice = app
+            .notices()
+            .into_iter()
+            .find(|notice| notice.actions.contains(&action));
+        let project = notice.map_or_else(
+            || app.session.file.as_ref().unwrap().path.clone(),
+            |notice| notice.project,
+        );
+        app.follow_notice(&project, action);
     }
 
     fn offers(app: &DesktopApp, action: NoticeAction) -> bool {
@@ -706,6 +956,43 @@ mod tests {
         settle(&mut app);
         assert_eq!(folder.stored().name, "edited again");
         assert!(app.notices().is_empty(), "{:?}", app.notices());
+    }
+
+    #[test]
+    fn a_saved_project_holds_the_displayed_time() {
+        let folder = Folder::new("app-time");
+        let series =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/time-series");
+        for entry in std::fs::read_dir(series).unwrap() {
+            let entry = entry.unwrap();
+            std::fs::copy(entry.path(), folder.0.join(entry.file_name())).unwrap();
+        }
+        let source = isogaze_core::workflow::open_source(folder.0.join("f-time.pvd")).unwrap();
+        let project = default_project_for_source(&source, folder.manifest()).unwrap();
+        project.save_atomic(folder.manifest()).unwrap();
+        let mut app = opened(&folder);
+        let before = app.time.display_state().displayed_index;
+
+        let frame = app.time.request_index(2).map(|(index, _, id)| (index, id));
+        app.run_pipeline_with_options(app.requested_quality, frame, Duration::ZERO, "Step".into());
+        settle(&mut app);
+        let shown = app.time.display_state();
+        assert_ne!(shown.displayed_index, before);
+        assert!(app.has_unsaved_work());
+        app.trigger_save_project();
+        settle(&mut app);
+        assert!(!app.has_unsaved_work());
+        assert_eq!(folder.stored().selected_time, shown.displayed_time);
+        assert_eq!(
+            Some(folder.stored().selected_frame_index),
+            shown.displayed_index
+        );
+
+        let reopened = opened(&folder);
+        assert_eq!(
+            reopened.time.display_state().displayed_time,
+            shown.displayed_time
+        );
     }
 
     #[test]
@@ -769,7 +1056,7 @@ mod tests {
         assert!(app.has_unsaved_work());
         assert!(offers(&app, NoticeAction::SaveAgain));
         drop(lock);
-        app.follow_notice(NoticeAction::SaveAgain);
+        follow(&mut app, NoticeAction::SaveAgain);
         settle(&mut app);
         assert_eq!(folder.stored().name, "edited");
         assert!(app.notices().is_empty(), "{:?}", app.notices());
@@ -817,7 +1104,7 @@ mod tests {
         edit(&mut app, "mine");
         autosave(&mut app);
         assert!(offers(&app, NoticeAction::OpenAutosave));
-        app.follow_notice(NoticeAction::OpenAutosave);
+        follow(&mut app, NoticeAction::OpenAutosave);
         assert!(app.session.question.is_some());
         app.answer(UnsavedChoice::Discard);
         settle(&mut app);
@@ -841,7 +1128,7 @@ mod tests {
             path: folder.manifest(),
             draft: folder.draft("theirs"),
             opened: Some(file),
-            replace: false,
+            replace: None,
         })
         .unwrap();
         app.trigger_save_project();
@@ -849,7 +1136,7 @@ mod tests {
         assert_eq!(folder.stored().name, "theirs");
         assert_eq!(shown_name(&app), "mine");
         assert!(offers(&app, NoticeAction::OpenStored));
-        app.follow_notice(NoticeAction::ReplaceStored);
+        follow(&mut app, NoticeAction::ReplaceStored);
         settle(&mut app);
         assert_eq!(folder.stored().name, "mine");
     }
@@ -864,12 +1151,32 @@ mod tests {
         app.trigger_save_project();
         settle(&mut app);
         assert!(offers(&app, NoticeAction::Recover));
-        app.follow_notice(NoticeAction::Recover);
+        follow(&mut app, NoticeAction::Recover);
         settle(&mut app);
         assert_eq!(folder.stored().name, "pending");
         assert_eq!(shown_name(&app), "mine");
         assert!(app.has_unsaved_work());
         assert!(!offers(&app, NoticeAction::Recover));
+    }
+
+    #[test]
+    fn a_partly_failed_recovery_is_shown_as_an_error() {
+        let folder = Folder::new("app-part-way");
+        folder.save("saved");
+        let store = isogaze_pipeline::StageStore::path_for(&folder.manifest());
+        std::fs::create_dir(&store).unwrap();
+        std::fs::write(store.join("active-staging.json"), "damaged").unwrap();
+        let mut app = opened(&folder);
+        assert!(offers(&app, NoticeAction::Recover));
+        follow(&mut app, NoticeAction::Recover);
+        settle(&mut app);
+        let [message] = &app.messages[..] else {
+            panic!("{:?}", app.messages)
+        };
+        assert!(message.is_error);
+        assert!(message.text.starts_with("Recovery is not complete"));
+        assert!(!message.text.to_lowercase().contains("recovered"));
+        assert!(offers(&app, NoticeAction::Recover));
     }
 
     #[test]
@@ -909,5 +1216,652 @@ mod tests {
             assert!(names.iter().any(|found| found == name), "{name}: {names:?}");
         }
         assert!(names.iter().any(|text| text.contains("process 7")));
+    }
+
+    fn second_dataset(folder: &Folder) -> PathBuf {
+        let path = folder.0.join("other.vtu");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-mesh.vtu"),
+            &path,
+        )
+        .unwrap();
+        path
+    }
+
+    #[test]
+    fn a_save_during_an_open_belongs_to_the_project_that_was_shown() {
+        let folder = Folder::new("save-during-open");
+        folder.save("saved");
+        let other = second_dataset(&folder);
+        let mut app = opened(&folder);
+        app.request_open(other.clone());
+        app.trigger_save_project();
+        settle(&mut app);
+        assert_eq!(app.source_path, Some(other));
+        if app.session.file.is_some() {
+            app.trigger_save_project();
+            settle(&mut app);
+        }
+        assert_eq!(folder.stored().source_path, "cube.vtu");
+    }
+
+    #[test]
+    fn work_done_while_a_dataset_loads_is_asked_about() {
+        let folder = Folder::new("edit-during-open");
+        folder.save("saved");
+        let other = second_dataset(&folder);
+        let mut app = opened(&folder);
+        for keep in [true, false] {
+            app.request_open(other.clone());
+            edit(&mut app, "precious");
+            settle(&mut app);
+            assert_eq!(shown_name(&app), "precious");
+            assert!(app.session.question.is_some());
+            app.answer(if keep {
+                UnsavedChoice::Cancel
+            } else {
+                UnsavedChoice::Discard
+            });
+            settle(&mut app);
+            assert_eq!(app.source_path.as_ref() == Some(&other), !keep);
+            assert_eq!(app.session.file.is_some(), keep);
+            assert_eq!(
+                app.workflow_project.as_ref().unwrap().source_sha256,
+                app.opened_source.as_ref().unwrap().sha256()
+            );
+        }
+        assert_eq!(folder.stored().name, "saved");
+    }
+
+    #[test]
+    fn a_failed_open_changes_nothing_that_is_shown() {
+        let folder = Folder::new("failed-open");
+        folder.save("saved");
+        let other = second_dataset(&folder);
+        let source = isogaze_core::workflow::open_source(&other).unwrap();
+        let path = folder.0.join("b.json");
+        let mut project = default_project_for_source(&source, &path).unwrap();
+        let mut app = opened(&folder);
+        let before = app.view();
+        project.display_field = "temperature_of_b".into();
+        project.save_atomic(&path).unwrap();
+        std::fs::write(&other, "broken").unwrap();
+        app.request_open(path);
+        settle(&mut app);
+        assert_eq!(app.view(), before);
+        assert!(!app.has_unsaved_work());
+        assert!(app.status_banner.as_ref().unwrap().1);
+        app.trigger_save_project();
+        settle(&mut app);
+        assert_eq!(folder.stored().display_field, before.unwrap().display_field);
+    }
+
+    #[test]
+    fn a_late_result_of_the_dataset_before_changes_nothing() {
+        let folder = Folder::new("late-workflow");
+        folder.save("saved");
+        let other = second_dataset(&folder);
+        let mut app = opened(&folder);
+        let old = app.workflow_project.clone().unwrap();
+        app.request_open(other);
+        app.run_shared_workflow(old, None, Duration::ZERO, "old".into());
+        settle(&mut app);
+        let source = app.opened_source.as_ref().unwrap().sha256().to_string();
+        assert_eq!(app.workflow_project.as_ref().unwrap().source_sha256, source);
+        assert!(!app.has_unsaved_work());
+    }
+
+    #[test]
+    fn a_late_recovery_does_not_take_the_view_back() {
+        let folder = Folder::new("late-recovery");
+        folder.save("saved");
+        let next = Folder::new("late-recovery-next");
+        next.save("next");
+        let mut app = opened(&folder);
+        follow(&mut app, NoticeAction::Recover);
+        app.request_open(next.manifest());
+        settle(&mut app);
+        assert_eq!(app.session.file.as_ref().unwrap().path, next.manifest());
+        assert_eq!(app.active_review_project, Some(next.manifest()));
+        assert!(
+            app.messages[0]
+                .text
+                .contains(&folder.manifest().display().to_string())
+        );
+    }
+
+    #[test]
+    fn edits_count_as_unsaved_when_the_first_run_fails() {
+        let folder = Folder::new("first-run-fails");
+        let mut project = folder.project("saved");
+        let field = std::mem::replace(&mut project.slice.field, "missing_field".into());
+        project.save_atomic(folder.manifest()).unwrap();
+        let mut app = opened(&folder);
+        edit(&mut app, "repaired");
+        let mut fixed = app.workflow_project.clone().unwrap();
+        fixed.slice.field = field;
+        app.run_shared_workflow(fixed, None, Duration::ZERO, "fixed".into());
+        settle(&mut app);
+        assert_eq!(shown_name(&app), "repaired");
+        assert!(app.has_unsaved_work());
+    }
+
+    #[test]
+    fn discarded_work_leaves_the_screen_when_no_dataset_replaces_it() {
+        let folder = Folder::new("discard-pipeline");
+        folder.save("saved");
+        let next = Folder::new("discard-pipeline-next");
+        let mut project = next.project("next");
+        project
+            .extensions
+            .insert(
+                "pipeline",
+                r#"{"mesh":"mesh.json","case":"case.json","wall_time_s":10}"#,
+            )
+            .unwrap();
+        project.save_atomic(next.manifest()).unwrap();
+        let mut app = opened(&folder);
+        edit(&mut app, "unwanted");
+        app.request_open(next.manifest());
+        app.answer(UnsavedChoice::Discard);
+        settle(&mut app);
+        assert_eq!(app.active_review_project, Some(next.manifest()));
+        assert_eq!(shown_name(&app), "saved");
+        assert!(!app.has_unsaved_work());
+        let runs = app.jobs.records().iter();
+        assert_eq!(runs.filter(|run| run.label.starts_with("Undo")).count(), 1);
+        edit(&mut app, "unwanted");
+    }
+
+    #[test]
+    fn a_replacement_covers_only_the_version_that_was_refused() {
+        let folder = Folder::new("replace-version");
+        folder.save("saved");
+        let mut app = opened(&folder);
+        edit(&mut app, "mine");
+        folder
+            .project("theirs-1")
+            .save_atomic(folder.manifest())
+            .unwrap();
+        app.trigger_save_project();
+        settle(&mut app);
+        folder
+            .project("theirs-2")
+            .save_atomic(folder.manifest())
+            .unwrap();
+        follow(&mut app, NoticeAction::ReplaceStored);
+        settle(&mut app);
+        assert_eq!(folder.stored().name, "theirs-2");
+        assert!(offers(&app, NoticeAction::ReplaceStored));
+        follow(&mut app, NoticeAction::ReplaceStored);
+        settle(&mut app);
+        assert_eq!(folder.stored().name, "mine");
+    }
+
+    #[test]
+    fn the_autosave_of_the_viewed_project_stays_offered_beside_a_review() {
+        let folder = Folder::new("autosave-beside-review");
+        let file = folder.save("saved");
+        autosave_project(&file, folder.draft("rescued"), None).unwrap();
+        let review = Folder::new("autosave-beside-review-pipeline");
+        let mut project = review.project("reviewed");
+        project
+            .extensions
+            .insert(
+                "pipeline",
+                r#"{"mesh":"mesh.json","case":"case.json","wall_time_s":10}"#,
+            )
+            .unwrap();
+        project.save_atomic(review.manifest()).unwrap();
+        let mut app = opened(&folder);
+        app.request_open(review.manifest());
+        settle(&mut app);
+        edit(&mut app, "mine");
+        autosave(&mut app);
+        assert!(offers(&app, NoticeAction::OpenAutosave));
+        follow(&mut app, NoticeAction::DeleteAutosave);
+        settle(&mut app);
+        autosave(&mut app);
+        assert!(!offers(&app, NoticeAction::OpenAutosave));
+        assert!(autosave_path_for(&folder.manifest()).exists());
+    }
+
+    #[test]
+    fn a_crashed_job_does_not_lock_the_window() {
+        let folder = Folder::new("crashed-job");
+        folder.save("saved");
+        let mut app = opened(&folder);
+        edit(&mut app, "mine");
+        app.jobs
+            .submit_project_task("Crash".into(), |_| panic!("worker fault"))
+            .unwrap();
+        app.trigger_save_project();
+        settle(&mut app);
+        assert_eq!(folder.stored().name, "mine");
+        app.request(Leaving::Close);
+        settle(&mut app);
+        assert!(app.session.may_close);
+    }
+
+    #[test]
+    fn a_crash_ends_the_work_that_waited_for_the_job() {
+        let folder = Folder::new("crashed-work");
+        folder.save("saved");
+        let mut app = opened(&folder);
+        edit(&mut app, "mine");
+        let crash = |app: &mut DesktopApp| {
+            app.jobs
+                .submit_project_task("Crash".into(), |_| panic!("worker fault"))
+                .unwrap()
+        };
+        let job_id = crash(&mut app);
+        app.session.save = Some(PendingSave {
+            job_id,
+            path: folder.manifest(),
+            view: app.view().unwrap(),
+            then: None,
+        });
+        let recovery = crash(&mut app);
+        app.session.recovering.insert(recovery, folder.manifest());
+        let decision = crash(&mut app);
+        app.pending_decisions.insert(decision, folder.manifest());
+        settle(&mut app);
+        assert!(app.protected_jobs().is_empty());
+        assert!(offers(&app, NoticeAction::SaveAgain));
+        assert!(app.has_unsaved_work());
+        assert!(app.messages.iter().any(|message| message.is_error));
+    }
+
+    #[test]
+    fn closing_waits_for_a_recovery_and_says_so() {
+        let folder = Folder::new("close-recovery");
+        folder.save("saved");
+        let mut app = opened(&folder);
+        follow(&mut app, NoticeAction::Recover);
+        app.request(Leaving::Close);
+        assert!(!app.session.may_close);
+        let notices = app.notices();
+        let waiting = notices
+            .iter()
+            .find(|notice| notice.text.contains("[CLOSING]"));
+        assert!(waiting.unwrap().text.contains("Recover project.json"));
+        follow(&mut app, NoticeAction::StayOpen);
+        settle(&mut app);
+        assert!(!app.session.may_close);
+
+        follow(&mut app, NoticeAction::Recover);
+        app.request(Leaving::Close);
+        settle(&mut app);
+        assert!(app.session.may_close);
+    }
+
+    #[test]
+    fn closing_waits_for_a_decision_and_stays_when_it_fails() {
+        let folder = Folder::new("close-decision");
+        folder.save("saved");
+        let mut app = opened(&folder);
+        let decide = |app: &mut DesktopApp, result: Result<String, String>| {
+            let path = app.session.file.as_ref().unwrap().path.clone();
+            let project_path = path.clone();
+            let job_id = app
+                .jobs
+                .submit_project_task("Approve p-0001".into(), |job_id| {
+                    JobEvent::ProposalDecided {
+                        job_id,
+                        project_path,
+                        result,
+                    }
+                })
+                .unwrap();
+            app.pending_decisions.insert(job_id, path);
+            app.request(Leaving::Close);
+            assert!(!app.session.may_close);
+            assert!(offers(app, NoticeAction::CloseNow));
+            settle(app);
+        };
+        decide(&mut app, Err("the disk is full".into()));
+        assert!(!app.session.may_close);
+        assert!(!offers(&app, NoticeAction::CloseNow));
+        decide(&mut app, Ok("done".into()));
+        assert!(app.session.may_close);
+    }
+
+    #[test]
+    fn a_window_that_waits_can_be_closed_at_once() {
+        let folder = Folder::new("close-now");
+        folder.save("saved");
+        let mut app = opened(&folder);
+        edit(&mut app, "mine");
+        app.trigger_save_project();
+        app.request(Leaving::Close);
+        assert!(!app.session.may_close);
+        follow(&mut app, NoticeAction::CloseNow);
+        assert!(app.session.may_close);
+    }
+
+    #[test]
+    fn work_without_an_autosave_is_announced() {
+        let folder = Folder::new("no-autosave");
+        folder.save("saved");
+        let mut app = opened(&folder);
+        edit(&mut app, "mine");
+        let announced = |app: &DesktopApp| {
+            app.notices()
+                .iter()
+                .any(|notice| notice.text.contains("[NO AUTOSAVE]"))
+        };
+        let lock = ProjectLock::try_acquire(&folder.manifest()).unwrap();
+        autosave(&mut app);
+        assert!(!announced(&app));
+        autosave(&mut app);
+        assert!(announced(&app));
+        drop(lock);
+        autosave(&mut app);
+        assert!(!announced(&app));
+        assert!(autosave_path_for(&folder.manifest()).exists());
+    }
+
+    #[test]
+    fn only_one_dropped_file_is_opened_and_the_rest_are_mentioned() {
+        let folder = Folder::new("dropped");
+        folder.save("saved");
+        let other = second_dataset(&folder);
+        let mut app = opened(&folder);
+        app.open_dropped(vec![other.clone()]);
+        assert!(app.messages.is_empty());
+        app.open_dropped(vec![other.clone(), folder.manifest()]);
+        settle(&mut app);
+        assert_eq!(app.source_path, Some(other));
+        assert!(app.messages[0].text.contains("2 dropped files"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opening_a_project_through_a_link_refreshes_the_comparison() {
+        let folder = Folder::new("linked");
+        folder.save("saved");
+        let link = folder.0.join("link.json");
+        std::os::unix::fs::symlink(folder.manifest(), &link).unwrap();
+        let mut app = opened(&folder);
+        app.load_comparison_iteration(ComparisonSlot::Baseline, folder.manifest());
+        settle(&mut app);
+        let loads = |app: &DesktopApp| {
+            let records = app.jobs.records().iter();
+            records
+                .filter(|record| record.label.starts_with("Load "))
+                .count()
+        };
+        let before = loads(&app);
+        app.request_open(link);
+        settle(&mut app);
+        assert!(loads(&app) > before);
+        assert_eq!(app.active_review_project, Some(folder.manifest()));
+    }
+
+    fn long_job(app: &mut DesktopApp, time: Duration) {
+        app.jobs
+            .submit_project_task("Long job".into(), move |job_id| {
+                std::thread::sleep(time);
+                JobEvent::Cancelled {
+                    job_id,
+                    revision: 0,
+                }
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn a_dataset_opened_after_discard_takes_nothing_from_the_project_before() {
+        for (case, edited_while_it_loads, as_project) in [
+            ("first", false, false),
+            ("loading", true, false),
+            ("project", false, true),
+            ("project-loading", true, true),
+        ] {
+            let folder = Folder::new(&format!("discard-{case}"));
+            folder.save("saved");
+            let other = second_dataset(&folder);
+            let source = isogaze_core::workflow::open_source(&other).unwrap();
+            let manifest = folder.0.join("other.json");
+            let mut expected = default_project_for_source(&source, &manifest).unwrap();
+            if as_project {
+                expected.name = "other project".into();
+                expected.save_atomic(&manifest).unwrap();
+            }
+            let mut app = opened(&folder);
+            if !edited_while_it_loads {
+                edit(&mut app, "unwanted");
+            }
+            app.request_open(if as_project { manifest } else { other.clone() });
+            if edited_while_it_loads {
+                edit(&mut app, "unwanted");
+                settle(&mut app);
+            }
+            app.answer(UnsavedChoice::Discard);
+            settle(&mut app);
+            let shown = app.workflow_project.clone().unwrap();
+            assert_eq!(shown.source_sha256, source.sha256(), "{case}");
+            assert_eq!(shown.name, expected.name, "{case}");
+            assert!(!app.has_unsaved_work(), "{case}");
+
+            let target = folder.0.join("saved-again.json");
+            app.save_project_to(target.clone(), None, None);
+            settle(&mut app);
+            let stored = std::fs::read_to_string(&target).unwrap();
+            let stored = PreviewProject::from_json(&stored).unwrap();
+            assert_eq!(stored.source_path, "other.vtu", "{case}");
+            assert_eq!(stored.name, expected.name, "{case}");
+            assert_eq!(stored.contour, expected.contour, "{case}");
+        }
+    }
+
+    #[test]
+    fn a_result_of_another_dataset_is_not_shown() {
+        let folder = Folder::new("foreign-result");
+        folder.save("saved");
+        let other = second_dataset(&folder);
+        let mut app = opened(&folder);
+        let first = app.workflow_project.clone().unwrap();
+        let source = app.opened_source.clone().unwrap();
+        app.request_open(other);
+        settle(&mut app);
+        let second = app.workflow_project.clone().unwrap();
+        assert_ne!(first.source_sha256, second.source_sha256);
+        app.jobs
+            .submit_workflow_run("Wrong dataset", first, source, None, Duration::ZERO)
+            .unwrap();
+        settle(&mut app);
+        assert_eq!(app.workflow_project, Some(second));
+        let messages = &app.messages;
+        assert!(messages.iter().any(|message| message.is_error
+            && message.text.contains("Wrong dataset")
+            && message.text.contains("another dataset")));
+    }
+
+    #[test]
+    fn a_project_whose_dataset_changed_opens_runs_and_saves() {
+        let folder = Folder::new("changed-dataset");
+        folder.save("saved");
+        let dataset = folder.0.join("cube.vtu");
+        let solved_again = std::fs::read_to_string(&dataset)
+            .unwrap()
+            .replace("135.0", "136.0");
+        std::fs::write(&dataset, solved_again).unwrap();
+        let observed = isogaze_core::workflow::open_source(&dataset).unwrap();
+        assert_ne!(folder.stored().source_sha256, observed.sha256());
+
+        let mut app = opened(&folder);
+        let warned = |app: &DesktopApp| {
+            let messages = &app.messages;
+            messages.iter().any(|message| {
+                message.text.contains("changed after the project was saved")
+                    && message.text.contains(observed.sha256())
+            })
+        };
+        assert!(warned(&app));
+        let ran = |job: &crate::jobs::JobRecord| job.state == crate::jobs::JobState::Completed;
+        assert!(app.jobs.records().iter().all(ran));
+        let outputs = |app: &DesktopApp| {
+            let committed = app.committed_workflow.as_ref().expect("results are shown");
+            committed.output.revision
+        };
+        let first = outputs(&app);
+        assert!(!app.has_unsaved_work());
+
+        let mut changed = app.workflow_project.clone().unwrap();
+        changed.contour.isovalue = 101.0;
+        app.run_shared_workflow(changed, None, Duration::ZERO, "Changed contour".into());
+        settle(&mut app);
+        assert!(outputs(&app) > first);
+        let shown = app.workflow_project.as_ref().unwrap();
+        assert_eq!(shown.contour.isovalue, 101.0);
+        assert!(app.has_unsaved_work());
+
+        app.trigger_save_project();
+        settle(&mut app);
+        assert!(!app.has_unsaved_work());
+        assert_eq!(folder.stored().source_sha256, observed.sha256());
+        assert_eq!(folder.stored().contour.isovalue, 101.0);
+        let after_save = outputs(&app);
+        let again = app.workflow_project.clone().unwrap();
+        app.run_shared_workflow(again, None, Duration::ZERO, "Same again".into());
+        settle(&mut app);
+        assert!(outputs(&app) > after_save);
+
+        let reopened = opened(&folder);
+        outputs(&reopened);
+        assert!(!warned(&reopened));
+        assert_eq!(
+            reopened.workflow_project.as_ref().unwrap().contour.isovalue,
+            101.0
+        );
+    }
+
+    #[test]
+    fn work_like_the_discarded_work_counts_as_unsaved_again() {
+        let folder = Folder::new("discarded-again");
+        folder.save("saved");
+        let other = second_dataset(&folder);
+        let mut app = opened(&folder);
+        edit(&mut app, "first");
+        app.request_open(other);
+        app.answer(UnsavedChoice::Discard);
+        edit(&mut app, "second");
+        settle(&mut app);
+        assert!(app.session.question.is_some());
+        app.answer(UnsavedChoice::Cancel);
+        settle(&mut app);
+        edit(&mut app, "first");
+        app.request(Leaving::Close);
+        assert_eq!(app.session.question, Some(Leaving::Close));
+    }
+
+    #[test]
+    fn work_done_after_discard_was_pressed_is_asked_about() {
+        for autosave_is_running in [false, true] {
+            let folder = Folder::new(&format!("edit-after-discard-{autosave_is_running}"));
+            folder.save("saved");
+            let other = second_dataset(&folder);
+            let mut app = opened(&folder);
+            edit(&mut app, "unwanted");
+            if autosave_is_running {
+                long_job(&mut app, Duration::from_millis(300));
+                let start = Instant::now();
+                app.session.next_check = None;
+                app.tick_autosave(start);
+                app.tick_autosave(start + AUTOSAVE_AFTER + CHECK_EVERY);
+                assert!(app.session.autosave.is_some());
+            } else {
+                autosave(&mut app);
+                assert!(app.session.own_autosave.is_some());
+            }
+            app.request_open(other.clone());
+            long_job(&mut app, Duration::from_millis(300));
+            app.answer(UnsavedChoice::Discard);
+            app.poll_job_events();
+            edit(&mut app, "precious");
+            settle(&mut app);
+            assert_eq!(shown_name(&app), "precious");
+            assert!(app.has_unsaved_work());
+            assert_eq!(app.session.question, Some(Leaving::Open(other.clone())));
+
+            app.answer(UnsavedChoice::Save);
+            settle(&mut app);
+            assert_eq!(folder.stored().name, "precious");
+            assert_eq!(app.source_path, Some(other));
+        }
+    }
+
+    #[test]
+    fn closing_waits_for_an_export_and_stays_when_it_fails() {
+        let folder = Folder::new("close-export");
+        folder.save("saved");
+        let mut app = opened(&folder);
+        let export = |app: &mut DesktopApp, target: PathBuf| {
+            let request = ExportRequest {
+                history_csv: None,
+                slice_csv: Some(target),
+                history_svg: None,
+                history_png: None,
+                figure_spec: FigureSpec::default_history("p"),
+                overwrite: OverwritePolicy::FailIfExists,
+            };
+            app.run_exact_export(request, Duration::from_millis(100), "Exact Export".into());
+            app.request(Leaving::Close);
+            assert!(!app.session.may_close);
+            assert!(app.has_work_at_risk());
+            assert!(offers(app, NoticeAction::CloseNow));
+            settle(app);
+        };
+        export(&mut app, folder.manifest());
+        assert!(!app.session.may_close);
+        assert!(!offers(&app, NoticeAction::CloseNow));
+        let target = folder.0.join("slice.csv");
+        export(&mut app, target.clone());
+        assert!(app.session.may_close);
+        assert!(target.exists());
+    }
+
+    #[test]
+    fn a_refresh_keeps_the_confirmation_of_an_unchanged_proposal() {
+        let proposal = crate::app::tests::pending_proposal();
+        let loaded = |rationale: &str, inputs_changed: bool| {
+            let mut proposal = proposal.clone();
+            proposal.rationale = rationale.into();
+            let staleness = isogaze_pipeline::Staleness {
+                project: inputs_changed,
+                ..Default::default()
+            };
+            crate::project_review::LoadedProposals {
+                path: "/p/project.json".into(),
+                proposals: vec![crate::proposal_review_panel::ProposalView {
+                    proposal,
+                    staleness,
+                }],
+                ..Default::default()
+            }
+        };
+        for (rationale, inputs_changed, kept) in [
+            ("same", false, true),
+            ("other", false, false),
+            ("same", true, false),
+        ] {
+            let mut panel = crate::proposal_review_panel::ProposalReviewState::default();
+            let first = loaded("same", false);
+            let target = (
+                first.path.clone(),
+                first.proposals[0].proposal.clone(),
+                false,
+            );
+            panel.apply_loaded(first);
+            panel.confirm_approve = true;
+            panel.confirmed_target = Some(target);
+            panel.set_loading("/p/project.json".into());
+            panel.apply_loaded(loaded(rationale, inputs_changed));
+            assert_eq!(panel.confirm_approve, kept, "{rationale} {inputs_changed}");
+            assert_eq!(panel.confirmed_target.is_some(), kept);
+            panel.set_loading("/other/project.json".into());
+            assert!(!panel.confirm_approve && panel.confirmed_target.is_none());
+        }
     }
 }

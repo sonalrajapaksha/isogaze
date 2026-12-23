@@ -1,0 +1,383 @@
+use super::chrome::{panel_palette, ui_control};
+use super::*;
+use crate::design::{
+    Calibration, CellKind, Column, ControlKind, Metrics, ReviewCell, emphasis_label, review_table,
+    time_slider,
+};
+
+impl DesktopApp {
+    pub(super) fn show_time_and_tasks_bars(&mut self, ui: &mut egui::Ui, time_visible: bool) {
+        let colors = panel_palette(ui);
+        let show_status = self
+            .status_banner
+            .as_ref()
+            .is_some_and(|(message, error)| *error || !message.starts_with("Committed "));
+        if self.tasks_drawer_open || self.jobs.has_active_job() || show_status {
+            egui::Panel::bottom("isogaze_tasks_strip")
+                .frame(egui::Frame::new().fill(colors.chassis).inner_margin(8))
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        if let Some(active) = self.jobs.active_job() {
+                            ui.colored_label(
+                                colors.accent,
+                                format!(
+                                    "Job #{}: {} — {}",
+                                    active.id,
+                                    active.label,
+                                    active.state.label()
+                                ),
+                            );
+                            if ui_control(ui, "Cancel [X]", ControlKind::Key, true).clicked() {
+                                self.jobs.request_cancel();
+                            }
+                        }
+                        if let Some((msg, is_err)) = &self.status_banner {
+                            let color = if *is_err {
+                                colors.fault
+                            } else {
+                                colors.secondary
+                            };
+                            let response = ui
+                                .add(
+                                    egui::Label::new(
+                                        egui::RichText::new(status_summary(msg)).color(color),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(msg);
+                            label_accesskit_node(ui.ctx(), response.id, msg);
+                        }
+                        if self.tasks_drawer_open {
+                            emphasis_label(ui, "Tasks & Diagnostics", Metrics::SECTION);
+                            ui.monospace(format!("Jobs: {}", self.jobs.records().len()));
+                        }
+                    });
+                    if self.tasks_drawer_open {
+                        ui.separator();
+                        let revision = self.committed_outputs.as_ref().map_or(0, |s| s.revision);
+                        let kib = self
+                            .render_snapshot
+                            .as_ref()
+                            .map_or(0, |s| s.estimated_bytes.div_ceil(1024));
+                        ui.monospace(format!("Committed rev {revision} · Render {kib} KiB"));
+                        egui::ScrollArea::vertical()
+                            .max_height(145.0)
+                            .show(ui, |ui| {
+                                let records = self.jobs.records();
+                                let rows: Vec<_> = records
+                                    .iter()
+                                    .rev()
+                                    .map(|rec| {
+                                        let quality = match rec.quality {
+                                            RenderQuality::Exact => "Exact",
+                                            RenderQuality::Preview => "Preview",
+                                        };
+                                        let mut details = vec![format!(
+                                            "Job #{} · revision {}",
+                                            rec.id, rec.revision
+                                        )];
+                                        if let Some(queue) = rec.queue_delay_ms {
+                                            details.push(format!("Queued for {queue:.1} ms"));
+                                        }
+                                        if let Some(bytes) = rec.bytes_decoded {
+                                            details.push(format!("{bytes} bytes decoded"));
+                                        }
+                                        let state = if let JobState::Failed(reason) = &rec.state {
+                                            ReviewCell::text("Failed")
+                                                .semantic(rec.state.label())
+                                                .detail(reason)
+                                                .color(colors.fault)
+                                        } else {
+                                            ReviewCell::text(rec.state.label())
+                                        };
+                                        [
+                                            ReviewCell::text(&rec.label).detail(details.join("\n")),
+                                            state,
+                                            ReviewCell::text(quality),
+                                            ReviewCell::text(rec.elapsed_ms.map_or_else(
+                                                || "—".into(),
+                                                |time| format!("{time:.1}"),
+                                            )),
+                                            ReviewCell::text(if rec.elapsed_ms.is_some() {
+                                                "ms"
+                                            } else {
+                                                "—"
+                                            }),
+                                        ]
+                                    })
+                                    .collect();
+                                review_table(
+                                    ui,
+                                    &[
+                                        Column {
+                                            label: "Job",
+                                            fraction: 2.2,
+                                            kind: CellKind::Label,
+                                        },
+                                        Column {
+                                            label: "State",
+                                            fraction: 1.0,
+                                            kind: CellKind::Text,
+                                        },
+                                        Column {
+                                            label: "Quality",
+                                            fraction: 0.9,
+                                            kind: CellKind::Text,
+                                        },
+                                        Column {
+                                            label: "Elapsed",
+                                            fraction: 0.9,
+                                            kind: CellKind::Decimal(3),
+                                        },
+                                        Column {
+                                            label: "Unit",
+                                            fraction: 0.5,
+                                            kind: CellKind::Unit,
+                                        },
+                                    ],
+                                    &rows,
+                                    None,
+                                    None,
+                                );
+                            });
+                    }
+                });
+        }
+
+        if !time_visible {
+            return;
+        }
+
+        egui::Panel::bottom("isogaze_time_bar")
+            .frame(
+                egui::Frame::new()
+                    .fill(colors.chassis)
+                    .inner_margin(egui::Margin::symmetric(10, 2)),
+            )
+            .show(ui, |ui| {
+                let state = self.time.display_state();
+                let console_width = ui.available_width();
+                ui.horizontal(|ui| {
+                    if state.has_series {
+                        let displayed = state.displayed_time.unwrap_or(0.0);
+                        let requested = state.requested_time.unwrap_or(displayed);
+                        ui.vertical(|ui| {
+                            ui.label(
+                                egui::RichText::new(format!("{displayed:.3} s"))
+                                    .monospace()
+                                    .size(22.0),
+                            );
+                            let index = state.displayed_index.map_or(0, |number| number + 1);
+                            ui.monospace(format!("Frame {index} / {}", state.frame_count));
+                        });
+                        ui.separator();
+                        if ui_control(ui, "|<", ControlKind::Key, true).clicked()
+                            && let Some((index, time, request)) = self.time.request_index(0)
+                        {
+                            self.seek_to_time_frame(index, time, request, Duration::ZERO);
+                        }
+                        if ui_control(ui, "< [", ControlKind::Key, true).clicked()
+                            && let Some((index, time, request)) = self.time.step(-1)
+                        {
+                            self.seek_to_time_frame(index, time, request, Duration::ZERO);
+                        }
+                        let play = if self.time.playing { "Pause" } else { "Play" };
+                        if ui_control(ui, play, ControlKind::Key, true).clicked() {
+                            self.time.playing = !self.time.playing;
+                        }
+                        if ui_control(ui, "> ]", ControlKind::Key, true).clicked()
+                            && let Some((index, time, request)) = self.time.step(1)
+                        {
+                            self.seek_to_time_frame(index, time, request, Duration::ZERO);
+                        }
+                        let width = (console_width - 557.0).max(80.0);
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().slider_width = width;
+                            let (response, start, end, shown) = match self.time.seek_mode {
+                                TimeSeekMode::Physical => {
+                                    let start = state.min_time.unwrap_or(0.0);
+                                    let end = state.max_time.unwrap_or(1.0).max(start + 1e-6);
+                                    let mut target = requested;
+                                    let resp = time_slider(
+                                        ui,
+                                        colors,
+                                        egui::Slider::new(&mut target, start..=end)
+                                            .show_value(false),
+                                        true,
+                                    );
+                                    if resp.changed()
+                                        && let Some((index, time, request)) =
+                                            self.time.request_physical_time(target)
+                                    {
+                                        self.seek_to_time_frame(
+                                            index,
+                                            time,
+                                            request,
+                                            Duration::ZERO,
+                                        );
+                                    }
+                                    (resp, start, end, displayed)
+                                }
+                                TimeSeekMode::Index => {
+                                    let mut target = state.requested_index.unwrap_or(0);
+                                    let end = state.frame_count.saturating_sub(1);
+                                    let resp = time_slider(
+                                        ui,
+                                        colors,
+                                        egui::Slider::new(&mut target, 0..=end).show_value(false),
+                                        true,
+                                    );
+                                    if resp.changed()
+                                        && let Some((index, time, request)) =
+                                            self.time.request_index(target)
+                                    {
+                                        self.seek_to_time_frame(
+                                            index,
+                                            time,
+                                            request,
+                                            Duration::ZERO,
+                                        );
+                                    }
+                                    (
+                                        resp,
+                                        0.0,
+                                        end as f64,
+                                        state.displayed_index.unwrap_or(0) as f64,
+                                    )
+                                }
+                            };
+                            label_accesskit_node(
+                                ui.ctx(),
+                                response.id,
+                                match self.time.seek_mode {
+                                    TimeSeekMode::Physical => "Seek physical time",
+                                    TimeSeekMode::Index => "Seek frame index",
+                                },
+                            );
+                            let (labels_space, _) = ui
+                                .allocate_exact_size(egui::vec2(width, 17.0), egui::Sense::hover());
+                            let rect = egui::Rect::from_min_max(
+                                egui::pos2(
+                                    response.rect.left() + 8.0,
+                                    response.rect.center().y + 3.0,
+                                ),
+                                egui::pos2(response.rect.right() - 8.0, labels_space.bottom()),
+                            );
+                            let ticks = if width > 250.0 { 4 } else { 2 };
+                            let values: Vec<_> = (0..=ticks)
+                                .map(|i| {
+                                    let tick =
+                                        start + (end - start) * f64::from(i) / f64::from(ticks);
+                                    match self.time.seek_mode {
+                                        TimeSeekMode::Physical => format!("{tick:.3}"),
+                                        TimeSeekMode::Index => format!("{tick:.0}"),
+                                    }
+                                })
+                                .collect();
+                            let labels: Vec<_> = values.iter().map(String::as_str).collect();
+                            let fraction = if end > start {
+                                ((shown - start) / (end - start)) as f32
+                            } else {
+                                0.0
+                            };
+                            let marker = if state.is_time_stale {
+                                fraction
+                            } else {
+                                f32::NAN
+                            };
+                            Calibration::new(ticks, 5, marker).on_slider().paint(
+                                ui.painter(),
+                                rect,
+                                colors,
+                                &labels,
+                                egui::TextStyle::Monospace.resolve(ui.style()),
+                            );
+                        });
+                        let edit = ui.add(
+                            egui::TextEdit::singleline(&mut self.time_input_text)
+                                .desired_width(64.0),
+                        );
+                        label_accesskit_node(ui.ctx(), edit.id, "Physical time");
+                        self.a11y.time_entry_node = describe_accesskit_node(ui.ctx(), edit.id);
+                        let seek = (edit.lost_focus()
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                            || ui.button("Seek").clicked();
+                        if seek
+                            && let Ok(parsed) = self.time_input_text.trim().parse::<f64>()
+                            && let Some((index, time, request)) =
+                                self.time.request_physical_time(parsed)
+                        {
+                            self.seek_to_time_frame(index, time, request, Duration::ZERO);
+                        }
+                        ui.menu_button("Time settings", |ui| {
+                            ui.checkbox(&mut self.time.looping, "Loop");
+                            ui.horizontal(|ui| {
+                                ui.selectable_value(
+                                    &mut self.time.seek_mode,
+                                    TimeSeekMode::Physical,
+                                    "Physical",
+                                );
+                                ui.selectable_value(
+                                    &mut self.time.seek_mode,
+                                    TimeSeekMode::Index,
+                                    "Index",
+                                );
+                            });
+                            ui.label(self.time.interpolation_mode.label());
+                            ui.add_enabled(false, egui::Button::new("Linear Interp"))
+                                .on_disabled_hover_text(
+                                    TimeInterpolationMode::LinearUnsupported.label(),
+                                );
+                            self.quality_control(ui);
+                        });
+                        if state.is_time_stale {
+                            ui.colored_label(colors.accent, "Pending")
+                                .on_hover_text(format!(
+                                    "Requested {requested:.3} s · displayed time is out of date"
+                                ));
+                        }
+                    } else {
+                        if self.active_dataset.is_some() {
+                            ui.label("Static dataset (no physical time series)");
+                        }
+                        self.quality_control(ui);
+                    }
+                });
+            });
+    }
+
+    fn quality_control(&mut self, ui: &mut egui::Ui) {
+        let text = format!("Quality: {} [M]", self.committed_quality.label());
+        if ui_control(ui, &text, ControlKind::Quiet, true).clicked() {
+            self.execute_palette_command(PaletteCommand::ToggleQualityMode, ui.ctx());
+        }
+    }
+}
+
+pub(super) fn status_summary(message: &str) -> String {
+    if let Some(path) = message
+        .strip_prefix("Loading ")
+        .and_then(|path| path.strip_suffix("..."))
+    {
+        return format!("Loading {}…", short_project_path(Path::new(path)));
+    }
+    for prefix in ["Inspected project ", "Saved project to "] {
+        if let Some(path) = message.strip_prefix(prefix) {
+            return format!("{prefix}{}", short_project_path(Path::new(path)));
+        }
+    }
+    clean(message)
+}
+
+pub(super) fn short_project_path(path: &Path) -> String {
+    let name = path.file_name().and_then(|name| name.to_str());
+    let parent = path
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str());
+    match (parent, name) {
+        (Some(parent), Some(name)) => format!("…/{}/{}", clean(parent), clean(name)),
+        (None, Some(name)) => clean(name),
+        _ => clean(&path.display().to_string()),
+    }
+}

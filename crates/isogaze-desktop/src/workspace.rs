@@ -23,7 +23,19 @@ pub enum DockPane {
 }
 
 impl DockPane {
-    /// Stable persisted panel identifier (`docs/design/workspace.md`).
+    pub const ALL: [Self; 10] = [
+        Self::Catalog,
+        Self::Pipeline,
+        Self::PipelineStatus,
+        Self::Viewport,
+        Self::Inspector,
+        Self::Plot,
+        Self::Analysis,
+        Self::VerificationReport,
+        Self::IterationComparison,
+        Self::AgentReview,
+    ];
+
     pub fn stable_id(self) -> &'static str {
         match self {
             Self::Catalog => "isogaze.panel.catalog",
@@ -46,11 +58,11 @@ impl DockPane {
             Self::PipelineStatus => "Pipeline Status",
             Self::Viewport => "3D Viewport",
             Self::Inspector => "Inspector",
-            Self::Plot => "Plot (03C)",
-            Self::Analysis => "Analysis (03C)",
+            Self::Plot => "Plot",
+            Self::Analysis => "Analysis & Export",
             Self::VerificationReport => "Verification Report",
-            Self::IterationComparison => "Iteration Compare",
-            Self::AgentReview => "Agent & Proposals",
+            Self::IterationComparison => "Iteration Comparison",
+            Self::AgentReview => "Agent Review",
         }
     }
 }
@@ -58,6 +70,7 @@ impl DockPane {
 /// Named docking layouts matching `docs/design/layouts.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayoutPreset {
+    Workstation,
     DefaultSplit,
     BottomInspector,
     CompactConstrained,
@@ -66,6 +79,7 @@ pub enum LayoutPreset {
 impl LayoutPreset {
     pub fn label(self) -> &'static str {
         match self {
+            Self::Workstation => "Workstation",
             Self::DefaultSplit => "Default 3-Column",
             Self::BottomInspector => "Bottom Inspector",
             Self::CompactConstrained => "Compact Tabbed",
@@ -74,9 +88,10 @@ impl LayoutPreset {
 
     pub fn next(self) -> Self {
         match self {
+            Self::Workstation => Self::DefaultSplit,
             Self::DefaultSplit => Self::BottomInspector,
             Self::BottomInspector => Self::CompactConstrained,
-            Self::CompactConstrained => Self::DefaultSplit,
+            Self::CompactConstrained => Self::Workstation,
         }
     }
 }
@@ -84,23 +99,34 @@ impl LayoutPreset {
 /// Builds a [`DockState<DockPane>`] for `preset`.
 pub fn build_dock_state(preset: LayoutPreset) -> DockState<DockPane> {
     match preset {
-        LayoutPreset::DefaultSplit => {
-            let mut ds = DockState::new(vec![
+        LayoutPreset::Workstation | LayoutPreset::DefaultSplit => {
+            let mut center = vec![
                 DockPane::Viewport,
                 DockPane::Plot,
                 DockPane::PipelineStatus,
                 DockPane::VerificationReport,
                 DockPane::IterationComparison,
                 DockPane::AgentReview,
-            ]);
+            ];
+            if preset == LayoutPreset::Workstation {
+                center.extend([DockPane::Analysis, DockPane::Inspector]);
+            }
+            let mut ds = DockState::new(center);
             let tree = ds.main_surface_mut();
-            let [center, _left] = tree.split_left(
-                NodeIndex::root(),
-                0.20,
-                vec![DockPane::Catalog, DockPane::Pipeline],
-            );
-            let [_center, _right] =
+            if preset == LayoutPreset::DefaultSplit {
+                let [center, _] = tree.split_left(
+                    NodeIndex::root(),
+                    0.20,
+                    vec![DockPane::Catalog, DockPane::Pipeline],
+                );
                 tree.split_right(center, 0.76, vec![DockPane::Inspector, DockPane::Analysis]);
+            } else {
+                tree.split_left(
+                    NodeIndex::root(),
+                    0.18,
+                    vec![DockPane::Pipeline, DockPane::Catalog],
+                );
+            }
             ds
         }
         LayoutPreset::BottomInspector => {
@@ -426,6 +452,7 @@ mod tests {
     #[test]
     fn all_layout_presets_retain_all_six_dock_panes() {
         for preset in [
+            LayoutPreset::Workstation,
             LayoutPreset::DefaultSplit,
             LayoutPreset::BottomInspector,
             LayoutPreset::CompactConstrained,

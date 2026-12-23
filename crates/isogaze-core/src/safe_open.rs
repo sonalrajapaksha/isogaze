@@ -7,7 +7,7 @@ use thiserror::Error;
 use crate::autosave::{AutosaveError, AutosaveStatus, inspect_autosave};
 use crate::journal::{ReplayOutcome, replay_journal};
 use crate::project::{PreviewProject, ProjectError, source_fingerprint};
-use crate::project_lock::{LockState, ProjectLock, ProjectLockError};
+use crate::project_lock::{LockState, ProjectLock, ProjectLockError, resolve_project_path};
 use crate::relink::{RelinkCandidate, RelinkError, find_relink_candidates};
 
 #[derive(Debug, Clone, Default)]
@@ -58,6 +58,10 @@ pub enum SafeOpenError {
     },
     #[error("project manifest error: {0}")]
     Project(#[from] ProjectError),
+    #[error(
+        "project manifest error: {0}. `isogaze project recover` restores the last version in the project journal and keeps the damaged file"
+    )]
+    Restorable(#[source] ProjectError),
     #[error("lock inspection failed: {0}")]
     Lock(#[from] ProjectLockError),
     #[error("autosave inspection failed: {0}")]
@@ -70,12 +74,20 @@ pub fn safe_open(
     project_path: impl AsRef<Path>,
     options: &SafeOpenOptions,
 ) -> Result<SafeOpenReport, SafeOpenError> {
-    let project_path = project_path.as_ref().to_path_buf();
-    let raw = fs::read_to_string(&project_path).map_err(|source| SafeOpenError::Io {
+    let project_path = resolve_project_path(project_path.as_ref());
+    let raw = fs::read(&project_path).map_err(|source| SafeOpenError::Io {
         path: project_path.clone(),
         source,
     })?;
-    let project = PreviewProject::from_json(&raw)?;
+    let project = PreviewProject::from_json(&String::from_utf8_lossy(&raw)).map_err(|error| {
+        let restorable = !matches!(error, ProjectError::UnsupportedSchemaVersion { .. })
+            && replay_journal(&project_path).is_ok_and(|replay| replay.latest_project.is_some());
+        if restorable {
+            SafeOpenError::Restorable(error)
+        } else {
+            error.into()
+        }
+    })?;
     let lock_state = ProjectLock::inspect(&project_path)?;
     let mut warnings = Vec::new();
     let mut usable_parts = vec!["manifest".to_string()];
