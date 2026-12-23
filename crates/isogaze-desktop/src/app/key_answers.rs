@@ -319,13 +319,9 @@ impl super::DesktopApp {
             self.viewport_raster.physical_size[0].max(1) as f32,
             self.viewport_raster.physical_size[1].max(1) as f32,
         ];
-        let projected =
-            crate::render::world_projection(&self.camera, snapshot, size)(world);
+        let projected = crate::render::world_projection(&self.camera, snapshot, size)(world);
         let in_frame = projected.is_some_and(|[x, y]| {
-            x >= size[0] * 0.08
-                && x <= size[0] * 0.92
-                && y >= size[1] * 0.08
-                && y <= size[1] * 0.92
+            x >= size[0] * 0.08 && x <= size[0] * 0.92 && y >= size[1] * 0.08 && y <= size[1] * 0.92
         });
         if facing >= 0.25 && in_frame {
             return;

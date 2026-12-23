@@ -13,7 +13,19 @@ impl DesktopApp {
     pub(super) fn show_single_toolbar(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let colors = panel_palette(ui);
-        let compact = ui.available_width() < 1120.0;
+        let avail_w = ui.available_width();
+        let active_is_vector = self
+            .render_snapshot
+            .as_ref()
+            .map(|s| s.dataset.as_ref())
+            .or(self.active_dataset.as_deref())
+            .is_some_and(|ds| {
+                self.active_field
+                    .as_ref()
+                    .and_then(|(a, n)| ds.field(*a, n))
+                    .is_some_and(|f| f.components > 1)
+            });
+        let compact = avail_w < if active_is_vector { 1380.0 } else { 1160.0 };
 
         egui::Panel::top("isogaze_top_bar")
             .frame(
@@ -379,9 +391,15 @@ impl DesktopApp {
                 .is_some_and(|f| f.components > 1);
             if active_is_vector {
                 let mut changed = false;
+                let short_comp = match self.vector_display {
+                    VectorDisplay::Magnitude => "|v|",
+                    VectorDisplay::X => "X",
+                    VectorDisplay::Y => "Y",
+                    VectorDisplay::Z => "Z",
+                };
                 let vec_resp = egui::ComboBox::from_id_salt("vector_display_combo")
-                    .width(86.0)
-                    .selected_text(self.vector_display.label())
+                    .width(56.0)
+                    .selected_text(short_comp)
                     .show_ui(ui, |ui| {
                         for mode in [
                             VectorDisplay::Magnitude,
@@ -397,7 +415,8 @@ impl DesktopApp {
                             }
                         }
                     })
-                    .response;
+                    .response
+                    .on_hover_text(format!("Vector component: {}", self.vector_display.label()));
                 label_accesskit_node(ctx, vec_resp.id, "Vector component");
                 if changed {
                     self.rebuild_render_snapshot();

@@ -224,7 +224,10 @@ fn place(ui: &mut egui::Ui, label: &str, value: &mut [f64; 3], speed: f64) {
 fn amount(ui: &mut egui::Ui, label: &str, value: &mut f64, speed: f64) {
     row(ui, label, |ui, field_w| {
         super::model_tree::editable_number_scope(ui, |ui| {
-            ui.add_sized([field_w, Metrics::CONTROL], egui::DragValue::new(value).speed(speed))
+            ui.add_sized(
+                [field_w, Metrics::CONTROL],
+                egui::DragValue::new(value).speed(speed),
+            )
         })
         .inner
     });
@@ -321,8 +324,8 @@ fn clip_settings(ui: &mut egui::Ui, clip: &mut Clip, frame: &Frame) {
     }
     let sides = if kind == ClipKind::Plane {
         [
-            (ClipSide::Inside, "Behind the normal"),
-            (ClipSide::Outside, "In front of the normal"),
+            (ClipSide::Inside, "Behind"),
+            (ClipSide::Outside, "In front"),
         ]
     } else {
         [(ClipSide::Inside, "Inside"), (ClipSide::Outside, "Outside")]
@@ -383,7 +386,10 @@ fn clip_settings(ui: &mut egui::Ui, clip: &mut Clip, frame: &Frame) {
 
 fn calculator_settings(ui: &mut egui::Ui, calculator: &mut Calculator, input: Option<&Dataset>) {
     row(ui, "Name", |ui, field_w| {
-        ui.add_sized([field_w, Metrics::CONTROL], egui::TextEdit::singleline(&mut calculator.name))
+        ui.add_sized(
+            [field_w, Metrics::CONTROL],
+            egui::TextEdit::singleline(&mut calculator.name),
+        )
     });
     choice(ui, "Values on", &mut calculator.association, &PLACES);
     row(ui, "Formula", |ui, field_w| {

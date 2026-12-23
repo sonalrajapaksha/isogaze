@@ -2,8 +2,8 @@ use eframe::egui;
 use isogaze_core::graph::{Node, NodeId, Operation};
 
 use super::chrome::{panel_palette, ui_control};
-use super::{key_answers, wording};
 use super::*;
+use super::{key_answers, wording};
 use crate::design::{
     Calibration, Control, ControlKind, ControlState, Icon, Metrics, Palette, emphasis_label,
     paint_icon,
@@ -15,11 +15,15 @@ pub(crate) const FORM_LABEL_W: f32 = 76.0;
 
 pub(crate) fn form_row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui, f32)) {
     ui.horizontal(|ui| {
-        ui.add_sized(
-            [FORM_LABEL_W, Metrics::CONTROL],
-            egui::Label::new(label).halign(egui::Align::LEFT),
+        let label_w = FORM_LABEL_W.min((ui.available_width() * 0.36).max(58.0));
+        ui.allocate_ui_with_layout(
+            egui::vec2(label_w, Metrics::CONTROL),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.add(egui::Label::new(label).truncate());
+            },
         );
-        let field_w = (ui.available_width() - 2.0).max(80.0);
+        let field_w = (ui.available_width() - 2.0).max(72.0);
         add(ui, field_w);
     });
 }
@@ -80,10 +84,7 @@ impl DesktopTabViewer<'_> {
                         .labelled_by(label.id);
                     for spec in search_filters(self.filter_search) {
                         if ui_control(ui, spec.label, ControlKind::Quiet, ready)
-                            .on_hover_text(format!(
-                                "{}\nInput: {}",
-                                spec.notes, spec.allowed_input
-                            ))
+                            .on_hover_text(format!("{}\nInput: {}", spec.notes, spec.allowed_input))
                             .clicked()
                         {
                             self.actions.add_filter = Some(spec.id);
@@ -195,10 +196,7 @@ impl DesktopTabViewer<'_> {
                         };
                         paint_icon(
                             ui.painter(),
-                            egui::Rect::from_center_size(
-                                eye_rect.center(),
-                                egui::vec2(14.0, 14.0),
-                            ),
+                            egui::Rect::from_center_size(eye_rect.center(), egui::vec2(14.0, 14.0)),
                             if row.visible {
                                 Icon::EyeOpen
                             } else {
@@ -232,11 +230,10 @@ impl DesktopTabViewer<'_> {
                         palette.secondary
                     };
                     let font = egui::TextStyle::Body.resolve(ui.style());
-                    let max_text_w =
-                        (rect.right() - menu_w - status_w - text_left - 6.0).max(24.0);
-                    let clipped =
-                        ui.painter()
-                            .layout(title.clone(), font, text_color, max_text_w);
+                    let max_text_w = (rect.right() - menu_w - status_w - text_left - 6.0).max(24.0);
+                    let clipped = ui
+                        .painter()
+                        .layout(title.clone(), font, text_color, max_text_w);
                     ui.painter().galley(
                         egui::pos2(text_left, rect.center().y - clipped.size().y * 0.5),
                         clipped,
@@ -266,15 +263,12 @@ impl DesktopTabViewer<'_> {
                             egui::pos2(rect.right() - 22.0, rect.top() + 3.0),
                             egui::vec2(20.0, 20.0),
                         );
-                        let mut child = ui.new_child(
-                            egui::UiBuilder::new()
-                                .max_rect(menu_rect)
-                                .layout(egui::Layout::centered_and_justified(
-                                    egui::Direction::LeftToRight,
-                                )),
-                        );
+                        let mut child =
+                            ui.new_child(egui::UiBuilder::new().max_rect(menu_rect).layout(
+                                egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+                            ));
                         let menu_resp = child
-                            .menu_button("⋯", |ui| {
+                            .menu_button("...", |ui| {
                                 if ui
                                     .add_enabled(can_up, egui::Button::new("Move up"))
                                     .clicked()
@@ -532,7 +526,10 @@ impl DesktopTabViewer<'_> {
                 ui.scope(|ui| {
                     ui.visuals_mut().widgets.inactive.bg_stroke =
                         egui::Stroke::new(1.0, palette.edge);
-                    if ui.checkbox(self.cut_open, "Cut open model at slice").changed() {
+                    if ui
+                        .checkbox(self.cut_open, "Cut open model at slice")
+                        .changed()
+                    {
                         self.actions.rebuild_snapshot = true;
                     }
                 });
@@ -642,6 +639,7 @@ impl DesktopTabViewer<'_> {
                 super::streamlines::settings(ui, mesh, association, field, seeds, options);
                 ui.add_space(Metrics::UNIT);
                 self.ui_steady_playback(ui);
+                self.ui_temporal_flow(ui);
             }
             Operation::Probe { point } => {
                 ui.label("Position (m)");
@@ -650,21 +648,15 @@ impl DesktopTabViewer<'_> {
                         let each_w = ((ui.available_width() - 12.0) / 3.0).max(52.0);
                         ui.add_sized(
                             [each_w, Metrics::CONTROL],
-                            egui::DragValue::new(&mut point[0])
-                                .speed(0.05)
-                                .prefix("X "),
+                            egui::DragValue::new(&mut point[0]).speed(0.05).prefix("X "),
                         );
                         ui.add_sized(
                             [each_w, Metrics::CONTROL],
-                            egui::DragValue::new(&mut point[1])
-                                .speed(0.05)
-                                .prefix("Y "),
+                            egui::DragValue::new(&mut point[1]).speed(0.05).prefix("Y "),
                         );
                         ui.add_sized(
                             [each_w, Metrics::CONTROL],
-                            egui::DragValue::new(&mut point[2])
-                                .speed(0.05)
-                                .prefix("Z "),
+                            egui::DragValue::new(&mut point[2]).speed(0.05).prefix("Z "),
                         );
                     });
                 });
@@ -746,10 +738,9 @@ impl DesktopTabViewer<'_> {
             let avail_w = ui.available_width().max(120.0);
             let (rect, resp) =
                 ui.allocate_exact_size(egui::vec2(avail_w, 24.0), egui::Sense::click());
-            let marked = self
-                .focus_marker
-                .as_ref()
-                .is_some_and(|m| Some(m.position) == answer.location && m.label.starts_with(&answer.label));
+            let marked = self.focus_marker.as_ref().is_some_and(|m| {
+                Some(m.position) == answer.location && m.label.starts_with(&answer.label)
+            });
             if marked {
                 ui.painter().rect_filled(rect, 3.0, palette.selected);
             } else if resp.hovered() {
@@ -1021,7 +1012,10 @@ fn ui_scalar_field_picker(
         .unwrap_or_default();
     form_row(ui, label_text, |ui, field_w| {
         if candidates.is_empty() {
-            ui.add_sized([field_w, Metrics::CONTROL], egui::TextEdit::singleline(field));
+            ui.add_sized(
+                [field_w, Metrics::CONTROL],
+                egui::TextEdit::singleline(field),
+            );
         } else {
             let selected_text = wording::field_display_name(field);
             egui::ComboBox::from_id_salt(id_salt)

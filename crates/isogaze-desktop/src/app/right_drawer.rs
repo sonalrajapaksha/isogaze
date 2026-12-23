@@ -1,8 +1,8 @@
 use eframe::egui;
 
 use super::chrome::{panel_palette, ui_control};
-use super::work_areas::{ReviewTab, SetUpTab, WorkArea};
 use super::wording;
+use super::work_areas::{ReviewTab, SetUpTab, WorkArea};
 use super::*;
 use crate::design::{Control, ControlKind, ControlState, Metrics, emphasis_label};
 

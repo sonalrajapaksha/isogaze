@@ -2644,10 +2644,9 @@ impl eframe::App for DesktopApp {
                         };
                         let mut dock_style = theme.dock_style(ui.style());
                         let all_leaves_single = self.layout_preset == LayoutPreset::Workstation
-                            && self
-                                .dock_state
-                                .iter_all_nodes()
-                                .all(|(_, node)| node.get_leaf().is_none_or(|leaf| leaf.tabs.len() <= 1));
+                            && self.dock_state.iter_all_nodes().all(|(_, node)| {
+                                node.get_leaf().is_none_or(|leaf| leaf.tabs.len() <= 1)
+                            });
                         if all_leaves_single {
                             dock_style.tab_bar.height = 0.0;
                             dock_style.tab_bar.hline_color = egui::Color32::TRANSPARENT;
