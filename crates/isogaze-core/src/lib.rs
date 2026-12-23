@@ -11,6 +11,7 @@ pub mod catalog;
 pub mod confinement;
 pub mod execution;
 pub mod export;
+pub mod flow;
 pub mod footprint;
 pub mod formats;
 pub mod gpu;
