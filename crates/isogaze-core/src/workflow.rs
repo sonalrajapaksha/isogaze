@@ -393,6 +393,7 @@ pub fn build_workflow_graph(
     source_generation: u64,
     revision: u64,
 ) -> Result<GraphRevision, GraphError> {
+    let chain = FilterChain::of(project)?;
     let mut nodes = vec![
         Node {
             id: NodeId(1),
@@ -404,7 +405,7 @@ pub fn build_workflow_graph(
         Node {
             id: NodeId(2),
             operation: Operation::Surface,
-            inputs: vec![NodeId(1)],
+            inputs: vec![chain.input_of_standard_node(2)],
         },
         Node {
             id: NodeId(3),
@@ -413,7 +414,7 @@ pub fn build_workflow_graph(
                 normal: project.slice.normal,
                 offset: project.slice.offset,
             },
-            inputs: vec![NodeId(1)],
+            inputs: vec![chain.input_of_standard_node(3)],
         },
         Node {
             id: NodeId(4),
@@ -421,7 +422,7 @@ pub fn build_workflow_graph(
                 field: project.contour.field.clone(),
                 value: project.contour.isovalue,
             },
-            inputs: vec![NodeId(1)],
+            inputs: vec![chain.input_of_standard_node(4)],
         },
         Node {
             id: NodeId(5),
@@ -430,17 +431,17 @@ pub fn build_workflow_graph(
                 minimum: project.threshold.minimum,
                 maximum: project.threshold.maximum,
             },
-            inputs: vec![NodeId(1)],
+            inputs: vec![chain.input_of_standard_node(5)],
         },
         Node {
             id: NodeId(6),
             operation: Operation::Probe {
                 point: project.probe_point,
             },
-            inputs: vec![NodeId(1)],
+            inputs: vec![chain.input_of_standard_node(6)],
         },
     ];
-    nodes.extend(FilterChain::of(project)?.graph_nodes());
+    nodes.extend(chain.graph_nodes());
     GraphRevision::build(revision, nodes)
 }
 

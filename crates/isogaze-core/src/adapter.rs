@@ -309,11 +309,18 @@ pub fn inspect_adapter(
             format!("source file does not exist: {}", source.display()),
         )));
     }
+    let confined = compatibility_config(config, format, source)?;
+    let config = confined.as_ref().unwrap_or(config);
+    let canonical;
+    let source = if config.readable_roots.is_some() {
+        canonical = source.canonicalize()?;
+        &canonical
+    } else {
+        source
+    };
     let source_str = source
         .to_str()
         .ok_or_else(|| AdapterError::InvalidRequest("source path must be valid UTF-8".into()))?;
-    let confined = compatibility_config(config, format, source)?;
-    let config = confined.as_ref().unwrap_or(config);
     let directory = PrivateDirectory::create(&config.temporary_root)?;
     let input_path = directory.0.join("request.json");
     let response_path = directory.0.join("response.json");
@@ -458,8 +465,14 @@ pub fn read_adapter(
     let input_path = directory.0.join("request.json");
     let response_path = directory.0.join("response.json");
     let output_path = directory.0.join("data.vtu");
-    let source = request
-        .source
+    let canonical;
+    let source = if config.readable_roots.is_some() {
+        canonical = request.source.canonicalize()?;
+        &canonical
+    } else {
+        &request.source
+    };
+    let source = source
         .to_str()
         .ok_or_else(|| AdapterError::InvalidRequest("source path must be valid UTF-8".into()))?;
     let output = output_path
@@ -770,7 +783,7 @@ fn read_response(path: &Path) -> Result<Value, String> {
     serde_json::from_slice(&bytes).map_err(|e| e.to_string())
 }
 #[cfg(unix)]
-fn set_file_limit(command: &mut Command, limit: u64) -> std::io::Result<()> {
+pub fn set_file_limit(command: &mut Command, limit: u64) -> std::io::Result<()> {
     use std::os::unix::process::CommandExt;
     let limit = libc::rlim_t::try_from(limit)
         .map_err(|_| std::io::Error::other("file limit out of range"))?;
@@ -790,7 +803,7 @@ fn set_file_limit(command: &mut Command, limit: u64) -> std::io::Result<()> {
     Ok(())
 }
 #[cfg(not(unix))]
-fn set_file_limit(_command: &mut Command, _limit: u64) -> std::io::Result<()> {
+pub fn set_file_limit(_command: &mut Command, _limit: u64) -> std::io::Result<()> {
     Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,
         "adapter output file limits are unavailable on this platform",

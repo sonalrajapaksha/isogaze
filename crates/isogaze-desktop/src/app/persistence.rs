@@ -9,6 +9,7 @@ use crate::project_persistence::{
 };
 use crate::quit;
 use crate::session::SessionId;
+use isogaze_core::filters::FilterChain;
 use isogaze_core::project::ManifestExtensions;
 
 const AUTOSAVE_AFTER: Duration = Duration::from_secs(15);
@@ -154,6 +155,8 @@ impl DesktopApp {
         if let Some(displayed) = time.displayed_time {
             view.selected_time = Some(displayed);
         }
+        self.record_outline(&mut view);
+        self.store_filters(&mut view).ok()?;
         Some(view)
     }
 
@@ -177,13 +180,15 @@ impl DesktopApp {
             .as_ref()
             .map(|project| project.extensions.clone())
             .unwrap_or_default();
+        let mut project = PreviewProject {
+            source_sha256: source.sha256().to_string(),
+            extensions,
+            ..view
+        };
+        self.store_filters(&mut project)?;
         Ok(Draft {
             source: source.path().to_path_buf(),
-            project: PreviewProject {
-                source_sha256: source.sha256().to_string(),
-                extensions,
-                ..view
-            },
+            project,
         })
     }
 
@@ -415,11 +420,14 @@ impl DesktopApp {
         let (Some(saved), Some(current)) = (&self.session.baseline, &self.workflow_project) else {
             return;
         };
-        let project = PreviewProject {
+        let mut project = PreviewProject {
             source_path: current.source_path.clone(),
             extensions: current.extensions.clone(),
             ..saved.clone()
         };
+        if let Ok(filters) = FilterChain::of(saved) {
+            let _ = filters.store(&mut project);
+        }
         self.hooks.reset_draft();
         self.active_field = Some((project.display_association, project.display_field.clone()));
         self.workflow_project = Some(project.clone());
@@ -952,6 +960,86 @@ mod tests {
         assert_eq!(app.session.file.as_ref().unwrap().path, folder.manifest());
         assert!(!app.has_unsaved_work());
         app
+    }
+
+    #[test]
+    fn chained_filters_are_unsaved_work_and_come_back_from_the_project() {
+        let folder = Folder::new("chained-filters");
+        folder.save("chain");
+        let mut app = opened(&folder);
+        app.outline.select_node(NodeId(3));
+        app.add_default_filter("contour");
+        app.outline.set_visible(NodeId(3), false);
+        app.outline.set_input(NodeId(6), NodeId(5)).unwrap();
+        assert!(app.has_unsaved_work());
+        app.save_project_to(folder.manifest(), None, None);
+        settle(&mut app);
+        assert!(!app.has_unsaved_work(), "{:?}", app.status_banner);
+        let saved = app.outline.saved_filters();
+
+        let again = opened(&folder);
+        assert_eq!(again.outline.saved_filters(), saved);
+        assert_eq!(again.outline.input_of(NodeId(7)), Some(NodeId(3)));
+        assert!(!again.outline.is_visible(NodeId(3)));
+        assert!(matches!(
+            again.committed_outputs.as_ref().unwrap().output[&NodeId(7)],
+            ExecutionOutput::Contour(_)
+        ));
+
+        app.outline.set_input(NodeId(6), NodeId(1)).unwrap();
+        app.outline.remove_node(NodeId(7)).unwrap();
+        app.save_project_to(folder.manifest(), None, None);
+        settle(&mut app);
+        let saved = app.outline.saved_filters();
+        assert!(saved.inputs.is_empty() && saved.nodes.is_empty());
+        assert_eq!(opened(&folder).outline.saved_filters(), saved);
+    }
+
+    #[test]
+    fn hiding_the_model_shows_the_filters_and_keeps_the_camera_frame() {
+        let folder = Folder::new("visible-nodes");
+        folder.save("visible");
+        let mut app = opened(&folder);
+        let whole = app.render_snapshot.clone().unwrap();
+        assert!(whole.layers.is_empty());
+        app.outline.select_node(NodeId(3));
+        app.add_default_filter("contour");
+        app.run_pipeline_with_options(RenderQuality::Exact, None, Duration::ZERO, "Run".into());
+        settle(&mut app);
+        let chained = app.render_snapshot.clone().unwrap();
+        assert_eq!(chained.layers.len(), 1, "{:?}", app.status_banner);
+        assert!(
+            chained.layers[0]
+                .dataset
+                .cells
+                .types
+                .iter()
+                .all(|kind| *kind == 4)
+        );
+        assert_eq!(chained.dataset.cells.types[..], [12]);
+
+        app.outline.set_visible(NodeId(1), false);
+        app.rebuild_render_snapshot();
+        let sliced = app.render_snapshot.clone().unwrap();
+        assert_eq!(
+            (sliced.origin_f64, sliced.radius),
+            (whole.origin_f64, whole.radius)
+        );
+        assert!(sliced.dataset.cells.types.iter().all(|kind| *kind != 12));
+
+        for id in [3, 4, 7] {
+            app.outline.set_visible(NodeId(id), false);
+        }
+        app.rebuild_render_snapshot();
+        assert!(app.render_snapshot.as_ref().unwrap().triangles.is_empty());
+        app.outline.set_visible(NodeId(5), true);
+        app.rebuild_render_snapshot();
+        assert_eq!(app.render_snapshot.as_ref().unwrap().triangles.len(), 12);
+
+        app.outline.select_node(NodeId(5));
+        app.add_default_filter("surface");
+        assert!(!app.outline.is_visible(NodeId(5)));
+        assert_eq!(app.render_snapshot.as_ref().unwrap().triangles.len(), 12);
     }
 
     fn edit(app: &mut DesktopApp, name: &str) {

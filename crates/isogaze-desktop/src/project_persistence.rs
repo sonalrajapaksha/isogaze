@@ -3,6 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use isogaze_core::autosave::{AutosaveError, discard_autosave, load_autosave, write_autosave};
+use isogaze_core::filters::FilterChain;
 use isogaze_core::journal::{JournalError, ManifestUpdate, replay_journal, require_settled};
 use isogaze_core::project::{
     PreviewProject, ProjectError, portable_relative_source_path, sha256_bytes,
@@ -146,6 +147,7 @@ pub fn save_project(request: SaveRequest) -> Result<SavedProject, SaveError> {
             }
             if opened.is_some() {
                 let stored = String::from_utf8(stored).map_err(other)?;
+                let drafted = project.clone();
                 project.extensions = PreviewProject::from_json(&stored)
                     .map_err(|error| match error {
                         ProjectError::UnsupportedSchemaVersion { .. } => other(error),
@@ -154,6 +156,7 @@ pub fn save_project(request: SaveRequest) -> Result<SavedProject, SaveError> {
                         },
                     })?
                     .extensions;
+                FilterChain::copy(&drafted, &mut project).map_err(other)?;
             }
         }
     }

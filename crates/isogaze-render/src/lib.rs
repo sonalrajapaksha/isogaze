@@ -428,7 +428,33 @@ impl RenderSnapshot {
         color_transfer: impl Into<ColorTransfer>,
         show_velocity_glyphs: bool,
     ) -> Arc<Self> {
-        let bounds = dataset_bounds(&dataset).unwrap_or(DatasetBounds {
+        let frame = dataset_bounds(&dataset);
+        Self::build_in_frame(
+            frame,
+            dataset,
+            outputs,
+            project_revision,
+            quality,
+            active_field,
+            vector_display,
+            color_transfer,
+            show_velocity_glyphs,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_in_frame(
+        frame: Option<DatasetBounds>,
+        dataset: Arc<Dataset>,
+        outputs: Option<&GraphOutputs>,
+        project_revision: u64,
+        quality: RenderQuality,
+        active_field: Option<(Association, String)>,
+        vector_display: VectorDisplay,
+        color_transfer: impl Into<ColorTransfer>,
+        show_velocity_glyphs: bool,
+    ) -> Arc<Self> {
+        let bounds = frame.unwrap_or(DatasetBounds {
             min: [0.0; 3],
             max: [0.0; 3],
             centroid: [0.0; 3],

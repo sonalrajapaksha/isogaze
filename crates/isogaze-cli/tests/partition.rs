@@ -1,0 +1,154 @@
+use std::{fs, path::Path, process::Command};
+
+use isogaze_core::{
+    Association, CellBlock, Dataset, Field, NumericBuffer,
+    formats::{Format, read_mesh, write_dataset},
+};
+use serde_json::{Value, json};
+use tempfile::tempdir;
+
+fn patch(points: Vec<[f64; 3]>, ids: Vec<u64>, indices: Vec<u64>) -> Dataset {
+    let count = indices.len() / 3;
+    let field = Field {
+        name: "pressure".into(),
+        association: Association::Point,
+        components: 1,
+        values: NumericBuffer::F64(vec![2.0; points.len()].into()),
+    };
+    Dataset::new(
+        1,
+        points,
+        CellBlock {
+            types: vec![5; count].into(),
+            offsets: (1..=count as u64).map(|n| n * 3).collect(),
+            connectivity: indices.into(),
+        },
+        vec![
+            Field {
+                name: "global_point_id".into(),
+                association: Association::Point,
+                components: 1,
+                values: NumericBuffer::U64(ids.into()),
+            },
+            field,
+            Field {
+                name: "selected".into(),
+                association: Association::Cell,
+                components: 1,
+                values: NumericBuffer::F64(vec![1.0; count].into()),
+            },
+        ],
+    )
+    .unwrap()
+}
+
+fn run(path: &Path) -> Value {
+    let result = Command::new(env!("CARGO_BIN_EXE_isogaze"))
+        .arg("partition")
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    serde_json::from_slice(&result.stdout).unwrap()
+}
+
+#[test]
+fn two_processes_match_one_for_topology_statistics_integrals_and_pixels() {
+    let temp = tempdir().unwrap();
+    for scale in [1e-6, 1e3] {
+        let root = temp.path();
+        let a = root.join("a.vtu");
+        let b = root.join("b.vtu");
+        let serial = root.join("serial.vtu");
+        let raised = root.join("raised.vtu");
+        let [p0, p1, p2, p3, q0, q1, q2] = [
+            [0., 0., 0.],
+            [1., 0., 0.],
+            [0., 1., 0.],
+            [1., 1., 0.],
+            [0.1, 0.1, 0.25],
+            [0.9, 0.1, 0.25],
+            [0.1, 0.9, 0.25],
+        ]
+        .map(|point| point.map(|coordinate| coordinate * scale));
+        write_dataset(
+            &a,
+            Format::Vtu,
+            &patch(vec![p0, p1, p2], vec![1, 2, 3], vec![0, 1, 2]),
+        )
+        .unwrap();
+        write_dataset(
+            &b,
+            Format::Vtu,
+            &patch(vec![p1, p3, p2], vec![2, 4, 3], vec![0, 1, 2]),
+        )
+        .unwrap();
+        write_dataset(
+            &raised,
+            Format::Vtu,
+            &patch(vec![q0, q1, q2], vec![5, 6, 7], vec![0, 1, 2]),
+        )
+        .unwrap();
+        let reference = patch(
+            vec![p0, p1, p2, p3, q0, q1, q2],
+            vec![1, 2, 3, 4, 5, 6, 7],
+            vec![0, 1, 2, 1, 3, 2, 4, 5, 6],
+        );
+        write_dataset(&serial, Format::Vtu, &reference).unwrap();
+        let evaluate = |sources: &[&Path], result: &str| {
+            let output = root.join(format!("{result}.vtu"));
+            let picture = root.join(format!("{result}.png"));
+            let plan = root.join(format!("{result}.json"));
+            let fields = json!([{"name":"pressure","association":"point"}]);
+            fs::write(&plan, serde_json::to_vec(&json!({
+                "version":1,
+                "partitions":sources.iter().map(|source| json!({"source":source})).collect::<Vec<_>>(),
+                "filters":[{"id":7,"input":1,"kind":"threshold","field":"selected","minimum":0.5,"maximum":1.5}],
+                "statistics":fields,
+                "surface_integrals":fields,
+                "output":output,
+                "picture":{"path":picture,"width":128,"height":96},
+            })).unwrap()).unwrap();
+            let report = run(&plan);
+            (
+                report,
+                read_mesh(&output, Format::Vtu, 1).unwrap(),
+                fs::read(picture).unwrap(),
+            )
+        };
+        let distributed = evaluate(&[&a, &b, &raised], "distributed");
+        let single = evaluate(&[&serial], "single");
+        assert_eq!(distributed, single);
+        assert_eq!(distributed.1, reference);
+        assert_eq!(distributed.0["statistics"][0]["sum"], 14.0);
+        let expected = 2.64 * scale * scale;
+        let result = distributed.0["surface_integrals"][0]["value"]
+            .as_f64()
+            .unwrap();
+        assert!((result - expected).abs() <= expected * 1e-14);
+        assert_eq!(&distributed.2[..8], b"\x89PNG\r\n\x1a\n");
+        assert!(distributed.2.len() > 128 * 96 * 3);
+    }
+}
+
+#[test]
+fn conflicting_shared_coordinates_are_refused() {
+    let a = patch(
+        vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+        vec![1, 2, 3],
+        vec![0, 1, 2],
+    );
+    let b = patch(
+        vec![[0., 0., 1.], [1., 0., 0.], [0., 1., 0.]],
+        vec![1, 2, 3],
+        vec![0, 1, 2],
+    );
+    assert!(matches!(
+        isogaze_core::partition::join(&[a, b], 1),
+        Err(isogaze_core::partition::PartitionError::SharedPointConflict(1))
+    ));
+}

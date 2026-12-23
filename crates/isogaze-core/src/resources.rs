@@ -980,22 +980,48 @@ pub fn supervise_filesystem_process(
     supervise_adapter_exit(&mut command, cancellation, policy, memory_limit)
 }
 
+pub fn supervise_filesystem_process_with_io(
+    program: &Path,
+    filesystem: &FilesystemConfinement,
+    cancellation: &CancellationToken,
+    policy: ContainmentPolicy,
+    memory_limit: Option<u64>,
+    configure: impl FnOnce(&mut Command) -> std::io::Result<()>,
+    configure_io: impl FnOnce(&mut Command),
+) -> std::io::Result<SupervisedExit> {
+    let mut command = filesystem.command(program)?;
+    configure(&mut command)?;
+    supervise_process_with_io(
+        &mut command,
+        cancellation,
+        policy,
+        memory_limit,
+        configure_io,
+    )
+    .map(SupervisedExit::from)
+}
+
 fn supervise_adapter_exit(
     command: &mut Command,
     cancellation: &CancellationToken,
     policy: ContainmentPolicy,
     memory_limit: Option<u64>,
 ) -> std::io::Result<SupervisedExit> {
-    let measured =
-        supervise_adapter_with_policy_measured(command, cancellation, policy, memory_limit)?;
-    Ok(SupervisedExit {
-        status: match measured.outcome {
-            SupervisedOutcome::Exited(status) => Some(status),
-            SupervisedOutcome::Cancelled { .. } => None,
-        },
-        peak_footprint: measured.peak_footprint,
-        over_limit: measured.over_limit,
-    })
+    supervise_adapter_with_policy_measured(command, cancellation, policy, memory_limit)
+        .map(SupervisedExit::from)
+}
+
+impl From<MeasuredOutcome> for SupervisedExit {
+    fn from(measured: MeasuredOutcome) -> Self {
+        Self {
+            status: match measured.outcome {
+                SupervisedOutcome::Exited(status) => Some(status),
+                SupervisedOutcome::Cancelled { .. } => None,
+            },
+            peak_footprint: measured.peak_footprint,
+            over_limit: measured.over_limit,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]

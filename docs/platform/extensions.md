@@ -16,3 +16,30 @@ Use the same support and verification evidence for compatibility backends, first
 The agent interface is a P0 capability, specified in [Agent tool interface and permissions](../agent/interface.md). It replaces the optional assistant (AI-01).
 
 Python automation and desktop macro recording use the [local scripting interface](scripting.md).
+
+## Explicit local plugins
+
+Install a native executable with `isogaze plugin install MANIFEST.json`.
+Installation copies the manifest and executable into the user's Isogaze plugin
+registry. The executable is a sibling of the manifest and has a plain name
+without an extension. Enable the installed name explicitly with
+`isogaze plugin enable NAME`. Approval binds the installed bytes. Run the
+plugin via `isogaze plugin run NAME INPUT OUTPUT [PARAMETERS.json]`, or revoke
+approval with `isogaze plugin disable NAME`. Opening a source or project
+never invokes plugins. The agent tool interface has no plugin commands.
+
+A manifest declares `version` (1), `name`, `executable`, `kind` (`reader` or
+`filter`), `memory_mib` (16–1024), `timeout_ms` (10–60,000) and a
+`parameters` map. The supported parameter types are `boolean`, `integer`,
+`number` and `string`. Each declared parameter is required, and extra keys
+are refused. A filter accepts a VTU input, and a reader accepts an explicitly
+named source. Both receive one JSON request on stdin with `version`,
+`kind`, absolute `input` and `output` paths, and typed `parameters`. A
+successful process exits zero and writes its result as VTU to the private
+output path. Isogaze validates the result and commits the requested export.
+
+Plugins require ADR 0004 confinement with a grant for the selected input,
+the installed executable, system runtime files and private writable staging.
+Isogaze supervises process-group memory, caps each staging file at 16 MiB and
+stops workers at the declared wall time. Platforms without filesystem
+confinement refuse plugin execution.
