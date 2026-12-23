@@ -90,12 +90,17 @@ The desktop shows the pipeline status, the verification report, a comparison of 
 - The engineer override in effect is the one that the run used. The inspector reads it from the same place and with the same rules as `isogaze run`.
 - The report on the screen is the report of the verify stage.
 - No run is unfinished, and no approved proposal waits to be applied.
+- Nothing changed during the check, and no other program holds the project lock.
 
 Only `Current` shows a plain PASS. In every other case the panels name the earlier verdict and say that it is out of date, not confirmed or not checked. A project with a report and no pipeline is its own case.
+
+While a project is shown, the desktop compares it every 2 seconds and withdraws a result that is no longer proved. See [Desktop sessions, watching and quitting](../runtime/desktop-sessions.md).
 
 | Behavior | Test |
 | --- | --- |
 | Each proof is needed | `phase07_pipeline::a_result_is_current_only_with_proof_for_every_stage_and_the_shown_report` |
+| Every change that can end a result is noticed, and a run is noticed at its start and end | `project_evidence::tests` |
+| A result leaves the screen within 5 seconds of a change, also during a long job | `app::watching::tests` |
 | Only a current project draws a plain PASS | `app::tests::only_a_current_project_draws_a_plain_pass` |
 | Reasons, thresholds, evidence and limitations are drawn whole | `app::tests::a_report_is_drawn_whole` |
 | Text of a full beam report does not overlap and is not cut at four widths. The test fails on the layouts of `cf67abf`, `dffec16` and `58a33fc`. The overlapping report rows are in `dffec16` | `app::tests::a_whole_beam_report_has_no_overlapping_or_cut_text` |
@@ -111,20 +116,25 @@ A worker thread takes `ProjectLock`, writes through `ManifestUpdate` and release
 | Situation | What the desktop does |
 | --- | --- |
 | Another program holds the lock | Names the process, keeps the edit open and offers to save again |
-| Another program changed the file after it was opened | Refuses to save. Offers to replace the file or to open it |
+| Another program changed the file after it was opened | Refuses to save. Offers to replace the file or to open it. A replacement covers only the version that was refused |
 | A change, an approval or a run was interrupted, or the project file is damaged | Says what was interrupted and offers recovery |
 | An input was edited while an approval was interrupted | Changes nothing. Shows both choices and the exact `isogaze proposal resolve` command, because a decision between versions needs a terminal |
 | A proposal record cannot be read | Names the file and blocks decisions and recovery of approvals |
 | Recovery stops part way | Says what is left and which steps are done |
 | An autosave from another session exists | Offers to open it as unsaved work or to delete it. Never overwrites it |
-| Unsaved work would be lost by opening, reopening or closing | Asks whether to save it, discard it or stay |
+| Unsaved work would be lost by opening, reopening, closing or quitting | Asks whether to save it, discard it or stay. Asks again if work was done while a dataset loaded |
+| The window is closed while a save, a decision or a recovery runs | Says what it waits for, then closes. Stays open if it fails. Offers to close without waiting |
+| A job crashes | Reports it. The other jobs continue |
+| Another program keeps the autosave waiting | Says that the changes are not autosaved |
+| One project is viewed and another is reviewed | Shows the problems and the autosave of both, with their names |
 
 `phase08_desktop` kills a real process during repeated saves until one kill lands between the project file and its journal record. Every confirmed save is still there, and the next save succeeds. In the same file, a real CLI and the desktop write the same project in turn, and the journal shows no save based on a version that its writer had not opened.
 
 ### Limits
 
 - Autosave starts after a project has a file.
-- The desktop does not watch the project files. **Refresh** and **Check again** read them.
+- Quitting on macOS needs a check by hand. [Checks](../runtime/desktop-sessions.md#quitting-on-macos)
+- Discarding an autosaved version that is open leaves it on the screen until the project is opened again. The desktop says so.
 - The outline graph is not part of the project format, so it is not saved.
 - The displayed time is part of the project, so moving it counts as an unsaved change.
 
