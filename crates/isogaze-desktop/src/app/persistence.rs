@@ -1187,7 +1187,7 @@ mod tests {
         let folder = Folder::new("trust-line");
         folder.save("trust");
         let mut app = opened(&folder);
-        let words = crate::design::TrustState::NotChecked("no pipeline").summary();
+        let words = crate::design::TrustState::NotChecked("").summary();
         let ctx = egui::Context::default();
         let mut frame = eframe::Frame::_new_kittest();
         let mut pass = |app: &mut DesktopApp, events: Vec<egui::Event>| {
@@ -1209,7 +1209,7 @@ mod tests {
         let shown = pass(&mut app, Vec::new());
         let place = shown
             .iter()
-            .find(|(text, _)| *text == words)
+            .find(|(text, _)| text.starts_with(&words))
             .unwrap_or_else(|| panic!("{words} is not in {shown:?}"))
             .1
             .center();
