@@ -167,12 +167,12 @@ fn draw_report(
         .map(|check| {
             let pair = summary_measurement(check);
             let limits = threshold_lines(&check.thresholds);
-            let (value, limit, unit) = if let Some((measurement, limit)) = pair {
+            let (value, limit, unit) = if let Some((measurement, limit, direction)) = pair {
                 (
                     measurement
                         .value
                         .map_or_else(|| "—".into(), |value| compact_number(value, &[limit])),
-                    number(limit),
+                    format!("{} {}", direction.mark(), number(limit)),
                     clean(&measurement.unit),
                 )
             } else {
@@ -201,7 +201,7 @@ fn draw_report(
             let reason = clean(&check.outcome.reason);
             let summary: String = reason.chars().take(113).collect();
             let summary = if reason.starts_with(&summary) && summary.len() < reason.len() {
-                format!("{summary}…")
+                format!("{summary}… · more")
             } else {
                 summary
             };
@@ -318,7 +318,81 @@ fn draw_report(
     }
 }
 
-fn summary_measurement(check: &ReportCheck) -> Option<(&Evidence, f64)> {
+#[derive(Clone, Copy)]
+enum LimitDirection {
+    AtMost,
+    AtLeast,
+}
+
+impl LimitDirection {
+    fn mark(self) -> &'static str {
+        match self {
+            Self::AtMost => "≤",
+            Self::AtLeast => "≥",
+        }
+    }
+
+    fn accepts(self, measurement: f64, limit: f64) -> bool {
+        match self {
+            Self::AtMost => measurement <= limit,
+            Self::AtLeast => measurement >= limit,
+        }
+    }
+}
+
+enum LimitSource {
+    Evidence(&'static str),
+    Threshold(&'static str),
+}
+
+enum CheckSummary {
+    Count,
+    Pair(&'static str, LimitSource, LimitDirection),
+}
+
+fn summary_policy(id: &str, version: u32) -> Option<CheckSummary> {
+    use CheckSummary::{Count, Pair};
+    use LimitDirection::{AtLeast, AtMost};
+    use LimitSource::{Evidence, Threshold};
+    Some(match (id, version) {
+        ("fea.convergence", 3) => Pair(
+            "equilibrium_residual_norm",
+            Evidence("allowed_residual_norm"),
+            AtMost,
+        ),
+        ("fea.force-balance", 2) => {
+            Pair("net_force_norm", Evidence("allowed_net_force_norm"), AtMost)
+        }
+        ("fea.physical-bounds", 1) => Pair(
+            "displacement_to_length",
+            Threshold("maximum_displacement_ratio"),
+            AtMost,
+        ),
+        ("fea.mesh-quality", 1) => Pair(
+            "minimum_scaled_jacobian",
+            Threshold("minimum_scaled_jacobian"),
+            AtLeast,
+        ),
+        ("fea.reference-comparison", 3) | ("cfd.reference-comparison", 1) => {
+            Pair("absolute_error", Evidence("allowed_error"), AtMost)
+        }
+        ("fea.boundary-consistency", 1)
+        | ("fea.accuracy-range", 1)
+        | ("cfd.residuals", 2)
+        | ("cfd.mesh-quality", 2)
+        | ("cfd.mass-balance", 2)
+        | ("cfd.physical-bounds", 1)
+        | ("cfd.boundary-consistency", 1)
+        | ("cfd.accuracy-range", 1) => Count,
+        _ => return None,
+    })
+}
+
+fn summary_measurement(check: &ReportCheck) -> Option<(&Evidence, f64, LimitDirection)> {
+    let CheckSummary::Pair(quantity, source, direction) = summary_policy(&check.id, check.version)?
+    else {
+        return None;
+    };
     let find = |quantity| {
         check
             .outcome
@@ -326,42 +400,29 @@ fn summary_measurement(check: &ReportCheck) -> Option<(&Evidence, f64)> {
             .iter()
             .find(|item| item.quantity == quantity)
     };
-    let (quantity, evidence_limit, threshold) = match (check.id.as_str(), check.version) {
-        ("fea.convergence", 3) => (
-            "equilibrium_residual_norm",
-            Some("allowed_residual_norm"),
-            None,
-        ),
-        ("fea.force-balance", 1) => ("net_force_norm", Some("allowed_net_force_norm"), None),
-        ("fea.physical-bounds", 1) => (
-            "displacement_to_length",
-            None,
-            Some("maximum_displacement_ratio"),
-        ),
-        ("fea.mesh-quality", 1) => (
-            "minimum_scaled_jacobian",
-            None,
-            Some("minimum_scaled_jacobian"),
-        ),
-        ("fea.reference-comparison", 3) | ("cfd.reference-comparison", 1) => {
-            ("absolute_error", Some("allowed_error"), None)
-        }
-        _ => return None,
-    };
     let measurement = find(quantity)?;
-    let limit = if let Some(quantity) = evidence_limit {
-        let limit = find(quantity)?;
-        if limit.unit != measurement.unit {
-            return None;
+    let value = measurement.value.filter(|value| value.is_finite())?;
+    let limit = match source {
+        LimitSource::Evidence(quantity) => {
+            let limit = find(quantity)?;
+            if limit.unit != measurement.unit {
+                return None;
+            }
+            limit.value?
         }
-        limit.value?
-    } else {
-        if measurement.unit != "1" {
-            return None;
+        LimitSource::Threshold(key) => {
+            if measurement.unit != "1" {
+                return None;
+            }
+            check.thresholds.get(key)?.as_f64()?
         }
-        check.thresholds.get(threshold?)?.as_f64()?
     };
-    Some((measurement, limit))
+    let matches_verdict = match check.outcome.verdict {
+        isogaze_verify::Verdict::Pass => direction.accepts(value, limit),
+        isogaze_verify::Verdict::Fail => !direction.accepts(value, limit),
+        _ => false,
+    };
+    (limit.is_finite() && matches_verdict).then_some((measurement, limit, direction))
 }
 
 fn numeric_limits(thresholds: &Value) -> Vec<f64> {
@@ -511,6 +572,105 @@ pub fn check_accessible_label(check: &ReportCheck, currency: &ResultCurrency) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_solvers_have_an_explicit_policy_for_every_check_and_version() {
+        use isogaze_verify::*;
+        let mut kinds_seen = [false; 2];
+        for line in include_str!("../../../fixtures/phase-06/verification.jsonl").lines() {
+            let fixture: Value = serde_json::from_str(line).unwrap();
+            let Ok(inputs) =
+                serde_json::from_value::<VerificationInputs>(fixture["inputs"].clone())
+            else {
+                continue;
+            };
+            let reference = ReferenceTolerance {
+                absolute: 1e-12,
+                relative: 0.03,
+            };
+            let (kind, thresholds) = match &inputs {
+                VerificationInputs::SimpleFoamLaminarDuct(_) => (
+                    0,
+                    VerificationThresholds::SimpleFoamLaminarDuct(CfdThresholds {
+                        convergence: CfdConvergence {
+                            initial_residual_max: [("p".into(), 1e-5)].into(),
+                            monitor_relative_span_max: [("volume_flow".into(), 0.001)].into(),
+                            monitor_window: 3,
+                        },
+                        mesh: CfdMeshLimits {
+                            minimum_volume_m3: 0.0,
+                            maximum_non_orthogonality_deg: 65.0,
+                            maximum_skewness: 4.0,
+                            maximum_aspect_ratio: 10.0,
+                        },
+                        conservation: MassBalanceTolerance {
+                            declared_inflow_kg_s: 1.0,
+                            relative: 1e-6,
+                        },
+                        bounds: CfdBounds {
+                            absolute_pressure_max_pa: None,
+                            temperature_max_k: None,
+                            velocity_max_m_s: None,
+                        },
+                        reference,
+                    }),
+                ),
+                VerificationInputs::CalculixLinearCantilever(_) => (
+                    1,
+                    VerificationThresholds::CalculixLinearCantilever(FeaThresholds {
+                        convergence: FeaConvergence {
+                            residual_to_load_max: 1e-5,
+                        },
+                        mesh: FeaMeshLimits {
+                            minimum_scaled_jacobian: 0.2,
+                            maximum_aspect_ratio: 20.0,
+                            maximum_distortion: 0.5,
+                        },
+                        conservation: ForceBalanceTolerance { relative: 1e-4 },
+                        bounds: FeaBounds {
+                            maximum_displacement_ratio: 0.01,
+                        },
+                        reference,
+                    }),
+                ),
+            };
+            let request = VerificationRequest {
+                inputs,
+                thresholds,
+                result: ResultIdentity {
+                    id: "summary-fixture".into(),
+                    source_sha256: "0".repeat(64),
+                    source_generation: 1,
+                    supporting_sha256: Default::default(),
+                },
+                provenance: SolverProvenance {
+                    case_id: "fixture".into(),
+                    solver_version: "fixture".into(),
+                },
+            };
+            let report = request.run().unwrap();
+            kinds_seen[kind] = true;
+            for check in report.checks {
+                assert!(
+                    summary_policy(&check.id, check.version).is_some(),
+                    "new verification check {} v{} needs a summary policy",
+                    check.id,
+                    check.version
+                );
+                if let Some((evidence, threshold, direction)) = summary_measurement(&check) {
+                    let full_value = evidence.value.unwrap();
+                    let shown_value = compact_number(full_value, &[threshold]).parse().unwrap();
+                    assert_eq!(
+                        direction.accepts(shown_value, threshold),
+                        check.outcome.verdict == Verdict::Pass,
+                        "{}",
+                        check.id
+                    );
+                }
+            }
+        }
+        assert_eq!(kinds_seen, [true, true]);
+    }
 
     #[test]
     fn every_value_and_limit_has_its_own_line_with_its_unit() {
