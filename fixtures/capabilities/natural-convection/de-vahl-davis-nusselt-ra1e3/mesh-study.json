@@ -5,15 +5,15 @@
   "order_tolerance": 0.5,
   "meshes": [
     {
-      "mesh": "mesh-coarse.json",
+      "mesh": "polyMesh-coarse",
       "size": 0.002
     },
     {
-      "mesh": "mesh-medium.json",
+      "mesh": "polyMesh-medium",
       "size": 0.001
     },
     {
-      "mesh": "mesh.json",
+      "mesh": "polyMesh",
       "size": 0.0005
     }
   ]
