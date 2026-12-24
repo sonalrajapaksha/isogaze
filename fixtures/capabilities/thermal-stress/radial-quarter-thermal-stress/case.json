@@ -1,0 +1,133 @@
+{
+  "version": 3,
+  "intent": "Check plane strain thermal stress from radial conduction.",
+  "materials": [
+    {
+      "name": "material",
+      "thermal": {
+        "conductivity_w_m_k": 40.0
+      },
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.3
+      },
+      "expansion": {
+        "coefficient_per_k": 1.2e-05,
+        "stress_free_temperature_k": 300.0
+      },
+      "origin": {
+        "valid": {
+          "temperature_k": [
+            275,
+            450
+          ]
+        }
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "solid",
+      "regions": [
+        "solid"
+      ],
+      "material": "material"
+    }
+  ],
+  "steps": [
+    {
+      "name": "heat",
+      "analysis": "steady_heat",
+      "conditions": [
+        {
+          "region": "inner",
+          "condition": "temperature",
+          "temperature_k": 380.0
+        },
+        {
+          "region": "outer",
+          "condition": "temperature",
+          "temperature_k": 300.0
+        },
+        {
+          "region": "start_angle",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "end_angle",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "top",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "bottom",
+          "condition": "adiabatic"
+        }
+      ]
+    },
+    {
+      "name": "stress",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "start_angle",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "end_angle",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "top",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "bottom",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "inner",
+          "condition": "free"
+        },
+        {
+          "region": "outer",
+          "condition": "free"
+        }
+      ],
+      "after": "heat"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "primary",
+      "quantity": "stress",
+      "relative_accuracy": 0.04,
+      "expected": {
+        "value": -4904270.6200185325,
+        "relative_tolerance": 0.04,
+        "source": "Analytic solution in this case's README"
+      },
+      "point_m": [
+        0.024748737341529162,
+        0.024748737341529162,
+        0.025
+      ],
+      "component": "xx"
+    }
+  ]
+}

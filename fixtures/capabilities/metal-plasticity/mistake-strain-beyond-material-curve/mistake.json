@@ -1,4 +1,4 @@
 {
-  "mistake": "Applied load drives equivalent plastic strain past the last measured data point on the hardening curve.",
-  "flagged_by": "plasticity.strain-within-curve"
+  "mistake": "Applied displacement drives equivalent plastic strain beyond the last point of the hardening curve.",
+  "flagged_by": "plasticity.curve-range"
 }

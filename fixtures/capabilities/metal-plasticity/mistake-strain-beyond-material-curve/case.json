@@ -20,14 +20,6 @@
             "true_stress_pa": 290000000.0
           }
         ]
-      },
-      "origin": {
-        "valid": {
-          "plastic_strain": [
-            0.0,
-            0.02
-          ]
-        }
       }
     }
   ],
@@ -88,7 +80,12 @@
         0.01,
         0.01
       ],
-      "relative_accuracy": 0.01
+      "relative_accuracy": 0.01,
+      "expected": {
+        "value": 0.00865,
+        "relative_tolerance": 0.05,
+        "source": "In-range uniaxial plastic strain for 1% total strain"
+      }
     }
   ]
 }

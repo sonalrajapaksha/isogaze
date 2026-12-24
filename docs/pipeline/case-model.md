@@ -77,10 +77,12 @@ A condition acts on a boundary `region`, or on a `body` for `uniform_temperature
 | `buckling` | `fixed`, `surface_force`, `moment`, `pressure`, `free` |
 | `harmonic` | `surface_force`, `moment`, `pressure`, `free`. The supports come from the frequency step |
 | `steady_heat`, `transient_heat` | `temperature`, `heat_flux` (into the body), `convection`, `heat_source`, `adiabatic`. In a transient step, `history` multiplies the value over time |
-| `steady_flow` | `velocity_inlet`, `pressure_outlet`, `no_slip_wall`, `slip_wall` |
+| `steady_flow` | `velocity_inlet`, `pressure_outlet`, `no_slip_wall`, `slip_wall`, `moving_wall`, `rotating_wall` |
 | `natural_convection` | One wall condition and one heat condition for each region |
 
 `moment` with `vector_n_m` acts about the centroid of the face. It becomes a traction that grows linearly with the distance from the centroid, so its net force is zero and the face can still deform. For bending this is the exact stress distribution of beam theory, and for torsion it is exact on a round face.
+
+Steady flow accepts `{"region":"wall","moving_wall":{"velocity_m_s":[0.1,0,0]}}` or `{"region":"wall","rotating_wall":{"origin_m":[0,0,0],"axis":[0,0,1],"rad_s":2}}`. Wall motion must be tangent to each face. A closed volume can be driven by wall motion. With openings, give each inlet and outlet its own condition.
 
 ## Outputs
 
@@ -109,7 +111,9 @@ A case takes one of these with `--mesh`:
 }
 ```
 
-`divisions` counts the elements along x and y. Each layer along z is a volume region of its own, and all elements along z have the same height. A face without a name is free of any condition. `lines` names lines of mesh nodes inside a block, for a pinned support or a force on a line: `{"name": "start", "along": "y", "at": [0, 0.5]}` runs along y at the start of x and half of the height. `at` holds fractions of the other two sizes. A line can carry `fixed`, `displacement` and `surface_force`, but nothing that needs an area. `hexahedron8` uses incompatible modes, and `hexahedron20` uses reduced integration. `cylinder_sector` has `inner_radius_m`, `outer_radius_m`, `angle_deg` up to 180 and `length_m`, with `divisions` along the radius and the angle and the faces `inner`, `outer`, `start_angle`, `end_angle`, `bottom` and `top`. `solid_cylinder` is a round bar along z with `radius_m`, `length_m`, `core_divisions` across the square core, `rim_divisions` from the core to the surface and the faces `side`, `bottom` and `top`. `pipe_wedge` is the axisymmetric pipe mesh of version 1.
+`divisions` counts the elements along x and y. Each layer along z is a volume region of its own, and all elements along z have the same height. A face without a name is free of any condition. `lines` names lines of mesh nodes inside a block, for a pinned support or a force on a line: `{"name": "start", "along": "y", "at": [0, 0.5]}` runs along y at the start of x and half of the height. `at` holds fractions of the other two sizes. A line can carry `fixed`, `displacement` and `surface_force`, but nothing that needs an area. `hexahedron8` uses incompatible modes, and `hexahedron20` uses reduced integration. `cylinder_sector` has `inner_radius_m`, `outer_radius_m`, `angle_deg` up to 180 and `length_m`, with `divisions` along the radius and the angle and the faces `inner`, `outer`, `start_angle`, `end_angle`, `bottom` and `top`. `solid_cylinder` is a round bar along z with `radius_m`, `length_m`, `core_divisions` across the square core, `rim_divisions` from the core to the surface and the faces `side`, `bottom` and `top`. `hollow_sphere` is a positive-octant (one-eighth) three-block cubed-sphere mesh with `inner_radius_m`, `outer_radius_m`, `angular_divisions`, radial `layers`, and faces `inner`, `outer`, `x_symmetry`, `y_symmetry` and `z_symmetry`. `pipe_wedge` is the axisymmetric pipe mesh of version 1.
+
+The built-in `annulus` uses `inner_radius_m`, `outer_radius_m`, `length_m` and `divisions` in radial, angular and axial order. Its `fluid` volume has `inner`, `outer`, `inlet` at z = 0 and `outlet` at z = length_m. The end region names also work with wall conditions.
 
 ## Conversion
 
@@ -127,7 +131,7 @@ A case takes one of these with `--mesh`:
 - **Release.** CalculiX removes a support at once. For a plastic material, Isogaze first repeats the last load for one increment without a change, because the solver then starts the release with the elastic stiffness. If the material yields again in the other direction during the release, the path matters. Use several steps with a displacement then.
 - **Direction of loads.** `surface_force` keeps its direction. `pressure` and `moment` follow the surface.
 - **Moment with large displacement.** The moment becomes a pressure on each element of the face, so it must lie in the plane of the face and needs at least two elements over the height. A twisting moment is refused. The elements at that face use full integration, because reduced integration lets them deform without stiffness under such a pressure.
-- **Hardening curve.** Beyond its last point the solver keeps the stress constant. `plasticity.strain-within-curve` fails when the strain gets there. A curve of one point means a constant yield stress and has no range.
+- **Hardening curve.** Beyond its last point the solver keeps the stress constant. `plasticity.curve-range` fails when the strain gets there. A curve of one point means a constant yield stress and has no range.
 
 | Check | Fails when |
 | --- | --- |
@@ -135,7 +139,7 @@ A case takes one of these with `--mesh`:
 | `nonlinear.element-distortion` | The deformed elements break the limits of the mesh check |
 | `nonlinear.mesh-resolution` | The middle of an element edge moves more than 3 % of the edge length away from the line between its ends |
 | `large-displacement.small-strain` | The von Mises stress is above 2 % of Young's modulus, where a linear elastic law no longer holds |
-| `plasticity.strain-within-curve` | The plastic strain passes the last point of the curve or the range of the material record |
+| `plasticity.curve-range` | The plastic strain passes the last point of the curve or the range of the material record |
 | `plasticity.small-theory` | With `"displacement": "small"`, the displacement is above 10 % of the size or the plastic strain above 5 % |
 
 There is no check of the energy balance yet.

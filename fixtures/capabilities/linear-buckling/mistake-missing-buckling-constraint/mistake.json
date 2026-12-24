@@ -1,4 +1,4 @@
 {
-  "mistake": "Lateral support omitted at pinned column end, creating a rigid-body mechanism.",
-  "flagged_by": "fea.boundary-consistency"
+  "mistake": "Buckling step omits all fixed displacement supports, leaving a rigid-body mechanism that must be refused.",
+  "flagged_by": "refusal"
 }

@@ -1,0 +1,7 @@
+{
+  "kind": {
+    "equations": "linear-isotropic-thermoelasticity",
+    "step_type": "steady-temperature-then-static",
+    "element_family": "C3D20R"
+  }
+}

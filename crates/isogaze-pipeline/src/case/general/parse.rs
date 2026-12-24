@@ -429,6 +429,8 @@ enum ConditionName {
     PressureOutlet,
     NoSlipWall,
     SlipWall,
+    MovingWall,
+    RotatingWall,
 }
 
 fn condition(value: Value) -> Result<Condition, CaseError> {
@@ -486,6 +488,12 @@ fn condition(value: Value) -> Result<Condition, CaseError> {
 }
 
 fn condition_kind(fields: &mut Fields) -> Result<ConditionKind, CaseError> {
+    if let Some(value) = fields.optional("moving_wall") {
+        return object(value, moving_wall);
+    }
+    if let Some(value) = fields.optional("rotating_wall") {
+        return object(value, rotating_wall);
+    }
     Ok(
         match fields.required("condition")?.choice(&[
             ("fixed", ConditionName::Fixed),
@@ -504,6 +512,8 @@ fn condition_kind(fields: &mut Fields) -> Result<ConditionKind, CaseError> {
             ("pressure_outlet", ConditionName::PressureOutlet),
             ("no_slip_wall", ConditionName::NoSlipWall),
             ("slip_wall", ConditionName::SlipWall),
+            ("moving_wall", ConditionName::MovingWall),
+            ("rotating_wall", ConditionName::RotatingWall),
         ])? {
             ConditionName::Fixed => ConditionKind::Fixed {
                 axes: axes(fields.required("axes")?)?,
@@ -552,8 +562,24 @@ fn condition_kind(fields: &mut Fields) -> Result<ConditionKind, CaseError> {
             },
             ConditionName::NoSlipWall => ConditionKind::NoSlipWall,
             ConditionName::SlipWall => ConditionKind::SlipWall,
+            ConditionName::MovingWall => moving_wall(fields)?,
+            ConditionName::RotatingWall => rotating_wall(fields)?,
         },
     )
+}
+
+fn moving_wall(fields: &mut Fields) -> Result<ConditionKind, CaseError> {
+    Ok(ConditionKind::MovingWall {
+        velocity_m_s: vector(fields.required("velocity_m_s")?, 100.)?,
+    })
+}
+
+fn rotating_wall(fields: &mut Fields) -> Result<ConditionKind, CaseError> {
+    Ok(ConditionKind::RotatingWall {
+        origin_m: vector(fields.required("origin_m")?, 1e6)?,
+        axis: nonzero_vector(fields.required("axis")?, 1e6)?,
+        rad_s: fields.required("rad_s")?.within(-1e6, 1e6)?,
+    })
 }
 
 pub(in crate::case) fn axes(value: Value) -> Result<[bool; 3], CaseError> {

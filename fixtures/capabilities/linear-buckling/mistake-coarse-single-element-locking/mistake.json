@@ -1,4 +1,4 @@
 {
-  "mistake": "Single linear element through bending thickness causes shear locking and overpredicts critical load.",
-  "flagged_by": "fea.reference-comparison"
+  "mistake": "Single linear element through bending thickness causes locking and fails error estimate / mesh convergence.",
+  "flagged_by": "buckling.error-estimate"
 }

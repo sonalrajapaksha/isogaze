@@ -5,9 +5,16 @@ Linearized eigenvalue buckling analysis ($[K_E + \lambda K_G(P_0)]\phi = 0$) of 
 ## Declared valid range
 
 - **Physics:** Linear elastic pre-buckling stress state followed by geometric-stiffness eigenvalue extraction; small pre-buckling displacements, stress below yield.
-- **Materials:** Isotropic linear elastic solids, $E \in [1\text{ GPa}, 500\text{ GPa}]$, $\nu \in [0.0, 0.45]$.
-- **Geometry:** Slender columns ($L/r_g \ge 40$) and thin flat plates ($a/t \ge 50$) under uniaxial compression.
+- **Materials:** Isotropic linear elastic metals within $E \in [68.9, 210]\text{ GPa}$, $\nu \in [0.30, 0.34]$.
+- **Geometry:** Slender prismatic columns ($L/h \ge 40$), hollow circular tubes (`cylinder_sector`), and thin square plates ($a/t = 100$) under uniaxial compression.
 - **Mandatory warning:** Every linear buckling report must warn that linear bifurcation overestimates real collapse loads in imperfection-sensitive structures (such as thin shells) and does not replace nonlinear post-buckling analysis.
+
+## Not covered by these cases
+
+- **Shapes:** Solid circular rods (`solid_cylinder` not yet merged), thin curved shells, stiffened panels, and open thin-walled sections (I-beams, channels).
+- **Loads & physics:** Lateral-torsional buckling, bending-moment buckling, follower loads, geometric imperfections, and post-buckling collapse.
+- **Materials:** Composites, orthotropic plates, inelastic/tangent-modulus buckling, and materials outside $E \in [68.9, 210]\text{ GPa}$.
+- **Ranges:** Stocky columns ($L/h < 40$) that yield before elastic bifurcation.
 
 ## Mesh study specification
 

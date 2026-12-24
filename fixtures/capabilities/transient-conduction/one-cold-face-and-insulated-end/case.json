@@ -1,0 +1,85 @@
+{
+  "version": 3,
+  "intent": "Check the final temperature of a transient slab.",
+  "materials": [
+    {
+      "name": "material",
+      "thermal": {
+        "conductivity_w_m_k": 40.0,
+        "specific_heat_j_kg_k": 490.0
+      },
+      "density_kg_m3": 7850.0,
+      "origin": {
+        "valid": {
+          "temperature_k": [
+            275,
+            450
+          ]
+        }
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "solid",
+      "regions": [
+        "solid"
+      ],
+      "material": "material",
+      "initial_temperature_k": 380.0
+    }
+  ],
+  "steps": [
+    {
+      "name": "heat",
+      "analysis": "transient_heat",
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "temperature",
+          "temperature_k": 300.0
+        },
+        {
+          "region": "x_max",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "y_min",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "y_max",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "z_min",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "z_max",
+          "condition": "adiabatic"
+        }
+      ],
+      "duration_s": 30.0,
+      "time_step_s": 0.25
+    }
+  ],
+  "outputs": [
+    {
+      "name": "primary",
+      "quantity": "temperature",
+      "relative_accuracy": 0.01,
+      "expected": {
+        "value": 379.7821722732732,
+        "relative_tolerance": 0.01,
+        "source": "Analytic solution in this case's README"
+      },
+      "point_m": [
+        0.08,
+        0.02,
+        0.02
+      ],
+      "time_s": 30.0
+    }
+  ]
+}

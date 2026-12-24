@@ -24,6 +24,7 @@ pub enum AnalysisEvidence {
     Frequency(FrequencyEvidence),
     Buckling(BucklingEvidence),
     Nonlinear(NonlinearEvidence),
+    Thermal(isogaze_verify::analysis::thermal::ThermalEvidence),
     Flow {
         patches: Vec<crate::Patch>,
     },

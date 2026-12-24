@@ -24,7 +24,7 @@
     {
       "name": "modes",
       "analysis": "frequency",
-      "modes": 30,
+      "modes": 10,
       "conditions": [
         {
           "region": "root",
@@ -34,19 +34,30 @@
           ]
         },
         {
-          "region": "axis",
-          "condition": "fixed",
-          "axes": [
-            "y",
-            "z"
-          ]
+          "region": "tip",
+          "condition": "free"
         },
         {
-          "region": "root_line",
+          "region": "ymin",
           "condition": "fixed",
           "axes": [
             "y"
           ]
+        },
+        {
+          "region": "ymax",
+          "condition": "free"
+        },
+        {
+          "region": "zmin",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "zmax",
+          "condition": "free"
         }
       ]
     },

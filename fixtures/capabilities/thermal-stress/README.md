@@ -4,9 +4,16 @@ One-way coupled linear thermoelasticity ($\boldsymbol{\sigma} = \mathbb{C} : (\b
 
 ## Declared valid range
 
-- **Physics:** Linear small-strain thermoelasticity with constant $E, \nu, \alpha$ per body, uniform or mapped steady temperature field $T(\mathbf{x})$ relative to stress-free reference temperature $T_{\text{ref}}$.
-- **Materials:** $E \in [1\text{ GPa}, 500\text{ GPa}]$, $\nu \in [0.0, 0.45]$, $\alpha \in [0.5\times 10^{-6}, 50\times 10^{-6}]\text{ K}^{-1}$.
-- **Temperature excursion:** $|\Delta T| \le 500\text{ K}$, stresses below material yield strength.
+- **Physics:** One-way linear small-strain thermoelasticity with constant $E, \nu, \alpha$ per body, uniform or steady-conduction-mapped temperature field $T(\mathbf{x})$ relative to stress-free reference temperature $T_{\text{ref}}$.
+- **Materials:** Isotropic metals within $E \in [68.9, 210]\text{ GPa}$, $\nu \in [0.29, 0.34]$, $\alpha \in [1.2, 23.6]\times 10^{-6}\text{ K}^{-1}$, $k \in [6.7, 385]\text{ W/(m·K)}$.
+- **Temperature excursion:** $|\Delta T| \le 120\text{ K}$, stresses below material yield strength.
+
+## Not covered by these cases
+
+- **Shapes:** Sharp notches, thin shells, and non-matching thermal/structural meshes.
+- **Loads & physics:** Two-way thermomechanical coupling, transient thermal shock, creep, thermal buckling, and plastic yielding under thermal load.
+- **Materials:** Temperature-dependent $E(T)$ or $\alpha(T)$, orthotropic laminates, and ceramics/polymers outside the listed metal range.
+- **Ranges:** Temperature excursions $|\Delta T| > 120\text{ K}$ or stresses exceeding yield.
 
 ## Mesh study specification
 

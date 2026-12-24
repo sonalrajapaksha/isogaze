@@ -1,4 +1,4 @@
 {
-  "mistake": "Full nonlinear load applied in one increment without substepping on shallow truss, failing convergence.",
-  "flagged_by": "fea.convergence"
+  "mistake": "Full nonlinear load applied in one increment (limit=1) on strongly nonlinear elastica fails nonlinear convergence.",
+  "flagged_by": "analysis.solver-finished"
 }

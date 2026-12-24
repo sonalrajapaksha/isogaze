@@ -39,13 +39,13 @@ On macOS Arm64, the CalculiX build ran with networking denied by `sandbox-exec`.
 
 On Linux Arm64, the build completed in a network-disabled container based on `dolfinx/dev-env@sha256:26cba2e85b7899e2938ff67fcc725a61a1c08ecb7d64455a223ea002f8de4436`. Receipt `59111c7f0b7a40519f506c76c90320ad6202783bbdc51f83ea2ad22dc2fafc20` verified against executable SHA-256 `6741e00ddb5bfbc58f561b496c7db1a42be65340d504721e608a6584f99a2758`. Both upstream beam jobs finished and wrote their result files. This earlier recipe checked completion before the numeric comparison was added.
 
-These are single-engine rebuild results. B28 also requires an independent engine rebuild and a project route change.
+The OpenFOAM and Elmer offline builds and the project reroute are recorded below.
 
 ## Select a local build
 
 Set the project pipeline entry's `engine_sha256` to the verified receipt digest. A different digest invalidates the solve stage. A missing or changed installed build is refused. Remove the digest to use the pinned Docker route. For a standalone case, pass `--engine-sha256 <installed-digest>` to `isogaze solve`.
 
-Native execution uses the existing filesystem and process supervisor with a one-core solver grant. The verified program and its runtime files are copied into private read-only runtime staging. Case input is generated into private staging. The supervisor monitors wall time, memory, output size and cancellation. Native checkpoint and resume are unavailable.
+Native execution applies the configured solver grant through the existing filesystem and process supervisor. The grant sets the threading limits of the verified programs and their numerical libraries. Linux also restricts process affinity to the granted core count. On macOS the core grant uses these verified engine and library thread limits. The OpenFOAM connector runs serially. The verified program and its runtime files are copied into private read-only runtime staging. Case input is generated into private staging. The supervisor monitors wall time, memory, output size and cancellation. Native checkpoint and resume are unavailable.
 
 On case-insensitive macOS filesystems, set `TMPDIR` to a case-sensitive build volume before rebuilding OpenFOAM. The source includes headers whose names differ from system headers only by case.
 
@@ -60,3 +60,5 @@ A version 2 cantilever project then passed with the same stored engine and again
 The macOS OpenFOAM build passed source extraction and reached compilation of the core OpenFOAM library on a case-sensitive scratch volume. The full selected tool bundle has no macOS receipt yet.
 
 On Linux Arm64, the network-disabled OpenFOAM bootstrap built the selected programs from the cached 2412 release archive using the pinned base image's release libraries. Receipt `cba85efc15099090b64817ac1fa597d3f6503f3d5b59871e72f4b170a3fd0741` verified. The rebuilt `blockMesh`, `checkMesh` and `simpleFoam` completed the Phase 06 pipe case in the isolated container. The pressure drop was 0.323424 Pa versus 0.320000 Pa, a 1.07% relative difference against the fixed 8% tolerance. The inlet and outlet flows balanced at the printed precision. This bootstrap evidence covers recompiling the programs with cached release libraries. The full library rebuild remains open.
+
+The serial Linux Arm64 Elmer build succeeded in the network-disabled toolchain container. Receipt `ee241e8ca39cf09c01b01eeaa36ca5e5dc29d68e56b35438ca595ad3062cfee8` includes the heat and result-output modules and solver version smoke result. The [standalone conduction comparison](../../fixtures/phase12/engine-comparison/README.md) gave 350 K at all four midplane nodes for Elmer and CalculiX. Isogaze project routing for Elmer remains open.

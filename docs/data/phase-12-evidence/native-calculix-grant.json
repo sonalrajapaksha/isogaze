@@ -1,0 +1,40 @@
+{
+  "engine": "92c97ce942e44cf96f985e44c6713c241c57757e9e32a9ea1990da7e946fc11b",
+  "platform": "macos-aarch64",
+  "cpu_cores": 2,
+  "solver_memory_limit_bytes": 268435456,
+  "staging_limit_bytes": 134217728,
+  "wall_time_limit_ms": 3601000,
+  "first": {
+    "estimate": {
+      "event": "solve_estimate",
+      "expected_memory_bytes": null,
+      "expected_wall_ms": null,
+      "reason": "No comparable measurement for this case, engine and resource grant"
+    },
+    "usage": {
+      "solver_wall_ms": 286,
+      "connector_wall_ms": 2839,
+      "solver_peak_memory_bytes": 18252208,
+      "observed_staging_peak_bytes": 777655
+    },
+    "verification_verdict": "pass",
+    "stress_pa": -201592000.0
+  },
+  "repeat": {
+    "estimate": {
+      "event": "solve_estimate",
+      "expected_memory_bytes": 18252208,
+      "expected_wall_ms": 3125,
+      "reason": "Previous matching run on this operating system"
+    },
+    "usage": {
+      "solver_wall_ms": 236,
+      "connector_wall_ms": 1854,
+      "solver_peak_memory_bytes": 19218864,
+      "observed_staging_peak_bytes": 777655
+    },
+    "verification_verdict": "pass",
+    "stress_pa": -201592000.0
+  }
+}

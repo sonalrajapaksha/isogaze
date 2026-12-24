@@ -24,17 +24,23 @@
     {
       "name": "modes",
       "analysis": "frequency",
-      "modes": 2,
+      "modes": 1,
       "conditions": [
         {
           "region": "root",
           "condition": "fixed",
           "axes": [
-            "x"
+            "x",
+            "y",
+            "z"
           ]
         },
         {
-          "region": "axis",
+          "region": "tip",
+          "condition": "free"
+        },
+        {
+          "region": "ymin",
           "condition": "fixed",
           "axes": [
             "y",
@@ -42,10 +48,27 @@
           ]
         },
         {
-          "region": "root_line",
+          "region": "ymax",
           "condition": "fixed",
           "axes": [
-            "y"
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "zmin",
+          "condition": "fixed",
+          "axes": [
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "zmax",
+          "condition": "fixed",
+          "axes": [
+            "y",
+            "z"
           ]
         }
       ]
@@ -81,7 +104,12 @@
       "statistic": "mean",
       "component": "x",
       "frequency_hz": 3500.0,
-      "relative_accuracy": 0.02
+      "relative_accuracy": 0.02,
+      "expected": {
+        "value": 2.14766e-05,
+        "relative_tolerance": 0.05,
+        "source": "Exact damped 1D axial bar harmonic response at 3500 Hz"
+      }
     }
   ]
 }

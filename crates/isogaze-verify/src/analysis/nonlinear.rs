@@ -159,7 +159,7 @@ pub fn strain_within_curve(bodies: &[StrainRange]) -> Result<ReportCheck, Report
         ),
     };
     ReportCheck::new(
-        "plasticity.strain-within-curve",
+        "plasticity.curve-range",
         1,
         "Compare the largest plastic strain of each body with the last point of its hardening curve and with the measured range of the material record.",
         (),

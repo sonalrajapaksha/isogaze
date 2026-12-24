@@ -5,10 +5,17 @@ Undamped free-vibration modal analysis of linear elastic isotropic solids.
 ## Declared valid range
 
 - **Physics:** Linear elastodynamics, small displacements and strains, undamped free vibration ($K \phi = \omega^2 M \phi$).
-- **Materials:** Isotropic linear elastic solids, $E \in [1\text{ GPa}, 500\text{ GPa}]$, $\nu \in [0.0, 0.45]$, $\rho \in [500, 20000]\text{ kg/m}^3$.
-- **Frequency range:** $1\text{ Hz}$ to $50\text{ kHz}$.
-- **Geometry:** Slender rods/beams ($L/h \ge 20$), thin plates ($a/t \ge 50$), and circular shafts ($L/d \ge 15$) where analytical 1D/2D theories agree with 3D elasticity within the declared tolerances.
-- **Boundary conditions:** Fixed (clamped), simply supported (pinned), and free boundaries.
+- **Materials:** Isotropic linear elastic metals within $E \in [68.9, 210]\text{ GPa}$, $\nu \in [0.30, 0.34]$, $\rho \in [2700, 8960]\text{ kg/m}^3$.
+- **Frequency range:** $20\text{ Hz}$ to $6.5\text{ kHz}$ across the checked modes.
+- **Geometry:** Slender prismatic bars and beams ($L/h \ge 20$) and thin square plates ($a/t = 100$) meshed with built-in blocks.
+- **Boundary conditions:** Clamped, simply supported, and free boundaries.
+
+## Not covered by these cases
+
+- **Shapes:** Solid circular shafts, hollow cylinders, curved shells, and multi-part assemblies (no `solid_cylinder` mesh on `origin/feat/phase-12` yet).
+- **Loads & physics:** Prestressed modal analysis, gyroscopic/rotordynamic effects, fluid-structure interaction, and damped complex eigenmodes.
+- **Materials:** Polymers, elastomers, composites, orthotropic materials, and materials outside $E \in [68.9, 210]\text{ GPa}$ or $\nu \in [0.30, 0.34]$.
+- **Ranges:** Frequencies below $20\text{ Hz}$ or above $6.5\text{ kHz}$, and thick/short members ($L/h < 20$) where shear deformation dominates.
 
 ## Mesh study specification
 

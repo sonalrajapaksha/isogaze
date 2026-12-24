@@ -7,9 +7,12 @@ mod nonlinear;
 mod outputs;
 mod results;
 mod statics;
+mod thermal;
 
 pub(crate) use buckling::Buckling;
 pub(crate) use frequency::Frequency;
 pub(crate) use model::SolidModel;
 pub(crate) use nonlinear::Nonlinear;
 pub(crate) use statics::Statics;
+
+pub(crate) use thermal::Thermal;

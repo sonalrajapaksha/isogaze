@@ -5,8 +5,15 @@ Rate-independent J2 (von Mises) elastoplasticity with elastic-perfectly-plastic 
 ## Declared valid range
 
 - **Physics:** Small-strain associative J2 plasticity, von Mises yield criterion, isotropic hardening modulus $H \ge 0$, quasi-static monotonic loading and elastic unloading.
-- **Materials:** Ductile metals with $E \in [50, 300]\text{ GPa}$, $\nu \in [0.25, 0.36]$, $\sigma_y \in [50, 1200]\text{ MPa}$.
-- **Strain range:** Equivalent plastic strain $\bar{\varepsilon}^p \le 0.05$ (within measured material curve range).
+- **Materials:** Ductile metals within $E \in [68.9, 200]\text{ GPa}$, $\nu \in [0.30, 0.34]$, $\sigma_y \in [140, 880]\text{ MPa}$.
+- **Strain range:** Equivalent plastic strain $\bar{\varepsilon}^p \le 0.02$.
+
+## Not covered by these cases
+
+- **Shapes:** Solid circular shafts, notched specimens, and thin shells (pending `moment` condition for shaft torsion).
+- **Loads & physics:** Elastoplastic beam bending and shaft torsion (pending `moment` condition), cyclic kinematic/Bauschinger hardening, rate-dependent viscoplasticity, and ductile fracture/damage.
+- **Materials:** Anisotropic plasticity (Hill), pressure-dependent soils/concrete (Drucker-Prager), and metals outside $\sigma_y \in [140, 880]\text{ MPa}$.
+- **Ranges:** Finite plastic strains ($\bar{\varepsilon}^p > 0.02$), necking, and thermal softening.
 
 ## Mesh study specification
 
@@ -28,7 +35,7 @@ Refine mesh across three levels ($h_0, h_0/2, h_0/4$) and verify load-increment 
 | `thick-walled-cylinder-internal-pressure-al` | Hollow cylinder (plane strain) | Al 6061-T6 | mm-MPa | Peak equivalent plastic strain |
 | `uniaxial-tension-hardening-titanium` | Prismatic bar | Ti-6Al-4V | mm-MPa-N | Peak axial stress, plastic strain |
 | `uniaxial-compression-brass` | Prismatic block | Cartridge brass | SI (m, Pa) | Peak axial stress, plastic strain |
-| `thick-walled-cylinder-copper-pressure` | Hollow cylinder (plane strain) | Copper C11000 | US customary -> SI | Peak equivalent plastic strain |
+| `pressurized-hollow-sphere-copper` | Hollow sphere (`hollow_sphere`) | Copper C11000 | US customary -> SI | Yield, partial-yield & collapse pressure |
 
 ## Declared kind
 

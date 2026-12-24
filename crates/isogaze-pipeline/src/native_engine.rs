@@ -11,7 +11,7 @@ use isogaze_core::{
 };
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, BufReader, Seek, SeekFrom, Write},
+    io::{self, BufRead, BufReader, BufWriter, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::Command,
     sync::mpsc,
@@ -51,11 +51,6 @@ impl StoredEngine {
         if unsafe { libc::geteuid() } == 0 {
             return Err(SolveError::Unsupported(
                 "native engine execution requires a regular account on Linux".into(),
-            ));
-        }
-        if limits.cores.get() != 1 {
-            return Err(SolveError::Unsupported(
-                "native engine execution requires a one-core resource grant".into(),
             ));
         }
         let work = staging.work().canonicalize()?;
@@ -106,6 +101,14 @@ impl<R: FnMut(Progress) + Send> NativeRun<'_, R> {
             return Err(SolveError::Unsupported("expected CalculiX 2.23".into()));
         }
         let start = Instant::now();
+        if self.work.join("heat.inp").is_file() {
+            let exit = self.command("ccx", &["-i", "heat"], true)?;
+            if exit != 0 {
+                return Ok(exit);
+            }
+            require_regular_tree(&self.work)?;
+            transfer_temperatures(&self.work)?;
+        }
         let exit = self.command("ccx", &["-i", "beam"], true)?;
         self.record_time(start)?;
         Ok(exit)
@@ -259,6 +262,7 @@ impl<R: FnMut(Progress) + Send> NativeRun<'_, R> {
         let library_path = env_search_path(&self.runtime)?;
         let filesystem = &self.filesystem;
         let runtime = &self.runtime;
+        let thread_limit = limits.cores.to_string();
         let (result, stop, peak) = std::thread::scope(|scope| {
             let stop_token = &termination;
             let watch = scope.spawn(move || {
@@ -308,12 +312,13 @@ impl<R: FnMut(Progress) + Send> NativeRun<'_, R> {
                         .env("HOME", work)
                         .env("TMPDIR", work)
                         .env("LC_ALL", "C")
-                        .env("OMP_NUM_THREADS", "1")
-                        .env("OPENBLAS_NUM_THREADS", "1")
-                        .env("VECLIB_MAXIMUM_THREADS", "1")
-                        .env("CCX_NPROC_RESULTS", "1")
-                        .env("CCX_NPROC_EQUATION_SOLVER", "1")
-                        .env("CCX_NPROC_STIFFNESS", "1")
+                        .env("OMP_NUM_THREADS", &thread_limit)
+                        .env("OMP_THREAD_LIMIT", &thread_limit)
+                        .env("OPENBLAS_NUM_THREADS", &thread_limit)
+                        .env("VECLIB_MAXIMUM_THREADS", &thread_limit)
+                        .env("CCX_NPROC_RESULTS", &thread_limit)
+                        .env("CCX_NPROC_EQUATION_SOLVER", &thread_limit)
+                        .env("CCX_NPROC_STIFFNESS", &thread_limit)
                         .env("LD_LIBRARY_PATH", &library_path)
                         .env("DYLD_LIBRARY_PATH", &library_path)
                         .env("WM_PROJECT_DIR", runtime)
@@ -350,6 +355,69 @@ impl<R: FnMut(Progress) + Send> NativeRun<'_, R> {
         }
         Ok(result.status.and_then(|status| status.code()).unwrap_or(-1))
     }
+}
+
+fn transfer_temperatures(work: &Path) -> Result<(), SolveError> {
+    let invalid =
+        || SolveError::Failed("CalculiX returned an incomplete nodal temperature table".into());
+    let mut deck = BufReader::new(File::open(work.join("heat.inp"))?).lines();
+    let expected = loop {
+        match deck.next().transpose()? {
+            Some(line) if line == "*NSET,NSET=_NODES,GENERATE" => {
+                let bounds = deck.next().transpose()?.ok_or_else(invalid)?;
+                break bounds
+                    .split(',')
+                    .nth(1)
+                    .and_then(|field| field.trim().parse::<usize>().ok())
+                    .filter(|&count| count > 0)
+                    .ok_or_else(invalid)?;
+            }
+            Some(_) => {}
+            None => return Err(invalid()),
+        }
+    };
+    let mut lines = BufReader::new(File::open(work.join("heat.dat"))?).lines();
+    loop {
+        match lines.next().transpose()? {
+            Some(line) if line.starts_with(" temperatures for set _NODES ") => break,
+            Some(_) => {}
+            None => return Err(invalid()),
+        }
+    }
+    let mut include = BufWriter::new(
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(work.join("temperature.inc"))?,
+    );
+    writeln!(include, "*TEMPERATURE")?;
+    let mut seen = 0;
+    for line in lines {
+        let line = line?;
+        if line.trim().is_empty() {
+            if seen > 0 {
+                break;
+            }
+            continue;
+        }
+        let mut fields = line.split_whitespace();
+        let node = fields.next().and_then(|value| value.parse::<usize>().ok());
+        let temperature = fields.next().ok_or_else(invalid)?;
+        seen += 1;
+        if node != Some(seen)
+            || seen > expected
+            || fields.next().is_some()
+            || !temperature.parse::<f64>().is_ok_and(f64::is_finite)
+        {
+            return Err(invalid());
+        }
+        writeln!(include, "{seen},{temperature}")?;
+    }
+    if seen != expected {
+        return Err(invalid());
+    }
+    include.flush()?;
+    Ok(())
 }
 
 fn check_disk(work: &Path, log: &Path, input_bytes: u64, maximum: u64) -> Result<u64, SolveError> {
@@ -397,12 +465,22 @@ fn constrain_process(command: &mut Command, limits: SolveLimits) {
                 if libc::sched_getaffinity(0, size, &mut cores) != 0 {
                     return Err(io::Error::last_os_error());
                 }
-                let core = (0..libc::CPU_SETSIZE as usize)
-                    .find(|&core| libc::CPU_ISSET(core, &cores))
-                    .ok_or_else(|| io::Error::other("no allowed core for a native engine"))?;
-                libc::CPU_ZERO(&mut cores);
-                libc::CPU_SET(core, &mut cores);
-                if libc::sched_setaffinity(0, size, &cores) != 0 {
+                let mut selected: libc::cpu_set_t = std::mem::zeroed();
+                let requested = limits.cores.get() as usize;
+                let mut count = 0;
+                for core in (0..libc::CPU_SETSIZE as usize)
+                    .filter(|&core| libc::CPU_ISSET(core, &cores))
+                    .take(requested)
+                {
+                    libc::CPU_SET(core, &mut selected);
+                    count += 1;
+                }
+                if count != requested {
+                    return Err(io::Error::other(
+                        "the native process affinity cannot fit the granted cores",
+                    ));
+                }
+                if libc::sched_setaffinity(0, size, &selected) != 0 {
                     return Err(io::Error::last_os_error());
                 }
             }

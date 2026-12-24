@@ -4,9 +4,17 @@ Steady-state frequency-response (harmonic) analysis of damped linear elastic str
 
 ## Declared valid range
 
-- **Physics:** Linear elastodynamics in frequency domain ($(-\Omega^2 M + i \Omega C + K) X = F$, or complex structural damping $K(1 + i\eta)$), small displacements, steady-state harmonic amplitude and phase.
-- **Damping:** Viscous modal damping $\zeta \in [0.005, 0.20]$ or structural loss factor $\eta \in [0.01, 0.40]$.
-- **Frequency range:** $1\text{ Hz}$ to $20\text{ kHz}$, both off-resonance and at resonance.
+- **Physics:** Modal-superposition steady-state harmonic response of linear elastic solids under sinusoidal face traction/force excitation, small displacements.
+- **Materials:** Isotropic linear elastic metals within $E \in [68.9, 210]\text{ GPa}$, $\nu \in [0.30, 0.34]$, $\rho \in [2700, 8530]\text{ kg/m}^3$.
+- **Damping:** Uniform modal damping ratio $\zeta \in [0.02, 0.03]$.
+- **Frequency range:** $11\text{ Hz}$ to $1.65\text{ kHz}$ across off-resonant and resonant sweeps.
+
+## Not covered by these cases
+
+- **Shapes:** Lumped mass-spring-damper oscillators, tuned 2-DOF absorbers, plates, and shells (lumped springs and masses are explicitly out of scope).
+- **Loads & physics:** Base acceleration / shaken support (pending `base_acceleration`), structural loss factor $\eta$ / Rayleigh damping, direct-solution harmonic sweeps, and acoustic-structural coupling.
+- **Materials:** Viscoelastic polymers, composites, and metals outside $E \in [68.9, 210]\text{ GPa}$.
+- **Ranges:** Very light damping ($\zeta < 0.02$), heavy damping ($\zeta > 0.03$), and frequencies outside $[11\text{ Hz}, 1.65\text{ kHz}]$.
 
 ## Mesh and modal-basis study specification
 

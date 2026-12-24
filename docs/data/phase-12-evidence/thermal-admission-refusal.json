@@ -1,0 +1,7 @@
+{
+  "cases_attempted": 25,
+  "solver_grant_bytes": 536870912,
+  "client_allowance_bytes": 268435456,
+  "admitted": 0,
+  "first_refusal": "isogaze: refused: solver and Docker client needs 805306368 bytes of decode memory but only 605120102 bytes are available (0 held by open sources, 605120102 total); the current source was left unchanged. System memory free now: 1276968960 bytes. Close other apps and try again"
+}

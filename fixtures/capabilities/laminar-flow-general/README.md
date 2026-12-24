@@ -1,24 +1,28 @@
 # Capability: `laminar-flow-general`
 
-Steady incompressible Newtonian laminar flow with general boundary conditions (velocity inlets, pressure inlets/outlets, moving walls, and branched ducts).
+Steady incompressible Newtonian laminar flow with velocity inlets, gauge pressure outlets, and stationary or moving walls. The known cases include branching ducts and an annulus.
 
 ## Declared valid range
 
 - **Physics:** Steady incompressible Newtonian Navier-Stokes equations, constant $\rho$ and $\mu$, no turbulence model, isothermal.
-- **Reynolds number:** $\text{Re} \le 1000$ (strictly laminar regime).
-- **Boundary conditions:** Fixed velocity inlet, fixed pressure inlet/outlet, no-slip stationary wall, moving/rotating wall, multi-outlet manifolds.
+- **Reynolds number:** The duct examples cover laminar inlet flow. The annular Couette case covers a closed rotating flow.
+- **Fluids:** One Newtonian liquid or gas per case.
+- **Boundary conditions:** Uniform or fully developed velocity inlets, fixed gauge pressure outlets, and stationary no-slip, slip, translating or rotating walls.
+
+## Not covered by these cases
+
+- Curved bends, sudden expansions and contractions, external bodies in open flow, translating-wall Couette–Poiseuille benchmarks, compressibility, turbulence, and non-Newtonian rheology.
 
 ## Mesh study specification
 
-Refine mesh across three structured levels ($h_0, h_0/2, h_0/4$).
-- Second-order finite-volume schemes (linearUpwind / linear): expected convergence order $p \approx 2$ in flow rate, pressure drop, and wall shear stress.
+Refine the cross section across three structured levels. The second-order finite-volume scheme targets $p \approx 2$ in pressure drop. See the [recorded mesh study](../../../docs/pipeline/phase12-flow.md).
 
 ## Seeded mistakes that checks must flag
 
-1. **Mass conservation failure:** Inlet mass flow differs from sum of outlet mass flows by more than $0.1\%$.
-2. **Turbulent Reynolds number with laminar model:** Case with $\text{Re} > 2300$ run as laminar without flagging regime violation.
-3. **Wrong dynamic vs. kinematic viscosity:** Entering $\mu$ where $\nu = \mu/\rho$ is expected (error by factor $\rho \approx 10^3$); hand-formula check must flag it.
-4. **Reversed moving-wall velocity sign:** Flipping wall speed sign in Couette-Poiseuille flow flips shear and changes flow rate beyond tolerance.
+1. **Missing outlet:** A case with a prescribed inlet needs a pressure outlet. The solved cases also check signed flow across the whole boundary.
+2. **Excessive inlet Reynolds number:** A case requests an inlet speed outside the laminar range.
+3. **Wrong dynamic vs. kinematic viscosity:** Entering $\mu$ where $\nu = \mu/\rho$ is expected (error by a factor of approximately $10^3$ for water).
+4. **Non-tangential motion:** A wall velocity crosses its fixed boundary faces.
 
 ## Known reference cases
 
@@ -29,11 +33,14 @@ Refine mesh across three structured levels ($h_0, h_0/2, h_0/4$).
 | `circular-pipe-glycerin` | Circular pipe (`pipe_wedge`) | Glycerin-water | SI (m, Pa, s) | Pressure drop, volume flow rate |
 | `rectangular-duct-air-aspect2` | 2:1 rectangular duct (`polyMesh`) | Air | SI (m, Pa, s) | Pressure drop, volume flow rate |
 | `circular-pipe-light-oil` | Circular pipe (`pipe_wedge`) | Light oil | US customary -> SI | Pressure drop, volume flow rate |
+| `developed-rectangular-duct-aspect1`, `aspect2` and `aspect3` | Three rectangular aspect ratios | Model Newtonian fluid | SI | Pressure drop |
+| `symmetric-three-port-tee` and `symmetric-four-port-cross` | Branching closed volumes | Model Newtonian fluid | SI | Flow at each outlet |
+| `rotating-annular-couette` | Built-in annulus with a rotating inner wall | Model Newtonian fluid | SI | Radial pressure rise |
 
 ## Declared kind
 
 - **Equations:** `steady-incompressible-laminar-navier-stokes`
 - **Step type:** `steady-laminar-flow`
 - **Element family:** `fv-hexahedra-2nd-order`
-- **Mesh study case:** `circular-pipe-water` (`mesh-study.json`)
-- **Seeded mistake folders:** `mistake-turbulent-reynolds-laminar-model`, `mistake-viscosity-dynamic-vs-kinematic`, `mistake-mass-imbalance-outlet`
+- **Mesh study cases:** `circular-pipe-water` and `developed-rectangular-duct-aspect2`.
+- **Seeded mistake folders:** `mistake-turbulent-reynolds-laminar-model`, `mistake-viscosity-dynamic-vs-kinematic`, `mistake-mass-imbalance-outlet`, `mistake-wall-flow-normal`

@@ -162,9 +162,9 @@ pub fn check_material_validity(input: &MaterialCheckInput) -> ReportCheck {
 
     if let Some(strength) = origin.strength_pa {
         items.push(evidence("strength_pa", "Pa", strength));
-        if origin.strength_is_lower_bound == Some(false) {
+        if origin.strength_is_lower_bound != Some(true) {
             warnings.push(
-                "material strength is not marked as a lower bound; strength claims require lower-bound data".into(),
+                "material strength is an estimate or not marked as a lower bound; strength claims require verified lower-bound data".into(),
             );
         }
         if let Some(vm) = input.max_von_mises_pa {

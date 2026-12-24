@@ -4,6 +4,7 @@ pub mod frequency;
 pub mod nonlinear;
 mod shared;
 pub mod statics;
+pub mod thermal;
 
 pub use shared::{
     ExpectedValue, expected_values, finite_element_mesh, finite_volume_mesh, mode_resolution,
@@ -42,7 +43,7 @@ impl Capability {
                 "nonlinear.force-balance",
                 "nonlinear.element-distortion",
                 "nonlinear.mesh-resolution",
-                "plasticity.strain-within-curve",
+                "plasticity.curve-range",
                 "plasticity.small-theory",
             ],
             Self::LinearBuckling => &[
@@ -51,6 +52,26 @@ impl Capability {
                 "buckling.yield-before-buckling",
                 "buckling.mesh-resolution",
                 "buckling.linear-value-alone",
+            ],
+            Self::SteadyConduction => &[
+                "thermal.positive-temperature",
+                "thermal.energy-balance",
+                "thermal.radiation-screen",
+                "thermal.material-temperature",
+            ],
+            Self::TransientConduction => &[
+                "thermal.positive-temperature",
+                "thermal.energy-balance",
+                "thermal.radiation-screen",
+                "thermal.material-temperature",
+                "thermal.final-time",
+            ],
+            Self::ThermalStress => &[
+                "thermal.positive-temperature",
+                "thermal.energy-balance",
+                "thermal.radiation-screen",
+                "thermal.material-temperature",
+                "thermal.mechanical-balance",
             ],
             Self::LaminarFlowGeneral => {
                 &["analysis.flow-mass-balance", "analysis.flow-convergence"]

@@ -1,0 +1,4 @@
+{
+  "mistake": "A stationary wall boundary cannot move normally through its fixed mesh faces.",
+  "flagged_by": "refusal"
+}

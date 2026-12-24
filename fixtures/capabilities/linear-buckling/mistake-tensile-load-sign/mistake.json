@@ -1,4 +1,4 @@
 {
-  "mistake": "Reference axial load applied in tension instead of compression, producing a negative buckling eigenvalue.",
-  "flagged_by": "fea.physical-bounds"
+  "mistake": "Reference axial load applied in tension instead of compression, producing a negative or missing positive buckling load factor.",
+  "flagged_by": "buckling.load-factor"
 }
