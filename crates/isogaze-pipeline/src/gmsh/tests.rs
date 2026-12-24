@@ -471,12 +471,12 @@ fn a_face_under_another_body_keeps_its_free_part_when_bodies_are_joined() {
         "SetFactory(\"OpenCASCADE\"); Box(1) = {-2,-2,-1,4,4,1}; Box(2) = {-0.5,-0.5,0,1,1,1};",
     )
     .unwrap();
-    let meshed = |area: f64| {
+    let meshed = |area: f64, foot: f64| {
         let mut request = request(
             "stand.geo",
             &format!(
                 r#"{{"name":"load","select":{{"by":"faces","faces":[{{"area_m2":{area},"centre_m":[0,0,0]}}]}}}},
-                   {{"name":"foot","select":{{"by":"faces","faces":[{{"area_m2":16,"centre_m":[0,0,-1]}}]}}}},
+                   {{"name":"foot","select":{{"by":"faces","faces":[{{"area_m2":{foot},"centre_m":[0,0,-1]}}]}}}},
                    {{"name":"rest","select":{{"by":"remaining"}}}}"#
             ),
         );
@@ -485,12 +485,19 @@ fn a_face_under_another_body_keeps_its_free_part_when_bodies_are_joined() {
             serde_json::from_str(r#"[{"name":"both","select":{"by":"remaining"}}]"#).unwrap();
         run(&docker, &MeshJob::new(request, root.path()).unwrap())
     };
-    let result = meshed(16.).unwrap();
+    let result = meshed(16., 16.).unwrap();
     for (name, exact) in [("load", 15.), ("foot", 16.), ("rest", 21.), ("both", 17.)] {
         let found = measure(&result.mesh, name);
         assert!((found - exact).abs() < 1e-9, "{name}: {found}");
     }
-    let covered = meshed(1.).unwrap_err().to_string();
+    let covered = meshed(1., 16.).unwrap_err().to_string();
+    assert!(covered.contains("region load is covered"), "{covered}");
+    fs::write(
+        root.path().join("stand.geo"),
+        r#"SetFactory("OpenCASCADE"); Box(1) = {-0.8,-0.625,-1,1.6,1.25,1}; Box(2) = {-0.5,-0.5,0,1,1,1};"#,
+    )
+    .unwrap();
+    let covered = meshed(1., 2.).unwrap_err().to_string();
     assert!(covered.contains("region load is covered"), "{covered}");
 }
 

@@ -76,17 +76,20 @@ def faces_at(region, entities, tolerance, joined):
     found = []
     for face in places_of(region):
         originals = fitting(face, before, tolerance)
-        if originals:
-            if len(originals) != 1:
-                stop(INVALID_REQUEST, f"region {region['name']} fits multiple original faces")
-            free = sorted(set(joined[originals[0]][1]) & set(entities))
+        pieces = {piece for tag in originals for piece in joined[tag][1]}
+        if pieces:
+            free = sorted(pieces.intersection(entities))
             if not free:
                 stop(
                     INVALID_REQUEST,
                     f"a face of region {region['name']} is covered by another body",
                 )
+            if len(originals) != 1:
+                stop(INVALID_REQUEST, f"region {region['name']} fits multiple original faces")
             found.extend(free)
             continue
+        if joined and len(originals) != 1:
+            stop(INVALID_REQUEST, f"region {region['name']} needs one original face")
         matches = fitting(face, measured, tolerance)
         if len(matches) != 1:
             stop(
