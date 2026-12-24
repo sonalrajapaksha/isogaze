@@ -38,11 +38,17 @@ The kind of surface, the direction, and whether it is a hole or a shaft must alw
 | `lost` | No face of the new shape fits | Stops |
 | `ambiguous` | Several faces could fit, or a face was joined with a face outside the region. The candidates are listed | Stops |
 
+**A part that was turned as a whole.** If both shapes have the same faces, Isogaze looks for one rotation and move that puts every face onto a face of the same kind, size and neighbours. The whole part was then turned, and each region goes along. Two cases stay ambiguous:
+
+- The part fits itself in several ways, and the ways give different faces for the region. A bore in the middle of a symmetric plate is still found.
+- The rules above found a face at its old place, but the rotation takes it to another one. A plate whose holes moved from one end to the other looks like a plate that was turned.
+
 ### What the shape cannot show
 
 - A hole that was removed, with an equal hole added elsewhere, looks like a hole that moved. Isogaze keeps it. Use feature history to tell the two apart.
-- A hole that changed its radius and its place, and a part that was rotated as a whole, are refused without feature history.
-- Freeform faces are found only in the same place or after a move without a turn.
+- A symmetric part that was turned into its own place looks unchanged. A symmetric part that was moved and turned looks as if it was only moved. Isogaze takes the smaller motion.
+- A hole that changed its radius and its place is refused without feature history.
+- A part that was turned and also changed is refused, except for the faces that the rules above still find.
 
 ## In the pipeline
 
@@ -64,7 +70,9 @@ Before the mesh stage, each such selection becomes a `faces` selection with the 
 
 ## Assign a region again
 
-Only an engineer at an interactive terminal can do this. There is no agent tool for it.
+Only an engineer can do this. An agent can propose the faces with `region_propose`. The proposal is an entry of the [product model](product-model.md) and must name every region that is lost. It can also name new regions. When the engineer confirms it with `isogaze product confirm` or in the desktop, Isogaze writes the faces, the engineer and the reason into the region record. If the shape changed in the meantime, the confirmation is refused.
+
+An engineer at an interactive terminal can also assign a region directly.
 
 ```sh
 isogaze regions assign regions.json new-geometry.json --region bearing=f12 \
@@ -87,7 +95,21 @@ The command matches the other regions as usual and refuses if one of them stays 
 
 `area_is_exact` is `true` if the geometry kernel measured the shared area. Otherwise the area is an estimate from 24 × 24 points on each face.
 
-Each entry has the state `proposed`. No analysis reads this report, so a contact never changes a model by itself.
+### Accept or refuse a contact
+
+`isogaze regions propose-contacts project.json` and the agent tool `contact_propose` measure the shape of the project and store each contact as an entry of the [product model](product-model.md). An agent can choose another model for a pair and must give a reason. It cannot state an area or a distance. A pair that is already stored for this shape is not proposed again, unless it was refused and somebody chooses a model for it.
+
+| State | Meaning | Effect on `isogaze run` |
+| --- | --- | --- |
+| `proposed` | Nobody decided yet | None. The contact is not applied |
+| `accepted` as `bonded` | The engineer confirmed it | Refused unless a `bonded` interaction of the [case](case-model.md) names both bodies |
+| `accepted` as `contact` | The engineer confirmed it | Refused, because no solver of this version can calculate contact. The entry stays stored for a later version |
+| `refused` | The engineer withdrew it, with a reason | None |
+| `out_of_date` | The shape changed after the contact was found | Refused if it was accepted. Find the contacts again and withdraw the old entry |
+
+A bonded pair is not joined by itself. The case must name the bond, and the mesh must share its cells at the common face.
+
+`isogaze solve` and the agent tool `solve_run` take a case file without a project, so they do not know the contacts.
 
 ## Fluid volume inside a part or an assembly
 
@@ -108,11 +130,33 @@ A `rim_face` is a face with exactly one hole. Otherwise give the edges of one fl
 
 | Refusal | Meaning |
 | --- | --- |
-| The space is not closed | The message gives the narrowest place on the widest way out, and a width that the passage has at least. The real passage can be several times wider. One leak is reported at a time |
+| The space is not closed | The message gives the narrowest place on the widest way out, and a width that the passage has at least. The real passage can be several times wider. Up to 8 leaks are listed, the widest first. The message says when there may be more |
 | The openings do not lead to one volume | The message shows which openings belong together. Ask for each volume on its own |
 | An open shell | A body without a closed surface has no inside |
 
-The openings must be flat. The place of a leak comes from a coarse mesh of the space around the parts, so it is approximate.
+The openings must be flat. The place of a leak comes from a coarse mesh of the space around the parts, so it is approximate. After a leak is found, Isogaze closes it in that mesh and searches again. Two leaks that are close together compared with their width can be listed as one.
+
+## Agent tools
+
+| Tool | Work |
+| --- | --- |
+| `region_read` | Regions with their state, and the faces of the shape, 64 for each call. `first_face` gives the next ones |
+| `region_propose` | Faces for lost or new regions, for the engineer to confirm |
+| `contact_read` | Contacts with their state |
+| `contact_propose` | Finds the contacts and stores them as proposals. A job |
+| `fluid_extract` | Fluid volume with named openings, or its leaks. A job |
+
+No tool confirms, withdraws or assigns.
+
+## For the desktop
+
+| Function | Result |
+| --- | --- |
+| `region_views(project)` | `RegionView` for each region: name, state, faces, candidates and reason |
+| `contact_states(project)` | `ContactView` for each contact: entry, state and the contact with its face pairs |
+| `Docker::fluid_view(project, request, destination, limits, token)` | `FluidView` with the openings and one of `closed`, `leaks` or `separate`. A leak is a result here and not an error |
+
+The first two read files only. The last one starts containers.
 
 ## Evidence
 
@@ -126,4 +170,4 @@ The openings must be flat. The place of a leak comes from a coarse mesh of the s
 
 The seeded changes cover one bracket with three named regions, whose length, width, web height and bore radius change. The random changes are in the unit test. They move, resize, add and remove holes, cut slots, and change the size of the plate. An earlier version made 10 wrong matches in 3,000 of these random changes, all of them with holes that traded sizes or a slot under a changed thickness. The rules above now refuse those cases.
 
-`tests/regions.rs` measures known contacts, closes and meshes a housing, finds a leak within 2 mm, and solves a cantilever that became 10% longer with its load and support found again.
+`tests/regions.rs` measures known contacts, closes and meshes a housing, finds a leak within 2 mm and three leaks at once within 3 mm, and solves a cantilever that became 10% longer with its load and support found again.
