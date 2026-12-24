@@ -12,8 +12,8 @@ pub struct FrequencyLimits {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ModalMass {
     pub solver_kg: [f64; 3],
+    pub expected_kg: [f64; 3],
     pub mesh_kg: f64,
-    pub beside_supports_kg: f64,
     pub captured_fraction: [f64; 3],
 }
 
@@ -54,11 +54,11 @@ pub fn effective_mass(
     limits: &FrequencyLimits,
 ) -> Result<ReportCheck, ReportError> {
     let allowed = limits.mass_relative * mass.mesh_kg;
-    let least_kg = mass.mesh_kg - mass.beside_supports_kg - allowed;
     let agrees = mass
         .solver_kg
         .iter()
-        .all(|&solver| solver >= least_kg && solver <= mass.mesh_kg + allowed);
+        .zip(mass.expected_kg)
+        .all(|(solver, expected)| (solver - expected).abs() <= allowed);
     let [least, most] = limits.density_kg_m3;
     let unusual = densities_kg_m3
         .iter()
@@ -67,17 +67,19 @@ pub fn effective_mass(
         Some(density) => format!(
             "A density of {density:.3e} kg/m³ is outside the range of solids, {least} to {most} kg/m³. The unit is probably wrong."
         ),
-        None => "The mass of the solver differs from density times volume of the mesh.".into(),
+        None => "The moving mass of the solver differs from the mass that the mesh, the density and the supports give.".into(),
     };
-    let mut evidence = vec![
-        measurement("mesh_mass", "kg", mass.mesh_kg),
-        measurement("mass_beside_supports", "kg", mass.beside_supports_kg),
-    ];
+    let mut evidence = vec![measurement("mesh_mass", "kg", mass.mesh_kg)];
     for (index, axis) in ["x", "y", "z"].into_iter().enumerate() {
         evidence.push(measurement(
             &format!("solver_mass_{axis}"),
             "kg",
             mass.solver_kg[index],
+        ));
+        evidence.push(measurement(
+            &format!("expected_mass_{axis}"),
+            "kg",
+            mass.expected_kg[index],
         ));
         evidence.push(measurement(
             &format!("captured_mass_fraction_{axis}"),
@@ -87,8 +89,8 @@ pub fn effective_mass(
     }
     ReportCheck::new(
         "frequency.effective-mass",
-        1,
-        "Compare the moving mass of the solver with density times volume of the mesh, and require densities of real solids. The solver leaves out the mass on held nodes, so it may be lower by at most the mass of the elements beside the supports.",
+        2,
+        "For each axis, integrate the mass that moves when all nodes that are free along it move together, and compare it with the moving mass of the solver. Allow a fraction of the mass of the mesh. Require densities of real solids.",
         (limits.mass_relative, limits.density_kg_m3),
         check_outcome(
             unusual.is_none() && agrees,
@@ -165,18 +167,18 @@ mod tests {
         let check = |solver: f64, density: f64| {
             let mass = ModalMass {
                 solver_kg: [solver; 3],
+                expected_kg: [112.2; 3],
                 mesh_kg: 113.04,
-                beside_supports_kg: 5.65,
                 captured_fraction: [0.9; 3],
             };
             verdict(effective_mass(mass, &[density], &LIMITS))
         };
         assert_eq!(check(112.2, 7850.), Verdict::Pass);
         assert_eq!(check(114., 7850.), Verdict::Fail);
-        assert_eq!(check(100., 7850.), Verdict::Fail);
+        assert_eq!(check(0.9 * 112.2, 7850.), Verdict::Fail);
         assert_eq!(check(f64::NAN, 7850.), Verdict::Fail);
-        assert_eq!(check(113.04, 7.85e-9), Verdict::Fail);
-        assert_eq!(check(113.04, 7.85e6), Verdict::Fail);
+        assert_eq!(check(112.2, 7.85e-9), Verdict::Fail);
+        assert_eq!(check(112.2, 7.85e6), Verdict::Fail);
     }
 
     fn resolution(deviation: &[f64], limits: &FrequencyLimits) -> Result<ReportCheck, ReportError> {
