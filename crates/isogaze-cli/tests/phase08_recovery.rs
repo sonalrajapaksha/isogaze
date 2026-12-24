@@ -877,9 +877,11 @@ fn a_recovery_that_stops_reports_what_it_already_did() {
     let saved = canonical(&project.manifest);
     let stages = StageStore::path_for(&project.manifest);
     drop(StageStore::open(&stages).unwrap());
+    let run = "isogaze-run-abc123";
+    fs::create_dir(project.root.join(run)).unwrap();
     fs::write(
         stages.join("active-staging.json"),
-        r#"{"run_dir":"isogaze-run-abc123"}"#,
+        json!({"run_dir":run, "temporary_directory":project.root}).to_string(),
     )
     .unwrap();
     fs::write(&project.manifest, "{ broken").unwrap();
@@ -887,6 +889,7 @@ fn a_recovery_that_stops_reports_what_it_already_did() {
         .args(["project", "recover"])
         .arg(&project.manifest)
         .env("PATH", project.root.join("no-tools"))
+        .env("TMPDIR", &project.root)
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(5), "{output:?}");
