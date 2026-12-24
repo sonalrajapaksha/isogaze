@@ -53,13 +53,7 @@ impl PolyMesh {
             .iter()
             .filter(|patch| eligible_end(patch))
             .collect::<Vec<_>>();
-        let [front, back] = ends.as_slice() else {
-            return None;
-        };
-        if ends
-            .iter()
-            .any(|patch| patch.faces.len() != self.cell_count())
-        {
+        if ends.iter().map(|patch| patch.faces.len()).sum::<usize>() < self.cell_count() * 2 {
             return None;
         }
         (0..3).find(|&axis| {
@@ -83,18 +77,21 @@ impl PolyMesh {
             {
                 return false;
             }
-            let covers = |patch: &MeshPatch, plane| {
-                let mut cells = vec![false; self.cell_count()];
-                patch.faces.clone().all(|face| {
-                    let (cell, _) = self.face_cells(face);
-                    !std::mem::replace(&mut cells[cell], true)
-                        && self
-                            .face_corners(face)
-                            .iter()
-                            .all(|&node| on_plane(self.points()[node], plane))
-                })
-            };
-            (covers(front, min) && covers(back, max)) || (covers(front, max) && covers(back, min))
+            let mut cells = vec![[false; 2]; self.cell_count()];
+            for face in ends.iter().flat_map(|patch| patch.faces.clone()) {
+                let Some(side) = [min, max].into_iter().position(|plane| {
+                    self.face_corners(face)
+                        .iter()
+                        .all(|&node| on_plane(self.points()[node], plane))
+                }) else {
+                    continue;
+                };
+                let (cell, _) = self.face_cells(face);
+                if std::mem::replace(&mut cells[cell][side], true) {
+                    return false;
+                }
+            }
+            cells.iter().all(|&sides| sides == [true; 2])
         })
     }
 

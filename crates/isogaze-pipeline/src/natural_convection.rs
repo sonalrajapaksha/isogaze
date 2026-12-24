@@ -3,7 +3,7 @@ use crate::{
     connector::{Connector, ConnectorResult},
     general::{Analysis, ConditionKind, Quantity, Target},
     general_evidence::{AnalysisEvidence, GeneralEvidence, OutputValue},
-    geometry::{Vector, dot, norm, polygon_area_and_centre, scale, subtract},
+    geometry::{Vector, dot, norm, polygon_area_and_centre, scale, subtract, unit},
     mesh_budget::MeshBudget,
     openfoam::{dictionary, internal_field, vector},
     polymesh::PolyMesh,
@@ -57,6 +57,7 @@ pub(crate) struct NaturalConvection {
     reference_temperature: f64,
     gravity: Vector,
     depth_axis: Option<usize>,
+    hydrostatic_speed_scale: Option<f64>,
 }
 
 impl NaturalConvection {
@@ -139,6 +140,7 @@ impl NaturalConvection {
             }
         }
         let depth_axis = depth_axis(&mesh, &walls, gravity_m_s2);
+        let hydrostatic_speed_scale = stable_buoyancy_speed(&mesh, &walls, gravity_m_s2, expansion);
         Ok(Self {
             case: case.clone(),
             mesh,
@@ -152,6 +154,7 @@ impl NaturalConvection {
             reference_temperature: reference_temperature_k,
             gravity: gravity_m_s2,
             depth_axis,
+            hydrostatic_speed_scale,
         })
     }
 
@@ -298,6 +301,11 @@ interpolationSchemes { default linear; }
 snGradSchemes { default corrected; }
 "#,
         )?;
+        let pressure_solver = if self.mesh.cell_count() > 8192 {
+            "solver GAMG; smoother DICGaussSeidel;"
+        } else {
+            "solver PCG; preconditioner DIC;"
+        };
         dictionary(
             directory,
             "system/fvSolution",
@@ -305,7 +313,7 @@ snGradSchemes { default corrected; }
             &format!(
                 r#"
 solvers {{
-    p_rgh {{ solver PCG; preconditioner DIC; tolerance 1e-10; relTol 0.01; }}
+    p_rgh {{ {pressure_solver} tolerance 1e-10; relTol 0.01; }}
     "(U|T)" {{ solver PBiCGStab; preconditioner DILU; tolerance 1e-10; relTol 0.01; }}
 }}
 SIMPLE {{ nNonOrthogonalCorrectors {}; pRefCell 0; pRefValue 0; }}
@@ -446,6 +454,28 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
                     _ => None,
                 })
         });
+        let convergence = if let Some(scale) = self.hydrostatic_speed_scale {
+            let speed = norm(peak_velocity_components_m_s);
+            let mut check = convergence(
+                "analysis.convection-convergence",
+                [
+                    ("p_rgh", residuals[0]),
+                    ("T", residuals[4]),
+                    ("velocity_over_buoyancy_speed", Some(speed / scale)),
+                ],
+            )?;
+            check.version = 2;
+            check.method = "Check pressure and temperature residuals and compare the peak velocity in a stably stratified enclosure with the buoyancy speed from the wall temperatures and enclosure height.".into();
+            check
+        } else {
+            convergence(
+                "analysis.convection-convergence",
+                ["p_rgh", "Ux", "Uy", "Uz", "T"]
+                    .into_iter()
+                    .zip(residuals)
+                    .filter(|&(equation, _)| Some(equation) != transverse),
+            )?
+        };
         let outputs = self.case.expected_values(&evidence.outputs);
         Ok(vec![
             solver_finished(
@@ -454,13 +484,7 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
             )?,
             finite_volume_mesh(Some(self.mesh.quality()), &FLOW_MESH_LIMITS)?,
             heat_balance(heat_imbalance)?,
-            convergence(
-                "analysis.convection-convergence",
-                ["p_rgh", "Ux", "Uy", "Uz", "T"]
-                    .into_iter()
-                    .zip(residuals)
-                    .filter(|&(equation, _)| Some(equation) != transverse),
-            )?,
+            convergence,
             expected_values(&outputs)?,
         ])
     }
@@ -470,7 +494,7 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
     }
 
     fn limitations(&self) -> Vec<String> {
-        vec!["Steady Boussinesq flow with constant transport properties and isothermal or adiabatic walls. Heat flux uses the wall temperature and adjacent cell centre. For a one-layer extrusion with parallel adiabatic slip faces and tangent gravity, a transverse velocity at round-off scale is exempt from the normalized residual check.".into()]
+        vec!["Steady Boussinesq flow with constant transport properties and isothermal or adiabatic walls. Heat flux uses the wall temperature and adjacent cell centre. For a one-layer extrusion with parallel adiabatic slip faces and tangent gravity, a transverse velocity at round-off scale is exempt from the normalized residual check. In a stably stratified enclosure with parallel isothermal ends and adiabatic sides, peak velocity is scaled by the buoyancy speed from the imposed temperatures.".into()]
     }
 
     fn mesh_quality(&self) -> Option<MeshQuality> {
@@ -506,4 +530,51 @@ fn depth_axis(mesh: &PolyMesh, walls: &BTreeMap<String, Wall>, gravity: Vector) 
         },
         |axis| gravity[axis] == 0.,
     )
+}
+
+fn stable_buoyancy_speed(
+    mesh: &PolyMesh,
+    walls: &BTreeMap<String, Wall>,
+    gravity: Vector,
+    expansion: f64,
+) -> Option<f64> {
+    let down = unit(gravity)?;
+    let (top, bottom) = mesh.points().iter().map(|&point| dot(point, down)).fold(
+        (f64::INFINITY, f64::NEG_INFINITY),
+        |(top, bottom), value| (top.min(value), bottom.max(value)),
+    );
+    let height = bottom - top;
+    let plane_tolerance = height * 1e-10;
+    let mut top_temperature: Option<f64> = None;
+    let mut bottom_temperature: Option<f64> = None;
+    for patch in &mesh.patches {
+        let temperature = walls.get(patch.name.as_str())?.temperature;
+        for face in patch.faces.clone() {
+            let points = mesh.face_points(face);
+            let on_plane = |plane: f64| {
+                points
+                    .iter()
+                    .all(|&point| (dot(point, down) - plane).abs() <= plane_tolerance)
+            };
+            let stored = if on_plane(top) {
+                &mut top_temperature
+            } else if on_plane(bottom) {
+                &mut bottom_temperature
+            } else {
+                let normal = unit(polygon_area_and_centre(&points).0)?;
+                if temperature.is_some() || dot(normal, down).abs() > 1e-10 {
+                    return None;
+                }
+                continue;
+            };
+            let temperature = temperature?;
+            if stored.is_some_and(|other| other != temperature) {
+                return None;
+            }
+            *stored = Some(temperature);
+        }
+    }
+    let difference = top_temperature? - bottom_temperature?;
+    let speed = (norm(gravity) * expansion * difference * height).sqrt();
+    (speed > 0. && speed.is_finite()).then_some(speed)
 }
