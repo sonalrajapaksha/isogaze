@@ -41,15 +41,12 @@ impl Buckling {
         };
         require_quadratic(&model.mesh.elements)?;
         model.require_held_bodies(step)?;
-        let mut uniform_regions =
-            model
-                .on_surfaces(step)
-                .filter_map(|(surface, condition)| match condition.kind {
-                    ConditionKind::UniformDisplacement { axes } => Some((surface, axes)),
-                    _ => None,
-                });
-        let uniform_displacement = if let Some((surface, axes)) = uniform_regions.next() {
-            if uniform_regions.next().is_some() || surface.measure.nodes.len() < 2 {
+        let mut uniform_displacement = None;
+        for (surface, condition) in model.on_surfaces(step) {
+            let ConditionKind::UniformDisplacement { axes } = condition.kind else {
+                continue;
+            };
+            if uniform_displacement.is_some() || surface.measure.nodes.len() < 2 {
                 return Err(SolveError::InvalidCase(
                     "A buckling step can tie displacements on one region with at least two nodes."
                         .into(),
@@ -71,10 +68,8 @@ impl Buckling {
                     surface.name
                 )));
             }
-            Some((axes, surface.measure.nodes.iter().copied().collect()))
-        } else {
-            None
-        };
+            uniform_displacement = Some((axes, surface.measure.nodes.iter().copied().collect()));
+        }
         Ok(Self {
             model,
             modes,
