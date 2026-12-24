@@ -371,6 +371,13 @@ fn analysis(fields: &mut Fields) -> Result<Analysis, CaseError> {
                     points: fields.required("points")?.integer(2, 1000)?,
                     damping_ratio: fields.required("damping_ratio")?.within(1e-5, 0.5)?,
                     damping_source: optional(fields, "damping_source", sentence)?,
+                    base_acceleration: optional(fields, "base_acceleration", |value| {
+                        object(value, |fields| {
+                            Ok(BaseAcceleration {
+                                vector_m_s2: nonzero_vector(fields.required("vector_m_s2")?, 1e9)?,
+                            })
+                        })
+                    })?,
                 }
             }
             AnalysisName::SteadyHeat => Analysis::SteadyHeat,

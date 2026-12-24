@@ -3,6 +3,7 @@ use crate::{
     SolveError,
     calculix::{PRINTED_NODES, SCRIPT, write_mixed_mesh, write_set},
     general::{ConditionKind, Material, Step},
+    geometry::*,
     solid::Support,
 };
 use std::{collections::BTreeSet, fmt::Write, fs, path::Path};
@@ -119,6 +120,24 @@ pub(crate) fn displacements(deck: &mut String, model: &SolidModel, step: &Step) 
                 }
             }
         }
+    }
+}
+
+pub(crate) fn inertia_of_moving_base(deck: &mut String, model: &SolidModel, acceleration: Vector) {
+    let Some([x, y, z]) = unit(acceleration) else {
+        return;
+    };
+    deck.push_str("*DLOAD\n");
+    for index in 0..model.bodies.len() {
+        writeln!(
+            deck,
+            "SECTION{index},GRAV,{:.10e},{:.10e},{:.10e},{:.10e}",
+            norm(acceleration),
+            -x,
+            -y,
+            -z
+        )
+        .unwrap();
     }
 }
 

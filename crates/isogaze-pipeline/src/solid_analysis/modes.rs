@@ -153,6 +153,13 @@ impl ModeShape {
     }
 }
 
+pub(crate) fn printed_value(block: &str) -> Result<f64, SolveError> {
+    block
+        .get(PRINTED_VALUE)
+        .and_then(|text| number(text.trim()))
+        .ok_or_else(malformed)
+}
+
 pub(crate) struct Blocks(String);
 
 impl Blocks {
@@ -160,7 +167,7 @@ impl Blocks {
         Ok(Self(fs::read_to_string(work.join("beam.frd"))?))
     }
 
-    fn of<'a>(&'a self, field: &'a str) -> impl Iterator<Item = &'a str> {
+    pub(crate) fn of<'a>(&'a self, field: &'a str) -> impl Iterator<Item = &'a str> {
         self.0.split("\n  100CL").skip(1).filter(move |block| {
             block.lines().any(|line| {
                 line.strip_prefix(" -4")
@@ -173,10 +180,7 @@ impl Blocks {
         self.of("DISP")
             .map(|block| {
                 Ok(ModeShape {
-                    printed_value: block
-                        .get(PRINTED_VALUE)
-                        .and_then(|text| number(text.trim()))
-                        .ok_or_else(malformed)?,
+                    printed_value: printed_value(block)?,
                     movement: results::vectors(block, "DISP", points)?,
                 })
             })

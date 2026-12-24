@@ -22,6 +22,7 @@ pub struct OutputValue {
 pub enum AnalysisEvidence {
     Static(StaticEvidence),
     Frequency(FrequencyEvidence),
+    Harmonic(HarmonicEvidence),
     Buckling(BucklingEvidence),
     Nonlinear(NonlinearEvidence),
     Thermal(isogaze_verify::analysis::thermal::ThermalEvidence),
@@ -56,6 +57,17 @@ pub struct StepEvidence {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct HarmonicEvidence {
+    pub frequencies_hz: Vec<f64>,
+    pub effective_mass_kg: Vec<[f64; 3]>,
+    pub moving_mass_kg: [f64; 3],
+    pub midside_deviation: Vec<f64>,
+    pub sweep_hz: Vec<f64>,
+    pub largest_amplitude_m: Vec<f64>,
+    pub missing_part_of_response: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct BucklingEvidence {
     pub factors: Vec<f64>,
     pub largest_movement_m: f64,
@@ -78,4 +90,6 @@ pub struct StaticEvidence {
     pub force_scale_n: f64,
     pub maximum_displacement_m: f64,
     pub maximum_von_mises_stress_pa: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_above_strength: Option<f64>,
 }

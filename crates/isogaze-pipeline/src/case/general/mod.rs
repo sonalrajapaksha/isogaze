@@ -219,6 +219,8 @@ pub enum Analysis {
         damping_ratio: f64,
         #[serde(skip_serializing_if = "Option::is_none")]
         damping_source: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        base_acceleration: Option<BaseAcceleration>,
     },
     SteadyHeat,
     TransientHeat {
@@ -230,6 +232,11 @@ pub enum Analysis {
         gravity_m_s2: [f64; 3],
         reference_temperature_k: f64,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct BaseAcceleration {
+    pub vector_m_s2: [f64; 3],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

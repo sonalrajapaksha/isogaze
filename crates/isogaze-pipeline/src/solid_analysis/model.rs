@@ -193,6 +193,28 @@ impl SolidModel {
         masses
     }
 
+    pub(crate) fn volume_above_strength(&self, stress_pa: impl Fn(usize) -> f64) -> Option<f64> {
+        let volumes = self.mesh.element_volumes();
+        let elements: Vec<_> = self.mesh.elements.iter().collect();
+        let mut above = 0.;
+        let mut compared = 0.;
+        for body in &self.bodies {
+            let Some(strength) = body.material.origin.as_ref().and_then(|o| o.strength_pa) else {
+                continue;
+            };
+            for &element in &body.elements {
+                let nodes = elements[element];
+                let mean =
+                    nodes.iter().map(|&node| stress_pa(node)).sum::<f64>() / nodes.len() as f64;
+                compared += volumes[element];
+                if mean.is_nan() || mean > strength {
+                    above += volumes[element];
+                }
+            }
+        }
+        (compared > 0.).then(|| above / compared)
+    }
+
     pub(crate) fn wave_crossing_hz(&self) -> f64 {
         let slowest = self
             .bodies

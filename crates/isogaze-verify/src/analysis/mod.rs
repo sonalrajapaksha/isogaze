@@ -1,6 +1,7 @@
 pub mod buckling;
 pub mod flow;
 pub mod frequency;
+pub mod harmonic;
 pub mod nonlinear;
 mod shared;
 pub mod statics;
@@ -26,7 +27,11 @@ const SHARED_CHECKS: [&str; 3] = [
 impl Capability {
     pub const fn own_checks(self) -> &'static [&'static str] {
         match self {
-            Self::LinearStaticSolid => &["statics.force-balance", "statics.small-displacement"],
+            Self::LinearStaticSolid => &[
+                "statics.force-balance",
+                "statics.small-displacement",
+                "statics.elastic-yield",
+            ],
             Self::NaturalFrequencies => &[
                 "frequency.rigid-body-modes",
                 "frequency.effective-mass",
@@ -45,6 +50,14 @@ impl Capability {
                 "nonlinear.mesh-resolution",
                 "plasticity.curve-range",
                 "plasticity.small-theory",
+            ],
+            Self::HarmonicResponse => &[
+                "frequency.effective-mass",
+                "harmonic.modes-cover-range",
+                "harmonic.missing-modes",
+                "harmonic.mesh-resolution",
+                "harmonic.damping-source",
+                "harmonic.small-amplitude",
             ],
             Self::LinearBuckling => &[
                 "buckling.load-direction",

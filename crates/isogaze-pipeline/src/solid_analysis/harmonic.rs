@@ -1,0 +1,456 @@
+use super::{
+    SolidModel, deck,
+    frequency::{mass_check, require_quadratic},
+    modes, results,
+};
+use crate::{
+    CaseError, GeneralCase, MeshQuality, Solution, SolveError,
+    connector::{Connector, ConnectorResult},
+    general::{Analysis, Place, Quantity, Statistic, Step, VectorComponent},
+    general_evidence::{AnalysisEvidence, GeneralEvidence, HarmonicEvidence},
+    geometry::*,
+    solid_mesh::SolidMesh,
+    verification::ResultSources,
+};
+use isogaze_verify::{
+    MeshFailure, ReportCheck,
+    analysis::{
+        expected_values, finite_element_mesh,
+        harmonic::{
+            HarmonicLimits, damping_source, missing_modes, modes_cover_range, small_amplitude,
+        },
+        mode_resolution, solver_finished,
+    },
+};
+use std::{fmt::Write, path::Path};
+
+const LIMITS: HarmonicLimits = HarmonicLimits {
+    highest_mode_to_range: 1.5,
+    missing_part_of_response: 0.02,
+    midside_deviation: 0.3,
+    amplitude_to_size: 0.1,
+};
+const ALMOST_STATIC: f64 = 1e-3;
+
+#[derive(Debug, Clone, Copy)]
+struct Sweep {
+    from_hz: f64,
+    to_hz: f64,
+    points: u32,
+    damping_ratio: f64,
+}
+
+#[derive(Debug)]
+pub(crate) struct Harmonic {
+    model: SolidModel,
+    modes: u32,
+    sweep: Sweep,
+    damping_source: Option<String>,
+    requested_hz: Vec<f64>,
+}
+
+struct Response {
+    frequency_hz: f64,
+    real: Vec<Vector>,
+    imaginary: Vec<Vector>,
+}
+
+impl Response {
+    fn read(block: &str, points: usize) -> Result<Self, SolveError> {
+        let rows = crate::calculix::read_field(block, "PDISP", 6, points)?;
+        let part = |of: fn(f64) -> f64| {
+            rows.chunks_exact(6)
+                .map(|row| std::array::from_fn(|axis| row[axis] * of(row[axis + 3].to_radians())))
+                .collect()
+        };
+        Ok(Self {
+            frequency_hz: modes::printed_value(block)?,
+            real: part(f64::cos),
+            imaginary: part(f64::sin),
+        })
+    }
+
+    fn amplitude_at(&self, node: usize, component: VectorComponent) -> f64 {
+        amplitude(self.real[node], self.imaginary[node], component)
+    }
+
+    fn largest_m(&self) -> f64 {
+        (0..self.real.len())
+            .map(|node| self.amplitude_at(node, VectorComponent::Magnitude))
+            .fold(0., f64::max)
+    }
+
+    fn at(
+        &self,
+        model: &SolidModel,
+        place: &Place,
+        component: VectorComponent,
+    ) -> Result<f64, CaseError> {
+        if let Place::Region {
+            statistic: Statistic::Minimum | Statistic::Maximum,
+            ..
+        } = place
+        {
+            return model.at(place, |node| self.amplitude_at(node, component));
+        }
+        let mean = |part: &[Vector]| -> Result<Vector, CaseError> {
+            Ok([
+                model.at(place, |node| part[node][0])?,
+                model.at(place, |node| part[node][1])?,
+                model.at(place, |node| part[node][2])?,
+            ])
+        };
+        Ok(amplitude(
+            mean(&self.real)?,
+            mean(&self.imaginary)?,
+            component,
+        ))
+    }
+}
+
+fn amplitude(real: Vector, imaginary: Vector, component: VectorComponent) -> f64 {
+    let one = |axis: usize| real[axis].hypot(imaginary[axis]);
+    match component {
+        VectorComponent::X => one(0),
+        VectorComponent::Y => one(1),
+        VectorComponent::Z => one(2),
+        VectorComponent::Magnitude => {
+            let [a, b, c] = [
+                dot(real, real),
+                dot(imaginary, imaginary),
+                dot(real, imaginary),
+            ];
+            (0.5 * (a + b + (a - b).hypot(2. * c))).sqrt()
+        }
+    }
+}
+
+impl Harmonic {
+    pub(crate) fn new(case: &GeneralCase, mesh: SolidMesh) -> Result<Self, SolveError> {
+        let model = SolidModel::new(case, mesh);
+        let [first, second] = case.steps() else {
+            unreachable!("a harmonic case has two steps");
+        };
+        let Analysis::Frequency {
+            modes,
+            rigid_body_modes,
+            ..
+        } = first.analysis
+        else {
+            unreachable!("a harmonic case starts with a frequency step");
+        };
+        let Analysis::Harmonic {
+            from_hz,
+            to_hz,
+            points,
+            damping_ratio,
+            ref damping_source,
+            ..
+        } = second.analysis
+        else {
+            unreachable!("a harmonic case ends with a harmonic step");
+        };
+        if rigid_body_modes > 0 {
+            return Err(CaseError::UnsupportedAnalysis(
+                "a harmonic step on a body with free motions. Hold every free motion. The response of a free body".into(),
+            )
+            .into());
+        }
+        require_quadratic(&model.mesh.elements)?;
+        model.require_held_bodies(first)?;
+        model.require_places()?;
+        let mut requested_hz: Vec<f64> = case
+            .outputs()
+            .iter()
+            .filter_map(|output| match output.quantity {
+                Quantity::ResponseAmplitude { frequency_hz, .. } => frequency_hz,
+                _ => None,
+            })
+            .collect();
+        requested_hz.sort_by(f64::total_cmp);
+        requested_hz.dedup();
+        Ok(Self {
+            modes,
+            sweep: Sweep {
+                from_hz,
+                to_hz,
+                points,
+                damping_ratio,
+            },
+            damping_source: damping_source.clone(),
+            requested_hz,
+            model,
+        })
+    }
+
+    fn supported_step(&self) -> &Step {
+        &self.model.case.steps()[0]
+    }
+
+    fn loaded_step(&self) -> &Step {
+        &self.model.case.steps()[1]
+    }
+
+    fn almost_static_hz(&self) -> f64 {
+        ALMOST_STATIC * self.sweep.from_hz.min(self.model.wave_crossing_hz())
+    }
+
+    fn loads(&self, text: &mut String) {
+        deck::loads(text, &self.model, self.loaded_step());
+        if let Analysis::Harmonic {
+            base_acceleration: Some(shaking),
+            ..
+        } = self.loaded_step().analysis
+        {
+            deck::inertia_of_moving_base(text, &self.model, shaking.vector_m_s2);
+        }
+    }
+
+    fn response_step(&self, text: &mut String, range: &str) {
+        writeln!(
+            text,
+            "*STEP\n*STEADY STATE DYNAMICS\n{range}\n*MODAL DAMPING\n1,{},{:.10e}",
+            self.modes, self.sweep.damping_ratio
+        )
+        .unwrap();
+        self.loads(text);
+        text.push_str("*NODE FILE\nPU\n*END STEP\n");
+    }
+}
+
+impl Connector for Harmonic {
+    fn write(&self, directory: &Path) -> Result<&'static str, SolveError> {
+        let supports = self.model.supports(self.supported_step());
+        let mut text = deck::model(&self.model, deck::MaterialCards { density: true });
+        deck::node_sets(&mut text, &self.model, &supports);
+        deck::fixed(&mut text, &supports);
+        let solver = deck::equation_solver(&self.model);
+        writeln!(
+            text,
+            "*STEP\n*FREQUENCY,STORAGE=YES{solver}\n{}\n*NODE FILE\nU\n*END STEP",
+            self.modes
+        )
+        .unwrap();
+        self.response_step(
+            &mut text,
+            &format!(
+                "{:.10e},{:.10e},{}",
+                self.sweep.from_hz, self.sweep.to_hz, self.sweep.points
+            ),
+        );
+        for hz in self
+            .requested_hz
+            .iter()
+            .copied()
+            .chain([self.almost_static_hz()])
+        {
+            self.response_step(&mut text, &format!("{hz:.10e},{hz:.10e},2"));
+        }
+        writeln!(text, "*STEP\n*STATIC{solver}").unwrap();
+        self.loads(&mut text);
+        text.push_str("*NODE FILE\nU\n*END STEP\n");
+        deck::save(&text, directory)
+    }
+
+    fn read(&self, work: &Path, log: &str, generation: u64) -> Result<ConnectorResult, SolveError> {
+        results::require_finished(log, "harmonic step")?;
+        let model = &self.model;
+        let modes = self.modes as usize;
+        let points = model.mesh.points.len();
+        let blocks = modes::Blocks::read(work)?;
+        let missing = || SolveError::Failed("CalculiX did not write every response".into());
+        let mut shapes = blocks.vectors(points)?;
+        let fixed_load = shapes.pop().ok_or_else(missing)?;
+        if shapes.len() != modes {
+            return Err(missing());
+        }
+        let mut responses = blocks
+            .of("PDISP")
+            .map(|block| Response::read(block, points))
+            .collect::<Result<Vec<_>, _>>()?;
+        let almost_static_hz = self.almost_static_hz();
+        let is_at = |response: &Response, hz: f64| (response.frequency_hz - hz).abs() <= 1e-6 * hz;
+        let almost_static = responses.pop().ok_or_else(missing)?;
+        if !is_at(&almost_static, almost_static_hz) {
+            return Err(missing());
+        }
+        while responses
+            .last()
+            .is_some_and(|response| is_at(response, almost_static_hz))
+        {
+            responses.pop();
+        }
+        let sweep_end = responses
+            .iter()
+            .position(|response| is_at(response, self.sweep.to_hz))
+            .ok_or_else(missing)?;
+        let (sweep, requested) = responses.split_at(sweep_end + 1);
+        let at_frequency = |hz: f64| {
+            requested
+                .iter()
+                .find(|response| is_at(response, hz))
+                .ok_or_else(missing)
+        };
+        let peak = |place: &Place, component| -> Result<(f64, f64), CaseError> {
+            let mut best = (f64::NAN, f64::NEG_INFINITY);
+            for response in sweep {
+                let found = response.at(model, place, component)?;
+                if found > best.1 {
+                    best = (response.frequency_hz, found);
+                }
+            }
+            Ok(best)
+        };
+        for &hz in &self.requested_hz {
+            at_frequency(hz)?;
+        }
+        let mut missing_part: f64 = 0.;
+        let outputs = model.outputs(|output| match &output.quantity {
+            Quantity::ResponseAmplitude {
+                place,
+                component,
+                frequency_hz,
+            } => {
+                let found = match frequency_hz {
+                    Some(hz) => at_frequency(*hz)
+                        .expect("the requested responses were found above")
+                        .at(model, place, *component)?,
+                    None => peak(place, *component)?.1,
+                };
+                let lost = Response {
+                    frequency_hz: 0.,
+                    real: almost_static
+                        .real
+                        .iter()
+                        .zip(&fixed_load.movement)
+                        .map(|(&modal, &full)| subtract(full, modal))
+                        .collect(),
+                    imaginary: vec![[0.; 3]; points],
+                };
+                missing_part = missing_part.max(lost.at(model, place, *component)? / found);
+                Ok(found)
+            }
+            Quantity::ResonanceFrequency { place, component } => Ok(peak(place, *component)?.0),
+            other => unreachable!("a parsed harmonic case has no output {other:?}"),
+        })?;
+        let table = modes::ModeTable::read(work, modes)?.with_more_digits(&shapes)?;
+        let shapes: Vec<_> = shapes.iter().map(modes::ModeShape::scaled_to_one).collect();
+        let highest = sweep
+            .iter()
+            .max_by(|a, b| a.largest_m().total_cmp(&b.largest_m()))
+            .ok_or_else(missing)?;
+        let peak_shape: Vec<Vector> = (0..points)
+            .map(|node| {
+                [VectorComponent::X, VectorComponent::Y, VectorComponent::Z]
+                    .map(|component| highest.amplitude_at(node, component))
+            })
+            .collect();
+        let mut fields = vec![results::point_field("peak_amplitude_m", &peak_shape)];
+        fields.extend(modes::shape_fields(&shapes));
+        let evidence = HarmonicEvidence {
+            midside_deviation: shapes
+                .iter()
+                .map(|shape| modes::midside_deviation(&model.mesh.elements, shape))
+                .collect(),
+            sweep_hz: sweep.iter().map(|response| response.frequency_hz).collect(),
+            largest_amplitude_m: sweep.iter().map(Response::largest_m).collect(),
+            missing_part_of_response: missing_part,
+            moving_mass_kg: table.moving_mass_kg,
+            effective_mass_kg: table.effective_mass_kg,
+            frequencies_hz: table.frequencies_hz,
+        };
+        Ok(ConnectorResult {
+            dataset: results::dataset(model, generation, fields)?.into(),
+            evidence: GeneralEvidence {
+                capability: model.case.capability(),
+                outputs,
+                details: AnalysisEvidence::Harmonic(evidence),
+            },
+            sources: ResultSources::calculix(work)?,
+        })
+    }
+
+    fn checks(
+        &self,
+        solution: &Solution,
+        evidence: &GeneralEvidence,
+    ) -> Result<Vec<ReportCheck>, SolveError> {
+        let AnalysisEvidence::Harmonic(found) = &evidence.details else {
+            return Err(results::foreign_evidence());
+        };
+        let model = &self.model;
+        let in_reach: Vec<f64> = found
+            .frequencies_hz
+            .iter()
+            .zip(&found.midside_deviation)
+            .enumerate()
+            .filter(|(index, (hz, _))| {
+                *index == 0 || **hz <= LIMITS.highest_mode_to_range * self.sweep.to_hz
+            })
+            .map(|(_, (_, &deviation))| deviation)
+            .collect();
+        Ok(vec![
+            solver_finished(
+                results::finished(&solution.log),
+                "CalculiX did not finish the harmonic step.",
+            )?,
+            finite_element_mesh(model.quality(), &model.mesh_limits())?,
+            mass_check(
+                model,
+                self.supported_step(),
+                &found.effective_mass_kg,
+                found.moving_mass_kg,
+            )?,
+            modes_cover_range(
+                found.frequencies_hz.last().copied().unwrap_or(f64::NAN),
+                self.sweep.to_hz,
+                &LIMITS,
+            )?,
+            missing_modes(found.missing_part_of_response, &LIMITS)?,
+            mode_resolution(
+                "harmonic.mesh-resolution",
+                &in_reach,
+                LIMITS.midside_deviation,
+            )?,
+            damping_source(self.sweep.damping_ratio, self.damping_source.as_deref())?,
+            small_amplitude(
+                found.largest_amplitude_m.iter().copied().fold(0., f64::max),
+                model.extent_m(),
+                &LIMITS,
+            )?,
+            expected_values(&model.case.expected_values(&evidence.outputs))?,
+        ])
+    }
+
+    fn limits(&self) -> serde_json::Value {
+        serde_json::json!(LIMITS)
+    }
+
+    fn limitations(&self) -> Vec<String> {
+        vec![
+            "Every mode has the same damping ratio. A real structure damps each mode differently."
+                .into(),
+        ]
+    }
+
+    fn mesh_quality(&self) -> Option<MeshQuality> {
+        self.model.mesh_quality()
+    }
+
+    fn mesh_failures(&self) -> Vec<MeshFailure> {
+        self.model.mesh_failures()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_amplitude_of_a_circular_motion_is_its_radius() {
+        let of = |real, imaginary| amplitude(real, imaginary, VectorComponent::Magnitude);
+        assert!((of([1., 0., 0.], [0., 1., 0.]) - 1.).abs() < 1e-12);
+        assert!((of([3., 0., 0.], [4., 0., 0.]) - 5.).abs() < 1e-12);
+        assert!((of([1., 1., 0.], [0., 0., 0.]) - 2_f64.sqrt()).abs() < 1e-12);
+    }
+}

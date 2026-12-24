@@ -454,9 +454,15 @@ impl GeneralCase {
                     "it has no load, no temperature and no displacement, so nothing happens",
                 )
             }
-            Analysis::Buckling { .. } | Analysis::Harmonic { .. } => require(
+            Analysis::Buckling { .. } => require(
                 has(ConditionKind::is_mechanical_load),
                 "it needs a surface force, a moment or a pressure",
+            ),
+            Analysis::Harmonic {
+                base_acceleration, ..
+            } => require(
+                base_acceleration.is_some() || has(ConditionKind::is_mechanical_load),
+                "it needs a surface force, a moment, a pressure or a base_acceleration",
             ),
             Analysis::Frequency { .. } | Analysis::TransientHeat { .. } => Ok(()),
             Analysis::SteadyHeat => require(

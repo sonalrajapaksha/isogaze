@@ -1,6 +1,7 @@
 mod buckling;
 pub(crate) mod deck;
 mod frequency;
+mod harmonic;
 mod model;
 mod modes;
 mod nonlinear;
@@ -11,6 +12,7 @@ mod thermal;
 
 pub(crate) use buckling::Buckling;
 pub(crate) use frequency::Frequency;
+pub(crate) use harmonic::Harmonic;
 pub(crate) use model::SolidModel;
 pub(crate) use nonlinear::Nonlinear;
 pub(crate) use statics::Statics;

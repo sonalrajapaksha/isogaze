@@ -72,6 +72,42 @@ pub(crate) fn require_quadratic(elements: &Elements) -> Result<(), CaseError> {
     }
 }
 
+pub(crate) fn mass_check(
+    model: &SolidModel,
+    step: &Step,
+    effective_mass_kg: &[Vector],
+    moving_mass_kg: Vector,
+) -> Result<ReportCheck, SolveError> {
+    let captured: Vector = std::array::from_fn(|axis| {
+        effective_mass_kg.iter().map(|mass| mass[axis]).sum::<f64>() / moving_mass_kg[axis]
+    });
+    let masses = model.element_masses();
+    let held = model.held_axes(step);
+    let beside_supports_kg = model
+        .mesh
+        .elements
+        .iter()
+        .zip(&masses)
+        .filter(|(element, _)| element.iter().any(|node| held.contains_key(node)))
+        .map(|(_, mass)| mass)
+        .sum();
+    let densities: Vec<_> = model
+        .bodies
+        .iter()
+        .filter_map(|body| body.material.density_kg_m3)
+        .collect();
+    Ok(effective_mass(
+        ModalMass {
+            solver_kg: moving_mass_kg,
+            mesh_kg: masses.iter().sum(),
+            beside_supports_kg,
+            captured_fraction: captured,
+        },
+        &densities,
+        &LIMITS,
+    )?)
+}
+
 impl Connector for Frequency {
     fn write(&self, directory: &Path) -> Result<&'static str, SolveError> {
         let supports = self.model.supports(self.step());
@@ -135,29 +171,6 @@ impl Connector for Frequency {
             return Err(results::foreign_evidence());
         };
         let model = &self.model;
-        let captured: Vector = std::array::from_fn(|axis| {
-            found
-                .effective_mass_kg
-                .iter()
-                .map(|mass| mass[axis])
-                .sum::<f64>()
-                / found.moving_mass_kg[axis]
-        });
-        let masses = model.element_masses();
-        let held = model.held_axes(self.step());
-        let beside_supports_kg = model
-            .mesh
-            .elements
-            .iter()
-            .zip(&masses)
-            .filter(|(element, _)| element.iter().any(|node| held.contains_key(node)))
-            .map(|(_, mass)| mass)
-            .sum();
-        let densities: Vec<_> = model
-            .bodies
-            .iter()
-            .filter_map(|body| body.material.density_kg_m3)
-            .collect();
         Ok(vec![
             solver_finished(
                 results::finished(&solution.log),
@@ -170,15 +183,11 @@ impl Connector for Frequency {
                 self.rigid_body_modes,
                 &LIMITS,
             )?,
-            effective_mass(
-                ModalMass {
-                    solver_kg: found.moving_mass_kg,
-                    mesh_kg: masses.iter().sum(),
-                    beside_supports_kg,
-                    captured_fraction: captured,
-                },
-                &densities,
-                &LIMITS,
+            mass_check(
+                model,
+                self.step(),
+                &found.effective_mass_kg,
+                found.moving_mass_kg,
             )?,
             enough_modes(
                 found.frequencies_hz.last().copied().unwrap_or(f64::NAN),

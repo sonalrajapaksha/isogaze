@@ -58,6 +58,9 @@ pub(crate) fn connect(
                 Capability::LargeDisplacement | Capability::MetalPlasticity => {
                     Arc::new(solid_analysis::Nonlinear::new(case, mesh)?)
                 }
+                Capability::HarmonicResponse => {
+                    Arc::new(solid_analysis::Harmonic::new(case, mesh)?)
+                }
                 Capability::LinearBuckling => Arc::new(solid_analysis::Buckling::new(case, mesh)?),
                 Capability::NaturalFrequencies => {
                     Arc::new(solid_analysis::Frequency::new(case, mesh)?)
