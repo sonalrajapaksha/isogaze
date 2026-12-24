@@ -22,10 +22,11 @@ Refine mesh across three levels ($h_0, h_0/2, h_0/4$) and verify load-increment 
 
 ## Seeded mistakes that checks must flag
 
-1. **Engineering stress-strain curve used as true stress-strain:** Misinterpreting engineering strain as plastic strain shifts hardening stress beyond tolerance.
-2. **Strain beyond last measured curve point:** Plastic strain exceeding the declared material data range without raising a warning/refusal.
-3. **Purely elastic solve (plasticity disabled):** Stresses exceed yield without plastic strain or residual deformation on unloading.
-4. **Excessive load step causing plastic drift:** Single large increment misses yield onset and violates equilibrium/energy balance.
+1. **Plasticity switched off** (`mistake-plasticity-disabled-elastic-only`): the stress of an elastic step is above the declared strength in more than 1 % of the volume. `statics.elastic-yield` fails.
+2. **Strain beyond the material curve** (`mistake-strain-beyond-material-curve`): the plastic strain leaves the measured range. `plasticity.curve-range` fails.
+3. **Falling curve** (`mistake-negative-hardening-modulus`): the stress falls along the curve. The case is refused.
+
+No check finds an engineering curve that was entered as a true curve, because both look like valid data. The case format asks for `true_stress_pa` by name.
 
 ## Known reference cases
 

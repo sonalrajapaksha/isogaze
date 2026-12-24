@@ -2,30 +2,22 @@
   "version": 1,
   "geometry": "volume.geo",
   "solver": "open_foam",
-  "maximum_size_m": 0.002,
+  "maximum_size_m": 0.0008333333333333334,
   "boundaries": [
     {
-      "name": "south",
-      "select": {
-        "by": "plane",
-        "axis": "y",
-        "at_m": -0.035
-      }
-    },
-    {
-      "name": "east",
+      "name": "inlet",
       "select": {
         "by": "plane",
         "axis": "x",
-        "at_m": 0.035
+        "at_m": 0
       }
     },
     {
-      "name": "west",
+      "name": "outlet",
       "select": {
         "by": "plane",
         "axis": "x",
-        "at_m": -0.035
+        "at_m": 0.06
       }
     },
     {

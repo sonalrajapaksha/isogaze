@@ -132,7 +132,7 @@ impl NaturalConvection {
             match &output.quantity {
                 Quantity::NusseltNumber { region, .. }
                     if walls.get(region.as_str()).and_then(|wall| wall.temperature).is_some() => {}
-                Quantity::HeatFlow { region } if conductivity.is_some() && walls.contains_key(region.as_str()) => {}
+                Quantity::HeatFlow { region, .. } if conductivity.is_some() && walls.contains_key(region.as_str()) => {}
                 _ => return Err(CaseError::UnsupportedAnalysis(
                     "this natural convection output. Nusselt number needs an isothermal wall and heat flow needs thermal conductivity".into(),
                 ).into()),
@@ -368,8 +368,12 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
                         let (gradient_integral, area) = flux[region.as_str()];
                         gradient_integral.abs() / area * length_m / temperature_difference_k
                     }
-                    Quantity::HeatFlow { region } => {
-                        flux[region.as_str()].0 * self.conductivity.expect("checked before writing")
+                    Quantity::HeatFlow { region, .. } => {
+                        let (integral, area) = flux[region.as_str()];
+                        output.quantity.heat_flow_value(
+                            integral * self.conductivity.expect("checked before writing"),
+                            area,
+                        )
                     }
                     _ => unreachable!("unsupported outputs were refused before solve"),
                 };
