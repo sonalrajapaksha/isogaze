@@ -1,0 +1,182 @@
+{
+  "version": 1,
+  "capability": "transient-conduction",
+  "cases": [
+    {
+      "name": "adiabatic-source-ramp",
+      "set": "known",
+      "case_sha256": "5b22e56eaf7efd947d56220817541865352856a7d563c5a4763628a330d91ae9",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:26:11Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/primary/value",
+              "unit": "K",
+              "value": 380.9749122578968,
+              "relative_tolerance": 0.01,
+              "source": "Analytic solution in this case's README",
+              "set": "known"
+            },
+            "measured": 380.983
+          }
+        ]
+      }
+    },
+    {
+      "name": "cold-faces-step",
+      "set": "known",
+      "case_sha256": "2898697592d63cf66453ef2f7fbcfa2f9fdd8dd8e9b79a0cf56f2b1285ebe3c9",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:26:29Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/primary/value",
+              "unit": "K",
+              "value": 362.51246879116474,
+              "relative_tolerance": 0.01,
+              "source": "Analytic solution in this case's README",
+              "set": "known"
+            },
+            "measured": 362.539
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/primary/value",
+          "against": "differences",
+          "reference": 362.51246879116474,
+          "expected_order": 2.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.3333333333333333,
+              "measured": 362.492
+            },
+            {
+              "size": 0.16666666666666666,
+              "measured": 362.558
+            },
+            {
+              "size": 0.08333333333333333,
+              "measured": 362.539
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "mistake-missing-density",
+      "set": "known",
+      "case_sha256": "1a9abb38e83fa83eb83fcd7ffefecae078afaea1717d8ad8757cb6ce049c79ab",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:27:02Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The material has no mass density, leaving its heat capacity undefined.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: material material needs density_kg_m3 for the analysis transient-conduction"
+      }
+    },
+    {
+      "name": "mistake-transient-material-temperature",
+      "set": "known",
+      "case_sha256": "184b4d5eba6fa3760fda7ac966bf78b20cc01c538f134dda0df935014253cda7",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:27:02Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The initial temperature is above the material temperature range, and the interior remains outside it after the first increment.",
+        "flagged_by": "thermal.material-temperature",
+        "found": true,
+        "detail": "thermal.material-temperature: Compare the temperature envelope with declared material limits."
+      }
+    },
+    {
+      "name": "mistake-zero-time-step",
+      "set": "known",
+      "case_sha256": "b4233b8d29aa2dc745beff93d781898e61626e46d554b73526af22c6f3c9b9c3",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:27:19Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "A zero time step prevents the transient solver from advancing physical time.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: steps[0].time_step_s is 0, outside the supported range 3.0000000000000003e-4 to 3e1"
+      }
+    },
+    {
+      "name": "slab-with-two-films",
+      "set": "known",
+      "case_sha256": "e7df84590d09d54591630886f0e6c044c23a4a297a6549683c997ccb08117b74",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:27:19Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/primary/value",
+              "unit": "K",
+              "value": 378.86566054924054,
+              "relative_tolerance": 0.01,
+              "source": "Analytic solution in this case's README",
+              "set": "known"
+            },
+            "measured": 378.858
+          }
+        ]
+      }
+    }
+  ]
+}

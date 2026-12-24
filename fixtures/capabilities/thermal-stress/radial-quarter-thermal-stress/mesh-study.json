@@ -6,15 +6,15 @@
   "meshes": [
     {
       "mesh": "mesh-coarse.json",
-      "size": 0.5
+      "size": 0.3333333333333333
     },
     {
       "mesh": "mesh-medium.json",
-      "size": 0.25
+      "size": 0.16666666666666666
     },
     {
       "mesh": "mesh.json",
-      "size": 0.125
+      "size": 0.08333333333333333
     }
   ]
 }

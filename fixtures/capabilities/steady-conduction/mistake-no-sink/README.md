@@ -1,3 +1,3 @@
 # Seeded mistake
 
-Both temperature constraints were omitted from a steady solve.
+The steady solve has no temperature or convection boundary to fix its absolute temperature.

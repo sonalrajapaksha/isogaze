@@ -10,8 +10,8 @@ Rate-independent J2 (von Mises) elastoplasticity with elastic-perfectly-plastic 
 
 ## Not covered by these cases
 
-- **Shapes:** Solid circular shafts, notched specimens, and thin shells (pending `moment` condition for shaft torsion).
-- **Loads & physics:** Elastoplastic beam bending and shaft torsion (pending `moment` condition), cyclic kinematic/Bauschinger hardening, rate-dependent viscoplasticity, and ductile fracture/damage.
+- **Shapes:** Notched specimens, thin shells, and multi-part assemblies.
+- **Loads & physics:** Fully plastic limit loads, collapse, cyclic kinematic/Bauschinger hardening, rate-dependent viscoplasticity, and ductile fracture/damage.
 - **Materials:** Anisotropic plasticity (Hill), pressure-dependent soils/concrete (Drucker-Prager), and metals outside $\sigma_y \in [140, 880]\text{ MPa}$.
 - **Ranges:** Finite plastic strains ($\bar{\varepsilon}^p > 0.02$), necking, and thermal softening.
 
@@ -32,10 +32,11 @@ Refine mesh across three levels ($h_0, h_0/2, h_0/4$) and verify load-increment 
 | Case | Shape | Material | Unit system | Quantities |
 | --- | --- | --- | --- | --- |
 | `uniaxial-tension-unload-steel` | Prismatic bar | Structural steel | SI (m, Pa) | Peak stress, residual plastic strain |
+| `uniaxial-tension-hardening-titanium` | Prismatic bar | Ti-6Al-4V | SI | Uniaxial hardening response |
 | `thick-walled-cylinder-internal-pressure-al` | Hollow cylinder (plane strain) | Al 6061-T6 | mm-MPa | Peak equivalent plastic strain |
-| `uniaxial-tension-hardening-titanium` | Prismatic bar | Ti-6Al-4V | mm-MPa-N | Peak axial stress, plastic strain |
-| `uniaxial-compression-brass` | Prismatic block | Cartridge brass | SI (m, Pa) | Peak axial stress, plastic strain |
-| `pressurized-hollow-sphere-copper` | Hollow sphere (`hollow_sphere`) | Copper C11000 | US customary -> SI | Yield, partial-yield & collapse pressure |
+| `elastoplastic-bending-rectangular-titanium-beam` | Rectangular beam (`moment`) | Ti-6Al-4V | mm-MPa-N | Midspan outer-fiber plastic strain |
+| `elastoplastic-torsion-circular-brass-shaft` | Solid circular shaft (`solid_cylinder`, `moment`) | Cartridge brass | SI (m, Pa, N·m) | Midspan tangential displacement |
+| `pressurized-hollow-sphere-copper` | Hollow sphere (`hollow_sphere`) | Copper C11000 | US customary -> SI | Outer-surface von Mises stress |
 
 ## Declared kind
 

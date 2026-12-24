@@ -1,0 +1,90 @@
+{
+  "version": 3,
+  "intent": "Verify elastoplastic torsion of a solid circular brass shaft at half-radius elastic core torque.",
+  "materials": [
+    {
+      "name": "brass",
+      "elastic": {
+        "young_modulus_pa": 110000000000.0,
+        "poisson_ratio": 0.34
+      },
+      "plastic": {
+        "hardening": "isotropic",
+        "curve": [
+          {
+            "plastic_strain": 0.0,
+            "true_stress_pa": 200000000.0
+          },
+          {
+            "plastic_strain": 0.05,
+            "true_stress_pa": 200000000.0
+          }
+        ]
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "shaft",
+      "regions": [
+        "body"
+      ],
+      "material": "brass"
+    }
+  ],
+  "steps": [
+    {
+      "name": "twist",
+      "analysis": "static",
+      "displacement": "small",
+      "increments": {
+        "first": 0.05,
+        "smallest": 0.001,
+        "largest": 0.1,
+        "limit": 100
+      },
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "moment",
+          "vector_n_m": [
+            0.0,
+            0.0,
+            3519.313961736485
+          ]
+        },
+        {
+          "region": "outer",
+          "condition": "free"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "midspan_tangential_displacement",
+      "quantity": "displacement",
+      "expected": {
+        "value": 0.0010820270779218163,
+        "relative_tolerance": 0.03,
+        "source": "Elastic-perfectly-plastic circular shaft torsion"
+      },
+      "relative_accuracy": 0.03,
+      "point_m": [
+        0.025,
+        0.0,
+        0.25
+      ],
+      "component": "y"
+    }
+  ]
+}

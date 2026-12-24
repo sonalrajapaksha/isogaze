@@ -44,7 +44,7 @@ In a separate macOS window, the desktop exposed all four resource settings throu
 
 A direct two-deck trial transferred all 785 nodal temperatures from the steady heat result into the linear static solve. The axial stress at every node was −201.592 MPa, within the preset 0.5% tolerance of −201.600 MPa. The first full CLI trial identified an incomplete initial temperature field, incorrect heat-source accounting at fixed-temperature nodes, and a solver setup that selected nonlinear mechanics. The connector now assigns temperatures to complete element connectivity, accounts for constrained loads once, and uses separate heat and linear static decks. [Transfer measurements](calculix-sequential-transfer.json) · [First trial](thermal-first-trial.json)
 
-The version 3 CLI ran the pinned CalculiX 2.23 image with 2 cores, 256 MiB of solver memory, 128 MiB of staging and a 30 s wall-time grant. Every known case verified within its preset tolerances. The measured orders are slopes of the reported quantities as the mesh or time step was refined. [Full measurements](thermal-measurements.json)
+The original builder suite ran in the pinned CalculiX 2.23 image with 2 cores, 256 MiB of solver memory, 128 MiB of staging and a 30 s wall-time grant. Every builder reference verified within its original tolerance. This historical suite predates consolidation and the independent registry run. The measured orders are slopes of the reported quantities as the mesh or time step was refined. [Historical builder measurements](thermal-measurements.json)
 
 | Capability | Known cases passed | Spatial order | Time-step order | Engine time | Maximum solver peak |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -52,4 +52,13 @@ The version 3 CLI ran the pinned CalculiX 2.23 image with 2 cores, 256 MiB of so
 | Transient conduction | 6/6 | 1.796 | 0.924 | 8.389–20.718 s | 23,375,872 bytes |
 | Thermal stress | 6/6 | 2.111 | — | 0.817–5.999 s | 194,424,832 bytes |
 
-Each capability flagged all three seeded mistakes. Six wrong numerical models failed the expected-value check. The other three cases were refused before solver launch for having no thermal sink, omitting density, or allowing rigid-body motion. The transient spatial fit used successive differences at one time step size, since comparing directly against the continuous-time reference also includes time error. The separate time-step study held the mesh fixed. A preceding 512 MiB request was refused by live host admission while other work was active. [Admission refusal](thermal-admission-refusal.json)
+The transient spatial fit used successive differences at one time step size, since comparing directly against the continuous-time reference also includes time error. The separate time-step study held the mesh fixed. A preceding 512 MiB request was refused by live host admission while other work was active. [Admission refusal](thermal-admission-refusal.json)
+
+`isogaze capability check` separately ran all 15 examiner references, their three mesh studies and nine examiner mistakes before changes to the connector or examiner models. It also ran the seven retained builder references, their two mesh studies and nine replacement builder mistakes. Every retained builder reference and every replacement builder mistake passed, with no expected results supplied in the mistake inputs.
+
+| Suite | Steady references and mistakes | Transient references and mistakes | Thermal stress references and mistakes |
+| --- | --- | --- | --- |
+| Initial examiner run | 0/5 and 2/3 | 3/5 and 2/3 | 1/5 and 3/3 |
+| Consolidated builder run | 1/1 and 3/3 | 3/3 and 3/3 | 3/3 and 3/3 |
+
+The initial examiner run flagged excessive mesh aspect ratios in the composite wall and radial cylinder, refinement affected by time error in the transient steel slab, mismatched heat-flow and displacement signs, and independent quantities absent from their case outputs. It also identified a connector defect in the reported heat rate on prescribed-temperature nodes that receive a distributed source or film load. The independent reference files and tolerances were preserved for this run. [Steady examiner evidence](thermal-registry/examiner-steady-conduction.json) · [Transient examiner evidence](thermal-registry/examiner-transient-conduction.json) · [Stress examiner evidence](thermal-registry/examiner-thermal-stress.json)

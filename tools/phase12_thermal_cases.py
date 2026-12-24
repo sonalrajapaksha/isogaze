@@ -130,7 +130,7 @@ def store(name, capability, document, references, recipe, mesh_input):
     write(destination / "mesh.json", mesh_input)
     (destination / "README.md").write_text(
         f"# {name.replace('-', ' ').capitalize()}\n\n{recipe}\n\n"
-        "The geometry and loads are synthetic. They may be reused under CC0-1.0. "
+        "This case was written by the connector builder. The geometry and loads are synthetic and may be reused under CC0-1.0. "
         "The tabulated tolerance was set before running this case.\n"
     )
     return destination
@@ -141,45 +141,11 @@ def write(path, value):
 
 
 def steady():
-    centre = [THICKNESS / 2, WIDTH / 2, WIDTH / 2]
-    two_temperatures = default_faces([fixed("x_min", HOT), fixed("x_max", COLD)])
-    cases = [
-        ("linear-plane-wall", "Check the linear temperature field and heat rate in a plane wall.", two_temperatures,
-         [output("temperature", (HOT + COLD) / 2, "K", point_m=centre),
-          output("heat_flow", K * AREA * DELTA / THICKNESS, "W", name="hot_face_power", region="x_min")],
-         "The two opposing faces are held at 380 K and 300 K. Fourier's law gives Q = k A ΔT / L. The mean of the face temperatures is the temperature at the midpoint."),
-        ("specified-flux-wall", "Check the temperature rise from a uniform imposed heat flux.",
-         default_faces([boundary("x_min", "heat_flux", heat_flux_w_m2=15000), fixed("x_max", COLD)]),
-         [output("temperature", COLD + 15000 * THICKNESS / K, "K", region="x_min", statistic="mean")],
-         "A heat flux of 15,000 W/m² enters the left face. The opposite face is held at 300 K. Integrating the one-dimensional steady heat equation gives the rise qL/k."),
-        ("slab-with-bulk-heating", "Check centre temperature under uniform volumetric heating with isothermal faces.",
-         default_faces([fixed("x_min", COLD), fixed("x_max", COLD), {"body": "solid", "condition": "heat_source", "heat_source_w_m3": 2e5}]),
-         [output("temperature", COLD + 2e5 * THICKNESS**2 / (8 * K), "K", point_m=centre)],
-         "A uniformly generating slab has equal prescribed face temperatures. The quadratic particular solution gives its maximum rise q'''L²/(8k) at the centre."),
-        ("wall-with-film", "Check the thermal resistance of conduction in series with a surface film.",
-         default_faces([fixed("x_min", HOT), boundary("x_max", "convection", ambient_temperature_k=COLD, film_coefficient_w_m2_k=500)]),
-         [output("heat_flow", AREA * DELTA / (THICKNESS / K + 1 / 500), "W", region="x_min")],
-         "The hot face has a prescribed temperature and the cold face loses heat through a film. Series conduction and film resistance give Q = A ΔT/(L/k + 1/h)."),
-    ]
-    for name, intent, conditions, outputs, recipe in cases:
-        document, references = case(STEADY, intent, conditions, outputs)
-        store(name, STEADY, document, references, recipe, mesh())
-
-    faces = ["inner", "outer", "start_angle", "end_angle", "top", "bottom"]
-    conditions = default_faces([fixed("inner", HOT), fixed("outer", COLD)], faces=faces)
-    length, inner, outer = 0.05, 0.02, 0.05
-    power = (pi / 2) * length * K * DELTA / log(outer / inner)
-    document, references = case(STEADY, "Check radial conduction with an insulated quarter cylinder.", conditions,
-                                [output("heat_flow", power, "W", tolerance=0.02, region="inner")])
-    def sector(n):
-        return {"version": 1, "cylinder_sector": {
-            "inner_radius_m": inner, "outer_radius_m": outer, "angle_deg": 90, "length_m": length,
-            "divisions": [n, 2 * n], "layers": [{"name": "solid", "divisions": n}],
-            "element": "hexahedron20", "faces": {face: face for face in faces},
-        }}
-    destination = store("radial-quarter-wall", STEADY, document, references,
-                        "The radial steady temperature is linear in ln(r). The heat rate is θLkΔT/ln(rout/rin), where θ = π/2. The cut planes and ends are insulated.", sector(8))
-    study(destination, references[0]["quantity"], 2.0, [(2, sector(2)), (4, sector(4)), (8, sector(8))])
+    conditions = default_faces([boundary("x_min", "heat_flux", heat_flux_w_m2=15000), fixed("x_max", COLD)])
+    outputs = [output("temperature", COLD + 15000 * THICKNESS / K, "K", region="x_min", statistic="mean")]
+    document, references = case(STEADY, "Check the temperature rise from a uniform imposed heat flux.", conditions, outputs)
+    store("specified-flux-wall", STEADY, document, references,
+          "A heat flux of 15,000 W/m² enters the left face. The opposite face is held at 300 K. Integrating the one-dimensional steady heat equation gives the rise qL/k.", mesh())
 
 
 def step_temperature(x_over_l, time_s, length):
@@ -190,7 +156,7 @@ def step_temperature(x_over_l, time_s, length):
     )
 
 
-def cooled_film_centre(time_s, h):
+def cooled_film_centre(time_s, h, ambient):
     alpha = K / (RHO * HEAT)
     half = THICKNESS / 2
     biot = h * half / K
@@ -206,7 +172,7 @@ def cooled_film_centre(time_s, h):
         eigenvalue = (low + high) / 2
         coefficient = 4 * sin(eigenvalue) / (2 * eigenvalue + sin(2 * eigenvalue))
         total += coefficient * exp(-alpha * (eigenvalue / half)**2 * time_s)
-    return COLD + DELTA * total
+    return ambient + (HOT - ambient) * total
 
 
 def transient():
@@ -217,23 +183,15 @@ def transient():
     film = 300.0
     cool = boundary("x_min", "convection", ambient_temperature_k=COLD, film_coefficient_w_m2_k=film)
     specs = [
-        ("adiabatic-source-step", default_faces([warming]), HOT + rate * time_s / (RHO * HEAT), centre,
-         "An insulated solid with a uniform source remains isothermal. Integrating ρc dT/dt = q''' gives the final temperature."),
         ("adiabatic-source-ramp", default_faces([{**warming, "history": [{"time_s": 0, "factor": 0}, {"time_s": time_s, "factor": 1}]}]),
          HOT + rate * time_s / (2 * RHO * HEAT), centre,
          "The uniform source ramps linearly from zero. The exact temperature rise is the integrated source energy divided by the volumetric heat capacity."),
         ("cold-faces-step", default_faces([fixed("x_min", COLD), fixed("x_max", COLD)]),
          step_temperature(0.5, time_s, THICKNESS), centre,
          "Uniform initial temperature and the zero-rise boundary at both faces give an odd sine series. The reference sums the first 100 odd modes at the midpoint."),
-        ("asymmetric-fixed-faces", default_faces([fixed("x_min", COLD), fixed("x_max", 320.0)]),
-         310.0 + (HOT - 310.0) * (step_temperature(0.5, time_s, THICKNESS) - COLD) / DELTA, centre,
-         "The two prescribed face temperatures differ. The antisymmetric part of the solution cancels at mid-thickness. The remaining symmetric part is the cooled slab solution with the mean face temperature 310 K."),
-        ("one-cold-face-and-insulated-end", default_faces([fixed("x_min", COLD)]),
-         step_temperature(0.5, time_s, 2 * THICKNESS), [THICKNESS, WIDTH / 2, WIDTH / 2],
-         "By reflection at the insulated face, this is half of a symmetric slab of twice the thickness. The reflected midpoint temperature is given by the odd sine series."),
-        ("slab-with-two-films", default_faces([cool, {**cool, "region": "x_max"}]),
-         cooled_film_centre(time_s, film), centre,
-         "Each face cools through a film. The even cosine eigenfunctions have roots satisfying μ tan μ = hL/(2k). The reference sums the first sixteen roots."),
+        ("slab-with-two-films", default_faces([cool, {**cool, "region": "x_max", "ambient_temperature_k": 320.0}]),
+         cooled_film_centre(time_s, film, 310.0), centre,
+         "The two films have equal coefficients and different ambient temperatures. By reflection, the antisymmetric temperature contribution vanishes at the centre. There the equivalent symmetric problem has ambient temperature 310 K. The reference sums the first sixteen roots of μ tan μ = hL/(2k)."),
     ]
     for name, conditions, value, point, recipe in specs:
         outputs = [output("temperature", value, "K", tolerance=0.01, point_m=point, time_s=time_s)]
@@ -267,15 +225,6 @@ def stress():
     centre = [THICKNESS/2, WIDTH/2, WIDTH/2]
     axial = -YOUNG * EXPANSION * DELTA
     specs = [
-        ("free-expansion-block", [], xyz,
-         output("displacement", EXPANSION * DELTA * THICKNESS, "m", region="x_max", statistic="mean", component="x"),
-         "The three rolled reference planes remove rigid motion. A free block under uniform heating extends by αΔTL."),
-        ("uni-axially-held-expansion", [], xyz + [end_x],
-         output("stress", axial, "Pa", point_m=centre, component="xx"),
-         "The displacement along x is suppressed, and the other two axes are free to expand. The thermoelastic law gives σxx = −EαΔT."),
-        ("bi-axially-held-expansion", [], xyz + [end_x, end_y],
-         output("stress", axial / (1 - POISSON), "Pa", point_m=centre, component="xx"),
-         "Displacement along x and y is suppressed. Plane stress on the free z faces gives σxx = σyy = −EαΔT/(1−ν)."),
         ("three-axis-thermal-restraints", [], xyz + [end_x, end_y, end_z],
          output("stress", axial / (1 - 2 * POISSON), "Pa", point_m=centre, component="xx"),
          "Normal displacement vanishes on each pair of opposing faces. Isotropic linear elasticity gives the three equal normal stresses −EαΔT/(1−2ν)."),
@@ -305,19 +254,19 @@ def stress():
     sigma_r = gradient * log(radius / outer) + coefficient * (1 / radius**2 - 1 / outer**2)
     sigma_theta = sigma_r + gradient - 2 * coefficient / radius**2
     point = [radius / sqrt(2), radius / sqrt(2), length / 2]
-    reference = output("stress", (sigma_r + sigma_theta) / 2, "Pa", 0.04,
+    reference = output("stress", (sigma_r + sigma_theta) / 2, "Pa", 0.03,
                        point_m=point, component="xx")
     document, references = case(STRESS, "Check plane strain thermal stress from radial conduction.", heat,
                                 [reference], mechanics=mechanics)
     def sector(n):
         return {"version": 1, "cylinder_sector": {
             "inner_radius_m": inner, "outer_radius_m": outer, "angle_deg": 90, "length_m": length,
-            "divisions": [n, 2 * n], "layers": [{"name": "solid", "divisions": n}],
+            "divisions": [n, 2 * n], "layers": [{"name": "solid", "divisions": 2}],
             "element": "hexahedron20", "faces": {face: face for face in faces},
         }}
     destination = store("radial-quarter-thermal-stress", STRESS, document, references,
-                        "In plane strain the logarithmic radial temperature leads to σr = A + B/r² + G ln(r), with both radial faces traction free. Equilibrium gives σθ = σr + r dσr/dr. At 45 degrees, σxx is the mean of σr and σθ.", sector(8))
-    study(destination, references[0]["quantity"], 2.0, [(2, sector(2)), (4, sector(4)), (8, sector(8))])
+                        "In plane strain the logarithmic radial temperature leads to σr = A + B/r² + G ln(r), with both radial faces traction free. Equilibrium gives σθ = σr + r dσr/dr. At 45 degrees, σxx is the mean of σr and σθ.", sector(12))
+    study(destination, references[0]["quantity"], 2.0, [(3, sector(3)), (6, sector(6)), (12, sector(12))])
 
 
 def study(destination, quantity, order, meshes, against="reference"):
@@ -341,6 +290,8 @@ def seed(capability, baseline, suffix, change, reason, check):
     MISTAKES.append(wrong)
     document = json.loads((source / "case.json").read_text())
     change(document)
+    for requested_output in document["outputs"]:
+        requested_output.pop("expected", None)
     (wrong / "mesh.json").write_bytes((source / "mesh.json").read_bytes())
     write(wrong / "case.json", document)
     write(wrong / "mistake.json", {"mistake": reason, "flagged_by": check})
@@ -348,23 +299,23 @@ def seed(capability, baseline, suffix, change, reason, check):
 
 
 def mistakes():
-    seed(STEADY, "linear-plane-wall", "conductivity-units", lambda case: case["materials"][0]["thermal"].update(conductivity_w_m_k=K / 10),
-         "Conductivity was divided by ten while converting units.", "analysis.expected-values")
-    seed(STEADY, "specified-flux-wall", "negative-heat-flux", lambda case: case["steps"][0]["conditions"][0].update(heat_flux_w_m2=-15000),
-         "The prescribed heat flux was reversed.", "analysis.expected-values")
-    seed(STEADY, "linear-plane-wall", "no-sink", lambda case: case["steps"][0].update(conditions=default_faces([])),
-         "Both temperature constraints were omitted from a steady solve.", "refusal")
-    seed(TRANSIENT, "adiabatic-source-step", "heat-capacity-units", lambda case: case["materials"][0]["thermal"].update(specific_heat_j_kg_k=HEAT / 10),
-         "Specific heat was divided by ten.", "analysis.expected-values")
-    seed(TRANSIENT, "cold-faces-step", "initial-temperature", lambda case: case["bodies"][0].update(initial_temperature_k=310),
-         "The initially warm solid was initialised only ten kelvin above the sink.", "analysis.expected-values")
-    seed(TRANSIENT, "adiabatic-source-step", "missing-density", lambda case: case["materials"][0].pop("density_kg_m3"),
+    seed(STEADY, "specified-flux-wall", "missing-conductivity", lambda case: case["materials"][0]["thermal"].pop("conductivity_w_m_k"),
+         "The thermal material has no conductivity, so the steady heat equation is undefined.", "refusal")
+    seed(STEADY, "specified-flux-wall", "steady-material-temperature", lambda case: case["steps"][0]["conditions"][1].update(temperature_k=480),
+         "The imposed sink temperature is above the declared material temperature range.", "thermal.material-temperature")
+    seed(STEADY, "specified-flux-wall", "no-sink", lambda case: case["steps"][0].update(conditions=default_faces([])),
+         "The steady solve has no temperature or convection boundary to fix its absolute temperature.", "refusal")
+    seed(TRANSIENT, "adiabatic-source-ramp", "zero-time-step", lambda case: case["steps"][0].update(time_step_s=0),
+         "A zero time step prevents the transient solver from advancing physical time.", "refusal")
+    seed(TRANSIENT, "cold-faces-step", "transient-material-temperature", lambda case: case["bodies"][0].update(initial_temperature_k=500),
+         "The initial temperature is above the material temperature range, and the interior remains outside it after the first increment.", "thermal.material-temperature")
+    seed(TRANSIENT, "adiabatic-source-ramp", "missing-density", lambda case: case["materials"][0].pop("density_kg_m3"),
          "The material has no mass density, leaving its heat capacity undefined.", "refusal")
-    seed(STRESS, "uni-axially-held-expansion", "expansion-units", lambda case: case["materials"][0]["expansion"].update(coefficient_per_k=EXPANSION / 10),
-         "The thermal expansion coefficient was divided by ten.", "analysis.expected-values")
-    seed(STRESS, "uni-axially-held-expansion", "thermal-sign", lambda case: [load.update(temperature_k=280) for load in case["steps"][0]["conditions"] if load["condition"] == "temperature"],
-         "The material was cooled instead of heated, reversing the sign of stress.", "analysis.expected-values")
-    seed(STRESS, "uni-axially-held-expansion", "missing-supports", lambda case: case["steps"][1].update(conditions=default_faces([], free="free")),
+    seed(STRESS, "three-axis-thermal-restraints", "stress-at-support", lambda case: case["outputs"][0].update(point_m=[0, WIDTH / 2, WIDTH / 2]),
+         "A point probe was placed on the constrained face instead of at an interior stress location.", "refusal")
+    seed(STRESS, "three-axis-thermal-restraints", "stress-material-temperature", lambda case: [load.update(temperature_k=480) for load in case["steps"][0]["conditions"]],
+         "The thermal load takes the solid outside the declared temperature range of its constant material properties.", "thermal.material-temperature")
+    seed(STRESS, "three-axis-thermal-restraints", "missing-supports", lambda case: case["steps"][1].update(conditions=default_faces([], free="free")),
          "Every support was removed and the body has unconstrained rigid motion.", "refusal")
 
 

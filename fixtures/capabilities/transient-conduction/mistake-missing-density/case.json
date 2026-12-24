@@ -36,7 +36,17 @@
         {
           "body": "solid",
           "condition": "heat_source",
-          "heat_source_w_m3": 250000.0
+          "heat_source_w_m3": 250000.0,
+          "history": [
+            {
+              "time_s": 0,
+              "factor": 0
+            },
+            {
+              "time_s": 30.0,
+              "factor": 1
+            }
+          ]
         },
         {
           "region": "x_min",
@@ -72,11 +82,6 @@
       "name": "primary",
       "quantity": "temperature",
       "relative_accuracy": 0.01,
-      "expected": {
-        "value": 381.9498245157936,
-        "relative_tolerance": 0.01,
-        "source": "Analytic solution in this case's README"
-      },
       "point_m": [
         0.04,
         0.02,
