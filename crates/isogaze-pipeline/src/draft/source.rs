@@ -1,10 +1,16 @@
-use super::Part;
-use crate::{FaceId, FaceOrigins, SolveError};
+use super::{Feature, Part};
+use crate::{
+    FaceId, FaceOrigins, SolveError,
+    sketch::{Plane, Sketch},
+    sketch_solver::{SketchError, check_profile, solve},
+};
 use std::collections::BTreeMap;
 
 const HISTORY: &str = "from:";
 const MAX_SOURCE_BYTES: usize = 256 * 1024;
 const MAX_FEATURES: usize = 128;
+const SKETCH: &str = "sketch";
+const ASSEMBLY: &str = "Assembly(";
 const RESERVED: [&str; 4] = ["part", "parameters", "regions", "math"];
 
 #[derive(Debug)]
@@ -23,6 +29,10 @@ fn is_identifier(name: &str) -> bool {
         && name
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+fn json(value: &impl serde::Serialize) -> String {
+    serde_json::to_string(value).expect("a sketch is plain data")
 }
 
 fn invalid(message: String) -> SolveError {
@@ -83,12 +93,31 @@ impl Part {
         for name in self.parameters.keys() {
             composed.push(&format!("{name} = parameters[\"{name}\"]"));
         }
+        let texts = || {
+            std::iter::once(&self.source).chain(self.features.iter().map(|feature| &feature.source))
+        };
+        if texts().any(|text| text.contains(ASSEMBLY)) {
+            composed.push(include_str!("mates.py"));
+        }
         composed.push("part = None\nig_history = []");
         composed.block("the source of the part", &self.source);
         composed.push("ig_history.append((\"base\", part))");
+        let marked = self.features.iter().any(Feature::is_sketch);
         for feature in &self.features {
+            if feature.is_sketch() {
+                let sketch = self.sketch.as_ref().ok_or_else(|| {
+                    invalid("the feature named sketch needs a sketch in the part".into())
+                })?;
+                self.compose_sketch(sketch, &mut composed)?;
+                composed.push("ig_history.append((\"sketch\", part))");
+                continue;
+            }
             composed.block(&format!("feature {}", feature.name), &feature.source);
             composed.push(&format!("ig_history.append((\"{}\", part))", feature.name));
+        }
+        if let Some(sketch) = self.sketch.as_ref().filter(|_| !marked) {
+            self.compose_sketch(sketch, &mut composed)?;
+            composed.push("ig_history.append((\"sketch\", part))");
         }
         composed.block("the end of the part", include_str!("history.py"));
         for (name, expression) in &self.regions {
@@ -104,6 +133,51 @@ impl Part {
             )));
         }
         Ok(composed)
+    }
+}
+
+impl Feature {
+    fn is_sketch(&self) -> bool {
+        self.name == SKETCH
+    }
+}
+
+impl Part {
+    fn compose_sketch(&self, sketch: &Sketch, composed: &mut Composed) -> Result<(), SolveError> {
+        let refused = |error: SketchError| invalid(error.to_string());
+        let points = solve(sketch).map_err(refused)?.points_mm;
+        let solved = Sketch {
+            points_mm: points,
+            ..sketch.clone()
+        };
+        check_profile(&solved).map_err(refused)?;
+        composed.push(
+            "def ig_faces(value):\n    return [value] if isinstance(value, Face) else list(value)",
+        );
+        composed.push(include_str!("sketch.py"));
+        let plane = match &solved.plane {
+            Plane::Xy => "Plane.XY".into(),
+            Plane::Xz => "Plane.XZ".into(),
+            Plane::Yz => "Plane.YZ".into(),
+            Plane::Region(region) => {
+                let expression = self.regions.get(region).ok_or_else(|| {
+                    invalid(format!(
+                        "the sketch lies on region {region}, which the part does not name"
+                    ))
+                })?;
+                format!("Plane(ig_faces(\n{expression}\n)[0])")
+            }
+        };
+        composed.block(
+            "the sketch",
+            &format!(
+                "part = ig_sketch(part, {plane}, {}, {}, {})",
+                json(&solved.points_mm),
+                json(&solved.curves),
+                json(&solved.operation)
+            ),
+        );
+        Ok(())
     }
 }
 
@@ -160,7 +234,7 @@ pub(super) fn split_history(found: NamedFaces) -> (NamedFaces, FaceOrigins) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Feature, Parameter};
+    use super::super::Parameter;
     use super::*;
 
     #[test]

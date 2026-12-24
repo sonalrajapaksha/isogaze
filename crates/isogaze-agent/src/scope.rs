@@ -338,7 +338,16 @@ impl ScopedProject {
                 self.source()?;
                 return Ok(None);
             }
-            ToolArgs::PartEdit(_) | ToolArgs::ProductPropose(_) => {
+            ToolArgs::PartEdit(_) => {
+                self.allow_process("geometry service and solver")?;
+                self.check_root(&self.path, true)?;
+                return Ok(None);
+            }
+            ToolArgs::PartLook(_) | ToolArgs::PartRead(_) => {
+                self.check_root(&self.path, false)?;
+                return Ok(None);
+            }
+            ToolArgs::PartStart(_) | ToolArgs::PartFinish(_) | ToolArgs::ProductPropose(_) => {
                 self.check_root(&self.path, true)?;
                 return Ok(None);
             }

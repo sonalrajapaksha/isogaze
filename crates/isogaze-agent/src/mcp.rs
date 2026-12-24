@@ -4,14 +4,14 @@ use isogaze_core::graph::CancellationToken;
 use rmcp::{
     RoleServer, ServerHandler, ServiceExt,
     model::{
-        CallToolRequestParams, CallToolResponse, CallToolResult, ErrorData, ListToolsResult,
-        PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+        CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
+        ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
     },
     service::RequestContext,
 };
 use serde_json::{Value, json};
 
-use crate::{Agent, ErrorCode, ToolError, definitions};
+use crate::{Agent, ErrorCode, ToolError, about, definitions, pictures::base64};
 
 struct Server(Agent);
 
@@ -39,9 +39,15 @@ impl ServerHandler for Server {
                 let mut tool = Tool::new(
                     entry.name,
                     format!(
-                        "{} v{} ({:?}, {:?})",
-                        entry.name, entry.version, entry.cost, entry.side_effects
-                    ),
+                        "{} v{} ({:?}, {:?}). {}",
+                        entry.name,
+                        entry.version,
+                        entry.cost,
+                        entry.side_effects,
+                        about(entry.name)
+                    )
+                    .trim_end_matches(". ")
+                    .to_owned(),
                     entry
                         .input_schema
                         .as_object()
@@ -89,7 +95,15 @@ impl ServerHandler for Server {
             )
             .await;
         let response = match result {
-            Ok(value) => CallToolResult::structured(json!(value)),
+            Ok(value) => {
+                let mut result = CallToolResult::structured(json!(value));
+                if let Some(picture) = value.picture {
+                    result
+                        .content
+                        .push(ContentBlock::image(base64(&picture), "image/png"));
+                }
+                result
+            }
             Err(error) => CallToolResult::structured_error(json!(error)),
         };
         Ok(response.into())

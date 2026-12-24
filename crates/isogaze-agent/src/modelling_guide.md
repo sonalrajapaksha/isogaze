@@ -1,0 +1,25 @@
+# How to model a part
+
+A part is build123d source. Lengths are in millimetres and angles in degrees. Isogaze joins the pieces in this order: `source`, then each feature. Every piece sees and changes one variable named `part`. Each parameter is a variable with its name.
+
+- `source` holds helpers and the first shape. It may stay empty.
+- A feature has a name and a source, for example `part += Pos(0, 0, 5) * Box(width, 20, 3)`. A feature with the name of an existing one replaces it. A new one goes to the end. A feature named `sketch` with an empty source marks the place of the sketch.
+- A parameter has a unit, a range and a value. `values` changes values alone.
+- `regions` names faces for you, for example `"top": "part.faces().sort_by(Axis.Z)[-1]"`.
+- `remove` takes features, parameters or regions away by name.
+- `undo` goes back to an earlier iteration. You can give other changes with it, and they start from there.
+
+The part may use `build123d`, `math`, `numpy` and a few standard modules. It cannot open files, use the network or start programs.
+
+The load case is locked at the start. Every load and support has a place: a centre, a direction and, for a hole, a radius. Each shape must have exactly one matching face at each place. You cannot move them.
+
+Work in this order.
+
+1. Build without `solve` and look at the part with `part_look`. Look from several sides.
+2. Solve. Read `worst.why`, look at the stress, and find out why the part is weak there.
+3. Change the shape, not only a number. Use a rib, a fillet, more height, a shorter lever, a hole where the stress is low. Give the reason.
+4. When a sharp corner is the worst place, its stress is not reliable. Add a fillet first.
+5. Compare the mass. Take material away where the stress is low, and solve again.
+6. Before you finish, solve the chosen shape again with a smaller `mesh_size_mm`. If the stress still grows a lot, the mesh was too coarse.
+
+`part_finish` makes one proposal for the engineer. It needs an iteration that meets every requirement. Nothing changes the real design until the engineer approves it.

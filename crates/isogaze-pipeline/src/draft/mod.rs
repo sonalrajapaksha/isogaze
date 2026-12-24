@@ -1,18 +1,39 @@
-use crate::sketch::Sketch;
-use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, io, path::Path};
+mod analysis;
+mod change;
+mod document;
+mod finish;
+mod journal;
+mod session;
+mod setup;
+mod source;
 
-#[derive(schemars::JsonSchema, Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+pub use analysis::{Analysed, Judged, Worst};
+pub use change::Change;
+pub use document::{BuiltShape, PartDocument, create_project};
+pub use journal::{Iteration, record};
+pub use session::{Draft, DraftBudget, DraftRecord, DraftState, NamedRequirement, Outcome, Start};
+pub use setup::{Place, Setup};
+use source::{NamedFaces, split_history};
+
+use crate::{
+    Docker, FaceOrigins, GeometryJob, GeometryLimits, GeometryResult, SolveError, SolveLimits,
+    sketch::Sketch,
+};
+use isogaze_core::graph::CancellationToken;
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, path::Path};
+
+#[derive(schemars::JsonSchema, Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Part {
     pub source: String,
     pub parameters: BTreeMap<String, Parameter>,
-    pub features: BTreeMap<String, String>,
-    pub regions: Vec<String>,
+    pub features: Vec<Feature>,
+    pub regions: BTreeMap<String, String>,
     pub sketch: Option<Sketch>,
 }
 
-#[derive(schemars::JsonSchema, Clone, Debug, Deserialize, Serialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Parameter {
     pub unit: String,
@@ -21,84 +42,47 @@ pub struct Parameter {
     pub value: f64,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct Iteration {
-    pub part: Part,
-    pub reason: String,
-    pub result: serde_json::Value,
-    pub solve_ms: u64,
+pub struct Feature {
+    pub name: String,
+    pub source: String,
 }
 
-pub fn record(
-    directory: &Path,
-    iteration: Iteration,
-    limit: usize,
-    milliseconds: u64,
-) -> io::Result<usize> {
-    if iteration.reason.trim().is_empty()
-        || iteration.part.parameters.values().any(|p| {
-            p.unit.is_empty()
-                || !p.min.is_finite()
-                || !p.max.is_finite()
-                || !(p.min..=p.max).contains(&p.value)
+#[derive(Debug, Clone, PartialEq)]
+pub struct BuiltPart {
+    pub geometry: GeometryResult,
+    pub regions: NamedFaces,
+    pub origins: FaceOrigins,
+    pub source_sha256: String,
+}
+
+impl Part {
+    pub fn is_empty(&self) -> bool {
+        self.source.trim().is_empty() && self.features.is_empty() && self.sketch.is_none()
+    }
+
+    pub fn build(
+        &self,
+        docker: &Docker,
+        staging_root: &Path,
+        limits: SolveLimits,
+        cancellation: &CancellationToken,
+    ) -> Result<BuiltPart, SolveError> {
+        let composed = self.compose()?;
+        let job = GeometryJob::build(&composed.text, &composed.values, GeometryLimits::default())?;
+        let mut geometry = docker
+            .geometry(&job, staging_root, limits, cancellation)
+            .map_err(|error| match error {
+                SolveError::Geometry(message) => SolveError::Geometry(composed.explain(&message)),
+                error => error,
+            })?;
+        let (regions, origins) = split_history(std::mem::take(&mut geometry.regions));
+        Ok(BuiltPart {
+            source_sha256: isogaze_core::project::sha256_bytes(composed.text.as_bytes()),
+            geometry,
+            regions,
+            origins,
         })
-    {
-        return Err(io::Error::other(
-            "Give a reason and finite parameter values within their declared ranges.",
-        ));
-    }
-    let mut remaining = milliseconds
-        .checked_sub(iteration.solve_ms)
-        .ok_or_else(|| io::Error::other("Solve budget exhausted"))?;
-    for index in 0..limit {
-        let path = directory.join(format!("{index}.json"));
-        match std::fs::read(&path) {
-            Ok(bytes) => {
-                let previous: Iteration = serde_json::from_slice(&bytes)?;
-                remaining = remaining
-                    .checked_sub(previous.solve_ms)
-                    .ok_or_else(|| io::Error::other("Solve budget exhausted"))?;
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let mut file = tempfile::NamedTempFile::new_in(directory)?;
-                serde_json::to_writer(&mut file, &iteration)?;
-                file.as_file().sync_all()?;
-                file.persist_noclobber(path)?;
-                return Ok(index);
-            }
-            Err(error) => return Err(error),
-        }
-    }
-    Err(io::Error::other("Iteration budget exhausted"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn restart_preserves_history_and_budgets() {
-        let directory = tempfile::tempdir().unwrap();
-        let append = |solve_ms| {
-            record(
-                directory.path(),
-                Iteration {
-                    part: Part::default(),
-                    reason: "Reduce weight".into(),
-                    result: serde_json::json!({"error":"missing solid"}),
-                    solve_ms,
-                },
-                2,
-                10,
-            )
-        };
-        assert_eq!(append(6).unwrap(), 0);
-        assert!(append(5).is_err());
-        assert_eq!(append(4).unwrap(), 1);
-        assert!(append(0).is_err());
-        for key in ["load", "limit", "design"] {
-            assert!(serde_json::from_value::<Part>(serde_json::json!({(key): 1})).is_err());
-        }
     }
 }

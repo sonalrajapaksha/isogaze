@@ -252,6 +252,7 @@ impl MeshRequest {
 pub enum GeometryFormat {
     Step,
     GmshGeo,
+    Part,
 }
 
 impl GeometryFormat {
@@ -263,22 +264,23 @@ impl GeometryFormat {
         match extension.as_deref() {
             Some("step" | "stp") => Ok(Self::Step),
             Some("geo") => Ok(Self::GmshGeo),
+            Some("part") => Ok(Self::Part),
             _ => Err(SolveError::Unsupported(
-                "geometry must be a .step, .stp or .geo file".into(),
+                "geometry must be a .step, .stp, .geo or .part file".into(),
             )),
         }
     }
 
     const fn staged_name(self) -> &'static str {
         match self {
-            Self::Step => "geometry.step",
+            Self::Step | Self::Part => "geometry.step",
             Self::GmshGeo => "geometry.geo",
         }
     }
 
     pub(crate) const fn byte_limit(self) -> u64 {
         match self {
-            Self::Step => MAX_STEP_BYTES,
+            Self::Step | Self::Part => MAX_STEP_BYTES,
             Self::GmshGeo => MAX_GEO_BYTES,
         }
     }
@@ -314,8 +316,12 @@ impl MeshJob {
         let source = resolve_geometry(&request.geometry, geometry_root)?;
         let bytes = read_bounded(&source, format.byte_limit())?;
         let source_sha256 = sha256_bytes(&bytes);
+        let bytes = match format {
+            GeometryFormat::Part => crate::draft::PartDocument::step(&bytes)?,
+            _ => bytes,
+        };
         let (staged, mut boundary_names, mut volume_names) = match format {
-            GeometryFormat::Step => {
+            GeometryFormat::Step | GeometryFormat::Part => {
                 if !bytes.trim_ascii_start().starts_with(b"ISO-10303-21;") {
                     return Err(SolveError::InvalidMesh(
                         "geometry is not a STEP file: it lacks the ISO-10303-21 header".into(),

@@ -1,8 +1,8 @@
 use super::{
     ChangeRequest, Decision, DesignDocument, DesignParameter, Proposal, ProposalDraft,
-    ProposalError, ProposalId, ProposalState, Staleness, Submitter,
+    ProposalError, ProposalId, ProposalState, ProposedChange, Staleness, Submitter,
     conflict::{ApprovalConflict, ConflictInput, InputState, KeptVersion, Outcome, Target},
-    design::{Design, Rewrite},
+    design::{Design, Replacement, Rewrite},
     rationale,
 };
 use crate::{
@@ -64,6 +64,8 @@ struct Record {
     proposal: Proposal,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rewrites: Option<Vec<Rewrite>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    documents: Option<Vec<Replacement>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     unjournaled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -225,9 +227,37 @@ impl ProposalStore {
         draft: ProposalDraft,
         submitted_by: Submitter,
     ) -> Result<Proposal, ProposalError> {
-        let rationale = rationale(&draft.rationale)?;
+        self.submit_edit(&draft.rationale, submitted_by, None, |design| {
+            design.change(&draft.changes)
+        })
+    }
+
+    pub(crate) fn documents(&self) -> Result<[String; 3], ProposalError> {
+        Design::read(&self.manifest)?.texts()
+    }
+
+    pub(crate) fn submit_documents(
+        &self,
+        documents: Vec<Replacement>,
+        rationale: &str,
+        submitted_by: Submitter,
+    ) -> Result<Proposal, ProposalError> {
+        let replacements = documents.clone();
+        self.submit_edit(rationale, submitted_by, Some(documents), |design| {
+            design.replace(&replacements)
+        })
+    }
+
+    fn submit_edit(
+        &self,
+        text: &str,
+        submitted_by: Submitter,
+        documents: Option<Vec<Replacement>>,
+        edit: impl Fn(&Design) -> Result<(Vec<ProposedChange>, Vec<Rewrite>), ProposalError>,
+    ) -> Result<Proposal, ProposalError> {
+        let rationale = rationale(text)?;
         if !self.exists()? {
-            Design::read(&self.manifest)?.change(&draft.changes)?;
+            edit(&Design::read(&self.manifest)?)?;
             match fs::create_dir(&self.root) {
                 Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
                     return Err(error.into());
@@ -248,7 +278,7 @@ impl ProposalStore {
             return Err(ProposalError::TooManyPending(pending));
         }
         let design = Design::read(&self.manifest)?;
-        let (changes, _) = design.change(&draft.changes)?;
+        let (changes, _) = edit(&design)?;
         let mut proposal = Proposal {
             id: ProposalId::numbered(
                 existing.last().map_or(0, |proposal| proposal.id.number()) + 1,
@@ -266,6 +296,7 @@ impl ProposalStore {
                 version: RECORD_VERSION,
                 proposal: proposal.clone(),
                 rewrites: None,
+                documents: documents.clone(),
                 unjournaled: false,
                 approved_over: None,
             })?;
@@ -322,7 +353,10 @@ impl ProposalStore {
                         new: change.new.clone(),
                     })
                     .collect();
-                let (changes, rewrites) = design.change(&requests)?;
+                let (changes, rewrites) = match &record.documents {
+                    Some(documents) => design.replace(documents)?,
+                    None => design.change(&requests)?,
+                };
                 if changes != record.proposal.changes {
                     return Err(self.damaged(
                         &format!("{}.json", reviewed.id),

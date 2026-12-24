@@ -120,9 +120,10 @@ impl Setup {
         }
         let regions = condition_regions(&case);
         for region in &regions {
-            let places = self.interfaces.get(region).filter(|places| {
-                !places.is_empty() && places.iter().all(Place::is_valid)
-            });
+            let places = self
+                .interfaces
+                .get(region)
+                .filter(|places| !places.is_empty() && places.iter().all(Place::is_valid));
             if places.is_none() {
                 return Err(SolveError::InvalidCase(format!(
                     "region {region} carries a load or a support, so interfaces must say where it is: a centre, a direction, and a radius for a hole"

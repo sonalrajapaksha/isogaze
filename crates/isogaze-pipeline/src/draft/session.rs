@@ -1,0 +1,557 @@
+use super::{
+    Analysed, Change, Iteration, Part, Setup,
+    analysis::{self, Judged},
+    finish::{BuiltNames, design_of},
+    journal::read_all,
+    record,
+};
+use crate::{
+    Docker, GEOMETRY_GRANT, ProductContent, ProductModel, Requirement, SolveError, SolveLimits,
+    WallTime,
+};
+use isogaze_core::{graph::CancellationToken, project::PreviewProject, sidecar::write_atomic};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    fs::{self, File},
+    io,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+const RECORD: &str = "draft.json";
+const STOP: &str = "stop";
+const LOCK: &str = "lock";
+const WORK_PREFIX: &str = ".work-";
+const POLL: Duration = Duration::from_millis(200);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DraftState {
+    Running,
+    Stopped,
+    Finished,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NamedRequirement {
+    pub id: String,
+    pub requirement: Requirement,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DraftBudget {
+    pub iterations: usize,
+    pub solve_ms: u64,
+}
+
+impl Default for DraftBudget {
+    fn default() -> Self {
+        Self {
+            iterations: 32,
+            solve_ms: 1_800_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Start {
+    pub from_design: bool,
+    pub part: Part,
+    pub setup: Option<Setup>,
+    pub requirements: Vec<NamedRequirement>,
+    pub budget: DraftBudget,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DraftRecord {
+    pub request: String,
+    pub state: DraftState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposal_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<Start>,
+}
+
+#[derive(Debug)]
+pub struct Draft {
+    pub(super) project: PathBuf,
+    pub(super) directory: PathBuf,
+    pub record: DraftRecord,
+    pub iterations: Vec<Iteration>,
+    _lock: File,
+}
+
+#[derive(Debug)]
+pub struct Outcome {
+    pub index: usize,
+    pub iteration: Iteration,
+    pub directory: PathBuf,
+    pub solved: Option<Analysed>,
+}
+
+fn refused(message: impl Into<String>) -> SolveError {
+    SolveError::Draft(message.into())
+}
+
+fn folder(project: &Path) -> PathBuf {
+    let mut root = project.as_os_str().to_owned();
+    root.push(".drafts");
+    root.into()
+}
+
+fn plain_directory(path: &Path) -> io::Result<()> {
+    match fs::create_dir(path) {
+        Err(error)
+            if error.kind() == io::ErrorKind::AlreadyExists
+                && fs::symlink_metadata(path)?.is_dir() =>
+        {
+            Ok(())
+        }
+        result => result,
+    }
+}
+
+pub(super) fn requirements(project: &Path) -> Result<Vec<NamedRequirement>, SolveError> {
+    let raw = fs::read_to_string(project)?;
+    let project = PreviewProject::from_json(&raw).map_err(|error| refused(error.to_string()))?;
+    let model = ProductModel::of_project(&project).map_err(|error| refused(error.to_string()))?;
+    Ok(model
+        .entries
+        .into_iter()
+        .filter(|entry| entry.withdrawn.is_none())
+        .filter_map(|entry| match entry.content {
+            ProductContent::Requirement(requirement) => Some(NamedRequirement {
+                id: entry.id,
+                requirement,
+            }),
+            _ => None,
+        })
+        .collect())
+}
+
+impl Draft {
+    pub fn directory(project: &Path, id: &str) -> Result<PathBuf, SolveError> {
+        if id.is_empty()
+            || id.len() > 64
+            || !id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        {
+            return Err(refused(
+                "Use a draft name with letters, digits, underscores or hyphens.",
+            ));
+        }
+        Ok(folder(project).join(id))
+    }
+
+    pub fn open(project: &Path, id: &str) -> Result<Self, SolveError> {
+        let directory = Self::directory(project, id)?;
+        if !fs::symlink_metadata(&directory).is_ok_and(|entry| entry.is_dir()) {
+            return Err(refused(format!("There is no draft named {id}.")));
+        }
+        Self::locked(project, directory, "")
+    }
+
+    fn locked(project: &Path, directory: PathBuf, request: &str) -> Result<Self, SolveError> {
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(directory.join(LOCK))?;
+        lock.try_lock()
+            .map_err(|_| refused("Another change to this draft is still running."))?;
+        for entry in fs::read_dir(&directory)? {
+            let entry = entry?;
+            if entry.file_name().to_string_lossy().starts_with(WORK_PREFIX)
+                && entry.file_type()?.is_dir()
+            {
+                fs::remove_dir_all(entry.path())?;
+            }
+        }
+        let record = match fs::read(directory.join(RECORD)) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|error| refused(format!("The draft record is damaged: {error}")))?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound && !request.is_empty() => {
+                DraftRecord {
+                    request: request.into(),
+                    state: DraftState::Running,
+                    proposal_id: None,
+                    start: None,
+                }
+            }
+            Err(error) => return Err(error.into()),
+        };
+        Ok(Self {
+            project: project.into(),
+            iterations: read_all(&directory)?,
+            directory,
+            record,
+            _lock: lock,
+        })
+    }
+
+    pub fn start(
+        project: &Path,
+        id: &str,
+        request: &str,
+        setup: Option<Setup>,
+        budget: DraftBudget,
+    ) -> Result<Self, SolveError> {
+        if request.trim().is_empty() {
+            return Err(refused("Say in words what the part must do."));
+        }
+        let directory = Self::directory(project, id)?;
+        plain_directory(&folder(project))?;
+        plain_directory(&directory)?;
+        let mut draft = Self::locked(project, directory, request.trim())?;
+        draft.require_running()?;
+        let mut start = match draft.record.start.take() {
+            Some(start) => start,
+            None => {
+                let design = design_of(project)?;
+                let from_design = design.is_some();
+                let (part, setup) =
+                    design.map_or((Part::default(), None), |(part, setup)| (part, Some(setup)));
+                Start {
+                    from_design,
+                    part,
+                    setup,
+                    requirements: requirements(project)?,
+                    budget,
+                }
+            }
+        };
+        if let Some(setup) = setup {
+            match &start.setup {
+                Some(locked) if *locked == setup => {}
+                Some(_) if start.from_design => {
+                    return Err(refused(
+                        "The project already has a load case. A draft uses it as it is and cannot change it.",
+                    ));
+                }
+                Some(_) => {
+                    return Err(refused(
+                        "The load case of this draft is locked. An agent cannot change a load, a support or a material after the start.",
+                    ));
+                }
+                None => {
+                    setup.parsed()?;
+                    start.setup = Some(setup);
+                }
+            }
+        }
+        draft.record.start = Some(start);
+        draft.save()?;
+        Ok(draft)
+    }
+
+    pub(super) fn save(&self) -> Result<(), SolveError> {
+        let bytes = serde_json::to_vec_pretty(&self.record).map_err(io::Error::other)?;
+        write_atomic(&self.directory.join(RECORD), &bytes)?;
+        Ok(())
+    }
+
+    fn stop_requested(&self) -> bool {
+        self.directory.join(STOP).exists()
+    }
+
+    pub(super) fn require_running(&mut self) -> Result<(), SolveError> {
+        if self.record.state == DraftState::Running && self.stop_requested() {
+            self.record.state = DraftState::Stopped;
+            self.save()?;
+        }
+        match self.record.state {
+            DraftState::Running => Ok(()),
+            DraftState::Stopped => Err(refused("The engineer stopped this draft.")),
+            DraftState::Finished => Err(refused(
+                "This draft is finished. Its proposal waits for the engineer.",
+            )),
+        }
+    }
+
+    pub(super) fn started(&self) -> Result<&Start, SolveError> {
+        self.record
+            .start
+            .as_ref()
+            .ok_or_else(|| refused("Start the draft first."))
+    }
+
+    pub(super) fn accept_added_requirements(&mut self) -> Result<(), SolveError> {
+        let now = requirements(&self.project)?;
+        let start = self
+            .record
+            .start
+            .as_mut()
+            .ok_or_else(|| refused("Start the draft first."))?;
+        if let Some(changed) = start.requirements.iter().find(|old| !now.contains(old)) {
+            return Err(refused(format!(
+                "{} changed in the project after this draft started. Start a new draft.",
+                changed.id
+            )));
+        }
+        if now.len() > start.requirements.len() {
+            start.requirements = now;
+            self.save()?;
+        }
+        Ok(())
+    }
+
+    pub fn files(&self, iteration: usize) -> PathBuf {
+        self.directory.join(iteration.to_string())
+    }
+
+    pub fn solve_ms(&self) -> u64 {
+        self.iterations
+            .iter()
+            .map(|iteration| iteration.solve_ms)
+            .sum()
+    }
+
+    pub fn edit(
+        &mut self,
+        change: &Change,
+        docker: &Docker,
+        limits: SolveLimits,
+        token: &CancellationToken,
+    ) -> Result<Outcome, SolveError> {
+        self.require_running()?;
+        self.accept_added_requirements()?;
+        let start = self.started()?.clone();
+        let part = change.apply(&self.iterations, &start.part)?;
+        if self.iterations.len() >= start.budget.iterations {
+            return Err(refused(format!(
+                "The budget of {} iterations is used up.",
+                start.budget.iterations
+            )));
+        }
+        let remaining = Duration::from_millis(start.budget.solve_ms)
+            .saturating_sub(Duration::from_millis(self.solve_ms()));
+        if change.solve && remaining.is_zero() {
+            return Err(refused(format!(
+                "The solve budget of {} s is used up.",
+                start.budget.solve_ms / 1000
+            )));
+        }
+        if change.solve && start.setup.is_none() {
+            return Err(refused(
+                "This draft has no load case yet. Give one when you start the draft.",
+            ));
+        }
+        let work = tempfile::Builder::new()
+            .prefix(WORK_PREFIX)
+            .tempdir_in(&self.directory)?;
+        let limits = SolveLimits {
+            wall_time: limits.wall_time.min(remaining),
+            ..limits
+        };
+        let clock = Instant::now();
+        let made = self.until_stopped(token, |token| {
+            make(&part, change, &start, docker, work.path(), limits, token)
+        });
+        let solve_ms = if change.solve {
+            u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX)
+        } else {
+            0
+        };
+        self.require_running()?;
+        let (result, solved) = match made {
+            Ok(made) => made,
+            Err(error) if belongs_to_the_part(&error) => (
+                json!({
+                    "error": error.to_string(),
+                    "features": part.features.iter().map(|feature| &feature.name).collect::<Vec<_>>(),
+                    "solved": false,
+                    "meets_requirements": false,
+                }),
+                None,
+            ),
+            Err(error) => return Err(error),
+        };
+        let index = self.iterations.len();
+        let directory = self.directory.join(index.to_string());
+        if directory.symlink_metadata().is_ok() {
+            fs::remove_dir_all(&directory)?;
+        }
+        fs::rename(work.keep(), &directory)?;
+        let iteration = Iteration {
+            part,
+            reason: change.reason.trim().into(),
+            result,
+            solve_ms,
+        };
+        record(
+            &self.directory,
+            iteration.clone(),
+            start.budget.iterations,
+            start.budget.solve_ms,
+        )?;
+        self.iterations.push(iteration.clone());
+        Ok(Outcome {
+            index,
+            iteration,
+            directory,
+            solved,
+        })
+    }
+
+    fn until_stopped<T>(
+        &self,
+        token: &CancellationToken,
+        work: impl FnOnce(&CancellationToken) -> Result<T, SolveError>,
+    ) -> Result<T, SolveError> {
+        let inner = CancellationToken::default();
+        let (done, waiting) = std::sync::mpsc::channel::<()>();
+        std::thread::scope(|scope| {
+            let inner = &inner;
+            scope.spawn(move || {
+                while waiting.recv_timeout(POLL) == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                {
+                    if token.is_cancelled() || self.stop_requested() {
+                        inner.cancel();
+                    }
+                }
+            });
+            let result = work(inner);
+            drop(done);
+            result
+        })
+    }
+}
+
+fn belongs_to_the_part(error: &SolveError) -> bool {
+    match error {
+        SolveError::Geometry(_)
+        | SolveError::InvalidMesh(_)
+        | SolveError::MeshQuality { .. }
+        | SolveError::InvalidCase(_)
+        | SolveError::Case(_)
+        | SolveError::Regions(_)
+        | SolveError::Budget(_)
+        | SolveError::WallTimeExceeded { .. }
+        | SolveError::Failed(_) => true,
+        SolveError::Interrupted { cause, .. } => belongs_to_the_part(cause),
+        _ => false,
+    }
+}
+
+fn make(
+    part: &Part,
+    change: &Change,
+    start: &Start,
+    docker: &Docker,
+    work: &Path,
+    limits: SolveLimits,
+    token: &CancellationToken,
+) -> Result<(Value, Option<Analysed>), SolveError> {
+    let built = part.build(
+        docker,
+        work,
+        GEOMETRY_GRANT.limits(WallTime::DEFAULT),
+        token,
+    )?;
+    let document = &built.geometry.document;
+    fs::write(work.join("geometry.json"), json!(document).to_string())?;
+    fs::write(
+        work.join("view.json"),
+        serde_json::to_vec(&built.geometry.view).map_err(io::Error::other)?,
+    )?;
+    fs::write(work.join("shape.step"), &built.geometry.shape)?;
+    fs::write(
+        work.join("names.json"),
+        json!(BuiltNames {
+            source_sha256: built.source_sha256.clone(),
+            packages: built.geometry.packages.clone(),
+            regions: built.regions.clone(),
+            origins: built.origins.clone(),
+        })
+        .to_string(),
+    )?;
+    let mut result = json!({
+        "features": part.features.iter().map(|feature| &feature.name).collect::<Vec<_>>(),
+        "solved": false,
+        "meets_requirements": false,
+        "volume_mm3": document.bodies.iter().filter_map(|body| body.volume_m3).sum::<f64>() * 1e9,
+        "bodies": document.bodies.len(),
+        "size_mm": size_mm(document),
+    });
+    let Some(setup) = &start.setup else {
+        result["regions"] = json!(built.regions);
+        return Ok((result, None));
+    };
+    let faces = setup.find_faces(document)?;
+    let mut regions = built.regions.clone();
+    regions.extend(faces.clone());
+    result["regions"] = json!(regions);
+    let case = setup.parsed()?;
+    let mass = analysis::mass_kg(document, &case)?;
+    result["mass"] = json!(mass);
+    if !change.solve {
+        describe(
+            &mut result,
+            &analysis::judge(&start.requirements, mass, None)?,
+            start,
+        );
+        return Ok((result, None));
+    }
+    let solved = analysis::analyse(
+        docker,
+        work,
+        &built,
+        &faces,
+        setup,
+        &start.requirements,
+        change.mesh_size_mm,
+        limits,
+        token,
+    )?;
+    fs::write(
+        work.join("evidence.json"),
+        json!({
+            "evidence": solved.evidence,
+            "verification_report": solved.result.verification_report,
+        })
+        .to_string(),
+    )?;
+    fs::remove_dir_all(work.join("mesh"))?;
+    result["solved"] = json!(true);
+    result["worst"] = json!(solved.worst);
+    result["place"] = json!(solved.worst.at_mm);
+    result["mesh"] = json!({"size_mm": solved.mesh_size_mm, "cells": solved.cells});
+    result["failed_checks"] = json!(solved.failed_checks);
+    describe(&mut result, &solved.judged, start);
+    let reliable = solved.failed_checks.is_empty() && solved.worst.sharp_corner.is_none();
+    if !reliable {
+        result["meets_requirements"] = json!(false);
+    }
+    Ok((result, Some(solved)))
+}
+
+fn describe(result: &mut Value, judged: &[Judged], start: &Start) {
+    result["requirements"] = json!(judged);
+    result["meets_requirements"] = json!(
+        !judged.is_empty()
+            && judged.len() == start.requirements.len()
+            && judged.iter().all(|judged| judged.margin >= 0.)
+    );
+    if let Some(worst) = judged.iter().min_by(|a, b| a.margin.total_cmp(&b.margin)) {
+        result["requirement"] = json!(worst.id);
+        result["value"] = json!(worst.value);
+        result["limit"] = json!(worst.allowed);
+        result["margin"] = json!(worst.margin);
+    }
+}
+
+fn size_mm(document: &crate::GeometryDocument) -> [f64; 3] {
+    let mut low = [f64::INFINITY; 3];
+    let mut high = [f64::NEG_INFINITY; 3];
+    for body in &document.bodies {
+        for axis in 0..3 {
+            low[axis] = low[axis].min(body.bounds.minimum_m[axis]);
+            high[axis] = high[axis].max(body.bounds.maximum_m[axis]);
+        }
+    }
+    std::array::from_fn(|axis| (high[axis] - low[axis]) * 1e3)
+}
