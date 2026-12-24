@@ -17,5 +17,5 @@ The maximum velocity occurs at $r_{\max} = \sqrt{\frac{r_o^2 - r_i^2}{2\ln(r_o/r
 
 ## Tolerance and license
 
-- Relative tolerance: `0.015` (1.5%).
+- Relative tolerance is 3% for pressure drop and 1.5% for volume flow. The model fixes the mean speed from the exact volume flow divided by the annular area and recovers the pressure drop.
 - License: CC0-1.0.

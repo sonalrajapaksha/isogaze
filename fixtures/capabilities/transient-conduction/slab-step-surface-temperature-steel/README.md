@@ -13,6 +13,8 @@ $$\frac{T(0, t) - T_s}{T_i - T_s} = \frac{4}{\pi} \sum_{n=0}^\infty \frac{(-1)^n
 
 `compute_reference.py` integrates the 1D heat equation with Crank-Nicolson ($N = 80, M = 400$) and confirms agreement with the exact Fourier series to $<10^{-4}$.
 
+The three spatial grids share a 0.5 s time step. The study uses successive centerline differences so the common time-integration error cancels. The smaller time step also resolves the initial surface heat pulse for the energy integral.
+
 ## Tolerance and license
 
 - Relative tolerance: `0.005` (0.5%).

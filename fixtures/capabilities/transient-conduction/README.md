@@ -37,6 +37,12 @@ Refine spatial element size $h$ and time step $\Delta t$ across three levels ($h
 | `slab-step-surface-temperature-steel` | Steel wall under a surface temperature step | Centerline temperature |
 | `solid-cylinder-step-surface-titanium` | Titanium rod with fixed outer surface temperature | Centerline temperature |
 
+## Builder cases
+
+- `cold-faces-step` checks the error under time-step refinement at a fixed spatial resolution.
+- `adiabatic-source-ramp` checks energy storage for a time-varying source.
+- `slab-with-two-films` checks the response to two different ambient temperatures.
+
 ## Declared kind
 
 - **Equations:** `linear-transient-heat-conduction`

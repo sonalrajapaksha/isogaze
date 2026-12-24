@@ -1,5 +1,392 @@
 {
   "version": 1,
   "capability": "steady-conduction",
-  "cases": []
+  "cases": [
+    {
+      "name": "composite-wall-series",
+      "set": "known",
+      "case_sha256": "6c365dc193722ab0b81c8037c19fd364f4760d6c81a71dc23da72908d2af3a0c",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:41:01Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/total_heat_flow/value",
+              "unit": "W",
+              "value": 99.009901,
+              "relative_tolerance": 0.005,
+              "source": "Exact 1D series thermal resistance network",
+              "set": "known"
+            },
+            "measured": 99.00981000000002
+          },
+          {
+            "reference": {
+              "quantity": "outputs/interface_temperature/value",
+              "unit": "K",
+              "value": 399.009901,
+              "relative_tolerance": 0.005,
+              "source": "Exact 1D series thermal resistance network",
+              "set": "known"
+            },
+            "measured": 399.01
+          }
+        ]
+      }
+    },
+    {
+      "name": "convective-fin-titanium",
+      "set": "known",
+      "case_sha256": "d8bb736b6877702caa9693dadc1f73be8f4a36b7b5ac93bdb25f58ec047e5124",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:41:04Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/fin_tip_temperature/value",
+              "unit": "K",
+              "value": 313.854968,
+              "relative_tolerance": 0.015,
+              "source": "Exact 1D convective fin with adiabatic tip",
+              "set": "known"
+            },
+            "measured": 313.87575
+          },
+          {
+            "reference": {
+              "quantity": "outputs/fin_heat_flow/value",
+              "unit": "W",
+              "value": 9.632855,
+              "relative_tolerance": 0.02,
+              "source": "Exact 1D convective fin with adiabatic tip",
+              "set": "known"
+            },
+            "measured": 9.62828082
+          }
+        ]
+      }
+    },
+    {
+      "name": "hollow-cylinder-radial",
+      "set": "known",
+      "case_sha256": "3446b634752099e0325f589ecfdb50dfb94b4d036e2dfa07a90a3a2f391985cd",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:41:06Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/sector_heat_rate/value",
+              "unit": "W",
+              "value": 10560.082119,
+              "relative_tolerance": 0.01,
+              "source": "Exact cylindrical steady conduction (90 deg sector)",
+              "set": "known"
+            },
+            "measured": 10560.076180000011
+          },
+          {
+            "reference": {
+              "quantity": "outputs/mid_radius_temperature/value",
+              "unit": "K",
+              "value": 324.290766,
+              "relative_tolerance": 0.005,
+              "source": "Exact cylindrical steady conduction",
+              "set": "known"
+            },
+            "measured": 324.291
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/sector_heat_rate/value",
+          "against": "reference",
+          "reference": 10560.082119,
+          "expected_order": 2.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.0075,
+              "measured": 10560.705000000002
+            },
+            {
+              "size": 0.00375,
+              "measured": 10560.151600000003
+            },
+            {
+              "size": 0.001875,
+              "measured": 10560.076180000011
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "hollow-sphere-convection",
+      "set": "known",
+      "case_sha256": "617937c4c9582cc5e7fb3fc692b68137d9e0d2bfd55c8aebf345f9bf3b6a7faa",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:41:17Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/total_heat_rate/value",
+              "unit": "W",
+              "value": 314.159265,
+              "relative_tolerance": 0.015,
+              "source": "Exact spherical steady conduction with Robin BC",
+              "set": "known"
+            },
+            "measured": 314.1496915173846
+          },
+          {
+            "reference": {
+              "quantity": "outputs/outer_surface_temperature/value",
+              "unit": "K",
+              "value": 400.0,
+              "relative_tolerance": 0.01,
+              "source": "Exact spherical steady conduction with Robin BC",
+              "set": "known"
+            },
+            "measured": 400.00266665408145
+          }
+        ]
+      }
+    },
+    {
+      "name": "mistake-all-neumann-unbounded",
+      "set": "known",
+      "case_sha256": "362801a8e302f6a09f4bf89efd97a954564cbf216cc3e2262b0bb52e05b542a4",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:41:19Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "All boundaries specified as insulated Neumann with nonzero internal heat generation (no steady solution).",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: step conduction cannot run: a steady temperature needs at least one region with a temperature or with convection, or it has no fixed level"
+      }
+    },
+    {
+      "name": "mistake-conductivity-unit-mismatch",
+      "set": "known",
+      "case_sha256": "4f09186d32a7dfa9c5343ddcc1f5ce15cf9c186bda7f4d1df6432007a76c8e31",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:41:19Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Thermal conductivity entered as 5000 W/(m*K) (unit mismatch), outside plausible solid conductivities.",
+        "flagged_by": "material.plausible",
+        "found": true,
+        "detail": "analysis.expected-values: max_centerline_temperature is 3.200800e2 K and 3.223952e2 was expected within 0.5%; material.plausible: al_wrong.thermal.conductivity_w_m_k = 5.0000e3 W/(m*K) is outside plausible range [1.500e-2, 2.500e3] W/(m*K) (likely entered in mW/(m*K) instead of W/(m*K))"
+      }
+    },
+    {
+      "name": "mistake-missing-conductivity",
+      "set": "known",
+      "case_sha256": "a6767b714c512bbb74bd3ab72d67ba7a54fdaf083309eae001c80a3a9dd4f914",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:41:20Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The thermal material has no conductivity, so the steady heat equation is undefined.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: missing field materials[0].thermal.conductivity_w_m_k"
+      }
+    },
+    {
+      "name": "mistake-negative-conductivity",
+      "set": "known",
+      "case_sha256": "6231c1eb8fa972ea2185dbe1b75b4a9c97ebb0513b273da9abd2ed758f856698",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:41:20Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Thermal conductivity supplied as k = -10 W/(m*K).",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: materials[0].thermal.conductivity_w_m_k is -10, outside the supported range 1e-4 to 1e4"
+      }
+    },
+    {
+      "name": "mistake-no-sink",
+      "set": "known",
+      "case_sha256": "7b1294c646f6d622a27cd3216d9476e43015be80f9c41f687beb55330f01bfe0",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:41:20Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The steady solve has no temperature or convection boundary to fix its absolute temperature.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: step heat cannot run: a steady temperature needs at least one region with a temperature or with convection, or it has no fixed level"
+      }
+    },
+    {
+      "name": "mistake-steady-material-temperature",
+      "set": "known",
+      "case_sha256": "274be2ec3fe392b3adf987675d141a842d2c104510637a4ca574e2256e1c0eda",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:41:20Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The imposed sink temperature is above the declared material temperature range.",
+        "flagged_by": "thermal.material-temperature",
+        "found": true,
+        "detail": "thermal.material-temperature: Compare the temperature envelope with declared material limits."
+      }
+    },
+    {
+      "name": "slab-uniform-heat-generation",
+      "set": "known",
+      "case_sha256": "3af8d0d1a48589367a453f1e3dae852d7bd717d6d23a58254affa51592990869",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:41:21Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/max_centerline_temperature/value",
+              "unit": "K",
+              "value": 322.39521,
+              "relative_tolerance": 0.005,
+              "source": "Exact 1D Poisson conduction with uniform generation",
+              "set": "known"
+            },
+            "measured": 322.395
+          },
+          {
+            "reference": {
+              "quantity": "outputs/face_heat_flow/value",
+              "unit": "W",
+              "value": 32.0,
+              "relative_tolerance": 0.005,
+              "source": "Exact global energy balance",
+              "set": "known"
+            },
+            "measured": 31.999983333333336
+          }
+        ]
+      }
+    },
+    {
+      "name": "specified-flux-wall",
+      "set": "known",
+      "case_sha256": "a5bfa3d8fe6714887b6078293bf794b4b8b145ea459657ba2b41d0060e29cadc",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:41:22Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/primary/value",
+              "unit": "K",
+              "value": 330.0,
+              "relative_tolerance": 0.005,
+              "source": "Analytic solution in this case's README",
+              "set": "known"
+            },
+            "measured": 329.99999999999994
+          }
+        ]
+      }
+    }
+  ]
 }

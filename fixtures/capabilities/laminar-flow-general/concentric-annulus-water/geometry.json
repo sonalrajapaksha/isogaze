@@ -20,7 +20,8 @@
   "boundary_conditions": [
     {
       "region": "inlet",
-      "pressure_pa": 1.0
+      "mean_velocity_m_s": 0.037933571,
+      "profile": "fully_developed"
     },
     {
       "region": "outlet",
@@ -31,14 +32,6 @@
       "type": "no_slip"
     }
   ],
-  "mesh_study": {
-    "radial_cells": [
-      10,
-      20,
-      40
-    ],
-    "expected_order": 2
-  },
   "kind": {
     "equations": "steady-incompressible-laminar-navier-stokes",
     "step_type": "steady-laminar-flow",

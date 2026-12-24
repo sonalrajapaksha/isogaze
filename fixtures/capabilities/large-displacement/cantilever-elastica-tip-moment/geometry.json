@@ -9,8 +9,8 @@
   },
   "dimensions": {
     "length_m": 1.0,
-    "width_m": 0.02,
-    "height_m": 0.004
+    "width_m": 0.03,
+    "height_m": 0.006
   },
   "material": {
     "name": "Steel",
@@ -21,7 +21,7 @@
     {
       "region": "x_max",
       "type": "tip_bending_moment_nm",
-      "value": 33.51032164
+      "value": 169.64600329384882
     }
   ],
   "mesh_study": {

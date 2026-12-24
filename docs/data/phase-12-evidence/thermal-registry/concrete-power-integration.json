@@ -11,5 +11,14 @@
   "right_endpoint_residual_fraction": 0.02741327692824572,
   "trapezoidal_residual_fraction": 0.0084016103638585,
   "last_surface_flux_w_m2": 2247.01248,
-  "last_surface_flux_reference_w_m2": 2238.505073
+  "last_surface_flux_reference_w_m2": 2238.505073,
+  "saved_interval_constrained_storage_j": 464.99010555555594,
+  "consistent_heat_input_j": 16961.990946155558,
+  "consistent_residual_fraction": 3.8494840722392354e-07,
+  "last_surface_flux_with_capacity_w_m2": 2249.8142207407404,
+  "reduced_brick_capacity_weights_at_left_mid_right": [
+    0.1111111111111111,
+    0.1111111111111111,
+    -0.05555555555555555
+  ]
 }

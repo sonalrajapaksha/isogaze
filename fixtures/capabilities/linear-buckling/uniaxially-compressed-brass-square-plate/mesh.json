@@ -12,21 +12,52 @@
       0.005
     ],
     "divisions": [
-      12,
-      12
+      16,
+      16
     ],
     "layers": [
       {
         "name": "body",
-        "divisions": 1
+        "divisions": 2
       }
     ],
     "element": "hexahedron20",
     "faces": {
-      "x_min": "x0",
-      "x_max": "x1",
-      "y_min": "y0",
-      "y_max": "y1"
-    }
+      "x_max": "x1"
+    },
+    "lines": [
+      {
+        "name": "x0_pin",
+        "along": "y",
+        "at": [
+          0,
+          0.5
+        ]
+      },
+      {
+        "name": "x1_pin",
+        "along": "y",
+        "at": [
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "y0_pin",
+        "along": "x",
+        "at": [
+          0,
+          0.5
+        ]
+      },
+      {
+        "name": "y1_pin",
+        "along": "x",
+        "at": [
+          1,
+          0.5
+        ]
+      }
+    ]
   }
 }

@@ -1,4 +1,4 @@
 {
-  "mistake": "Single linear element through bending thickness causes locking and fails error estimate / mesh convergence.",
-  "flagged_by": "buckling.error-estimate"
+  "mistake": "A linear brick mesh has only one element across the bending thickness and is refused by the quadratic element requirement.",
+  "flagged_by": "refusal"
 }

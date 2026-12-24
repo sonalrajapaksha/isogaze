@@ -48,18 +48,174 @@
           "region": "root",
           "condition": "fixed",
           "axes": [
-            "x",
-            "y",
+            "x"
+          ]
+        },
+        {
+          "region": "symmetry",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "datum",
+          "condition": "fixed",
+          "axes": [
             "z"
           ]
         },
         {
-          "region": "tip",
-          "condition": "moment",
-          "vector_n_m": [
-            0.0,
-            -6453.333333,
-            0.0
+          "region": "line_0",
+          "condition": "displacement",
+          "displacement_m": [
+            0.003093145869947276,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_1",
+          "condition": "displacement",
+          "displacement_m": [
+            0.0027065026362038665,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_2",
+          "condition": "displacement",
+          "displacement_m": [
+            0.002319859402460457,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_3",
+          "condition": "displacement",
+          "displacement_m": [
+            0.0019332161687170475,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_4",
+          "condition": "displacement",
+          "displacement_m": [
+            0.001546572934973638,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_5",
+          "condition": "displacement",
+          "displacement_m": [
+            0.0011599297012302285,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_6",
+          "condition": "displacement",
+          "displacement_m": [
+            0.000773286467486819,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_7",
+          "condition": "displacement",
+          "displacement_m": [
+            0.0003866432337434095,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_8",
+          "condition": "displacement",
+          "displacement_m": [
+            -0.0,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_9",
+          "condition": "displacement",
+          "displacement_m": [
+            -0.0003866432337434095,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_10",
+          "condition": "displacement",
+          "displacement_m": [
+            -0.000773286467486819,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_11",
+          "condition": "displacement",
+          "displacement_m": [
+            -0.0011599297012302285,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_12",
+          "condition": "displacement",
+          "displacement_m": [
+            -0.001546572934973638,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_13",
+          "condition": "displacement",
+          "displacement_m": [
+            -0.0019332161687170475,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_14",
+          "condition": "displacement",
+          "displacement_m": [
+            -0.002319859402460457,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_15",
+          "condition": "displacement",
+          "displacement_m": [
+            -0.0027065026362038665,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_16",
+          "condition": "displacement",
+          "displacement_m": [
+            -0.003093145869947276,
+            null,
+            null
           ]
         }
       ]

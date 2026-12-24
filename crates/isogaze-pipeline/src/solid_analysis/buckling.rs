@@ -2,7 +2,7 @@ use super::{SolidModel, deck, frequency::require_quadratic, modes, results};
 use crate::{
     GeneralCase, MeshQuality, Solution, SolveError,
     connector::{Connector, ConnectorResult},
-    general::{Analysis, Quantity, Step},
+    general::{Analysis, ConditionKind, Quantity, Step},
     general_evidence::{AnalysisEvidence, BucklingEvidence, GeneralEvidence},
     geometry::*,
     solid_mesh::SolidMesh,
@@ -29,6 +29,7 @@ const LIMITS: BucklingLimits = BucklingLimits {
 pub(crate) struct Buckling {
     model: SolidModel,
     modes: u32,
+    uniform_displacement: Option<([bool; 3], Vec<usize>)>,
 }
 
 impl Buckling {
@@ -40,7 +41,40 @@ impl Buckling {
         };
         require_quadratic(&model.mesh.elements)?;
         model.require_held_bodies(step)?;
-        Ok(Self { model, modes })
+        let mut uniform_displacement = None;
+        for (surface, condition) in model.on_surfaces(step) {
+            let ConditionKind::UniformDisplacement { axes } = condition.kind else {
+                continue;
+            };
+            if uniform_displacement.is_some() || surface.measure.nodes.len() < 2 {
+                return Err(SolveError::InvalidCase(
+                    "A buckling step can tie displacements on one region with at least two nodes."
+                        .into(),
+                ));
+            }
+            if model.supports(step).iter().any(|support| {
+                support
+                    .axes
+                    .iter()
+                    .zip(axes)
+                    .any(|(fixed, tied)| *fixed && tied)
+                    && support
+                        .nodes
+                        .iter()
+                        .any(|node| surface.measure.nodes.contains(node))
+            }) {
+                return Err(SolveError::InvalidCase(format!(
+                    "Uniform displacement on {} overlaps a fixed displacement in the same direction.",
+                    surface.name
+                )));
+            }
+            uniform_displacement = Some((axes, surface.measure.nodes.iter().copied().collect()));
+        }
+        Ok(Self {
+            model,
+            modes,
+            uniform_displacement,
+        })
     }
 
     fn step(&self) -> &Step {
@@ -68,6 +102,22 @@ impl Connector for Buckling {
         let mut text = deck::model(&self.model, deck::MaterialCards::default());
         deck::node_sets(&mut text, &self.model, &supports);
         deck::fixed(&mut text, &supports);
+        if let Some((axes, nodes)) = &self.uniform_displacement {
+            let reference_node = nodes[0] + 1;
+            for (axis, tied) in axes.iter().enumerate() {
+                if *tied {
+                    let dof = axis + 1;
+                    for &node in &nodes[1..] {
+                        let node = node + 1;
+                        writeln!(
+                            text,
+                            "*EQUATION\n2\n{node},{dof},1.,{reference_node},{dof},-1."
+                        )
+                        .unwrap();
+                    }
+                }
+            }
+        }
         writeln!(
             text,
             "*STEP\n*BUCKLE{}\n{}",
