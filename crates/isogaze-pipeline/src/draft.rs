@@ -2,7 +2,7 @@ use crate::sketch::Sketch;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io, path::Path};
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Part {
     pub source: String,
@@ -12,7 +12,7 @@ pub struct Part {
     pub sketch: Option<Sketch>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Parameter {
     pub unit: String,

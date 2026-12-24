@@ -487,6 +487,11 @@ impl Agent {
                 provenance.push(project.path().display().to_string());
                 product::read(&isogaze_pipeline::ProductStore::new(project.path()))?
             }
+            ToolArgs::PartEdit(args) => {
+                provenance.push(project.path().display().to_string());
+                crate::modelling::edit(project.path(), args)
+                    .map_err(|error| ToolError::new(ErrorCode::InvalidInput, error.to_string()))?
+            }
             ToolArgs::ProductPropose(args) => {
                 provenance.push(project.path().display().to_string());
                 let client = self.0.client.get().map_or("library", String::as_str);
