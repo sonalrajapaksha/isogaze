@@ -11,6 +11,8 @@ use crate::project::{
     source_fingerprint,
 };
 
+use crate::project_source::SourceSelection;
+
 const MAX_SEARCH_DEPTH: usize = 6;
 const MAX_VISITED_ENTRIES: usize = 2048;
 
@@ -68,6 +70,44 @@ pub fn find_relink_candidates(
     expected_sha256: Option<&str>,
     search_roots: &[PathBuf],
 ) -> Result<Vec<RelinkCandidate>, RelinkError> {
+    find_candidates(
+        project_path,
+        missing_relative,
+        expected_sha256,
+        search_roots,
+        &|path| fingerprint_any(path).ok(),
+    )
+}
+
+pub(crate) fn preview_source_candidates(
+    project_path: &Path,
+    project: &PreviewProject,
+    search_roots: &[PathBuf],
+) -> Result<Vec<RelinkCandidate>, RelinkError> {
+    if project.source_kind != SourceKind::Imported {
+        return find_relink_candidates(
+            project_path,
+            &project.source_path,
+            Some(&project.source_sha256),
+            search_roots,
+        );
+    }
+    find_candidates(
+        project_path,
+        &project.source_path,
+        Some(&project.source_sha256),
+        search_roots,
+        &|path| project.fingerprint_at(path).ok(),
+    )
+}
+
+fn find_candidates(
+    project_path: &Path,
+    missing_relative: &str,
+    expected_sha256: Option<&str>,
+    search_roots: &[PathBuf],
+    fingerprint: &dyn Fn(&Path) -> Option<String>,
+) -> Result<Vec<RelinkCandidate>, RelinkError> {
     let missing_path = Path::new(missing_relative);
     let target_name = missing_path.file_name().and_then(|n| n.to_str());
     let target_ext = missing_path
@@ -98,6 +138,7 @@ pub fn find_relink_candidates(
             target_ext.as_deref(),
             project_path,
             expected_sha256,
+            fingerprint,
             &mut candidates,
         );
     }
@@ -132,7 +173,11 @@ pub fn relink_preview_source(
     let expected_sha256 = project.source_sha256.clone();
     let previous_path = project.source_path.clone();
 
-    let observed_sha256 = source_fingerprint(candidate_path)?;
+    let observed_sha256 = if project.source_kind == SourceKind::Imported {
+        project.fingerprint_at(candidate_path)?
+    } else {
+        source_fingerprint(candidate_path)?
+    };
     let content_changed = observed_sha256 != expected_sha256;
     if content_changed && decision == RelinkDecision::RequireMatchingFingerprint {
         return Err(RelinkError::ContentChangedRequiresDecision {
@@ -143,13 +188,22 @@ pub fn relink_preview_source(
     }
 
     let new_path = portable_relative_source_path(project_path, candidate_path)?;
-    let new_kind =
-        SourceKind::from_path(candidate_path).ok_or_else(|| ProjectError::UnsafeSourcePath {
-            value: candidate_path.display().to_string(),
-            reason: "only .vtu and .pvd sources are supported",
+    if project.source_kind != SourceKind::Imported {
+        project.source_kind = SourceKind::from_path(candidate_path).ok_or_else(|| {
+            ProjectError::UnsafeSourcePath {
+                value: candidate_path.display().to_string(),
+                reason: "only .vtu and .pvd sources are supported by this project",
+            }
         })?;
+    }
+    if content_changed
+        && let Some(mut selection) = SourceSelection::from_project(&project)?
+        && let SourceSelection::Adapter { decoded_sha256, .. } = &mut selection
+    {
+        *decoded_sha256 = None;
+        selection.set(&mut project.extensions)?;
+    }
     project.source_path = new_path.clone();
-    project.source_kind = new_kind;
     project.source_sha256 = observed_sha256.clone();
 
     append_relink(
@@ -182,6 +236,7 @@ fn collect_candidates(
     target_ext: Option<&str>,
     project_path: &Path,
     expected_sha256: Option<&str>,
+    fingerprint: &dyn Fn(&Path) -> Option<String>,
     out: &mut Vec<RelinkCandidate>,
 ) {
     if depth > MAX_SEARCH_DEPTH || *visited >= MAX_VISITED_ENTRIES {
@@ -214,6 +269,7 @@ fn collect_candidates(
                 target_ext,
                 project_path,
                 expected_sha256,
+                fingerprint,
                 out,
             );
             continue;
@@ -246,7 +302,7 @@ fn collect_candidates(
         if !seen.insert(canonical.clone()) {
             continue;
         }
-        let Ok(sha256) = fingerprint_any(&canonical) else {
+        let Some(sha256) = fingerprint(&canonical) else {
             continue;
         };
         let fingerprint_matches = expected_sha256.is_some_and(|exp| exp == sha256);

@@ -266,10 +266,33 @@ impl DesktopApp {
     }
 
     pub(super) fn save_picture(&mut self, theme: egui::Theme) -> Result<(), String> {
+        use super::picture_work::PictureState;
+        let state = self.picture_work.state();
+        match &state {
+            Some(PictureState::Preparing { .. }) => {
+                return Err(
+                    "The full picture is still being prepared. Wait for it before saving".into(),
+                );
+            }
+            Some(PictureState::Stopped | PictureState::Failed(_)) => {
+                let button = super::viewport::picture_retry_label(state.as_ref());
+                return Err(format!(
+                    "The full picture was not prepared. Press {} in the 3D view before saving",
+                    button.unwrap_or_default()
+                ));
+            }
+            _ => {}
+        }
         let snapshot = self
             .render_snapshot
             .clone()
             .ok_or("Open a result before you save a picture")?;
+        if snapshot.is_simpler() {
+            return Err(
+                "The view shows a simpler model because there is too little free memory, and a saved picture must show the full one. Close other programs, open the model again and save the picture then"
+                    .into(),
+            );
+        }
         let export = &self.picture_export;
         let destination = PathBuf::from(export.path.trim());
         if destination.file_name().is_none() {
@@ -678,6 +701,35 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_waits_for_the_current_model_instead_of_saving_the_previous_view() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = opened("f-cube.vtu");
+        let path = folder.path().join("view.png");
+        asked(&mut app, Subject::Picture, FileKind::Mp4, &path);
+        app.rebuild_render_snapshot();
+
+        assert_eq!(
+            app.save_picture(egui::Theme::Light),
+            Err("The full picture is still being prepared. Wait for it before saving".into())
+        );
+        assert!(!path.exists());
+
+        assert!(app.picture_work.cancel());
+        app.wait_for_the_picture();
+        assert_eq!(
+            app.save_picture(egui::Theme::Light),
+            Err("The full picture was not prepared. Press Prepare picture in the 3D view before saving".into())
+        );
+        assert!(!path.exists());
+
+        app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
+        app.save_picture(egui::Theme::Light).unwrap();
+        wait_desktop_idle(&mut app, 30);
+        assert!(path.exists());
+    }
+
+    #[test]
     fn a_cancelled_movie_leaves_no_file() {
         let folder = tempfile::tempdir().unwrap();
         let mut app = opened("f-mesh.vtu");
@@ -729,6 +781,7 @@ mod tests {
         wait_desktop_idle(&mut app, 20);
         app.active_field = Some((Association::Point, "twice".into()));
         app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
         let source = whole_range(
             &app.time_steps(),
             Association::Point,
@@ -739,6 +792,7 @@ mod tests {
         let expected = Some(source.map(|bound| 2.0 * bound));
         app.colormap.range_mode = RangeMode::AllTime;
         app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
         let end = std::time::Instant::now() + Duration::from_secs(10);
         let context = egui::Context::default();
         let shown = |app: &DesktopApp| {
@@ -750,6 +804,7 @@ mod tests {
         };
         while shown(&app).is_none() && std::time::Instant::now() < end {
             app.poll_color_range(&context);
+            app.receive_picture();
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(shown(&app), expected);

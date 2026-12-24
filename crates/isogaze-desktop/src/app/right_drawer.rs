@@ -190,7 +190,7 @@ impl DesktopTabViewer<'_> {
                             ));
                         });
                     });
-                    if let Some(bounds) = dataset_bounds(ds) {
+                    if let Some(bounds) = self.dataset_facts.and_then(|facts| facts.bounds) {
                         ui.horizontal(|ui| {
                             ui.weak("Size");
                             ui.with_layout(

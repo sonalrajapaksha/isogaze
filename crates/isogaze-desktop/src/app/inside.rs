@@ -1,5 +1,5 @@
 use super::*;
-use crate::render::{MOST_SAMPLES, Opacities, OpacityCurve, VolumeRequest};
+use crate::render::{MOST_SAMPLES, Opacities, OpacityCurve, VolumeGrid, VolumeRequest};
 use crate::view_jobs::SampledVolume;
 use isogaze_core::graph::CancellationToken;
 use std::sync::Weak;
@@ -88,32 +88,27 @@ impl InsideView {
 }
 
 impl DesktopApp {
-    pub(super) fn show_inside(&mut self, snapshot: Arc<RenderSnapshot>) -> Arc<RenderSnapshot> {
-        let snapshot = if self.inside.opacities.source == 0.0 {
-            snapshot.with_model_outline(&mut self.outline_cache)
-        } else {
-            snapshot
-        };
+    pub(super) fn shown_volume(
+        &mut self,
+        dataset: &Arc<Dataset>,
+        display: VectorDisplay,
+    ) -> Option<(Arc<VolumeGrid>, OpacityCurve)> {
         if !self.inside.shows_volume {
             self.inside.stop_sampling();
             self.inside.ready = None;
-            return snapshot;
+            return None;
         }
-        let Some((association, name)) = snapshot.active_field.clone() else {
-            return snapshot;
-        };
+        let (association, name) = self.active_field.clone()?;
         let request = VolumeRequest {
             association,
             name,
-            display: snapshot.vector_display,
+            display,
             samples: self.inside.samples,
         };
-        let dataset = &snapshot.dataset;
         if let Some((key, volume)) = &self.inside.ready
             && key.is_for(dataset, &request)
         {
-            let grid = Arc::clone(&volume.grid);
-            return snapshot.with_volume(grid, &self.inside.curve);
+            return Some((Arc::clone(&volume.grid), self.inside.curve.clone()));
         }
         let is_known = [
             self.inside.sampling.as_ref().map(|sampling| &sampling.key),
@@ -125,7 +120,7 @@ impl DesktopApp {
         if !is_known {
             self.sample_volume(Arc::clone(dataset), request);
         }
-        snapshot
+        None
     }
 
     fn sample_volume(&mut self, dataset: Arc<Dataset>, request: VolumeRequest) {
@@ -344,6 +339,7 @@ pub(super) mod tests {
         let mut app = opened("f-mesh.vtu");
         app.inside.show_volume(true);
         app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
         assert_eq!(app.inside.opacities.source, 0.0);
         assert!(app.render_snapshot.as_ref().unwrap().volume.is_none());
         assert_eq!(
@@ -356,6 +352,7 @@ pub(super) mod tests {
         assert!(label.contains("96") && !is_error, "{label}");
         app.inside.show_volume(false);
         app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
         assert!(app.render_snapshot.as_ref().unwrap().volume.is_none());
         assert_eq!(app.inside.opacities.source, 1.0);
         assert_eq!(app.inside.status(), None);
@@ -366,6 +363,7 @@ pub(super) mod tests {
         let mut app = opened("f-mesh.vtu");
         app.inside.show_volume(true);
         app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
         assert!(app.jobs.request_cancel());
         wait_desktop_idle(&mut app, 20);
         let (_, is_error) = app.inside.status().unwrap();

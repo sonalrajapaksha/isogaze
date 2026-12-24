@@ -120,7 +120,15 @@ fn read_face(
     mesh.face(&indices[..count])
 }
 
-pub(super) fn ply(mut input: &[u8]) -> Result<Mesh, FormatError> {
+pub(super) struct PlyHeader {
+    pub(super) order: Option<bool>,
+    pub(super) points: usize,
+    pub(super) faces: usize,
+    pub(super) coordinates: [usize; 3],
+    pub(super) signed: bool,
+}
+
+pub(super) fn ply_header(input: &mut &[u8]) -> Result<PlyHeader, FormatError> {
     fn line<'a>(input: &mut &'a [u8]) -> Result<&'a str, FormatError> {
         let end =
             memchr::memchr(b'\n', input).ok_or(FormatError::Malformed("truncated PLY header"))?;
@@ -129,10 +137,10 @@ pub(super) fn ply(mut input: &[u8]) -> Result<Mesh, FormatError> {
         Ok(line)
     }
 
-    if line(&mut input)? != "ply" {
+    if line(input)? != "ply" {
         return Err(FormatError::Malformed("missing PLY header"));
     }
-    let byte_order = match line(&mut input)? {
+    let byte_order = match line(input)? {
         "format ascii 1.0" => None,
         "format binary_little_endian 1.0" => Some(false),
         "format binary_big_endian 1.0" => Some(true),
@@ -143,7 +151,7 @@ pub(super) fn ply(mut input: &[u8]) -> Result<Mesh, FormatError> {
     let mut coordinates = Vec::with_capacity(3);
     let mut face_property = None;
     loop {
-        let row = line(&mut input)?;
+        let row = line(input)?;
         let mut parts = row.split_ascii_whitespace();
         match parts.next() {
             Some("comment" | "obj_info") => continue,
@@ -200,54 +208,89 @@ pub(super) fn ply(mut input: &[u8]) -> Result<Mesh, FormatError> {
     }
     let points = points.ok_or(TOKEN)?;
     let faces = faces.unwrap_or(0);
-    if let Some(big) = byte_order {
+    Ok(PlyHeader {
+        order: byte_order,
+        points,
+        faces,
+        coordinates: coordinates.try_into().map_err(|_| TOKEN)?,
+        signed: face_property.unwrap_or(false),
+    })
+}
+
+pub(super) fn ply_point(
+    reader: &mut impl std::io::Read,
+    coordinates: [usize; 3],
+    big: bool,
+) -> Result<[f64; 3], FormatError> {
+    let mut xyz = [0.0; 3];
+    for (coordinate, size) in xyz.iter_mut().zip(coordinates) {
+        *coordinate = if size == 4 {
+            let mut bytes = [0; 4];
+            reader.read_exact(&mut bytes).map_err(|_| TOKEN)?;
+            f64::from(if big {
+                f32::from_be_bytes(bytes)
+            } else {
+                f32::from_le_bytes(bytes)
+            })
+        } else {
+            let mut bytes = [0; 8];
+            reader.read_exact(&mut bytes).map_err(|_| TOKEN)?;
+            if big {
+                f64::from_be_bytes(bytes)
+            } else {
+                f64::from_le_bytes(bytes)
+            }
+        };
+    }
+    Ok(xyz)
+}
+
+pub(super) fn ply_face(
+    reader: &mut impl std::io::Read,
+    signed: bool,
+    big: bool,
+) -> Result<([u64; 4], usize), FormatError> {
+    let mut count = [0; 1];
+    reader.read_exact(&mut count).map_err(|_| TOKEN)?;
+    let count = usize::from(count[0]);
+    if !matches!(count, 3 | 4) {
+        return Err(FormatError::Unsupported(
+            "expected a triangle or quadrilateral",
+        ));
+    }
+    let mut indices = [0; 4];
+    for index in &mut indices[..count] {
+        let mut bytes = [0; 4];
+        reader.read_exact(&mut bytes).map_err(|_| TOKEN)?;
+        let value = if big {
+            u32::from_be_bytes(bytes)
+        } else {
+            u32::from_le_bytes(bytes)
+        };
+        if signed && value > i32::MAX as u32 {
+            return Err(INDEX);
+        }
+        *index = u64::from(value);
+    }
+    Ok((indices, count))
+}
+
+pub(super) fn ply(mut input: &[u8]) -> Result<Mesh, FormatError> {
+    let PlyHeader {
+        order,
+        points,
+        faces,
+        coordinates,
+        signed,
+    } = ply_header(&mut input)?;
+    if let Some(big) = order {
         let mut mesh = Mesh::default();
         for _ in 0..points {
-            let mut xyz = [0.0; 3];
-            for (coordinate, &size) in xyz.iter_mut().zip(&coordinates) {
-                let (bytes, remaining) = input.split_at_checked(size).ok_or(TOKEN)?;
-                input = remaining;
-                *coordinate = if size == 4 {
-                    let bytes = bytes.try_into().unwrap();
-                    f64::from(if big {
-                        f32::from_be_bytes(bytes)
-                    } else {
-                        f32::from_le_bytes(bytes)
-                    })
-                } else {
-                    let bytes = bytes.try_into().unwrap();
-                    if big {
-                        f64::from_be_bytes(bytes)
-                    } else {
-                        f64::from_le_bytes(bytes)
-                    }
-                };
-            }
-            mesh.point(xyz)?;
+            mesh.point(ply_point(&mut input, coordinates, big)?)?;
         }
         for _ in 0..faces {
-            let (&count, remaining) = input.split_first().ok_or(TOKEN)?;
-            input = remaining;
-            if !matches!(count, 3 | 4) {
-                return Err(FormatError::Unsupported(
-                    "expected a triangle or quadrilateral",
-                ));
-            }
-            let mut indices = [0; 4];
-            for index in &mut indices[..count as usize] {
-                let (bytes, remaining) = input.split_first_chunk::<4>().ok_or(TOKEN)?;
-                input = remaining;
-                let value = if big {
-                    u32::from_be_bytes(*bytes)
-                } else {
-                    u32::from_le_bytes(*bytes)
-                };
-                if face_property == Some(true) && value > i32::MAX as u32 {
-                    return Err(INDEX);
-                }
-                *index = u64::from(value);
-            }
-            mesh.face(&indices[..count as usize])?;
+            let (indices, count) = ply_face(&mut input, signed, big)?;
+            mesh.face(&indices[..count])?;
         }
         if !input.is_empty() {
             return Err(FormatError::Malformed("extra PLY data"));
@@ -334,6 +377,15 @@ pub(super) fn table(input: &str, delimiter: char) -> Result<Mesh, FormatError> {
     Ok(mesh)
 }
 
+pub(super) fn stl_points(facet: &[u8; 50]) -> [[f64; 3]; 3] {
+    std::array::from_fn(|vertex| {
+        std::array::from_fn(|axis| {
+            let start = 12 + vertex * 12 + axis * 4;
+            f32::from_le_bytes(facet[start..start + 4].try_into().unwrap()) as f64
+        })
+    })
+}
+
 pub(super) fn stl(input: &[u8]) -> Result<Mesh, FormatError> {
     let mut mesh = Mesh::default();
     if let Some(word) = input.get(80..84) {
@@ -341,11 +393,7 @@ pub(super) fn stl(input: &[u8]) -> Result<Mesh, FormatError> {
         if count.checked_mul(50).and_then(|n| n.checked_add(84)) == Some(input.len()) {
             for facet in input[84..].chunks_exact(50) {
                 let start = mesh.points.len() as u64;
-                for vertex in facet[12..48].chunks_exact(12) {
-                    let mut point = [0.0; 3];
-                    for (coordinate, bytes) in point.iter_mut().zip(vertex.chunks_exact(4)) {
-                        *coordinate = f32::from_le_bytes(bytes.try_into().unwrap()) as f64;
-                    }
+                for point in stl_points(facet.try_into().unwrap()) {
                     mesh.point(point)?;
                 }
                 mesh.face(&[start, start + 1, start + 2])?;
@@ -411,29 +459,16 @@ fn add_node(
 fn add_element(
     mesh: &mut Mesh,
     nodes: &HashMap<u64, u64>,
-    (kind, count): (u8, usize),
+    layout: super::element_order::ElementLayout,
     tokens: &mut dyn Iterator<Item = &str>,
 ) -> Result<(), FormatError> {
-    let mut indices = [0; 8];
-    for index in &mut indices[..count] {
+    let mut indices = [0; crate::shape::MAX_NODES];
+    let indices = &mut indices[..layout.count()];
+    for index in &mut *indices {
         let tag = value(tokens)?;
         *index = *nodes.get(&tag).ok_or(INDEX)?;
     }
-    mesh.cell(kind, &indices[..count])
-}
-
-fn gmsh_kind(kind: u32) -> Result<(u8, usize), FormatError> {
-    Ok(match kind {
-        15 => (1, 1),
-        1 => (3, 2),
-        2 => (5, 3),
-        3 => (9, 4),
-        4 => (10, 4),
-        5 => (12, 8),
-        6 => (13, 6),
-        7 => (14, 5),
-        _ => return Err(FormatError::Unsupported("unsupported Gmsh element type")),
-    })
+    layout.append(mesh, indices)
 }
 
 fn section<'a>(input: &'a str, name: &str, end: &str) -> Result<&'a str, FormatError> {
@@ -457,6 +492,8 @@ pub(super) fn gmsh(input: &str) -> Result<Mesh, FormatError> {
     }
     let mut mesh = Mesh::default();
     let mut nodes = HashMap::new();
+    let collect_cell_tags = input.lines().any(|line| line.trim() == "$ElementData");
+    let mut cell_tags = HashMap::new();
     let mut vertices = section(input, "$Nodes", "$EndNodes")?.split_ascii_whitespace();
     let elements = section(input, "$Elements", "$EndElements")?;
     match version {
@@ -474,8 +511,11 @@ pub(super) fn gmsh(input: &str) -> Result<Mesh, FormatError> {
                 .map_err(|_| TOKEN)?;
             for _ in 0..count {
                 let mut row = lines.next().ok_or(TOKEN)?.split_ascii_whitespace();
-                let _: u64 = value(&mut row)?;
-                let kind = gmsh_kind(value(&mut row)?)?;
+                let tag: u64 = value(&mut row)?;
+                if collect_cell_tags && cell_tags.insert(tag, mesh.types.len() as u64).is_some() {
+                    return Err(FormatError::Malformed("duplicate Gmsh element identifier"));
+                }
+                let kind = super::element_order::gmsh(value(&mut row)?)?;
                 let tags = value::<usize>(&mut row)?;
                 if tags > 0 {
                     row.nth(tags - 1).ok_or(TOKEN)?;
@@ -525,9 +565,13 @@ pub(super) fn gmsh(input: &str) -> Result<Mesh, FormatError> {
             for _ in 0..blocks {
                 let _: u32 = value(&mut elements)?;
                 let _: i32 = value(&mut elements)?;
-                let kind = gmsh_kind(value(&mut elements)?)?;
+                let kind = super::element_order::gmsh(value(&mut elements)?)?;
                 for _ in 0..value::<usize>(&mut elements)? {
-                    let _: u64 = value(&mut elements)?;
+                    let tag: u64 = value(&mut elements)?;
+                    if collect_cell_tags && cell_tags.insert(tag, mesh.types.len() as u64).is_some()
+                    {
+                        return Err(FormatError::Malformed("duplicate Gmsh element identifier"));
+                    }
                     add_element(&mut mesh, &nodes, kind, &mut elements)?;
                 }
             }
@@ -543,6 +587,7 @@ pub(super) fn gmsh(input: &str) -> Result<Mesh, FormatError> {
         }
     }
     no_extra(&mut vertices)?;
+    mesh.fields = super::gmsh_results::fields(input, &nodes, &cell_tags)?;
     Ok(mesh)
 }
 
@@ -550,11 +595,12 @@ pub(super) fn inp(input: &str) -> Result<Mesh, FormatError> {
     enum Section {
         Other,
         Nodes,
-        Elements((u8, usize)),
+        Elements(super::element_order::ElementLayout),
     }
     let mut mesh = Mesh::default();
     let mut nodes = HashMap::new();
     let mut section = Section::Other;
+    let mut pending = Vec::new();
     for line in input
         .lines()
         .map(str::trim)
@@ -562,6 +608,9 @@ pub(super) fn inp(input: &str) -> Result<Mesh, FormatError> {
     {
         let mut row = line.split(',').map(str::trim);
         if line.starts_with('*') {
+            if !pending.is_empty() {
+                return Err(TOKEN);
+            }
             section = match row.next().unwrap_or("").to_ascii_uppercase().as_str() {
                 "*NODE" => {
                     let names_a_set = |attribute: &str| {
@@ -582,20 +631,9 @@ pub(super) fn inp(input: &str) -> Result<Mesh, FormatError> {
                         let (name, value) = attribute.split_once('=').ok_or(TOKEN)?;
                         match name.trim().to_ascii_uppercase().as_str() {
                             "TYPE" => {
-                                kind = Some(match value.trim().to_ascii_uppercase().as_str() {
-                                    "C3D4" => (10, 4),
-                                    "C3D8" | "C3D8R" => (12, 8),
-                                    "C3D6" => (13, 6),
-                                    "C3D5" => (14, 5),
-                                    "S3" | "CPS3" | "CPE3" => (5, 3),
-                                    "S4" | "S4R" | "CPS4" | "CPE4" => (9, 4),
-                                    "T3D2" => (3, 2),
-                                    _ => {
-                                        return Err(FormatError::Unsupported(
-                                            "unsupported INP element type",
-                                        ));
-                                    }
-                                })
+                                kind = Some(super::element_order::inp(
+                                    &value.trim().to_ascii_uppercase(),
+                                )?);
                             }
                             "ELSET" => {}
                             _ => {
@@ -628,12 +666,35 @@ pub(super) fn inp(input: &str) -> Result<Mesh, FormatError> {
                 };
                 add_node(&mut mesh, &mut nodes, tag, [x, y, z])?;
             }
-            Section::Elements(kind) => {
-                let _: u64 = value(&mut row)?;
-                add_element(&mut mesh, &nodes, kind, &mut row)?;
+            Section::Elements(layout) => {
+                let continues = line.ends_with(',');
+                row = line
+                    .strip_suffix(',')
+                    .unwrap_or(line)
+                    .split(',')
+                    .map(str::trim);
+                if pending.is_empty() {
+                    let _: u64 = value(&mut row)?;
+                }
+                for token in row.by_ref() {
+                    if token.is_empty() || pending.len() == layout.count() {
+                        return Err(TOKEN);
+                    }
+                    let tag = token.parse::<u64>().map_err(|_| INDEX)?;
+                    pending.push(*nodes.get(&tag).ok_or(INDEX)?);
+                }
+                if pending.len() == layout.count() {
+                    layout.append(&mut mesh, &pending)?;
+                    pending.clear();
+                } else if !continues || pending.is_empty() {
+                    return Err(TOKEN);
+                }
             }
         }
         no_extra(&mut row)?;
+    }
+    if !pending.is_empty() {
+        return Err(TOKEN);
     }
     if mesh.points.is_empty() {
         return Err(FormatError::Malformed("INP contains no explicit nodes"));

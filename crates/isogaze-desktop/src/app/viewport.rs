@@ -98,7 +98,11 @@ impl DesktopTabViewer<'_> {
                 let mut title_font = egui::TextStyle::Body.resolve(ui.style());
                 title_font.size = Metrics::BODY;
                 let small_font = egui::TextStyle::Small.resolve(ui.style());
-                let field_title = wording::field_display_name(&stats.field_name);
+                let field_title = wording::field_display_label(
+                    &snap.dataset,
+                    stats.association,
+                    &stats.field_name,
+                );
                 painter.text(
                     origin + egui::vec2(12.0, 8.0),
                     egui::Align2::LEFT_TOP,
@@ -168,6 +172,37 @@ impl DesktopTabViewer<'_> {
                     &[&labels[0], &labels[1]],
                     small_font,
                 );
+
+                let legend_hover_rect =
+                    egui::Rect::from_min_size(origin, egui::vec2(box_w, legend_h));
+                let has_both = snap
+                    .dataset
+                    .field(Association::Point, &stats.field_name)
+                    .is_some()
+                    && snap
+                        .dataset
+                        .field(Association::Cell, &stats.field_name)
+                        .is_some();
+                let hover = if has_both {
+                    format!(
+                        "{field_title}\nRange: {} to {}\n{}",
+                        crate::review_text::number(min),
+                        crate::review_text::number(max),
+                        wording::association_note(stats.association),
+                    )
+                } else {
+                    format!(
+                        "{field_title}\nRange: {} to {}",
+                        crate::review_text::number(min),
+                        crate::review_text::number(max),
+                    )
+                };
+                ui.interact(
+                    legend_hover_rect,
+                    ui.scope_id().with("viewport_legend_hover"),
+                    egui::Sense::hover(),
+                )
+                .on_hover_text(hover);
 
                 let trust_rect = egui::Rect::from_min_size(
                     egui::pos2(box_rect.left() + 1.0, box_rect.top() + legend_h),
@@ -303,13 +338,72 @@ impl DesktopTabViewer<'_> {
                 self.actions.pick_position = Some([u, v]);
             }
         } else {
+            let palette = panel_palette(ui);
             ui.centered_and_justified(|ui| {
                 ui.vertical_centered(|ui| {
-                    ui.add_space(ui.available_height() * 0.35);
-                    ui.label("Open a simulation result or project to view it in 3D.");
-                    ui.add_space(Metrics::GAP);
-                    if ui_control(ui, "Open…", ControlKind::Primary, true).clicked() {
-                        self.actions.open_modal = true;
+                    if let Some((note, is_err)) = empty_viewport_note(
+                        self.picture_state.as_ref(),
+                        self.active_dataset.is_some(),
+                    ) {
+                        ui.add_space(ui.available_height() * 0.35);
+                        if is_err {
+                            ui.colored_label(palette.fault, note);
+                        } else {
+                            ui.label(note);
+                        }
+                        if let Some(label) = picture_retry_label(self.picture_state.as_ref())
+                            && ui_control(ui, label, ControlKind::Primary, true).clicked()
+                        {
+                            self.actions.rebuild_snapshot = true;
+                        }
+                    } else if let Some(error) = self.open_error {
+                        ui.add_space(ui.available_height() * 0.30);
+                        egui::Frame::new()
+                            .fill(palette.panel)
+                            .stroke(egui::Stroke::new(1.0, palette.divider))
+                            .corner_radius(Metrics::CORNER)
+                            .inner_margin(egui::Margin::symmetric(18, 14))
+                            .show(ui, |ui| {
+                                ui.set_max_width(440.0);
+                                ui.colored_label(
+                                    palette.fault,
+                                    egui::RichText::new(&error.summary)
+                                        .size(Metrics::HEADING)
+                                        .strong(),
+                                );
+                                ui.add_space(6.0);
+                                ui.colored_label(palette.secondary, &error.guidance);
+                                if error.detail != error.guidance {
+                                    ui.add_space(6.0);
+                                    ui.collapsing("Technical detail", |ui| {
+                                        ui.colored_label(
+                                            palette.secondary,
+                                            egui::RichText::new(&error.detail).small(),
+                                        );
+                                    });
+                                }
+                            });
+                        ui.add_space(Metrics::GAP * 2.0);
+                        if self.can_retry_open
+                            && ui_control(ui, "Try again", ControlKind::Primary, true).clicked()
+                        {
+                            self.actions.retry_open = true;
+                        }
+                        let open_style = if self.can_retry_open {
+                            ControlKind::Quiet
+                        } else {
+                            ControlKind::Primary
+                        };
+                        if ui_control(ui, "Open…", open_style, true).clicked() {
+                            self.actions.open_modal = true;
+                        }
+                    } else {
+                        ui.add_space(ui.available_height() * 0.35);
+                        ui.label("Open a simulation result or project to view it in 3D.");
+                        ui.add_space(Metrics::GAP);
+                        if ui_control(ui, "Open…", ControlKind::Primary, true).clicked() {
+                            self.actions.open_modal = true;
+                        }
                     }
                 });
             });
@@ -321,6 +415,28 @@ impl DesktopTabViewer<'_> {
             self.showing_last_completed,
             verification_for_view(self.verification_panel, self.shown_project),
         )
+    }
+}
+
+pub(super) fn empty_viewport_note(
+    picture_state: Option<&super::picture_work::PictureState>,
+    has_dataset: bool,
+) -> Option<(String, bool)> {
+    if let Some(note) = picture_state.and_then(super::picture_work::PictureState::note) {
+        return Some(note);
+    }
+    has_dataset.then(|| ("Preparing 3D view…".to_owned(), false))
+}
+
+pub(super) fn picture_retry_label(
+    state: Option<&super::picture_work::PictureState>,
+) -> Option<&'static str> {
+    use super::picture_work::PictureState;
+    match state? {
+        PictureState::Failed(_) => Some("Try again"),
+        PictureState::Simplified => Some("Try full picture"),
+        PictureState::Stopped => Some("Prepare picture"),
+        PictureState::Preparing { .. } => None,
     }
 }
 
@@ -381,6 +497,21 @@ pub(super) fn trust_state_for_verification(
 mod trust_tests {
     use super::*;
     use isogaze_verify::{Coverage, ResultIdentity, ResultKind, SolverProvenance};
+
+    #[test]
+    fn a_failed_or_simplified_picture_can_be_retried() {
+        use super::super::picture_work::PictureState;
+        let failed = PictureState::Failed("Not enough memory.".into());
+        assert_eq!(picture_retry_label(Some(&failed)), Some("Try again"));
+        assert_eq!(
+            picture_retry_label(Some(&PictureState::Simplified)),
+            Some("Try full picture")
+        );
+        assert_eq!(
+            picture_retry_label(Some(&PictureState::Stopped)),
+            Some("Prepare picture")
+        );
+    }
 
     fn sample_report(verdict: isogaze_verify::Verdict) -> isogaze_verify::VerificationReport {
         isogaze_verify::VerificationReport {
@@ -454,6 +585,23 @@ mod trust_tests {
         assert_eq!(
             trust_state_for_verification(false, stale_case.as_ref()),
             TrustState::OutOfDate("the inlet speed changed")
+        );
+    }
+
+    #[test]
+    fn empty_viewport_shows_preparing_or_failure_instead_of_open_prompt() {
+        assert_eq!(empty_viewport_note(None, false), None);
+        assert_eq!(
+            empty_viewport_note(None, true),
+            Some(("Preparing 3D view…".to_owned(), false))
+        );
+        let failed = super::picture_work::PictureState::Failed("memory budget exceeded".into());
+        assert_eq!(
+            empty_viewport_note(Some(&failed), true),
+            Some((
+                "The picture was not updated: memory budget exceeded".to_owned(),
+                true
+            ))
         );
     }
 }

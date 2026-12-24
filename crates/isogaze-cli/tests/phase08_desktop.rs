@@ -18,6 +18,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
+    sync::mpsc,
     time::{Duration, Instant},
 };
 
@@ -133,7 +134,12 @@ fn the_desktop_and_the_cli_never_overwrite_each_other_unseen() {
     let mut from_desktop = Vec::new();
     let mut refused = 0;
     let from_cli = std::thread::scope(|scope| {
-        let cli_writer = scope.spawn(|| {
+        let (desktop_committed, confirmed_desktop) = mpsc::channel();
+        let (cli_committed, confirmed_cli) = mpsc::channel();
+        let workspace = &workspace;
+        let wait = Duration::from_secs(30);
+        let cli_writer = scope.spawn(move || {
+            confirmed_desktop.recv_timeout(wait).unwrap();
             let mut saved = Vec::new();
             let mut attempt = 0;
             while saved.len() < CLI_SAVES {
@@ -143,6 +149,10 @@ fn the_desktop_and_the_cli_never_overwrite_each_other_unseen() {
                 let output = workspace.cli_save(&name);
                 if output.status.success() {
                     saved.push(name);
+                    if saved.len() == 1 {
+                        cli_committed.send(()).unwrap();
+                        confirmed_desktop.recv_timeout(wait).unwrap();
+                    }
                 } else {
                     assert_eq!(output.status.code(), Some(6), "{output:?}");
                 }
@@ -159,6 +169,12 @@ fn the_desktop_and_the_cli_never_overwrite_each_other_unseen() {
                 Ok(saved) => {
                     assert_eq!(saved.warning, None);
                     from_desktop.push((name, reviewed.digest));
+                    if from_desktop.len() <= 2 {
+                        desktop_committed.send(()).unwrap();
+                    }
+                    if from_desktop.len() == 1 {
+                        confirmed_cli.recv_timeout(wait).unwrap();
+                    }
                     std::thread::sleep(Duration::from_millis(10));
                 }
                 Err(SaveError::Locked { .. } | SaveError::ChangedOnDisk { .. }) => refused += 1,

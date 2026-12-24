@@ -13,6 +13,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 memchr = "2"
 flate2 = "=1.1.11"
+lz4_flex = { version = "=0.14.2", default-features = false, features = ["std", "safe-decode"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

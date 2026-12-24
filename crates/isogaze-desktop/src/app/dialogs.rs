@@ -1,6 +1,10 @@
 use super::chrome::ui_control;
 use super::*;
-use crate::design::{ControlKind, Metrics, display_shortcut, field_label};
+use crate::design::{
+    ControlKind, Icon, Metrics, Palette, display_shortcut, emphasis_label, field_label, focus_ring,
+    icon_button,
+};
+use crate::native_open::{file_display_parts, is_project_file, opened_age_label};
 
 impl DesktopApp {
     pub(super) fn show_modals(&mut self, ctx: &egui::Context) {
@@ -16,19 +20,36 @@ impl DesktopApp {
             let mut trigger_native = false;
 
             egui::Window::new("Open Dataset")
-                .open(&mut open)
+                .title_bar(false)
                 .collapsible(false)
                 .resizable(true)
-                .default_width(520.0)
+                .default_width(500.0)
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .show(ctx, |ui| {
-                    ui.label("Drop a supported dataset (.vtu, .pvd, .vtm, .foam, .vtkhdf, .e) onto the window, pick via OS dialog, or enter a path:");
                     ui.horizontal(|ui| {
-                        let lbl = field_label(ui, "Path:", egui::vec2(52.0, Metrics::CONTROL));
+                        emphasis_label(ui, "Open", Metrics::SECTION);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if icon_button(ui, Icon::Close, "Close", colors, false).clicked() {
+                                open = false;
+                            }
+                        });
+                    });
+                    ui.separator();
+                    ui.label(
+                        egui::RichText::new(
+                            "Open a project or simulation result (VTK, OpenFOAM, Exodus, VTKHDF, CalculiX, or JSON), or drop a file on the window.",
+                        )
+                        .small()
+                        .color(colors.secondary),
+                    );
+                    ui.add_space(Metrics::UNIT);
+                    ui.horizontal(|ui| {
+                        let lbl = field_label(ui, "Path", egui::vec2(40.0, Metrics::CONTROL));
                         let resp = ui
                             .add(
                                 egui::TextEdit::singleline(&mut self.open_path_input)
-                                    .desired_width(320.0),
+                                    .desired_width(292.0)
+                                    .hint_text("Enter a file path…"),
                             )
                             .labelled_by(lbl.id);
                         ctx.accesskit_node_builder(resp.id, |node| {
@@ -40,12 +61,13 @@ impl DesktopApp {
                         }
                         let enter_submit =
                             resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                        if (ui_control(ui, "Open", ControlKind::Primary, true).clicked() || enter_submit)
+                        if (ui_control(ui, "Open", ControlKind::Primary, true).clicked()
+                            || enter_submit)
                             && !self.open_path_input.trim().is_empty()
                         {
                             submit_path = Some(PathBuf::from(self.open_path_input.trim()));
                         }
-                        if ui.button("OS Picker...").clicked() {
+                        if ui_control(ui, "Browse...", ControlKind::Secondary, true).clicked() {
                             trigger_native = true;
                         }
                     });
@@ -53,10 +75,13 @@ impl DesktopApp {
                     if !self.open_path_input.trim().is_empty() {
                         match classify_source_path(Path::new(self.open_path_input.trim())) {
                             Ok(kind) => {
-                                ui.colored_label(
-                                    colors.pass,
-                                    format!("Detected: {}", kind.label()),
-                                );
+                                let role = if is_project_file(Path::new(self.open_path_input.trim()))
+                                {
+                                    "Project"
+                                } else {
+                                    kind.label()
+                                };
+                                ui.colored_label(colors.pass, role);
                             }
                             Err(err) => {
                                 ui.colored_label(colors.fault, err);
@@ -64,42 +89,81 @@ impl DesktopApp {
                         }
                     }
 
-                    if !self.bundled_fixtures.is_empty() {
+                    let recent_entries = self.recent_sources.entries_with_times();
+                    if !recent_entries.is_empty() {
                         ui.separator();
-                        ui.strong("Workspace fixtures");
-                        egui::ScrollArea::vertical().id_salt("open_workspace_fixtures").max_height(145.0).show(ui, |ui| {
-                        for path in &self.bundled_fixtures {
-                            if ui.add(egui::Button::new(path.display().to_string()).frame(false).wrap()).clicked() {
-                                submit_path = Some(path.clone());
-                            }
-                        }
-                        });
-                    }
-
-                    if !self.recent_sources.entries().is_empty() {
-                        ui.separator();
-                        ui.strong("Recent Sources");
-                        for path in self.recent_sources.entries() {
-                            ui.horizontal(|ui| {
-                                let exists = !self.watching.is_missing(path);
-                                if exists {
-                                    if ui.add(egui::Button::new(path.display().to_string()).frame(false).wrap()).clicked() {
-                                        submit_path = Some(path.clone());
-                                    }
-                                } else {
-                                    ui.colored_label(
-                                        colors.fault,
-                                        format!("Missing: {}", path.display()),
-                                    );
-                                    if ui.button("Locate...").clicked() {
-                                        trigger_native = true;
-                                    }
-                                    if ui.button("Remove").clicked() {
-                                        remove_recent = Some(path.clone());
+                        emphasis_label(ui, "Recent", Metrics::BODY);
+                        ui.add_space(Metrics::UNIT);
+                        egui::ScrollArea::vertical()
+                            .id_salt("open_recent_sources")
+                            .max_height(180.0)
+                            .show(ui, |ui| {
+                                for (path, opened_at_ms) in recent_entries {
+                                    let exists = !self.watching.is_missing(path);
+                                    if exists {
+                                        let age = opened_age_label(opened_at_ms);
+                                        if open_file_row(ui, path, Some(&age), colors).clicked() {
+                                            submit_path = Some(path.clone());
+                                        }
+                                    } else {
+                                        let (name, folder) = file_display_parts(path);
+                                        ui.horizontal(|ui| {
+                                            ui.colored_label(colors.fault, format!("{name} · Missing"))
+                                                .on_hover_text(path.display().to_string());
+                                            if !folder.is_empty() {
+                                                ui.label(
+                                                    egui::RichText::new(folder)
+                                                        .small()
+                                                        .color(colors.secondary),
+                                                );
+                                            }
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    if ui_control(
+                                                        ui,
+                                                        "Remove",
+                                                        ControlKind::Quiet,
+                                                        true,
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        remove_recent = Some(path.clone());
+                                                    }
+                                                    if ui_control(
+                                                        ui,
+                                                        "Find file...",
+                                                        ControlKind::Secondary,
+                                                        true,
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        trigger_native = true;
+                                                    }
+                                                },
+                                            );
+                                        });
                                     }
                                 }
                             });
-                        }
+                    }
+
+                    if cfg!(debug_assertions) && !self.bundled_fixtures.is_empty() {
+                        ui.separator();
+                        egui::CollapsingHeader::new("Sample files (dev)")
+                            .id_salt("open_dev_samples")
+                            .show(ui, |ui| {
+                                egui::ScrollArea::vertical()
+                                    .id_salt("open_workspace_fixtures")
+                                    .max_height(145.0)
+                                    .show(ui, |ui| {
+                                        for path in &self.bundled_fixtures {
+                                            if open_file_row(ui, path, None, colors).clicked() {
+                                                submit_path = Some(path.clone());
+                                            }
+                                        }
+                                    });
+                            });
                     }
                 });
 
@@ -211,5 +275,111 @@ impl DesktopApp {
                 self.restore_modal_focus(ctx);
             }
         }
+    }
+}
+
+fn open_file_row(
+    ui: &mut egui::Ui,
+    path: &Path,
+    opened_age: Option<&str>,
+    colors: Palette,
+) -> egui::Response {
+    let (name, folder) = file_display_parts(path);
+    let role = if is_project_file(path) {
+        "Project"
+    } else {
+        "Result"
+    };
+    let avail_w = ui.available_width().max(200.0);
+    let height = if folder.is_empty() { 28.0 } else { 42.0 };
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(avail_w, height), egui::Sense::click());
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::Button,
+            ui.is_enabled(),
+            path.display().to_string(),
+        )
+    });
+    if resp.is_pointer_button_down_on() {
+        ui.painter()
+            .rect_filled(rect, Metrics::CORNER, colors.pressed);
+    } else if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, Metrics::CORNER, colors.hover);
+    }
+    let body_font = egui::TextStyle::Body.resolve(ui.style());
+    let small_font = egui::TextStyle::Small.resolve(ui.style());
+    let age_text = opened_age.filter(|s| !s.is_empty());
+    let right_text = match age_text {
+        Some(age) => format!("{role} · {age}"),
+        None => role.to_owned(),
+    };
+    let right_galley =
+        ui.painter()
+            .layout_no_wrap(right_text, small_font.clone(), colors.secondary);
+    let top_y = if folder.is_empty() {
+        rect.center().y - 7.0
+    } else {
+        rect.top() + 5.0
+    };
+    let name_max_w = (rect.width() - right_galley.size().x - 24.0).max(60.0);
+    let name_rect = egui::Rect::from_min_size(
+        egui::pos2(rect.left() + 8.0, top_y),
+        egui::vec2(name_max_w, 18.0),
+    );
+    ui.painter_at(name_rect).text(
+        name_rect.min,
+        egui::Align2::LEFT_TOP,
+        &name,
+        body_font,
+        colors.ink,
+    );
+    ui.painter().galley(
+        egui::pos2(rect.right() - 8.0 - right_galley.size().x, top_y + 2.0),
+        right_galley,
+        colors.secondary,
+    );
+    if !folder.is_empty() {
+        let folder_rect = egui::Rect::from_min_size(
+            egui::pos2(rect.left() + 8.0, top_y + 18.0),
+            egui::vec2((rect.width() - 16.0).max(40.0), 16.0),
+        );
+        ui.painter_at(folder_rect).text(
+            folder_rect.min,
+            egui::Align2::LEFT_TOP,
+            &folder,
+            small_font,
+            colors.secondary,
+        );
+    }
+    focus_ring(ui, &resp, colors);
+    resp.clone().on_hover_text(path.display().to_string());
+    resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_file_row_exposes_a_named_button() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            open_file_row(
+                ui,
+                Path::new("/runs/baseline/channel.vtu"),
+                None,
+                crate::design::Theme::Light.palette(),
+            );
+        });
+        output.textures_delta.clear();
+        let tree = output.platform_output.accesskit_update.unwrap();
+        assert!(tree.nodes.iter().any(|(_, node)| {
+            node.role() == egui::accesskit::Role::Button
+                && node.label().is_some_and(|label| {
+                    label.contains("channel.vtu") && label.contains("baseline")
+                })
+        }));
     }
 }

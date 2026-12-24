@@ -1,9 +1,15 @@
-use std::sync::{Arc, Weak};
+use std::sync::{
+    Arc, Weak,
+    mpsc::{Receiver, channel},
+};
 
 use isogaze_core::{Association, Dataset, Field, flow::BoundaryFlow};
 
 use super::wording;
+use crate::native_open::SourceKind;
 use crate::render::{Camera, VectorDisplay, field_unit};
+
+const SUMMARIZED_AT_ONCE: usize = 100_000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct KeyAnswer {
@@ -11,7 +17,7 @@ pub(crate) struct KeyAnswer {
     pub(crate) value_text: String,
     pub(crate) exact_tooltip: String,
     pub(crate) location: Option<[f64; 3]>,
-    pub(crate) field_binding: (Association, String),
+    pub(crate) field_binding: Option<(Association, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -120,6 +126,26 @@ fn tuple_scalar(field: &Field, index: usize, display: VectorDisplay) -> Option<f
     }
 }
 
+fn find_field_preferring_cell<'a>(
+    dataset: &'a Dataset,
+    patterns: &[&str],
+    components: Option<usize>,
+) -> Option<&'a Field> {
+    for pattern in patterns {
+        if let Some(found) = dataset.fields.iter().find(|f| {
+            f.association == Association::Cell
+                && {
+                    let lower = f.name.to_ascii_lowercase();
+                    lower == *pattern || lower.contains(pattern)
+                }
+                && components.is_none_or(|c| f.components == c)
+        }) {
+            return Some(found);
+        }
+    }
+    find_field(dataset, patterns, components)
+}
+
 fn find_field<'a>(
     dataset: &'a Dataset,
     patterns: &[&str],
@@ -135,6 +161,56 @@ fn find_field<'a>(
         }
     }
     None
+}
+
+fn exact_field<'a>(
+    dataset: &'a Dataset,
+    names: &[&str],
+    components: &[usize],
+) -> Option<&'a Field> {
+    dataset
+        .fields
+        .iter()
+        .filter_map(|field| {
+            if !components.contains(&field.components) {
+                return None;
+            }
+            let normalized: String = field
+                .name
+                .chars()
+                .filter(|c| !c.is_whitespace() && *c != '_')
+                .map(|c| c.to_ascii_lowercase())
+                .collect();
+            let rank = names.iter().position(|name| *name == normalized)?;
+            Some((rank, field.association != Association::Cell, field))
+        })
+        .min_by_key(|(rank, point, _)| (*rank, *point))
+        .map(|(_, _, field)| field)
+}
+
+fn maximum_answer(dataset: &Dataset, field: &Field, label: String) -> Option<KeyAnswer> {
+    let ext = field_extremes(dataset, field, VectorDisplay::Magnitude)?;
+    let unit = field_unit(&field.name);
+    let mut exact_tooltip = format!(
+        "{}: {}",
+        field.name,
+        wording::format_exact_with_unit(ext.max, unit),
+    );
+    if unit.is_none() {
+        exact_tooltip.push_str("\nThe file does not give units.");
+        if ext.max_pos.is_some() {
+            exact_tooltip.push_str(" Click to locate the maximum.");
+        }
+    } else {
+        exact_tooltip.push_str(&coord_tooltip(ext.max_pos));
+    }
+    Some(KeyAnswer {
+        label,
+        value_text: wording::format_with_unit(ext.max, unit),
+        exact_tooltip,
+        location: ext.max_pos,
+        field_binding: Some((field.association, field.name.clone())),
+    })
 }
 
 fn coord_tooltip(pos: Option<[f64; 3]>) -> String {
@@ -154,25 +230,57 @@ pub(super) struct AnswersCache {
     dataset: Weak<Dataset>,
     field: Option<(Association, String)>,
     boundary: Option<BoundaryFlow>,
+    source: Option<SourceKind>,
     answers: Arc<[KeyAnswer]>,
+    pending: Option<Receiver<Vec<KeyAnswer>>>,
 }
 
 impl AnswersCache {
+    pub(super) fn is_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
     pub(super) fn answers(
         &mut self,
         dataset: &Arc<Dataset>,
         field: Option<&(Association, String)>,
         boundary: Option<&BoundaryFlow>,
+        source: Option<SourceKind>,
     ) -> Arc<[KeyAnswer]> {
         let identity = Arc::downgrade(dataset);
         if !self.dataset.ptr_eq(&identity)
             || self.field.as_ref() != field
             || self.boundary.as_ref() != boundary
+            || self.source != source
         {
-            self.answers = summarize_dataset(dataset, field, boundary).into();
+            if dataset.points.len().max(dataset.cells.types.len()) > SUMMARIZED_AT_ONCE {
+                let (sender, receiver) = channel();
+                let (dataset, field) = (Arc::clone(dataset), field.cloned());
+                let boundary = boundary.cloned();
+                std::thread::spawn(move || {
+                    let _ = sender.send(summarize_dataset(
+                        &dataset,
+                        field.as_ref(),
+                        boundary.as_ref(),
+                        source,
+                    ));
+                });
+                self.answers = Arc::default();
+                self.pending = Some(receiver);
+            } else {
+                self.answers = summarize_dataset(dataset, field, boundary, source).into();
+                self.pending = None;
+            }
             self.dataset = identity;
             self.field = field.cloned();
             self.boundary = boundary.cloned();
+            self.source = source;
+        }
+        if let Some(pending) = &self.pending
+            && let Ok(answers) = pending.try_recv()
+        {
+            self.answers = answers.into();
+            self.pending = None;
         }
         Arc::clone(&self.answers)
     }
@@ -188,25 +296,46 @@ pub(crate) fn summarize_dataset(
     dataset: &Dataset,
     active_field: Option<&(Association, String)>,
     boundary_flow: Option<&isogaze_core::flow::BoundaryFlow>,
+    source: Option<SourceKind>,
 ) -> Vec<KeyAnswer> {
     let mut answers = Vec::new();
 
-    if let Some(speed) = find_field(dataset, &["speed", "mag(u)"], Some(1))
-        .or_else(|| find_field(dataset, &["velocity"], Some(3)))
+    if let Some(speed) = find_field_preferring_cell(dataset, &["speed", "mag(u)"], Some(1))
+        .or_else(|| find_field_preferring_cell(dataset, &["velocity"], Some(3)))
         && let Some(unit) = field_unit(&speed.name)
         && let Some(ext) = field_extremes(dataset, speed, VectorDisplay::Magnitude)
     {
-        answers.push(KeyAnswer {
-            label: "Highest speed".to_owned(),
-            value_text: wording::format_with_unit(ext.max, Some(unit)),
-            exact_tooltip: format!(
+        let other_note = if speed.association == Association::Cell {
+            dataset
+                .field(Association::Point, &speed.name)
+                .and_then(|point_field| {
+                    field_extremes(dataset, point_field, VectorDisplay::Magnitude)
+                })
+                .map(|point_ext| {
+                    format!(
+                        "Highest of the cell values, as solved ({}). Averaged at the points: {}.",
+                        wording::format_exact_with_unit(ext.max, Some(unit)),
+                        wording::format_with_unit(point_ext.max, Some(unit)),
+                    )
+                })
+        } else {
+            None
+        };
+        let exact_tooltip = match other_note {
+            Some(note) => format!("{note}{}", coord_tooltip(ext.max_pos)),
+            None => format!(
                 "{}: {}{}",
-                wording::field_display_name(&speed.name),
+                wording::field_display_label(dataset, speed.association, &speed.name),
                 wording::format_exact_with_unit(ext.max, Some(unit)),
                 coord_tooltip(ext.max_pos),
             ),
+        };
+        answers.push(KeyAnswer {
+            label: "Highest speed".to_owned(),
+            value_text: wording::format_with_unit(ext.max, Some(unit)),
+            exact_tooltip,
             location: ext.max_pos,
-            field_binding: (speed.association, speed.name.clone()),
+            field_binding: Some((speed.association, speed.name.clone())),
         });
     }
 
@@ -218,7 +347,7 @@ pub(crate) fn summarize_dataset(
             value_text,
             exact_tooltip,
             location: None,
-            field_binding,
+            field_binding: Some(field_binding),
         };
         answers.push(row(
             "Pressure drop",
@@ -293,7 +422,7 @@ pub(crate) fn summarize_dataset(
                     coord_tooltip(ext.max_pos),
                 ),
                 location: ext.max_pos,
-                field_binding: (pressure.association, pressure.name.clone()),
+                field_binding: Some((pressure.association, pressure.name.clone())),
             });
         } else {
             answers.push(KeyAnswer {
@@ -301,45 +430,82 @@ pub(crate) fn summarize_dataset(
                 value_text: wording::format_with_unit(ext.max, Some(unit)),
                 exact_tooltip: wording::format_exact_with_unit(ext.max, Some(unit)),
                 location: ext.max_pos,
-                field_binding: (pressure.association, pressure.name.clone()),
+                field_binding: Some((pressure.association, pressure.name.clone())),
             });
         }
     }
 
-    if let Some(stress) = find_field(dataset, &["von_mises", "stress"], Some(1))
-        && let Some(unit) = field_unit(&stress.name)
-        && let Some(ext) = field_extremes(dataset, stress, VectorDisplay::Magnitude)
+    let stress = exact_field(
+        dataset,
+        &[
+            "stressvonmises",
+            "vonmisesstresspa",
+            "vonmisespa",
+            "vonmises",
+            "smises",
+            "stresspa",
+            "stress",
+        ],
+        &[1],
+    );
+    if let Some(stress) = stress
+        && let Some(answer) = maximum_answer(dataset, stress, "Highest stress".into())
     {
-        answers.push(KeyAnswer {
-            label: "Highest stress".to_owned(),
-            value_text: wording::format_with_unit(ext.max, Some(unit)),
-            exact_tooltip: format!(
-                "{}: {}{}",
-                wording::field_display_name(&stress.name),
-                wording::format_exact_with_unit(ext.max, Some(unit)),
-                coord_tooltip(ext.max_pos),
-            ),
-            location: ext.max_pos,
-            field_binding: (stress.association, stress.name.clone()),
-        });
+        answers.push(answer);
     }
 
-    if let Some(disp) = find_field(dataset, &["displacement"], None)
-        && let Some(unit) = field_unit(&disp.name)
-        && let Some(ext) = field_extremes(dataset, disp, VectorDisplay::Magnitude)
-    {
+    let has_flow = boundary_flow.is_some()
+        || source == Some(SourceKind::OpenFoam)
+        || exact_field(
+            dataset,
+            &[
+                "p",
+                "prgh",
+                "pressure",
+                "pressurepa",
+                "velocity",
+                "velocityms",
+                "ums",
+                "speed",
+                "speedms",
+                "mag(u)",
+            ],
+            &[1, 2, 3],
+        )
+        .is_some();
+    let movement = exact_field(
+        dataset,
+        &[
+            "dispmagnitude",
+            "displacementmagnitudem",
+            "displacementmagnitude",
+            "displacementm",
+            "displacement",
+            "disp",
+        ],
+        &[1, 2, 3],
+    )
+    .or_else(|| {
+        (stress.is_some() && !has_flow)
+            .then_some(())
+            .and_then(|()| exact_field(dataset, &["u"], &[2, 3]))
+            .filter(|field| field.association == Association::Point)
+    });
+    if let Some(mode) = dataset.mode_shape {
+        let frequency = mode
+            .frequency
+            .map_or_else(String::new, |frequency| format!("Frequency {frequency}"));
         answers.push(KeyAnswer {
-            label: "Max movement".to_owned(),
-            value_text: wording::format_with_unit(ext.max, Some(unit)),
-            exact_tooltip: format!(
-                "{}: {}{}",
-                wording::field_display_name(&disp.name),
-                wording::format_exact_with_unit(ext.max, Some(unit)),
-                coord_tooltip(ext.max_pos),
-            ),
-            location: ext.max_pos,
-            field_binding: (disp.association, disp.name.clone()),
+            label: "Mode shape, size is relative".into(),
+            value_text: frequency,
+            exact_tooltip: format!("Mode {}. The file does not give units.", mode.number),
+            location: None,
+            field_binding: None,
         });
+    } else if let Some(disp) = movement
+        && let Some(answer) = maximum_answer(dataset, disp, "Max movement".into())
+    {
+        answers.push(answer);
     }
 
     if let Some(temp) = dataset.fields.iter().find(|f| {
@@ -362,28 +528,16 @@ pub(crate) fn summarize_dataset(
                 coord_tooltip(ext.max_pos),
             ),
             location: ext.max_pos,
-            field_binding: (temp.association, temp.name.clone()),
+            field_binding: Some((temp.association, temp.name.clone())),
         });
     }
 
     if answers.is_empty()
         && let Some((assoc, name)) = active_field
         && let Some(field) = dataset.field(*assoc, name)
-        && let Some(unit) = field_unit(&field.name)
-        && let Some(ext) = field_extremes(dataset, field, VectorDisplay::Magnitude)
+        && let Some(answer) = maximum_answer(dataset, field, format!("Highest {}", field.name))
     {
-        answers.push(KeyAnswer {
-            label: format!("Highest {}", wording::field_display_name(&field.name)),
-            value_text: wording::format_with_unit(ext.max, Some(unit)),
-            exact_tooltip: format!(
-                "Min: {}\nMax: {}{}",
-                wording::format_exact_with_unit(ext.min, Some(unit)),
-                wording::format_exact_with_unit(ext.max, Some(unit)),
-                coord_tooltip(ext.max_pos),
-            ),
-            location: ext.max_pos,
-            field_binding: (field.association, field.name.clone()),
-        });
+        answers.push(answer);
     }
 
     answers
@@ -420,7 +574,7 @@ impl super::DesktopApp {
         let Some(snapshot) = self.render_snapshot.as_ref() else {
             return;
         };
-        let Some(bounds) = crate::render::dataset_bounds(&snapshot.dataset) else {
+        let Some(bounds) = snapshot.bounds else {
             return;
         };
         let rel = [
@@ -486,6 +640,300 @@ mod review_tests {
     use crate::app::{inside::tests::opened, tests::wait_desktop_idle};
     use eframe::egui;
 
+    fn result_fixture(path: &str) -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures")
+            .join(path)
+    }
+
+    fn assert_result(answer: &KeyAnswer, label: &str, value: &str) {
+        assert_eq!(answer.label, label);
+        assert_eq!(answer.value_text, value);
+        assert!(
+            answer
+                .exact_tooltip
+                .contains("The file does not give units.")
+        );
+    }
+
+    #[test]
+    fn static_frd_reports_stress_and_movement() {
+        for name in ["curved-static.frd", "curved-static-binary.frd"] {
+            let file = result_fixture(&format!("frd/quadratic/{name}"));
+            let frames = isogaze_core::formats::read_frd_frames(&file, 1).unwrap();
+            let answers = summarize_dataset(&frames[0].dataset, None, None, None);
+            assert_eq!(answers.len(), 2);
+            assert_result(&answers[0], "Highest stress", "33.5");
+            assert_result(&answers[1], "Max movement", "2.213e-4");
+        }
+    }
+
+    #[test]
+    fn a_unit_in_a_field_name_is_shown_for_every_source() {
+        let mut dataset = isogaze_core::vtk_xml::parse_vtu_ascii(
+            include_str!("../../../../fixtures/phase-02/f-cube.vtu"),
+            1,
+        )
+        .unwrap();
+        let points = dataset.points.len();
+        let field = |name: &str, components: usize, value: f64| Field {
+            name: name.into(),
+            association: Association::Point,
+            components,
+            values: isogaze_core::NumericBuffer::F64(vec![value; points * components].into()),
+        };
+        dataset.fields = vec![
+            field("von_mises_pa", 1, 3.35e7),
+            field("displacement_m", 3, 0.001),
+        ]
+        .into();
+        for source in [
+            None,
+            Some(SourceKind::VtuAscii),
+            Some(SourceKind::SolverResult),
+        ] {
+            let answers = summarize_dataset(&dataset, None, None, source);
+            for (answer, label, unit) in [
+                (&answers[0], "Highest stress", " Pa"),
+                (&answers[1], "Max movement", " m"),
+            ] {
+                assert_eq!(answer.label, label);
+                assert!(answer.value_text.ends_with(unit), "{}", answer.value_text);
+                assert!(!answer.exact_tooltip.contains("does not give units"));
+            }
+        }
+    }
+
+    #[test]
+    fn static_frd_answers_change_with_each_result_step() {
+        for name in ["tetra-ascii.frd", "tetra-binary.frd"] {
+            let file = result_fixture(&format!("frd/{name}"));
+            let frames = isogaze_core::formats::read_frd_frames(&file, 1).unwrap();
+            assert_eq!(frames.len(), 2);
+            let mut cache = AnswersCache::default();
+            for (frame, (stress, movement)) in frames.iter().zip([("4", "0.005"), ("8", "0.01")]) {
+                let answers = cache.answers(&frame.dataset, None, None, None);
+                assert_eq!(answers.len(), 2);
+                assert_result(&answers[0], "Highest stress", stress);
+                assert_result(&answers[1], "Max movement", movement);
+            }
+        }
+    }
+
+    #[test]
+    fn key_results_follow_the_displayed_frd_step_in_the_window() {
+        let mut app = opened("../frd/tetra-ascii.frd");
+        let context = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut paint = |app: &mut crate::app::DesktopApp| {
+            let screen = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 800.0),
+                )),
+                ..Default::default()
+            };
+            context.run_ui(screen, |ui| eframe::App::ui(app, ui, &mut frame))
+        };
+        let first = Arc::clone(&app.time.series().unwrap().frames[0].dataset);
+        let second = Arc::clone(&app.time.series().unwrap().frames[1].dataset);
+        paint(&mut app).textures_delta.clear();
+        assert!(
+            app.key_answers_cache
+                .dataset
+                .ptr_eq(&Arc::downgrade(&first))
+        );
+
+        let (index, time, request) = app.time.request_index(1).unwrap();
+        app.seek_to_time_frame(index, time, request, std::time::Duration::ZERO);
+        wait_desktop_idle(&mut app, 20);
+        paint(&mut app).textures_delta.clear();
+        assert!(
+            app.key_answers_cache
+                .dataset
+                .ptr_eq(&Arc::downgrade(&second))
+        );
+        assert_result(&app.key_answers_cache.answers[0], "Highest stress", "8");
+        assert_result(&app.key_answers_cache.answers[1], "Max movement", "0.01");
+    }
+
+    #[test]
+    fn real_frd_modes_report_their_own_frequency_and_have_no_absolute_movement() {
+        let file = result_fixture("frd/quadratic/curved-modal.frd");
+        let frames = isogaze_core::formats::read_frd_frames(&file, 1).unwrap();
+        assert_eq!(frames.len(), 3);
+        for (frame, frequency) in frames
+            .iter()
+            .zip(["410403.1549", "539119.4498", "568926.4009"])
+        {
+            let active = (Association::Point, "DISP magnitude".into());
+            let answers = summarize_dataset(&frame.dataset, Some(&active), None, None);
+            assert_eq!(answers.len(), 1);
+            assert_result(
+                &answers[0],
+                "Mode shape, size is relative",
+                &format!("Frequency {frequency}"),
+            );
+            assert!(answers[0].field_binding.is_none());
+        }
+    }
+
+    #[test]
+    fn exact_stress_and_displacement_aliases_include_structural_u() {
+        let app = opened("f-cube.vtu");
+        let mut mesh = app.active_dataset.as_deref().unwrap().clone();
+        for (stress, movement) in [
+            ("von Mises", "DISP"),
+            ("vonMises", "Displacement"),
+            ("S_Mises", "U"),
+            ("SMises", "displacement_Magnitude"),
+        ] {
+            mesh.fields = vec![
+                Field {
+                    name: stress.into(),
+                    association: Association::Cell,
+                    components: 1,
+                    values: isogaze_core::NumericBuffer::F64(
+                        vec![42.0; mesh.cells.types.len()].into(),
+                    ),
+                },
+                Field {
+                    name: movement.into(),
+                    association: Association::Point,
+                    components: 3,
+                    values: isogaze_core::NumericBuffer::F64(
+                        [3.0, 4.0, 0.0].repeat(mesh.points.len()).into(),
+                    ),
+                },
+            ]
+            .into();
+            let answers = summarize_dataset(&mesh, None, None, None);
+            assert_eq!(answers.len(), 2);
+            assert_result(&answers[0], "Highest stress", "42");
+            assert_result(&answers[1], "Max movement", "5");
+        }
+    }
+
+    #[test]
+    fn shear_strain_and_ambiguous_u_keep_their_field_names() {
+        let app = opened("f-cube.vtu");
+        let mut mesh = app.active_dataset.as_deref().unwrap().clone();
+        for (name, components, sample) in [
+            ("Von Mises Strain", 1, &[7.0][..]),
+            ("stress_xy", 1, &[7.0][..]),
+            ("U", 3, &[2.0, 3.0, 6.0][..]),
+            ("Velocity_U", 3, &[2.0, 3.0, 6.0][..]),
+        ] {
+            mesh.fields = vec![Field {
+                name: name.into(),
+                association: Association::Point,
+                components,
+                values: isogaze_core::NumericBuffer::F64(sample.repeat(mesh.points.len()).into()),
+            }]
+            .into();
+            let active = (Association::Point, name.into());
+            let answers = summarize_dataset(&mesh, Some(&active), None, None);
+            assert_eq!(answers.len(), 1);
+            assert_result(&answers[0], &format!("Highest {name}"), "7");
+        }
+    }
+
+    #[test]
+    fn vtk_and_gmsh_read_named_fields_used_in_key_results() {
+        use isogaze_core::formats::{Format, read_mesh_bytes};
+
+        let vtk = br#"<?xml version="1.0"?>
+<VTKFile type="UnstructuredGrid" version="1.0" byte_order="LittleEndian"><UnstructuredGrid>
+<Piece NumberOfPoints="3" NumberOfCells="1">
+<PointData><DataArray type="Float64" Name="Displacement" NumberOfComponents="3" format="ascii">3 4 0 0 0 0 0 0 1</DataArray></PointData>
+<CellData><DataArray type="Float64" Name="Von Mises" format="ascii">42</DataArray></CellData>
+<Points><DataArray type="Float64" NumberOfComponents="3" format="ascii">0 0 0 1 0 0 0 1 0</DataArray></Points>
+<Cells><DataArray type="Int64" Name="connectivity" format="ascii">0 1 2</DataArray>
+<DataArray type="Int64" Name="offsets" format="ascii">3</DataArray>
+<DataArray type="UInt8" Name="types" format="ascii">5</DataArray></Cells>
+</Piece></UnstructuredGrid></VTKFile>"#;
+        let gmsh = br#"$MeshFormat
+2.2 0 8
+$EndMeshFormat
+$Nodes
+3
+3 0 0 0
+8 1 0 0
+16 0 1 0
+$EndNodes
+$Elements
+1
+20 2 0 3 8 16
+$EndElements
+$NodeData
+1
+"U"
+1
+0.0
+3
+0
+3
+3
+16 0 0 1
+3 3 4 0
+8 0 0 0
+$EndNodeData
+$ElementData
+1
+"S_Mises"
+1
+0.0
+3
+0
+1
+1
+20 42
+$EndElementData
+$ElementData
+1
+"S_Mises"
+1
+1.0
+3
+1
+1
+1
+20 420
+$EndElementData
+"#;
+        for (format, contents) in [
+            (Format::Vtu, vtk.as_slice()),
+            (Format::Msh, gmsh.as_slice()),
+        ] {
+            let dataset = read_mesh_bytes(contents, format, 1).unwrap();
+            let answers = summarize_dataset(&dataset, None, None, None);
+            assert_eq!(answers.len(), 2, "{format:?}");
+            assert_result(&answers[0], "Highest stress", "42");
+            assert_result(&answers[1], "Max movement", "5");
+        }
+    }
+
+    #[test]
+    fn exodus_import_reports_stress_and_displacement() {
+        if std::env::var_os("ISOGAZE_VTK_PYTHON").is_none() {
+            isogaze_test_support::skip("the Exodus Key results test: set ISOGAZE_VTK_PYTHON");
+            return;
+        }
+        let mut app = opened("../phase-04/tetra-stress.e");
+        app.wait_for_the_picture();
+        assert_eq!(
+            app.source_kind,
+            Some(SourceKind::Exodus),
+            "{:?}",
+            app.status_banner
+        );
+        let dataset = app.active_dataset.as_deref().unwrap();
+        let answers = summarize_dataset(dataset, None, None, app.source_kind);
+        assert_eq!(answers.len(), 2);
+        assert_result(&answers[0], "Highest stress", "42");
+        assert_result(&answers[1], "Max movement", "5");
+    }
+
     #[test]
     fn review_5_a_marker_clears_when_the_displayed_dataset_changes() {
         let mut app = opened("f-cube.vtu");
@@ -528,8 +976,12 @@ mod review_tests {
         let balance =
             isogaze_core::flow::boundary_flow(opening("inlet", 0.01), opening("outlet", -0.01))
                 .unwrap();
-        let answers =
-            summarize_dataset(app.active_dataset.as_deref().unwrap(), None, Some(&balance));
+        let answers = summarize_dataset(
+            app.active_dataset.as_deref().unwrap(),
+            None,
+            Some(&balance),
+            None,
+        );
         let inlet = answers
             .iter()
             .find(|answer| answer.label == "Flow in")
@@ -560,7 +1012,7 @@ mod review_tests {
                 values: isogaze_core::NumericBuffer::F64(stress.repeat(mesh.points.len()).into()),
             });
             mesh.fields = fields.into();
-            let answers = summarize_dataset(&mesh, None, None);
+            let answers = summarize_dataset(&mesh, None, None, None);
             assert!(
                 answers
                     .iter()
@@ -574,21 +1026,21 @@ mod review_tests {
         let app = opened("f-cube.vtu");
         let mesh = app.active_dataset.as_ref().unwrap();
         let mut cache = AnswersCache::default();
-        let first = cache.answers(mesh, None, None);
+        let first = cache.answers(mesh, None, None, None);
         assert!(std::sync::Arc::ptr_eq(
             &first,
-            &cache.answers(mesh, None, None)
+            &cache.answers(mesh, None, None, None)
         ));
         let next = std::sync::Arc::new(mesh.as_ref().clone());
         assert!(!std::sync::Arc::ptr_eq(
             &first,
-            &cache.answers(&next, None, None)
+            &cache.answers(&next, None, None, None)
         ));
         let field = (Association::Point, "pressure".to_owned());
-        let old = cache.answers(&next, None, None);
+        let old = cache.answers(&next, None, None, None);
         assert!(!std::sync::Arc::ptr_eq(
             &old,
-            &cache.answers(&next, Some(&field), None)
+            &cache.answers(&next, Some(&field), None, None)
         ));
         let opening = |name: &str, flow| isogaze_core::flow::FlowOpening {
             name: name.into(),
@@ -599,10 +1051,10 @@ mod review_tests {
         let balance =
             isogaze_core::flow::boundary_flow(opening("inlet", -0.01), opening("outlet", 0.01))
                 .unwrap();
-        let old = cache.answers(&next, Some(&field), None);
+        let old = cache.answers(&next, Some(&field), None, None);
         assert!(!Arc::ptr_eq(
             &old,
-            &cache.answers(&next, Some(&field), Some(&balance))
+            &cache.answers(&next, Some(&field), Some(&balance), None)
         ));
     }
 
@@ -634,5 +1086,48 @@ mod review_tests {
                 .dataset
                 .ptr_eq(&Arc::downgrade(&model))
         );
+    }
+
+    #[test]
+    fn key_results_stay_fixed_when_coloring_switches_between_point_and_cell() {
+        let ds = Dataset {
+            pieces_of: None,
+            schema_version: 1,
+            source_generation: 1,
+            mode_shape: None,
+            points: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into(),
+            cells: isogaze_core::CellBlock {
+                types: vec![5].into(),
+                offsets: vec![3].into(),
+                connectivity: vec![0, 1, 2].into(),
+            },
+            fields: vec![
+                isogaze_core::Field {
+                    name: "speed_m_s".into(),
+                    association: Association::Point,
+                    components: 1,
+                    values: isogaze_core::NumericBuffer::F64(
+                        vec![6.68032e-5, 0.008, 0.0168229].into(),
+                    ),
+                },
+                isogaze_core::Field {
+                    name: "speed_m_s".into(),
+                    association: Association::Cell,
+                    components: 1,
+                    values: isogaze_core::NumericBuffer::F64(vec![0.0174956].into()),
+                },
+            ]
+            .into(),
+        };
+        let point_active = (Association::Point, "speed_m_s".to_owned());
+        let cell_active = (Association::Cell, "speed_m_s".to_owned());
+        let point_answers = summarize_dataset(&ds, Some(&point_active), None, None);
+        let cell_answers = summarize_dataset(&ds, Some(&cell_active), None, None);
+        assert_eq!(point_answers[0].label, "Highest speed");
+        assert_eq!(point_answers[0].value_text, "0.0175 m/s");
+        assert_eq!(cell_answers[0].label, "Highest speed");
+        assert_eq!(cell_answers[0].value_text, "0.0175 m/s");
+        assert!(point_answers[0].exact_tooltip.contains("cell values"));
+        assert!(point_answers[0].exact_tooltip.contains("0.01682 m/s"));
     }
 }

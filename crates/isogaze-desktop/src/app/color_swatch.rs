@@ -26,6 +26,7 @@ pub(crate) fn paint_colormap_bar(
     let domain = ColorDomain {
         range: [0.0, 1.0],
         log: false,
+        ends_hold: false,
         message: None,
     };
     let seg_w = rect.width() / SWATCH_SEGMENTS as f32;

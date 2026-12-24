@@ -27,6 +27,7 @@ use crate::render::{PickResult, RenderQuality};
 pub struct ExportRequest {
     pub history_csv: Option<PathBuf>,
     pub slice_csv: Option<PathBuf>,
+    pub slice_node: Option<NodeId>,
     pub history_svg: Option<PathBuf>,
     pub history_png: Option<PathBuf>,
     pub figure_spec: FigureSpec,

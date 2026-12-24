@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 import shutil
 import signal
@@ -70,6 +71,35 @@ class Scripting(unittest.TestCase):
                 "steps": [{"source": str(source), "filters": [{"id": 7, "input": 1, "kind": "surface"}]}],
             })
             self.assertEqual(results[0][0]["cells"], 6)
+
+    def test_slice_csv_uses_the_named_project_filter(self):
+        with Session(CLI) as session, tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "cube.vtu"
+            project = root / "case.json"
+            destination = root / "slice.csv"
+            filters = root / "filters.json"
+            shutil.copyfile(CUBE, source)
+            filters.write_text(json.dumps({
+                "removed": [3],
+                "nodes": [
+                    {"id": node, "input": 1, "kind": "slice", "field": "pressure",
+                     "normal": [0, 0, 1], "offset": offset}
+                    for node, offset in [(7, 0.25), (9, 0.75)]
+                ],
+            }), encoding="utf-8")
+            subprocess.run(
+                [CLI, "save-project", source, "--out", project, "--filters", filters],
+                capture_output=True,
+                check=True,
+            )
+            with self.assertRaisesRegex(IsogazeError, "multiple non-empty slices"):
+                session.export_slice_csv(project, destination)
+            self.assertFalse(destination.exists())
+            session.export_slice_csv(project, destination, slice_node=9)
+            rows = destination.read_text(encoding="utf-8").splitlines()[1:]
+            self.assertTrue(rows)
+            self.assertEqual({float(line.split(",")[5]) for line in rows}, {0.75})
 
     def test_schema_and_calculix_frame(self):
         with Session(CLI) as session:

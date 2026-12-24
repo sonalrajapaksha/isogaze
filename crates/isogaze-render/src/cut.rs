@@ -1,7 +1,14 @@
 use super::{
-    RenderEdge, RenderSegment, RenderSnapshot, RenderTri, SLICE_OUTLINE, mesh_edge, shaded_triangle,
+    RenderEdge, RenderSegment, RenderSnapshot, RenderTri, SLICE_OUTLINE,
+    mesh::{Coloring, Mesh, MeshRequest, PLAIN_COLOR},
+    mesh_edge, shaded_triangle,
 };
-use isogaze_core::{execution::ExecutionOutput, operators::SliceResult, publication::GraphOutputs};
+use isogaze_core::{
+    Dataset,
+    execution::{ExecutionOutput, Filtered},
+    operators::SliceResult,
+    publication::GraphOutputs,
+};
 use std::{collections::HashMap, sync::Arc};
 
 const RELATIVE_TOLERANCE: f32 = 1e-5;
@@ -177,7 +184,52 @@ impl RenderSnapshot {
         Arc::new(snapshot)
     }
 
-    fn cut_face(&self, slice: &SliceResult, opacity: u8) -> CutMesh {
+    fn curved_cut_face(&self, dataset: &Dataset, opacity: u8) -> Option<CutMesh> {
+        let pieces_of = dataset.pieces_of.as_ref()?;
+        let shown = self
+            .active_field
+            .as_ref()
+            .and_then(|(association, name)| dataset.field(*association, name));
+        let request = MeshRequest {
+            dataset,
+            origin: self.origin_f64,
+            stride: 1,
+            coloring: match shown {
+                Some(field) => Coloring::Field {
+                    field,
+                    display: self.vector_display,
+                    colors: &self.color_transfer,
+                    domain: self.color_transfer.domain_between_nodes(self.color_domain),
+                },
+                None => Coloring::Solid(PLAIN_COLOR),
+            },
+            opacity,
+            line_width: crate::ONE_PIXEL,
+            layer: 0,
+            cancellation: None,
+            rough_radius: None,
+        };
+        let Mesh {
+            vertices,
+            mut triangles,
+            edges,
+            ..
+        } = request.build();
+        for triangle in &mut triangles {
+            triangle.source_cell_id = u64::from(pieces_of[triangle.source_cell_id as usize]);
+        }
+        Some(CutMesh {
+            vertices,
+            triangles,
+            edges,
+        })
+    }
+
+    fn cut_face(&self, slice: &Filtered<SliceResult>, opacity: u8) -> CutMesh {
+        if let Some(face) = self.curved_cut_face(&slice.dataset, opacity) {
+            return face;
+        }
+        let domain = self.output_domain();
         let mut face = CutMesh::default();
         for polygon in &slice.polygons {
             let first = face.vertices.len() as u32;
@@ -192,7 +244,7 @@ impl RenderSnapshot {
                 polygon.values.iter().sum::<f64>() / polygon.values.len() as f64
             };
             let material = (
-                self.output_color(&slice.field_name, value, polygon.cell_index),
+                self.output_color((&slice.field_name, value), polygon.cell_index, domain),
                 polygon.cell_index as u64,
             );
             let corners = polygon.points.len() as u32;

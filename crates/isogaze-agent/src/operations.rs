@@ -16,7 +16,7 @@ use isogaze_core::{
     },
     export::{
         FigureSpec, OverwritePolicy, export_history_csv, export_history_png, export_history_svg,
-        export_slice_csv,
+        export_slice_csv_for_node, slice_for_export,
     },
     graph::{CancellationToken, GraphRevision, Node, NodeId, Operation},
     project::{LoadedProject, SourceKind},
@@ -28,7 +28,7 @@ use isogaze_core::{
     },
     vtk_stream::{DEFAULT_TILE_VALUES, FieldStats, stream_field_stats},
     vtk_xml::read_vtu_ascii_projected_reader,
-    workflow::{execute_workflow, open_source_admitted},
+    workflow::{execute_workflow, open_loaded_source_admitted},
 };
 use serde_json::{Value, json};
 
@@ -467,6 +467,14 @@ pub(crate) fn chain(
     Ok((json!(crate::ChainResult { steps }), generation))
 }
 
+fn approximation(limit: isogaze_core::operators::Approximation) -> crate::Approximation {
+    crate::Approximation {
+        parts_per_edge: limit.parts_per_edge,
+        largest_place_error: limit.largest_place_error,
+        largest_value_error: limit.largest_value_error,
+    }
+}
+
 fn summary(output: &ExecutionOutput) -> Result<Value, ToolError> {
     Ok(match output {
         ExecutionOutput::Surface(out) => json!(crate::SurfaceResult {
@@ -480,6 +488,7 @@ fn summary(output: &ExecutionOutput) -> Result<Value, ToolError> {
             area: out.area,
             value_range: out.value_range(),
             area_weighted_mean: out.area_weighted_mean(),
+            approximation: out.approximation.map(approximation),
         }),
         ExecutionOutput::Contour(out) => json!(crate::ContourResult {
             field: out.field_name.clone(),
@@ -487,6 +496,7 @@ fn summary(output: &ExecutionOutput) -> Result<Value, ToolError> {
             polygon_count: out.polygons.len(),
             area: out.area,
             centroid: out.centroid(),
+            approximation: out.approximation.map(approximation),
         }),
         ExecutionOutput::Threshold(out) => json!(crate::ThresholdResult {
             field: out.field_name.clone(),
@@ -669,13 +679,29 @@ pub(crate) fn export(
         .verify_source_fingerprint()
         .map_err(ToolError::project)?;
     let (source, _lease) =
-        open_source_admitted(&loaded.resolved_source_path, budget).map_err(ToolError::workflow)?;
+        open_loaded_source_admitted(&loaded, budget, token).map_err(ToolError::workflow)?;
     let loaded = loaded.with_opened_source(source.sha256());
     loaded
         .verify_source_fingerprint()
         .map_err(ToolError::project)?;
+    source
+        .verify_selection(&loaded.project)
+        .map_err(ToolError::project)?;
     let out = execute_workflow(&loaded.project, &source, 1, token).map_err(ToolError::workflow)?;
-    let export_bytes = export_bound(&out, args.format);
+    let slice_node = args.slice_node.map(NodeId);
+    let slice = match args.format {
+        ExportFormat::SliceCsv => {
+            Some(slice_for_export(&out, slice_node).map_err(ToolError::export)?)
+        }
+        _ if slice_node.is_some() => {
+            return Err(ToolError::new(
+                ErrorCode::InvalidInput,
+                "slice_node requires slice_csv",
+            ));
+        }
+        _ => None,
+    };
+    let export_bytes = export_bound(&out, args.format, slice);
     let _export = budget
         .reserve(
             isogaze_core::resources::Resources {
@@ -695,7 +721,9 @@ pub(crate) fn export(
     let overwrite = OverwritePolicy::FailIfExists;
     let spec = FigureSpec::default_history(&out.history.field_name);
     let mut artifact = match args.format {
-        ExportFormat::SliceCsv => export_slice_csv(&out, project, sha, &staged, overwrite, token),
+        ExportFormat::SliceCsv => {
+            export_slice_csv_for_node(&out, project, sha, slice_node, &staged, overwrite, token)
+        }
         ExportFormat::HistoryCsv => {
             export_history_csv(&out, project, sha, &staged, overwrite, token)
         }
@@ -765,20 +793,26 @@ impl Drop for ExportStage {
     }
 }
 
-fn export_bound(out: &isogaze_core::workflow::WorkflowOutputs, format: ExportFormat) -> u64 {
-    let rows = match format {
-        ExportFormat::SliceCsv => out
-            .slice
-            .iter()
-            .flat_map(|slice| &slice.polygons)
-            .map(|polygon| polygon.points.len() as u64)
-            .sum(),
-        _ => out.history.samples.len() as u64,
+fn export_bound(
+    out: &isogaze_core::workflow::WorkflowOutputs,
+    format: ExportFormat,
+    slice: Option<&isogaze_core::operators::SliceResult>,
+) -> u64 {
+    let (rows, field_bytes) = match slice {
+        Some(slice) => (
+            slice
+                .polygons
+                .iter()
+                .map(|polygon| polygon.points.len() as u64)
+                .sum(),
+            slice.field_name.len(),
+        ),
+        None => (
+            out.history.samples.len() as u64,
+            out.history.field_name.len(),
+        ),
     };
-    let field_bytes = match format {
-        ExportFormat::SliceCsv => out.slice.as_ref().map_or(0, |slice| slice.field_name.len()),
-        _ => out.history.field_name.len(),
-    } as u64;
+    let field_bytes = field_bytes as u64;
     let encoded_rows = rows.saturating_mul(2048_u64.saturating_add(field_bytes.saturating_mul(8)));
     let format_bytes = match format {
         ExportFormat::SliceCsv | ExportFormat::HistoryCsv => 1024,

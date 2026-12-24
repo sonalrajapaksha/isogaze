@@ -10,6 +10,7 @@ pub mod autosave;
 mod bounded_xml;
 pub mod catalog;
 pub mod chart;
+mod clip_memory;
 pub mod confinement;
 pub mod execution;
 pub mod export;
@@ -28,11 +29,13 @@ pub mod operators;
 pub mod partition;
 pub mod project;
 pub mod project_lock;
+pub mod project_source;
 pub mod publication;
 pub mod recipe;
 pub mod relink;
 pub mod resources;
 pub mod safe_open;
+pub mod shape;
 pub mod sidecar;
 pub mod synthetic;
 pub mod vtk_bounds;
@@ -224,13 +227,21 @@ pub struct CellBlock {
     pub connectivity: Arc<[u64]>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ModeShape {
+    pub number: u32,
+    pub frequency: Option<f64>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Dataset {
     pub schema_version: u32,
     pub source_generation: u64,
+    pub mode_shape: Option<ModeShape>,
     pub points: Arc<[[f64; 3]]>,
     pub cells: CellBlock,
     pub fields: Arc<[Field]>,
+    pub pieces_of: Option<Arc<[u32]>>,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -245,10 +256,6 @@ pub enum DataError {
     CellCountMismatch,
     #[error("unsupported VTK cell type {0}")]
     UnsupportedCellType(u8),
-    #[error(
-        "quadratic VTK cell type {0} requires higher-order geometry and fields, which Isogaze cannot preserve in a linear dataset"
-    )]
-    QuadraticCellType(u8),
     #[error("VTK cell type {cell_type} has {actual} points, expected {expected}")]
     InvalidCellArity {
         cell_type: u8,
@@ -310,17 +317,12 @@ impl Dataset {
             }
             let arity = offset - previous;
             let expected = match cells.types[cell_index] {
-                1 => Some(1),  // vertex
-                3 => Some(2),  // line
-                4 => None,     // polyline has a variable number of points
-                5 => Some(3),  // triangle
-                9 => Some(4),  // quad
-                10 => Some(4), // tetrahedron
-                12 => Some(8), // hexahedron
-                13 => Some(6), // wedge
-                14 => Some(5), // pyramid
-                quadratic @ 21..=27 => return Err(DataError::QuadraticCellType(quadratic)),
-                other => return Err(DataError::UnsupportedCellType(other)),
+                1 => Some(1),
+                4 => None,
+                kind => match shape::element(kind) {
+                    Some(element) => Some(element.nodes as u64),
+                    None => return Err(DataError::UnsupportedCellType(kind)),
+                },
             };
             if expected.is_some_and(|n| arity != n) || (cells.types[cell_index] == 4 && arity < 2) {
                 return Err(DataError::InvalidCellArity {
@@ -371,10 +373,22 @@ impl Dataset {
         Ok(Self {
             schema_version,
             source_generation,
+            mode_shape: None,
             points: points.into(),
             cells,
             fields: fields.into(),
+            pieces_of: None,
         })
+    }
+
+    pub fn with_pieces_of(mut self, cells: Option<Arc<[u32]>>) -> Self {
+        self.pieces_of = cells.filter(|cells| cells.len() == self.cells.types.len());
+        self
+    }
+
+    pub(crate) fn pieces_among(&self, cells: &[usize]) -> Option<Arc<[u32]>> {
+        let pieces_of = self.pieces_of.as_ref()?;
+        Some(cells.iter().map(|&cell| pieces_of[cell]).collect())
     }
 
     pub fn field(&self, association: Association, name: &str) -> Option<&Field> {

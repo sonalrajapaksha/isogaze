@@ -236,6 +236,7 @@ impl From<ColorMap> for ColorTransfer {
 pub struct ColorDomain {
     pub range: [f64; 2],
     pub log: bool,
+    pub ends_hold: bool,
     pub message: Option<&'static str>,
 }
 
@@ -320,11 +321,24 @@ impl ColorTransfer {
         ColorDomain {
             range,
             log: self.log && !log_refused,
+            ends_hold: false,
             message,
         }
     }
 
+    pub(crate) fn domain_between_nodes(&self, domain: ColorDomain) -> ColorDomain {
+        ColorDomain {
+            ends_hold: self.range_mode != RangeMode::Custom,
+            ..domain
+        }
+    }
+
     pub fn lookup(&self, value: f64, domain: ColorDomain) -> Rgb {
+        let value = if domain.ends_hold && value.is_finite() {
+            value.max(domain.range[0]).min(domain.range[1])
+        } else {
+            value
+        };
         if !value.is_finite() || (domain.log && value <= 0.0) {
             return self.missing;
         }

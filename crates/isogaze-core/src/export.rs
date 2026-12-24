@@ -22,7 +22,8 @@ use thiserror::Error;
 
 use crate::{
     Association, SCHEMA_VERSION,
-    graph::CancellationToken,
+    execution::ExecutionOutput,
+    graph::{CancellationToken, NodeId},
     operators::SliceResult,
     project::{PreviewProject, QualityMode, sha256_bytes, sha256_file},
     workflow::WorkflowOutputs,
@@ -152,6 +153,10 @@ pub enum ExportError {
     InvalidFigureSpec { reason: String },
     #[error("export has no data rows to write for '{kind}'")]
     EmptyData { kind: &'static str },
+    #[error("multiple non-empty slices are available (nodes {nodes:?}). Select a slice node.")]
+    AmbiguousSlice { nodes: Vec<u64> },
+    #[error("node {node} has no non-empty exact slice to export")]
+    SliceUnavailable { node: u64 },
     #[error("export cancelled before commit; destination left unchanged")]
     Cancelled,
     #[error("staged export verification failed for {path}: {reason}")]
@@ -208,12 +213,66 @@ pub fn export_slice_csv(
     overwrite: OverwritePolicy,
     cancellation: &CancellationToken,
 ) -> Result<ExportArtifact, ExportError> {
+    export_slice_csv_for_node(
+        outputs,
+        project,
+        source_sha256,
+        None,
+        dest,
+        overwrite,
+        cancellation,
+    )
+}
+
+pub fn slice_for_export(
+    outputs: &WorkflowOutputs,
+    node: Option<NodeId>,
+) -> Result<&SliceResult, ExportError> {
     ensure_exact(outputs)?;
-    let slice = outputs
+    let mut slices = outputs
         .slice
-        .as_ref()
-        .filter(|slice| !slice.polygons.is_empty())
+        .iter()
+        .map(|slice| (NodeId(3), &**slice))
+        .chain(
+            outputs
+                .filters
+                .iter()
+                .filter_map(|(&id, output)| match output {
+                    ExecutionOutput::Slice(slice) => Some((id, &**slice)),
+                    _ => None,
+                }),
+        )
+        .filter(|(_, slice)| !slice.polygons.is_empty());
+    if let Some(node) = node {
+        return slices
+            .find(|(id, _)| *id == node)
+            .map(|(_, slice)| slice)
+            .ok_or(ExportError::SliceUnavailable { node: node.0 });
+    }
+    let (first_id, slice) = slices
+        .next()
         .ok_or(ExportError::EmptyData { kind: "slice" })?;
+    if let Some((second_id, _)) = slices.next() {
+        return Err(ExportError::AmbiguousSlice {
+            nodes: [first_id.0, second_id.0]
+                .into_iter()
+                .chain(slices.map(|(id, _)| id.0))
+                .collect(),
+        });
+    }
+    Ok(slice)
+}
+
+pub fn export_slice_csv_for_node(
+    outputs: &WorkflowOutputs,
+    project: &PreviewProject,
+    source_sha256: &str,
+    node: Option<NodeId>,
+    dest: impl AsRef<Path>,
+    overwrite: OverwritePolicy,
+    cancellation: &CancellationToken,
+) -> Result<ExportArtifact, ExportError> {
+    let slice = slice_for_export(outputs, node)?;
     let bytes = render_slice_csv(slice);
     let provenance = build_provenance(
         outputs,

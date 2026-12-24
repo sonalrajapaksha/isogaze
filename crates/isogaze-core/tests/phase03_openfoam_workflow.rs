@@ -278,6 +278,67 @@ fn openfoam_channel_fixture_matches_analytic_geometry_fields_seams_and_history()
 }
 
 #[test]
+fn slice_export_requires_a_node_when_multiple_slices_exist() {
+    use isogaze_core::{execution::ExecutionOutput, graph::NodeId};
+
+    let tmp = temp_dir("ambiguous-slice");
+    let source = open_source(channel_pvd()).unwrap();
+    let project = make_channel_project(&tmp.join("project.isogaze.json"), source.sha256().into());
+    let token = CancellationToken::default();
+    let mut outputs = execute_workflow(&project, &source, 1, &token).unwrap();
+    let first = outputs.slice.take().unwrap();
+    let mut other_project = project.clone();
+    other_project.slice.offset = 0.75;
+    let second = execute_workflow(&other_project, &source, 1, &token)
+        .unwrap()
+        .slice
+        .unwrap();
+    outputs
+        .filters
+        .insert(NodeId(7), ExecutionOutput::Slice(first));
+    outputs
+        .filters
+        .insert(NodeId(9), ExecutionOutput::Slice(second));
+    let dest = tmp.join("slice.csv");
+    let result = export_slice_csv(
+        &outputs,
+        &project,
+        source.sha256(),
+        &dest,
+        OverwritePolicy::FailIfExists,
+        &token,
+    );
+    assert!(matches!(result, Err(ExportError::AmbiguousSlice { nodes }) if nodes == [7, 9]));
+    assert!(!dest.exists());
+    let export = |node| {
+        isogaze_core::export::export_slice_csv_for_node(
+            &outputs,
+            &project,
+            source.sha256(),
+            Some(NodeId(node)),
+            &dest,
+            OverwritePolicy::FailIfExists,
+            &token,
+        )
+    };
+    assert!(matches!(
+        export(3),
+        Err(ExportError::SliceUnavailable { node: 3 })
+    ));
+    assert!(!dest.exists());
+    export(9).unwrap();
+    let csv = fs::read_to_string(&dest).unwrap();
+    let coordinates = csv
+        .lines()
+        .skip(1)
+        .map(|line| line.split(',').nth(5).unwrap().parse::<f64>().unwrap())
+        .collect::<Vec<_>>();
+    assert!(!coordinates.is_empty());
+    assert!(coordinates.iter().all(|&z| (z - 0.75).abs() < TOL));
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
 fn save_reopen_exports_exact_csv_svg_png_and_enforces_cancellation_and_quality_guards() {
     let tmp = temp_dir("exports");
     let proj_path = tmp.join("review.isogaze.json");

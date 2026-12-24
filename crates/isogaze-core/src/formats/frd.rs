@@ -1,8 +1,23 @@
-use std::{collections::HashMap, sync::Arc};
+mod input;
 
-use crate::{Association, Dataset, Field, NumericBuffer};
+use std::{
+    collections::HashMap,
+    fs::OpenOptions,
+    io::{self, BufRead, BufReader, Cursor, Seek},
+    path::Path,
+    sync::Arc,
+};
 
-use super::{FormatError, MAX_POINTS, Mesh, dataset};
+use input::Input;
+
+use crate::{
+    Association, Dataset, Field, ModeShape, NumericBuffer,
+    admission::{ProductBudgets, SourceAdmission, SourceEstimate},
+    graph::CancellationToken,
+    resources::Resources,
+};
+
+use super::{FormatError, MAX_INDICES, MAX_POINTS, Mesh, ReadProgress, dataset, streamed};
 
 const INVALID: FormatError = FormatError::Malformed("invalid CalculiX FRD record");
 const MAX_FRAMES: usize = 256;
@@ -52,169 +67,6 @@ impl Encoding {
     }
 }
 
-struct Input<'a> {
-    rest: &'a [u8],
-}
-
-impl<'a> Input<'a> {
-    fn line(&mut self) -> Result<&'a str, FormatError> {
-        if self.rest.is_empty() {
-            return Err(INVALID);
-        }
-        let end = memchr::memchr(b'\n', self.rest).unwrap_or(self.rest.len());
-        let (line, tail) = self.rest.split_at(end);
-        self.rest = tail.strip_prefix(b"\n").unwrap_or(tail);
-        std::str::from_utf8(line)
-            .map(|line| line.trim_end())
-            .map_err(|_| INVALID)
-    }
-
-    fn word<const N: usize>(&mut self) -> Result<[u8; N], FormatError> {
-        let (value, rest) = self.rest.split_first_chunk::<N>().ok_or(INVALID)?;
-        self.rest = rest;
-        Ok(*value)
-    }
-
-    fn integer(&mut self) -> Result<u64, FormatError> {
-        let bytes = self.word::<4>()?;
-        let value = i32::from_le_bytes(bytes);
-        u64::try_from(value).map_err(|_| INVALID)
-    }
-
-    fn real(&mut self, encoding: Encoding) -> Result<f64, FormatError> {
-        let value = if matches!(encoding, Encoding::BinaryDouble) {
-            let bytes = self.word::<8>()?;
-            f64::from_le_bytes(bytes)
-        } else {
-            let bytes = self.word::<4>()?;
-            f64::from(f32::from_le_bytes(bytes))
-        };
-        finite(value)
-    }
-
-    fn records(
-        &mut self,
-        encoding: Encoding,
-        count: Option<usize>,
-        components: usize,
-        mut insert: impl FnMut(u64, &[f64]) -> Result<(), FormatError>,
-    ) -> Result<(), FormatError> {
-        let mut values = vec![0.0; components];
-        if encoding.is_binary() {
-            for _ in 0..count.ok_or(INVALID)? {
-                let tag = self.integer()?;
-                for value in &mut values {
-                    *value = self.real(encoding)?;
-                }
-                insert(tag, &values)?;
-            }
-            return Ok(());
-        }
-        let mut rows = 0;
-        loop {
-            let row = self.line()?;
-            if row.trim() == "-3" {
-                break;
-            }
-            let row = row.strip_prefix(" -1").ok_or(INVALID)?;
-            let (id, mut data) = row.split_at_checked(encoding.id_width()).ok_or(INVALID)?;
-            let tag = parse(id)?;
-            for (index, value) in values.iter_mut().enumerate() {
-                if index != 0 && data.trim().is_empty() {
-                    let continuation = self.line()?.strip_prefix(" -2").ok_or(INVALID)?;
-                    data = continuation;
-                }
-                let (token, tail) = data.split_at_checked(12).ok_or(INVALID)?;
-                *value = real(token)?;
-                data = tail;
-            }
-            if !data.trim().is_empty() {
-                return Err(INVALID);
-            }
-            insert(tag, &values)?;
-            rows += 1;
-            if count.is_some_and(|count| rows > count) {
-                return Err(INVALID);
-            }
-        }
-        if count.is_some_and(|count| rows != count) {
-            return Err(INVALID);
-        }
-        Ok(())
-    }
-
-    fn cells(
-        &mut self,
-        mesh: &mut Mesh,
-        ids: &HashMap<u64, u64>,
-        encoding: Encoding,
-        count: Option<usize>,
-    ) -> Result<(), FormatError> {
-        let mut rows = 0;
-        loop {
-            let shape = if encoding.is_binary() {
-                if Some(rows) == count {
-                    break;
-                }
-                let _id = self.integer()?;
-                let shape = self.integer()?;
-                let _group = self.integer()?;
-                let _material = self.integer()?;
-                shape
-            } else {
-                let line = self.line()?;
-                if line.trim() == "-3" {
-                    break;
-                }
-                let mut columns = line
-                    .strip_prefix(" -1")
-                    .ok_or(INVALID)?
-                    .split_ascii_whitespace();
-                let _id: u64 = parse(columns.next().ok_or(INVALID)?)?;
-                parse(columns.next().ok_or(INVALID)?)?
-            };
-            let (kind, size) = match shape {
-                1 => (12, 8),
-                2 => (13, 6),
-                3 => (10, 4),
-                7 => (5, 3),
-                9 => (9, 4),
-                11 => (3, 2),
-                _ => {
-                    return Err(FormatError::Unsupported(
-                        "FRD requires supported linear elements",
-                    ));
-                }
-            };
-            let mut indices = [0; 8];
-            if encoding.is_binary() {
-                for index in &mut indices[..size] {
-                    *index = *ids.get(&self.integer()?).ok_or(INVALID)?;
-                }
-            } else {
-                let mut row = self.line()?.strip_prefix(" -2").ok_or(INVALID)?;
-                for index in &mut indices[..size] {
-                    let (id, rest) = row.split_at_checked(encoding.id_width()).ok_or(INVALID)?;
-                    *index = *ids.get(&parse(id)?).ok_or(INVALID)?;
-                    row = rest;
-                }
-                if !row.trim().is_empty() {
-                    return Err(INVALID);
-                }
-            }
-            mesh.cell(kind, &indices[..size])?;
-            rows += 1;
-            if count.is_some_and(|count| rows > count) {
-                return Err(INVALID);
-            }
-        }
-        if count.is_some_and(|count| rows != count) {
-            return Err(INVALID);
-        }
-        Ok(())
-    }
-}
-
 fn parse<T: std::str::FromStr>(value: &str) -> Result<T, FormatError> {
     value.trim().parse().map_err(|_| INVALID)
 }
@@ -236,11 +88,12 @@ fn real(value: &str) -> Result<f64, FormatError> {
 }
 
 struct Step {
-    mode: Option<u32>,
+    mode: Option<ModeShape>,
     increment: u32,
     step: u32,
     time: f64,
     fields: Vec<Field>,
+    names: Vec<String>,
 }
 
 fn field(name: String, components: usize, values: Vec<f64>) -> Field {
@@ -294,32 +147,28 @@ fn derive(name: &str, values: &[f64], components: usize) -> Option<Field> {
 }
 
 fn read_field(
-    input: &mut Input<'_>,
-    ids: &HashMap<u64, u64>,
-    header: &str,
-    scalar_count: &mut usize,
+    input: &mut Input<'_, impl BufRead>,
+    ids: Option<&HashMap<u64, u64>>,
+    result: (usize, Encoding),
+    sizing: &mut Sizing,
+    limits: &Sizing,
     step: &mut Step,
 ) -> Result<(), FormatError> {
-    let mut columns = header.split_ascii_whitespace();
-    columns.next();
-    let _result_id: u32 = parse(columns.next().ok_or(INVALID)?)?;
-    let _time = real(columns.next().ok_or(INVALID)?)?;
-    let rows: usize = parse(columns.next().ok_or(INVALID)?)?;
-    if rows > ids.len() {
+    let (rows, encoding) = result;
+    if rows > sizing.points {
         return Err(INVALID);
     }
-    let encoding = Encoding::from_header(header, true)?;
     let mut header = input
         .line()?
         .strip_prefix(" -4")
         .ok_or(INVALID)?
         .split_ascii_whitespace();
-    let name = header.next().ok_or(INVALID)?;
+    let name = header.next().ok_or(INVALID)?.to_owned();
     let declared: usize = parse(header.next().ok_or(INVALID)?)?;
     if !(1..=64).contains(&declared)
         || name.len() > 32
-        || step.fields.len() >= MAX_FIELDS
-        || step.fields.iter().any(|existing| existing.name == name)
+        || step.names.len() >= MAX_FIELDS
+        || step.names.contains(&name)
     {
         return Err(INVALID);
     }
@@ -334,7 +183,7 @@ fn read_field(
         let component_name = component.next().ok_or(INVALID)?;
         if component_name != "ALL" {
             components += 1;
-            component_names.push(component_name);
+            component_names.push(component_name.to_owned());
         }
     }
     if components == 0
@@ -344,22 +193,34 @@ fn read_field(
             "unknown FRD result component layout",
         ));
     }
-    let total = ids
-        .len()
+    let total = sizing
+        .points
         .checked_mul(components)
         .ok_or(FormatError::Limit)?;
-    let derived_count = if matches!(
-        (name, components),
-        ("DISP" | "FORC", 3) | ("STRESS" | "STRESSR", 6)
-    ) {
-        ids.len()
-    } else {
-        0
+    let derived_suffix = match (name.as_str(), components) {
+        ("DISP" | "FORC", 3) => Some("magnitude"),
+        ("STRESS" | "STRESSR", 6) => Some("von Mises"),
+        _ => None,
     };
-    *scalar_count = scalar_count
-        .checked_add(total + derived_count)
-        .filter(|&n| n <= MAX_SCALARS)
+    let derived_count = usize::from(derived_suffix.is_some()) * sizing.points;
+    let required = total.checked_add(derived_count).ok_or(FormatError::Limit)?;
+    sizing.scalars = sizing
+        .scalars
+        .checked_add(required)
+        .filter(|&n| n <= limits.scalars)
         .ok_or(FormatError::Limit)?;
+    step.names.push(name.clone());
+    if let Some(suffix) = derived_suffix {
+        let derived_name = format!("{name} {suffix}");
+        if step.names.contains(&derived_name) {
+            return Err(INVALID);
+        }
+        step.names.push(derived_name);
+    }
+    let Some(ids) = ids else {
+        input.records(encoding, Some(rows), components, |_, _| Ok(()))?;
+        return Ok(());
+    };
     let mut values = vec![f64::NAN; total];
     let mut seen = vec![false; ids.len()];
     input.records(encoding, Some(rows), components, |tag, tuple| {
@@ -370,45 +231,127 @@ fn read_field(
         values[index * components..(index + 1) * components].copy_from_slice(tuple);
         Ok(())
     })?;
-    let derived = derive(name, &values, components);
-    step.fields.push(field(name.into(), components, values));
+    let derived = derive(&name, &values, components);
+    step.fields.push(field(name, components, values));
     step.fields.extend(derived);
     Ok(())
 }
 
-pub(super) fn parse_frames(bytes: &[u8], generation: u64) -> Result<Vec<FrdFrame>, FormatError> {
-    let mut input = Input { rest: bytes };
-    let mut mesh = Mesh::default();
+#[derive(Default)]
+struct Sizing {
+    points: usize,
+    cells: usize,
+    indices: usize,
+    scalars: usize,
+}
+
+impl Sizing {
+    fn geometry_bytes(&self) -> u64 {
+        (self.points as u64 * 24)
+            .saturating_add(self.cells as u64 * 9)
+            .saturating_add(self.indices as u64 * 8)
+    }
+
+    fn field_bytes(&self) -> u64 {
+        self.scalars as u64 * 8
+    }
+
+    fn estimate(&self) -> Resources {
+        let peak = self
+            .geometry_bytes()
+            .saturating_add(self.field_bytes())
+            .saturating_mul(2)
+            .saturating_add(self.points as u64 * 64)
+            .saturating_add(24 << 20);
+        let estimate = SourceEstimate {
+            points: self.points as u64,
+            cells: self.cells as u64,
+            file_bytes: self.field_bytes(),
+        };
+        Resources {
+            memory: peak,
+            shared: estimate.first_picture(),
+            ..Resources::default()
+        }
+    }
+}
+
+fn scan(
+    mut input: Input<'_, impl BufRead>,
+    limits: &Sizing,
+    mut mesh: Option<&mut Mesh>,
+) -> Result<(Sizing, Vec<Step>), FormatError> {
+    let mut sizing = Sizing::default();
     let mut ids = HashMap::new();
+    let decode = mesh.is_some();
+    if let Some(mesh) = &mesh {
+        ids.try_reserve(mesh.points.capacity())
+            .map_err(|_| FormatError::Limit)?;
+    }
     let mut steps: Vec<Step> = Vec::new();
     let mut nodes = false;
     let mut cells = false;
     let mut identity = None;
     let mut mode = None;
-    let mut scalar_count = 0;
+    input.skip_marker()?;
     loop {
-        let row = input.line()?.trim();
+        let line = input.line()?;
+        let row = line.trim();
         let mut columns = row.split_ascii_whitespace();
         match columns.next() {
             Some("2C") if !nodes => {
                 let count = columns.next().map(parse::<usize>).transpose()?;
-                if count.is_some_and(|n| n > MAX_POINTS) {
-                    return Err(FormatError::Limit);
-                }
                 let encoding = Encoding::from_header(row, count.is_some())?;
-                input.records(encoding, count, 3, |id, tuple| {
-                    let index = mesh.point(tuple.try_into().map_err(|_| INVALID)?)?;
-                    if ids.insert(id, index).is_some() {
-                        return Err(INVALID);
+                if let Some(count) = count {
+                    if count > limits.points {
+                        return Err(FormatError::Limit);
                     }
+                    input.check_count(count, 4)?;
+                }
+                input.records(encoding, count, 3, |id, tuple| {
+                    if sizing.points == limits.points {
+                        return Err(FormatError::Limit);
+                    }
+                    if let Some(mesh) = mesh.as_deref_mut() {
+                        mesh.points.push(tuple.try_into().map_err(|_| INVALID)?);
+                        if ids.insert(id, sizing.points as u64).is_some() {
+                            return Err(INVALID);
+                        }
+                    }
+                    sizing.points += 1;
                     Ok(())
                 })?;
                 nodes = true;
             }
             Some("3C") if nodes && !cells => {
                 let count = columns.next().map(parse::<usize>).transpose()?;
+                if count.is_some_and(|count| count > limits.cells) {
+                    return Err(FormatError::Limit);
+                }
                 let encoding = Encoding::from_header(row, count.is_some())?;
-                input.cells(&mut mesh, &ids, encoding, count)?;
+                input.cells(encoding, count, |layout, indices| {
+                    sizing.indices = sizing
+                        .indices
+                        .checked_add(indices.len())
+                        .filter(|&n| n <= limits.indices)
+                        .ok_or(FormatError::Limit)?;
+                    if sizing.cells == limits.cells {
+                        return Err(FormatError::Limit);
+                    }
+                    if let Some(mesh) = mesh.as_deref_mut() {
+                        for id in &mut *indices {
+                            *id = *ids.get(id).ok_or(INVALID)?;
+                        }
+                        layout.append_to(indices, |kind, indices| {
+                            mesh.types.push(kind);
+                            mesh.offsets.push(sizing.indices as u64);
+                            mesh.indices.extend_from_slice(indices);
+                            Ok(())
+                        })?;
+                    }
+                    sizing.cells += 1;
+                    Ok(())
+                })?;
                 cells = true;
             }
             Some("1PSTEP") if cells => {
@@ -423,8 +366,18 @@ pub(super) fn parse_frames(bytes: &[u8], generation: u64) -> Result<Vec<FrdFrame
             Some("100CL" | "100C") if cells => {
                 let number: u32 = parse(columns.next().ok_or(INVALID)?)?;
                 let time = real(columns.next().ok_or(INVALID)?)?;
+                let rows = parse(columns.next().ok_or(INVALID)?)?;
+                let encoding = Encoding::from_header(row, true)?;
                 let (step, increment) = identity.take().unwrap_or((number, 0));
-                let mode = mode.take();
+                let analysis = line.get(56..58).map(str::trim);
+                let number = mode.take().or_else(|| match analysis {
+                    Some("2" | "3") => parse(line.get(58..63)?).ok(),
+                    _ => None,
+                });
+                let mode = number.map(|number| ModeShape {
+                    number,
+                    frequency: (analysis == Some("2") || row.contains("MODAL")).then_some(time),
+                });
                 if !steps.last().is_some_and(|last| {
                     (last.step, last.increment, last.mode) == (step, increment, mode)
                         && last.time == time
@@ -438,13 +391,15 @@ pub(super) fn parse_frames(bytes: &[u8], generation: u64) -> Result<Vec<FrdFrame
                         increment,
                         time,
                         fields: Vec::new(),
+                        names: Vec::new(),
                     });
                 }
                 read_field(
                     &mut input,
-                    &ids,
-                    row,
-                    &mut scalar_count,
+                    decode.then_some(&ids),
+                    (rows, encoding),
+                    &mut sizing,
+                    limits,
                     steps.last_mut().ok_or(INVALID)?,
                 )?;
             }
@@ -457,10 +412,18 @@ pub(super) fn parse_frames(bytes: &[u8], generation: u64) -> Result<Vec<FrdFrame
             _ => return Err(INVALID),
         }
     }
-    if !nodes || !cells || mesh.points.is_empty() || !input.rest.iter().all(u8::is_ascii_whitespace)
-    {
+    if !nodes || !cells || sizing.points == 0 {
         return Err(INVALID);
     }
+    input.finish()?;
+    Ok((sizing, steps))
+}
+
+fn make_frames(
+    mesh: Mesh,
+    generation: u64,
+    steps: Vec<Step>,
+) -> Result<Vec<FrdFrame>, FormatError> {
     let base = dataset(mesh, generation)?;
     if steps.is_empty() {
         return Ok(vec![FrdFrame {
@@ -478,6 +441,7 @@ pub(super) fn parse_frames(bytes: &[u8], generation: u64) -> Result<Vec<FrdFrame
             frame.source_generation = generation
                 .checked_add(index as u64)
                 .ok_or(FormatError::Limit)?;
+            frame.mode_shape = step.mode;
             frame.fields = step.fields.into();
             Ok(FrdFrame {
                 step: step.step,
@@ -487,4 +451,82 @@ pub(super) fn parse_frames(bytes: &[u8], generation: u64) -> Result<Vec<FrdFrame
             })
         })
         .collect()
+}
+
+pub(super) fn parse_frames(bytes: &[u8], generation: u64) -> Result<Vec<FrdFrame>, FormatError> {
+    let mut mesh = Mesh::default();
+    let limits = Sizing {
+        points: MAX_POINTS,
+        cells: MAX_INDICES,
+        indices: MAX_INDICES,
+        scalars: MAX_SCALARS,
+    };
+    let len = bytes.len() as u64;
+    let token = CancellationToken::default();
+    let (_, steps) = scan(
+        Input::new(Cursor::new(bytes), len, 0, len, &token, &mut |_| {}),
+        &limits,
+        Some(&mut mesh),
+    )?;
+    make_frames(mesh, generation, steps)
+}
+
+pub fn read_frd_file_admitted(
+    path: &Path,
+    generation: u64,
+    budgets: &ProductBudgets,
+    token: &CancellationToken,
+    progress: &mut dyn FnMut(ReadProgress),
+) -> Result<(Vec<FrdFrame>, SourceAdmission), FormatError> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(FormatError::Malformed("expected a regular input file"));
+    }
+    let len = metadata.len();
+    if len > 4 << 30 {
+        return Err(FormatError::Limit);
+    }
+    let mut reader = BufReader::with_capacity(streamed::FILE_BUFFER, file);
+    let maximum = Sizing {
+        points: (len / 4) as usize,
+        cells: (len / 4) as usize,
+        indices: (len / 4) as usize,
+        scalars: usize::MAX / 8,
+    };
+    let total = len * 2;
+    let (plan, _) = scan(
+        Input::new(&mut reader, len, 0, total, token, progress),
+        &maximum,
+        None,
+    )?;
+    let mut admission = budgets.admit_resources(plan.estimate(), &path.display().to_string())?;
+    let mut mesh = Mesh {
+        points: streamed::vector(plan.points)?,
+        types: streamed::vector(plan.cells)?,
+        offsets: streamed::vector(plan.cells)?,
+        indices: streamed::vector(plan.indices)?,
+        fields: Vec::new(),
+    };
+    reader.rewind()?;
+    let (actual, steps) = scan(
+        Input::new(&mut reader, len, len, total, token, progress),
+        &plan,
+        Some(&mut mesh),
+    )?;
+    let after = reader.get_ref().metadata()?;
+    if metadata.len() != after.len() || metadata.modified()? != after.modified()? {
+        return Err(io::Error::other("the source changed while it was read").into());
+    }
+    let frames = make_frames(mesh, generation, steps)?;
+    ProductBudgets::check_cancelled(token)?;
+    admission.finish_reading_bytes(actual.geometry_bytes().saturating_add(actual.field_bytes()));
+    Ok((frames, admission))
 }

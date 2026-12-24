@@ -13,7 +13,8 @@ use isogaze_core::{
     admission::ProductBudgets,
     confinement::FilesystemConfinement,
     graph::CancellationToken,
-    project::{LoadedProject, PreviewProject, SourceKind, source_fingerprint},
+    project::{LoadedProject, PreviewProject, SourceKind},
+    project_source::SourceSelection,
     resources::Resources,
 };
 use isogaze_pipeline::{PipelineDocument, ProposalStore, StageStore};
@@ -247,7 +248,18 @@ impl ScopedProject {
             }
             ToolArgs::Export(args) => {
                 args.destination = self.destination(&args.destination)?;
-                self.source()?;
+                let source = self.source()?;
+                if AdapterFormat::detect_from_path(&source).is_some() {
+                    self.allow_process("VTK adapter")?;
+                    if !FilesystemConfinement::available()
+                        && !self.scope.approval.allow_unconfined_adapters
+                    {
+                        return Err(ToolError::new(
+                            ErrorCode::PermissionDenied,
+                            "Adapter filesystem isolation is unavailable and agent_scope.approval.allow_unconfined_adapters is false",
+                        ));
+                    }
+                }
                 return Ok(None);
             }
             ToolArgs::Verify(args) => {
@@ -410,7 +422,33 @@ impl ScopedProject {
     }
 
     fn source(&self) -> Result<PathBuf, ToolError> {
-        self.source_path(Path::new(&self.project.source_path))
+        let source = self.source_path(Path::new(&self.project.source_path))?;
+        match SourceSelection::from_project(&self.project).map_err(ToolError::project)? {
+            Some(SourceSelection::Adapter { .. }) => {
+                let format = AdapterFormat::detect_from_path(&source).ok_or_else(|| {
+                    ToolError::new(
+                        ErrorCode::InvalidInput,
+                        "The saved filename does not match its VTK reader",
+                    )
+                })?;
+                self.check_root(&format.source_root(&source).map_err(ToolError::io)?, false)?;
+            }
+            Some(SourceSelection::Multiblock { .. }) => {
+                self.check_root(
+                    source.parent().expect("canonical source has a parent"),
+                    false,
+                )?;
+            }
+            Some(SourceSelection::Native { .. }) => {
+                for piece in isogaze_core::formats::parallel_piece_paths(&source)
+                    .map_err(|error| ToolError::new(ErrorCode::InvalidInput, error.to_string()))?
+                {
+                    self.check_root(&piece, false)?;
+                }
+            }
+            None => {}
+        }
+        Ok(source)
     }
 
     pub(crate) fn read_solver_report(
@@ -502,8 +540,10 @@ impl ScopedProject {
 
     pub(crate) fn loaded(&self) -> Result<LoadedProject, ToolError> {
         let resolved_source_path = self.source()?;
-        let observed_source_sha256 =
-            source_fingerprint(&resolved_source_path).map_err(ToolError::project)?;
+        let observed_source_sha256 = self
+            .project
+            .fingerprint_at(&resolved_source_path)
+            .map_err(ToolError::project)?;
         let source_fingerprint_matches = observed_source_sha256 == self.project.source_sha256;
         Ok(LoadedProject {
             project_path: self.path.clone(),
@@ -514,6 +554,28 @@ impl ScopedProject {
         })
     }
 
+    fn check_record_destination(&self, dest: &Path) -> Result<(), ToolError> {
+        if is_within(dest, &StageStore::path_for(&self.path)) {
+            return Err(ToolError::new(
+                ErrorCode::PermissionDenied,
+                "The project's stage store accepts results only from `isogaze run`",
+            ));
+        }
+        if is_within(dest, &ProposalStore::path_for(&self.path)) {
+            return Err(ToolError::new(
+                ErrorCode::PermissionDenied,
+                "The project's proposal store accepts entries only from proposal_submit",
+            ));
+        }
+        if folded(dest).starts_with(&format!("{}.", folded(&self.path))) {
+            return Err(ToolError::new(
+                ErrorCode::PermissionDenied,
+                "Names that extend the project file name are reserved for its own records",
+            ));
+        }
+        Ok(())
+    }
+
     fn destination(&self, path: &Path) -> Result<PathBuf, ToolError> {
         let path = self.directory.join(path);
         let name = path.file_name().ok_or_else(|| {
@@ -522,28 +584,12 @@ impl ScopedProject {
                 "Export needs a destination filename",
             )
         })?;
+        self.check_record_destination(&path)?;
         let parent = fs::canonicalize(path.parent().expect("absolute export path has a parent"))
             .map_err(ToolError::io)?;
         self.check_root(&parent, true)?;
         let dest = parent.join(name);
-        if is_within(&dest, &StageStore::path_for(&self.path)) {
-            return Err(ToolError::new(
-                ErrorCode::PermissionDenied,
-                "The project's stage store accepts results only from `isogaze run`",
-            ));
-        }
-        if is_within(&dest, &ProposalStore::path_for(&self.path)) {
-            return Err(ToolError::new(
-                ErrorCode::PermissionDenied,
-                "The project's proposal store accepts entries only from proposal_submit",
-            ));
-        }
-        if folded(&dest).starts_with(&format!("{}.", folded(&self.path))) {
-            return Err(ToolError::new(
-                ErrorCode::PermissionDenied,
-                "Names that extend the project file name are reserved for its own records",
-            ));
-        }
+        self.check_record_destination(&dest)?;
         for input in self.design_inputs()? {
             if names_a_version(&dest, &input) {
                 return Err(ToolError::new(

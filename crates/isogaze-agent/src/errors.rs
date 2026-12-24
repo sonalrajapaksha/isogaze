@@ -307,9 +307,10 @@ impl ToolError {
             match error {
                 ExportError::Cancelled => ErrorCode::Cancelled,
                 ExportError::PreviewSubstitutionForbidden => ErrorCode::Unsupported,
-                ExportError::InvalidFigureSpec { .. } | ExportError::EmptyData { .. } => {
-                    ErrorCode::InvalidInput
-                }
+                ExportError::InvalidFigureSpec { .. }
+                | ExportError::EmptyData { .. }
+                | ExportError::AmbiguousSlice { .. }
+                | ExportError::SliceUnavailable { .. } => ErrorCode::InvalidInput,
                 _ => ErrorCode::ToolFailed,
             },
             error.to_string(),
@@ -323,6 +324,7 @@ fn operator_code(error: &OperatorError) -> ErrorCode {
         | OperatorError::UnsupportedCellType { .. }
         | OperatorError::UnsupportedHexahedronShape { .. }
         | OperatorError::CellContourField { .. }
+        | OperatorError::CurvedCell { .. }
         | OperatorError::UnsupportedNonLinearField { .. } => ErrorCode::Unsupported,
         _ => ErrorCode::InvalidInput,
     }

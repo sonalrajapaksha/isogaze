@@ -11,7 +11,7 @@ use eframe::egui;
 use isogaze_core::{
     export::{
         ExportArtifact, ExportError, FigureSpec, OverwritePolicy, export_history_csv,
-        export_history_png, export_history_svg, export_slice_csv,
+        export_history_png, export_history_svg, export_slice_csv_for_node, slice_for_export,
     },
     graph::CancellationToken,
     project::{PreviewProject, QualityMode},
@@ -54,6 +54,9 @@ pub fn run_export_bundle(
     request: &ExportRequest,
     cancellation: &CancellationToken,
 ) -> Result<Vec<ExportArtifact>, ExportError> {
+    if request.slice_csv.is_some() {
+        slice_for_export(outputs, request.slice_node)?;
+    }
     let mut artifacts = Vec::new();
     if let Some(dest) = &request.history_csv {
         artifacts.push(export_history_csv(
@@ -66,10 +69,11 @@ pub fn run_export_bundle(
         )?);
     }
     if let Some(dest) = &request.slice_csv {
-        artifacts.push(export_slice_csv(
+        artifacts.push(export_slice_csv_for_node(
             outputs,
             project,
             source_sha256,
+            request.slice_node,
             dest,
             request.overwrite,
             cancellation,
@@ -158,6 +162,7 @@ impl CoreWorkflowHooks {
             slice_csv: self
                 .export_slice_csv
                 .then(|| dir.join(format!("{prefix}-slice.csv"))),
+            slice_node: None,
             history_svg: self
                 .export_history_svg
                 .then(|| dir.join(format!("{prefix}-history.svg"))),
@@ -897,6 +902,7 @@ mod tests {
         let req = ExportRequest {
             history_csv: Some(tmp.join("history.csv")),
             slice_csv: Some(tmp.join("slice.csv")),
+            slice_node: None,
             history_svg: Some(tmp.join("history.svg")),
             history_png: Some(tmp.join("history.png")),
             figure_spec: FigureSpec::default_history("p"),
@@ -923,6 +929,7 @@ mod tests {
         let overwrite_req = ExportRequest {
             history_csv: Some(existing_csv.clone()),
             slice_csv: None,
+            slice_node: None,
             history_svg: None,
             history_png: None,
             figure_spec: FigureSpec::default_history("p"),

@@ -4,6 +4,7 @@ mod filters;
 mod parent_lifetime;
 mod partition;
 mod picture;
+mod picture_memory;
 mod pipeline;
 mod plugins;
 mod proposal;
@@ -31,12 +32,13 @@ use isogaze_core::{
     execution::{ExecutionError, first_failure},
     export::{
         ExportArtifact, ExportError, FigureSpec, OverwritePolicy, export_history_csv,
-        export_history_png, export_history_svg, export_slice_csv,
+        export_history_png, export_history_svg, export_slice_csv_for_node, slice_for_export,
     },
     formats::{Format, is_extended_vtu, supported_extensions},
     graph::CancellationToken,
     operators::{
-        CellThreshold, ContourResult, OperatorError, ProbeResult, SliceResult, SurfaceResult,
+        Approximation, CellThreshold, ContourResult, OperatorError, ProbeResult, SliceResult,
+        SurfaceResult,
     },
     project::{PreviewProject, ProjectError, QualityMode, SourceKind, json_escape},
     publication::PublicationSink,
@@ -63,7 +65,7 @@ const EXIT_RUNTIME_IO: u8 = 5;
 const EXIT_REFUSED: u8 = 6;
 const EXIT_VERIFICATION_FAILED: u8 = 7;
 
-const USAGE: &str = "usage: isogaze project <safe-open|recover|checkpoint|autosave|relink> <project.json> [options] | verify <result-or-project> [--project <manifest>] | run <project.json> [--out <result.json>] | accept-mesh <project.json> --engineer <name> --reason <text> | proposal list <project.json> | proposal show <project.json> <id> | proposal approve <project.json> <id> --engineer <name> [--reason <text>] | proposal reject <project.json> <id> --engineer <name> --reason <text> | proposal resolve <project.json> <id> --keep <current|approved> --engineer <name> --reason <text> | solve <case.json> [--mesh <polyMesh|mesh.inp>] [--wall-time <seconds>] [--out <result.json>] [--project <manifest>] | mesh <request.json> [--wall-time <seconds>] [--out <mesh.json>] [--export <new-directory>] [--wall <region>]... | case write <case.json> [--mesh <polyMesh|mesh.inp>] --out <directory> | case template <laminar-pipe|linear-cantilever> | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | script | plugin <install|enable|disable|run> | partition <plan.json> | formats | convert <source> <destination> | inspect <dataset> [--format <fmt>] | validate <dataset> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [--filters <filters.json>] [options] | execute <project.json> [--node-vtu <id>] [options] | export <project.json> [options] | picture <dataset|project.json> --out <file.png> [view options] | movie <dataset|project.json> --out <folder|file.gif|file.mp4> (--orbit | --time-steps | --particles <velocity>) [--frames <n>] [--fps <n>] [view options] (view options: --size <WxH> --field <name|none> --association <point|cell> --component <magnitude|x|y|z> --color-map <name> --range <min,max> --log-scale --background <light|gray|dark|white|black|transparent|#rrggbb> --show <surface|edges|wireframe|points> --camera <yaw,pitch,zoom> --orthographic --opacity <0..1> --node-opacity <id=0..1> --volume <samples> --smooth --occlusion --shadows --traced --samples <n> --time <t> --no-legend --no-axes --processor --overwrite) | benchmark <series.pvd> [--trials <n>]";
+const USAGE: &str = "usage: isogaze project <safe-open|recover|checkpoint|autosave|relink> <project.json> [options] | verify <result-or-project> [--project <manifest>] | run <project.json> [--out <result.json>] | accept-mesh <project.json> --engineer <name> --reason <text> | proposal list <project.json> | proposal show <project.json> <id> | proposal approve <project.json> <id> --engineer <name> [--reason <text>] | proposal reject <project.json> <id> --engineer <name> --reason <text> | proposal resolve <project.json> <id> --keep <current|approved> --engineer <name> --reason <text> | solve <case.json> [--mesh <polyMesh|mesh.inp>] [--wall-time <seconds>] [--out <result.json>] [--project <manifest>] | mesh <request.json> [--wall-time <seconds>] [--out <mesh.json>] [--export <new-directory>] [--wall <region>]... | case write <case.json> [--mesh <polyMesh|mesh.inp>] --out <directory> | case template <laminar-pipe|linear-cantilever> | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | script | plugin <install|enable|disable|run> | partition <plan.json> | formats | convert <source> <destination> | inspect <dataset> [--format <fmt>] | validate <dataset> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [--filters <filters.json>] [options] | execute <project.json> [--node-vtu <id>] [options] | export <project.json> [--slice-csv <path> [--slice-node <id>]] [options] | picture <dataset|project.json> --out <file.png> [view options] | movie <dataset|project.json> --out <folder|file.gif|file.mp4> (--orbit | --time-steps | --particles <velocity>) [--frames <n>] [--fps <n>] [view options] (view options: --size <WxH> --field <name|none> --association <point|cell> --component <magnitude|x|y|z> --color-map <name> --range <min,max> --log-scale --background <light|gray|dark|white|black|transparent|#rrggbb> --show <surface|edges|wireframe|points> --camera <yaw,pitch,zoom> --orthographic --opacity <0..1> --node-opacity <id=0..1> --volume <samples> --smooth --occlusion --shadows --traced --samples <n> --time <t> --no-legend --no-axes --processor --overwrite) | benchmark <series.pvd> [--trials <n>]";
 
 #[derive(Debug)]
 struct CliError {
@@ -117,8 +119,7 @@ impl CliError {
             | VtkXmlError::UnsupportedScalarType(_)
             | VtkXmlError::UnsupportedArrayDtype { .. }
             | VtkXmlError::UnsupportedCellsArray(_)
-            | VtkXmlError::UnsupportedFieldData
-            | VtkXmlError::Data(isogaze_core::DataError::QuadraticCellType(_)) => EXIT_UNSUPPORTED,
+            | VtkXmlError::UnsupportedFieldData => EXIT_UNSUPPORTED,
             _ => EXIT_INVALID_INPUT,
         };
         Self {
@@ -212,6 +213,7 @@ impl CliError {
                 message: error.to_string(),
             },
             WorkflowError::Admission(e) => Self::from_admission(e),
+            WorkflowError::ImportedFormat(e) => file_formats::format_error(e),
             WorkflowError::Vtu(e) => Self::from_vtu(e),
             WorkflowError::Series(e) => Self::from_series(e),
             WorkflowError::Project(e) => Self::from_project(e),
@@ -246,9 +248,10 @@ impl CliError {
             ExportError::Io { .. }
             | ExportError::DestinationExists { .. }
             | ExportError::VerificationFailed { .. } => EXIT_RUNTIME_IO,
-            ExportError::InvalidFigureSpec { .. } | ExportError::EmptyData { .. } => {
-                EXIT_INVALID_INPUT
-            }
+            ExportError::InvalidFigureSpec { .. }
+            | ExportError::EmptyData { .. }
+            | ExportError::AmbiguousSlice { .. }
+            | ExportError::SliceUnavailable { .. } => EXIT_INVALID_INPUT,
         };
         Self {
             code,
@@ -382,6 +385,7 @@ fn classify_operator(error: &OperatorError) -> u8 {
         | OperatorError::UnsupportedCellType { .. }
         | OperatorError::UnsupportedHexahedronShape { .. }
         | OperatorError::CellContourField { .. }
+        | OperatorError::CurvedCell { .. }
         | OperatorError::UnsupportedNonLinearField { .. } => EXIT_UNSUPPORTED,
         _ => EXIT_INVALID_INPUT,
     }
@@ -1732,6 +1736,7 @@ fn export_project(args: &[String]) -> Result<(), CliError> {
     let mut cancel_before_commit = false;
     let mut history_csv: Option<PathBuf> = None;
     let mut slice_csv: Option<PathBuf> = None;
+    let mut slice_node = None;
     let mut figure_svg: Option<PathBuf> = None;
     let mut figure_png: Option<PathBuf> = None;
     let mut width = 800_u32;
@@ -1749,6 +1754,12 @@ fn export_project(args: &[String]) -> Result<(), CliError> {
             }
             "--slice-csv" => {
                 slice_csv = Some(PathBuf::from(take_value(args, &mut i, "--slice-csv")?));
+            }
+            "--slice-node" => {
+                slice_node = Some(isogaze_core::graph::NodeId(parse_u64_arg(
+                    take_value(args, &mut i, "--slice-node")?,
+                    "--slice-node",
+                )?));
             }
             "--figure-svg" => {
                 figure_svg = Some(PathBuf::from(take_value(args, &mut i, "--figure-svg")?));
@@ -1773,6 +1784,9 @@ fn export_project(args: &[String]) -> Result<(), CliError> {
         i += 1;
     }
 
+    if slice_node.is_some() && slice_csv.is_none() {
+        return Err(CliError::invalid("--slice-node requires --slice-csv"));
+    }
     if history_csv.is_none() && slice_csv.is_none() && figure_svg.is_none() && figure_png.is_none()
     {
         return Err(CliError::invalid(
@@ -1801,6 +1815,9 @@ fn export_project(args: &[String]) -> Result<(), CliError> {
     spec.height = height;
     spec.dpi = dpi;
 
+    if slice_csv.is_some() {
+        slice_for_export(&outputs, slice_node).map_err(CliError::from_export)?;
+    }
     let mut artifacts: Vec<ExportArtifact> = Vec::new();
     if let Some(dest) = history_csv {
         artifacts.push(
@@ -1817,10 +1834,11 @@ fn export_project(args: &[String]) -> Result<(), CliError> {
     }
     if let Some(dest) = slice_csv {
         artifacts.push(
-            export_slice_csv(
+            export_slice_csv_for_node(
                 &outputs,
                 &loaded.project,
                 &loaded.observed_source_sha256,
+                slice_node,
                 dest,
                 overwrite,
                 &export_token,
@@ -1990,12 +2008,13 @@ fn slice_json(slice: &SliceResult) -> String {
         None => null_json(),
     };
     format!(
-        r#"{{"field":"{}","polygon_count":{},"point_count":{},"area":{},"value_range":{range},"area_weighted_mean":{}}}"#,
+        r#"{{"field":"{}","polygon_count":{},"point_count":{},"area":{},"value_range":{range},"area_weighted_mean":{}{}}}"#,
         json_escape(&slice.field_name),
         slice.polygons.len(),
         slice.points.len(),
         fmt_json_f64(slice.area),
-        json_optional_f64_short(slice.area_weighted_mean())
+        json_optional_f64_short(slice.area_weighted_mean()),
+        approximation_json(slice.approximation)
     )
 }
 
@@ -2005,12 +2024,24 @@ fn contour_json(contour: &ContourResult) -> String {
         None => null_json(),
     };
     format!(
-        r#"{{"field":"{}","isovalue":{},"polygon_count":{},"area":{},"centroid":{centroid}}}"#,
+        r#"{{"field":"{}","isovalue":{},"polygon_count":{},"area":{},"centroid":{centroid}{}}}"#,
         json_escape(&contour.field_name),
         fmt_json_f64(contour.isovalue),
         contour.polygons.len(),
-        fmt_json_f64(contour.area)
+        fmt_json_f64(contour.area),
+        approximation_json(contour.approximation)
     )
+}
+
+fn approximation_json(approximation: Option<Approximation>) -> String {
+    approximation.map_or_else(String::new, |limit| {
+        format!(
+            r#","approximation":{{"parts_per_edge":{},"largest_place_error":{},"largest_value_error":{}}}"#,
+            limit.parts_per_edge,
+            fmt_json_f64(limit.largest_place_error),
+            json_optional_f64_short(limit.largest_value_error)
+        )
+    })
 }
 
 fn threshold_json(threshold: &CellThreshold) -> String {

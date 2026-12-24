@@ -138,6 +138,8 @@ impl RenderSnapshot {
             opacity,
             line_width,
             layer,
+            rough_radius: None,
+            cancellation: None,
         };
         let mut mesh = request.build();
         if let LineLook::Tubes { radius } = style.lines {
@@ -174,11 +176,7 @@ impl RenderSnapshot {
                 vertex: point.vertex + first,
                 ..point
             }));
-        self.estimated_bytes = self.triangles.len() * size_of::<RenderTri>()
-            + self.vertices.len() * size_of::<[f32; 3]>()
-            + self.edges.len() * size_of::<crate::RenderEdge>()
-            + (self.glyphs.len() + self.overlay_edges.len()) * size_of::<crate::RenderSegment>()
-            + self.points.len() * size_of::<crate::RenderPoint>();
+        self.count_bytes();
     }
 }
 
@@ -213,13 +211,22 @@ fn any_across(along: [f32; 3]) -> [f32; 3] {
     norm3(cross3(along, other))
 }
 
-fn add_tubes(request: &MeshRequest<'_>, radius: f32, mesh: &mut Mesh) {
-    let cells = &request.dataset.cells;
-    for cell in 0..cells.types.len() {
-        if !matches!(cells.types[cell], 3 | 4) {
-            continue;
+struct TubePath {
+    places: Vec<[f32; 3]>,
+    segment_colors: Vec<[u8; 3]>,
+    end_colors: [[u8; 3]; 2],
+}
+
+impl TubePath {
+    fn of(request: &MeshRequest<'_>, cell: usize, corners: &[u64]) -> Option<Self> {
+        match request.dataset.cells.types[cell] {
+            3 | 4 => Self::straight(request, cell, corners),
+            21 => Self::curved(request, cell, corners),
+            _ => None,
         }
-        let corners = corners_of(cells, cell);
+    }
+
+    fn straight(request: &MeshRequest<'_>, cell: usize, corners: &[u64]) -> Option<Self> {
         let mut path: Vec<u64> = Vec::with_capacity(corners.len());
         for &corner in corners {
             if path
@@ -229,10 +236,49 @@ fn add_tubes(request: &MeshRequest<'_>, radius: f32, mesh: &mut Mesh) {
                 path.push(corner);
             }
         }
-        if path.len() < 2 {
+        let color = |points: &[u64]| request.coloring.face(cell, corners, points);
+        (path.len() >= 2).then(|| Self {
+            places: path.iter().map(|&point| request.local(point)).collect(),
+            segment_colors: path.windows(2).map(color).collect(),
+            end_colors: [color(&path[..1]), color(&path[path.len() - 1..])],
+        })
+    }
+
+    fn curved(request: &MeshRequest<'_>, cell: usize, nodes: &[u64]) -> Option<Self> {
+        let path = request.curved_path(nodes, cell);
+        let place = |weights: &crate::curved::Weights| -> [f32; 3] {
+            let position = crate::curved::place(request.dataset, nodes, weights);
+            std::array::from_fn(|axis| (position[axis] - request.origin[axis]) as f32)
+        };
+        let places: Vec<_> = path
+            .iter()
+            .step_by(2)
+            .map(|(weights, _)| place(weights))
+            .collect();
+        let end_colors = [path.first()?.1, path.last()?.1];
+        places
+            .windows(2)
+            .all(|pair| pair[0] != pair[1])
+            .then(|| Self {
+                segment_colors: path.iter().skip(1).step_by(2).map(|part| part.1).collect(),
+                places,
+                end_colors,
+            })
+    }
+}
+
+fn add_tubes(request: &MeshRequest<'_>, radius: f32, mesh: &mut Mesh) {
+    let cells = &request.dataset.cells;
+    for cell in 0..cells.types.len() {
+        let corners = corners_of(cells, cell);
+        let Some(TubePath {
+            places,
+            segment_colors,
+            end_colors,
+        }) = TubePath::of(request, cell, corners)
+        else {
             continue;
-        }
-        let places: Vec<_> = path.iter().map(|&point| request.local(point)).collect();
+        };
         let along = |index: usize| {
             let before = index.saturating_sub(1);
             let after = (index + 1).min(places.len() - 1);
@@ -262,8 +308,7 @@ fn add_tubes(request: &MeshRequest<'_>, radius: f32, mesh: &mut Mesh) {
             }
         }
         let sides = TUBE_SIDES as u32;
-        for (segment, ends) in path.windows(2).enumerate() {
-            let color = request.coloring.face(cell, corners, ends);
+        for (segment, &color) in segment_colors.iter().enumerate() {
             let ring = first_ring + segment as u32 * sides;
             for side in 0..sides {
                 let next = (side + 1) % sides;
@@ -272,8 +317,7 @@ fn add_tubes(request: &MeshRequest<'_>, radius: f32, mesh: &mut Mesh) {
                 request.push(mesh, [a, b + sides, a + sides], color, cell);
             }
         }
-        for (ring, end) in [(0, 0), (path.len() as u32 - 1, path.len() - 1)] {
-            let color = request.coloring.face(cell, corners, &path[end..=end]);
+        for (ring, color) in [0, places.len() as u32 - 1].into_iter().zip(end_colors) {
             let start = first_ring + ring * sides;
             for side in 2..sides {
                 let turn = [start, start + side - 1, start + side];

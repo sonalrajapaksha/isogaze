@@ -11,12 +11,15 @@ use isogaze_core::{
     },
     export::{ExportProvenance, OverwritePolicy, write_rgb_png},
     filters::{FIRST_FILTER_ID, FilterChain, SavedFilter},
-    formats::{DECODE_RESERVATION, Format, is_extended_vtu, read_mesh, write_dataset},
+    formats::{
+        DECODE_RESERVATION, Format, is_extended_vtu, read_mesh, read_surface_file_admitted,
+        write_dataset,
+    },
     graph::{CancellationToken, GraphRevision, Node, NodeId, Operation},
     project::{PreviewProject, sha256_file},
     resources::Resources,
     vtk_series::SourceGeneration,
-    workflow::{open_source_admitted, run_project_file_admitted},
+    workflow::{open_source_admitted_cancellable, run_project_file_admitted},
 };
 use isogaze_render::{
     Camera, ColorMap, Painter, PictureRequest, RenderQuality, RenderSnapshot, VectorDisplay,
@@ -26,7 +29,7 @@ use isogaze_verify::{ReportError, VerificationReport};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{CliError, file_formats, product_budgets};
+use crate::{CliError, file_formats, picture_memory::PictureMemory, product_budgets};
 
 pub(super) const PROTOCOL: u32 = 1;
 const MAX_LINE: u64 = 256 * 1024;
@@ -297,6 +300,11 @@ impl Session {
                     &request,
                     self.generation,
                     &self.cancellation,
+                    &PictureMemory {
+                        budgets: &self.budgets,
+                        source_share: 0,
+                        copies: 1,
+                    },
                 )?;
                 Ok(json!({"path": path}))
             }
@@ -403,46 +411,34 @@ pub(super) fn open(
     token: &CancellationToken,
 ) -> Result<(Arc<Dataset>, SourceAdmission), CliError> {
     let format = Format::detect(path).ok_or_else(|| issue("unknown source extension"))?;
-    if matches!(format, Format::Vtu | Format::Pvd) {
-        match open_source_admitted(path, budgets) {
-            Ok((source, admission)) => {
+    if matches!(
+        format,
+        Format::Vtu | Format::Pvd | Format::Vtk | Format::Frd
+    ) {
+        match open_source_admitted_cancellable(path, budgets, token) {
+            Ok((source, mut admission)) => {
                 let dataset = source
                     .frame_dataset(frame)
                     .ok_or_else(|| issue("frame index is outside the source timeline"))?;
+                if format == Format::Frd {
+                    drop(source);
+                    admission.finish_reading([dataset.as_ref()]);
+                }
                 return Ok((dataset, admission));
             }
             Err(isogaze_core::workflow::WorkflowError::Admission(AdmissionError::Vtu(error)))
                 if format == Format::Vtu && is_extended_vtu(&error) => {}
-            Err(error) => return Err(issue(error)),
+            Err(error) => return Err(CliError::from_workflow(error)),
         }
-    }
-    if format == Format::Frd {
-        let _decode = budgets
-            .reserve(
-                Resources {
-                    memory: DECODE_RESERVATION,
-                    ..Resources::default()
-                },
-                &path.display().to_string(),
-            )
-            .map_err(CliError::from_admission)?;
-        let frames =
-            isogaze_core::formats::read_frd_frames(path, 1).map_err(file_formats::format_error)?;
-        let dataset = frames
-            .get(frame)
-            .ok_or_else(|| issue("frame index is outside the FRD timeline"))?
-            .dataset
-            .clone();
-        let admission = budgets
-            .admit_decode(
-                SourceEstimate::from_dataset(&dataset),
-                &path.display().to_string(),
-            )
-            .map_err(CliError::from_admission)?;
-        return Ok((dataset, admission));
     }
     if frame != 0 {
         return Err(issue("frame selection requires a PVD or FRD time series"));
+    }
+    if let Some((dataset, admission)) =
+        read_surface_file_admitted(path, format, 1, budgets, token, &mut |_| {})
+            .map_err(file_formats::format_error)?
+    {
+        return Ok((Arc::new(dataset), admission));
     }
     let (dataset, _decode) = if let Some(format) = AdapterFormat::detect_from_path(path) {
         let config = AdapterConfig::discover_default().map_err(issue)?;
@@ -627,7 +623,9 @@ fn picture(
     request: &PictureRequest,
     generation: u64,
     cancellation: &CancellationToken,
+    memory: &PictureMemory,
 ) -> Result<(), CliError> {
+    let expected = memory.before_building(&dataset)?;
     let snapshot = RenderSnapshot::build(
         dataset.clone(),
         None,
@@ -638,6 +636,7 @@ fn picture(
         ColorMap::default(),
         false,
     );
+    let _more = memory.after_building(snapshot.memory(), &expected)?;
     let mut camera = Camera::default();
     camera.reset_to_bounds(snapshot.radius);
     camera.frame_picture(&snapshot, request.size, false);
@@ -708,4 +707,60 @@ pub(super) fn write_picture(
         warnings: vec![],
     };
     write_rgb_png(path, width, height, rgb, &provenance).map_err(issue)
+}
+
+#[cfg(test)]
+mod open_tests {
+    use super::*;
+
+    fn frd_open_fixture() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/frd/tetra-ascii.frd")
+    }
+
+    #[test]
+    fn frd_open_preserves_the_memory_refusal_code() {
+        let small = ProductBudgets::with_limits(Resources {
+            memory: 1,
+            disk: 1 << 30,
+            shared: 1 << 30,
+        });
+        let error = open(
+            &frd_open_fixture(),
+            0,
+            &small,
+            &CancellationToken::default(),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(error.code, crate::EXIT_REFUSED, "{}", error.message);
+    }
+
+    #[test]
+    fn frd_open_preserves_the_unsupported_code() {
+        let normal = ProductBudgets::with_limits(Resources {
+            memory: 1 << 30,
+            disk: 1 << 30,
+            shared: 1 << 30,
+        });
+        let folder = tempfile::tempdir().unwrap();
+        let unsupported = folder.path().join("unsupported.frd");
+        let text = std::fs::read_to_string(frd_open_fixture()).unwrap();
+        let text = text
+            .lines()
+            .map(|line| {
+                if line.trim_start().starts_with("2C") {
+                    let line = line.trim_end();
+                    format!("{}9", &line[..line.len() - 1])
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(&unsupported, text).unwrap();
+        let error = open(&unsupported, 0, &normal, &CancellationToken::default())
+            .err()
+            .unwrap();
+        assert_eq!(error.code, crate::EXIT_UNSUPPORTED, "{}", error.message);
+    }
 }

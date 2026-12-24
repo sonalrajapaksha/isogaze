@@ -55,7 +55,7 @@ fn mcp_stdio_session_matches_cli() {
     let dest = p.root.join("mcp.csv");
     let job = mcp.tool(
         "export_result",
-        json!({"destination":dest,"format":"slice_csv"}),
+        json!({"destination":dest,"format":"slice_csv","slice_node":3}),
     );
     let exported = mcp.complete(job);
     assert_eq!(exported["state"], "completed", "{exported}");

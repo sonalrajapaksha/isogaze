@@ -120,7 +120,8 @@ impl DerivedMesh {
                 connectivity: self.connectivity.into(),
             },
             fields,
-        )?)
+        )?
+        .with_pieces_of(source.pieces_among(&self.source_cells)))
     }
 }
 
@@ -177,7 +178,8 @@ pub(super) fn with_used_points(
             connectivity: connectivity.into(),
         },
         fields,
-    )?)
+    )?
+    .with_pieces_of(source.pieces_among(source_cells)))
 }
 
 pub(super) fn cell_corners(cells: &CellBlock, cell: usize) -> &[u64] {

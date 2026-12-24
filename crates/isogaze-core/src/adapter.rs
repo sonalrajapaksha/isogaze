@@ -12,7 +12,7 @@ use crate::{
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
-    io::{BufReader, Read, Write},
+    io::{BufReader, Read, Seek, Write},
     path::{Path, PathBuf},
     process::Command,
     sync::atomic::{AtomicU64, Ordering},
@@ -59,6 +59,30 @@ impl AdapterFormat {
                     (format.adapter_name() == Some(raw)).then_some(Self::Compatibility(format))
                 }),
         }
+    }
+
+    pub fn source_root(self, path: &Path) -> std::io::Result<PathBuf> {
+        use crate::formats::Format;
+        let source = path.canonicalize()?;
+        if matches!(
+            self,
+            Self::OpenFoam
+                | Self::OpenFoamDecomposed
+                | Self::Compatibility(
+                    Format::Ensight
+                        | Format::Xdmf
+                        | Format::Fluent
+                        | Format::Vtpd
+                        | Format::Vtpc
+                        | Format::Gltf
+                )
+        ) {
+            return source
+                .parent()
+                .map(Path::to_path_buf)
+                .ok_or_else(|| std::io::Error::other("source requires a containing directory"));
+        }
+        Ok(source)
     }
 
     pub fn detect_from_path(path: &Path) -> Option<Self> {
@@ -182,6 +206,7 @@ pub struct AdapterResult {
     pub dataset: Dataset,
     pub metadata: Value,
     pub output_bytes: u64,
+    pub decoded_sha256: String,
     pub peak_footprint: Option<u64>,
 }
 impl std::fmt::Debug for AdapterResult {
@@ -264,28 +289,10 @@ fn compatibility_config(
     if config.readable_roots.is_some() {
         return Ok(None);
     }
-    let Some(AdapterFormat::Compatibility(format)) = AdapterFormat::parse(format) else {
+    let Some(format @ AdapterFormat::Compatibility(_)) = AdapterFormat::parse(format) else {
         return Ok(None);
     };
-    let source = source.canonicalize()?;
-    let root = if matches!(
-        format,
-        crate::formats::Format::Ensight
-            | crate::formats::Format::Xdmf
-            | crate::formats::Format::Fluent
-            | crate::formats::Format::Vtpd
-            | crate::formats::Format::Vtpc
-            | crate::formats::Format::Gltf
-    ) {
-        source
-            .parent()
-            .ok_or_else(|| {
-                AdapterError::InvalidRequest("source requires a containing directory".into())
-            })?
-            .to_path_buf()
-    } else {
-        source
-    };
+    let root = format.source_root(source)?;
     let mut config = config.clone();
     config.readable_roots = Some(vec![root]);
     Ok(Some(config))
@@ -439,6 +446,26 @@ pub fn read_adapter(
     authority: &SourceGeneration,
     generation: u64,
 ) -> Result<AdapterResult, AdapterError> {
+    read_adapter_with_results(
+        config,
+        request,
+        budget,
+        cancellation,
+        authority,
+        generation,
+        false,
+    )
+}
+
+pub(crate) fn read_adapter_with_results(
+    config: &AdapterConfig,
+    request: &AdapterRequest,
+    budget: &Budget,
+    cancellation: &CancellationToken,
+    authority: &SourceGeneration,
+    generation: u64,
+    exodus_results: bool,
+) -> Result<AdapterResult, AdapterError> {
     if cancellation.is_cancelled() {
         return Err(ResourceError::Cancelled.into());
     }
@@ -482,6 +509,9 @@ pub fn read_adapter(
         .to_str()
         .ok_or_else(|| AdapterError::InvalidRequest("temporary path must be valid UTF-8".into()))?;
     let mut value = json!({"format": request.format, "source": source, "output": output, "confined": config.readable_roots.is_some()});
+    if exodus_results {
+        value["exodus_results"] = json!(true);
+    }
     if let Some(block) = &request.block {
         value["block"] = json!(block);
     }
@@ -576,7 +606,10 @@ pub fn read_adapter(
         return Err(AdapterError::Worker("worker produced no VTU output".into()));
     }
     authority.require_current(generation)?;
-    let dataset = read_vtu_ascii_reader(BufReader::new(output?), generation)?;
+    let mut output = output?;
+    let decoded_sha256 = crate::project::sha256_reader((&mut output).take(output_bytes))?;
+    output.rewind()?;
+    let dataset = read_vtu_ascii_reader(BufReader::new(output), generation)?;
     if cancellation.is_cancelled() {
         return Err(ResourceError::Cancelled.into());
     }
@@ -587,6 +620,7 @@ pub fn read_adapter(
         dataset,
         metadata: response,
         output_bytes,
+        decoded_sha256,
         peak_footprint,
     })
 }

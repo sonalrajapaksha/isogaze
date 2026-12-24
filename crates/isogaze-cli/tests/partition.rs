@@ -352,7 +352,7 @@ fn interrupted_workers_retry_once_and_publish_only_complete_runs() {
 mode="$1"
 attempts="$2"
 program="$3"
-request="$(cat)"
+IFS= read -r request
 case "$request" in
     *'"operation":"raster"'*) stage=raster ;;
     *) stage=filter ;;

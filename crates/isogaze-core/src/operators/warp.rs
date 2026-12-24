@@ -81,7 +81,8 @@ impl Warp {
             points,
             dataset.cells.clone(),
             dataset.fields.to_vec(),
-        )?;
+        )?
+        .with_pieces_of(dataset.pieces_of.clone());
         let result = FilterResult {
             filter: "warp",
             measures: vec![

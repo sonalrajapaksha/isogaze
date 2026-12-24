@@ -274,6 +274,7 @@ impl MultiblockCatalog {
             ..Resources::default()
         })?;
         let catalog = Self::open_cancellable(path, cancellation)?;
+        lease.mark_allocated();
         Ok(AdmittedMultiblockCatalog {
             catalog,
             _lease: lease,
@@ -969,6 +970,7 @@ impl MultiblockCatalog {
         let lease = budget.try_reserve(peak)?;
         let selected =
             self.read_block_cancellable_with_stats(indices, generation, projection, cancellation)?;
+        lease.mark_allocated();
         Ok(AdmittedBlock {
             selected,
             _lease: lease,
@@ -1038,6 +1040,7 @@ impl MultiblockCatalog {
             bounds = merge_bounds(bounds, selected.dataset.bounds());
             datasets.push(selected.dataset);
         }
+        lease.mark_allocated();
         Ok(AssembledComposite {
             datasets,
             points,

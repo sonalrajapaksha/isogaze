@@ -48,12 +48,37 @@ pub(crate) fn field_display_name(raw_name: &str) -> String {
         "TOSTRAIN" | "STRAIN" => "Strain".to_owned(),
         "FORC" => "Force".to_owned(),
         "PEEQ" => "Plastic strain".to_owned(),
-        "MISES" | "Mises" => "Von Mises stress".to_owned(),
+        "MISES" | "Mises" | "von_mises_pa" | "von_mises" => "Von Mises stress".to_owned(),
         _ => review_text::readable_parameter(raw_name, unit),
     };
     match unit {
         Some(u) if !u.is_empty() => format!("{base} ({u})"),
         _ => base,
+    }
+}
+
+pub(crate) fn field_display_label(
+    dataset: &Dataset,
+    association: Association,
+    raw_name: &str,
+) -> String {
+    let has_both = dataset.field(Association::Point, raw_name).is_some()
+        && dataset.field(Association::Cell, raw_name).is_some();
+    let label = field_display_name(raw_name);
+    if !has_both {
+        return label;
+    }
+    let assoc = match association {
+        Association::Point => "points",
+        Association::Cell => "cells",
+    };
+    format!("{label}, {assoc}")
+}
+
+pub(crate) fn association_note(association: Association) -> &'static str {
+    match association {
+        Association::Cell => "Cell values are what the solver computed.",
+        Association::Point => "Point values are averaged for smooth colors.",
     }
 }
 
@@ -69,8 +94,9 @@ pub(crate) fn field_tooltip(field: &Field) -> String {
         count => format!("{count}-component field"),
     };
     format!(
-        "{} · {association}, {kind}",
-        review_text::clean(&field.name)
+        "{} · {association}, {kind}\n{}",
+        review_text::clean(&field.name),
+        association_note(field.association),
     )
 }
 
@@ -82,7 +108,7 @@ pub(crate) fn format_number(value: f64) -> String {
         return "0".to_owned();
     }
     let abs = value.abs();
-    if (1e-3..1e4).contains(&abs) {
+    if (1e-3..1e5).contains(&abs) {
         let digits = 4usize;
         let magnitude = abs.log10().floor() as isize;
         let decimals = (digits as isize - 1 - magnitude).max(0) as usize;
@@ -312,16 +338,69 @@ mod tests {
         assert_eq!(field_display_name("velocity_m_s"), "Velocity (m/s)");
         assert_eq!(field_display_name("speed_m_s"), "Speed (m/s)");
         assert_eq!(field_display_name("pressure_pa"), "Pressure (Pa)");
+        assert_eq!(field_display_name("von_mises_pa"), "Von Mises stress (Pa)");
         assert_eq!(field_display_name("U"), "Velocity");
         assert_eq!(field_display_name("p"), "Pressure");
+    }
+
+    #[test]
+    fn field_display_label_disambiguates_point_and_cell_pairs() {
+        let ds = Dataset {
+            pieces_of: None,
+            schema_version: 1,
+            source_generation: 1,
+            mode_shape: None,
+            points: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into(),
+            cells: isogaze_core::CellBlock {
+                types: vec![5].into(),
+                offsets: vec![3].into(),
+                connectivity: vec![0, 1, 2].into(),
+            },
+            fields: vec![
+                Field {
+                    name: "speed_m_s".into(),
+                    association: Association::Point,
+                    components: 1,
+                    values: isogaze_core::NumericBuffer::F64(vec![0.1, 0.2, 0.3].into()),
+                },
+                Field {
+                    name: "speed_m_s".into(),
+                    association: Association::Cell,
+                    components: 1,
+                    values: isogaze_core::NumericBuffer::F64(vec![0.25].into()),
+                },
+                Field {
+                    name: "pressure_pa".into(),
+                    association: Association::Point,
+                    components: 1,
+                    values: isogaze_core::NumericBuffer::F64(vec![1.0, 2.0, 3.0].into()),
+                },
+            ]
+            .into(),
+        };
+        assert_eq!(
+            field_display_label(&ds, Association::Point, "speed_m_s"),
+            "Speed (m/s), points"
+        );
+        assert_eq!(
+            field_display_label(&ds, Association::Cell, "speed_m_s"),
+            "Speed (m/s), cells"
+        );
+        assert_eq!(
+            field_display_label(&ds, Association::Point, "pressure_pa"),
+            "Pressure (Pa)"
+        );
     }
 
     #[test]
     fn numbers_avoid_scientific_in_common_engineering_range() {
         assert_eq!(format_number(0.01682), "0.01682");
         assert_eq!(format_number(0.0), "0");
+        assert_eq!(format_number(13.5), "13.5");
         assert_eq!(format_number(170.26), "170.3");
         assert_eq!(format_number(100.0), "100");
+        assert_eq!(format_number(50000.0), "50000");
+        assert_eq!(format_number(0.001), "0.001");
         assert_eq!(format_number(6.68e-5), "6.68e-5");
         assert_eq!(format_number(125000.0), "1.25e5");
     }

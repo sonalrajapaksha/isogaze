@@ -1,14 +1,17 @@
 use super::*;
 use crate::render::{
     ViewStyle, draw_axes,
-    gpu::{GpuError, GpuRenderer, SETTLED_SAMPLES},
+    gpu::{GpuError, GpuRenderer, LoadedPicture, SETTLED_SAMPLES},
     hash_bytes, pick_primitive, render_view,
 };
+
+use std::sync::mpsc::TryRecvError;
 
 const MAX_PIXELS: usize = 4_000_000;
 const LEGACY_SIZE: [usize; 2] = [560, 400];
 const LARGE_SCENE: usize = 900_000;
 const MOTION_FRAME_LIMIT: Duration = Duration::from_millis(12);
+const SLOW_TURNING_FRAME: Duration = Duration::from_millis(30);
 const SHARPEN_AFTER: Duration = Duration::from_millis(80);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -88,12 +91,14 @@ impl GpuView {
 
 pub(super) struct ViewportRaster {
     pub(super) gpu: Option<GpuView>,
+    starting: Option<Receiver<Result<GpuView, GpuError>>>,
     pub(super) shown: Option<ViewTexture>,
     pub(super) software_reason: Option<String>,
     pub(super) drawn_pixels: usize,
     pub(super) physical_size: [usize; 2],
     pub(super) last_motion: Option<Instant>,
     last_draw_time: Duration,
+    whole_draw_time: Duration,
     motion_scale: f64,
     last_draw_moving: bool,
     last_target_size: [usize; 2],
@@ -105,12 +110,14 @@ impl Default for ViewportRaster {
     fn default() -> Self {
         Self {
             gpu: None,
+            starting: None,
             shown: None,
             software_reason: None,
             drawn_pixels: 0,
             physical_size: LEGACY_SIZE,
             last_motion: None,
             last_draw_time: Duration::ZERO,
+            whole_draw_time: Duration::ZERO,
             motion_scale: 1.0,
             last_draw_moving: false,
             last_target_size: LEGACY_SIZE,
@@ -142,6 +149,68 @@ pub(super) fn cap_pixels([width, height]: [usize; 2]) -> [usize; 2] {
 }
 
 impl DesktopApp {
+    pub(super) fn start_graphics_card(
+        &mut self,
+        window: eframe::egui_wgpu::RenderState,
+        context: egui::Context,
+    ) {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        self.viewport_raster.starting = Some(receiver);
+        self.picture_work.waits_for_the_card = true;
+        std::thread::spawn(move || {
+            let _ = sender.send(GpuView::new(&window));
+            context.request_repaint();
+        });
+    }
+
+    pub(super) fn receive_graphics_card(&mut self) {
+        let Some(starting) = &self.viewport_raster.starting else {
+            return;
+        };
+        let result = match starting.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => {
+                Err(GpuError::Device("the graphics card did not start".into()))
+            }
+            Ok(result) => result,
+        };
+        self.viewport_raster.starting = None;
+        self.picture_work.waits_for_the_card = false;
+        match result {
+            Ok(view) => self.use_graphics_card(view),
+            Err(error) => self.use_software(&error),
+        }
+        self.render_dirty = true;
+    }
+
+    pub(super) fn forget_loaded_pictures(&mut self) {
+        if let Some(gpu) = &mut self.viewport_raster.gpu {
+            gpu.renderer.forget_pictures();
+        }
+    }
+
+    pub(super) fn use_graphics_card(&mut self, view: GpuView) {
+        self.use_picture_loader(Some(view.renderer.loader()));
+        self.viewport_raster.gpu = Some(view);
+    }
+
+    pub(super) fn take_loaded_picture(&mut self, loaded: LoadedPicture) {
+        if let Some(gpu) = &mut self.viewport_raster.gpu
+            && let Err(error) = gpu.renderer.show_loaded(loaded)
+        {
+            self.use_software(&error);
+        }
+    }
+
+    fn turning_model(&self, moving: bool, expected: Duration) -> Option<Arc<RenderSnapshot>> {
+        let whole = self.render_snapshot.as_ref()?;
+        whole
+            .for_turning()
+            .filter(|_| moving && expected > SLOW_TURNING_FRAME)
+            .or(Some(whole))
+            .cloned()
+    }
+
     pub fn viewport_dimensions(&self) -> ([usize; 2], [usize; 2]) {
         (
             self.viewport_raster.physical_size,
@@ -172,14 +241,19 @@ impl DesktopApp {
         };
         let style = self.view_style(ctx.theme(), false);
         let size = cap_pixels(self.viewport_raster.physical_size);
+        let camera = self.camera;
+        let with_node = |pick: Option<PickResult>| {
+            pick.map(|pick| pick.with_nearest_node(&snapshot, &camera, position, size))
+        };
         if let Some(gpu) = &mut self.viewport_raster.gpu {
             match gpu
                 .renderer
                 .pick(&snapshot, &self.camera, &style, size, at(size))
             {
                 Ok(primitive) => {
-                    self.last_pick =
-                        primitive.and_then(|primitive| pick_primitive(&snapshot, primitive));
+                    self.last_pick = with_node(
+                        primitive.and_then(|primitive| pick_primitive(&snapshot, primitive)),
+                    );
                     return;
                 }
                 Err(error) => self.use_software(&error),
@@ -187,11 +261,12 @@ impl DesktopApp {
         }
         self.draw_viewport_texture(ctx, true);
         let [x, y] = at([self.fb.width, self.fb.height]);
-        self.last_pick = self.fb.pick(&snapshot, x, y);
+        self.last_pick = with_node(self.fb.pick(&snapshot, x, y));
     }
 
-    fn use_software(&mut self, error: &GpuError) {
+    pub(super) fn use_software(&mut self, error: &GpuError) {
         self.viewport_raster.gpu = None;
+        self.use_picture_loader(None);
         self.viewport_raster.shown = None;
         self.viewport_raster.software_reason = Some(error.to_string());
         self.render_dirty = true;
@@ -222,6 +297,11 @@ impl DesktopApp {
         let moving = sharpening_due.is_some();
         let size = cap_pixels(self.viewport_raster.physical_size);
         let style = self.view_style(theme, moving);
+        let expected = self
+            .picture_work
+            .turning_cost()
+            .of(&style, !snapshot.opacities.is_solid());
+        let snapshot = self.turning_model(moving, expected).unwrap_or(snapshot);
         let raster = &mut self.viewport_raster;
         let Some(gpu) = &mut raster.gpu else {
             return false;
@@ -270,7 +350,9 @@ impl DesktopApp {
     fn draw_viewport_texture(&mut self, ctx: &egui::Context, pick: bool) {
         let theme = ctx.theme();
         let settled = self.view_style(theme, false);
-        let Some(snapshot) = &self.render_snapshot else {
+        let moving = !pick && self.viewport_raster.sharpening_due().is_some();
+        let Some(snapshot) = self.turning_model(moving, self.viewport_raster.whole_draw_time)
+        else {
             return;
         };
         let raster = &mut self.viewport_raster;
@@ -316,7 +398,7 @@ impl DesktopApp {
             moving: moving_preview,
             ..settled
         };
-        render_view(snapshot, &self.camera, &style, &mut self.fb);
+        render_view(&snapshot, &self.camera, &style, &mut self.fb);
         draw_axes(&mut self.fb, &self.camera, style.has_light_background());
         let image = egui::ColorImage::from_rgb([width, height], &self.fb.rgb);
         match &mut self.texture {
@@ -334,6 +416,9 @@ impl DesktopApp {
             size: texture.resolution(),
         });
         raster.last_draw_time = started.elapsed();
+        if !snapshot.is_simpler() {
+            raster.whole_draw_time = raster.last_draw_time;
+        }
         raster.last_draw_moving = moving_preview;
         raster.last_target_size = full_size;
         if self.smoke_mode {

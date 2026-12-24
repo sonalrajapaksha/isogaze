@@ -1,7 +1,11 @@
+mod element_order;
 mod frd;
+mod gmsh_results;
 mod legacy;
 mod mesh;
 mod parallel;
+mod streamed;
+mod surface_file;
 mod writer;
 mod xml;
 mod xml_payload;
@@ -14,8 +18,11 @@ use thiserror::Error;
 
 use crate::{CellBlock, DataError, Dataset, Field};
 
-pub use frd::FrdFrame;
+pub use frd::{FrdFrame, read_frd_file_admitted};
+pub use streamed::{ReadProgress, read_vtk_file_admitted};
+pub use surface_file::read_surface_file_admitted;
 pub use writer::{write_dataset, write_vtu};
+pub(crate) use xml_payload::width as value_width;
 
 pub const INPUT_LIMIT: usize = 16 * 1024 * 1024;
 pub const DECODE_RESERVATION: u64 = 192 * 1024 * 1024;
@@ -265,6 +272,17 @@ pub enum FormatError {
     Dataset(#[from] DataError),
     #[error(transparent)]
     Partition(#[from] crate::partition::PartitionError),
+    #[error(transparent)]
+    Admission(#[from] crate::admission::AdmissionError),
+}
+
+pub fn parallel_piece_paths(path: &Path) -> Result<Vec<std::path::PathBuf>, FormatError> {
+    match Format::detect(path) {
+        Some(
+            format @ (Format::Pvtu | Format::Pvtp | Format::Pvti | Format::Pvtr | Format::Pvts),
+        ) => parallel::paths(path, format),
+        _ => Ok(Vec::new()),
+    }
 }
 
 pub fn read_mesh(path: &Path, format: Format, generation: u64) -> Result<Dataset, FormatError> {
@@ -273,6 +291,26 @@ pub fn read_mesh(path: &Path, format: Format, generation: u64) -> Result<Dataset
         Format::Pvtu | Format::Pvtp | Format::Pvti | Format::Pvtr | Format::Pvts
     ) {
         return parallel::read(path, format, generation);
+    }
+    if format == Format::Frd {
+        return read_frd_frames(path, generation)?
+            .into_iter()
+            .next()
+            .map(|frame| frame.dataset.as_ref().clone())
+            .ok_or(FormatError::Malformed("FRD has no geometry"));
+    }
+    if matches!(format, Format::Stl | Format::Ply) {
+        let budgets = crate::admission::ProductBudgets::detect(&std::env::temp_dir())?;
+        if let Some((dataset, _)) = read_surface_file_admitted(
+            path,
+            format,
+            generation,
+            &budgets,
+            &Default::default(),
+            &mut |_| {},
+        )? {
+            return Ok(dataset);
+        }
     }
     read_mesh_bytes(&read_bounded(path, INPUT_LIMIT)?, format, generation)
 }
@@ -348,7 +386,9 @@ pub fn read_mesh_bytes(
 }
 
 pub fn read_frd_frames(path: &Path, generation: u64) -> Result<Vec<FrdFrame>, FormatError> {
-    read_frd_bytes(&read_bounded(path, INPUT_LIMIT)?, generation)
+    let budgets = crate::admission::ProductBudgets::detect(&std::env::temp_dir())?;
+    read_frd_file_admitted(path, generation, &budgets, &Default::default(), &mut |_| {})
+        .map(|(frames, _)| frames)
 }
 
 pub fn read_frd_bytes(bytes: &[u8], generation: u64) -> Result<Vec<FrdFrame>, FormatError> {

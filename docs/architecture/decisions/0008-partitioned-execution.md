@@ -7,7 +7,7 @@ Schedule HPC-02 in Phase 11. The engineer explicitly invokes
 partition-worker` processes or invokes the exact SSH program and options
 from the plan with the named host and the remote Isogaze executable. Standard
 input and output carry a one-request JSON message. Isogaze starts no network
-listener. The SSH client handles host verification and credentials.
+listener. The SSH client handles host verification and credentials. The worker keeps its input pipe open while running so that losing the coordinator or the SSH session ends the work. Use SSH client and server keepalives to bound detection when a connection stops delivering bytes.
 
 Start with disjoint owned linear cells and explicit UInt64 `global_point_id`
 point fields. Join shared points by identifier. Require identical coordinates
@@ -52,4 +52,4 @@ The CLI integration test generates three local partitions with a shared edge
 and overlapping depth, then compares complete geometry and fields, statistics,
 integral and PNG bytes against one local process. It also checks analytic
 surface integrals at two coordinate scales and rejects disagreement at a
-shared point. Several real computers were not tested.
+shared point. The [manual SSH check](../../delivery/ci.md#partitioning-over-ssh) exercises separate Linux containers on one physical computer. Independent physical computers were not tested.

@@ -149,7 +149,26 @@ fn has_solid_cells(ds: &Dataset) -> bool {
     ds.cells
         .types
         .iter()
-        .any(|kind| matches!(kind, 10 | 12..=14))
+        .any(|kind| matches!(kind, 10 | 12..=14 | 24..=27 | 29))
+}
+
+fn has_surface_or_solid_cells(ds: &Dataset) -> bool {
+    ds.cells
+        .types
+        .iter()
+        .any(|kind| matches!(kind, 5..=10 | 12..=14 | 22..=29))
+}
+
+pub(super) fn remove_filter(
+    outline: &mut PipelineOutline,
+    opacities: &mut crate::render::Opacities,
+    actions: &mut PendingUiActions,
+    id: isogaze_core::graph::NodeId,
+) {
+    if outline.remove_node(id).is_ok() {
+        keep_listed(opacities, outline);
+        actions.run_quality = Some(RenderQuality::Exact);
+    }
 }
 
 pub(super) fn keep_listed(opacities: &mut crate::render::Opacities, outline: &PipelineOutline) {
@@ -230,24 +249,14 @@ impl DesktopApp {
                 self.active_dataset.as_ref(),
                 node_id,
             ) && streamlines::velocity_field(&ds).is_some()
-                && ds
-                    .cells
-                    .types
-                    .iter()
-                    .any(|kind| matches!(kind, 10 | 12..=14))
+                && has_solid_cells(&ds)
             {
                 return Some((Some(node_id), ds));
             }
             current = self.outline.input_of(node_id);
         }
         let ds = self.active_dataset.as_ref()?;
-        if streamlines::velocity_field(ds).is_some()
-            && ds
-                .cells
-                .types
-                .iter()
-                .any(|kind| matches!(kind, 10 | 12..=14))
-        {
+        if streamlines::velocity_field(ds).is_some() && has_solid_cells(ds) {
             Some((self.outline.source_node_id(), Arc::clone(ds)))
         } else {
             None
@@ -332,6 +341,30 @@ impl DesktopApp {
                 Some(ds)
             } else {
                 self.active_dataset.clone()
+            }
+        } else if id == "calculator" {
+            let selected_ds = self.outline.input_for_new_filter().and_then(|node| {
+                nearest_dataset(
+                    &self.outline,
+                    self.committed_outputs
+                        .as_ref()
+                        .map(|snapshot| snapshot.output.as_ref()),
+                    self.active_dataset.as_ref(),
+                    node,
+                )
+            });
+            if selected_ds
+                .as_deref()
+                .is_some_and(has_surface_or_solid_cells)
+            {
+                selected_ds
+            } else if let Some((parent, ds)) = self.nearest_solid_input() {
+                if let Some(parent_id) = parent {
+                    self.outline.select_node(parent_id);
+                }
+                Some(ds)
+            } else {
+                selected_ds.or_else(|| self.active_dataset.clone())
             }
         } else {
             self.outline
@@ -555,7 +588,7 @@ pub(super) fn chosen_layers(
     picture
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Picture {
     pub(super) shown: Option<Arc<Dataset>>,
     pub(super) cuts: GraphOutputs,
@@ -579,6 +612,7 @@ fn without_cells(dataset: &Dataset) -> Dataset {
             connectivity: Vec::new().into(),
         },
         fields: Vec::new().into(),
+        pieces_of: None,
         ..dataset.clone()
     }
 }
@@ -730,10 +764,11 @@ mod tests {
         ];
         let velocity: Vec<f32> = points.iter().flat_map(|_| [1.0_f32, 0.2, 0.0]).collect();
         let pressure: Vec<f32> = points.iter().map(|p| p[0] as f32).collect();
-        let offsets = vec![0_u64, connectivity.len() as u64];
+        let offsets = vec![connectivity.len() as u64];
         Dataset {
             schema_version: 1,
             source_generation: 1,
+            mode_shape: None,
             points: points.into(),
             cells: isogaze_core::CellBlock {
                 types: vec![cell_type].into(),
@@ -755,6 +790,7 @@ mod tests {
                 },
             ]
             .into(),
+            pieces_of: None,
         }
     }
 
@@ -945,6 +981,26 @@ mod tests {
     }
 
     #[test]
+    fn calculator_after_streamlines_uses_solid_input_and_quadratic_solids_are_recognized() {
+        let mut quad_tet = hex_cube_dataset(24, vec![0, 1, 2, 3, 4, 5, 6, 7]);
+        assert!(has_solid_cells(&quad_tet));
+        quad_tet.cells.types = vec![29].into();
+        assert!(has_solid_cells(&quad_tet));
+        let (mut app, source, _) = app_with_solid_source();
+        let stream = add_filter_without_job(&mut app, "streamlines");
+        record_output(
+            &mut app,
+            stream,
+            filtered_output("streamlines", line_only_dataset()),
+        );
+        app.outline.select_node(stream);
+        app.add_default_filter("calculator");
+        let calc = app.outline.selected_node().expect("calculator selected");
+        assert_eq!(app.outline.input_of(calc), Some(source));
+        assert!(app.outline.is_visible(stream));
+    }
+
+    #[test]
     fn extra_layers_use_the_scale_that_the_model_could_use() {
         let mut app = crate::app::inside::tests::opened("f-cube.vtu");
         let dataset = app.active_dataset.clone().unwrap();
@@ -1008,6 +1064,7 @@ mod tests {
         app.active_field = Some((Association::Point, "uv".into()));
         app.vector_display = VectorDisplay::Z;
         app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
         assert_eq!(app.vector_display, VectorDisplay::Magnitude);
         let snapshot = app.render_snapshot.as_ref().unwrap();
         let expected = 18.0_f64.sqrt();
@@ -1036,6 +1093,7 @@ mod tests {
         let slice = app.outline.selected_node().unwrap();
         app.inside.opacities.nodes.insert(slice, 0.0);
         app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
         assert_eq!(app.inside.opacities.nodes.get(&slice), Some(&0.0));
         open_and_discard(&mut app, "f-mesh.vtu");
         assert!(app.inside.opacities.nodes.is_empty());
@@ -1045,6 +1103,7 @@ mod tests {
         app.inside.opacities.nodes.insert(slice, 0.0);
         app.outline.remove_node(slice).unwrap();
         app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
         app.run_pipeline_with_options(RenderQuality::Exact, None, Duration::ZERO, "removed".into());
         wait_desktop_idle(&mut app, 20);
         assert!(app.inside.opacities.nodes.is_empty());
@@ -1057,6 +1116,7 @@ mod tests {
         let later = NodeId(41);
         app.inside.opacities.nodes.insert(later, 0.25);
         app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
         assert_eq!(app.inside.opacities.nodes.get(&later), Some(&0.25));
         app.add_default_filter("slice");
         wait_desktop_idle(&mut app, 20);
@@ -1084,6 +1144,7 @@ mod tests {
             }
             app.active_field.clone_from(&chosen);
             app.rebuild_render_snapshot();
+            app.wait_for_the_picture();
             wait_desktop_idle(&mut app, 20);
             app.run_pipeline_with_options(
                 RenderQuality::Exact,

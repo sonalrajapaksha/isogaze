@@ -85,7 +85,7 @@ impl DesktopTabViewer<'_> {
             playback.time.get_or_insert(0.0_f64.clamp(first, last));
         }
         if let Some(time) = &mut playback.time {
-            ui.add(egui::Slider::new(time, first..=last).text("Integration time (s)"));
+            time_row(ui, time, first..=last);
         }
         if playback.playing {
             ui.ctx().request_repaint_after(Duration::from_millis(16));
@@ -115,6 +115,50 @@ impl DesktopTabViewer<'_> {
         for position in track.positions(time).into_iter().filter_map(project) {
             painter.circle_filled(position, 4.0, palette.caution);
             painter.circle_stroke(position, 4.0, (1.0, palette.ink));
+        }
+    }
+}
+
+fn time_row(ui: &mut egui::Ui, time: &mut f64, range: std::ops::RangeInclusive<f64>) {
+    let label = ui.label("Integration time (s)").id;
+    let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+    let from_the_right = egui::Layout::right_to_left(egui::Align::Center);
+    ui.allocate_ui_with_layout(size, from_the_right, |ui| {
+        ui.add(
+            egui::DragValue::new(time)
+                .range(range.clone())
+                .speed((range.end() - range.start()) / 200.0)
+                .max_decimals(3),
+        )
+        .labelled_by(label);
+        ui.spacing_mut().slider_width = ui.available_width().max(24.0);
+        ui.add(egui::Slider::new(time, range).show_value(false))
+            .labelled_by(label);
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_time_row_stays_inside_a_narrow_panel() {
+        for width in [180.0, 214.0, 252.0] {
+            for last in [0.002, 25.71, 123_456.789] {
+                let context = egui::Context::default();
+                let mut time = last;
+                let mut used = 0.0;
+                let mut output = context.run_ui(egui::RawInput::default(), |ui| {
+                    ui.set_max_width(width);
+                    used = ui
+                        .scope(|ui| time_row(ui, &mut time, -last..=last))
+                        .response
+                        .rect
+                        .width();
+                });
+                output.textures_delta.clear();
+                assert!(used <= width + 0.5, "{width} {last}: {used}");
+            }
         }
     }
 }

@@ -1,10 +1,16 @@
 use super::*;
-use crate::render::{Opacities, OpacityCurve, OutlineCache, VolumeGrid, VolumeRequest};
+use crate::graph_room::too_little_memory;
+use crate::render::{
+    Opacities, OpacityCurve, OutlineCache, SnapshotRequest, VolumeGrid, VolumeRequest,
+};
 use crate::render::{TimeStep, whole_range};
 use isogaze_core::{
     admission::ProductBudgets,
-    execution::{AdmittedExecution, estimate_graph_peak_bytes, execute_graph_partial_admitted},
+    execution::{
+        AdmittedExecution, ExecutionError, estimate_filter_bytes, execute_graph_partial_admitted,
+    },
     graph::CancellationToken,
+    resources::ResourceError,
 };
 
 #[derive(Clone)]
@@ -67,6 +73,8 @@ impl SceneLook {
         chosen: filter_chain::Picture,
         flow: Option<Dataset>,
         outlines: &mut OutlineCache,
+        is_rough: bool,
+        cancellation: &CancellationToken,
     ) -> Option<Arc<RenderSnapshot>> {
         let filter_chain::Picture {
             shown: Some(mesh),
@@ -86,17 +94,19 @@ impl SceneLook {
         } else {
             self.display
         };
-        let mut snapshot = RenderSnapshot::build_in_frame(
-            dataset_bounds(source),
-            mesh,
-            Some(&cuts),
-            self.revision,
-            self.quality,
-            self.field.clone(),
-            display,
-            self.colors.clone(),
-            self.shows_glyphs,
-        )
+        let mut snapshot = SnapshotRequest {
+            frame: dataset_bounds(source),
+            dataset: mesh,
+            outputs: Some(&cuts),
+            project_revision: self.revision,
+            quality: self.quality,
+            active_field: self.field.clone(),
+            vector_display: display,
+            color_transfer: self.colors.clone(),
+            show_velocity_glyphs: self.shows_glyphs,
+            is_rough,
+        }
+        .build(cancellation)?
         .with_opacities(self.opacities.clone());
         if self.cut_open {
             snapshot = snapshot.cut_open(&cuts);
@@ -155,16 +165,22 @@ impl SceneLook {
         }
         let graph = isogaze_core::graph::GraphRevision::build(self.revision, nodes)
             .map_err(|error| error.to_string())?;
+        let needed = estimate_filter_bytes(&graph, source);
         execute_graph_partial_admitted(
             &graph,
             Arc::clone(source),
             graph.revision,
             cancellation,
             budgets.budget(),
-            estimate_graph_peak_bytes(&graph, source),
+            needed,
         )
         .map(Some)
-        .map_err(|error| error.to_string())
+        .map_err(|error| match error {
+            ExecutionError::Resource(ResourceError::TooLarge | ResourceError::Busy) => {
+                too_little_memory(&graph, needed, budgets.budget().available().memory)
+            }
+            error => error.to_string(),
+        })
     }
 
     pub(super) fn whole_range(
@@ -209,7 +225,7 @@ impl SceneLook {
             filter_chain::chosen_layers(&self.outline, source, outputs, self.field.as_ref());
         let mut outlines = OutlineCache::default();
         let mut snapshot = self
-            .build(source, chosen, None, &mut outlines)
+            .build(source, chosen, None, &mut outlines, false, cancellation)
             .ok_or("There is nothing to show at this time step")?;
         if let Some(outputs) = outputs {
             let before = filter_chain::outlines_before_warp(&self.outline, outputs);

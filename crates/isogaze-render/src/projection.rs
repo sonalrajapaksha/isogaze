@@ -178,20 +178,57 @@ fn projected_bounds(projection: &Projection, points: &[[f32; 3]]) -> Option<[[f3
     (!points.is_empty()).then_some([low, high])
 }
 
+fn model_corners(snapshot: &RenderSnapshot) -> Vec<[f32; 3]> {
+    let known = snapshot.bounds.iter().flat_map(|bounds| {
+        [bounds.min, bounds.max].map(|corner| {
+            std::array::from_fn(|axis| (corner[axis] - snapshot.origin_f64[axis]) as f32)
+        })
+    });
+    let ends = known.chain(snapshot.vertices.iter().copied()).fold(
+        None,
+        |ends: Option<[[f32; 3]; 2]>, point| {
+            let [low, high] = ends.unwrap_or([point; 2]);
+            Some([
+                std::array::from_fn(|axis| low[axis].min(point[axis])),
+                std::array::from_fn(|axis| high[axis].max(point[axis])),
+            ])
+        },
+    );
+    ends.map_or_else(Vec::new, |ends| {
+        (0..8)
+            .map(|corner| std::array::from_fn(|axis| ends[corner >> axis & 1][axis]))
+            .collect()
+    })
+}
+
 impl Camera {
+    pub fn frame_model(&mut self, snapshot: &RenderSnapshot, size: [usize; 2]) {
+        self.frame_points(&model_corners(snapshot), snapshot.radius, size, false);
+    }
+
+    pub fn shows_model(&self, snapshot: &RenderSnapshot, size: [usize; 2]) -> bool {
+        let projection = Projection::new(self, snapshot.radius, size);
+        projected_bounds(&projection, &model_corners(snapshot)).is_some_and(|[low, high]| {
+            (0..2).all(|axis| low[axis] >= 0.0 && high[axis] <= projection.picture[axis])
+        })
+    }
+
     pub fn frame_picture(&mut self, snapshot: &RenderSnapshot, size: [usize; 2], turns: bool) {
+        self.frame_points(&frame_points(snapshot), snapshot.radius, size, turns);
+    }
+
+    fn frame_points(&mut self, points: &[[f32; 3]], radius: f32, size: [usize; 2], turns: bool) {
         const FRAME_FRACTION: f32 = 0.84;
-        let points = frame_points(snapshot);
         let draws = if turns { 24 } else { 1 };
-        let mut distance = snapshot.radius * 0.02;
+        let mut distance = radius * 0.02;
         self.screen_offset = [0.0; 2];
         for step in 0..draws {
             let mut view = *self;
             view.yaw += std::f32::consts::TAU * step as f32 / draws as f32;
-            let projection = Projection::new(&view, snapshot.radius, size);
+            let projection = Projection::new(&view, radius, size);
             let horizontal = projection.focal / (projection.aspect * FRAME_FRACTION);
             let vertical = projection.focal / FRAME_FRACTION;
-            for &point in &points {
+            for &point in points {
                 let screen = (dot3(point, projection.right).abs() * horizontal)
                     .max(dot3(point, projection.up).abs() * vertical);
                 let depth = dot3(point, projection.forward);
@@ -203,18 +240,18 @@ impl Camera {
                 distance = distance.max(required).max(-depth / 0.984);
             }
         }
-        if distance.is_finite() && distance > snapshot.radius * 0.02 {
+        if distance.is_finite() && distance > radius * 0.02 {
             self.distance = distance * 1.025;
         } else {
-            self.fit_to_picture(snapshot.radius, size);
+            self.fit_to_picture(radius, size);
         }
         if !turns && points.len() > 1 {
-            let mut near = snapshot.radius * 0.02;
+            let mut near = radius * 0.02;
             let mut far = self.distance;
             for _ in 0..12 {
                 self.distance = near.midpoint(far);
-                let projection = Projection::new(self, snapshot.radius, size);
-                let inside = projected_bounds(&projection, &points).is_some_and(|[min, max]| {
+                let projection = Projection::new(self, radius, size);
+                let inside = projected_bounds(&projection, points).is_some_and(|[min, max]| {
                     (0..2).all(|axis| {
                         max[axis] - min[axis] <= FRAME_FRACTION * projection.picture[axis]
                     })
@@ -227,7 +264,7 @@ impl Camera {
             }
             self.distance = far;
         }
-        self.center_on_points(snapshot.radius, size, &points);
+        self.center_on_points(radius, size, points);
     }
 
     pub fn center_picture(&mut self, snapshot: &RenderSnapshot, size: [usize; 2]) {
@@ -285,6 +322,40 @@ mod tests {
                 largest = largest.max((high[axis] - low[axis]) / size[axis] as f32);
             }
             assert!((0.838..=0.841).contains(&largest));
+        }
+    }
+
+    #[test]
+    fn the_first_view_shows_every_corner_of_the_model_with_a_margin() {
+        for sides in [[4, 4, 4], [40, 1, 1], [1, 1, 40], [20, 20, 1]] {
+            for scale in [1e-6, 1.0, 1e3] {
+                let mesh = crate::outer_faces::tests::box_of_hexahedra(sides, scale);
+                let parts = crate::smooth::tests::plain(mesh);
+                for size in [[1280, 800], [1900, 400], [500, 1300]] {
+                    for mode in [CameraMode::Perspective, CameraMode::Orthographic] {
+                        for (yaw, pitch) in [(0.65, 0.5), (0.0, 0.0), (1.57, 0.0), (0.0, 1.44)] {
+                            let mut camera = Camera {
+                                mode,
+                                yaw,
+                                pitch,
+                                ..Camera::default()
+                            };
+                            camera.frame_model(&parts, size);
+                            let view = Projection::new(&camera, parts.radius, size);
+                            let [low, high] =
+                                projected_bounds(&view, &model_corners(&parts)).unwrap();
+                            for axis in 0..2 {
+                                let margin = 0.079 * size[axis] as f32;
+                                assert!(
+                                    low[axis] >= margin && high[axis] <= size[axis] as f32 - margin,
+                                    "{sides:?} {scale} {size:?} {mode:?} {low:?} {high:?}"
+                                );
+                            }
+                            assert!(camera.shows_model(&parts, size));
+                        }
+                    }
+                }
+            }
         }
     }
 

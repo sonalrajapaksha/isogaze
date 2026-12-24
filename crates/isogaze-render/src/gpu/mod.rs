@@ -1,3 +1,4 @@
+mod loader;
 mod pipelines;
 mod scene;
 mod volume;
@@ -8,8 +9,10 @@ use crate::{
     traced::{LIGHT_SPREAD, lean},
 };
 use bytemuck::{Pod, Zeroable};
+use isogaze_core::graph::CancellationToken;
+pub use loader::{LoadedPicture, SceneLoader, TurningCost};
 use pipelines::Pipelines;
-use scene::GpuScene;
+use scene::{CARD_PATIENCE, GpuScene, Loading, SceneBuffers};
 use std::sync::{
     Arc, Weak,
     atomic::{AtomicBool, Ordering},
@@ -31,6 +34,21 @@ pub enum GpuError {
     TooLarge { bytes: u64, most: u64 },
     #[error("the graphics card stopped: {0}")]
     Device(String),
+    #[error("the upload to the graphics card was stopped")]
+    Stopped,
+}
+
+impl GpuError {
+    fn lost() -> Self {
+        Self::Device("the device was lost".into())
+    }
+
+    fn silent(waited: std::time::Duration) -> Self {
+        Self::Device(format!(
+            "it did not finish its work in {} seconds",
+            waited.as_secs()
+        ))
+    }
 }
 
 #[repr(C)]
@@ -183,14 +201,16 @@ struct Targets {
 }
 
 pub struct GpuRenderer {
+    software_backend: Option<wgpu::Backend>,
     device: wgpu::Device,
     queue: wgpu::Queue,
-    pipelines: Pipelines,
+    pipelines: Arc<Pipelines>,
     frame: wgpu::Buffer,
     light: wgpu::Buffer,
     lights: wgpu::BindGroup,
     shadow: Option<wgpu::TextureView>,
-    scene: Option<(Weak<RenderSnapshot>, GpuScene)>,
+    scenes: Vec<(Weak<RenderSnapshot>, GpuScene)>,
+    current: usize,
     targets: Option<Targets>,
     is_lost: Arc<AtomicBool>,
 }
@@ -217,18 +237,34 @@ pub fn device_descriptor(adapter: &wgpu::Adapter) -> wgpu::DeviceDescriptor<'sta
     }
 }
 
+pub fn requests_software_adapter() -> bool {
+    std::env::var_os("ISOGAZE_SOFTWARE_GPU").is_some_and(|value| value == "1")
+}
+
 impl GpuRenderer {
+    pub(crate) fn software_backend(&self) -> Option<wgpu::Backend> {
+        self.software_backend
+    }
+
     pub fn without_window() -> Result<Self, GpuError> {
         let instance =
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let software = requests_software_adapter();
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: software,
             ..Default::default()
         }))
         .map_err(|error| GpuError::NoDevice(error.to_string()))?;
-        if adapter.get_info().device_type == wgpu::DeviceType::Cpu {
+        let is_software = adapter.get_info().device_type == wgpu::DeviceType::Cpu;
+        if is_software && !software {
             return Err(GpuError::NoDevice(
                 "only a software driver was found".into(),
+            ));
+        }
+        if software && !is_software {
+            return Err(GpuError::NoDevice(
+                "no software graphics adapter was found".into(),
             ));
         }
         let (device, queue) =
@@ -253,7 +289,25 @@ impl GpuRenderer {
         let is_lost = Arc::new(AtomicBool::new(false));
         let lost = Arc::clone(&is_lost);
         device.set_device_lost_callback(move |_, _| lost.store(true, Ordering::Release));
-        let pipelines = guarded(&device, || Ok(Pipelines::new(&device)))?;
+        let pipelines = Arc::new(guarded(&device, || Ok(Pipelines::new(&device)))?);
+        let info = adapter.get_info();
+        let software_backend = (info.device_type == wgpu::DeviceType::Cpu).then_some(info.backend);
+        Ok(Self::with_pipelines(
+            device,
+            queue,
+            pipelines,
+            is_lost,
+            software_backend,
+        ))
+    }
+
+    fn with_pipelines(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        pipelines: Arc<Pipelines>,
+        is_lost: Arc<AtomicBool>,
+        software_backend: Option<wgpu::Backend>,
+    ) -> Self {
         let frame = scene::frame_buffer::<Frame>(&device);
         let light = scene::frame_buffer::<Frame>(&device);
         let lights = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -264,7 +318,8 @@ impl GpuRenderer {
                 resource: buffer.as_entire_binding(),
             }),
         });
-        Ok(Self {
+        Self {
+            software_backend,
             device,
             queue,
             pipelines,
@@ -272,10 +327,11 @@ impl GpuRenderer {
             light,
             lights,
             shadow: None,
-            scene: None,
+            scenes: Vec::new(),
+            current: 0,
             targets: None,
             is_lost,
-        })
+        }
     }
 
     pub fn is_lost(&self) -> bool {
@@ -291,7 +347,7 @@ impl GpuRenderer {
     }
 
     pub fn scene_bytes(&self) -> u64 {
-        self.scene.as_ref().map_or(0, |(_, scene)| scene.bytes)
+        self.scenes.iter().map(|(_, scene)| scene.bytes).sum()
     }
 
     pub fn has_size(&self, size: [usize; 2]) -> bool {
@@ -393,7 +449,7 @@ impl GpuRenderer {
             pass.set_pipeline(&self.pipelines.pick_triangles);
             pass.draw(first_vertex(scene, style)..scene.triangles * 3, 0..1);
             pass.set_pipeline(&self.pipelines.pick_points);
-            pass.draw(0..scene.points * 6, 0..1);
+            pass.draw(0..scene.shown_points(style) * 6, 0..1);
         }
         let bytes = self.read_texture(encoder, &order, [1, 1])?;
         let primitive = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
@@ -411,45 +467,71 @@ impl GpuRenderer {
 
     pub fn wait(&self) -> Result<(), GpuError> {
         self.device
-            .poll(wgpu::PollType::wait_indefinitely())
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(CARD_PATIENCE),
+            })
             .map(|_| ())
-            .map_err(|error| GpuError::Device(error.to_string()))
+            .map_err(|error| match error {
+                wgpu::PollError::Timeout => GpuError::silent(CARD_PATIENCE),
+                error => GpuError::Device(error.to_string()),
+            })
     }
 
     fn check_lost(&self) -> Result<(), GpuError> {
         if self.is_lost() {
-            return Err(GpuError::Device("the device was lost".into()));
+            return Err(GpuError::lost());
         }
         Ok(())
     }
 
     fn current_scene(&self) -> Result<&GpuScene, GpuError> {
-        self.scene
-            .as_ref()
+        self.scenes
+            .get(self.current)
             .map(|(_, scene)| scene)
             .ok_or_else(|| GpuError::Device("the model is not on the graphics card".into()))
     }
 
     fn upload(&mut self, snapshot: &Arc<RenderSnapshot>) -> Result<(), GpuError> {
-        let is_current = self
-            .scene
-            .as_ref()
-            .is_some_and(|(known, _)| std::ptr::eq(known.as_ptr(), Arc::as_ptr(snapshot)));
-        if is_current {
+        let known = self
+            .scenes
+            .iter()
+            .position(|(known, _)| std::ptr::eq(known.as_ptr(), Arc::as_ptr(snapshot)));
+        if let Some(index) = known {
+            self.current = index;
             return Ok(());
         }
-        self.scene = None;
+        self.scenes.clear();
+        let buffers = guarded(&self.device, || {
+            Loading {
+                device: &self.device,
+                queue: &self.queue,
+                cancellation: &CancellationToken::default(),
+                is_lost: &self.is_lost,
+            }
+            .scene(snapshot)
+        })?;
+        self.add_scene(snapshot, buffers)
+    }
+
+    fn add_scene(
+        &mut self,
+        snapshot: &Arc<RenderSnapshot>,
+        buffers: SceneBuffers,
+    ) -> Result<(), GpuError> {
         let scene = guarded(&self.device, || {
-            GpuScene::upload(
+            GpuScene::new(
                 (&self.device, &self.queue),
                 (&self.pipelines.scene_layout, &self.pipelines.volume_layout),
                 [&self.frame, &self.light],
                 wgpu::BufferSize::new(size_of::<Frame>() as u64)
                     .ok_or_else(|| GpuError::Device("the frame has no size".into()))?,
                 snapshot,
+                buffers,
             )
         })?;
-        self.scene = Some((Arc::downgrade(snapshot), scene));
+        self.current = self.scenes.len();
+        self.scenes.push((Arc::downgrade(snapshot), scene));
         Ok(())
     }
 
@@ -582,7 +664,8 @@ impl GpuRenderer {
     }
 
     fn draw_sample(&self, style: &ViewStyle, sample: u32, has_surfaces: bool, shows_axes: bool) {
-        let (Some(targets), Some((_, scene))) = (&self.targets, &self.scene) else {
+        let (Some(targets), Some((_, scene))) = (&self.targets, self.scenes.get(self.current))
+        else {
             return;
         };
         let mut encoder = self.device.create_command_encoder(&Default::default());
@@ -605,9 +688,9 @@ impl GpuRenderer {
             );
             pass.set_bind_group(0, &scene.group, &[]);
             pass.set_pipeline(&self.pipelines.solid_lines);
-            pass.draw(0..scene.lines * 6, 0..1);
+            pass.draw(0..scene.shown_lines(style) * 6, 0..1);
             pass.set_pipeline(&self.pipelines.solid_points);
-            pass.draw(0..scene.points * 6, 0..1);
+            pass.draw(0..scene.shown_points(style) * 6, 0..1);
         }
         if (has_surfaces || scene.volume.is_some())
             && let Some(layers) = &targets.layers
@@ -778,9 +861,9 @@ impl GpuRenderer {
                 pass.set_pipeline(&self.pipelines.peel_triangles);
                 pass.draw(first_vertex(scene, style)..scene.triangles * 3, 0..1);
                 pass.set_pipeline(&self.pipelines.peel_points);
-                pass.draw(0..scene.points * 6, 0..1);
+                pass.draw(0..scene.shown_points(style) * 6, 0..1);
                 pass.set_pipeline(&self.pipelines.peel_lines);
-                pass.draw(0..scene.lines * 6, 0..1);
+                pass.draw(0..scene.shown_lines(style) * 6, 0..1);
             }
             march(encoder, last, &self.pipelines.march_to_layer);
             let mut pass = begin(encoder, &[(&layers.front, wgpu::LoadOp::Load)], None);

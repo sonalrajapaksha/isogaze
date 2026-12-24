@@ -7,7 +7,7 @@ use isogaze_core::{
     Association, Dataset,
     admission::{AdmissionError, ProductBudgets, SourceAdmission},
     export::OverwritePolicy,
-    formats::{DECODE_RESERVATION, Format, is_extended_vtu, read_frd_frames},
+    formats::{DECODE_RESERVATION, Format, is_extended_vtu, read_frd_file_admitted},
     graph::{CancellationToken, NodeId},
     project::PreviewProject,
     publication::GraphOutputs,
@@ -30,7 +30,7 @@ use serde_json::json;
 
 use crate::{
     CliError, EXIT_CANCELLED, EXIT_RUNTIME_IO, EXIT_UNSUPPORTED, file_formats, parse_f64_arg,
-    parse_u32_arg, parse_usize_arg, product_budgets, take_value,
+    parse_u32_arg, parse_usize_arg, picture_memory::PictureMemory, product_budgets, take_value,
 };
 
 fn picture_error(error: PictureError) -> CliError {
@@ -47,7 +47,7 @@ fn picture_error(error: PictureError) -> CliError {
     }
 }
 
-type HeldSnapshot = (Arc<RenderSnapshot>, Option<Lease>);
+type HeldSnapshot = (Arc<RenderSnapshot>, Vec<Lease>);
 
 struct Loaded {
     frames: Vec<TimeStep>,
@@ -100,6 +100,35 @@ fn load(path: &str, budgets: &ProductBudgets) -> Result<Loaded, CliError> {
 }
 
 fn load_mesh(source: &Path, format: Format, budgets: &ProductBudgets) -> Result<Loaded, CliError> {
+    if let Some((dataset, admission)) = file_formats::read_streamed(source, format, budgets)? {
+        return Ok(Loaded {
+            frames: vec![(0.0, Arc::new(dataset))],
+            chosen: 0,
+            outputs: None,
+            project: None,
+            _admission: vec![admission],
+        });
+    }
+    if format == Format::Frd {
+        let (frames, admission) = read_frd_file_admitted(
+            source,
+            1,
+            budgets,
+            &CancellationToken::default(),
+            &mut |_| {},
+        )
+        .map_err(file_formats::format_error)?;
+        return Ok(Loaded {
+            frames: frames
+                .into_iter()
+                .map(|frame| (frame.time, frame.dataset))
+                .collect(),
+            chosen: 0,
+            outputs: None,
+            project: None,
+            _admission: vec![admission],
+        });
+    }
     let admission = budgets
         .admit_resources(
             Resources {
@@ -109,15 +138,7 @@ fn load_mesh(source: &Path, format: Format, budgets: &ProductBudgets) -> Result<
             &source.display().to_string(),
         )
         .map_err(CliError::from_admission)?;
-    let frames = if format == Format::Frd {
-        read_frd_frames(source, 1)
-            .map_err(file_formats::format_error)?
-            .into_iter()
-            .map(|frame| (frame.time, frame.dataset))
-            .collect()
-    } else {
-        vec![(0.0, Arc::new(file_formats::read(source, format)?))]
-    };
+    let frames = vec![(0.0, Arc::new(file_formats::read(source, format)?))];
     Ok(Loaded {
         frames,
         chosen: 0,
@@ -138,6 +159,18 @@ fn steps_of(source: &OpenedSource) -> Vec<TimeStep> {
 }
 
 impl Loaded {
+    fn picture_memory<'a>(&self, budgets: &'a ProductBudgets, copies: u64) -> PictureMemory<'a> {
+        PictureMemory {
+            budgets,
+            source_share: self
+                ._admission
+                .iter()
+                .map(|admission| admission.reserved.shared)
+                .sum(),
+            copies,
+        }
+    }
+
     fn choose(&mut self, time: f64) -> Result<(), CliError> {
         self.chosen = nearest(&self.frames, time)?;
         self.outputs = self.outputs_at(self.chosen)?;
@@ -439,7 +472,7 @@ impl Options {
         dataset: &Arc<Dataset>,
         outputs: Option<&GraphOutputs>,
         colors: &ColorTransfer,
-        budgets: &ProductBudgets,
+        memory: &PictureMemory,
         is_particle_shell: bool,
     ) -> Result<HeldSnapshot, CliError> {
         let shown = self.shown_field(dataset)?;
@@ -454,6 +487,7 @@ impl Options {
                 .validate_picture_log(range)
                 .map_err(CliError::invalid)?;
         }
+        let expected = memory.before_building(dataset)?;
         let mut snapshot = RenderSnapshot::build(
             Arc::clone(dataset),
             outputs,
@@ -484,7 +518,13 @@ impl Options {
         if hides_model {
             snapshot = snapshot.with_model_outline(&mut outlines);
         }
-        let mut held = None;
+        let smooth_normals = if self.needs_smooth_normals() {
+            (snapshot.triangles.len() * size_of::<[u32; 3]>()) as u64
+        } else {
+            0
+        };
+        let more = memory.after_building(snapshot.memory() + smooth_normals, &expected)?;
+        let mut held = vec![expected, more];
         if let Some(samples) = self.volume {
             let (association, name) =
                 shown.ok_or_else(|| CliError::invalid("--volume needs a field to show"))?;
@@ -494,8 +534,9 @@ impl Options {
                 display: self.component,
                 samples,
             };
-            held = Some(
-                budgets
+            held.push(
+                memory
+                    .budgets
                     .reserve(
                         Resources {
                             memory: request.most_bytes(),
@@ -515,8 +556,12 @@ impl Options {
         Ok((snapshot, held))
     }
 
+    fn needs_smooth_normals(&self) -> bool {
+        self.is_smooth || self.request.is_traced
+    }
+
     fn finish(&self, snapshot: Arc<RenderSnapshot>) -> Arc<RenderSnapshot> {
-        if self.is_smooth || self.request.is_traced {
+        if self.needs_smooth_normals() {
             snapshot.with_smooth_normals()
         } else {
             snapshot
@@ -579,17 +624,18 @@ pub(super) fn picture(args: &[String]) -> Result<(), CliError> {
     if let Some(time) = options.time {
         loaded.choose(time)?;
     }
+    let mut painter = options.painter();
+    let memory = loaded.picture_memory(&budgets, painter.copies_of_the_model(&options.request));
     let (time, dataset) = &loaded.frames[loaded.chosen];
-    let (snapshot, _volume) = options.snapshot(
+    let (snapshot, _memory) = options.snapshot(
         dataset,
         loaded.outputs.as_ref(),
         &options.colors,
-        &budgets,
+        &memory,
         false,
     )?;
     let snapshot = options.finish(snapshot);
     let _held = options.reserve(&snapshot, &budgets)?;
-    let mut painter = options.painter();
     let running = CancellationToken::default();
     let picture = painter
         .draw(
@@ -720,11 +766,13 @@ pub(super) fn movie(args: &[String]) -> Result<(), CliError> {
     }
     let chosen = &loaded.frames[loaded.chosen].1;
     let mut outlines = OutlineCache::default();
-    let (first, volume) = options.snapshot(
+    let mut painter = options.painter();
+    let memory = loaded.picture_memory(&budgets, painter.copies_of_the_model(&options.request));
+    let (first, held) = options.snapshot(
         chosen,
         loaded.outputs.as_ref(),
         &colors,
-        &budgets,
+        &memory,
         flow.is_some(),
     )?;
     let first = if flow.is_some() {
@@ -735,16 +783,17 @@ pub(super) fn movie(args: &[String]) -> Result<(), CliError> {
     let camera = options.camera(&first, matches!(motion, Motion::Orbit))?;
     let _held = options.reserve(&first, &budgets)?;
     let still = (flow.is_none() && !shows_time).then(|| options.finish(Arc::clone(&first)));
-    let mut shown = Some((loaded.chosen, first, volume));
+    let mut shown = Some((loaded.chosen, first, held));
+    let mut refusal = None;
     let mut show_step = |step: usize| -> Result<Arc<RenderSnapshot>, String> {
         if shown.as_ref().is_none_or(|(at, _, _)| *at != step) {
             shown = None;
             let made = loaded.outputs_at(step).and_then(|outputs| {
-                let (snapshot, volume) = options.snapshot(
+                let (snapshot, held) = options.snapshot(
                     &loaded.frames[step].1,
                     outputs.as_ref(),
                     &colors,
-                    &budgets,
+                    &memory,
                     flow.is_some(),
                 )?;
                 let snapshot = if flow.is_some() {
@@ -752,48 +801,50 @@ pub(super) fn movie(args: &[String]) -> Result<(), CliError> {
                 } else {
                     snapshot
                 };
-                Ok((snapshot, volume))
+                Ok((snapshot, held))
             });
-            let (snapshot, volume) = made.map_err(|error| error.message)?;
-            shown = Some((step, snapshot, volume));
+            let (snapshot, held) = made.map_err(|error: CliError| {
+                let message = error.message.clone();
+                refusal = Some(error);
+                message
+            })?;
+            shown = Some((step, snapshot, held));
         }
         shown
             .as_ref()
             .map(|(_, snapshot, _)| Arc::clone(snapshot))
             .ok_or_else(|| "the time step has no picture".to_owned())
     };
-    let mut painter = options.painter();
-    movie
-        .write(
-            &mut painter,
-            &CancellationToken::default(),
-            |frame| match &flow {
-                Some(flow) => {
-                    let time = flow.time(frame, frames);
-                    let step = if flow.is_steady {
-                        0
-                    } else {
-                        step_at(&loaded.frames, time)
-                    };
-                    let snapshot = show_step(step)?.with_particles(flow, time)?;
-                    Ok((options.finish(snapshot), camera))
-                }
-                None => {
-                    let Some(still) = &still else {
-                        return Ok((options.finish(show_step(frame)?), camera));
-                    };
-                    let mut camera = orbit(&camera, frame, frames);
-                    camera.center_picture(still, options.request.size);
-                    Ok((Arc::clone(still), camera))
-                }
-            },
-            |done| {
-                if done % 10 == 0 || done == frames {
-                    eprintln!("{done} of {frames} frames");
-                }
-            },
-        )
-        .map_err(picture_error)?;
+    let written = movie.write(
+        &mut painter,
+        &CancellationToken::default(),
+        |frame| match &flow {
+            Some(flow) => {
+                let time = flow.time(frame, frames);
+                let step = if flow.is_steady {
+                    0
+                } else {
+                    step_at(&loaded.frames, time)
+                };
+                let snapshot = show_step(step)?.with_particles(flow, time)?;
+                Ok((options.finish(snapshot), camera))
+            }
+            None => {
+                let Some(still) = &still else {
+                    return Ok((options.finish(show_step(frame)?), camera));
+                };
+                let mut camera = orbit(&camera, frame, frames);
+                camera.center_picture(still, options.request.size);
+                Ok((Arc::clone(still), camera))
+            }
+        },
+        |done| {
+            if done % 10 == 0 || done == frames {
+                eprintln!("{done} of {frames} frames");
+            }
+        },
+    );
+    written.map_err(|error| refusal.take().unwrap_or_else(|| picture_error(error)))?;
     println!(
         "{}",
         json!({
@@ -829,11 +880,63 @@ mod tests {
         let loaded = load(&options.source, &budgets).ok().unwrap();
         let before = budgets.held().memory;
         let shown = options
-            .snapshot(&loaded.frames[0].1, None, &options.colors, &budgets, false)
+            .snapshot(
+                &loaded.frames[0].1,
+                None,
+                &options.colors,
+                &loaded.picture_memory(&budgets, 1),
+                false,
+            )
             .ok()
             .unwrap();
         assert!(budgets.held().memory > before);
         drop(shown);
         assert_eq!(budgets.held().memory, before);
+    }
+
+    fn sheet(side: usize) -> Arc<Dataset> {
+        let row = side + 1;
+        let points = (0..row * row)
+            .map(|index| [(index % row) as f64, (index / row) as f64, 0.0])
+            .collect::<Vec<_>>();
+        let corners = (0..side * side).flat_map(|cell| {
+            let first = (cell / side * row + cell % side) as u64;
+            let row = row as u64;
+            [first, first + 1, first + 1 + row, first + row]
+        });
+        Arc::new(
+            Dataset::new(
+                1,
+                points,
+                isogaze_core::CellBlock {
+                    types: vec![9; side * side].into(),
+                    offsets: (1..=side * side).map(|cell| 4 * cell as u64).collect(),
+                    connectivity: corners.collect(),
+                },
+                Vec::new(),
+            )
+            .unwrap(),
+        )
+    }
+
+    #[test]
+    fn a_picture_that_does_not_fit_is_refused_before_it_is_built() {
+        let options = Options::parse(&["model.vtu".into()], false).ok().unwrap();
+        let budgets = ProductBudgets::with_limits(Resources {
+            memory: 1 << 30,
+            disk: 0,
+            shared: 4 << 20,
+        });
+        let memory = PictureMemory {
+            budgets: &budgets,
+            source_share: 0,
+            copies: 1,
+        };
+        let refused = options.snapshot(&sheet(300), None, &options.colors, &memory, false);
+        assert_eq!(
+            refused.err().map(|error| error.code),
+            Some(crate::EXIT_REFUSED)
+        );
+        assert_eq!(budgets.held(), Resources::default());
     }
 }

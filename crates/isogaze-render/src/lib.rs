@@ -3,6 +3,7 @@ use std::sync::Arc;
 mod bvh;
 mod colors;
 mod contour;
+mod curved;
 mod cut;
 mod encode;
 pub mod gpu;
@@ -14,7 +15,9 @@ mod movie;
 mod outer_faces;
 mod painter;
 mod particles;
+mod pieces;
 mod projection;
+mod simpler;
 mod smooth;
 mod software;
 mod streamlines;
@@ -42,14 +45,15 @@ pub use particles::{
 pub use projection::{Projection, Tile, world_projection};
 pub use smooth::MOST_SMOOTH_TRIANGLES;
 pub use software::{
-    Framebuffer, PickResult, draw_axes, hash_bytes, pick_primitive, render_on_background,
-    render_snapshot, render_view,
+    Framebuffer, PickResult, PickedNode, draw_axes, hash_bytes, pick_primitive,
+    render_on_background, render_snapshot, render_view,
 };
 pub use traced::{StillPicture, TracedModel};
 pub use volume::{MOST_SAMPLES, OpacityCurve, Volume, VolumeError, VolumeGrid, VolumeRequest};
 
 use isogaze_core::{
-    Association, Dataset, Field, VtkDtype, execution::ExecutionOutput, publication::GraphOutputs,
+    Association, Dataset, Field, VtkDtype, execution::ExecutionOutput, graph::CancellationToken,
+    publication::GraphOutputs,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -345,20 +349,30 @@ pub fn evaluate_tuple_scalar(
     vector_display: VectorDisplay,
 ) -> f64 {
     let base = tuple_idx * field.components;
-    if field.components == 1 {
-        return field.values.value_f64(base).unwrap_or(f64::NAN);
+    evaluate_components(field.components, vector_display, |component| {
+        field.values.value_f64(base + component).unwrap_or(f64::NAN)
+    })
+}
+
+pub(crate) fn evaluate_components(
+    components: usize,
+    vector_display: VectorDisplay,
+    value: impl Fn(usize) -> f64,
+) -> f64 {
+    if components == 1 {
+        return value(0);
     }
-    if !vector_display.fits(field.components) {
+    if !vector_display.fits(components) {
         return f64::NAN;
     }
     match vector_display {
-        VectorDisplay::X => field.values.value_f64(base).unwrap_or(f64::NAN),
-        VectorDisplay::Y => field.values.value_f64(base + 1).unwrap_or(f64::NAN),
-        VectorDisplay::Z => field.values.value_f64(base + 2).unwrap_or(f64::NAN),
+        VectorDisplay::X => value(0),
+        VectorDisplay::Y => value(1),
+        VectorDisplay::Z => value(2),
         VectorDisplay::Magnitude => {
             let mut sum_sq = 0.0_f64;
-            for c in 0..field.components {
-                let v = field.values.value_f64(base + c).unwrap_or(f64::NAN);
+            for component in 0..components {
+                let v = value(component);
                 if !v.is_finite() {
                     return f64::NAN;
                 }
@@ -436,6 +450,7 @@ pub struct RenderSnapshot {
     pub decimation_stride: usize,
     pub origin_f64: [f64; 3],
     pub radius: f32,
+    pub bounds: Option<DatasetBounds>,
     pub dataset: Arc<Dataset>,
     pub active_field: Option<(Association, String)>,
     pub field_stats: Option<FieldStats>,
@@ -454,6 +469,8 @@ pub struct RenderSnapshot {
     pub opacities: Opacities,
     pub volume: Option<Arc<Volume>>,
     pub(crate) smooth_normals: Option<Arc<Vec<[u32; 3]>>>,
+    is_simpler: bool,
+    simpler: Option<Arc<RenderSnapshot>>,
     pub estimated_bytes: usize,
 }
 
@@ -495,6 +512,50 @@ impl RenderSnapshot {
         color_transfer: impl Into<ColorTransfer>,
         show_velocity_glyphs: bool,
     ) -> Arc<Self> {
+        SnapshotRequest {
+            frame,
+            dataset,
+            outputs,
+            project_revision,
+            quality,
+            active_field,
+            vector_display,
+            color_transfer: color_transfer.into(),
+            show_velocity_glyphs,
+            is_rough: false,
+        }
+        .build(&CancellationToken::default())
+        .expect("a build that nobody can cancel ends with a snapshot")
+    }
+}
+
+pub struct SnapshotRequest<'a> {
+    pub frame: Option<DatasetBounds>,
+    pub dataset: Arc<Dataset>,
+    pub outputs: Option<&'a GraphOutputs>,
+    pub project_revision: u64,
+    pub quality: RenderQuality,
+    pub active_field: Option<(Association, String)>,
+    pub vector_display: VectorDisplay,
+    pub color_transfer: ColorTransfer,
+    pub show_velocity_glyphs: bool,
+    pub is_rough: bool,
+}
+
+impl SnapshotRequest<'_> {
+    pub fn build(self, cancellation: &CancellationToken) -> Option<Arc<RenderSnapshot>> {
+        let Self {
+            frame,
+            dataset,
+            outputs,
+            project_revision,
+            quality,
+            active_field,
+            vector_display,
+            color_transfer,
+            show_velocity_glyphs,
+            is_rough,
+        } = self;
         let bounds = frame.unwrap_or(DatasetBounds {
             min: [0.0; 3],
             max: [0.0; 3],
@@ -523,7 +584,6 @@ impl RenderSnapshot {
             .as_ref()
             .and_then(|(assoc, name)| dataset.field(*assoc, name));
         let stats = field_ref.map(|f| field_stats(f, vector_display));
-        let color_transfer = color_transfer.into();
         let data_range = stats
             .as_ref()
             .filter(|stats| stats.finite_count > 0)
@@ -573,8 +633,13 @@ impl RenderSnapshot {
             opacity: u8::MAX,
             line_width: ONE_PIXEL,
             layer: 0,
+            rough_radius: is_rough.then_some(f64::from(bounds.radius)),
+            cancellation: Some(cancellation),
         }
         .build();
+        if cancellation.is_cancelled() {
+            return None;
+        }
 
         let mut glyphs = Vec::new();
         if show_velocity_glyphs && let Some(vec_field) = select_vector_field(&dataset, field_ref) {
@@ -665,19 +730,14 @@ impl RenderSnapshot {
             edges,
             points,
         } = mesh;
-        let estimated_bytes = triangles.len() * std::mem::size_of::<RenderTri>()
-            + positions.len() * std::mem::size_of::<[f32; 3]>()
-            + edges.len() * std::mem::size_of::<RenderEdge>()
-            + (glyphs.len() + overlay_edges.len()) * std::mem::size_of::<RenderSegment>()
-            + points.len() * std::mem::size_of::<RenderPoint>();
-
-        Arc::new(Self {
+        let mut snapshot = RenderSnapshot {
             project_revision,
             source_generation: dataset.source_generation,
             quality,
             decimation_stride: stride,
             origin_f64: origin,
             radius: bounds.radius,
+            bounds: dataset_bounds(&dataset),
             dataset,
             active_field: resolved_field_key,
             field_stats: stats,
@@ -696,8 +756,12 @@ impl RenderSnapshot {
             opacities: Opacities::default(),
             volume: None,
             smooth_normals: None,
-            estimated_bytes,
-        })
+            is_simpler: is_rough,
+            simpler: None,
+            estimated_bytes: 0,
+        };
+        snapshot.count_bytes();
+        Some(Arc::new(snapshot))
     }
 }
 
@@ -734,7 +798,10 @@ impl RenderSnapshot {
         match representation {
             RepresentationMode::Points => false,
             RepresentationMode::Surface => kind == EdgeKind::Line,
-            RepresentationMode::SurfaceWithEdges => !(self.hides_skin && kind == EdgeKind::Skin),
+            RepresentationMode::SurfaceWithEdges => {
+                kind == EdgeKind::Line
+                    || !(self.is_simpler || self.hides_skin && kind == EdgeKind::Skin)
+            }
             RepresentationMode::Wireframe => true,
         }
     }
@@ -860,7 +927,7 @@ fn read_vec3(field: &Field, tuple_idx: usize) -> Option<[f32; 3]> {
 }
 
 fn is_solid(cell_type: u8) -> bool {
-    matches!(cell_type, 10 | 12 | 13 | 14)
+    !outer_faces::faces_of(cell_type).is_empty()
 }
 
 fn cell_display_scalar(
@@ -900,6 +967,9 @@ fn cell_centroid_f64(dataset: &Dataset, cell_idx: usize) -> [f64; 3] {
     let verts = &dataset.cells.connectivity[start..end];
     if verts.is_empty() {
         return [0.0; 3];
+    }
+    if let Some((_, weights)) = curved::cell_middle(dataset.cells.types[cell_idx]) {
+        return curved::place(dataset, verts, &weights);
     }
     let mut sum = [0.0_f64; 3];
     for &vid in verts {
@@ -945,6 +1015,7 @@ pub fn map_scalar_color(val: f64, min: f64, max: f64, colormap: ColorMap) -> [u8
         ColorDomain {
             range: [min, max],
             log: false,
+            ends_hold: false,
             message: None,
         },
     )

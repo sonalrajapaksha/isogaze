@@ -174,7 +174,13 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     let output = get("--output").expect("--output FILE");
-    let size = if flag("--compact") {
+    let size = if let Some(w) = get("--width") {
+        let width: f32 = w.parse().expect("--width PIXELS");
+        let height: f32 = get("--height")
+            .map(|h| h.parse().expect("--height PIXELS"))
+            .unwrap_or(800.0);
+        [width, height]
+    } else if flag("--compact") {
         [720.0, 640.0]
     } else {
         [1280.0, 800.0]

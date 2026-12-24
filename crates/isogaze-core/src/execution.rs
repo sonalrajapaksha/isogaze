@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
-pub use crate::graph_memory::estimate_graph_peak_bytes;
+pub use crate::graph_memory::{estimate_filter_bytes, estimate_graph_peak_bytes};
 
 use crate::{
     Association, Dataset,
@@ -26,8 +26,8 @@ use crate::{
     },
     operators::{
         CellThreshold, ContourResult, OperatorError, Plane, ProbeResult, SliceResult,
-        SurfaceResult, contour_with_dataset, convert, extract_surface, integrate, probe, slice,
-        threshold_with_dataset,
+        SurfaceResult, contour_until, convert, extract_surface_until, integrate, probe,
+        slice_until, threshold_with_dataset,
     },
     resources::{Budget, Lease, ResourceError, Resources},
 };
@@ -236,6 +236,7 @@ fn admit_execution(
         ..Resources::default()
     })?;
     let outputs = execute(graph, source, authoritative_revision, cancellation)?;
+    lease.mark_allocated();
     Ok(AdmittedExecution {
         outputs,
         _lease: lease,
@@ -369,7 +370,7 @@ fn execute_nodes(
     Ok(outputs)
 }
 
-fn operation_label(operation: &Operation) -> &'static str {
+pub fn operation_label(operation: &Operation) -> &'static str {
     match operation {
         Operation::Source { .. } => "source",
         Operation::Surface => "surface",
@@ -482,23 +483,23 @@ fn execute_analysis(
 ) -> Result<ExecutionOutput, ExecutionError> {
     let output = match operation {
         Operation::Source { .. } => Ok(ExecutionOutput::Source(Arc::clone(dataset))),
-        Operation::Surface => {
-            extract_surface(dataset).map(|output| ExecutionOutput::Surface(Filtered::new(output)))
-        }
+        Operation::Surface => extract_surface_until(dataset, cancellation)
+            .map(|output| ExecutionOutput::Surface(Filtered::new(output))),
         Operation::Slice {
             normal,
             offset,
             field,
-        } => slice(
+        } => slice_until(
             dataset,
             Plane {
                 normal: *normal,
                 offset: *offset,
             },
             field,
+            cancellation,
         )
         .map(|output| ExecutionOutput::Slice(Filtered::new(output))),
-        Operation::Contour { field, value } => contour_with_dataset(dataset, field, *value)
+        Operation::Contour { field, value } => contour_until(dataset, field, *value, cancellation)
             .map(|output| ExecutionOutput::Contour(Filtered::new(output))),
         Operation::Threshold {
             field,

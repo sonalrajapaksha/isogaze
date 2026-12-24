@@ -1,5 +1,8 @@
 use super::*;
-use crate::watcher::ProjectWatcher;
+use crate::{
+    source_watch::{SourceChange, SourceWatch},
+    watcher::ProjectWatcher,
+};
 use isogaze_pipeline::ProjectEvidence;
 
 #[derive(Default)]
@@ -8,6 +11,8 @@ pub(super) struct Watching {
     evidence: Vec<Arc<ProjectEvidence>>,
     focused: bool,
     recent_checked: bool,
+    source: Option<Arc<SourceWatch>>,
+    pub(super) source_warning: Option<SourceChange>,
     pub(super) missing_sources: Vec<PathBuf>,
 }
 
@@ -18,6 +23,26 @@ impl Watching {
 }
 
 impl DesktopApp {
+    pub(super) fn watch_source(&mut self, source: Arc<SourceWatch>) {
+        self.watching.watcher.watch_source(Arc::clone(&source));
+        self.watching.source = Some(source);
+        self.watching.source_warning = None;
+    }
+
+    pub(super) fn update_source_warning(&mut self) {
+        while let Some((source, change)) = self.watching.watcher.next_source_change() {
+            if !self
+                .watching
+                .source
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, &source))
+            {
+                continue;
+            }
+            self.watching.source_warning = change;
+        }
+    }
+
     pub(super) fn watch_projects(&mut self, ctx: &egui::Context) {
         self.watching.watcher.wake(ctx);
         let focused = ctx.input(|input| input.viewport().focused.unwrap_or(input.focused));
@@ -323,6 +348,194 @@ mod tests {
             "headless".into(),
             false,
         )
+    }
+
+    #[test]
+    fn direct_dataset_warns_when_edited_or_moved_without_reloading() {
+        let folder = Folder::new("watch-open-source");
+        let path = folder.0.join("data.vtu");
+        let new_path = folder.0.join("moved.vtu");
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu");
+        let original = std::fs::read(fixture).unwrap();
+        std::fs::write(&path, &original).unwrap();
+
+        let mut app = started();
+        app.request_open(path.clone());
+        poll_until(&mut app, |app| {
+            app.source_path.as_ref() == Some(&path) && !app.jobs.has_active_job()
+        });
+        let displayed = Arc::clone(app.active_dataset.as_ref().unwrap());
+        let jobs = app.jobs.records().len();
+
+        std::fs::write(&path, &original[..original.len() / 2]).unwrap();
+        app.watching.watcher.check_now();
+        poll_until(&mut app, |app| {
+            matches!(&app.watching.source_warning, Some(SourceChange::Changed(observed)) if observed == &path)
+                && app
+                    .notices()
+                    .iter()
+                    .any(|notice| notice.text.contains("changed on disk"))
+        });
+        assert!(Arc::ptr_eq(
+            app.active_dataset.as_ref().unwrap(),
+            &displayed
+        ));
+
+        std::fs::rename(&path, &new_path).unwrap();
+        app.watching.watcher.check_now();
+        poll_until(&mut app, |app| {
+            matches!(&app.watching.source_warning, Some(SourceChange::Missing(observed)) if observed == &path)
+                && app
+                    .notices()
+                    .iter()
+                    .any(|notice| notice.text.contains("moved or removed"))
+        });
+        assert!(Arc::ptr_eq(
+            app.active_dataset.as_ref().unwrap(),
+            &displayed
+        ));
+        assert_eq!(app.jobs.records().len(), jobs);
+
+        std::fs::write(&new_path, &original).unwrap();
+        app.request_open(new_path.clone());
+        poll_until(&mut app, |app| {
+            app.source_path.as_ref() == Some(&new_path) && !app.jobs.has_active_job()
+        });
+        assert!(app.watching.source_warning.is_none());
+        assert!(!Arc::ptr_eq(
+            app.active_dataset.as_ref().unwrap(),
+            &displayed
+        ));
+    }
+
+    #[test]
+    fn multiblock_starts_on_a_savable_leaf_and_watches_its_dependencies() {
+        let folder = Folder::new("watch-multiblock-leaf");
+        let path = folder.0.join("scene.vtm");
+        let leaf = folder.0.join("leaf.vtu");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu"),
+            &leaf,
+        )
+        .unwrap();
+        std::fs::write(
+            &path,
+            r#"<VTKFile type="vtkMultiBlockDataSet"><vtkMultiBlockDataSet><DataSet index="0" name="leaf" file="leaf.vtu"/></vtkMultiBlockDataSet></VTKFile>"#,
+        )
+        .unwrap();
+        let mut app = started();
+        app.request_open(path.clone());
+        poll_until(&mut app, |app| {
+            app.source_path.as_ref() == Some(&path) && !app.jobs.has_active_job()
+        });
+        assert!(app.save_target().is_some());
+        let displayed = Arc::clone(app.active_dataset.as_ref().unwrap());
+        std::fs::remove_file(&leaf).unwrap();
+        app.watching.watcher.check_now();
+        poll_until(
+            &mut app,
+            |app| matches!(&app.watching.source_warning, Some(SourceChange::Missing(observed)) if observed.ends_with("leaf.vtu")),
+        );
+        assert!(Arc::ptr_eq(
+            app.active_dataset.as_ref().unwrap(),
+            &displayed
+        ));
+    }
+
+    #[test]
+    fn a_late_leaf_cannot_clear_an_opening_project() {
+        let folder = Folder::new("leaf-during-project-open");
+        let file = folder.save("saved");
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu");
+        let budgets = isogaze_core::admission::ProductBudgets::detect(&folder.0).unwrap();
+        let (source, admission) =
+            isogaze_core::workflow::open_source_admitted(&fixture, &budgets).unwrap();
+        let mut app = started();
+        assert!(app.load_source(
+            folder.0.join("cube.vtu"),
+            Duration::ZERO,
+            Some(OpeningProject {
+                project: folder.project("saved"),
+                file: Some(file),
+                autosave: None,
+            }),
+        ));
+        assert!(app.session.opening.is_some());
+        app.session.incoming_leaf = Some(crate::multiblock_browser::SelectedLeaf {
+            path: fixture.clone(),
+            dataset: source.frame_dataset(0).unwrap(),
+            source_watch: Arc::new(SourceWatch::capture(&fixture, Some(&source))),
+            source: Arc::new(source),
+            admission: Arc::new(admission),
+        });
+        app.show_multiblock_leaf();
+        assert!(app.session.opening.is_some());
+        assert!(app.session.incoming_leaf.is_none());
+        poll_until(&mut app, |app| !app.jobs.has_active_job());
+        assert!(app.session.file.is_some());
+        assert_eq!(app.workflow_project.as_ref().unwrap().name, "saved");
+    }
+
+    #[test]
+    fn exact_csv_uses_the_slice_selected_in_the_outline() {
+        use isogaze_core::filters::{FilterChain, SavedFilter};
+
+        let folder = Folder::new("export-selected-slice");
+        let mut project = folder.project("saved");
+        FilterChain {
+            removed: vec![3],
+            nodes: [(7, 0.25), (9, 0.75)]
+                .into_iter()
+                .map(|(id, offset)| SavedFilter {
+                    id,
+                    input: 1,
+                    operation: Operation::Slice {
+                        field: "pressure".into(),
+                        normal: [0.0, 0.0, 1.0],
+                        offset,
+                    },
+                })
+                .collect(),
+            ..FilterChain::default()
+        }
+        .store(&mut project)
+        .unwrap();
+        project.save_atomic(folder.manifest()).unwrap();
+        let mut app = started();
+        app.request_open(folder.manifest());
+        poll_until(&mut app, |app| {
+            app.committed_workflow.is_some() && !app.jobs.has_active_job()
+        });
+        let path = folder.0.join("selected.csv");
+        let history = folder.0.join("history.csv");
+        let request = ExportRequest {
+            history_csv: Some(history.clone()),
+            slice_csv: Some(path.clone()),
+            slice_node: None,
+            history_svg: None,
+            history_png: None,
+            figure_spec: isogaze_core::export::FigureSpec::default_history("pressure"),
+            overwrite: isogaze_core::export::OverwritePolicy::FailIfExists,
+        };
+        app.run_exact_export(request.clone(), Duration::ZERO, "Export bundle".into());
+        poll_until(&mut app, |app| !app.jobs.has_active_job());
+        assert!(!path.exists());
+        assert!(!history.exists());
+        app.outline.select_node(NodeId(9));
+        assert_eq!(app.outline.selected_node(), Some(NodeId(9)));
+        app.run_exact_export(request, Duration::ZERO, "Export selected slice".into());
+        poll_until(&mut app, |app| !app.jobs.has_active_job());
+        let csv = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("{error}: {:?}", app.status_banner));
+        let z: Vec<_> = csv
+            .lines()
+            .skip(1)
+            .map(|row| row.split(',').nth(5))
+            .collect();
+        assert!(!z.is_empty());
+        assert!(z.iter().all(|value| *value == Some("0.75")));
     }
 
     fn shows_error(app: &DesktopApp, slot: Option<ComparisonSlot>) -> Option<bool> {

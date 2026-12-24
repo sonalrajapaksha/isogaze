@@ -2,6 +2,7 @@ use super::{
     OperatorError, add,
     cell_probe::shape_functions,
     cross,
+    curved::{curved_element, refuse_turned},
     derived::cell_corners,
     dot,
     filter::{
@@ -13,11 +14,14 @@ use super::{
     quadrature::cell_centre,
     scale, sub,
 };
-use crate::{Association, Dataset, Field, execution::FilterResult, graph::CancellationToken};
+use crate::{
+    Association, Dataset, Field, execution::FilterResult, graph::CancellationToken, shape::Element,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 const FLAT: f64 = 1e-12;
+const NEAR_THE_TIP: f64 = 1.0 - 1.0 / 1_048_576.0;
 const UNSEEN_DIRECTION: f64 = 1e-9;
 const EIGEN_SWEEPS: usize = 12;
 
@@ -104,6 +108,7 @@ impl Derivative {
             Some(Dimension::Points) => return Err(OperatorError::OnlyPoints),
             of => of.unwrap_or(Dimension::Solids),
         };
+        refuse_turned(dataset, 0..dataset.cells.types.len(), stop)?;
         let found = match self.association {
             Association::Point => at_points(dataset, field, of, stop)?,
             Association::Cell => in_cells(dataset, field, of, stop)?,
@@ -193,6 +198,7 @@ fn gradient_at_corner(
     dataset: &Dataset,
     field: &Field,
     of: Dimension,
+    curved: Option<&Element>,
     ids: &[u64],
     corner: usize,
 ) -> Option<Tensor> {
@@ -212,6 +218,19 @@ fn gradient_at_corner(
                 * (component(field, id as usize, part) - component(field, ids[0] as usize, part));
         }
     };
+    if let Some(element) = curved {
+        let mut place = element.node_place(corner);
+        if element.corners == 5 {
+            place[2] = place[2].min(NEAR_THE_TIP);
+        }
+        let slopes = element.functions(place).slopes;
+        for (&id, slope) in ids.iter().zip(&slopes) {
+            for (slot, part) in slope.iter().enumerate().take(used) {
+                collect(slot, id, *part);
+            }
+        }
+        return slopes_to_tensor(&directions, &rises, used, field.components);
+    }
     match of {
         Dimension::Lines => {
             collect(0, ids[0], -1.0);
@@ -237,8 +256,17 @@ fn gradient_at_corner(
             }
         }
     }
+    slopes_to_tensor(&directions, &rises, used, field.components)
+}
+
+fn slopes_to_tensor(
+    directions: &[[f64; 3]; 3],
+    rises: &[[f64; 3]; 3],
+    used: usize,
+    components: usize,
+) -> Option<Tensor> {
     let mut tensor = [[0.0; 3]; 3];
-    for (part, row) in tensor.iter_mut().enumerate().take(field.components) {
+    for (part, row) in tensor.iter_mut().enumerate().take(components) {
         *row = from_slopes(&directions[..used], &rises[part][..used])?;
     }
     Some(tensor)
@@ -251,8 +279,8 @@ fn at_points(
     stop: &CancellationToken,
 ) -> Result<Found, OperatorError> {
     let mut sums = vec![([[0.0; 3]; 3], 0_u32); dataset.points.len()];
-    let mut include = |ids: &[u64], corner: usize, point: u64| {
-        if let Some(tensor) = gradient_at_corner(dataset, field, of, ids, corner) {
+    let mut include = |curved, ids: &[u64], corner: usize, point: u64| {
+        if let Some(tensor) = gradient_at_corner(dataset, field, of, curved, ids, corner) {
             let (sum, count) = &mut sums[point as usize];
             for (row, more) in sum.iter_mut().zip(tensor) {
                 *row = add(*row, more);
@@ -266,14 +294,15 @@ fn at_points(
             continue;
         }
         let ids = cell_corners(&dataset.cells, cell);
-        if of == Dimension::Lines {
+        let curved = curved_element(kind);
+        if of == Dimension::Lines && curved.is_none() {
             for ends in ids.windows(2) {
-                include(ends, 0, ends[0]);
-                include(ends, 1, ends[1]);
+                include(None, ends, 0, ends[0]);
+                include(None, ends, 1, ends[1]);
             }
         } else {
             for (corner, &point) in ids.iter().enumerate() {
-                include(ids, corner, point);
+                include(curved, ids, corner, point);
             }
         }
     }

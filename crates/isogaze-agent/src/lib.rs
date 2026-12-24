@@ -83,7 +83,9 @@ record!(ProjectArgs {});
 record!(VerifyArgs { path: PathBuf });
 record!(ExportArgs {
     destination: PathBuf,
-    format: ExportFormat
+    format: ExportFormat,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    slice_node: Option<u64>
 });
 record!(SolveArgs {
     path: PathBuf,

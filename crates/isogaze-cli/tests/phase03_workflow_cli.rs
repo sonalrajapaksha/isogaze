@@ -389,3 +389,42 @@ fn removed_standard_filters_are_empty_in_the_result() {
     assert!(String::from_utf8_lossy(&export.stderr).contains("slice"));
     fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn cli_slice_csv_names_the_filter_node() {
+    let (folder, project) = channel_project_with(
+        "export-slice-node",
+        r#"{"removed":[3],"nodes":[
+            {"id":7,"input":1,"kind":"slice","field":"p","normal":[0,0,1],"offset":0.25},
+            {"id":9,"input":1,"kind":"slice","field":"p","normal":[0,0,1],"offset":0.75}
+        ]}"#,
+    );
+    let dest = folder.join("slice.csv");
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_isogaze"))
+            .arg("export")
+            .arg(&project)
+            .arg("--slice-csv")
+            .arg(&dest)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let ambiguous = run(&[]);
+    assert_eq!(ambiguous.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&ambiguous.stderr).contains("[7, 9]"));
+    assert!(!dest.exists());
+    let selected = run(&["--slice-node", "9"]);
+    assert!(
+        selected.status.success(),
+        "{}",
+        String::from_utf8_lossy(&selected.stderr)
+    );
+    let csv = fs::read_to_string(dest).unwrap();
+    assert!(
+        csv.lines()
+            .skip(1)
+            .all(|line| line.split(',').nth(5) == Some("0.75"))
+    );
+    fs::remove_dir_all(folder).unwrap();
+}

@@ -93,7 +93,7 @@ impl SliceDragState {
 
         let distance = offset / norm_len;
 
-        let bounds = isogaze_render::dataset_bounds(&snapshot.dataset);
+        let bounds = snapshot.bounds;
         let centroid = bounds.map_or([0.0; 3], |b| b.centroid);
         let current_proj =
             centroid[0] * unit_n[0] + centroid[1] * unit_n[1] + centroid[2] * unit_n[2];

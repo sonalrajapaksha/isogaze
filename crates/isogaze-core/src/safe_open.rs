@@ -6,9 +6,9 @@ use thiserror::Error;
 
 use crate::autosave::{AutosaveError, AutosaveStatus, inspect_autosave};
 use crate::journal::{ReplayOutcome, replay_journal};
-use crate::project::{PreviewProject, ProjectError, source_fingerprint};
+use crate::project::{PreviewProject, ProjectError};
 use crate::project_lock::{LockState, ProjectLock, ProjectLockError, resolve_project_path};
-use crate::relink::{RelinkCandidate, RelinkError, find_relink_candidates};
+use crate::relink::{RelinkCandidate, RelinkError, preview_source_candidates};
 
 #[derive(Debug, Clone, Default)]
 pub struct SafeOpenOptions {
@@ -139,7 +139,7 @@ pub fn safe_open(
     let expected_source = project_dir.join(&project.source_path);
 
     let source = match fs::metadata(&expected_source) {
-        Ok(meta) if meta.is_file() => match source_fingerprint(&expected_source) {
+        Ok(meta) if meta.is_file() => match project.fingerprint_at(&expected_source) {
             Ok(observed) if observed == project.source_sha256 => InputResolution::Resolved {
                 path: expected_source,
                 sha256: observed,
@@ -160,12 +160,8 @@ pub fn safe_open(
             reason: "resolved source path is not a regular file".into(),
         },
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            let candidates = find_relink_candidates(
-                &project_path,
-                &project.source_path,
-                Some(&project.source_sha256),
-                &options.search_roots,
-            )?;
+            let candidates =
+                preview_source_candidates(&project_path, &project, &options.search_roots)?;
             warnings.push(format!(
                 "preview source {} is missing ({} relink candidate(s) found)",
                 project.source_path,

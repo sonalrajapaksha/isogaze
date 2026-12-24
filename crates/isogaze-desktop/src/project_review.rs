@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use isogaze_core::project::{LoadedProject, PreviewProject, sha256_bytes};
+use isogaze_core::project::{LoadedProject, PreviewProject, ProjectError, sha256_bytes};
 use isogaze_pipeline::{
     AgentJournal, DesignDocument, JournalTail, OverrideStore, PipelineDocument, ProjectEvidence,
     ProjectInspection, Proposal, ProposalState, ProposalStore, design_inputs, inspect_project,
@@ -30,6 +30,7 @@ pub struct ReviewedProject {
 pub struct UnreadableProject {
     pub error: String,
     pub evidence: Arc<ProjectEvidence>,
+    pub missing_source: Option<PathBuf>,
 }
 
 #[derive(Debug, Default)]
@@ -48,17 +49,28 @@ fn located(path: &Path) -> Result<PathBuf, String> {
 pub fn review_project(path: &Path) -> Result<ReviewedProject, UnreadableProject> {
     read_project(path).or_else(|_| {
         let evidence = Arc::new(ProjectEvidence::of_unreadable(path));
-        read_project(path).map_err(|error| UnreadableProject { error, evidence })
+        read_project(path).map_err(|(error, missing_source)| UnreadableProject {
+            error,
+            evidence,
+            missing_source,
+        })
     })
 }
 
-fn read_project(path: &Path) -> Result<ReviewedProject, String> {
-    let path = located(path)?;
+fn read_project(path: &Path) -> Result<ReviewedProject, (String, Option<PathBuf>)> {
+    let path = located(path).map_err(|error| (error, None))?;
     let failure = |error: &dyn std::fmt::Display| {
         format!("Failed to load project {}: {error}", path.display())
     };
-    let digest = sha256_bytes(&std::fs::read(&path).map_err(|error| failure(&error))?);
-    let loaded = PreviewProject::load_safe(&path).map_err(|error| failure(&error))?;
+    let digest = sha256_bytes(&std::fs::read(&path).map_err(|error| (failure(&error), None))?);
+    let loaded = PreviewProject::load_safe(&path).map_err(|error| {
+        let missing = if let ProjectError::MissingSourceFile { path } = &error {
+            Some(path.clone())
+        } else {
+            None
+        };
+        (failure(&error), missing)
+    })?;
     let report = match VerificationReport::read_solver_project(&loaded.project) {
         Err(ReportError::MissingReport) => VerificationReport::read_project(&loaded),
         report => report,

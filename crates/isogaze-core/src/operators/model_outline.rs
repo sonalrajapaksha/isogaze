@@ -5,7 +5,7 @@ use super::{
     derived::{Blend, DerivedMesh, POLYLINE},
     dot, norm, scale, sub,
 };
-use crate::Dataset;
+use crate::{Dataset, shape::Element};
 use std::collections::HashMap;
 
 const NO_POINT: u64 = u64::MAX;
@@ -37,7 +37,14 @@ pub fn outline_dataset(dataset: &Dataset, crease_degrees: f64) -> Result<Dataset
 
 pub fn model_outline(dataset: &Dataset, crease_degrees: f64) -> Vec<[u64; 2]> {
     let mut faces: HashMap<[u64; 4], Option<BoundaryFace>> = HashMap::new();
+    let mut middles: HashMap<[u64; 2], u64> = HashMap::new();
     for (_, shape, corners) in solid_cells(&dataset.cells) {
+        for edge in shape.edges {
+            if let Some(middle) = edge.middle {
+                let [a, b] = edge.ends.map(|end| corners[end]);
+                middles.insert([a.min(b), a.max(b)], corners[middle]);
+            }
+        }
         let center = scale(
             corners.iter().fold([0.0; 3], |sum, &corner| {
                 add(sum, dataset.points[corner as usize])
@@ -46,7 +53,7 @@ pub fn model_outline(dataset: &Dataset, crease_degrees: f64) -> Vec<[u64; 2]> {
         );
         for face in shape.faces {
             let mut ids = [NO_POINT; 4];
-            for (id, &corner) in ids.iter_mut().zip(*face) {
+            for (id, &corner) in ids.iter_mut().zip(Element::face_corners(face)) {
                 *id = corners[corner];
             }
             let mut key = ids;
@@ -102,6 +109,11 @@ pub fn model_outline(dataset: &Dataset, crease_degrees: f64) -> Vec<[u64; 2]> {
     let mut outline: Vec<_> = edges
         .into_iter()
         .filter_map(|(ends, edge)| (edge.faces != 2 || edge.is_crease).then_some(ends))
+        .flat_map(|[a, b]| {
+            let middle = middles.get(&[a, b]);
+            let halves = middle.map(|&m| [[a.min(m), a.max(m)], [b.min(m), b.max(m)]]);
+            halves.map_or_else(|| vec![[a, b]], Vec::from)
+        })
         .collect();
     outline.sort_unstable();
     outline
