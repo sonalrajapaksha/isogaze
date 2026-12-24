@@ -7,7 +7,7 @@ use crate::{
     SolveError,
     faces::integrate,
     general::{Condition, ConditionKind, HistoryPoint, Step},
-    geometry::{Vector, dot, norm},
+    geometry::norm,
     solid_mesh::side_nodes,
 };
 use isogaze_core::{Field, formats::FrdFrame};
