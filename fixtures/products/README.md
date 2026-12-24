@@ -24,7 +24,7 @@ A review of Isogaze on the same day made the rules for a proposal stricter. The 
 | Product | State |
 | --- | --- |
 | Bracket | **Qualified.** Proposal p-0001 of the draft `qualified`. Iterations 16 and 17 of the first draft stay unqualified, because they refined by only 1.086× at the stress peak |
-| Enclosure | **Not qualified.** p-0001 from iteration 9 is rejected. A finer mesh now works, but the stress keeps growing at a sharp inner corner |
+| Enclosure | **Not qualified.** p-0001 from iteration 9 is rejected. The last shape has no sharp corner at its highest stress, but no second mesh of it was solved |
 | Pump | **Not qualified.** p-0001 is rejected for missing pressure, and p-0002 has only one mesh. A finer mesh now works, but the estimated remaining error of the movement stays above 5% |
 
 Qualified means that the draft accepted the design as a proposal after the mesh check. No engineer has approved any of them. The review decisions below apply to the recorded proposals. The original transcripts remain unchanged.
@@ -93,7 +93,7 @@ The draft `qualified` starts from the shape of iteration 17. On a mesh that is f
 | Sag | 0.206 mm | 0.3 mm | 1.41 | 0.66% | 1.63% |
 | Mass | 90.7 g | 200 g | | 0% | 0% |
 
-The finer mesh has 26,139 cells, and every cell meets the 0.2 limit. The margin of the stress is 7.2%, which is more than the estimated remaining error. The bracket is 9.6 g heavier than iteration 17.
+The finer mesh has 26,139 cells, and every cell meets the 0.2 limit. A repeated run with the program of commit abc4878a also passes: 30,861 cells, 85.2 MPa, size ratios of 1.52 and 2.66, and 2.7% estimated remaining error. The margin of the stress is 7.2%, which is more than the estimated remaining error. The bracket is 9.6 g heavier than iteration 17.
 
 ![Shape of the qualified bracket and its stress](pictures/bracket-qualified.png)
 
@@ -136,10 +136,15 @@ The agent tried to remove that corner in the draft:
 2. A lid with a rounding of 12 mm along its long edges, glued on the straight side walls, gives a good mesh of about 12,000 cells. The movement falls to 0.48 mm. The highest stress moved to the sharp foot of the slot beside the end wall, 4.2 MPa. The finer mesh had 23,462 cells, and the memory allowed 23,301.
 3. A deeper slot with a round bottom gives 3.8 MPa, 2 mm from the inner corner between the end wall and the side wall. The round bottom runs into that corner with an angle of zero, and one cell there reached only 0.083 on the finer mesh.
 4. Rounding that corner as well made the rounding run into the fan, so the shape was refused.
+5. End walls that stand only on the flat floor remove that corner. Each has a rounded foot of 4 mm and an open gap to the side walls. Two versions failed before the solve: one rounding did not fit, and one mesh had flat cells at the rounded top corners of the end walls. With square top corners, the highest stress moved to the sharp corner of a square foot of the enclosure, 6.6 MPa on 28,744 cells.
+6. Round feet with a root rounding of 2 mm remove the last sharp corner that decided the result. The highest stress is 5.3 MPa on this rounding, and the movement is 0.643 mm. The first mesh already had 21,073 cells, and the memory allowed 21,658, so there was no room for a second mesh.
+7. The same shape with larger cells gave no result within the 600 seconds that the project allows for one change.
 
-All stresses are below a fifth of the 22.5 MPa allowed. This is no proof, because the value at a sharp corner has no limit.
+So the last shape has one mesh and no measured error. Its stress is 24% of the 22.5 MPa allowed, its movement 43% of 1.5 mm, and its mass 208 g of 300 g. These values are not proof until a second mesh confirms them.
 
 ![Stress of the enclosure with the channel lid](pictures/enclosure-channel.png)
+
+![Stress of the last enclosure shape with open ends](pictures/enclosure-open-ends.png)
 
 ## Pump
 
