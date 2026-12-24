@@ -467,6 +467,14 @@ pub(crate) fn chain(
     Ok((json!(crate::ChainResult { steps }), generation))
 }
 
+fn approximation(limit: isogaze_core::operators::Approximation) -> crate::Approximation {
+    crate::Approximation {
+        parts_per_edge: limit.parts_per_edge,
+        largest_place_error: limit.largest_place_error,
+        largest_value_error: limit.largest_value_error,
+    }
+}
+
 fn summary(output: &ExecutionOutput) -> Result<Value, ToolError> {
     Ok(match output {
         ExecutionOutput::Surface(out) => json!(crate::SurfaceResult {
@@ -480,6 +488,7 @@ fn summary(output: &ExecutionOutput) -> Result<Value, ToolError> {
             area: out.area,
             value_range: out.value_range(),
             area_weighted_mean: out.area_weighted_mean(),
+            approximation: out.approximation.map(approximation),
         }),
         ExecutionOutput::Contour(out) => json!(crate::ContourResult {
             field: out.field_name.clone(),
@@ -487,6 +496,7 @@ fn summary(output: &ExecutionOutput) -> Result<Value, ToolError> {
             polygon_count: out.polygons.len(),
             area: out.area,
             centroid: out.centroid(),
+            approximation: out.approximation.map(approximation),
         }),
         ExecutionOutput::Threshold(out) => json!(crate::ThresholdResult {
             field: out.field_name.clone(),

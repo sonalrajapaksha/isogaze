@@ -1,12 +1,15 @@
 use super::{
     OperatorError,
+    curved::refuse_turned,
     derived::cell_corners,
     dot,
     filter::{FilterOutput, component, keep_going, measure},
     flat_section::{Dimension, cell_dimension, dimension},
     quadrature::{Sample, sample_cell},
 };
-use crate::{Association, Dataset, Field, execution::FilterResult, graph::CancellationToken};
+use crate::{
+    Association, Dataset, Field, execution::FilterResult, graph::CancellationToken, shape::element,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -51,6 +54,7 @@ impl<'a> Integral<'a> {
         stop: &CancellationToken,
         mut row: impl FnMut(&[f64]) -> Result<(), OperatorError>,
     ) -> Result<(), OperatorError> {
+        refuse_turned(dataset, 0..dataset.cells.types.len(), stop)?;
         let mut values = Vec::with_capacity(self.totals.len());
         for (cell, &kind) in dataset.cells.types.iter().enumerate() {
             keep_going(cell, stop)?;
@@ -218,7 +222,8 @@ fn opposite_neighbours(dataset: &Dataset) -> usize {
         if cell_dimension(kind) != Dimension::Surfaces {
             continue;
         }
-        let corners = cell_corners(&dataset.cells, cell);
+        let nodes = cell_corners(&dataset.cells, cell);
+        let corners = &nodes[..element(kind).map_or(nodes.len(), |element| element.corners)];
         for (index, &from) in corners.iter().enumerate() {
             let to = corners[(index + 1) % corners.len()];
             if from != to && !directed.insert([from, to]) {
