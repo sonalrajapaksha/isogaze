@@ -5,8 +5,8 @@ use isogaze_core::project::sha256_bytes;
 use isogaze_core::sidecar::{keep_copy, replace_regular};
 use isogaze_pipeline::{
     Body, Change, ChangeId, ChangeKind, ChangeState, Curve, Edge, EdgeId, Face, FaceId, Finding,
-    GeometryDocument, GeometryResult, GeometryView, LengthUnit, Part, PartId, Region,
-    RegionDocument, RegionMatch, RegionOutcome, SourceFormat, Surface,
+    GeometryDocument, GeometryJob, GeometryLimits, GeometryResult, GeometryView, LengthUnit, Part,
+    PartId, Region, RegionDocument, RegionMatch, RegionOutcome, SolveError, SourceFormat, Surface,
 };
 use thiserror::Error;
 
@@ -53,6 +53,7 @@ pub struct CadModel {
     pub unmatched: Option<UnmatchedRegions>,
     pub draft_regions: Vec<Region>,
     pub repaired: Option<Vec<u8>>,
+    pub reviewed_path: PathBuf,
     pub decisions: BTreeMap<ChangeId, ChangeState>,
     pub hidden: BTreeSet<PartId>,
     face_index: HashMap<FaceId, usize>,
@@ -273,6 +274,15 @@ impl CadModel {
         Ok(path)
     }
 
+    pub fn repair_job(&self) -> Result<GeometryJob, SolveError> {
+        GeometryJob::apply(
+            &self.reviewed_path,
+            &self.document,
+            &self.all_decisions(),
+            GeometryLimits::default(),
+        )
+    }
+
     pub fn all_decisions(&self) -> BTreeMap<ChangeId, ChangeState> {
         self.document
             .changes
@@ -321,6 +331,7 @@ impl CadModel {
             repaired: None,
             decisions: BTreeMap::new(),
             hidden: BTreeSet::new(),
+            reviewed_path: path.clone(),
             path,
             document,
             view,
