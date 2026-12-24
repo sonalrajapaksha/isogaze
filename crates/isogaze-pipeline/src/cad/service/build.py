@@ -4,6 +4,7 @@ import os
 import sys
 import traceback
 import types
+from os.path import realpath
 from pathlib import Path
 
 clustering = types.ModuleType("sklearn.cluster")
@@ -14,7 +15,7 @@ import build123d
 import numpy
 
 import measure
-from outcome import refuse
+from outcome import Refusal, refuse
 
 SOURCE = "part.py"
 WORK = Path("/work")
@@ -40,8 +41,12 @@ FORBIDDEN = {
     "os.fork": "starts another process",
     "os.forkpty": "starts another process",
     "os.kill": "stops a process",
+    "os.link": "makes a link",
+    "os.symlink": "makes a link",
+    "os.rename": "renames a file",
     "ctypes.dlopen": "loads a library",
 }
+WRITABLE = {"/work/built.json", "/work/refusal.json"}
 MAXIMUM_NAME = 200
 MAXIMUM_REGIONS = 20_000
 
@@ -57,9 +62,12 @@ def guard(event, arguments):
         raise Forbidden(f"the source {FORBIDDEN[event]}, which is not allowed")
     if event == "open":
         path, mode, flags = arguments
-        writes = isinstance(flags, int) and flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT)
-        if writes or not str(path).startswith(READABLE):
-            raise Forbidden(f"the source opens the file {str(path)[:200]}, which is not allowed")
+        if type(path) is not str or not path.startswith("/"):
+            raise Forbidden("the source opens a file without its full path, which is not allowed")
+        place = realpath(path)
+        writes = not isinstance(flags, int) or flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT)
+        if not (place in WRITABLE if writes else place.startswith(READABLE)):
+            raise Forbidden(f"the source opens the file {path[:200]}, which is not allowed")
 
 
 def source_line(error):
@@ -87,7 +95,7 @@ def check_imports(tree):
                 )
 
 
-def execute(text, parameters):
+def parsed(text):
     try:
         tree = ast.parse(text, SOURCE)
         code = compile(tree, SOURCE, "exec")
@@ -95,22 +103,18 @@ def execute(text, parameters):
         line = getattr(error, "lineno", None)
         refuse(f"{f'line {line}: ' if line else ''}{getattr(error, 'msg', None) or error}")
     check_imports(tree)
-    space = {"__name__": "part", "parameters": parameters}
-    guarding = [True]
-    sys.addaudithook(lambda event, arguments: guarding[0] and guard(event, arguments))
-    problem = None
+    return code
+
+
+def reason(error):
+    if type(error) is Forbidden:
+        return str(error)
+    if isinstance(error, MemoryError):
+        return "the source used too much memory"
     try:
-        exec(code, space)
-    except Forbidden as error:
-        problem = f"{source_line(error)}{error}"
-    except MemoryError as error:
-        problem = f"{source_line(error)}the source used too much memory"
-    except BaseException as error:
-        problem = f"{source_line(error)}{type(error).__name__}: {str(error)[:2000]}"
-    guarding[0] = False
-    if problem:
-        refuse(problem)
-    return space
+        return f"{type(error).__name__}: {str(error)[:2000]}"
+    except BaseException:
+        return "the source raised an error without a readable message"
 
 
 def built_shape(space):
@@ -135,15 +139,23 @@ def region_faces(space):
         faces = [faces] if isinstance(faces, build123d.Face) else list(faces)
         if not faces or not all(isinstance(face, build123d.Face) for face in faces):
             refuse(f"region {name} must be a face or a list of faces of part")
-        found[name] = [measure.fingerprint(face.wrapped) for face in faces]
+        found[str.__str__(name)] = [measure.fingerprint(face.wrapped) for face in faces]
     return found
 
 
 def run(job):
-    space = execute(Path("/input", SOURCE).read_text(encoding="utf-8"), job["parameters"])
-    part = built_shape(space)
-    regions = region_faces(space)
-    if not build123d.export_step(part, str(WORK / "built.step")):
+    code = parsed(Path("/input", SOURCE).read_text(encoding="utf-8"))
+    space = {"__name__": "part", "parameters": job["parameters"]}
+    sys.addaudithook(guard)
+    try:
+        exec(code, space)
+        part = built_shape(space)
+        regions = json.dumps(region_faces(space))
+        written = build123d.export_step(part, str(WORK / "built.step"))
+    except Refusal:
+        raise
+    except BaseException as error:
+        refuse(f"{source_line(error)}{reason(error)}")
+    if not written:
         refuse("OpenCASCADE could not write the part")
-    (WORK / "built.json").write_text(json.dumps(regions))
-
+    (WORK / "built.json").write_text(regions)

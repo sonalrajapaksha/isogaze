@@ -54,11 +54,18 @@ An agent writes the source of a part and solves it in a [draft](../pipeline/para
 | Route | Defense |
 | --- | --- |
 | Source that opens a file or a connection, starts a program, never ends or fills the memory | The geometry service refuses it with the feature and the line, and its container has no network, no writable system files and fixed limits |
+| Source that hides a path behind `..` or a link, or opens a file while Isogaze reads its shape and regions | The path is resolved before the check, and the check stays on until the process ends. The process may write only its own result |
+| Draft folder, draft or file in it that is a link | Every part tool refuses it. The draft folder must also lie in the permitted roots. Reading a draft takes no lock and removes nothing. Only a permitted change removes unfinished work, under the lock |
 | Source that names a face like a load or a support | The load case comes from the draft record, and each load needs a face at its recorded place. The part cannot name or move one |
 | Change with a field for a load, a limit, a budget or an approval | Unknown fields are refused |
 | Easier requirement or a changed design during a draft | The draft keeps the first requirements and stops when the project differs from them |
 | Tool output written over a draft record | Every name that starts with the name of the project file is refused as a destination |
 | Finish without a result, or with one that fails | Refused. A finished draft is only a proposal, and the engineer decides |
+
+Two limits stay open:
+
+- The checks on a source run in the same Python process as the source. They give a clear refusal, but code that changes the interpreter itself can get around them. The container is the boundary. A second process reads and measures the shape, and it takes the names of the regions as plain data. A separate exporter process would close this gap.
+- A draft is checked for links before it is used. A program under the engineer's account that swaps a folder for a link between the check and the use is not stopped. No agent tool can make a link.
 
 Define data retention, enterprise audit access and privacy obligations before exposing hosted capabilities. Review distributor rights on optional adapters and fixture permissions before publication. Document incident reporting and readiness gates in [release engineering](../delivery/release.md).
 
