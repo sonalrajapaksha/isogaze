@@ -549,6 +549,7 @@ pub fn read_selected_vtu_frame_admitted(
         Some(cancellation),
         None,
     )?;
+    lease.mark_allocated();
     Ok(AdmittedFrame {
         selected,
         _lease: lease,

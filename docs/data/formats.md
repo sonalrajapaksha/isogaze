@@ -69,6 +69,9 @@ memory. Set `ISOGAZE_MEMORY_BUDGET_BYTES` to override the detected budget.
 The desktop checks current system memory when admitting a new read. After
 a refusal, close other apps and use **Try again** to reopen the same source
 without restarting Isogaze. Environment overrides remain fixed.
+`isogaze picture`, `isogaze movie` and pictures from Python reserve the memory
+of the picture before they build it. A model that is too large is refused with
+the exit code for a refusal, and nothing is written.
 Binary legacy VTK includes big-endian unstructured grids and polygonal
 datasets from versions 4.2 and 5.1.
 

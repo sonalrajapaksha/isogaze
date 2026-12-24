@@ -260,6 +260,7 @@ impl DesktopTabViewer<'_> {
                             })
                             .collect::<Result<Vec<_>, _>>()
                             .map_err(|e| e.to_string())?;
+                        lease.mark_allocated();
                         Ok(Traces {
                             by_release,
                             _lease: lease,

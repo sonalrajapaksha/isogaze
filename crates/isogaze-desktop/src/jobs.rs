@@ -1461,9 +1461,10 @@ fn handle_command(
                             &what,
                         )
                         .map_err(|error| error.to_string())
-                        .and_then(|_reading| {
+                        .and_then(|reading| {
                             let view = read_solver_view(&path, &cancellation)
                                 .map_err(|error| error.to_string())?;
+                            reading.mark_allocated();
                             let mut admission = budgets
                                 .admit_estimate(
                                     SourceEstimate::from_dataset(&view.dataset),

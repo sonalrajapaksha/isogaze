@@ -13,7 +13,7 @@ use std::{
     fmt,
     mem::size_of_val,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 use thiserror::Error;
 
@@ -126,9 +126,37 @@ impl SourceEstimate {
 pub struct SourceAdmission {
     pub reserved: Resources,
     _leases: Vec<Lease>,
+    shown: Mutex<u64>,
 }
 
 impl SourceAdmission {
+    fn holding(lease: Lease) -> Self {
+        Self {
+            reserved: lease.amount(),
+            _leases: vec![lease],
+            shown: Mutex::default(),
+        }
+    }
+
+    pub fn use_for_picture(&self, bytes: u64) {
+        self.change_shown(|shown| shown.saturating_add(bytes));
+    }
+
+    pub fn picture_was_released(&self, bytes: u64) {
+        self.change_shown(|shown| shown.saturating_sub(bytes));
+    }
+
+    fn change_shown(&self, change: impl FnOnce(u64) -> u64) {
+        let mut shown = self.shown.lock().unwrap();
+        *shown = change(*shown);
+        let mut remaining = *shown;
+        for lease in &self._leases {
+            let part = lease.amount().shared.min(remaining);
+            lease.mark_shared_allocated(part);
+            remaining -= part;
+        }
+    }
+
     pub fn finish_reading<'a>(&mut self, datasets: impl IntoIterator<Item = &'a Dataset>) {
         self.finish_reading_bytes(
             datasets
@@ -143,6 +171,7 @@ impl SourceAdmission {
         for lease in &mut self._leases {
             let keep = lease.amount().memory.min(remaining);
             lease.shrink(keep);
+            lease.mark_memory_allocated();
             remaining -= keep;
             retained += keep;
         }
@@ -186,6 +215,7 @@ struct MemoryRefresh {
     probe: Arc<dyn Fn() -> Option<HostMemorySnapshot> + Send + Sync>,
     memory: bool,
     shared: bool,
+    is_one_pool: bool,
     unified_device_cap: Option<u64>,
 }
 
@@ -200,12 +230,14 @@ impl MemoryRefresh {
             return MemoryHeadroom::default();
         };
         let caps = MemoryPolicy::default().compute_budgets(&host, None);
-        let shared_cap = self
+        let shared_free = self
             .unified_device_cap
-            .map_or(caps.gpu_budget_bytes, |cap| caps.host_budget_bytes.min(cap));
+            .map_or(caps.gpu_budget_bytes, |_| caps.host_budget_bytes);
         MemoryHeadroom {
             memory: memory.then_some(caps.host_budget_bytes),
-            shared: shared.then_some(shared_cap),
+            shared: shared.then_some(shared_free),
+            most_shared: self.unified_device_cap,
+            is_one_pool: self.is_one_pool,
             host_free: Some(host.available_bytes),
         }
     }
@@ -260,10 +292,12 @@ impl ProductBudgets {
             shared: shared.unwrap_or(shared_default),
         });
         let budget = if live {
+            let is_one_pool = gpu.as_ref().is_none_or(|gpu| gpu.unified_memory);
             let refresh = MemoryRefresh {
                 probe: Arc::new(|| host_memory_snapshot().ok()),
                 memory: memory.is_none(),
-                shared: shared.is_none() && gpu.as_ref().is_none_or(|gpu| gpu.unified_memory),
+                shared: shared.is_none() && is_one_pool,
+                is_one_pool,
                 unified_device_cap: gpu
                     .filter(|gpu| gpu.unified_memory)
                     .map(|gpu| gpu.recommended_max_working_set / 100 * SHARED_PERCENT),
@@ -329,11 +363,7 @@ impl ProductBudgets {
         request: Resources,
         what: &str,
     ) -> Result<SourceAdmission, AdmissionError> {
-        let lease = self.reserve(request, what)?;
-        Ok(SourceAdmission {
-            reserved: request,
-            _leases: vec![lease],
-        })
+        self.reserve(request, what).map(SourceAdmission::holding)
     }
 
     pub fn admit_estimate(
@@ -347,11 +377,7 @@ impl ProductBudgets {
             disk: 0,
             shared: estimate.first_picture(),
         };
-        let lease = self.reserve(request, what)?;
-        Ok(SourceAdmission {
-            reserved: request,
-            _leases: vec![lease],
-        })
+        self.reserve(request, what).map(SourceAdmission::holding)
     }
 
     pub fn admit_decode(
@@ -394,11 +420,7 @@ impl ProductBudgets {
             shared: SourceEstimate::from_dataset(dataset).render_shared(),
             ..Resources::default()
         };
-        let lease = self.reserve(request, what)?;
-        Ok(SourceAdmission {
-            reserved: request,
-            _leases: vec![lease],
-        })
+        self.reserve(request, what).map(SourceAdmission::holding)
     }
 
     pub fn check_cancelled(token: &CancellationToken) -> Result<(), AdmissionError> {
