@@ -6,7 +6,7 @@ import sys
 from xml.etree import ElementTree
 
 root = Path(sys.argv[1])
-[elmer_result] = list((root / "elmer").glob("slab*.vtu"))
+[elmer_result] = list((root / "elmer" / "mesh").glob("slab*.vtu"))
 vtu = ElementTree.parse(elmer_result)
 positions = list(map(float, vtu.find(".//Points/DataArray").text.split()))
 [field] = [

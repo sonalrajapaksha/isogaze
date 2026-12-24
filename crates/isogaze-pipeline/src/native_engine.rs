@@ -98,6 +98,11 @@ impl StoredEngine {
 
 impl<R: FnMut(Progress) + Send> NativeRun<'_, R> {
     fn calculix(&mut self) -> Result<i32, SolveError> {
+        if self.work.join("heat.inp").is_file() {
+            return Err(SolveError::Unsupported(
+                "this CalculiX analysis uses two decks and requires the pinned Docker route".into(),
+            ));
+        }
         let version = self.capture("ccx", &["-v"], false)?;
         if !version
             .lines()
