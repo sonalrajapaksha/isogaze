@@ -4,7 +4,7 @@ mod rules;
 
 use super::RegionName;
 use crate::EquationSolver;
-use isogaze_verify::Capability;
+use isogaze_verify::{Capability, Measure};
 use serde::Serialize;
 
 pub use convert::ConvertedCase;
@@ -419,6 +419,38 @@ fn is_zero(value: &u32) -> bool {
 }
 
 impl Quantity {
+    pub fn measure(&self) -> Measure {
+        let (kind, place) = match self {
+            Self::NaturalFrequency { .. } => ("natural_frequency", None),
+            Self::BucklingFactor { .. } => ("buckling_factor", None),
+            Self::Displacement { place, .. } => ("displacement", Some(place)),
+            Self::Stress { place, .. } => ("stress", Some(place)),
+            Self::PlasticStrain { place } => ("plastic_strain", Some(place)),
+            Self::ReactionForce { .. } => ("reaction_force", None),
+            Self::ResponseAmplitude { place, .. } => ("response_amplitude", Some(place)),
+            Self::ResonanceFrequency { place, .. } => ("resonance_frequency", Some(place)),
+            Self::Temperature { place, .. } => ("temperature", Some(place)),
+            Self::HeatFlow { .. } => ("heat_flow", None),
+            Self::VolumeFlow { .. } => ("volume_flow", None),
+            Self::PressureDrop { .. } => ("pressure_drop", None),
+            Self::NusseltNumber { .. } => ("nusselt_number", None),
+        };
+        Measure {
+            kind: kind.into(),
+            place: place.map(|place| {
+                match place {
+                    Place::Point { .. } => "point",
+                    Place::Region { statistic, .. } => match statistic {
+                        Statistic::Mean => "mean",
+                        Statistic::Minimum => "minimum",
+                        Statistic::Maximum => "maximum",
+                    },
+                }
+                .into()
+            }),
+        }
+    }
+
     pub const fn unit(&self) -> &'static str {
         match self {
             Self::NaturalFrequency { .. } | Self::ResonanceFrequency { .. } => "Hz",

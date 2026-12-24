@@ -1,9 +1,10 @@
-use super::RegisteredCapability;
+use super::{RegisteredCapability, engine};
 use crate::{
-    CaseDocument, Docker, MeshJob, PreparedCase, Solution, SolveError, SolveLimits, Solver,
-    WallTime,
+    CaseDocument, Docker, EngineDigest, MeshJob, PreparedCase, Solution, SolveError, SolveLimits,
+    Solver, WallTime,
     case::read_document,
     engineer_override::utc_time,
+    general::Analysis,
     list,
     stage_store::{read_json, tree_files},
 };
@@ -12,8 +13,9 @@ use isogaze_core::{
     project::{sha256_bytes, sha256_file},
 };
 use isogaze_verify::{
-    CapabilityUse, CaseEvidence, CaseOutcome, CaseSet, Comparison, MESHES_NEEDED, MeshStudy,
-    Reference, StudyBasis, StudyPoint, Verdict, VerificationReport, VerificationRequest,
+    CapabilityUse, CaseEvidence, CaseOutcome, CaseSet, Comparison, Engine, MESHES_NEEDED,
+    MeshStudy, Reference, StudyBasis, StudyPoint, Verdict, VerificationReport, VerificationRequest,
+    output_name,
 };
 use serde::Deserialize;
 use std::{
@@ -25,6 +27,7 @@ use std::{
 const CASE: &str = "case.json";
 const REFERENCE: &str = "reference.json";
 const MESH_STUDY: &str = "mesh-study.json";
+const TIME_STUDY: &str = "time-study.json";
 const MISTAKE: &str = "mistake.json";
 const VERIFICATION: &str = "verification.json";
 const REFUSAL: &str = "refusal";
@@ -58,6 +61,53 @@ struct StudyRequest {
 struct StudyMesh {
     mesh: String,
     size: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimeStudyRequest {
+    quantity: String,
+    against: StudyBasis,
+    expected_order: f64,
+    order_tolerance: f64,
+    cases: Vec<StudyCase>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StudyCase {
+    case: String,
+    time_step_s: f64,
+}
+
+struct Refinement<'a> {
+    case: &'a str,
+    mesh: Option<PathBuf>,
+    size: f64,
+}
+
+#[derive(Clone, Copy)]
+pub struct CaseEngine<'a> {
+    pub docker: Option<&'a Docker>,
+    pub stored: Option<&'a EngineDigest>,
+}
+
+impl CaseEngine<'_> {
+    pub fn of(self, solver: Solver) -> Engine {
+        match self.stored {
+            Some(digest) => engine(
+                solver,
+                solver.version(),
+                &format!("stored:sha256:{}", digest.as_str()),
+            ),
+            None => solver.engine(),
+        }
+    }
+
+    fn docker(&self) -> Result<&Docker, SolveError> {
+        self.docker
+            .ok_or_else(|| SolveError::Unavailable("Docker is needed to mesh this case".into()))
+    }
 }
 
 #[derive(Deserialize)]
@@ -96,7 +146,7 @@ pub fn run_capability(
     cases: &Path,
     only: Option<&str>,
     wall_time: WallTime,
-    docker: &Docker,
+    engine: CaseEngine,
     token: &CancellationToken,
     mut report: impl FnMut(&CaseEvidence),
 ) -> Result<CapabilityRun, SolveError> {
@@ -123,7 +173,7 @@ pub fn run_capability(
         let case = Runner {
             capability,
             wall_time,
-            docker,
+            engine,
             token,
         }
         .run(name, &folder)?;
@@ -139,7 +189,7 @@ pub fn run_capability(
 struct Runner<'a> {
     capability: &'a RegisteredCapability,
     wall_time: WallTime,
-    docker: &'a Docker,
+    engine: CaseEngine<'a>,
     token: &'a CancellationToken,
 }
 
@@ -153,7 +203,7 @@ impl Runner<'_> {
             name,
             set: CaseSet::Known,
             case_sha256: case_sha256(folder)?,
-            engine: self.capability.solver.engine(),
+            engine: self.engine.of(self.capability.solver),
             recorded_at: utc_time(SystemTime::now()),
             conditions: None,
             outcome: CaseOutcome::Mistake {
@@ -182,15 +232,20 @@ impl Runner<'_> {
             path if path.is_file() => Some(read_json(&path)?),
             _ => None,
         };
+        let time_study: Option<TimeStudyRequest> = match folder.join(TIME_STUDY) {
+            path if path.is_file() => Some(read_json(&path)?),
+            _ => None,
+        };
         let mut failures = Vec::new();
         let mut comparisons: Vec<_> = references
             .into_iter()
             .map(|reference| Comparison {
                 reference,
+                measure: None,
                 measured: None,
             })
             .collect();
-        match self.solve(folder, find_mesh(folder)?.as_deref()) {
+        match self.solve(folder, CASE, find_mesh(folder)?.as_deref()) {
             Ok(solved) => {
                 evidence.engine = solved.used.engine.clone();
                 if solved.used.capability != self.capability.id {
@@ -198,6 +253,8 @@ impl Runner<'_> {
                 }
                 evidence.conditions = Some(solved.used.conditions.clone());
                 for comparison in &mut comparisons {
+                    comparison.measure = output_name(&comparison.reference.quantity)
+                        .and_then(|name| solved.used.outputs.get(name).cloned());
                     comparison.measured = measure(&solved.solution, &comparison.reference.quantity);
                     if comparison.measured.is_none() {
                         failures.push(format!(
@@ -210,49 +267,115 @@ impl Runner<'_> {
             }
             Err(error) => failures.push(case_failure(error)?),
         }
+        let mut finish = |label: &str, study: Result<MeshStudy, SolveError>| match study {
+            Ok(study) => Ok(Some(Box::new(study))),
+            Err(error) => {
+                failures.push(format!("{label}: {}", case_failure(error)?));
+                Ok::<_, SolveError>(None)
+            }
+        };
         let mesh_study = match study {
-            Some(study) => match self.study(folder, study, &comparisons) {
-                Ok(study) => Some(study),
-                Err(error) => {
-                    failures.push(format!("mesh study: {}", case_failure(error)?));
-                    None
-                }
-            },
+            Some(study) => finish("mesh study", self.mesh_study(folder, study, &comparisons))?,
+            None => None,
+        };
+        let time_study = match time_study {
+            Some(study) => finish("time study", self.time_study(folder, study, &comparisons))?,
             None => None,
         };
         evidence.outcome = CaseOutcome::Reference {
             comparisons,
             failures,
             mesh_study,
+            time_study,
         };
         Ok(())
+    }
+
+    fn mesh_study(
+        &self,
+        folder: &Path,
+        request: StudyRequest,
+        comparisons: &[Comparison],
+    ) -> Result<MeshStudy, SolveError> {
+        let refinements: Vec<_> = request
+            .meshes
+            .iter()
+            .map(|point| Refinement {
+                case: CASE,
+                mesh: Some(folder.join(&point.mesh)),
+                size: point.size,
+            })
+            .collect();
+        let study = MeshStudy {
+            quantity: request.quantity,
+            measure: None,
+            against: request.against,
+            reference: None,
+            expected_order: request.expected_order,
+            order_tolerance: request.order_tolerance,
+            points: Vec::new(),
+        };
+        self.study(folder, study, &refinements, comparisons)
+    }
+
+    fn time_study(
+        &self,
+        folder: &Path,
+        request: TimeStudyRequest,
+        comparisons: &[Comparison],
+    ) -> Result<MeshStudy, SolveError> {
+        let mesh = find_mesh(folder)?;
+        let mut refinements = Vec::new();
+        for point in &request.cases {
+            require_time_step(&folder.join(&point.case), point.time_step_s)?;
+            refinements.push(Refinement {
+                case: &point.case,
+                mesh: mesh.clone(),
+                size: point.time_step_s,
+            });
+        }
+        let study = MeshStudy {
+            quantity: request.quantity,
+            measure: None,
+            against: request.against,
+            reference: None,
+            expected_order: request.expected_order,
+            order_tolerance: request.order_tolerance,
+            points: Vec::new(),
+        };
+        self.study(folder, study, &refinements, comparisons)
     }
 
     fn study(
         &self,
         folder: &Path,
-        study: StudyRequest,
+        mut study: MeshStudy,
+        refinements: &[Refinement],
         comparisons: &[Comparison],
     ) -> Result<MeshStudy, SolveError> {
-        if study.meshes.len() < MESHES_NEEDED {
+        if refinements.len() < MESHES_NEEDED {
             return Err(SolveError::InvalidCase(format!(
-                "a mesh study needs at least {MESHES_NEEDED} meshes"
+                "a study needs at least {MESHES_NEEDED} points"
             )));
         }
         let compared = comparisons
             .iter()
             .find(|comparison| comparison.reference.quantity == study.quantity);
+        study.reference = compared.map(|comparison| comparison.reference.value);
+        study.measure = compared.and_then(|comparison| comparison.measure.clone());
         let main_mesh = find_mesh(folder)?;
-        let mut points = Vec::new();
-        for StudyMesh { mesh, size } in study.meshes {
-            let mesh = folder.join(mesh);
+        for Refinement { case, mesh, size } in refinements {
             let known = compared
-                .filter(|_| main_mesh.as_ref() == Some(&mesh))
+                .filter(|_| *case == CASE && main_mesh == *mesh)
                 .and_then(|comparison| comparison.measured);
             let measured = match known {
                 Some(measured) => measured,
                 None => {
-                    let solved = self.solve(folder, Some(&mesh))?;
+                    let solved = self.solve(folder, case, mesh.as_deref())?;
+                    if study.measure.is_none() {
+                        study.measure = output_name(&study.quantity)
+                            .and_then(|name| solved.used.outputs.get(name).cloned());
+                    }
                     measure(&solved.solution, &study.quantity).ok_or_else(|| {
                         SolveError::InvalidCase(format!(
                             "the result has no quantity {}",
@@ -261,16 +384,12 @@ impl Runner<'_> {
                     })?
                 }
             };
-            points.push(StudyPoint { size, measured });
+            study.points.push(StudyPoint {
+                size: *size,
+                measured,
+            });
         }
-        Ok(MeshStudy {
-            reference: compared.map(|comparison| comparison.reference.value),
-            quantity: study.quantity,
-            against: study.against,
-            expected_order: study.expected_order,
-            order_tolerance: study.order_tolerance,
-            points,
-        })
+        Ok(study)
     }
 
     fn mistake(&self, folder: &Path, evidence: &mut CaseEvidence) -> Result<(), SolveError> {
@@ -285,7 +404,7 @@ impl Runner<'_> {
                 .run()
                 .map_err(|error| SolveError::Failed(error.to_string())),
             _ => self
-                .solve(folder, find_mesh(folder)?.as_deref())
+                .solve(folder, CASE, find_mesh(folder)?.as_deref())
                 .map(|solved| {
                     evidence.engine = solved.used.engine;
                     evidence.conditions = Some(solved.used.conditions);
@@ -320,17 +439,18 @@ impl Runner<'_> {
         Ok(())
     }
 
-    fn solve(&self, folder: &Path, mesh: Option<&Path>) -> Result<Solved, SolveError> {
+    fn solve(&self, folder: &Path, case: &str, mesh: Option<&Path>) -> Result<Solved, SolveError> {
         let limits: SolveLimits = self.wall_time.into();
         let work = tempfile::Builder::new()
             .prefix("isogaze-capability-")
             .tempdir_in(env::temp_dir())?;
-        let document = CaseDocument::parse(&read_document(&folder.join(CASE))?)?;
+        let document = CaseDocument::parse(&read_document(&folder.join(case))?)?;
         let mesh = match mesh {
             Some(mesh) if needs_mesher(mesh)? => {
                 let job = MeshJob::read(mesh)?;
                 let export = work.path().join("export");
-                self.docker
+                self.engine
+                    .docker()?
                     .mesh(&job.stage()?, &job, work.path(), limits, self.token)?
                     .export(&export, &[])?;
                 Some(export.join(match document.solver() {
@@ -343,11 +463,24 @@ impl Runner<'_> {
         let case = PreparedCase::new(document, mesh.as_deref(), self.token)?;
         let stage = case.stage()?;
         let case = case.admit()?;
-        let solution = self
-            .docker
-            .solve(&stage, &case, work.path(), limits, self.token, |_| {})?;
+        let solution = match self.engine.stored {
+            Some(digest) => Docker::solve_from_store(
+                digest,
+                &stage,
+                &case,
+                work.path(),
+                limits,
+                self.token,
+                |_| {},
+            ),
+            None => {
+                self.engine
+                    .docker()?
+                    .solve(&stage, &case, work.path(), limits, self.token, |_| {})
+            }
+        }?;
         let report = solution.report(&case)?;
-        let used = case.case().capability_used_by(&solution.provenance);
+        let used = case.case().capability_used_by(&solution);
         Ok(Solved {
             solution,
             report,
@@ -380,6 +513,26 @@ fn require_references(references: &[Reference]) -> Result<(), SolveError> {
         if reference.set != first.set {
             return reject("one case belongs to one set".into());
         }
+    }
+    Ok(())
+}
+
+fn require_time_step(case: &Path, expected_s: f64) -> Result<(), SolveError> {
+    let document = CaseDocument::parse(&read_document(case)?)?;
+    let CaseDocument::General(general) = &document else {
+        return Err(SolveError::InvalidCase(
+            "a time study needs version 3 cases".into(),
+        ));
+    };
+    let found = general.steps().iter().find_map(|step| match step.analysis {
+        Analysis::TransientHeat { time_step_s, .. } => Some(time_step_s),
+        _ => None,
+    });
+    if found != Some(expected_s) {
+        return Err(SolveError::InvalidCase(format!(
+            "{} does not use the time step {expected_s} s",
+            case.display()
+        )));
     }
     Ok(())
 }

@@ -40,6 +40,22 @@ enum Part {
     Rim { quarter_turns: usize },
 }
 
+#[derive(Clone, Copy)]
+struct Step {
+    index: usize,
+    count: usize,
+}
+
+impl Step {
+    fn fraction(self) -> f64 {
+        self.index as f64 / self.count as f64
+    }
+
+    fn centred(self) -> f64 {
+        (2. * self.index as f64 - self.count as f64) / self.count as f64
+    }
+}
+
 impl Part {
     const ALL: [Self; 5] = [
         Self::Core,
@@ -49,10 +65,13 @@ impl Part {
         Self::Rim { quarter_turns: 3 },
     ];
 
-    fn position(self, a: f64, b: f64) -> [f64; 2] {
-        let across = 2. * b - 1.;
+    fn position(self, outward: Step, across: Step) -> [f64; 2] {
+        let across = across.centred();
         match self {
-            Self::Core => [CORE_HALF_WIDTH * (2. * a - 1.), CORE_HALF_WIDTH * across],
+            Self::Core => [
+                CORE_HALF_WIDTH * outward.centred(),
+                CORE_HALF_WIDTH * across,
+            ],
             Self::Rim { quarter_turns } => {
                 let [cosine, sine] = if across.abs() == 1. {
                     [FRAC_1_SQRT_2, across * FRAC_1_SQRT_2]
@@ -60,6 +79,7 @@ impl Part {
                     let angle = FRAC_PI_4 * across;
                     [angle.cos(), angle.sin()]
                 };
+                let a = outward.fraction();
                 let start = [CORE_HALF_WIDTH, CORE_HALF_WIDTH * across];
                 let point = [
                     start[0] + a * (cosine - start[0]),
@@ -128,8 +148,14 @@ impl SolidCylinder {
                             HEXAHEDRON_LATTICE.into_iter().enumerate().take(used)
                         {
                             let [x, y] = part.position(
-                                (i + a) as f64 / outward as f64,
-                                (j + b) as f64 / across as f64,
+                                Step {
+                                    index: i + a,
+                                    count: outward,
+                                },
+                                Step {
+                                    index: j + b,
+                                    count: across,
+                                },
                             );
                             let point = [
                                 self.radius_m * x + 0.,
@@ -251,6 +277,34 @@ mod tests {
                 .map(|surface| surface.measure.outward_area)
                 .fold([0.; 3], crate::geometry::add);
             assert!(crate::geometry::norm(leak) < 1e-12);
+        }
+    }
+
+    #[test]
+    fn the_core_and_the_rim_share_every_node() {
+        for core in 1..=16 {
+            for rim in [1, 3, 6] {
+                let mesh = SolidCylinder {
+                    radius_m: 0.025,
+                    length_m: 0.5,
+                    core_divisions: core,
+                    rim_divisions: rim,
+                    layers: vec![Layer {
+                        name: "bar".into(),
+                        divisions: 3,
+                    }],
+                    element: HexahedronOrder::Hexahedron8,
+                    faces: BTreeMap::new(),
+                }
+                .solid(String::new())
+                .unwrap();
+                let nodes_of_section = (core + 1).pow(2) + 4 * core * rim;
+                assert_eq!(
+                    mesh.points.len(),
+                    4 * nodes_of_section as usize,
+                    "{core} core and {rim} rim divisions"
+                );
+            }
         }
     }
 }

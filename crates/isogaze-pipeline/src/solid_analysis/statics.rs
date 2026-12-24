@@ -3,6 +3,7 @@ use super::{
     outputs::{stress_component, vector_component},
     results,
 };
+use crate::solid_analysis::conditions::{self, Parameters};
 use crate::{
     GeneralCase, MeshQuality, Solution, SolveError,
     connector::{Connector, ConnectorResult},
@@ -13,7 +14,7 @@ use crate::{
     verification::ResultSources,
 };
 use isogaze_verify::{
-    MeshFailure, ReportCheck,
+    Conditions, MeshFailure, ReportCheck,
     analysis::{
         expected_values, finite_element_mesh, solver_finished,
         statics::{StaticLimits, elastic_yield, force_balance, small_displacement},
@@ -159,6 +160,14 @@ impl Connector for Statics {
                 Some(found.maximum_von_mises_stress_pa),
             ),
         ])
+    }
+
+    fn conditions(&self) -> Conditions {
+        conditions::known(&self.model)
+    }
+
+    fn reached(&self, evidence: &GeneralEvidence) -> Parameters {
+        conditions::reached(&self.model, evidence)
     }
 
     fn limits(&self) -> serde_json::Value {

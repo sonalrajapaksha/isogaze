@@ -212,7 +212,7 @@ impl Solution {
                 checks,
                 connector.limitations(),
             )?;
-            report.capability = Some(case.capability_used_by(&self.provenance));
+            report.capability = Some(case.capability_used_by(self));
             return Ok(match admitted.mesh_quality_override() {
                 Some(accepted) => report.with_mesh_quality_override(accepted.clone())?,
                 None => report,
@@ -242,7 +242,7 @@ impl Solution {
             }
         };
         let report = VerificationReport {
-            capability: Some(case.capability_used_by(&self.provenance)),
+            capability: Some(case.capability_used_by(self)),
             ..report(case, thresholds(case), inputs, self.identity.clone())?
         };
         match admitted.mesh_quality_override() {

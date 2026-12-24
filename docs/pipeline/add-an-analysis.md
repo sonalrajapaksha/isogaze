@@ -16,6 +16,7 @@ This is the recipe for one capability. Natural frequencies are the pattern: `sol
    | `limits` | The tolerances as JSON. A change of them makes a stored report out of date |
    | `limitations` | What the checks do not cover, in plain words |
    | `conditions` | The setting and the numbers that place a result inside or outside the [range](capabilities.md). Without it every result stays at level 1 |
+   | `reached` | The numbers of the range that are known only after the solve, such as the largest strain |
    | `mesh_quality`, `mesh_failures` | Stop a bad mesh before the solve |
 
    Solids use the parts in `src/solid_analysis/`: `SolidModel` for surfaces, supports and loads, `deck` for the input, `results` and `outputs` for the reading.

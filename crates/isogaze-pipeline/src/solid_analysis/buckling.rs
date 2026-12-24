@@ -1,4 +1,5 @@
 use super::{SolidModel, deck, frequency::require_quadratic, modes, results};
+use crate::solid_analysis::conditions::{self, Parameters};
 use crate::{
     GeneralCase, MeshQuality, Solution, SolveError,
     connector::{Connector, ConnectorResult},
@@ -9,7 +10,7 @@ use crate::{
     verification::ResultSources,
 };
 use isogaze_verify::{
-    MeshFailure, ReportCheck,
+    Conditions, MeshFailure, ReportCheck,
     analysis::{
         buckling::{
             BucklingLimits, linear_value_alone, load_direction, movement_before_buckling,
@@ -173,6 +174,14 @@ impl Connector for Buckling {
             linear_value_alone(&found.factors)?,
             expected_values(&model.case.expected_values(&evidence.outputs))?,
         ])
+    }
+
+    fn conditions(&self) -> Conditions {
+        conditions::known(&self.model)
+    }
+
+    fn reached(&self, evidence: &GeneralEvidence) -> Parameters {
+        conditions::reached(&self.model, evidence)
     }
 
     fn limits(&self) -> serde_json::Value {

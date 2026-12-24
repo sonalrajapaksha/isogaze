@@ -3,6 +3,7 @@ use super::{
     outputs::{stress_component, vector_component},
     results,
 };
+use crate::solid_analysis::conditions::{self, Parameters};
 use crate::{
     CaseError, GeneralCase, MeshQuality, Solution, SolveError, calculix,
     connector::{Connector, ConnectorResult},
@@ -16,7 +17,7 @@ use crate::{
     verification::ResultSources,
 };
 use isogaze_verify::{
-    Capability, MeshFailure, ReportCheck,
+    Capability, Conditions, MeshFailure, ReportCheck,
     analysis::{
         expected_values, finite_element_mesh,
         nonlinear::{
@@ -655,6 +656,14 @@ impl Connector for Nonlinear {
             &model.case.expected_values(&evidence.outputs),
         )?);
         Ok(checks)
+    }
+
+    fn conditions(&self) -> Conditions {
+        conditions::known(&self.model)
+    }
+
+    fn reached(&self, evidence: &GeneralEvidence) -> Parameters {
+        conditions::reached(&self.model, evidence)
     }
 
     fn limits(&self) -> serde_json::Value {

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::analysis::EXPECTED_VALUES_CHECK;
+use crate::{Capability, analysis::EXPECTED_VALUES_CHECK};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -82,6 +82,8 @@ impl Parameter {
 #[serde(deny_unknown_fields)]
 pub struct Conditions {
     pub setting: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub features: BTreeMap<String, String>,
     pub parameters: BTreeMap<String, Parameter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_comparable: Option<String>,
@@ -100,12 +102,43 @@ impl Conditions {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Measure {
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+}
+
+impl Measure {
+    fn named(quantity: &str) -> Self {
+        Self {
+            kind: quantity.split('/').next().unwrap_or(quantity).into(),
+            place: None,
+        }
+    }
+}
+
+pub fn output_name(quantity: &str) -> Option<&str> {
+    quantity.strip_prefix("outputs/")?.strip_suffix("/value")
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CapabilityUse {
     pub capability: String,
     pub engine: Engine,
     pub conditions: Conditions,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub outputs: BTreeMap<String, Measure>,
+}
+
+impl CapabilityUse {
+    pub fn measure(&self, quantity: &str) -> Measure {
+        output_name(quantity)
+            .and_then(|name| self.outputs.get(name).cloned())
+            .unwrap_or_else(|| Measure::named(quantity))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -130,10 +163,18 @@ pub struct Reference {
 #[serde(deny_unknown_fields)]
 pub struct Comparison {
     pub reference: Reference,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measure: Option<Measure>,
     pub measured: Option<f64>,
 }
 
 impl Comparison {
+    fn measure(&self) -> Measure {
+        self.measure
+            .clone()
+            .unwrap_or_else(|| Measure::named(&self.reference.quantity))
+    }
+
     pub fn relative_error(&self) -> Option<f64> {
         self.measured
             .map(|measured| (measured - self.reference.value) / self.reference.value.abs())
@@ -164,6 +205,8 @@ pub struct StudyPoint {
 #[serde(deny_unknown_fields)]
 pub struct MeshStudy {
     pub quantity: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measure: Option<Measure>,
     pub against: StudyBasis,
     pub reference: Option<f64>,
     pub expected_order: f64,
@@ -172,6 +215,14 @@ pub struct MeshStudy {
 }
 
 impl MeshStudy {
+    fn measures(&self, kind: &str) -> bool {
+        self.measure
+            .clone()
+            .unwrap_or_else(|| Measure::named(&self.quantity))
+            .kind
+            == kind
+    }
+
     fn errors(&self) -> Option<Vec<(f64, f64)>> {
         let refined = self
             .points
@@ -259,7 +310,9 @@ pub enum CaseOutcome {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         failures: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        mesh_study: Option<MeshStudy>,
+        mesh_study: Option<Box<MeshStudy>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        time_study: Option<Box<MeshStudy>>,
     },
     Mistake {
         mistake: String,
@@ -289,13 +342,15 @@ impl CaseEvidence {
                 comparisons,
                 failures,
                 mesh_study,
+                time_study,
             } => {
                 failures.is_empty()
                     && !comparisons.is_empty()
                     && comparisons.iter().all(Comparison::agrees)
-                    && mesh_study
-                        .as_ref()
-                        .is_none_or(MeshStudy::shows_the_expected_order)
+                    && [mesh_study, time_study]
+                        .into_iter()
+                        .flatten()
+                        .all(|study| study.shows_the_expected_order())
             }
             CaseOutcome::Mistake {
                 found, flagged_by, ..
@@ -314,34 +369,56 @@ impl CaseEvidence {
         }
     }
 
-    fn confirms(&self, quantity: &str) -> bool {
+    fn confirms(&self, kind: &str) -> bool {
         self.comparisons()
             .iter()
-            .any(|comparison| base(&comparison.reference.quantity) == base(quantity))
+            .any(|comparison| comparison.measure().kind == kind)
+    }
+
+    fn studies(&self, kind: &str, pick: fn(&CaseOutcome) -> Option<&MeshStudy>) -> bool {
+        pick(&self.outcome).is_some_and(|study| study.measures(kind))
     }
 }
 
-fn proven<'a>(cases: &[&'a CaseEvidence]) -> BTreeSet<&'a str> {
-    cases
-        .iter()
-        .flat_map(|case| case.comparisons())
-        .map(|comparison| base(&comparison.reference.quantity))
-        .filter(|name| {
-            cases.iter().filter(|case| case.confirms(name)).count() >= REFERENCE_CASES_NEEDED
-        })
-        .collect()
+fn mesh_study(outcome: &CaseOutcome) -> Option<&MeshStudy> {
+    match outcome {
+        CaseOutcome::Reference { mesh_study, .. } => mesh_study.as_deref(),
+        CaseOutcome::Mistake { .. } => None,
+    }
 }
 
-fn base(quantity: &str) -> &str {
-    let parts = if quantity.starts_with("outputs/") {
-        2
-    } else {
-        1
-    };
-    quantity
-        .match_indices('/')
-        .nth(parts - 1)
-        .map_or(quantity, |(end, _)| &quantity[..end])
+fn time_study(outcome: &CaseOutcome) -> Option<&MeshStudy> {
+    match outcome {
+        CaseOutcome::Reference { time_study, .. } => time_study.as_deref(),
+        CaseOutcome::Mistake { .. } => None,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct QuantityProof {
+    pub kind: String,
+    pub cases: usize,
+    pub mesh_study: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_study: Option<bool>,
+}
+
+impl QuantityProof {
+    fn gap(&self) -> Option<String> {
+        let kind = &self.kind;
+        if self.cases < REFERENCE_CASES_NEEDED {
+            Some(format!(
+                "{} reference cases confirm {kind}, and level 2 needs {REFERENCE_CASES_NEEDED}",
+                self.cases
+            ))
+        } else if !self.mesh_study {
+            Some(format!("no mesh study of {kind} shows the expected order"))
+        } else if self.time_study == Some(false) {
+            Some(format!("no time study of {kind} shows the expected order"))
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -393,13 +470,28 @@ fn short(value: f64) -> String {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Range {
     pub setting: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<BTreeMap<String, String>>,
     pub bounds: BTreeMap<String, RangeBound>,
     pub cases: usize,
+    #[serde(default)]
+    pub quantities: Vec<QuantityProof>,
     pub gaps: Vec<String>,
 }
 
 impl Range {
     fn gap(&self, conditions: &Conditions) -> Option<String> {
+        if !self.features.contains(&conditions.features) {
+            let words: Vec<_> = conditions
+                .features
+                .iter()
+                .map(|(name, value)| format!("{}: {value}", name.replace('_', " ")))
+                .collect();
+            return Some(format!(
+                "no case has this combination ({})",
+                words.join("; ")
+            ));
+        }
         let names: BTreeSet<_> = self
             .bounds
             .keys()
@@ -480,10 +572,17 @@ impl CapabilityEvidence {
         let cases = self.passing_like(engine, kind);
         let mut range = Range {
             setting: kind.setting.clone(),
+            features: Vec::new(),
             bounds: BTreeMap::new(),
             cases: cases.len(),
+            quantities: self.proofs(&cases),
             gaps: Vec::new(),
         };
+        for conditions in cases.iter().filter_map(|case| case.conditions.as_ref()) {
+            if !range.features.contains(&conditions.features) {
+                range.features.push(conditions.features.clone());
+            }
+        }
         for (name, parameter) in cases
             .iter()
             .filter_map(|case| case.conditions.as_ref())
@@ -514,24 +613,19 @@ impl CapabilityEvidence {
                 "{} reference cases pass for {about}, and level 2 needs {REFERENCE_CASES_NEEDED}",
                 cases.len()
             ));
-        } else if proven(cases).is_empty() {
-            gaps.push(format!(
-                "no quantity is confirmed by {REFERENCE_CASES_NEEDED} reference cases for {about}"
-            ));
-        }
-        let has_study = |case: &&CaseEvidence| {
-            matches!(
-                case.outcome,
-                CaseOutcome::Reference {
-                    mesh_study: Some(_),
-                    ..
-                }
-            )
-        };
-        if !cases.iter().any(has_study) {
-            gaps.push(format!(
-                "no mesh study shows the expected order for {about}"
-            ));
+            if !cases.iter().any(|case| mesh_study(&case.outcome).is_some()) {
+                gaps.push(format!(
+                    "no mesh study shows the expected order for {about}"
+                ));
+            }
+        } else if range.quantities.iter().all(|proof| proof.gap().is_some()) {
+            gaps.extend(
+                range
+                    .quantities
+                    .iter()
+                    .filter_map(QuantityProof::gap)
+                    .map(|gap| format!("{gap} for {about}")),
+            );
         }
         gaps.extend(
             self.of_engine(engine)
@@ -546,20 +640,50 @@ impl CapabilityEvidence {
         gaps
     }
 
-    pub fn proven_quantities(&self, engine: &Engine) -> Vec<String> {
-        let names: BTreeSet<_> = self
-            .passing(engine)
-            .filter_map(|case| case.conditions.as_ref())
-            .flat_map(|conditions| proven(&self.passing_like(engine, conditions)))
+    fn proofs(&self, cases: &[&CaseEvidence]) -> Vec<QuantityProof> {
+        let kinds: BTreeSet<_> = cases
+            .iter()
+            .flat_map(|case| case.comparisons())
+            .map(|comparison| comparison.measure().kind)
             .collect();
-        names.into_iter().map(Into::into).collect()
+        let needs_time_study = Capability::from_id(&self.capability)
+            .is_some_and(|capability| capability == Capability::TransientConduction);
+        kinds
+            .into_iter()
+            .map(|kind| QuantityProof {
+                cases: cases.iter().filter(|case| case.confirms(&kind)).count(),
+                mesh_study: cases.iter().any(|case| case.studies(&kind, mesh_study)),
+                time_study: needs_time_study
+                    .then(|| cases.iter().any(|case| case.studies(&kind, time_study))),
+                kind,
+            })
+            .collect()
     }
 
-    pub fn unit_of(&self, quantity: &str) -> Option<&str> {
+    pub fn proven_quantities(&self, engine: &Engine) -> Vec<String> {
+        let names: BTreeSet<_> = self
+            .ranges(engine)
+            .into_iter()
+            .flat_map(|range| range.quantities)
+            .filter(|proof| proof.gap().is_none())
+            .map(|proof| proof.kind)
+            .collect();
+        names.into_iter().collect()
+    }
+
+    pub fn confirmed_names(&self) -> BTreeSet<&str> {
         self.cases
             .iter()
             .flat_map(CaseEvidence::comparisons)
-            .find(|comparison| base(&comparison.reference.quantity) == base(quantity))
+            .map(|comparison| comparison.reference.quantity.as_str())
+            .collect()
+    }
+
+    pub fn unit_of(&self, measure: &Measure) -> Option<&str> {
+        self.cases
+            .iter()
+            .flat_map(CaseEvidence::comparisons)
+            .find(|comparison| comparison.measure().kind == measure.kind)
             .map(|comparison| comparison.reference.unit.as_str())
     }
 
@@ -689,20 +813,36 @@ impl CapabilityEvidence {
 
     pub fn assess_quantity(&self, used: &CapabilityUse, quantity: &str) -> Assessment {
         let assessment = self.assess_use(used);
-        let proofs = self
-            .passing_like(&used.engine, &used.conditions)
-            .iter()
-            .filter(|case| case.confirms(quantity))
-            .count();
-        if assessment.level < Level::Verified || proofs >= REFERENCE_CASES_NEEDED {
+        if assessment.level < Level::Verified {
             return assessment;
         }
-        Assessment {
-            level: Level::Runs,
-            gaps: vec![format!(
-                "{proofs} reference cases confirm {}, and level 2 needs {REFERENCE_CASES_NEEDED}",
-                base(quantity)
-            )],
+        let Measure { kind, place } = used.measure(quantity);
+        let cases = self.passing_like(&used.engine, &used.conditions);
+        let gap = match self.proofs(&cases).iter().find(|proof| proof.kind == kind) {
+            Some(proof) => proof.gap().or_else(|| {
+                let is_covered =
+                    cases
+                        .iter()
+                        .flat_map(|case| case.comparisons())
+                        .any(|comparison| {
+                            let known = comparison.measure();
+                            known.kind == kind && known.place == place
+                        });
+                (!is_covered).then(|| {
+                    format!(
+                        "no case confirms {kind} as a {} value",
+                        place.as_deref().unwrap_or("single")
+                    )
+                })
+            }),
+            None => Some(format!("no reference case confirms {kind}")),
+        };
+        match gap {
+            Some(gap) => Assessment {
+                level: Level::Runs,
+                gaps: vec![gap],
+            },
+            None => assessment,
         }
     }
 }

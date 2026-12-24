@@ -4,7 +4,7 @@ mod run;
 pub(crate) mod tests;
 
 pub(crate) use run::measure;
-pub use run::{CapabilityRun, run_capability};
+pub use run::{CapabilityRun, CaseEngine, run_capability};
 
 use crate::{SolveError, Solver, stage_store::read_json};
 use isogaze_core::sidecar::write_atomic;
@@ -90,7 +90,14 @@ impl RegisteredCapability {
     }
 
     pub fn standing(&self, evidence: &CapabilityEvidence) -> CapabilityStanding {
-        let engine = self.solver.engine();
+        self.standing_with(evidence, self.solver.engine())
+    }
+
+    pub fn standing_with(
+        &self,
+        evidence: &CapabilityEvidence,
+        engine: Engine,
+    ) -> CapabilityStanding {
         let Assessment { level, gaps } = evidence.assess(&engine);
         let count = |wanted: &dyn Fn(&isogaze_verify::CaseEvidence) -> bool| {
             evidence
@@ -159,6 +166,16 @@ pub struct ResultStanding {
     pub level_text: String,
     pub experimental: bool,
     pub reasons: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<OutputStanding>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct OutputStanding {
+    pub name: String,
+    pub kind: String,
+    pub level: u8,
+    pub reasons: Vec<String>,
 }
 
 impl ResultStanding {
@@ -169,6 +186,7 @@ impl ResultStanding {
             level_text: assessment.level.describe().into(),
             experimental: assessment.level.is_experimental(),
             reasons: assessment.gaps,
+            outputs: Vec::new(),
         }
     }
 
@@ -187,11 +205,43 @@ impl ResultStanding {
                 unknown("the report does not record which capability made the result".into()),
             );
         };
-        let assessment = match RegisteredCapability::find(&used.capability) {
-            Ok(capability) => capability.evidence().assess_use(used),
-            Err(error) => unknown(error.to_string()),
+        let evidence = match RegisteredCapability::find(&used.capability) {
+            Ok(capability) => capability.evidence(),
+            Err(error) => return Self::new(Some(&used.capability), unknown(error.to_string())),
         };
-        Self::new(Some(&used.capability), assessment)
+        Self::judged(evidence, used)
+    }
+
+    fn judged(evidence: &CapabilityEvidence, used: &CapabilityUse) -> Self {
+        let mut assessment = evidence.assess_use(used);
+        let outputs: Vec<_> = used
+            .outputs
+            .iter()
+            .map(|(name, measure)| {
+                let found = evidence.assess_quantity(used, &format!("outputs/{name}/value"));
+                OutputStanding {
+                    name: name.clone(),
+                    kind: measure.kind.clone(),
+                    level: found.level.number(),
+                    reasons: found.gaps,
+                }
+            })
+            .collect();
+        let is_proven = |output: &OutputStanding| output.level >= Level::Verified.number();
+        if assessment.level >= Level::Verified
+            && !outputs.is_empty()
+            && !outputs.iter().any(is_proven)
+        {
+            assessment.level = Level::Runs;
+            assessment.gaps = outputs
+                .iter()
+                .flat_map(|output| output.reasons.iter().cloned())
+                .collect();
+        }
+        Self {
+            outputs,
+            ..Self::new(Some(&used.capability), assessment)
+        }
     }
 }
 
@@ -251,14 +301,21 @@ pub fn record_evidence(
 ) -> Result<CapabilityEvidence, SolveError> {
     let mut evidence = read_evidence(path, capability)?;
     evidence.cases.retain(|stored| {
-        let repeated = run.cases.iter().any(|case| case.name == stored.name);
-        let replaced = run.is_whole_set && run.cases.iter().any(|case| case.set == stored.set);
+        let repeated = run.cases.iter().any(|case| {
+            case.name == stored.name
+                && (case.engine == stored.engine || case.case_sha256 != stored.case_sha256)
+        });
+        let replaced = run.is_whole_set
+            && run
+                .cases
+                .iter()
+                .any(|case| case.set == stored.set && case.engine == stored.engine);
         !repeated && !replaced
     });
     evidence.cases.extend(run.cases.iter().cloned());
-    evidence
-        .cases
-        .sort_by(|a, b| (a.set as u8, &a.name).cmp(&(b.set as u8, &b.name)));
+    evidence.cases.sort_by(|a, b| {
+        (a.set as u8, &a.name, &a.engine.build).cmp(&(b.set as u8, &b.name, &b.engine.build))
+    });
     let mut json = serde_json::to_vec_pretty(&evidence)
         .map_err(|error| SolveError::Failed(error.to_string()))?;
     json.push(b'\n');
