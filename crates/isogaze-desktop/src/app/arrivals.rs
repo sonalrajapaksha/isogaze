@@ -409,7 +409,19 @@ impl DesktopApp {
     }
 
     fn warn_about_changed_dataset(&mut self, reopened: Option<&PreviewProject>) {
-        let (Some(project), Some(source)) = (reopened, &self.opened_source) else {
+        let Some(source) = &self.opened_source else {
+            return;
+        };
+        if let Some(reason) = source.save_unavailable_reason() {
+            self.messages.push(Message {
+                text: format!(
+                    "This source can be viewed. Saving a project is unavailable. {reason}"
+                ),
+                is_error: true,
+            });
+            return;
+        }
+        let Some(project) = reopened else {
             return;
         };
         if project.source_sha256 != source.sha256() || source.verify_selection(project).is_err() {

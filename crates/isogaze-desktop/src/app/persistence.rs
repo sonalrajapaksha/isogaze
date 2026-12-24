@@ -197,11 +197,17 @@ impl DesktopApp {
         }
     }
 
-    pub(super) fn save_unavailable_reason(&self) -> Option<&'static str> {
+    pub(super) fn save_unavailable_reason(&self) -> Option<&str> {
         if !self.hook_caps.project_save_reopen {
             Some("Saving is unavailable in this workspace")
         } else if self.active_dataset.is_none() {
             Some("Open a dataset or solved project before saving")
+        } else if let Some(reason) = self
+            .opened_source
+            .as_ref()
+            .and_then(|source| source.save_unavailable_reason())
+        {
+            Some(reason)
         } else if self.workflow_project.is_none()
             || (self.opened_source.is_none() && self.session.file.is_none())
         {
@@ -214,6 +220,13 @@ impl DesktopApp {
     }
 
     fn draft(&self, view: PreviewProject) -> Result<Draft, String> {
+        if let Some(reason) = self
+            .opened_source
+            .as_ref()
+            .and_then(|source| source.save_unavailable_reason())
+        {
+            return Err(reason.to_owned());
+        }
         let current = self
             .workflow_project
             .as_ref()
@@ -1169,6 +1182,51 @@ mod tests {
         assert_eq!(app.session.file.as_ref().unwrap().path, folder.manifest());
         assert!(!app.has_unsaved_work());
         app
+    }
+
+    #[test]
+    fn a_viewable_adapter_source_reports_why_saving_is_disabled() {
+        if std::env::var_os("ISOGAZE_VTK_PYTHON").is_none() {
+            isogaze_test_support::skip(
+                "the adapter save availability test: set ISOGAZE_VTK_PYTHON",
+            );
+            return;
+        }
+        let folder = Folder::new("large-adapter-save-unavailable");
+        let path = folder.0.join("large.e");
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-04/tetra-stress.e");
+        std::fs::copy(fixture, &path).unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(5 << 30)
+            .unwrap();
+
+        let mut app = crate::app::inside::tests::opened("f-cube.vtu");
+        app.request_open(path.clone());
+        settle(&mut app);
+        assert_eq!(app.source_path.as_ref(), Some(&path));
+        assert!(app.active_dataset.is_some());
+        assert!(
+            app.save_unavailable_reason()
+                .unwrap()
+                .contains("size limit")
+        );
+        assert!(
+            app.messages
+                .iter()
+                .any(|message| message.text.contains("size limit"))
+        );
+        app.trigger_save_project();
+        assert!(app.status_banner.as_ref().unwrap().0.contains("size limit"));
+        assert!(app.session.save.is_none());
+        assert!(!path.with_extension("isogaze.json").exists());
+
+        app.add_default_filter("clip");
+        settle(&mut app);
+        assert!(app.has_unsaved_work());
     }
 
     #[test]

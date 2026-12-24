@@ -268,8 +268,13 @@ fn case_inputs(path: &Path) -> io::Result<Vec<PathBuf>> {
     for entry in fs::read_dir(root)? {
         let entry = entry?;
         count(&mut entries)?;
-        if entry.file_type()?.is_dir() && case_directory(&entry.file_name().to_string_lossy()) {
-            collect_case_files(entry.path(), 1, &mut entries, &mut files)?;
+        if case_directory(&entry.file_name().to_string_lossy()) {
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                collect_case_files(entry.path(), 1, &mut entries, &mut files)?;
+            } else if kind.is_symlink() {
+                return Err(linked_case_input());
+            }
         }
     }
     files.sort_unstable();
@@ -279,9 +284,26 @@ fn case_inputs(path: &Path) -> io::Result<Vec<PathBuf>> {
 fn case_directory(name: &str) -> bool {
     matches!(name, "system" | "constant")
         || name.parse::<f64>().is_ok_and(f64::is_finite)
-        || name
-            .strip_prefix("processor")
-            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        || name.strip_prefix("processor").is_some_and(decimal)
+        || name.strip_prefix("processors").is_some_and(|name| {
+            name.split_once('_').map_or_else(
+                || decimal(name),
+                |(total, range)| {
+                    decimal(total)
+                        && range
+                            .split_once('-')
+                            .is_some_and(|(first, last)| decimal(first) && decimal(last))
+                },
+            )
+        })
+}
+
+fn decimal(name: &str) -> bool {
+    !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn linked_case_input() -> io::Error {
+    io::Error::other("saving an OpenFOAM case requires regular case inputs without symbolic links")
 }
 
 fn count(remaining: &mut usize) -> io::Result<()> {
@@ -311,9 +333,7 @@ fn collect_case_files(
         } else if kind.is_file() {
             files.push(entry.path());
         } else if kind.is_symlink() {
-            return Err(io::Error::other(
-                "saving an OpenFOAM case requires regular case inputs without symbolic links",
-            ));
+            return Err(linked_case_input());
         }
     }
     Ok(())
