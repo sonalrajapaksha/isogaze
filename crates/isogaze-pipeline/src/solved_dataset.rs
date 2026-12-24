@@ -65,6 +65,37 @@ impl SolvedDataset {
         })
     }
 
+    pub(crate) fn with_pressure_origin(mut self, origin: f64) -> Result<Self, SolveError> {
+        if origin == 0. {
+            return Ok(self);
+        }
+        let Some(field) = std::sync::Arc::make_mut(&mut self.dataset.fields)
+            .iter_mut()
+            .find(|field| field.name == "p")
+        else {
+            return Err(SolveError::Failed("missing OpenFOAM pressure".into()));
+        };
+        match &mut field.values {
+            NumericBuffer::F32(values) => {
+                for value in std::sync::Arc::make_mut(values) {
+                    *value = (f64::from(*value) + origin) as f32;
+                }
+            }
+            NumericBuffer::F64(values) => {
+                for value in std::sync::Arc::make_mut(values) {
+                    *value += origin;
+                }
+            }
+            _ => return Err(SolveError::Failed("invalid OpenFOAM pressure type".into())),
+        }
+        if let Some(cells) = &mut self.solved {
+            for p in &mut cells.pressure {
+                *p = (f64::from(*p) + origin) as f32;
+            }
+        }
+        Ok(self)
+    }
+
     pub(crate) fn with_inlet(mut self, label: &str, points: Vec<usize>) -> Self {
         if let Some(field) = isogaze_core::flow::inlet_point_mask(label, self.points.len(), &points)
         {

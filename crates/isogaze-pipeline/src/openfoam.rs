@@ -105,10 +105,10 @@ fn velocity_entry(role: &PatchRole) -> String {
     format!("type {};{value}", role.velocity_type())
 }
 
-fn pressure_entry(role: &PatchRole) -> String {
+fn pressure_entry(role: &PatchRole, reference: f64) -> String {
     let value = match role {
         PatchRole::Outlet { kinematic_pressure } => {
-            format!(" value uniform {kinematic_pressure:e};")
+            format!(" value uniform {:e};", kinematic_pressure - reference)
         }
         _ => String::new(),
     };
@@ -122,7 +122,7 @@ fn field(
     dimensions: &str,
     initial: &str,
     setup: &FlowSetup,
-    entry: fn(&PatchRole) -> String,
+    entry: impl Fn(&PatchRole) -> String,
 ) -> Result<(), SolveError> {
     let boundaries: String = setup
         .patches
@@ -193,6 +193,11 @@ pub(crate) fn write(setup: &FlowSetup, root: &Path) -> Result<&'static str, Solv
         setup,
         velocity_entry,
     )?;
+    let outlet = setup
+        .patches
+        .iter()
+        .find(|patch| matches!(patch.role, PatchRole::Outlet { .. }));
+    let reference = setup.pressure_origin();
     field(
         root,
         "p",
@@ -200,12 +205,8 @@ pub(crate) fn write(setup: &FlowSetup, root: &Path) -> Result<&'static str, Solv
         "0 2 -2 0 0 0 0",
         "0",
         setup,
-        pressure_entry,
+        |role| pressure_entry(role, reference),
     )?;
-    let outlet = setup
-        .patches
-        .iter()
-        .find(|patch| matches!(patch.role, PatchRole::Outlet { .. }));
     let iterations = setup.numerics.iterations;
     let mut functions = String::new();
     for patch in setup.patches.iter().map(|patch| &patch.name) {
@@ -432,6 +433,8 @@ pub(crate) fn read_flow(
             (dataset.into(), digest)
         }
     };
+    let reference = setup.pressure_origin();
+    let dataset = dataset.with_pressure_origin(reference)?;
     let dataset = match &setup.mesh {
         FlowMesh::External(mesh) => {
             let inlet = setup
@@ -471,7 +474,7 @@ pub(crate) fn read_flow(
             faces,
             area_m2,
             outward_flow_m3_s: flow,
-            mean_pressure_pa: pressure.map(|p| p * setup.density_kg_m3),
+            mean_pressure_pa: pressure.map(|p| (p + reference) * setup.density_kg_m3),
         });
     }
     Ok((dataset, patches, digest))

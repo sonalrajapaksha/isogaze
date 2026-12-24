@@ -118,3 +118,9 @@ A uniform velocity profile changes abruptly to zero at a shared no-slip edge. Pr
 The uniform-inlet pipe reports a pressure difference from a section two hydraulic diameters downstream. The former calculation used the display field, which stores the pressure in binary32. In a linear-gradient test, shifting both ends by 100000 m²/s² moved the reported drop from 101.056 to 101.548 Pa. The reader now integrates the original OpenFOAM pressure in binary64 using the centres and volumes of the solver cells. The regression repeats the shift and requires agreement within 0.1%. The pressure at the outlet comes from the reported area mean. A missing field leaves the optional interior measurement unavailable.
 
 The OpenFOAM patch pressure and the two successive velocity fields already parse as binary64. CalculiX temperature frames and Elmer heat-balance integration also use binary64 arithmetic. The accuracy of written solver data still bounds the precision of those measurements.
+
+### Outlet pressure reference
+
+OpenFOAM solves steady incompressible pressure relative to the first prescribed outlet. All other outlet values are shifted by that same kinematic pressure, preserving pressure differences. The reader restores the requested gauge on patch means and on the displayed pressure field. The five pressure-loss samples use differences of simultaneous means in the solver gauge. With a closed cavity the pressure reference remains zero.
+
+A second test used the water-pipe fixture with a uniform inlet on 5024 prism cells. Changing the outlet gauge from 0 to 1000000 Pa previously produced a false initial pressure jump and failed continuity and residual checks. After subtracting the outlet reference, the two interior drops were both 0.05130358946 Pa. The two inlet-to-outlet differences were 0.08214190748 and 0.08214190742 Pa. The returned outlet mean was 1000000 Pa and both runs passed the residual and mass-balance checks.

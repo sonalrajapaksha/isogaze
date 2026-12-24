@@ -80,7 +80,8 @@ pub(crate) fn behind_uniform_inlet(
     };
     let outlet = outlet_pressure(setup, evidence)?;
     Some(InteriorPressureDrop::Measured {
-        pressure_drop_pa: pressure * setup.density_kg_m3 - outlet,
+        pressure_drop_pa: pressure * setup.density_kg_m3
+            - (outlet - setup.pressure_origin() * setup.density_kg_m3),
         distance_from_inlet_m: distance,
         hydraulic_diameter_m: duct.hydraulic_diameter,
         reason: format!(
@@ -238,6 +239,39 @@ mod tests {
         )
         .unwrap();
         behind_uniform_inlet(&setup, work.path(), &evidence)
+    }
+
+    #[test]
+    fn starting_the_pipe_at_the_outlet_gauge_avoids_a_false_initial_pressure_jump() {
+        let root = tempfile::tempdir().unwrap();
+        let mesh = export(&swept_pipe(6, 7), root.path());
+        let mut setup = flow(&mesh, "uniform");
+        let outlet = setup
+            .patches
+            .iter_mut()
+            .find(|patch| matches!(patch.role, PatchRole::Outlet { .. }))
+            .unwrap();
+        outlet.role = PatchRole::Outlet {
+            kinematic_pressure: 1000.,
+        };
+        let work = tempfile::tempdir().unwrap();
+        crate::openfoam::write(&setup, work.path()).unwrap();
+        let field = std::fs::read_to_string(work.path().join("0/p")).unwrap();
+        let initial = field
+            .split_once("internalField uniform ")
+            .unwrap()
+            .1
+            .split(';')
+            .next()
+            .unwrap()
+            .parse::<f64>()
+            .unwrap();
+        assert_eq!(initial, 0.);
+        assert!(
+            field.contains("type fixedValue; value uniform 0e0;"),
+            "{field}"
+        );
+        assert_eq!(setup.pressure_origin(), 1000.);
     }
 
     #[test]

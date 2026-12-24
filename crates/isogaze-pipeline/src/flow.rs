@@ -462,6 +462,16 @@ impl FlowSetup {
         })
     }
 
+    pub(crate) fn pressure_origin(&self) -> f64 {
+        self.patches
+            .iter()
+            .find_map(|patch| match patch.role {
+                PatchRole::Outlet { kinematic_pressure } => Some(kinematic_pressure),
+                _ => None,
+            })
+            .unwrap_or(0.)
+    }
+
     pub(crate) fn inlet(&self) -> &FlowPatch {
         self.find(|role| matches!(role, PatchRole::Inlet { .. }))
     }
