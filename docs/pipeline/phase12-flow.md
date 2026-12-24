@@ -97,15 +97,15 @@ Before changing the equations, I ran the public 40 × 40 cavity in OpenFOAM 2412
 
 At step 1000 the original read path rounded the field to binary32 before calculating wall flux, giving 1.109762. At steps 752, 814, 876, 938 and 1000 with 12 output digits that path gave 1.103464, 1.103464, 1.109762, 1.109762 and 1.109762. The range is 0.568%, exceeding the 0.5% stability allowance even though the last two values agree. The pressure and temperature equations solved for the same number of iterations to within a few pressure corrections with the reference removed. The larger long-run drift seen in another box did not reproduce in the double-precision fields here.
 
-OpenFOAM now advances T − Tref in kelvin, with zero buoyancy reference and each prescribed wall shifted by Tref. The wall integral uses the same offset. Only the displayed temperature field has Tref added back. The solver tolerances and relaxation factors are unchanged. A repeat with the same air properties, reference 300 K and 1200 iterations gave:
+The reader keeps uniform and nonuniform temperature fields in binary64 through every sampled wall integral. OpenFOAM now advances T − Tref in kelvin, with zero buoyancy reference and each prescribed wall shifted by Tref. The wall integral uses the same offset. Only the displayed temperature field has Tref added back. Read both uniform and nonuniform OpenFOAM temperature fields as binary64 for every wall integral and each history sample. The stored display fields use binary32 after the heat calculation. The solver tolerances and relaxation factors are unchanged. A repeat with the same air properties, reference 300 K and 1200 iterations gave:
 
 | Side (m) | Wall difference (K) | Mean Nu |
 |---:|---:|---:|
-| 0.02 | 1.2113968213 | 1.1187097551 |
-| 0.05 | 0.0775293966 | 1.1187096259 |
-| 0.1 | 0.0096911746 | 1.1187096257 |
+| 0.02 | 1.2113968213 | 1.118709834412 |
+| 0.05 | 0.0775293966 | 1.118709834420 |
+| 0.1 | 0.0096911746 | 1.118709834412 |
 
-The relative spread is below 0.00002%, within the 0.2% similarity requirement. Reproduce the third size from the [small-difference case](../../fixtures/capabilities/natural-convection/small-temperature-difference-ra1e3/README.md) by scaling the mesh, output length and wall difference together.
+The relative spread is below 0.000000001%, within the 0.2% similarity requirement. Reproduce the third size from the [small-difference case](../../fixtures/capabilities/natural-convection/small-temperature-difference-ra1e3/README.md) by scaling the mesh, output length and wall difference together.
 
 For each requested OpenFOAM pressure drop, Nusselt number or wall heat flow, `flow.output-settled` samples the final iteration and four preceding iterations spaced by floor(iterations / 16). Divide the largest minus the smallest reading by the largest absolute reading. Five zero readings have zero spread. The check fails when the spread exceeds one quarter of the requested relative accuracy, or the five samples are unavailable. It uses the pressure difference of simultaneous patch means, so a common pressure shift cancels. The five values are retained in `output_history`. The [600-iteration case](../../fixtures/capabilities/natural-convection/mistake-unsettled-heat-transfer/README.md) has no reference and fails this check. A steady bias still requires a mesh study or independent physical check.
 
