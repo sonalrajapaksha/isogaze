@@ -1,7 +1,8 @@
 use super::*;
 use crate::comparison_panel::shown_paths;
 use crate::notices::{
-    Notice, NoticeAction, closing_notice, health_notices, save_notice, unprotected_notice,
+    Notice, NoticeAction, closing_notice, health_notices, opened_source_notice, save_notice,
+    unprotected_notice,
 };
 use crate::project_persistence::{
     AutosaveRefusal, DESKTOP_VIEW_EXTENSION, Draft, ProjectFile, ProjectHealth, SaveError,
@@ -991,6 +992,9 @@ impl DesktopApp {
 
     pub(super) fn notices(&self) -> Vec<Notice> {
         let mut notices = Vec::new();
+        if let Some(change) = &self.watching.source_warning {
+            notices.push(opened_source_notice(change));
+        }
         let closes_after_the_save = self
             .session
             .save
@@ -1165,6 +1169,49 @@ mod tests {
         assert_eq!(app.session.file.as_ref().unwrap().path, folder.manifest());
         assert!(!app.has_unsaved_work());
         app
+    }
+
+    #[test]
+    fn imported_project_preserves_view_and_can_recover_unsaved_filters() {
+        let folder = Folder::new("imported-recovery");
+        let source = folder.0.join("panel.obj");
+        std::fs::write(&source, "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\n").unwrap();
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".into(),
+            false,
+        );
+        app.request_open(source);
+        settle(&mut app);
+        app.add_default_filter("clip");
+        app.outline.set_visible(NodeId(1), false);
+        let saved = app.outline.saved_filters();
+        assert!(app.has_unsaved_work());
+        app.save_project_to(folder.manifest(), None, None);
+        settle(&mut app);
+        assert_eq!(folder.stored().schema_version, 2);
+        assert!(!app.has_unsaved_work());
+
+        let mut app = opened(&folder);
+        assert_eq!(app.outline.saved_filters(), saved);
+        app.outline.select_node(NodeId(1));
+        app.add_default_filter("slice");
+        let pending = app.outline.saved_filters();
+        assert!(app.has_unsaved_work());
+        autosave(&mut app);
+        app.request(Leaving::Close);
+        assert!(app.session.waits_for_an_answer());
+        assert!(!app.session.may_close);
+
+        let mut recovered = opened(&folder);
+        assert!(offers(&recovered, NoticeAction::OpenAutosave));
+        follow(&mut recovered, NoticeAction::OpenAutosave);
+        settle(&mut recovered);
+        assert_eq!(recovered.outline.saved_filters(), pending);
+        assert!(recovered.has_unsaved_work());
+        assert_eq!(FilterChain::of(&folder.stored()).unwrap(), saved);
     }
 
     #[test]

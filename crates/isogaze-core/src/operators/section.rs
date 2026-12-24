@@ -3,18 +3,36 @@ use super::{
     cell_contour::contour_cells_into,
     cell_slice::{plane_distances, slice_cells_into},
     contour_hex_into, contour_scalar_field,
+    curved::{contour_curved, first_curved, slice_curved},
     derived::{DerivedMesh, empty_like},
     finite_value,
     flat_section::{Dimension, dimension, flat_section},
     slice_hex_into, slice_scalar_field, validate_plane,
 };
-use crate::{Association, Dataset};
+use crate::{Association, Dataset, graph::CancellationToken};
 
 pub fn slice(
     dataset: &Dataset,
     plane: Plane,
     scalar_point_field: &str,
 ) -> Result<(SliceResult, Dataset), OperatorError> {
+    slice_until(
+        dataset,
+        plane,
+        scalar_point_field,
+        &CancellationToken::default(),
+    )
+}
+
+pub(crate) fn slice_until(
+    dataset: &Dataset,
+    plane: Plane,
+    scalar_point_field: &str,
+    stop: &CancellationToken,
+) -> Result<(SliceResult, Dataset), OperatorError> {
+    if first_curved(dataset).is_some() {
+        return slice_curved(dataset, plane, scalar_point_field, stop);
+    }
     let (unit_normal, _) = validate_plane(plane)?;
     let field = slice_scalar_field(dataset, scalar_point_field)?;
     let mut result = SliceResult::new(plane, unit_normal, field);
@@ -50,23 +68,30 @@ pub fn contour_with_dataset(
     scalar_point_field: &str,
     isovalue: f64,
 ) -> Result<(ContourResult, Dataset), OperatorError> {
+    contour_until(
+        dataset,
+        scalar_point_field,
+        isovalue,
+        &CancellationToken::default(),
+    )
+}
+
+pub(crate) fn contour_until(
+    dataset: &Dataset,
+    scalar_point_field: &str,
+    isovalue: f64,
+    stop: &CancellationToken,
+) -> Result<(ContourResult, Dataset), OperatorError> {
     if !isovalue.is_finite() {
         return Err(OperatorError::NonFiniteParameter {
             parameter: "isovalue",
         });
     }
     let field = contour_scalar_field(dataset, scalar_point_field)?;
-    let mut result = ContourResult {
-        field_name: field.name.clone(),
-        source_association: field.association,
-        source_dtype: field.values.dtype(),
-        isovalue,
-        gradient: [0.0; 3],
-        unit_normal: [0.0; 3],
-        points: Vec::new(),
-        area: 0.0,
-        polygons: Vec::new(),
-    };
+    if first_curved(dataset).is_some() {
+        return contour_curved(dataset, scalar_point_field, isovalue, stop);
+    }
+    let mut result = ContourResult::empty(field, isovalue);
     let Some(cut) = dimension(dataset) else {
         return Ok((result, empty_like(dataset)?));
     };

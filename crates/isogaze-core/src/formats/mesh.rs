@@ -411,29 +411,16 @@ fn add_node(
 fn add_element(
     mesh: &mut Mesh,
     nodes: &HashMap<u64, u64>,
-    (kind, count): (u8, usize),
+    layout: super::element_order::ElementLayout,
     tokens: &mut dyn Iterator<Item = &str>,
 ) -> Result<(), FormatError> {
-    let mut indices = [0; 8];
-    for index in &mut indices[..count] {
+    let mut indices = [0; crate::shape::MAX_NODES];
+    let indices = &mut indices[..layout.count()];
+    for index in &mut *indices {
         let tag = value(tokens)?;
         *index = *nodes.get(&tag).ok_or(INDEX)?;
     }
-    mesh.cell(kind, &indices[..count])
-}
-
-fn gmsh_kind(kind: u32) -> Result<(u8, usize), FormatError> {
-    Ok(match kind {
-        15 => (1, 1),
-        1 => (3, 2),
-        2 => (5, 3),
-        3 => (9, 4),
-        4 => (10, 4),
-        5 => (12, 8),
-        6 => (13, 6),
-        7 => (14, 5),
-        _ => return Err(FormatError::Unsupported("unsupported Gmsh element type")),
-    })
+    layout.append(mesh, indices)
 }
 
 fn section<'a>(input: &'a str, name: &str, end: &str) -> Result<&'a str, FormatError> {
@@ -475,7 +462,7 @@ pub(super) fn gmsh(input: &str) -> Result<Mesh, FormatError> {
             for _ in 0..count {
                 let mut row = lines.next().ok_or(TOKEN)?.split_ascii_whitespace();
                 let _: u64 = value(&mut row)?;
-                let kind = gmsh_kind(value(&mut row)?)?;
+                let kind = super::element_order::gmsh(value(&mut row)?)?;
                 let tags = value::<usize>(&mut row)?;
                 if tags > 0 {
                     row.nth(tags - 1).ok_or(TOKEN)?;
@@ -525,7 +512,7 @@ pub(super) fn gmsh(input: &str) -> Result<Mesh, FormatError> {
             for _ in 0..blocks {
                 let _: u32 = value(&mut elements)?;
                 let _: i32 = value(&mut elements)?;
-                let kind = gmsh_kind(value(&mut elements)?)?;
+                let kind = super::element_order::gmsh(value(&mut elements)?)?;
                 for _ in 0..value::<usize>(&mut elements)? {
                     let _: u64 = value(&mut elements)?;
                     add_element(&mut mesh, &nodes, kind, &mut elements)?;
@@ -550,11 +537,12 @@ pub(super) fn inp(input: &str) -> Result<Mesh, FormatError> {
     enum Section {
         Other,
         Nodes,
-        Elements((u8, usize)),
+        Elements(super::element_order::ElementLayout),
     }
     let mut mesh = Mesh::default();
     let mut nodes = HashMap::new();
     let mut section = Section::Other;
+    let mut pending = Vec::new();
     for line in input
         .lines()
         .map(str::trim)
@@ -562,6 +550,9 @@ pub(super) fn inp(input: &str) -> Result<Mesh, FormatError> {
     {
         let mut row = line.split(',').map(str::trim);
         if line.starts_with('*') {
+            if !pending.is_empty() {
+                return Err(TOKEN);
+            }
             section = match row.next().unwrap_or("").to_ascii_uppercase().as_str() {
                 "*NODE" => {
                     let names_a_set = |attribute: &str| {
@@ -582,20 +573,9 @@ pub(super) fn inp(input: &str) -> Result<Mesh, FormatError> {
                         let (name, value) = attribute.split_once('=').ok_or(TOKEN)?;
                         match name.trim().to_ascii_uppercase().as_str() {
                             "TYPE" => {
-                                kind = Some(match value.trim().to_ascii_uppercase().as_str() {
-                                    "C3D4" => (10, 4),
-                                    "C3D8" | "C3D8R" => (12, 8),
-                                    "C3D6" => (13, 6),
-                                    "C3D5" => (14, 5),
-                                    "S3" | "CPS3" | "CPE3" => (5, 3),
-                                    "S4" | "S4R" | "CPS4" | "CPE4" => (9, 4),
-                                    "T3D2" => (3, 2),
-                                    _ => {
-                                        return Err(FormatError::Unsupported(
-                                            "unsupported INP element type",
-                                        ));
-                                    }
-                                })
+                                kind = Some(super::element_order::inp(
+                                    &value.trim().to_ascii_uppercase(),
+                                )?);
                             }
                             "ELSET" => {}
                             _ => {
@@ -628,12 +608,35 @@ pub(super) fn inp(input: &str) -> Result<Mesh, FormatError> {
                 };
                 add_node(&mut mesh, &mut nodes, tag, [x, y, z])?;
             }
-            Section::Elements(kind) => {
-                let _: u64 = value(&mut row)?;
-                add_element(&mut mesh, &nodes, kind, &mut row)?;
+            Section::Elements(layout) => {
+                let continues = line.ends_with(',');
+                row = line
+                    .strip_suffix(',')
+                    .unwrap_or(line)
+                    .split(',')
+                    .map(str::trim);
+                if pending.is_empty() {
+                    let _: u64 = value(&mut row)?;
+                }
+                for token in row.by_ref() {
+                    if token.is_empty() || pending.len() == layout.count() {
+                        return Err(TOKEN);
+                    }
+                    let tag = token.parse::<u64>().map_err(|_| INDEX)?;
+                    pending.push(*nodes.get(&tag).ok_or(INDEX)?);
+                }
+                if pending.len() == layout.count() {
+                    layout.append(&mut mesh, &pending)?;
+                    pending.clear();
+                } else if !continues || pending.is_empty() {
+                    return Err(TOKEN);
+                }
             }
         }
         no_extra(&mut row)?;
+    }
+    if !pending.is_empty() {
+        return Err(TOKEN);
     }
     if mesh.points.is_empty() {
         return Err(FormatError::Malformed("INP contains no explicit nodes"));

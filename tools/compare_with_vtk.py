@@ -3,14 +3,18 @@ import argparse
 import itertools
 import json
 import math
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 
 import numpy as np
 import vtk
 from vtk.util.numpy_support import numpy_to_vtk, vtk_to_numpy
+
+import compare_curved_cells
 
 
 TOL = 3e-6
@@ -99,7 +103,9 @@ def mesh(shape, size, n):
 def write_grid(grid, path, mode="ascii"):
     if mode.startswith("legacy"):
         writer = vtk.vtkUnstructuredGridWriter()
-        if mode == "legacy_ascii":
+        if "42" in mode:
+            writer.SetFileVersion(42)
+        if "ascii" in mode:
             writer.SetFileTypeToASCII()
         else:
             writer.SetFileTypeToBinary()
@@ -112,7 +118,7 @@ def write_grid(grid, path, mode="ascii"):
             writer.SetDataModeToBinary()
         else:
             writer.SetDataModeToAppended()
-            writer.EncodeAppendedDataOff()
+            writer.SetEncodeAppendedData(mode == "appended_base64")
     writer.SetInputData(grid)
     writer.SetFileName(str(path))
     if writer.Write() != 1:
@@ -281,10 +287,84 @@ def equivalent_grid(grid, decoded, size, mode):
             a, b = (values(attributes, name) for attributes in (original, read))
             if a.dtype != b.dtype or a.shape != b.shape:
                 raise ValueError(f"{mode} changed the data type or shape of {name}: {a.dtype}{a.shape} -> {b.dtype}{b.shape}")
-            if (a.dtype.kind in "iu" or mode not in {"ascii", "legacy_ascii"}) and not np.array_equal(a, b):
+            if (a.dtype.kind in "iu" or "ascii" not in mode) and not np.array_equal(a, b):
                 raise ValueError(f"{mode} changed values of {name}")
             largest = max(largest, error(a, b, max(np.abs(a).max(initial=1), 1)))
     return largest
+
+
+def quadratic_mesh(size, curved, names=None):
+    if names is None:
+        names = ("QuadraticEdge", "QuadraticTriangle", "QuadraticQuad",
+                 "QuadraticTetra", "QuadraticHexahedron", "QuadraticWedge",
+                 "QuadraticPyramid", "BiQuadraticQuad", "TriQuadraticHexahedron")
+    grid = vtk.vtkUnstructuredGrid()
+    points = vtk.vtkPoints()
+    points.SetDataTypeToDouble()
+    grid.SetPoints(points)
+    scalar = []
+    for block, name in enumerate(names):
+        cell = getattr(vtk, "vtk" + name)()
+        local = np.asarray(cell.GetParametricCoords()).reshape(-1, 3)
+        physical = local.copy()
+        if name == "QuadraticPyramid":
+            physical[4, :2] = .5
+            physical[9:, :2] = (physical[:4, :2] + .5) / 2
+        x, y, z = physical.T.copy()
+        scalar.extend(1 + x*x + 2*y*y + 3*z*z + x*y)
+        if curved:
+            physical[:, 2] = z * (1 + .14*x) + .13*x*x
+        indices = [points.InsertNextPoint(size * (xyz + [block*2, 0, 0])) for xyz in physical]
+        grid.InsertNextCell(cell.GetCellType(), len(indices), indices)
+    array(grid.GetPointData(), "quadratic", np.asarray(scalar))
+    array(grid.GetCellData(), "material", np.arange(len(names), dtype=np.int32) + 8)
+    return grid
+
+
+def quadratic_readers(stat, binary, directory):
+    modes = ("ascii", "binary", "appended_raw", "appended_base64",
+             "legacy_ascii", "legacy_binary", "legacy42_ascii", "legacy42_binary")
+    for size, curved in itertools.product(SIZES, (False, True)):
+        grid = quadratic_mesh(size, curved)
+        for mode in modes:
+            stat.test(f"VTK quadratic {size:g} {curved} {mode}",
+                      lambda: reader_error(binary, grid, directory, size, (mode,)), 1e-7)
+    adapter = os.environ.get("ISOGAZE_VTK_PYTHON")
+    if not adapter:
+        print("Exodus quadratic SKIP (set ISOGAZE_VTK_PYTHON)")
+        return
+    for name in ("QuadraticTetra", "QuadraticHexahedron", "QuadraticWedge"):
+        def exodus_round_trip():
+            grid = quadratic_mesh(1, True, (name,))
+            source, output = directory / f"{name}.e", directory / f"{name}.vtu"
+            writer = vtk.vtkIOSSWriter()
+            writer.SetInputDataObject(grid)
+            writer.SetFileName(str(source))
+            if writer.Write() != 1:
+                raise ValueError(f"VTK could not write {source}")
+            requests = [
+                {"version": 1, "id": 1, "op": "open", "path": str(source)},
+                {"version": 1, "id": 2, "op": "save_data", "node": 1, "path": str(output)},
+            ]
+            process = subprocess.run(
+                [binary, "script"], input="".join(json.dumps(req) + "\n" for req in requests),
+                text=True, capture_output=True, timeout=30)
+            replies = [json.loads(line) for line in process.stdout.splitlines()]
+            if process.returncode or len(replies) != 2 or any("error" in reply for reply in replies):
+                raise ValueError(f"Exodus open/export failed: {replies}, {process.stderr}")
+            decoded = read_grid(output.read_bytes())
+            original = grid.GetCell(0)
+            if decoded.GetNumberOfCells() != 1 or decoded.GetCellType(0) != original.GetCellType():
+                raise ValueError("Exodus changed the number or type of cells")
+            actual = decoded.GetCell(0)
+            original_points = vtk_to_numpy(original.GetPoints().GetData())
+            actual_points = vtk_to_numpy(actual.GetPoints().GetData())
+            original_field = values(grid.GetPointData(), "quadratic")[list(geometry(grid)[0][0])]
+            actual_field = values(decoded.GetPointData(), "quadratic")[list(geometry(decoded)[0][0])]
+            return max(error(actual_points, original_points), error(actual_field, original_field),
+                       error(values(decoded.GetCellData(), "material"), [8]))
+
+        stat.test(f"Exodus quadratic {name}", exodus_round_trip, 1e-7)
 
 
 def other_readers(stat, binary, directory):
@@ -758,6 +838,8 @@ def main():
     parser.add_argument("--main-isogaze", type=Path)
     parser.add_argument("--quick", action="store_true", help="Run the unit-size hex and skewed meshes only")
     parser.add_argument("--existing-only", action="store_true", help="Skip extended operators and convergence")
+    parser.add_argument("--curved-only", action="store_true", help="Run the cells with curved edges only")
+    parser.add_argument("--quadratic-only", action="store_true", help="Run only the curved format comparisons")
     args = parser.parse_args()
     binary = args.isogaze.resolve()
     old = args.main_isogaze.resolve() if args.main_isogaze else None
@@ -768,9 +850,13 @@ def main():
         vtk.vtkSMPTools.Initialize(2)
     with tempfile.TemporaryDirectory(prefix="compare-isogaze-vtk-") as temp:
         root = Path(temp)
+        quadratic_readers(stat, binary, root)
+        if args.quadratic_only:
+            print(f"{stat.count} comparisons, {stat.failures} failures in {time.monotonic() - start:.1f} s")
+            return 1 if stat.failures else 0
         fixtures = itertools.product(("hex", "skewed") if args.quick else SHAPES,
                                      (1.,) if args.quick else SIZES)
-        for shape, size in fixtures:
+        for shape, size in () if args.curved_only else fixtures:
             directory = root / f"{shape}-{size:g}"
             directory.mkdir()
             try:
@@ -778,13 +864,23 @@ def main():
             except (ValueError, OSError, KeyError, subprocess.TimeoutExpired) as issue:
                 stat.failures += 1
                 print(f"{shape}/{size:g} suite FAIL {issue}")
-        if not args.existing_only:
+        if not (args.existing_only or args.curved_only):
             try:
                 convergence(stat, binary, root, (6, 12, 24))
                 pyramid_average(stat, binary, root)
             except (ValueError, OSError, KeyError, subprocess.TimeoutExpired) as issue:
                 stat.failures += 1
                 print(f"convergence suite FAIL {issue}")
+        if not args.existing_only:
+            try:
+                compare_curved_cells.check_all(sys.modules[__name__], stat, binary, root,
+                                               (1.,) if args.quick else SIZES)
+            except (ValueError, OSError, KeyError, subprocess.TimeoutExpired) as issue:
+                stat.failures += 1
+                print(f"curved cell suite FAIL {issue}")
+        if args.curved_only:
+            print(f"{stat.count} comparisons, {stat.failures} failures in {time.monotonic() - start:.1f} s")
+            return 1 if stat.failures else 0
         other_readers(stat, binary, root)
         try:
             unusual(stat, binary, root, old)

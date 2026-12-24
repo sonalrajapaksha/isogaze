@@ -173,36 +173,32 @@ impl<'a> Input<'a> {
                 let _id: u64 = parse(columns.next().ok_or(INVALID)?)?;
                 parse(columns.next().ok_or(INVALID)?)?
             };
-            let (kind, size) = match shape {
-                1 => (12, 8),
-                2 => (13, 6),
-                3 => (10, 4),
-                7 => (5, 3),
-                9 => (9, 4),
-                11 => (3, 2),
-                _ => {
-                    return Err(FormatError::Unsupported(
-                        "FRD requires supported linear elements",
-                    ));
-                }
-            };
-            let mut indices = [0; 8];
+            let layout = super::element_order::frd(shape)?;
+            let mut indices = [0; crate::shape::MAX_NODES];
+            let indices = &mut indices[..layout.count()];
             if encoding.is_binary() {
-                for index in &mut indices[..size] {
+                for index in &mut *indices {
                     *index = *ids.get(&self.integer()?).ok_or(INVALID)?;
                 }
             } else {
-                let mut row = self.line()?.strip_prefix(" -2").ok_or(INVALID)?;
-                for index in &mut indices[..size] {
-                    let (id, rest) = row.split_at_checked(encoding.id_width()).ok_or(INVALID)?;
-                    *index = *ids.get(&parse(id)?).ok_or(INVALID)?;
-                    row = rest;
-                }
-                if !row.trim().is_empty() {
-                    return Err(INVALID);
+                let mut filled = 0;
+                while filled < indices.len() {
+                    let mut row = self.line()?.strip_prefix(" -2").ok_or(INVALID)?;
+                    let before = filled;
+                    while !row.trim().is_empty() {
+                        let (id, rest) =
+                            row.split_at_checked(encoding.id_width()).ok_or(INVALID)?;
+                        *indices.get_mut(filled).ok_or(INVALID)? =
+                            *ids.get(&parse(id)?).ok_or(INVALID)?;
+                        filled += 1;
+                        row = rest;
+                    }
+                    if before == filled {
+                        return Err(INVALID);
+                    }
                 }
             }
-            mesh.cell(kind, &indices[..size])?;
+            layout.append(mesh, indices)?;
             rows += 1;
             if count.is_some_and(|count| rows > count) {
                 return Err(INVALID);

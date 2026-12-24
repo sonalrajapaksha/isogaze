@@ -26,11 +26,10 @@ use crate::{
     },
     operators::{
         CellThreshold, ContourResult, OperatorError, Plane, ProbeResult, SliceResult,
-        SurfaceResult, contour_with_dataset, convert, extract_surface, integrate, probe, slice,
-        threshold_with_dataset,
+        SurfaceResult, contour_until, convert, extract_surface_until, first_curved, integrate,
+        probe, slice_until, threshold_with_dataset,
     },
     resources::{Budget, Lease, ResourceError, Resources},
-    shape::is_quadratic,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -476,10 +475,7 @@ fn filtered(
 }
 
 fn needs_straight_cells(operation: &Operation) -> bool {
-    !matches!(
-        operation,
-        Operation::Source { .. } | Operation::Calculator(_) | Operation::Warp(_)
-    )
+    matches!(operation, Operation::Streamlines { .. })
 }
 
 fn execute_analysis(
@@ -489,11 +485,7 @@ fn execute_analysis(
     cancellation: &CancellationToken,
 ) -> Result<ExecutionOutput, ExecutionError> {
     if needs_straight_cells(operation)
-        && let Some(cell_index) = dataset
-            .cells
-            .types
-            .iter()
-            .position(|&kind| is_quadratic(kind))
+        && let Some(cell_index) = first_curved(dataset)
     {
         return Err(ExecutionError::Operator {
             node,
@@ -505,23 +497,23 @@ fn execute_analysis(
     }
     let output = match operation {
         Operation::Source { .. } => Ok(ExecutionOutput::Source(Arc::clone(dataset))),
-        Operation::Surface => {
-            extract_surface(dataset).map(|output| ExecutionOutput::Surface(Filtered::new(output)))
-        }
+        Operation::Surface => extract_surface_until(dataset, cancellation)
+            .map(|output| ExecutionOutput::Surface(Filtered::new(output))),
         Operation::Slice {
             normal,
             offset,
             field,
-        } => slice(
+        } => slice_until(
             dataset,
             Plane {
                 normal: *normal,
                 offset: *offset,
             },
             field,
+            cancellation,
         )
         .map(|output| ExecutionOutput::Slice(Filtered::new(output))),
-        Operation::Contour { field, value } => contour_with_dataset(dataset, field, *value)
+        Operation::Contour { field, value } => contour_until(dataset, field, *value, cancellation)
             .map(|output| ExecutionOutput::Contour(Filtered::new(output))),
         Operation::Threshold {
             field,

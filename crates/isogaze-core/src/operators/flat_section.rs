@@ -1,5 +1,5 @@
-use super::derived::{Blend, DerivedMesh, POLYLINE, QUAD, TRIANGLE, VERTEX, cell_corners};
-use crate::Dataset;
+use super::derived::{Blend, DerivedMesh, POLYLINE, VERTEX, cell_corners};
+use crate::{Dataset, shape::element};
 use std::collections::HashSet;
 
 #[derive(
@@ -15,9 +15,12 @@ pub(super) enum Dimension {
 pub(super) fn cell_dimension(cell_type: u8) -> Dimension {
     match cell_type {
         VERTEX => Dimension::Points,
-        3 | POLYLINE => Dimension::Lines,
-        TRIANGLE | QUAD => Dimension::Surfaces,
-        _ => Dimension::Solids,
+        POLYLINE => Dimension::Lines,
+        _ => match element(cell_type).map(|element| element.dimension) {
+            Some(1) => Dimension::Lines,
+            Some(2) => Dimension::Surfaces,
+            _ => Dimension::Solids,
+        },
     }
 }
 
