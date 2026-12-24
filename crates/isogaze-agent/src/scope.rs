@@ -194,20 +194,34 @@ impl ScopedProject {
         Ok(requested)
     }
 
-    pub(crate) fn solve_limits(&self, seconds: Option<u64>) -> Result<SolveLimits, ToolError> {
+    pub(crate) fn solve_limits(
+        &self,
+        seconds: Option<u64>,
+        limits: Resources,
+    ) -> Result<SolveLimits, ToolError> {
         let wall_time = self.tool_wall_time(seconds)?;
         let budget = &self.scope.budget;
-        let memory_bytes = NonZeroU64::new(budget.memory_bytes.saturating_sub(MEMORY_BYTES))
+        let processes = budget.concurrent_processes as u64;
+        if processes == 0 {
+            return Err(ToolError::new(
+                ErrorCode::BudgetRefused,
+                "The agent scope permits no solver process",
+            ));
+        }
+        let memory_share = budget.memory_bytes.min(limits.memory) / processes;
+        let disk_share = budget.disk_bytes.min(limits.disk) / processes;
+        let memory_bytes = NonZeroU64::new(memory_share.saturating_sub(MEMORY_BYTES).min(MEMORY_BYTES))
             .ok_or_else(|| ToolError::new(
                 ErrorCode::BudgetRefused,
                 "agent_scope.budget.memory_bytes does not leave memory for the solver after the Docker client allowance",
             ))?;
-        let disk_bytes = NonZeroU64::new(budget.disk_bytes).ok_or_else(|| {
-            ToolError::new(
-                ErrorCode::BudgetRefused,
-                "agent_scope.budget.disk_bytes leaves no staging space for the solver",
-            )
-        })?;
+        let disk_bytes =
+            NonZeroU64::new(disk_share.min(isogaze_pipeline::DISK_BYTES)).ok_or_else(|| {
+                ToolError::new(
+                    ErrorCode::BudgetRefused,
+                    "agent_scope.budget.disk_bytes leaves no staging space for the solver",
+                )
+            })?;
         Ok(SolveLimits {
             wall_time,
             cores: budget.cores,
@@ -728,4 +742,51 @@ fn names_a_version(path: &Path, input: &Path) -> bool {
 
 fn is_within(path: &Path, directory: &Path) -> bool {
     Path::new(&folded(path)).starts_with(folded(directory))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use isogaze_core::workflow::{default_project_for_source, open_source};
+    use isogaze_pipeline::DISK_BYTES;
+
+    #[test]
+    fn two_solves_fit_the_effective_budget() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("project.json");
+        let source =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu");
+        let project = default_project_for_source(&open_source(&source).unwrap(), &path).unwrap();
+        let mut scope = AgentScope::default();
+        scope.budget.memory_bytes = 64 << 30;
+        scope.budget.disk_bytes = 64 << 30;
+        scope.budget.concurrent_processes = 2;
+        let mut project = ScopedProject {
+            path,
+            directory: directory.path().to_owned(),
+            project,
+            scope,
+        };
+        let mut host = Resources {
+            memory: 16 << 30,
+            disk: 8 << 30,
+            shared: 0,
+        };
+        for (memory, disk) in [
+            (MEMORY_BYTES, DISK_BYTES),
+            (MEMORY_BYTES / 2, DISK_BYTES / 2),
+            (MEMORY_BYTES / 4, DISK_BYTES / 4),
+        ] {
+            let limits = project.solve_limits(None, host).unwrap();
+            assert_eq!(limits.memory_bytes.get(), memory);
+            assert_eq!(limits.disk_bytes.get(), disk);
+            let budget = ProductBudgets::with_limits(host);
+            let _first = budget.reserve(limits.resources(1), "first").unwrap();
+            let _second = budget.reserve(limits.resources(1), "second").unwrap();
+            host.memory = 3 * MEMORY_BYTES;
+            host.disk = DISK_BYTES;
+            project.scope.budget.memory_bytes = 2 * MEMORY_BYTES + memory;
+            project.scope.budget.disk_bytes = disk;
+        }
+    }
 }

@@ -539,6 +539,15 @@ pub fn resolve_material(
         }
     }
 
+    if conditions.operating_temperature_k.is_some()
+        && temperature_curves.contains_key("density_vs_temperature")
+        && temperature_curves.contains_key("kinematic_viscosity_vs_temperature")
+        && scalars.contains_key("dynamic_viscosity_pa_s")
+    {
+        let dynamic = scalars["density_kg_m3"] * scalars["kinematic_viscosity_m2_s"];
+        scalars.insert("dynamic_viscosity_pa_s".into(), dynamic);
+    }
+
     let temp_range = record.temperature_range_k();
     let thickness_range = record.thickness_range_m();
     let plastic_range = record.plastic_strain_range();
@@ -766,6 +775,58 @@ mod tests {
         });
         assert_eq!(check.outcome.verdict, Verdict::Warn);
         assert!(check.outcome.reason.contains("lower bound"));
+    }
+
+    #[test]
+    fn fluid_estimates_warn_away_from_room_temperature() {
+        for (id, temperature) in [
+            ("water-liquid", 278.15),
+            ("water-liquid", 313.15),
+            ("air-dry-std", 373.15),
+        ] {
+            let record = find_builtin(id).unwrap();
+            let resolved = resolve_material(
+                &record,
+                &MaterialOperatingConditions {
+                    operating_temperature_k: Some(temperature),
+                    thickness_m: None,
+                },
+            )
+            .unwrap();
+            assert!(
+                resolved
+                    .warnings
+                    .iter()
+                    .any(|warning| warning.contains("outside material valid range")),
+                "{id} at {temperature} K: {:?}",
+                resolved.warnings
+            );
+        }
+    }
+
+    #[test]
+    fn air_viscosities_agree_at_and_between_temperature_samples() {
+        let air = find_builtin("air-dry-std").unwrap();
+        for temperature in [293.15, 313.15, 373.15] {
+            let resolved = resolve_material(
+                &air,
+                &MaterialOperatingConditions {
+                    operating_temperature_k: Some(temperature),
+                    thickness_m: None,
+                },
+            )
+            .unwrap();
+            let values = &resolved.scalars;
+            let dynamic = values["dynamic_viscosity_pa_s"];
+            let product = values["density_kg_m3"] * values["kinematic_viscosity_m2_s"];
+            assert!(
+                (dynamic - product).abs() < product * 1e-12,
+                "{temperature} K: {dynamic} vs {product}"
+            );
+            if temperature == 293.15 {
+                assert!(resolved.warnings.is_empty());
+            }
+        }
     }
 
     #[test]

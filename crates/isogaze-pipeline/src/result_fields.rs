@@ -210,6 +210,15 @@ fn flow_density(case: &CaseDocument) -> Option<f64> {
 }
 
 fn flow_fields(solved: &Dataset, density: f64) -> Result<Vec<Field>, SolveError> {
+    if solved.field(Association::Point, "velocity").is_some() {
+        let pressure = values(solved, Association::Point, "pressure", 1)?;
+        let velocity = values(solved, Association::Point, "velocity", 3)?;
+        return Ok(vec![
+            field("speed_m_s", Association::Point, 1, magnitudes(&velocity)),
+            field("pressure_pa", Association::Point, 1, pressure),
+            field("velocity_m_s", Association::Point, 3, velocity),
+        ]);
+    }
     let pressure = values(solved, Association::Cell, "p", 1)?
         .into_iter()
         .map(|kinematic| kinematic * density)
@@ -393,6 +402,56 @@ mod tests {
             read(&shown, Association::Point, "velocity_m_s")[..6],
             [1.5, 2.0, 0.5, 3.0, 4.0, 0.0]
         );
+    }
+
+    fn elmer_duct() -> tempfile::NamedTempFile {
+        let file = stored(
+            include_str!("../../../fixtures/phase12/engine-comparison/project-duct/case.json"),
+            two_wedges(json!([
+                {"name": "pressure", "association": "point", "components": 1, "values": vec![0.14;8]},
+                {"name": "velocity", "association": "point", "components": 3,
+                 "values": ([0.003,0.004,0.].repeat(8))}
+            ])),
+        );
+        let mut result: Value =
+            serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+        result["provenance"]["solver"] = json!("elmer");
+        result["evidence"] = json!({
+            "problem":"general","analysis":"flow","capability":"laminar-flow-general","outputs":{},
+            "patches":[
+                {"name":"inlet","faces":3,"area_m2":0.0004,"outward_flow_m3_s":-4e-7,"mean_pressure_pa":0.14},
+                {"name":"outlet","faces":3,"area_m2":0.0004,"outward_flow_m3_s":4e-7,"mean_pressure_pa":0.0}
+            ]
+        });
+        std::fs::write(file.path(), serde_json::to_vec(&result).unwrap()).unwrap();
+        file
+    }
+
+    #[test]
+    fn elmer_duct_view_uses_nodal_si_fields_without_scaling_pressure() {
+        let file = elmer_duct();
+        let view = read_solver_view(file.path(), &Default::default()).unwrap();
+        assert_eq!(
+            read(&view.dataset, Association::Point, "pressure_pa"),
+            [0.14; 8]
+        );
+        assert_eq!(
+            read(&view.dataset, Association::Point, "speed_m_s"),
+            [0.005; 8]
+        );
+        assert_eq!(
+            read(&view.dataset, Association::Point, "velocity_m_s")[..3],
+            [0.003, 0.004, 0.]
+        );
+    }
+
+    #[test]
+    fn elmer_duct_view_retains_the_named_openings() {
+        let file = elmer_duct();
+        let stored: StoredResult =
+            serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+        let evidence = serde_json::from_value(stored.evidence.unwrap()).unwrap();
+        assert!(crate::boundary_flow::for_result(&stored.provenance.case, &evidence).is_some());
     }
 
     #[test]

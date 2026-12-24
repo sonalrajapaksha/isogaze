@@ -907,7 +907,8 @@ fn water_liquid() -> MaterialRecord {
         "Published CIPM formula for air-free VSMOW water at 101.325 kPa",
         MaterialRank::Standard,
     );
-    let p_est = est_prov(cond, [278.15, 313.15]);
+    let nominal = ValidRange::new(293.15, 293.15, "K");
+    let p_est = est_prov(cond, nominal.as_array());
 
     let rho_pts = sample_points(
         &[273.15, 278.15, 283.15, 293.15, 303.15, 313.15],
@@ -927,53 +928,23 @@ fn water_liquid() -> MaterialRecord {
     );
     properties.insert(
         "kinematic_viscosity_m2_s".into(),
-        val(
-            1.004e-6,
-            "m^2/s",
-            false,
-            ValidRange::new(278.15, 313.15, "K"),
-            p_est.clone(),
-        ),
+        val(1.004e-6, "m^2/s", false, nominal.clone(), p_est.clone()),
     );
     properties.insert(
         "dynamic_viscosity_pa_s".into(),
-        val(
-            1.002e-3,
-            "Pa*s",
-            false,
-            ValidRange::new(278.15, 313.15, "K"),
-            p_est.clone(),
-        ),
+        val(1.002e-3, "Pa*s", false, nominal.clone(), p_est.clone()),
     );
     properties.insert(
         "thermal_conductivity_w_mk".into(),
-        val(
-            0.598,
-            "W/(m*K)",
-            false,
-            ValidRange::new(278.15, 313.15, "K"),
-            p_est.clone(),
-        ),
+        val(0.598, "W/(m*K)", false, nominal.clone(), p_est.clone()),
     );
     properties.insert(
         "specific_heat_j_kgk".into(),
-        val(
-            4184.0,
-            "J/(kg*K)",
-            false,
-            ValidRange::new(278.15, 313.15, "K"),
-            p_est.clone(),
-        ),
+        val(4184.0, "J/(kg*K)", false, nominal.clone(), p_est.clone()),
     );
     properties.insert(
         "thermal_expansion_1_k".into(),
-        val(
-            2.07e-4,
-            "1/K",
-            false,
-            ValidRange::new(278.15, 313.15, "K"),
-            p_est,
-        ),
+        val(2.07e-4, "1/K", false, nominal, p_est),
     );
 
     let curves = vec![curve(
@@ -1016,7 +987,8 @@ fn air_dry_std() -> MaterialRecord {
         "Published U.S. Standard Atmosphere 1976 model equations",
         MaterialRank::Standard,
     );
-    let p_est = est_prov(cond, t_range);
+    let nominal = ValidRange::new(293.15, 293.15, "K");
+    let p_est = est_prov(cond, nominal.as_array());
     let tr = ValidRange::new(t_range[0], t_range[1], "K");
 
     let rho_293 = air_density_1976(293.15);
@@ -1040,19 +1012,28 @@ fn air_dry_std() -> MaterialRecord {
     );
     properties.insert(
         "dynamic_viscosity_pa_s".into(),
-        val(mu_293, "Pa*s", false, tr.clone(), p_1976.clone()),
+        val(mu_293, "Pa*s", false, tr, p_1976.clone()),
     );
     properties.insert(
         "thermal_conductivity_w_mk".into(),
-        val(0.0257, "W/(m*K)", false, tr.clone(), p_est.clone()),
+        val(0.0257, "W/(m*K)", false, nominal.clone(), p_est.clone()),
     );
     properties.insert(
         "specific_heat_j_kgk".into(),
-        val(1005.0, "J/(kg*K)", false, tr.clone(), p_est),
+        val(1005.0, "J/(kg*K)", false, nominal.clone(), p_est),
     );
     properties.insert(
         "thermal_expansion_1_k".into(),
-        val(1.0 / 293.15, "1/K", false, tr, p_1976.clone()),
+        val(
+            1.0 / 293.15,
+            "1/K",
+            false,
+            nominal.clone(),
+            ValueProvenance {
+                temperature_range_k: nominal,
+                ..p_1976.clone()
+            },
+        ),
     );
 
     let curves = vec![
