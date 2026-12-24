@@ -55,7 +55,7 @@ impl ResourceEditor {
         }
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui) -> Option<SaveResources> {
+    pub fn ui(&mut self, ui: &mut egui::Ui, saving: bool) -> Option<SaveResources> {
         ui.collapsing("Solve Resources", |ui| {
             field(ui, "CPU cores", &mut self.cores);
             field(ui, "Memory in bytes", &mut self.memory_bytes);
@@ -63,11 +63,15 @@ impl ResourceEditor {
             field(ui, "Wall time in seconds", &mut self.wall_time);
             let apply = Control {
                 label: "Save Solve Resources",
-                state: ControlState::Ready,
+                state: if saving {
+                    ControlState::Loading
+                } else {
+                    ControlState::Ready
+                },
             }
             .show_kind(ui, Palette::for_ui(ui), ControlKind::Secondary);
             let mut save = None;
-            if apply.clicked() {
+            if !saving && apply.clicked() {
                 match self.request() {
                     Ok(request) => {
                         self.error = None;
