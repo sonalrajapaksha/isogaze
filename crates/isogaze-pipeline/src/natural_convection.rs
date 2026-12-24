@@ -499,55 +499,11 @@ fn uniform_field(text: &str, components: usize, cells: usize) -> Option<Vec<f32>
 }
 
 fn depth_axis(mesh: &PolyMesh, walls: &BTreeMap<String, Wall>, gravity: Vector) -> Option<usize> {
-    let ends = mesh
-        .patches
-        .iter()
-        .filter(|patch| {
+    mesh.one_layer_depth(
+        |patch| {
             let wall = &walls[patch.name.as_str()];
             wall.slip && wall.temperature.is_none()
-        })
-        .collect::<Vec<_>>();
-    let [front, back] = ends.as_slice() else {
-        return None;
-    };
-    if ends
-        .iter()
-        .any(|patch| patch.faces.len() != mesh.cell_count())
-    {
-        return None;
-    }
-    (0..3).find(|&axis| {
-        if gravity[axis] != 0. {
-            return false;
-        }
-        let (min, max) = mesh
-            .points()
-            .iter()
-            .map(|point| point[axis])
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(min, max), point| {
-                (min.min(point), max.max(point))
-            });
-        let tolerance = (max - min) * 1e-10;
-        let on_plane = |point: Vector, plane: f64| (point[axis] - plane).abs() <= tolerance;
-        if min >= max
-            || !mesh
-                .points()
-                .iter()
-                .all(|&point| on_plane(point, min) || on_plane(point, max))
-        {
-            return false;
-        }
-        let covers = |patch: &crate::polymesh::MeshPatch, plane| {
-            let mut cells = vec![false; mesh.cell_count()];
-            patch.faces.clone().all(|face| {
-                let (cell, _) = mesh.face_cells(face);
-                !std::mem::replace(&mut cells[cell], true)
-                    && mesh
-                        .face_corners(face)
-                        .iter()
-                        .all(|&node| on_plane(mesh.points()[node], plane))
-            })
-        };
-        (covers(front, min) && covers(back, max)) || (covers(front, max) && covers(back, min))
-    })
+        },
+        |axis| gravity[axis] == 0.,
+    )
 }

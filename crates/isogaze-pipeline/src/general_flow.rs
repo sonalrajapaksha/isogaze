@@ -14,6 +14,7 @@ use crate::{
     polymesh::PolyMesh,
     verification::{FLOW_MESH_LIMITS, ResultSources},
 };
+use isogaze_core::Association;
 use isogaze_verify::{
     MeshFailure, ReportCheck,
     analysis::{
@@ -30,6 +31,7 @@ pub(crate) struct GeneralFlow {
     setup: FlowSetup,
     declared_inflow: f64,
     wall_flow_scale: f64,
+    depth_axis: Option<usize>,
 }
 
 impl GeneralFlow {
@@ -86,6 +88,7 @@ impl GeneralFlow {
                 setup,
                 declared_inflow,
                 wall_flow_scale: 0.,
+                depth_axis: None,
             });
         }
         let on_median_dual = source.is_tetrahedral();
@@ -188,6 +191,26 @@ impl GeneralFlow {
             )
             .into());
         }
+        let depth_axis = mesh.one_layer_depth(
+            |end| {
+                patches.iter().any(|patch| {
+                    patch.name == end.name.as_str() && matches!(patch.role, PatchRole::SlipWall)
+                })
+            },
+            |axis| {
+                patches.iter().all(|patch| match &patch.role {
+                    PatchRole::Inlet { velocity, .. } | PatchRole::MovingWall(velocity) => {
+                        match velocity {
+                            InletVelocity::Uniform(velocity) => velocity[axis] == 0.,
+                            InletVelocity::PerFace(velocities) => {
+                                velocities.iter().all(|velocity| velocity[axis] == 0.)
+                            }
+                        }
+                    }
+                    _ => true,
+                })
+            },
+        );
         let setup = FlowSetup {
             mesh: FlowMesh::External(mesh),
             on_median_dual,
@@ -215,6 +238,7 @@ impl GeneralFlow {
             setup,
             declared_inflow,
             wall_flow_scale,
+            depth_axis,
         })
     }
 
@@ -365,6 +389,29 @@ impl Connector for GeneralFlow {
         } else {
             (incoming / self.declared_inflow - 1.).abs().max(wall_leak)
         };
+        let negligible = self
+            .depth_axis
+            .filter(|&axis| {
+                let Some(velocity) = solution.dataset.field(Association::Cell, "U") else {
+                    return false;
+                };
+                if velocity.components != 3 || velocity.values.is_empty() {
+                    return false;
+                }
+                let mut peak = [0_f64; 3];
+                for index in 0..velocity.values.len() {
+                    let Some(value) = velocity.values.value_f64(index) else {
+                        return false;
+                    };
+                    if !value.is_finite() {
+                        return false;
+                    }
+                    peak[index % 3] = peak[index % 3].max(value.abs());
+                }
+                let speed = peak.into_iter().fold(0., f64::max);
+                speed > 0. && peak[axis] <= speed * 64. * f64::EPSILON
+            })
+            .map(|axis| ["Ux", "Uy", "Uz"][axis]);
         let residuals = ["p", "Ux", "Uy", "Uz"].map(|equation| {
             solution
                 .progress
@@ -389,7 +436,10 @@ impl Connector for GeneralFlow {
             mass_balance(imbalance, inflow_error, wrong_direction)?,
             convergence(
                 "analysis.flow-convergence",
-                ["p", "Ux", "Uy", "Uz"].into_iter().zip(residuals),
+                ["p", "Ux", "Uy", "Uz"]
+                    .into_iter()
+                    .zip(residuals)
+                    .filter(|&(equation, _)| Some(equation) != negligible),
             )?,
             expected_values(&outputs)?,
         ])

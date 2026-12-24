@@ -71,7 +71,7 @@
   ],
   "engine": {
     "open_foam": {
-      "iterations": 450,
+      "iterations": 1000,
       "non_orthogonal_correctors": 1,
       "pressure_relaxation": 0.3,
       "velocity_relaxation": 0.7

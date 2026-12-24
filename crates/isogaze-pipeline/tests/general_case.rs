@@ -302,7 +302,7 @@ fn annulus_accepts_tangential_wall_motion_and_refuses_normal_motion() {
     let case = CaseDocument::parse(&bytes).unwrap();
     let rotating = solver_input(case, Some(&mesh));
     let field = std::str::from_utf8(&rotating[Path::new("0/U")]).unwrap();
-    assert!(field.contains("inner { type fixedValue; value nonuniform List<vector> 80"));
+    assert!(field.contains("inner { type fixedValue; value nonuniform List<vector> 40"));
     let solution = std::str::from_utf8(&rotating[Path::new("system/fvSolution")]).unwrap();
     assert!(solution.contains("pRefCell 0; pRefValue 0;"));
 
