@@ -492,6 +492,8 @@ pub(super) fn gmsh(input: &str) -> Result<Mesh, FormatError> {
     }
     let mut mesh = Mesh::default();
     let mut nodes = HashMap::new();
+    let collect_cell_tags = input.lines().any(|line| line.trim() == "$ElementData");
+    let mut cell_tags = HashMap::new();
     let mut vertices = section(input, "$Nodes", "$EndNodes")?.split_ascii_whitespace();
     let elements = section(input, "$Elements", "$EndElements")?;
     match version {
@@ -509,7 +511,10 @@ pub(super) fn gmsh(input: &str) -> Result<Mesh, FormatError> {
                 .map_err(|_| TOKEN)?;
             for _ in 0..count {
                 let mut row = lines.next().ok_or(TOKEN)?.split_ascii_whitespace();
-                let _: u64 = value(&mut row)?;
+                let tag: u64 = value(&mut row)?;
+                if collect_cell_tags && cell_tags.insert(tag, mesh.types.len() as u64).is_some() {
+                    return Err(FormatError::Malformed("duplicate Gmsh element identifier"));
+                }
                 let kind = super::element_order::gmsh(value(&mut row)?)?;
                 let tags = value::<usize>(&mut row)?;
                 if tags > 0 {
@@ -562,7 +567,11 @@ pub(super) fn gmsh(input: &str) -> Result<Mesh, FormatError> {
                 let _: i32 = value(&mut elements)?;
                 let kind = super::element_order::gmsh(value(&mut elements)?)?;
                 for _ in 0..value::<usize>(&mut elements)? {
-                    let _: u64 = value(&mut elements)?;
+                    let tag: u64 = value(&mut elements)?;
+                    if collect_cell_tags && cell_tags.insert(tag, mesh.types.len() as u64).is_some()
+                    {
+                        return Err(FormatError::Malformed("duplicate Gmsh element identifier"));
+                    }
                     add_element(&mut mesh, &nodes, kind, &mut elements)?;
                 }
             }
@@ -578,6 +587,7 @@ pub(super) fn gmsh(input: &str) -> Result<Mesh, FormatError> {
         }
     }
     no_extra(&mut vertices)?;
+    mesh.fields = super::gmsh_results::fields(input, &nodes, &cell_tags)?;
     Ok(mesh)
 }
 

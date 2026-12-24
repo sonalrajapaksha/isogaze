@@ -348,6 +348,7 @@ mod tests {
         let ds = Dataset {
             schema_version: 1,
             source_generation: 1,
+            mode_shape: None,
             points: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into(),
             cells: isogaze_core::CellBlock {
                 types: vec![5].into(),

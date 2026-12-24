@@ -724,9 +724,9 @@ def run(request):
                 requested = request.get(association + '_arrays')
                 if requested is not None and set(requested) - set(names):
                     raise Unsupported(f'unknown {association} arrays: {sorted(set(requested) - set(names))}')
-                if requested is not None:
+                if requested is not None or (object_kind == 'element_block' and request.get('exodus_results')):
                     for name in names:
-                        getattr(reader, f'Set{prefix}ArrayStatus')(name, int(name in requested))
+                        getattr(reader, f'Set{prefix}ArrayStatus')(name, int(requested is None or name in requested))
                 arrays[association] = names
         else:
             arrays = {
