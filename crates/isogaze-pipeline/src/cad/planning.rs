@@ -249,6 +249,7 @@ impl GeometryDocument {
         }
         Ok(MeshRequest {
             region_sizes_m,
+            refined_places: Vec::new(),
             version: 1,
             geometry: source,
             solver: Solver::Calculix,

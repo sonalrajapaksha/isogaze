@@ -639,8 +639,7 @@ fn make(
     result["solved"] = json!(true);
     result["worst"] = json!(solved.worst);
     result["place"] = json!(solved.worst.at_mm);
-    result["mesh"] =
-        json!({"size_mm": solved.mesh_size_mm, "cells": solved.cells,"local":solved.sampling});
+    result["mesh"] = json!({"size_mm": solved.mesh_size_mm, "cells": solved.cells,"local":solved.sampling,"refined_places":solved.refined_places.len()});
     if let Some(check) = &solved.mesh_check {
         result["mesh"]["check"] = json!(check);
     }

@@ -424,9 +424,13 @@ def main():
             smallest = field.add("Min")
             field.setNumbers(smallest, "FieldsList", sizes)
             field.setAsBackgroundMesh(smallest)
+        if job.get("refined_places"):
+            gmsh.model.mesh.setSizeCallback(size_near(job["refined_places"]))
         for method in (FRONTAL_DELAUNAY, MESH_ADAPT):
             gmsh.model.mesh.clear()
             mesh_with(method, volumes, job)
+            if job["element_order"] == 2 and not job.get("solid_quality") and not mesh_accepted(job):
+                print(f"isogaze_settled {settle_curved_cells(gmsh.model)}", flush=True)
             straight = accept_with_straight_edges(job)
             if job["element_order"] == 1 or mesh_accepted(job):
                 break

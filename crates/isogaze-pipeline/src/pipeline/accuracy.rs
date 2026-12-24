@@ -74,7 +74,10 @@ impl Pipeline {
                     ));
                 };
                 let data = &run.result.solution.dataset;
-                let mut sample = crate::MeshSampling::displacement(data, tip_displacement_m.abs())?;
+                let mut sample = crate::MeshSampling::displacement_of_one_material(
+                    data,
+                    tip_displacement_m.abs(),
+                )?;
                 sample.add(
                     "tip",
                     data,
@@ -99,8 +102,10 @@ impl Pipeline {
                 && let crate::AnalysisEvidence::Static(step) = &evidence.details
             {
                 let data = &run.result.solution.dataset;
-                let mut sample =
-                    crate::MeshSampling::displacement(data, step.maximum_displacement_m)?;
+                let mut sample = crate::MeshSampling::displacement_of_one_material(
+                    data,
+                    step.maximum_displacement_m,
+                )?;
                 if !evidence.outputs.is_empty() {
                     let path = store
                         .directory(StageName::Mesh)
