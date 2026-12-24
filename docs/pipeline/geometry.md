@@ -31,7 +31,7 @@ Isogaze refuses to start the service when the packages are missing, and prints t
 | `container_peak_bytes` | The peak memory of the container, when Docker reports it |
 | `packages` | The digest of the installed packages |
 
-The service runs in the pinned gmsh image with no network, a read-only file system and one core. `GEOMETRY_GRANT` gives it 1 GiB of memory and 256 MiB of disk. A CAD file may have 64 MiB, 2,000 bodies, 50,000 faces and 200,000 edges. An assembly may be 64 levels deep.
+The service runs in the pinned gmsh image with no network, a read-only file system and one core. `GEOMETRY_GRANT` gives it 1 GiB of memory and 256 MiB of disk. An agent editing a draft also has the limits reserved for that call. The build takes the smaller of each reservation and the geometry service limit, even if the agent requests only a shape. A CAD file may have 64 MiB, 2,000 bodies, 50,000 faces and 200,000 edges. An assembly may be 64 levels deep.
 
 ### Use the command line
 
@@ -42,7 +42,7 @@ isogaze geometry repair part.step --reviewed reviewed/geometry.json \
   --accept change-1,change-4 --engineer 'A. Engineer' --out repaired
 ```
 
-`read` prints the parts, bodies and tolerances. `faults` prints the findings and the proposed changes. With `--out`, each command writes `geometry.json`, `view.json` and `shape.step` to a new folder. `repair` shows the chosen changes and makes them after an engineer types the code at a terminal. A script or an agent cannot accept a change. A change that the kernel cannot make is skipped and listed with its reason. With `--impossible refuse`, it stops the whole repair.
+`read` prints the parts, bodies and tolerances. `faults` prints the findings and the proposed changes. With `--out`, each command writes `geometry.json`, `view.json` and `shape.step` to a new folder. The command stages all three files beside the destination and renames the folder into place once they are complete. A failed build leaves the requested name free. An interrupted process can leave a temporary staging folder. `repair` shows the chosen changes and makes them after an engineer types the code at a terminal. A script or an agent cannot accept a change. A change that the kernel cannot make is skipped and listed with its reason. With `--impossible refuse`, it stops the whole repair.
 
 ### State the unit of a file
 

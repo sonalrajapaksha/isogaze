@@ -354,7 +354,11 @@ impl Draft {
             .prefix(WORK_PREFIX)
             .tempdir_in(&self.directory)?;
         let limits = SolveLimits {
-            wall_time: limits.wall_time.min(remaining),
+            wall_time: if change.solve {
+                limits.wall_time.min(remaining)
+            } else {
+                limits.wall_time
+            },
             ..limits
         };
         let base = Base::of(&self.directory, &self.iterations, change.undo)?;
@@ -477,12 +481,7 @@ fn make(
     limits: SolveLimits,
     token: &CancellationToken,
 ) -> Result<(Value, Option<Analysed>), SolveError> {
-    let built = part.build(
-        docker,
-        work,
-        GEOMETRY_GRANT.limits(WallTime::DEFAULT),
-        token,
-    )?;
+    let built = part.build(docker, work, build_limits(limits), token)?;
     let document = &built.geometry.document;
     fs::write(work.join("geometry.json"), json!(document).to_string())?;
     fs::write(
@@ -611,4 +610,42 @@ fn size_mm(document: &crate::GeometryDocument) -> [f64; 3] {
         }
     }
     std::array::from_fn(|axis| (high[axis] - low[axis]) * 1e3)
+}
+
+fn build_limits(admitted: SolveLimits) -> SolveLimits {
+    let geometry = GEOMETRY_GRANT.limits(WallTime::DEFAULT);
+    SolveLimits {
+        wall_time: admitted.wall_time.min(geometry.wall_time),
+        cores: admitted.cores.min(geometry.cores),
+        memory_bytes: admitted.memory_bytes.min(geometry.memory_bytes),
+        disk_bytes: admitted.disk_bytes.min(geometry.disk_bytes),
+    }
+}
+
+#[cfg(test)]
+mod admission_tests {
+    use super::*;
+    use std::num::NonZeroU64;
+
+    #[test]
+    fn build_stays_inside_the_reserved_solve_grant() {
+        let admitted = SolveLimits {
+            wall_time: Duration::from_secs(3),
+            memory_bytes: NonZeroU64::new(128 << 20).unwrap(),
+            disk_bytes: NonZeroU64::new(64 << 20).unwrap(),
+            ..SolveLimits::DEFAULT
+        };
+        let build = build_limits(admitted);
+        assert!(build.disk_bytes <= admitted.disk_bytes);
+        assert!(build.memory_bytes <= admitted.memory_bytes);
+        assert!(build.wall_time <= admitted.wall_time);
+        assert!(build.cores <= admitted.cores);
+        let generous = build_limits(SolveLimits {
+            memory_bytes: NonZeroU64::MAX,
+            disk_bytes: NonZeroU64::MAX,
+            ..SolveLimits::DEFAULT
+        });
+        assert_eq!(generous.memory_bytes, GEOMETRY_GRANT.memory_bytes);
+        assert_eq!(generous.disk_bytes, GEOMETRY_GRANT.disk_bytes);
+    }
 }
