@@ -549,6 +549,7 @@ fn make(
     limits: SolveLimits,
     token: &CancellationToken,
 ) -> Result<(Value, Option<Analysed>), SolveError> {
+    let started = Instant::now();
     let built = part.build(docker, work, build_limits(limits), token)?;
     let document = &built.geometry.document;
     fs::write(work.join("geometry.json"), json!(document).to_string())?;
@@ -621,7 +622,7 @@ fn make(
         setup,
         requirements: &start.requirements,
         edges_per_turn: change.edges_per_turn,
-        limits,
+        limits: analysis::time_left(limits, started)?,
         token,
     }
     .run(change.mesh_size_mm, start.accuracy(change)?)?;

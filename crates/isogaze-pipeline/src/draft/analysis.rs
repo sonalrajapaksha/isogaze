@@ -5,8 +5,8 @@ use super::{
 };
 use crate::{
     Body, BodyKind, BoundarySelection, BoundarySelector, Bounds, CaseDocument, Curve, Docker, Edge,
-    EdgeId, EdgeJoin, FaceId, FacePlace, GeneralCase, GeometryDocument, MeshJob, MeshRequest,
-    PreparedCase, SolveError, SolveLimits, SolveResult, Solver, StaticStudy, Surface,
+    EdgeId, EdgeJoin, FaceId, FacePlace, GeneralCase, GeometryDocument, GeometryView, MeshJob,
+    MeshRequest, PreparedCase, SolveError, SolveLimits, SolveResult, Solver, StaticStudy, Surface,
     VolumeSelection, VolumeSelector, calculix,
     geometry::{Vector, dot, norm, subtract},
     solid_analysis::results::von_mises,
@@ -263,6 +263,17 @@ fn diagonal(document: &GeometryDocument) -> f64 {
     norm(subtract(high, low))
 }
 
+pub(super) fn time_left(limits: SolveLimits, started: Instant) -> Result<SolveLimits, SolveError> {
+    let wall_time = limits.wall_time.saturating_sub(started.elapsed());
+    if wall_time.is_zero() {
+        return Err(limits.exceeded());
+    }
+    Ok(SolveLimits {
+        wall_time,
+        ..limits
+    })
+}
+
 pub(super) struct Analysis<'a> {
     pub docker: &'a Docker,
     pub directory: &'a Path,
@@ -335,11 +346,9 @@ impl Analysis<'_> {
                 return Ok(solved);
             };
             previous = Some((stress, solved.judged.clone(), solved.cells));
-            let limits = SolveLimits {
-                wall_time: self.limits.wall_time.saturating_sub(started.elapsed()),
-                ..self.limits
-            };
-            match self.solve(Some(next * 1e3), limits) {
+            let finer = time_left(self.limits, started)
+                .and_then(|limits| self.solve(Some(next * 1e3), limits));
+            match finer {
                 Ok(finer) if finer.failed_checks.is_empty() => solved = finer,
                 Err(error) if self.token.is_cancelled() => return Err(error),
                 unusable => {
@@ -373,13 +382,20 @@ impl Analysis<'_> {
             token,
             ..
         } = *self;
+        let started = Instant::now();
         let case = setup.parsed()?;
         let document = &built.geometry.document;
         let mut request = mesh_request(document, faces, &case, size_mm, edges_per_turn)?;
         let mut retries = 0;
         let mesh = loop {
             let job = MeshJob::new(request.clone(), directory)?;
-            let mesh = docker.mesh(&job.stage()?, &job, directory, limits, token)?;
+            let mesh = docker.mesh(
+                &job.stage()?,
+                &job,
+                directory,
+                time_left(limits, started)?,
+                token,
+            )?;
             let failures = mesh.quality.failures(mesh.mesh.element());
             if failures.is_empty() {
                 break mesh;
@@ -418,7 +434,14 @@ impl Analysis<'_> {
         let stage = prepared.stage()?;
         let admitted = prepared.admit()?;
         let result = docker
-            .solve(&stage, &admitted, directory, limits, token, |_| {})
+            .solve(
+                &stage,
+                &admitted,
+                directory,
+                time_left(limits, started)?,
+                token,
+                |_| {},
+            )
             .map_err(|error| too_large(error, mesh.mesh.cells().len(), mesh_size_mm, limits))?
             .verify(&admitted)?;
         let solid = SolidMesh::read(&path, token)?;
@@ -725,22 +748,33 @@ fn place_of(built: &BuiltPart, point: Vector, size_m: f64) -> String {
     )
 }
 
-fn sharp_corner_near(edges: &[Edge], point: Vector, reach: f64) -> Option<&Edge> {
+fn sharp_corner_near<'a>(
+    edges: &'a [Edge],
+    view: &GeometryView,
+    point: Vector,
+    reach: f64,
+) -> Option<&'a Edge> {
     edges
         .iter()
         .filter(|edge| edge.join == EdgeJoin::Concave)
-        .find(|edge| on_edge(edge.ends_m, &edge.curve, point, reach))
+        .find(|edge| on_edge(edge, view, point, reach))
 }
 
 fn explain(built: &BuiltPart, point: Vector, von_mises_pa: f64, size_m: f64) -> Worst {
     let document = &built.geometry.document;
+    let view = &built.geometry.view;
     let tolerance = diagonal(document) * 1e-3 * SURFACE_TOLERANCE;
     let (faces, features) = around(built, point, tolerance);
     let edge = document
         .edges
         .iter()
-        .find(|edge| on_edge(edge.ends_m, &edge.curve, point, tolerance));
-    let sharp = sharp_corner_near(&document.edges, point, tolerance.max(size_m * CORNER_REACH));
+        .find(|edge| on_edge(edge, view, point, tolerance));
+    let sharp = sharp_corner_near(
+        &document.edges,
+        view,
+        point,
+        tolerance.max(size_m * CORNER_REACH),
+    );
     let round = faces
         .iter()
         .filter_map(|id| document.face(id))
@@ -835,26 +869,42 @@ fn from_axis(point: Vector, origin: Vector, axis: Vector) -> f64 {
     norm(std::array::from_fn(|i| arm[i] - along * axis[i]))
 }
 
-fn on_edge(ends: Option<[Vector; 2]>, curve: &Curve, point: Vector, tolerance: f64) -> bool {
-    match (curve, ends) {
-        (Curve::Line { .. }, Some([a, b])) => {
-            let along = subtract(b, a);
-            let share = (dot(subtract(point, a), along) / dot(along, along)).clamp(0., 1.);
-            let nearest: Vector = std::array::from_fn(|i| a[i] + share * along[i]);
-            norm(subtract(point, nearest)) <= tolerance
-        }
-        (
-            Curve::Circle {
-                axis,
-                origin_m,
-                radius_m,
-            },
-            None,
-        ) => {
+fn from_segment(point: Vector, a: Vector, b: Vector) -> f64 {
+    let along = subtract(b, a);
+    let length = dot(along, along);
+    let share = if length > 0. {
+        (dot(subtract(point, a), along) / length).clamp(0., 1.)
+    } else {
+        0.
+    };
+    norm(subtract(
+        point,
+        std::array::from_fn(|i| a[i] + share * along[i]),
+    ))
+}
+
+fn on_edge(edge: &Edge, view: &GeometryView, point: Vector, tolerance: f64) -> bool {
+    let near_drawn_edge = || {
+        view.edges
+            .iter()
+            .filter(|drawn| drawn.edge == edge.id)
+            .flat_map(|drawn| drawn.points_m.windows(2))
+            .any(|pair| from_segment(point, pair[0], pair[1]) <= tolerance + view.deviation_m)
+    };
+    match &edge.curve {
+        Curve::Line { .. } => edge
+            .ends_m
+            .is_some_and(|[a, b]| from_segment(point, a, b) <= tolerance),
+        Curve::Circle {
+            axis,
+            origin_m,
+            radius_m,
+        } => {
             let height = dot(subtract(point, *origin_m), *axis);
             height.hypot(from_axis(point, *origin_m, *axis) - radius_m) <= tolerance
+                && (edge.ends_m.is_none() || near_drawn_edge())
         }
-        _ => false,
+        Curve::Freeform { .. } => near_drawn_edge(),
     }
 }
 
@@ -862,6 +912,52 @@ fn on_edge(ends: Option<[Vector; 2]>, curve: &Curve, point: Vector, tolerance: f
 mod tests {
     use super::*;
     use crate::BodyId;
+
+    fn view(edges: Vec<crate::EdgeView>) -> GeometryView {
+        GeometryView {
+            version: 1,
+            source_sha256: String::new(),
+            deviation_m: 1e-5,
+            faces: vec![],
+            edges,
+        }
+    }
+
+    #[test]
+    fn a_peak_on_an_open_arc_or_a_free_form_inner_edge_is_on_a_sharp_corner() {
+        let on_arc = |degrees: f64| {
+            let (sine, cosine) = degrees.to_radians().sin_cos();
+            [0.02 * cosine, 0.02 * sine, 0.]
+        };
+        let mut edges = [Edge {
+            id: EdgeId("boss".into()),
+            body: BodyId("bracket".into()),
+            curve: Curve::Circle {
+                axis: [0., 0., 1.],
+                origin_m: [0.; 3],
+                radius_m: 0.02,
+            },
+            length_m: 0.02 * std::f64::consts::PI,
+            ends_m: Some([on_arc(0.), on_arc(180.)]),
+            centre_m: on_arc(90.),
+            join: EdgeJoin::Concave,
+            faces: vec![],
+        }];
+        let view = view(vec![crate::EdgeView {
+            edge: EdgeId("boss".into()),
+            points_m: (0..=60).map(|step| on_arc(3. * f64::from(step))).collect(),
+        }]);
+        for curve in [
+            edges[0].curve.clone(),
+            Curve::Freeform {
+                kernel_type: "bspline".into(),
+            },
+        ] {
+            edges[0].curve = curve;
+            assert!(sharp_corner_near(&edges, &view, on_arc(64.5), 1e-6).is_some());
+            assert!(sharp_corner_near(&edges, &view, on_arc(270.), 1e-3).is_none());
+        }
+    }
 
     #[test]
     fn a_peak_within_a_third_of_a_cell_of_an_inner_edge_is_on_a_sharp_corner() {
@@ -878,10 +974,10 @@ mod tests {
             faces: vec![],
         }];
         let peak = [0.073, -0.00075, 0.004];
-        assert!(sharp_corner_near(&edges, peak, 0.004 * CORNER_REACH).is_some());
-        assert!(sharp_corner_near(&edges, peak, 0.002 * CORNER_REACH).is_none());
+        assert!(sharp_corner_near(&edges, &view(vec![]), peak, 0.004 * CORNER_REACH).is_some());
+        assert!(sharp_corner_near(&edges, &view(vec![]), peak, 0.002 * CORNER_REACH).is_none());
         edges[0].join = EdgeJoin::Convex;
-        assert!(sharp_corner_near(&edges, peak, 0.004 * CORNER_REACH).is_none());
+        assert!(sharp_corner_near(&edges, &view(vec![]), peak, 0.004 * CORNER_REACH).is_none());
     }
 
     #[test]

@@ -279,3 +279,106 @@ fn a_solve_without_accuracy_still_requests_five_percent() {
         Some(0.01)
     );
 }
+
+#[test]
+fn a_used_up_solve_budget_still_allows_a_shape_without_a_solve() {
+    let folder = tempfile::tempdir().unwrap();
+    let step = |solve_ms| Iteration {
+        part: Part::default(),
+        reason: "Try it".into(),
+        result: json!({}),
+        solve_ms,
+    };
+    record(folder.path(), step(1_803_000), 32, 1_800_000).unwrap();
+    assert!(record(folder.path(), step(1), 32, 1_800_000).is_err());
+    assert_eq!(record(folder.path(), step(0), 32, 1_800_000).unwrap(), 1);
+}
+
+#[cfg(unix)]
+fn recording_docker(folder: &Path) -> Option<Docker> {
+    use std::os::unix::fs::PermissionsExt;
+    let real = std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|path| path.join("docker"))
+        .find(|path| path.is_file())?;
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    let socket = [
+        PathBuf::from("/var/run/docker.sock"),
+        home.join(".docker/run/docker.sock"),
+    ]
+    .into_iter()
+    .find(|path| path.exists())?;
+    let recording = folder.join("docker");
+    let script = format!(
+        r#"#!/bin/sh
+for word in "$@"; do
+    case "$word" in
+        [0-9]*.[0-9][0-9][0-9]s) echo "${{word%s}}" >> '{}' ;;
+        --attach) sleep 1 ;;
+    esac
+done
+exec '{}' "$@"
+"#,
+        folder.join("granted").display(),
+        real.display()
+    );
+    fs::write(&recording, script).unwrap();
+    fs::set_permissions(&recording, fs::Permissions::from_mode(0o700)).unwrap();
+    Some(Docker::new(recording, socket))
+}
+
+#[cfg(unix)]
+#[test]
+fn every_container_of_one_solve_gets_only_the_time_that_is_left() {
+    let folder = tempfile::tempdir().unwrap();
+    let project = project(folder.path());
+    let Some(docker) = recording_docker(folder.path()) else {
+        isogaze_test_support::skip("draft time: Docker was not found");
+        return;
+    };
+    let setup = Setup {
+        interfaces: serde_json::from_value(json!({
+            "bolts": [{"centre_mm": [0.0, 0.0, 0.0], "direction": [0.0, 0.0, -1.0]}],
+            "load": [{"centre_mm": [0.0, 0.0, 30.0], "direction": [0.0, 0.0, 1.0]}],
+        }))
+        .unwrap(),
+        ..setup()
+    };
+    let budget = DraftBudget {
+        iterations: 4,
+        solve_ms: 200_000,
+    };
+    let mut draft = Draft::start(&project, "time", "Hold 50 kg", Some(setup), budget).unwrap();
+    let change: Change = serde_json::from_value(json!({
+        "reason": "A block",
+        "source": "part = Pos(0, 0, 15) * Box(10, 10, 30)",
+        "solve": true,
+        "mesh_size_mm": 5.0,
+    }))
+    .unwrap();
+    let limits = SolveLimits {
+        wall_time: std::time::Duration::from_secs(200),
+        ..SolveLimits::DEFAULT
+    };
+    match draft.edit(&change, &docker, limits, &CancellationToken::default()) {
+        Err(SolveError::Unavailable(error)) => {
+            isogaze_test_support::skip(format!("draft time: {error}"));
+            return;
+        }
+        outcome => drop(outcome.unwrap()),
+    }
+    let granted: Vec<f64> = fs::read_to_string(folder.path().join("granted"))
+        .unwrap()
+        .lines()
+        .map(|seconds| seconds.parse().unwrap())
+        .collect();
+    println!("{granted:?}");
+    let after_the_build = &granted[1..];
+    assert!(after_the_build.len() >= 2, "{granted:?}");
+    assert!(after_the_build[0] <= 199., "{granted:?}");
+    assert!(
+        after_the_build
+            .windows(2)
+            .all(|pair| pair[1] <= pair[0] - 1.),
+        "{granted:?}"
+    );
+}

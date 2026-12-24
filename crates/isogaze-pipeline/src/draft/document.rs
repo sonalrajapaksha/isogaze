@@ -115,6 +115,17 @@ impl PartDocument {
                 value(a),
                 value(b),
             );
+            let range = |part: &Part| {
+                shown(
+                    part.parameters
+                        .get(name)
+                        .map(|parameter| {
+                            format!("{} to {} {}", parameter.min, parameter.max, parameter.unit)
+                        })
+                        .as_deref(),
+                )
+            };
+            add(format!("parameter/{name}/range"), None, range(a), range(b));
         }
         let features: BTreeSet<_> = a
             .features
@@ -133,6 +144,38 @@ impl PartDocument {
             };
             add(format!("feature/{name}"), None, source(a), source(b));
         }
+        let regions: BTreeSet<_> = a.regions.keys().chain(b.regions.keys()).collect();
+        for name in regions {
+            let region = |part: &Part| shown(part.regions.get(name).map(String::as_str));
+            add(format!("region/{name}"), None, region(a), region(b));
+        }
+        let interfaces: BTreeSet<_> = self
+            .interfaces
+            .keys()
+            .chain(new.interfaces.keys())
+            .collect();
+        for name in interfaces {
+            let places = |document: &Self| {
+                shown(
+                    document
+                        .interfaces
+                        .get(name)
+                        .map(|places| json!(places).to_string())
+                        .as_deref(),
+                )
+            };
+            add(format!("interface/{name}"), None, places(self), places(new));
+        }
+        let zone = |document: &Self| {
+            Number::from_f64(document.support_zone_mm)
+                .map_or(ParameterValue::Absent, ParameterValue::Number)
+        };
+        add(
+            "support_zone_mm".into(),
+            Some(&"mm".to_owned()),
+            zone(self),
+            zone(new),
+        );
         let source =
             |part: &Part| shown(Some(part.source.as_str()).filter(|text| !text.is_empty()));
         add("source".into(), None, source(a), source(b));
@@ -293,4 +336,43 @@ fn starter_project(name: &str, agent_scope: &Value) -> Result<PreviewProject, Pr
         project.extensions.insert(key, &value.to_string())?;
     }
     Ok(project)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_review_lists_the_unjudged_zone_the_places_the_regions_and_the_ranges() {
+        let old = PartDocument::default();
+        let mut new = old.clone();
+        new.support_zone_mm = 500.;
+        new.interfaces = serde_json::from_value(json!({
+            "bolts": [{"centre_mm": [0.0, 20.0, 30.0], "direction": [1.0, 0.0, 0.0], "radius_mm": 3.3}],
+        }))
+        .unwrap();
+        new.part = serde_json::from_value(json!({
+            "parameters": {"arm": {"unit": "mm", "min": 3.0, "max": 12.0, "value": 5.0}},
+            "regions": {"top": "part.faces().sort_by(Axis.Z)[-1]"},
+        }))
+        .unwrap();
+        let changes = old.changes_to(&new);
+        let listed = |name: &str| {
+            let change = changes
+                .iter()
+                .find(|change| change.parameter == name)
+                .unwrap_or_else(|| panic!("{name} is not listed"));
+            json!(change.new).to_string()
+        };
+        assert!(listed("support_zone_mm").contains("500"));
+        assert!(listed("interface/bolts").contains("3.3"));
+        assert!(listed("region/top").contains("sort_by"));
+        assert!(listed("parameter/arm/range").contains("3 to 12 mm"));
+
+        let mut wider = new.clone();
+        wider.part.parameters.get_mut("arm").unwrap().max = 40.;
+        let changes = new.changes_to(&wider);
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].parameter, "parameter/arm/range");
+    }
 }

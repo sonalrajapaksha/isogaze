@@ -27,6 +27,15 @@ def ig_profile(points, curves):
     return profile
 
 
+def ig_region_plane(name, faces):
+    wanted = f"the sketch needs one flat face, but region {name}"
+    if len(faces) != 1:
+        raise ValueError(f"{wanted} has {len(faces)} faces")
+    if faces[0].geom_type != GeomType.PLANE:
+        raise ValueError(f"{wanted} is not flat")
+    return Plane(faces[0])
+
+
 def ig_sketch(part, plane, points, curves, operation):
     profile = plane * ig_profile([tuple(point) for point in points], curves)
     kind, size = next(iter(operation.items()))

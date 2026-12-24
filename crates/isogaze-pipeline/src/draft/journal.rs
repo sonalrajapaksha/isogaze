@@ -27,7 +27,7 @@ pub fn record(
         )));
     }
     let used: u64 = earlier.iter().map(|iteration| iteration.solve_ms).sum();
-    if used > milliseconds {
+    if iteration.solve_ms > 0 && used > milliseconds {
         return Err(io::Error::other("The solve budget is used up."));
     }
     let index = earlier.len();
