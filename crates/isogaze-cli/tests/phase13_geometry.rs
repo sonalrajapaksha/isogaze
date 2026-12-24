@@ -1,0 +1,109 @@
+#![cfg(unix)]
+
+mod terminal;
+
+use serde_json::Value;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+const EXIT_INVALID_INPUT: i32 = 2;
+const EXIT_UNSUPPORTED: i32 = 3;
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/phase13/geometry")
+        .join(name)
+}
+
+fn geometry(action: &str, step: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_isogaze"));
+    command.args(["geometry", action]).arg(step);
+    command
+}
+
+fn document(folder: &Path) -> Value {
+    serde_json::from_slice(&fs::read(folder.join("geometry.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn an_engineer_reviews_and_accepts_a_repair_at_the_terminal() {
+    let folder = tempfile::tempdir().unwrap();
+    let reviewed = folder.path().join("reviewed");
+    let step = fixture("faults/sliver.step");
+    let read = geometry("faults", &step)
+        .arg("--out")
+        .arg(&reviewed)
+        .output()
+        .unwrap();
+    if read.status.code() == Some(EXIT_UNSUPPORTED) {
+        isogaze_test_support::skip(String::from_utf8_lossy(&read.stderr));
+        return;
+    }
+    assert!(
+        read.status.success(),
+        "{}",
+        String::from_utf8_lossy(&read.stderr)
+    );
+    let printed: Value = serde_json::from_slice(&read.stdout).unwrap();
+    assert_eq!(printed["findings"][0]["kind"], "sliver_face");
+    assert_eq!(printed["changes"][0]["state"], "proposed");
+    assert_eq!(
+        fs::read(reviewed.join("shape.step")).unwrap(),
+        fs::read(&step).unwrap()
+    );
+
+    let repair = |out: &Path| {
+        let mut command = geometry("repair", &step);
+        command
+            .arg("--reviewed")
+            .arg(reviewed.join("geometry.json"))
+            .args(["--accept", "change-1", "--engineer", "A. Engineer", "--out"])
+            .arg(out);
+        command
+    };
+    let repaired = folder.path().join("repaired");
+    let unattended = repair(&repaired).output().unwrap();
+    assert_eq!(unattended.status.code(), Some(EXIT_INVALID_INPUT));
+    let (accepted, shown) = terminal::converse(&mut repair(&repaired), |_| "yes".into());
+    assert!(!accepted, "{shown}");
+    assert!(!repaired.exists());
+
+    let (accepted, shown) = terminal::converse(&mut repair(&repaired), terminal::requested_code);
+    assert!(accepted, "{shown}");
+    assert!(shown.contains("remove_sliver_face"), "{shown}");
+    let made = document(&repaired);
+    assert_eq!(made["changes"][0]["state"], "accepted");
+    assert_eq!(made["faces"].as_array().unwrap().len(), 6);
+}
+
+#[test]
+fn a_unit_is_stated_by_an_engineer_and_recorded() {
+    let folder = tempfile::tempdir().unwrap();
+    let step = fixture("faults/no_unit.step");
+    let stated = |out: &Path| {
+        let mut command = geometry("read", &step);
+        command
+            .args(["--unit", "inch", "--engineer", "A. Engineer", "--out"])
+            .arg(out);
+        command
+    };
+    let out = folder.path().join("stated");
+    let unattended = stated(&out).output().unwrap();
+    assert_eq!(unattended.status.code(), Some(EXIT_INVALID_INPUT));
+    let silent = geometry("read", &step).output().unwrap();
+    if silent.status.code() == Some(EXIT_UNSUPPORTED) {
+        isogaze_test_support::skip(String::from_utf8_lossy(&silent.stderr));
+        return;
+    }
+    let message = String::from_utf8_lossy(&silent.stderr);
+    assert!(message.contains("State the unit"), "{message}");
+
+    let (accepted, shown) = terminal::converse(&mut stated(&out), terminal::requested_code);
+    assert!(accepted, "{shown}");
+    let source = &document(&out)["source"];
+    assert_eq!(source["unit"], "inch");
+    assert_eq!(source["unit_stated"], true);
+}

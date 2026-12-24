@@ -59,6 +59,8 @@ pub struct MeshRequest {
     pub geometry: PathBuf,
     pub solver: Solver,
     pub maximum_size_m: f64,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub region_sizes_m: std::collections::BTreeMap<String, f64>,
     #[serde(default = "default_selection_tolerance")]
     pub selection_tolerance_m: f64,
     #[serde(default)]
@@ -174,6 +176,24 @@ impl MeshRequest {
             return Err(SolveError::InvalidMesh(
                 "maximum_size_m and selection_tolerance_m must be positive".into(),
             ));
+        }
+        if !self.region_sizes_m.is_empty() {
+            let known: std::collections::BTreeSet<_> = self
+                .boundaries
+                .iter()
+                .map(|b| b.name.as_str())
+                .chain(self.volumes.iter().map(|v| v.name.as_str()))
+                .collect();
+            if self.sweep.is_some()
+                || self.region_sizes_m.iter().any(|(name, &size)| {
+                    !known.contains(name.as_str())
+                        || !size.is_finite()
+                        || size <= 0.
+                        || size > self.maximum_size_m
+                })
+            {
+                return Err(SolveError::InvalidMesh("Local mesh sizes need a selected region and a positive size up to the bulk limit on an unswept volume".into()));
+            }
         }
         if self.boundaries.len() + self.volumes.len() > MAX_REGIONS {
             return Err(SolveError::InvalidMesh(format!(
@@ -313,6 +333,8 @@ impl GeometryFormat {
 
 #[derive(Debug, Clone)]
 pub struct MeshJob {
+    pub(crate) cell_limit: Option<u64>,
+    pub(crate) size_floor_m: Option<f64>,
     wall_spacing_m: Option<f64>,
     refinement_centre_m: Option<[f64; 3]>,
     request: MeshRequest,
@@ -393,6 +415,8 @@ impl MeshJob {
             format,
             source_sha256,
             wall_spacing_m: None,
+            cell_limit: None,
+            size_floor_m: None,
             refinement_centre_m: None,
             staged,
             boundary_names,
@@ -453,6 +477,10 @@ impl MeshJob {
     }
 
     pub(crate) fn with_spacing(mut self, size: f64) -> Result<Self, SolveError> {
+        let ratio = size / self.request.maximum_size_m;
+        for local in self.request.region_sizes_m.values_mut() {
+            *local *= ratio;
+        }
         self.request.maximum_size_m = size;
         self.request.validate()?;
         Ok(self)
@@ -489,6 +517,8 @@ impl MeshJob {
             .map(|p| p.map(f64::to_bits))
             .hash(&mut signature);
         self.source_sha256.hash(&mut signature);
+        self.cell_limit.hash(&mut signature);
+        self.size_floor_m.map(f64::to_bits).hash(&mut signature);
         serde_json::to_vec(&self.request)
             .map_err(|error| SolveError::InvalidMesh(error.to_string()))?
             .hash(&mut signature);
@@ -518,6 +548,7 @@ impl MeshJob {
             geometry: &'a str,
             element_order: u8,
             maximum_size_m: f64,
+            region_sizes_m: &'a std::collections::BTreeMap<String, f64>,
             selection_tolerance_m: f64,
             require_every_boundary: bool,
             boundary_names: &'a [String],
@@ -527,6 +558,8 @@ impl MeshJob {
             sweep: Option<&'a Sweep>,
             maximum_sweep_layers: u32,
             wall_spacing_m: Option<f64>,
+            cell_limit: Option<u64>,
+            size_floor_m: Option<f64>,
             refinement_centre_m: Option<[f64; 3]>,
             edges_per_turn: Option<u32>,
             joins_bodies: bool,
@@ -537,6 +570,7 @@ impl MeshJob {
             geometry: self.format.staged_name(),
             element_order: self.request.element().order(),
             maximum_size_m: self.request.maximum_size_m,
+            region_sizes_m: &self.request.region_sizes_m,
             selection_tolerance_m: self.request.selection_tolerance_m,
             require_every_boundary: self.request.solver == Solver::OpenFoam,
             boundary_names: &self.boundary_names,
@@ -546,6 +580,8 @@ impl MeshJob {
             sweep: self.request.sweep.as_ref(),
             maximum_sweep_layers: MAX_SWEEP_LAYERS,
             wall_spacing_m: self.wall_spacing_m,
+            cell_limit: self.cell_limit,
+            size_floor_m: self.size_floor_m,
             refinement_centre_m: self.refinement_centre_m,
             edges_per_turn: self.request.edges_per_turn,
             joins_bodies: self.request.joins_bodies,

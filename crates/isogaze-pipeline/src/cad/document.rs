@@ -51,6 +51,8 @@ pub struct GeometrySource {
     pub format: SourceFormat,
     pub unit: LengthUnit,
     pub metres_per_unit: f64,
+    #[serde(default)]
+    pub unit_stated: bool,
     pub schema: Option<String>,
     pub kernel: String,
 }
@@ -242,6 +244,7 @@ pub enum FindingKind {
     SmallEdge,
     SmallHole,
     SmallFillet,
+    SmallDetail,
     ThinWall,
     DuplicateFace,
     SelfIntersection,
@@ -262,6 +265,8 @@ pub struct Change {
     pub edges: Vec<EdgeId>,
     pub state: ChangeState,
     pub effect: Option<ChangeEffect>,
+    #[serde(default)]
+    pub skipped: Option<String>,
 }
 
 #[derive(
@@ -275,6 +280,7 @@ pub enum ChangeKind {
     RemoveDuplicateFace,
     RemoveHole,
     RemoveFillet,
+    RemoveDetail,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -283,6 +289,7 @@ pub enum ChangeState {
     Proposed,
     Accepted,
     Refused,
+    Skipped,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]

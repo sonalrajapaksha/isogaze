@@ -27,10 +27,30 @@ Isogaze refuses to start the service when the packages are missing, and prints t
 | `view` | Triangles for each face and points for each edge, for drawing only. `deviation_m` is the requested distance to the true surface |
 | `shape` | The STEP file that the document describes. It is the source file when nothing was changed |
 | `regions` | The faces of each region that a build123d source named |
+| `solids` | One STEP file for each distinct solid, when the job asks for it |
 | `container_peak_bytes` | The peak memory of the container, when Docker reports it |
 | `packages` | The digest of the installed packages |
 
 The service runs in the pinned gmsh image with no network, a read-only file system and one core. `GEOMETRY_GRANT` gives it 1 GiB of memory and 256 MiB of disk. A CAD file may have 64 MiB, 2,000 bodies, 50,000 faces and 200,000 edges. An assembly may be 64 levels deep.
+
+### Use the command line
+
+```sh
+isogaze geometry read part.step --out reviewed
+isogaze geometry faults part.step
+isogaze geometry repair part.step --reviewed reviewed/geometry.json \
+  --accept change-1,change-4 --engineer 'A. Engineer' --out repaired
+```
+
+`read` prints the parts, bodies and tolerances. `faults` prints the findings and the proposed changes. With `--out`, each command writes `geometry.json`, `view.json` and `shape.step` to a new folder. `repair` shows the chosen changes and makes them after an engineer types the code at a terminal. A script or an agent cannot accept a change. A change that the kernel cannot make is skipped and listed with its reason. With `--impossible refuse`, it stops the whole repair.
+
+### State the unit of a file
+
+Some files from the 1990s do not name a length unit. The service refuses them and never guesses. An engineer can state the unit with `--unit inch --engineer 'A. Engineer'` for `read` and `faults`, or a program with `GeometryJob::with_stated_unit`. The document then has `unit_stated: true`, which marks the unit as an assumption. The service adds the unit to a copy of the file and takes angles in radians, because such a file does not name an angle unit either. `shape` is this copy, and `sha256` stays the checksum of the original. A later repair uses the unit of the reviewed document. A unit cannot be stated for a file that names its own.
+
+### Get one file for each distinct solid
+
+`GeometryJob::with_solids` fills `solids` in the result. Each entry is a STEP file with one solid in its own frame, and a list of the bodies that are this solid. Each use has the placement that moves the solid into the model, and the ids of its faces in the order of the file. The mesher uses this to mesh equal bodies once.
 
 ### Build a part from source
 
@@ -82,9 +102,10 @@ Each size limit is a field of `GeometryLimits`. A limit that is not set follows 
 | `small_edge` | The edge is very short | `small_edge_m`, 0.001 | `remove_small_edge` |
 | `small_hole` | A round hole, with its bottom when it has one | `small_radius_m`, 0.01 | `remove_hole` |
 | `small_fillet` | A chain of round faces that run smoothly into their neighbours | `small_radius_m`, 0.01 | `remove_fillet` |
+| `small_detail` | A group of faces that only an inner outline of one larger face leads to, such as engraved or raised text | `small_detail_m`, 0.01 | `remove_detail` |
 | `thin_wall` | Two opposite faces are close together | `thin_wall_m`, 0.005 | None |
 | `duplicate_face` | The same face or solid is there twice | | `remove_duplicate_face`. None for a solid |
-| `self_intersection` | The body cuts through itself | | None |
+| `self_intersection` | The body cuts through itself. The service first looks for faces whose triangles cross, and then runs the exact test on those faces. On free-form faces the exact test can take a minute, so the finding then says that it rests on triangles | | None |
 | `invalid_shape` | OpenCASCADE finds the body invalid | | None |
 | `unlikely_size` | The model is smaller than 1 mm or larger than 10 m | | None |
 | `size_mismatch` | The file states a volume or an area that differs from the shape by more than 1% | | None |
@@ -95,16 +116,21 @@ A change is `proposed` until someone decides. `GeometryJob::apply` takes the rev
 
 Accepted changes are made in the order of the list. Each one records the volume and area before and after it. The total for a body must stay within `maximum_volume_change` and `maximum_area_change`, which are 1% unless the caller sets them. Beyond that, the whole job is refused and nothing is returned. The area of a duplicate face does not count as a change, because it was counted twice before.
 
-Some methods of the kernel work on the whole body and take away more than they were asked to. The service compares the faces and small edges before and after each change. When something else is gone, or when another proposed change was made without a decision, the job is refused. The message names what is gone and the changes to accept together. An accepted change that an earlier accepted change already made has the same volume and area before and after.
+Some methods of the kernel work on the whole body and take away more than they were asked to. The service compares the faces and small edges before and after each change. When something else is gone, or when another proposed change was made without a decision, the change is refused. The message names what is gone and the changes to accept together. An accepted change that an earlier accepted change already made has the same volume and area before and after.
 
 A repair can also join a face with its neighbour. The surface stays, but one of the two ids ends. `joined_faces` in the effect of the change lists these ids, so check the regions that use them.
 
-A job is also refused when the kernel cannot make a change, when a change breaks a solid into pieces, or when the result is not valid. Writing a STEP file can change a free-form shape a little. On two of the sample files, the volume of a body changed by up to 0.01%, and the centre of a face moved by up to 8 micrometres. So the service writes the changed shape, reads it again, and describes what it read. The declared deviation covers this difference too, also for bodies without a change. The last accepted change of a body carries it in its measures after the change. A final comparison refuses a file whose volume or area differs from the document by more than one part in a million.
+A change is also refused when the kernel cannot make it, when it breaks a solid into pieces, or when the result is not valid.
+
+A refused change stops the whole job, unless the job was made with `skipping_impossible_changes`. Then the body goes back to its shape before that change, the change gets the state `skipped` with the reason in `skipped`, and the other accepted changes are made.
+
+Writing a STEP file can change a free-form shape a little. On two of the sample files, the volume of a body changed by up to 0.01%, and the centre of a face moved by up to 8 micrometres. So the service writes the changed shape, reads it again, and describes what it read. The declared deviation covers this difference too, also for bodies without a change. The last accepted change of a body carries it in its measures after the change. A final comparison refuses a file whose volume or area differs from the document by more than one part in a million.
 
 ## Limits
 
-- One change that the kernel cannot make stops the whole job, and slivers on real parts often share a method that takes away a neighbour. Accept such changes one by one, or keep the original shape.
-- A file that does not name its length unit is refused. Some files from the 1990s have none. Save them again in a CAD program with a unit.
+- Threads are not recognised as such. A modelled thread stays in the shape.
+- Slivers on real parts often share a method that takes away a neighbour. Such a change is skipped or refused, and the original shape stays.
+- Faces that cross by less than the distance between the triangles and the surface, 0.1% of the model size, are not found as a self-intersection. Faces that share a corner where they cross can be missed too.
 - OpenCASCADE corrects small faults while it reads a file, such as edges that miss their surface by less than the declared accuracy. The document gives the resulting tolerance but does not list these corrections one by one.
 - A wrong unit is found only when the size is unlikely or when the file states its volume or area. A part of 100 inches that is declared as 100 mm looks normal.
 - The check for thin walls samples up to five places on each face. A wall that is thin only between them is missed.
@@ -125,5 +151,8 @@ A job is also refused when the kernel cannot make a change, when a change breaks
 | `faults/open_shell`, `wrong_unit`, `self_intersection`, `size_lie`, `twice` | The fault is named and no change is proposed |
 | `faults/cut_off` | A damaged file is refused |
 | Sources in the tests | Parts, regions and a repeated build with the same bytes. Eight hostile or wrong sources are refused, one that never ends and one that fills the memory among them |
+| `faults/details` | An engraved and a raised detail are listed, removed and measured, and the plate has its plain volume |
+| `faults/mixed` | One change that cannot be made is skipped, the others give the exact volume, and two equal solids share one file |
+| `faults/no_unit` | The file is refused without a unit. In inches it has the volume calculated by hand, before and after a repair |
 | `faults/two_slivers` | Accepting one of the two slivers is refused, because the kernel removes both. Accepting both gives the exact volume |
 | `faults/gap`, `duplicate`, `sliver`, `small_edge`, `features` | The accepted repair gives the volume calculated by hand. The kernel closes the gap of 0.03 mm in part, which leaves 0.1% |

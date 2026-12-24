@@ -58,3 +58,7 @@ The queue paused for service profiling after 154 distinct visible cases. Twenty 
 The 73 deadline stops include both import and meshing. The old failure-owner field routed all timeouts to the mesher. It cannot locate the bottleneck. The newly added stage clocks and the optional longer diagnostic were introduced after these attempts. No score here credits an extended deadline. The planning count groups estimates over 500,000 cells. Assembly refusals include disconnected bodies and ambiguous product geometry selections. A model omitting length units requires an explicit unit assumption before measurement.
 
 The initial retained bracket repairs, global sizing trials and ambiguous-box checks are described in [the failure analysis](geometry-baseline.md). The gate still fails even if all 20 unmeasured files pass.
+
+## Deadline comparison on one failure
+
+A separate diagnostic on retained part 045 kept the original 30-second limit and requested a 60-second comparison. The original attempt spent 3.98 s in read, 9.33 s in the first mesh and 12.10 s in refinement. It timed out after 30.72 s including shutdown. The separate attempt spent 4.46 s in read, 15.61 s in mesh and 20.51 s in refinement. It finished after 45.73 s with minimum scaled Jacobian 0.003634 against 0.05. Neither attempt required a geometry change. The pass rate was 0/1 at each deadline. The primary exit status was 7. The longer measurement changes neither the checkpoint totals nor the pass gate.
