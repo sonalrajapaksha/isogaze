@@ -31,3 +31,9 @@ The sparse range probe read 134,217,728 selected bytes from a 17,609,365,913-byt
 The active-reader probe cancelled a 192 MiB file after at least one quarter of the read, preserved the prior result and closed its file in all ten trials. Its request-to-return p95 was 1.132 ms, and peak RSS was 60,178,432 bytes. [Active read cancellation](read_cancel_active.csv)
 
 The Docker integration test used 2 cores, 512 MiB of solver memory, 128 MiB of staging and a 3,601 s limit. Isogaze cancelled and saved iteration 700 in 1,166 ms. Uninterrupted and resumed pressure drops both printed 0.323424221 Pa and each reported field component met its tolerance. The uninterrupted engine took 21,141 ms and reached 17,727,488 bytes of peak memory. The resumed engine took 13,173 ms and reached 18,038,784 bytes. The same test run verified that an infeasible host memory grant was refused with a reason.
+
+## Estimates and desktop grants
+
+A standalone CalculiX run without history explicitly reported an unavailable estimate. The next run used that result to estimate 4,535 ms and 21,553,152 bytes. It then measured 1,892 ms including connector work, with a solver peak of 21,192,704 bytes. [Estimate and result](solver-estimates.json)
+
+In a separate macOS window, the desktop exposed all four resource settings through accessibility. Saving a two-core grant wrote `solve_resources.cores = 2` to the temporary project's manifest. The test window was then closed.
