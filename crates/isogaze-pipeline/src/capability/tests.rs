@@ -362,6 +362,7 @@ fn the_cases_of_a_rebuilt_engine_are_stored_beside_the_others() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("evidence.json");
     let first = CapabilityRun {
+        engine: engine(),
         cases: verified().cases,
         is_whole_set: true,
     };
