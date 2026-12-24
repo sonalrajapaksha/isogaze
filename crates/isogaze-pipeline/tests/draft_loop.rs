@@ -50,10 +50,9 @@ fn require(project: &Path, quantity: &str, unit: &str, limit: f64, safety_factor
 
 fn run_design(project: &Path) -> f64 {
     let loaded = PreviewProject::load_safe(project).unwrap();
-    let mut document = PipelineDocument::of_project(&loaded.project)
+    let document = PipelineDocument::of_project(&loaded.project)
         .unwrap()
         .unwrap();
-    document.solve_resources = serde_json::from_value(json!({"memory_bytes": 1u64 << 30})).unwrap();
     let pipeline = Pipeline::new(&document, project.parent().unwrap()).unwrap();
     let store = StageStore::open(&StageStore::path_for(project)).unwrap();
     let run = pipeline
