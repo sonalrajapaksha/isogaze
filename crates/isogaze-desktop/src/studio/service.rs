@@ -17,7 +17,7 @@ pub struct Task<T> {
 }
 
 impl<T: Send + 'static> Task<T> {
-    fn start<E: ToString>(
+    pub(super) fn start<E: ToString>(
         what: String,
         run: impl FnOnce(&CancellationToken) -> Result<T, E> + Send + 'static,
     ) -> Self {
@@ -107,7 +107,14 @@ impl Task<CadModel> {
 }
 
 impl Task<usize> {
-    pub fn record(project: &Path, id: &str, request: &str, part: Part, reason: &str) -> Self {
+    pub fn record(
+        project: &Path,
+        id: &str,
+        request: &str,
+        part: Part,
+        reason: &str,
+        base: Option<usize>,
+    ) -> Self {
         let project = project.to_path_buf();
         let id = id.to_owned();
         let request = request.to_owned();
@@ -117,7 +124,13 @@ impl Task<usize> {
             ..Change::default()
         };
         Self::start("Adding to the draft".into(), move |token| {
-            Draft::start(&project, &id, &request, None, Default::default())?
+            let mut draft = Draft::start(&project, &id, &request, None, Default::default())?;
+            if draft.iterations.len().checked_sub(1) != base {
+                return Err(SolveError::Draft(
+                    "The draft changed. Preview your change again on the latest iteration.".into(),
+                ));
+            }
+            draft
                 .edit(&change, &Docker::local()?, limits(), token)
                 .map(|outcome| outcome.index)
         })

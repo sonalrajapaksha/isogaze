@@ -184,15 +184,21 @@ impl CadModel {
             .unwrap_or_default()
     }
 
-    fn save_regions(&self) -> Result<(), String> {
-        let Some(record) = self.regions.as_ref().filter(|_| self.repaired.is_none()) else {
-            return Ok(());
-        };
-        let path = self.region_file();
+    fn write_regions(shape: &Path, record: &RegionDocument) -> Result<(), String> {
+        let path = shape.with_extension("regions.json");
         serde_json::to_vec(record)
             .map_err(std::io::Error::from)
             .and_then(|bytes| replace_regular(&path, &bytes))
             .map_err(|error| format!("Could not save {}: {error}", path.display()))
+    }
+
+    fn commit_regions(&mut self, record: RegionDocument) -> Result<(), String> {
+        if self.repaired.is_none() {
+            Self::write_regions(&self.path, &record)?;
+        }
+        self.regions = Some(record);
+        self.unmatched = None;
+        Ok(())
     }
 
     fn set_regions(&mut self, regions: Vec<Region>) -> Result<(), String> {
@@ -201,16 +207,18 @@ impl CadModel {
         if let Some(earlier) = &self.regions {
             record.assignments.clone_from(&earlier.assignments);
         }
-        self.regions = Some(record);
-        self.save_regions()
+        self.commit_regions(record)
     }
 
     pub fn remove_region(&mut self, name: &str) -> Result<(), String> {
-        if let Some(unmatched) = self.unmatched.take() {
-            let mut record = unmatched.record;
+        if let Some(unmatched) = &self.unmatched {
+            let mut record = unmatched.record.clone();
             record.regions.retain(|region| region.name != name);
+            if self.repaired.is_none() {
+                Self::write_regions(&self.path, &record)?;
+            }
             self.take_regions(record);
-            return self.save_regions();
+            return Ok(());
         }
         let left = self
             .regions()
@@ -243,9 +251,7 @@ impl CadModel {
                 reason,
             )
             .map_err(|error| error.to_string())?;
-        self.regions = Some(record);
-        self.unmatched = None;
-        self.save_regions()
+        self.commit_regions(record)
     }
 
     pub fn save_repaired(&mut self) -> Result<PathBuf, String> {
@@ -257,9 +263,13 @@ impl CadModel {
         let wanted = self.path.with_file_name(format!("{stem} repaired.step"));
         let path = keep_copy(&wanted, shape)
             .map_err(|error| format!("Could not save {}: {error}", wanted.display()))?;
+        if let Some(record) = self.current_regions()
+            && let Err(error) = Self::write_regions(&path, &record)
+        {
+            return Err(format!("The STEP copy is at {}. {error}", path.display()));
+        }
         self.path.clone_from(&path);
         self.repaired = None;
-        self.save_regions()?;
         Ok(path)
     }
 

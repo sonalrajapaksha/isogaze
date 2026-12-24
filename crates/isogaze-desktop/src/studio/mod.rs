@@ -194,6 +194,13 @@ impl StudioState {
         let palette = Palette::for_ui(ui);
         self.agent.set_project(project);
         self.agent.poll(&ctx);
+        if self
+            .preview
+            .as_ref()
+            .is_some_and(|preview| !preview.belongs_to(&self.agent) && !preview.is_saving())
+        {
+            self.end_preview(PreviewEnd::Discarded);
+        }
         self.shows_draft |= self.model.is_none() && self.agent.iteration.is_some();
         self.poll(&ctx);
         let mut action = None;
@@ -205,6 +212,10 @@ impl StudioState {
             .and_then(|at| self.agent.shape(at));
         for path in [
             drafted.clone(),
+            self.preview
+                .as_ref()
+                .and_then(|preview| preview.before(&self.agent))
+                .map(|(_, path)| path),
             self.agent
                 .compared_with
                 .and_then(|against| self.agent.shape_against(against)),
@@ -382,11 +393,9 @@ impl StudioState {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 if let (Some(preview), Some(project)) = (&mut self.preview, self.agent.project()) {
-                    let before = self
-                        .agent
-                        .iteration
-                        .and_then(|at| self.agent.shape(at))
-                        .and_then(|path| self.shapes.ready.get(&path)?.as_ref().ok());
+                    let before = preview
+                        .before(&self.agent)
+                        .and_then(|(_, path)| self.shapes.ready.get(&path)?.as_ref().ok());
                     if let Some(end) = preview.ui(ui, project, before) {
                         self.end_preview(end);
                     }
@@ -468,10 +477,8 @@ impl StudioState {
         drafted: Option<&Path>,
     ) {
         if let Some(preview) = &self.preview {
-            let before = self
-                .agent
-                .iteration
-                .and_then(|at| Some((at, self.agent.shape(at)?)))
+            let before = preview
+                .before(&self.agent)
                 .and_then(|(at, path)| Some((at, self.shapes.ready.get(&path)?.as_ref().ok()?)));
             match &preview.shape {
                 None => centred(ui, "Building the shape"),
@@ -673,8 +680,10 @@ fn preview_sketch(
     }
     if let Some(sketch) = agent.sketch() {
         help(ui, "The part has one sketch. Yours takes its place.");
-        if button(ui, "Load the sketch of the draft", ControlKind::Quiet, true) {
-            *editor = SketchEditor::new(sketch);
+        if button(ui, "Load the sketch of the draft", ControlKind::Quiet, true)
+            && let Err(error) = editor.load(sketch)
+        {
+            help(ui, &error);
         }
     }
     let finished = editor.finished();

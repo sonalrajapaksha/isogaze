@@ -1,28 +1,30 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use isogaze_pipeline::draft::Part;
 
 use crate::design::{ControlKind, Icon, Metrics, Palette};
 
-use super::agent::comparison_table;
+use super::agent::{AgentState, comparison_table};
 use super::model::CadModel;
 use super::panels::{button, heading, help, status};
 use super::service::Task;
 
 pub struct Candidate {
+    pub base: Option<usize>,
     pub what: String,
     pub part: Part,
 }
 
 pub struct Preview {
     candidate: Candidate,
+    project: PathBuf,
     draft: String,
     request: String,
     reason: String,
     building: Option<Task<CadModel>>,
     pub shape: Option<Result<CadModel, String>>,
-    saving: Option<Task<usize>>,
+    pub(super) saving: Option<Task<usize>>,
     failed: Option<String>,
 }
 
@@ -32,9 +34,16 @@ pub enum PreviewEnd {
 }
 
 impl Preview {
-    pub fn new(candidate: Candidate, draft: String, request: String) -> Self {
+    pub fn new(
+        candidate: Candidate,
+        project: &Path,
+        draft: String,
+        request: String,
+        building: Task<CadModel>,
+    ) -> Self {
         Self {
-            building: Some(Task::build(candidate.part.clone())),
+            project: project.to_owned(),
+            building: Some(building),
             candidate,
             draft,
             request,
@@ -43,6 +52,24 @@ impl Preview {
             saving: None,
             failed: None,
         }
+    }
+
+    pub fn belongs_to(&self, agent: &AgentState) -> bool {
+        agent.project() == Some(self.project.as_path())
+            && agent.current().is_some_and(|draft| draft.id == self.draft)
+    }
+
+    pub fn before(&self, agent: &AgentState) -> Option<(usize, PathBuf)> {
+        let at = self.candidate.base?;
+        let draft = agent.current()?;
+        if !self.belongs_to(agent) {
+            return None;
+        }
+        Some((at, draft.shape_path(at)?))
+    }
+
+    pub fn is_saving(&self) -> bool {
+        self.saving.is_some()
     }
 
     pub fn is_busy(&self) -> bool {
@@ -73,7 +100,9 @@ impl Preview {
     ) -> Option<PreviewEnd> {
         let palette = Palette::for_ui(ui);
         heading(ui, &format!("Preview: {}", self.candidate.what));
-        help(ui, "Nothing is added to the draft yet.");
+        if self.saving.is_none() {
+            help(ui, "Nothing is added to the draft yet.");
+        }
         let mut end = None;
         match &self.shape {
             None => {
@@ -131,7 +160,10 @@ impl Preview {
                 ui,
                 "Add to draft",
                 ControlKind::Primary,
-                is_built && self.saving.is_none() && !self.reason.trim().is_empty(),
+                project == self.project
+                    && is_built
+                    && self.saving.is_none()
+                    && !self.reason.trim().is_empty(),
             ) {
                 self.failed = None;
                 self.saving = Some(Task::record(
@@ -140,9 +172,10 @@ impl Preview {
                     &self.request,
                     self.candidate.part.clone(),
                     &self.reason,
+                    self.candidate.base,
                 ));
             }
-            if button(ui, "Discard", ControlKind::Secondary, true) {
+            if button(ui, "Discard", ControlKind::Secondary, self.saving.is_none()) {
                 end = Some(PreviewEnd::Discarded);
             }
             if self.saving.is_some() {

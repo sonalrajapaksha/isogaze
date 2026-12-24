@@ -20,6 +20,7 @@ pub struct Draft {
     pub record: DraftRecord,
     pub stop_requested: bool,
     pub iterations: Vec<Iteration>,
+    pub proposed: Option<usize>,
     pub unreadable: Option<String>,
 }
 
@@ -105,6 +106,14 @@ pub fn create(project: &Path, request: &str) -> Result<String, String> {
     unreachable!("the draft numbers never end")
 }
 
+pub fn proposed_iteration(id: &str, rationale: &str, count: usize) -> Option<usize> {
+    let number = rationale
+        .strip_prefix(&format!("Draft {id}, iteration "))?
+        .split_once(". ")?
+        .0;
+    number.parse::<usize>().ok().filter(|index| *index < count)
+}
+
 pub fn refresh(project: &Path, drafts: &mut Vec<Draft>) -> Result<bool, String> {
     let folder = folder(project);
     let mut ids = Vec::new();
@@ -147,6 +156,7 @@ pub fn refresh(project: &Path, drafts: &mut Vec<Draft>) -> Result<bool, String> 
                     record: record.clone(),
                     stop_requested: false,
                     iterations: Vec::new(),
+                    proposed: None,
                     unreadable: None,
                     directory,
                 });
@@ -155,6 +165,9 @@ pub fn refresh(project: &Path, drafts: &mut Vec<Draft>) -> Result<bool, String> 
         let draft = &mut drafts[at];
         let stop_requested = draft.directory.join(STOP_FILE).exists();
         changed |= draft.record != record || draft.stop_requested != stop_requested;
+        if draft.record.proposal_id != record.proposal_id {
+            draft.proposed = None;
+        }
         draft.record = record;
         draft.stop_requested = stop_requested;
         draft.unreadable = None;
@@ -175,6 +188,16 @@ pub fn refresh(project: &Path, drafts: &mut Vec<Draft>) -> Result<bool, String> 
                     break;
                 }
             }
+        }
+        if draft.proposed.is_none()
+            && let Some(id) = &draft.record.proposal_id
+        {
+            draft.proposed = isogaze_pipeline::ProposalStore::new(project)
+                .ok()
+                .and_then(|store| store.read(&id.parse().ok()?).ok())
+                .and_then(|proposal| {
+                    proposed_iteration(&draft.id, &proposal.rationale, draft.iterations.len())
+                });
         }
     }
     drafts.sort_by(|a, b| a.id.cmp(&b.id));

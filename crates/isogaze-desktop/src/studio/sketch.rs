@@ -76,7 +76,18 @@ impl Default for SketchEditor {
 }
 
 impl SketchEditor {
-    pub fn new(sketch: Sketch) -> Self {
+    pub fn load(&mut self, sketch: Sketch) -> Result<(), String> {
+        let loaded = Self::new(sketch);
+        if let Err(error) = &loaded.solved
+            && !matches!(error, SketchError::Conflict { .. })
+        {
+            return Err(error.to_string());
+        }
+        *self = loaded;
+        Ok(())
+    }
+
+    fn new(sketch: Sketch) -> Self {
         Self {
             solved: solve(&sketch),
             sketch,

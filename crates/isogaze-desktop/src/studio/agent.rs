@@ -234,8 +234,13 @@ impl AgentState {
                         ),
                     );
                     ui.horizontal(|ui| {
-                        if button(ui, "Show before and after", ControlKind::Secondary, true) {
-                            compared = Some(first);
+                        if button(
+                            ui,
+                            "Show before and after",
+                            ControlKind::Secondary,
+                            draft.proposed.is_some(),
+                        ) {
+                            compared = draft.proposed.map(|at| (first, at));
                         }
                         if button(ui, "Review and decide", ControlKind::Primary, true) {
                             action = Some(AgentAction::ReviewProposal);
@@ -251,9 +256,10 @@ impl AgentState {
         if draft.iterations.is_empty() {
             return action;
         }
-        if compared.is_some() {
-            self.compared_with = compared;
-            self.iteration = self.last_iteration();
+        if let Some((before, at)) = compared {
+            self.compared_with = Some(before);
+            self.iteration = Some(at);
+            self.follows = false;
             action = Some(AgentAction::ShowIteration);
         }
         self.compare_ui(ui);
@@ -355,6 +361,7 @@ impl AgentState {
 
     pub fn with_sketch(&self, sketch: Sketch) -> Option<Candidate> {
         Some(Candidate {
+            base: self.last_iteration(),
             what: "the sketch".into(),
             part: Part {
                 sketch: Some(sketch),
@@ -380,7 +387,11 @@ impl AgentState {
             name: name.clone(),
             source,
         });
-        Some(Candidate { what: name, part })
+        Some(Candidate {
+            base: self.iteration,
+            what: name,
+            part,
+        })
     }
 
     pub fn with_region(&self, name: &str, faces: String) -> Option<Candidate> {
@@ -388,6 +399,7 @@ impl AgentState {
         let mut part = draft.iterations.get(self.iteration?)?.part.clone();
         part.regions.insert(name.to_owned(), faces);
         Some(Candidate {
+            base: self.iteration,
             what: format!("region {name}"),
             part,
         })
@@ -395,10 +407,13 @@ impl AgentState {
 
     pub fn preview(&self, candidate: Candidate) -> Option<Preview> {
         let draft = self.current()?;
+        let building = super::service::Task::build(candidate.part.clone());
         Some(Preview::new(
             candidate,
+            self.project()?,
             draft.id.clone(),
             draft.record.request.clone(),
+            building,
         ))
     }
 
@@ -469,6 +484,7 @@ impl AgentState {
         ui.horizontal(|ui| {
             if button(ui, "Preview", ControlKind::Primary, true) {
                 candidate = Some(Candidate {
+                    base: self.last_iteration(),
                     what: "parameters".into(),
                     part: edited,
                 });

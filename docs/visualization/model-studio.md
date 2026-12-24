@@ -48,11 +48,11 @@ A draft is a folder `<project file name>.drafts/<draft>/`. The studio reads it e
 
 Only an iteration that has its own `geometry.json` and `view.json` has a shape to show. The studio does not draw a shape for the others. "Margin found, but the result is not reliable yet" means that the numbers meet the requirement but a check of the solution failed or the worst place is a sharp corner.
 
-When a draft is finished, its proposal waits in the [proposal review](../agent/proposals.md). An engineer approves or refuses it there. A draft never changes the design by itself.
+When a draft is finished, its proposal waits in the [proposal review](../agent/proposals.md). An engineer approves or refuses it there. A draft never changes the design by itself. The comparison uses the iteration named in the saved proposal. If the studio cannot identify it, it disables the comparison.
 
 ## Change a draft by hand
 
-The engineer and the agent edit the same draft. Each change of the engineer is built first and shown beside the iteration it starts from, with the volume and the area before and after. Enter a reason and select **Add to draft** to make it the next iteration, or select **Discard**. A change that cannot be built cannot be added.
+The engineer and the agent edit the same draft. Each change of the engineer is built first and shown beside the iteration it starts from, with the volume and the area before and after. Enter a reason and select **Add to draft** to make it the next iteration, or select **Discard**. A change that cannot be built cannot be added. If the draft advances during preview, discard the preview and repeat the edit on the latest iteration. Once saving starts, wait for its result before discarding.
 
 | Change | Where |
 | --- | --- |
@@ -62,7 +62,7 @@ The engineer and the agent edit the same draft. Each change of the engineer is b
 | Name faces as a region of the draft | Pick the faces, then **Preview region** |
 | A sketch that is extruded, revolved or cut | **Sketch** |
 
-A moved face or a changed hole becomes a feature of the part. The feature finds the face by its measured centre and stops with an error if the face is no longer there. A region on one flat face is found by its plane, and other regions by the centres of their faces. If the match is not exact, the build stops.
+A moved face or a resized hole is located by surface type, centre and area. A region on one unique plane uses its plane and normal. Other selections use the centre and area of each face. The build rejects missing or ambiguous matches. If an edit changes the area, you may need to pick the face again.
 
 A hole can be changed when it is a full round hole with flat ends that are square to its axis. The studio refuses other holes. A shape from a STEP file cannot be edited by hand, because it has no part source.
 

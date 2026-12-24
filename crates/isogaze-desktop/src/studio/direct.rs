@@ -67,7 +67,7 @@ impl DirectEdit {
                 if !mm.is_finite() || mm == 0. {
                     return Err("Enter a distance other than zero.".into());
                 }
-                let picked = pick("PLANE", &centre, "the face to move");
+                let picked = pick("PLANE", face, &centre, "the face to move");
                 let normal = vector(face.normal);
                 Ok(if mm > 0. {
                     format!("{picked}part = part + extrude(picked, amount={mm}, dir={normal})\n")
@@ -84,7 +84,7 @@ impl DirectEdit {
                 if !radius.is_finite() || radius <= 0. || radius == hole.radius_mm {
                     return Err("Enter another diameter, larger than zero.".into());
                 }
-                let picked = pick("CYLINDER", &centre, "the hole to change");
+                let picked = pick("CYLINDER", face, &centre, "the hole to change");
                 let place = format!("Plane(origin={centre}, z_dir={})", vector(hole.axis));
                 let cylinder =
                     |radius: f64| format!("{place} * Cylinder({radius}, {})", hole.length_mm);
@@ -120,13 +120,20 @@ pub fn region(faces: &[&Face], all: &[Face]) -> String {
             "(lambda found: found if len(found) == 1 else [])([face for face in part.faces().filter_by(GeomType.PLANE) if face.normal_at().dot({normal}) > 0.999999 and abs((face.center(CenterOf.MASS) - {centre}).dot({normal})) < 0.001])"
         );
     }
-    let centres: Vec<_> = faces
-        .iter()
-        .map(|face| vector(face.centre_m.map(|value| 1e3 * value)))
-        .collect();
+    let selectors = faces.iter().map(|face| {
+        let centre = vector(face.centre_m.map(|value| 1e3 * value));
+        format!("(lambda matches: matches[0] if len(matches) == 1 else None)([face for face in part.faces() if {}])", measures(face, &centre))
+    }).collect::<Vec<_>>();
     format!(
-        "[face for face in part.faces() if any((face.center(CenterOf.MASS) - centre).length < 0.001 for centre in [{}])]",
-        centres.join(", ")
+        "(lambda found: found if None not in found else [])([{}])",
+        selectors.join(", ")
+    )
+}
+
+fn measures(face: &Face, centre: &str) -> String {
+    let area = face.area_m2 * 1e6;
+    format!(
+        "(face.center(CenterOf.MASS) - {centre}).length < 0.001 and abs(face.area - {area}) < 0.000001 * {area}"
     )
 }
 
@@ -134,8 +141,9 @@ fn vector([x, y, z]: [f64; 3]) -> String {
     format!("Vector({x}, {y}, {z})")
 }
 
-fn pick(kind: &str, centre: &str, what: &str) -> String {
+fn pick(kind: &str, face: &Face, centre: &str, what: &str) -> String {
+    let condition = measures(face, centre);
     format!(
-        "def distance_to_picked(face):\n    return (face.center(CenterOf.MASS) - {centre}).length\n\n\npicked = min(part.faces().filter_by(GeomType.{kind}), key=distance_to_picked, default=None)\nif picked is None or distance_to_picked(picked) > 0.001:\n    raise ValueError(\"{what} is not there any more. Pick it again\")\n"
+        "matches = [face for face in part.faces().filter_by(GeomType.{kind}) if {condition}]\nif len(matches) != 1:\n    raise ValueError(\"{what} is not there any more or is ambiguous. Pick it again\")\npicked = matches[0]\n"
     )
 }

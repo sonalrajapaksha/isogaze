@@ -608,6 +608,11 @@ fn a_face_is_moved_and_a_hole_changed_by_a_feature_that_finds_them_by_their_meas
             "{edit:?}: {found} and {wanted}"
         );
     }
+    let tube = "from build123d import *\npart = Cylinder(10, 10) - Cylinder(4, 10)\n";
+    let walls = build(tube).unwrap().document;
+    let inner = walls.faces.iter().find(|face| hole(face).is_ok()).unwrap();
+    let selector = direct::region(&[inner], &walls.faces);
+    build(&format!("{tube}selected = {selector}\nif len(selected) != 1 or abs(selected[0].area - 251.327412287) > 0.001:\n    raise ValueError('Wrong tube wall')\n")).unwrap();
     let gone = format!(
         "from build123d import *\npart = Box(5, 5, 5)\n{}",
         DirectEdit::MoveFace { mm: 1. }.source(top).unwrap()
@@ -634,8 +639,8 @@ fn the_engineer_edits_the_same_draft_as_the_agent_until_it_is_stopped() {
         source: "part = Box(40, 20, thickness) - Pos(8, 0, 0) * Cylinder(4, thickness)".into(),
         ..part(10.)
     };
-    let add = |part: Part| wait(Task::record(&project, &id, "A plate", part, "Try it"));
-    match add(first) {
+    let add = |part: Part, base| wait(Task::record(&project, &id, "A plate", part, "Try it", base));
+    match add(first, None) {
         Err(error) if error.contains("not installed") || error.contains("Docker") => {
             eprintln!("skipped: {error}");
             return;
@@ -658,7 +663,12 @@ fn the_engineer_edits_the_same_draft_as_the_agent_until_it_is_stopped() {
     let preview = wait(Task::build(candidate.part.clone())).unwrap();
     let grown = preview.volume_m3().unwrap() / shown.volume_m3().unwrap();
     assert!((grown - 1.2).abs() < 1e-6, "{grown}");
-    assert_eq!(add(candidate.part.clone()), Ok(1));
+    assert_eq!(add(candidate.part.clone(), candidate.base), Ok(1));
+    assert!(
+        add(candidate.part.clone(), candidate.base)
+            .unwrap_err()
+            .contains("draft changed")
+    );
     let mut found = Vec::new();
     drafts::refresh(&project, &mut found).unwrap();
     assert_eq!(found[0].iterations.len(), 2);
@@ -737,5 +747,78 @@ fn the_engineer_edits_the_same_draft_as_the_agent_until_it_is_stopped() {
     gone.sketch.clone_from(&boss.finished().ok());
     assert!(wait(Task::build(gone)).is_err());
     found[0].request_stop().unwrap();
-    assert!(add(candidate.part).unwrap_err().contains("stopped"));
+    assert!(
+        add(candidate.part, Some(1))
+            .unwrap_err()
+            .contains("stopped")
+    );
+}
+
+#[test]
+fn a_proposal_can_refer_to_an_earlier_iteration() {
+    let title = "Draft plate, iteration 1. Keep the thinner plate.";
+    assert_eq!(drafts::proposed_iteration("plate", title, 3), Some(1));
+    assert_eq!(drafts::proposed_iteration("plate", title, 1), None);
+    assert_eq!(drafts::proposed_iteration("other", title, 3), None);
+}
+
+#[test]
+fn a_failed_region_write_keeps_the_assignment_pending() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut model = saved_block(folder.path(), |_| {});
+    model.name_region("load", &[face("face-1")]).unwrap();
+    let mut changed = saved_block(folder.path(), |document| {
+        document["faces"][0]["surface"] = json!({"type": "freeform", "kernel_type": "bspline"});
+        document["source"]["shape_sha256"] = json!("cd");
+    });
+    changed.assign_region("load", vec![face("face-1")]);
+    let path = changed.path.with_extension("regions.json");
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    assert!(changed.confirm_assignments("Engineer", "Top").is_err());
+    assert!(changed.regions().is_empty());
+    assert_eq!(
+        changed.unmatched.unwrap().assigned["load"],
+        [face("face-1")]
+    );
+}
+
+#[test]
+fn discard_is_disabled_until_the_save_result_is_consumed() {
+    let ctx = egui::Context::default();
+    ctx.set_global_style(Theme::Light.style(&FontSet::default()));
+    ctx.enable_accesskit();
+    let project = Path::new("project.json");
+    let candidate = super::preview::Candidate {
+        base: None,
+        what: "plate".into(),
+        part: part(5.),
+    };
+    let building = Task::start("Building".into(), |_| Err("Build failed"));
+    let mut preview =
+        super::preview::Preview::new(candidate, project, "plate".into(), "Plate".into(), building);
+    preview.saving = Some(Task::start("Adding".into(), |_| Ok::<_, String>(1)));
+    let output = frame(&ctx, Vec::new(), |ui| {
+        preview.ui(ui, project, None);
+    });
+    let update = output.platform_output.accesskit_update.unwrap();
+    let discard = update
+        .nodes
+        .iter()
+        .find(|(_, node)| node.label() == Some("Discard"))
+        .unwrap();
+    assert!(discard.1.is_disabled());
+}
+
+#[test]
+fn a_missing_curve_point_keeps_the_existing_sketch_open() {
+    let mut editor = SketchEditor::default();
+    let original = editor.sketch.clone();
+    let mut broken = original.clone();
+    broken.points_mm = vec![[0., 0.], [1., 0.]];
+    broken
+        .curves
+        .push(isogaze_pipeline::sketch::Curve::Line([0, 99]));
+    assert!(editor.load(broken).is_err());
+    assert_eq!(editor.sketch, original);
 }
