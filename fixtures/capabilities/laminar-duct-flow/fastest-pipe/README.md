@@ -9,3 +9,7 @@ The tolerance of 1% was set before this folder was first run. The error of simil
 The mesh study uses 20, 40 and 56 edges around the pipe. All terms are second order, so the error should fall with the square of the element size.
 
 The geometry and the case are our own work, under the licence of this repository.
+
+## Result of the first run
+
+The pressure drop is within its tolerance, but the study fails. The errors are -1.46%, -0.56% and -0.38%, which is an order of 1.3 and not 2. The case stays in the list as failed.

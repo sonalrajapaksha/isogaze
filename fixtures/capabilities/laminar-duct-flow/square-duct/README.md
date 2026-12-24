@@ -7,3 +7,7 @@ The series solution of the Poisson equation on a square gives `f Re = 56.908` (D
 The tolerance of 1% was set before this folder was first run.
 
 The geometry and the case are our own work, under the licence of this repository.
+
+## Result of the first run
+
+The pressure drop is 1.2% too low, so the case fails its tolerance of 1%. The tolerance is not changed. The case stays in the list as failed.
