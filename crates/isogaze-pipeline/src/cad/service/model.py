@@ -45,6 +45,7 @@ class Body:
     faces: dict = field(default_factory=dict)
     edges: dict = field(default_factory=dict)
     colours: dict = field(default_factory=dict)
+    topology: object = None
 
 
 class Model:
