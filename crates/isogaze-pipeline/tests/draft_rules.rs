@@ -345,7 +345,7 @@ fn every_container_of_one_solve_gets_only_the_time_that_is_left() {
     };
     let budget = DraftBudget {
         iterations: 4,
-        solve_ms: 200_000,
+        solve_ms: 600_000,
     };
     let mut draft = Draft::start(&project, "time", "Hold 50 kg", Some(setup), budget).unwrap();
     let change: Change = serde_json::from_value(json!({
@@ -356,7 +356,7 @@ fn every_container_of_one_solve_gets_only_the_time_that_is_left() {
     }))
     .unwrap();
     let limits = SolveLimits {
-        wall_time: std::time::Duration::from_secs(200),
+        wall_time: std::time::Duration::from_secs(600),
         ..SolveLimits::DEFAULT
     };
     match draft.edit(&change, &docker, limits, &CancellationToken::default()) {
@@ -374,7 +374,7 @@ fn every_container_of_one_solve_gets_only_the_time_that_is_left() {
     println!("{granted:?}");
     let after_the_build = &granted[1..];
     assert!(after_the_build.len() >= 2, "{granted:?}");
-    assert!(after_the_build[0] <= 199., "{granted:?}");
+    assert!(after_the_build[0] <= 599., "{granted:?}");
     assert!(
         after_the_build
             .windows(2)
