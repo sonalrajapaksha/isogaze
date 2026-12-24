@@ -95,6 +95,14 @@ and clips must be within 0.5% of the exact value. The limits against VTK are wid
 
 The script also checks that each cell type is refused when a middle node turns it inside out.
 
+The flow comparison adds 60 checks at the same shapes and scales. The probes agree
+with the analytic field and VTK interpolation at the known local coordinates.
+The largest scaled probe error was `8.53e-17`. VTK's inverse search in
+`vtkProbeFilter` differed from the analytic field by up to `4.89e-4` in these
+fixtures. Both streamline endpoints agreed with the exact path within
+`1.32e-8` of the cell size. The complete `--curved-only` run with VTK 9.7.2
+passed 433 comparisons.
+
 ### Expected numerical differences
 
 - Sphere clipping replaces the curved boundary with faces between edge

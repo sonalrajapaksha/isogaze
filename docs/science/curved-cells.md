@@ -80,3 +80,7 @@ The check does not depend on a few sample places. The local size of a solid cell
 For faces and lines in space, the same check uses the part of the normal or the tangent that points along its mean. A single face that bends by more than 90° away from its mean normal is therefore refused.
 
 Filters that only choose cells or move points do not make this check.
+
+## Flow and line profiles
+
+Streamlines, steady and time-dependent particles, and line profiles locate points directly in the quadratic volume. They interpolate point fields using all nodes and read cell fields from the enclosing cell. They refuse a turned solid and name it. Streamline and particle positions still carry the numerical error of the time integrator. An inlet with named point membership uses its curved faces when the membership includes their middle nodes.

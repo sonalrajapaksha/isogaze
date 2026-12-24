@@ -26,8 +26,8 @@ use crate::{
     },
     operators::{
         CellThreshold, ContourResult, OperatorError, Plane, ProbeResult, SliceResult,
-        SurfaceResult, contour_until, convert, extract_surface_until, first_curved, integrate,
-        probe, slice_until, threshold_with_dataset,
+        SurfaceResult, contour_until, convert, extract_surface_until, integrate, probe,
+        slice_until, threshold_with_dataset,
     },
     resources::{Budget, Lease, ResourceError, Resources},
 };
@@ -474,27 +474,12 @@ fn filtered(
     output.map(|output| ExecutionOutput::Filtered(Filtered::new(output)))
 }
 
-fn needs_straight_cells(operation: &Operation) -> bool {
-    matches!(operation, Operation::Streamlines { .. })
-}
-
 fn execute_analysis(
     node: NodeId,
     operation: &Operation,
     dataset: &Arc<Dataset>,
     cancellation: &CancellationToken,
 ) -> Result<ExecutionOutput, ExecutionError> {
-    if needs_straight_cells(operation)
-        && let Some(cell_index) = first_curved(dataset)
-    {
-        return Err(ExecutionError::Operator {
-            node,
-            source: OperatorError::CurvedCell {
-                cell_index,
-                cell_type: dataset.cells.types[cell_index],
-            },
-        });
-    }
     let output = match operation {
         Operation::Source { .. } => Ok(ExecutionOutput::Source(Arc::clone(dataset))),
         Operation::Surface => extract_surface_until(dataset, cancellation)

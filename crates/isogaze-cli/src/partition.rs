@@ -387,10 +387,7 @@ fn attempt(part: &Partition, request: &Message) -> Result<Reply, WorkerFailure> 
     } else {
         Command::new(std::env::current_exe().map_err(interrupted)?)
     };
-    command.arg("partition-worker");
-    if part.ssh.is_none() {
-        command.arg("--parent-pipe");
-    }
+    command.args(["partition-worker", "--parent-pipe"]);
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -403,9 +400,6 @@ fn attempt(part: &Partition, request: &Message) -> Result<Reply, WorkerFailure> 
             .as_mut()
             .ok_or_else(|| error("worker stdin unavailable"))?;
         write(stdin, &request)?;
-        if part.ssh.is_some() {
-            drop(lifeline.take());
-        }
         let replies = replies
             .as_mut()
             .ok_or_else(|| error("worker stdout unavailable"))?;
