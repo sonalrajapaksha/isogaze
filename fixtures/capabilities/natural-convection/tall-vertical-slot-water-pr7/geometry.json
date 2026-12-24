@@ -1,0 +1,38 @@
+{
+  "capability": "natural-convection",
+  "shape": "vertical_slot_2d",
+  "units": {
+    "length": "in",
+    "temperature": "K",
+    "velocity": "m/s",
+    "shear_stress": "Pa"
+  },
+  "dimensions": {
+    "width_in": 0.25,
+    "height_in": 5.0
+  },
+  "fluid": {
+    "name": "Water",
+    "density_kg_m3": 998.0,
+    "nu_m2_s": 1.004e-06,
+    "alpha_m2_s": 1.43e-07,
+    "beta_1_k": 0.000207
+  },
+  "thermal_load": {
+    "delta_t_k": 2.0,
+    "gravity_m_s2": 9.81
+  },
+  "mesh_study": {
+    "width_cells": [
+      12,
+      24,
+      48
+    ],
+    "expected_order": 2
+  },
+  "kind": {
+    "equations": "steady-laminar-boussinesq-natural-convection",
+    "step_type": "steady-buoyant-flow",
+    "element_family": "fv-hexahedra-2nd-order"
+  }
+}

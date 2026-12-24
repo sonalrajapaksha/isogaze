@@ -6,7 +6,7 @@ jobs=${ISOGAZE_BUILD_JOBS:-2}
 cmake=${CMAKE:-cmake}
 export LC_ALL=C
 tar --no-same-owner -xf "$sources/elmer-9.0.tgz"
-"$cmake" -S elmerfem-release-9.0 -B build -DCMAKE_BUILD_TYPE=Release \
+"$cmake" -S elmerfem-release-9.0 -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     -DCMAKE_INSTALL_PREFIX="$PWD/runtime" -DCMAKE_Fortran_FLAGS=-fallow-argument-mismatch \
     -DWITH_MPI=OFF -DWITH_OpenMP=OFF -DWITH_ELMERGUI=OFF -DWITH_UMFPACK=OFF \
     -DWITH_Mumps=OFF -DWITH_Hypre=OFF -DWITH_Trilinos=OFF > elmer.log 2>&1
@@ -27,5 +27,5 @@ for name in ("bin", "lib", "share"):
         shutil.copytree(path, output / name)
 PY
 mkdir -p "$output/licenses"
-cp elmerfem-release-9.0/LICENSE.md "$output/licenses/Elmer-LICENSE.md"
-cp -R elmerfem-release-9.0/license_texts/. "$output/licenses/"
+cp elmerfem-release-9.0/fem/LICENSES "$output/licenses/Elmer-LICENSES"
+cp elmerfem-release-9.0/license_texts/{GPL-2.txt,LGPL-2.1.txt,ElmerLicensePolicy.txt} "$output/licenses/"

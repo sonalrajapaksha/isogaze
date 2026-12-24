@@ -1,6 +1,6 @@
 [
   {
-    "quantity": "axial_natural_frequency_mode_1",
+    "quantity": "outputs/axial_natural_frequency_mode_1/value",
     "unit": "Hz",
     "value": 1077.540449,
     "relative_tolerance": 0.01,
@@ -8,7 +8,7 @@
     "set": "known"
   },
   {
-    "quantity": "axial_natural_frequency_mode_2",
+    "quantity": "outputs/axial_natural_frequency_mode_2/value",
     "unit": "Hz",
     "value": 3232.621346,
     "relative_tolerance": 0.01,
@@ -16,7 +16,7 @@
     "set": "known"
   },
   {
-    "quantity": "axial_natural_frequency_mode_3",
+    "quantity": "outputs/axial_natural_frequency_mode_3/value",
     "unit": "Hz",
     "value": 5387.702243,
     "relative_tolerance": 0.015,

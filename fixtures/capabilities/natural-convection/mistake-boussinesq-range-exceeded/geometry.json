@@ -1,0 +1,10 @@
+{
+  "capability": "natural-convection",
+  "kind": {
+    "equations": "steady-laminar-boussinesq-natural-convection",
+    "step_type": "steady-buoyant-flow",
+    "element_family": "fv-hexahedra-2nd-order"
+  },
+  "seeded_mistake": "mistake-boussinesq-range-exceeded",
+  "description": "Temperature difference gives beta * delta_T = 0.5, outside declared Boussinesq range (<= 0.1)."
+}

@@ -1,6 +1,6 @@
 [
   {
-    "quantity": "max_centerline_temperature",
+    "quantity": "outputs/max_centerline_temperature/value",
     "unit": "K",
     "value": 322.39521,
     "relative_tolerance": 0.005,
@@ -8,7 +8,7 @@
     "set": "known"
   },
   {
-    "quantity": "surface_heat_flux",
+    "quantity": "outputs/surface_heat_flux/value",
     "unit": "W/m^2",
     "value": 20000.0,
     "relative_tolerance": 0.005,

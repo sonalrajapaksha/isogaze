@@ -30,3 +30,11 @@ Refine mesh across three levels ($h_0, h_0/2, h_0/4$).
 | `bimetallic-cantilever-strip` | Two-layer strip | Invar + Brass | mm-MPa-K | Curvature, tip deflection |
 | `thick-walled-cylinder-radial-temp` | Hollow cylinder | Ti-6Al-4V | SI (m, Pa, K) | Inner & outer hoop stress |
 | `clamped-plate-through-thickness-gradient` | Clamped flat plate | Copper | US customary -> SI | Surface stress, bending moment/width |
+
+## Declared kind
+
+- **Equations:** `one-way-linear-thermoelasticity`
+- **Step type:** `static-thermal-stress`
+- **Element family:** `C3D20`
+- **Mesh study case:** `thick-walled-cylinder-radial-temp` (`mesh-study.json`)
+- **Seeded mistake folders:** `mistake-wrong-reference-temperature`, `mistake-overconstrained-free-expansion`, `mistake-alpha-ppm-unit-error`

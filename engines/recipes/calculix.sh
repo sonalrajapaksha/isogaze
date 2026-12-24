@@ -69,3 +69,42 @@ for case in beam8p beam8f; do
     grep -Fq 'Job finished' "$output/$case.log"
     test -s "$case.frd"
 done
+python3 - "$output" <<'PYTHON'
+import math
+import sys
+from pathlib import Path
+
+
+def values(file, columns, section):
+    text = file.read_text().split(section, 1)[1]
+    rows = []
+    for line in text.splitlines():
+        terms = line.split()
+        if len(terms) == columns + 1 and terms[0].isdigit():
+            rows.append((int(terms[0]), [float(x) for x in terms[1:]]))
+        elif rows:
+            break
+    return rows
+
+
+out = Path(sys.argv[1])
+for name, columns, section in (
+    ("beam8p", 3, "displacements (vx,vy,vz)"),
+    ("beam8f", 4, "E I G E N V A L U E"),
+):
+    expected = values(Path(name + ".dat.ref"), columns, section)
+    measured = values(Path(name + ".dat"), columns, section)
+    if not expected or [row for row, _ in expected] != [row for row, _ in measured]:
+        sys.exit(f"{name} result rows differ from the upstream reference")
+    max_value = max(abs(value) for _, row in expected for value in row)
+    absolute_floor = max_value * 1e-10
+    max_scaled_error = max(
+        abs(a - b) / max(abs(b), absolute_floor / 1e-5)
+        for (_, found), (_, wanted) in zip(measured, expected)
+        for a, b in zip(found, wanted)
+    )
+    if not math.isfinite(max_scaled_error) or max_scaled_error > 1e-5:
+        sys.exit(f"{name} exceeds the upstream reference tolerance: {max_scaled_error}")
+    with (out / f"{name}.log").open("a") as log:
+        print(f"Upstream reference passed for {len(expected)} rows. Maximum scaled error {max_scaled_error:g}.", file=log)
+PYTHON

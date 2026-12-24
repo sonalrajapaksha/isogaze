@@ -1,0 +1,26 @@
+[
+  {
+    "quantity": "outputs/mean_nusselt_number/value",
+    "unit": "1",
+    "value": 2.243,
+    "relative_tolerance": 0.025,
+    "source": "de Vahl Davis (1983) IJNMF 3:249-264 Table I, Ra=1e4",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/max_horizontal_velocity_nondim/value",
+    "unit": "1",
+    "value": 16.178,
+    "relative_tolerance": 0.03,
+    "source": "de Vahl Davis (1983) IJNMF 3:249-264 Table I, Ra=1e4",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/max_vertical_velocity_nondim/value",
+    "unit": "1",
+    "value": 19.617,
+    "relative_tolerance": 0.03,
+    "source": "de Vahl Davis (1983) IJNMF 3:249-264 Table I, Ra=1e4",
+    "set": "known"
+  }
+]

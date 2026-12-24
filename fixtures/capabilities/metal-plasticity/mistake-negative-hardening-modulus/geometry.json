@@ -1,0 +1,10 @@
+{
+  "capability": "metal-plasticity",
+  "kind": {
+    "equations": "small-strain-j2-elastoplasticity",
+    "step_type": "static-plasticity",
+    "element_family": "C3D20R"
+  },
+  "seeded_mistake": "mistake-negative-hardening-modulus",
+  "description": "Isotropic hardening modulus entered as negative value outside valid J2 hardening range."
+}

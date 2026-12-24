@@ -1,6 +1,6 @@
 [
   {
-    "quantity": "volume_flow_rate",
+    "quantity": "outputs/volume_flow_rate/value",
     "unit": "m^3/s",
     "value": 0.00050537,
     "relative_tolerance": 0.015,
@@ -8,7 +8,7 @@
     "set": "known"
   },
   {
-    "quantity": "darcy_friction_reynolds_product",
+    "quantity": "outputs/darcy_friction_reynolds_product/value",
     "unit": "1",
     "value": 62.192225,
     "relative_tolerance": 0.015,

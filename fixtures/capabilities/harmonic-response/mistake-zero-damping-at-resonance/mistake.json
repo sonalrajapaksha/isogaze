@@ -1,0 +1,4 @@
+{
+  "mistake": "Undamped harmonic solve requested directly at natural frequency omega = omega_n (singular).",
+  "flagged_by": "refusal"
+}

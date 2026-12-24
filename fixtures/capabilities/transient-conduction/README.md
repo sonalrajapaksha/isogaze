@@ -1,0 +1,40 @@
+# Capability: `transient-conduction`
+
+Linear isotropic transient heat conduction ($\rho c_p \frac{\partial T}{\partial t} = \nabla \cdot (k \nabla T)$) in solids.
+
+## Declared valid range
+
+- **Physics:** Transient heat conduction with constant isotropic $k, \rho, c_p$ ($\alpha = k / (\rho c_p)$), uniform initial temperature, Dirichlet/Neumann/Robin boundary conditions.
+- **Fourier number:** $\text{Fo} = \alpha t / L^2 \in [0.005, 5.0]$.
+- **Biot number:** $\text{Bi} \in [10^{-4}, \infty)$.
+
+## Mesh and time-step study specification
+
+Refine spatial element size $h$ and time step $\Delta t$ across three levels ($h_0, h_0/2, h_0/4$; $\Delta t_0, \Delta t_0/2, \Delta t_0/4$).
+- Backward Euler: $O(\Delta t)$ in time, $O(h^2)$ in space.
+- Crank-Nicolson / generalized-alpha: $O(\Delta t^2)$ in time, $O(h^2)$ in space.
+
+## Seeded mistakes that checks must flag
+
+1. **Missing or wrong specific heat / density (thermal diffusivity off by $10^3$):** Transient time constant $\tau$ off by $10^3$; hand-formula Fourier number check must flag it.
+2. **Coarse time step violating early-time oscillation limit:** Single huge step $\Delta t \gg \Delta x^2 / (6\alpha)$ yields unphysical spatial undershoot/overshoot below $T_s$.
+3. **Energy storage imbalance:** Integrated boundary heat removed fails to match $\int \rho c_p (T_i - T(t))\,dV$.
+4. **Steady-state solver invoked on transient case:** Returns steady temperature instead of transient profile at $t$.
+
+## Known reference cases
+
+| Case | Shape | Material | Unit system | Quantities |
+| --- | --- | --- | --- | --- |
+| `lumped-capacitance-copper-sphere` | Small sphere | Copper | SI (m, W, K, s) | $T(300\text{ s})$, $T(900\text{ s})$ |
+| `slab-step-surface-temperature-steel` | Planar slab | Steel | SI (m, W, K, s) | Centerline $T(100\text{ s})$ |
+| `semi-infinite-concrete-wall-step` | Thick wall | Concrete | SI (m, W, K, s) | $T(0.05\text{ m}, 1800\text{ s})$, surface flux |
+| `slab-convective-cooling-aluminum` | Planar slab | Al 6061 | mm, W, K, s | Centerline & surface $T(20\text{ s})$ |
+| `solid-cylinder-step-surface-titanium` | Circular rod | Ti-6Al-4V | US customary -> SI | Centerline $T(60\text{ s})$ |
+
+## Declared kind
+
+- **Equations:** `linear-transient-heat-conduction`
+- **Step type:** `heat-transfer-transient`
+- **Element family:** `DC3D20`
+- **Mesh study case:** `slab-step-surface-temperature-steel` (`mesh-study.json`)
+- **Seeded mistake folders:** `mistake-zero-specific-heat`, `mistake-diffusivity-unit-mismatch`, `mistake-coarse-time-step-oscillation`

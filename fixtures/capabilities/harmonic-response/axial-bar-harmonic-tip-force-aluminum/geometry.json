@@ -1,0 +1,39 @@
+{
+  "capability": "harmonic-response",
+  "shape": "rectangular_prism",
+  "units": {
+    "length": "m",
+    "stress": "Pa",
+    "force": "N",
+    "frequency": "Hz",
+    "angle": "rad"
+  },
+  "dimensions": {
+    "length_m": 1.0,
+    "area_m2": 0.0004
+  },
+  "material": {
+    "name": "Aluminum 6061-T6",
+    "young_modulus_pa": 68900000000.0,
+    "density_kg_m3": 2700.0,
+    "structural_loss_factor": 0.04
+  },
+  "excitation": {
+    "region": "x_max",
+    "force_amplitude_n": 1000.0,
+    "frequency_hz": 800.0
+  },
+  "mesh_study": {
+    "axial_divisions": [
+      20,
+      40,
+      80
+    ],
+    "expected_order": 2
+  },
+  "kind": {
+    "equations": "linear-steady-state-harmonic-dynamics",
+    "step_type": "steady-state-dynamics",
+    "element_family": "C3D20"
+  }
+}
