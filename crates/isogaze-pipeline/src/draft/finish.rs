@@ -324,15 +324,18 @@ fn summary(request: &str, result: &Value, requirements: &[NamedRequirement]) -> 
         );
     }
     let check = &result["mesh"]["check"];
-    let percent = |key: &str| check[key].as_f64().map(|change| 100. * change);
-    if let (Some(displacement), Some(stress)) =
-        (percent("displacement_change"), percent("stress_change"))
-    {
-        let _ = writeln!(
-            text,
-            "The last finer mesh changed the largest displacement by {displacement:.1}% and the judged stress by {stress:.1}%. {}",
-            check["reason"].as_str().unwrap_or_default()
-        );
+    if let Some(changes) = check["comparison"]["change"].as_object() {
+        for (name, delta) in changes {
+            let estimate = check["comparison"]["remaining_error"][name]
+                .as_f64()
+                .map_or_else(|| "unavailable".into(), |x| format!("{:.3}%", 100. * x));
+            let _ = writeln!(
+                text,
+                "{name} changed by {:.3}%, estimated remaining error {estimate}.",
+                100. * delta.as_f64().unwrap_or_default()
+            );
+        }
+        let _ = writeln!(text, "{}", check["reason"].as_str().unwrap_or_default());
     }
     if let Some(why) = result["worst"]["why"].as_str() {
         text.push_str(why);

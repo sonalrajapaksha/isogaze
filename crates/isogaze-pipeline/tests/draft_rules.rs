@@ -216,7 +216,13 @@ fn a_single_solve_needs_a_mesh_check() {
 fn differing_stress_blocks_two_meshes() {
     let mut first = solved(4500, Value::Null);
     first["requirements"] = json!([{"id":"requirement-1", "quantity":"stress", "value":12.}]);
+    let site = json!({"at_mm":[0.,0.,0.],"size_mm":2.,"incident_cells":1});
+    first["mesh"]["local"] =
+        json!({"sites":{"stress":site,"displacement":site},"values":{"displacement":1.}});
     let mut second = first.clone();
+    for key in ["stress", "displacement"] {
+        second["mesh"]["local"]["sites"][key]["size_mm"] = json!(1.);
+    }
     second["mesh"]["cells"] = json!(7200);
     second["requirements"][0]["value"] = json!(13.);
     assert!(refusal(&[first, second]).contains("stress"));

@@ -129,7 +129,7 @@ pub(crate) fn write(setup: &SolidSetup, root: &Path) -> Result<&'static str, Sol
     Ok(SCRIPT)
 }
 
-fn tuple<const N: usize>(field: &Field, node: usize) -> [f64; N] {
+pub(crate) fn tuple<const N: usize>(field: &Field, node: usize) -> [f64; N] {
     std::array::from_fn(|component| {
         field
             .values
@@ -138,7 +138,7 @@ fn tuple<const N: usize>(field: &Field, node: usize) -> [f64; N] {
     })
 }
 
-fn axial_stress([xx, yy, zz, xy, yz, zx]: [f64; 6], [x, y, z]: Vector) -> f64 {
+pub(crate) fn axial_stress([xx, yy, zz, xy, yz, zx]: [f64; 6], [x, y, z]: Vector) -> f64 {
     xx * x * x + yy * y * y + zz * z * z + 2. * (xy * x * y + yz * y * z + zx * z * x)
 }
 

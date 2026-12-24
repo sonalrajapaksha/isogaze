@@ -945,7 +945,7 @@ fn requested_accuracy_solves_a_hole_and_a_reentrant_plate_on_successive_meshes()
         });
         project.edit("project.json", |manifest| {
             manifest["pipeline"]["accuracy"] =
-                json!({"relative_target":0.05,"max_cells":150000,"max_solves":3});
+                json!({"relative_target":0.05,"max_cells":150000,"max_solves":2});
         });
         let (output, launches) = project.attempt();
         assert!(
@@ -955,7 +955,25 @@ fn requested_accuracy_solves_a_hole_and_a_reentrant_plate_on_successive_meshes()
         );
         let summary: Value = serde_json::from_slice(&output.stdout).unwrap();
         let history = summary["accuracy"].as_array().unwrap();
-        assert!(history.len() >= 2 && history.len() <= 3);
+        assert_eq!(history.len(), 2);
+        let pair = &history[1]["comparison"];
+        for site in ["displacement", "outputs/tip_deflection/value"] {
+            let ratio = pair["ratios"][site].as_f64().unwrap();
+            let change = pair["change"][site].as_f64().unwrap();
+            if ratio > 1. {
+                let error = pair["remaining_error"][site].as_f64().unwrap();
+                assert!((error - change / (ratio - 1.)).abs() < 1e-10);
+            }
+            if ratio < 1.3 {
+                assert_eq!(history[1]["reached"], false);
+                assert!(
+                    history[1]["reason"]
+                        .as_str()
+                        .unwrap()
+                        .contains(&format!("{ratio:.4}"))
+                );
+            }
+        }
         assert_eq!(
             launches
                 .iter()

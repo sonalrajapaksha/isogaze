@@ -181,6 +181,13 @@ impl Pipeline {
     }
 
     pub fn require_solvable_contacts(&self, project: &PreviewProject) -> Result<(), SolveError> {
+        let model = crate::ProductModel::of_project(project)
+            .map_err(|error| SolveError::InvalidCase(error.to_string()))?;
+        if !model.entries.iter().any(|entry| {
+            entry.is_confirmed() && matches!(entry.content, crate::ProductContent::Contact(_))
+        }) {
+            return Ok(());
+        }
         let source = self.mesh_job()?;
         let geometry = self
             .mesh_request

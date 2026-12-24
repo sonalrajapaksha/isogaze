@@ -21,8 +21,8 @@ A review of Isogaze on the same day made the rules for a proposal stricter. The 
 
 | Product | State |
 | --- | --- |
-| Bracket | Iteration 17 qualifies against 16. Every judged result changed by less than 1% |
-| Enclosure | **Rejected p-0001** from iteration 9. The shape in iteration 8 passed a second mesh comparison. A new proposal is needed |
+| Bracket | Unqualified. Iterations 16 and 17 refined by only 1.086× at the stress peak |
+| Enclosure | **Rejected p-0001** from iteration 9. Iteration 8 remains unqualified after local measurement |
 | Pump | **Rejected p-0001** for missing pressure. Corrected p-0002 from iteration 11 of `pump_closed` has only one usable mesh and does not qualify |
 
 No engineer has approved any of them. The review decisions below apply to the recorded proposals. The original transcripts remain unchanged.
@@ -39,7 +39,17 @@ We used the original single-mesh modelling tool to run each setting separately. 
 | Pump | 5.3 | 14 | After a retry at 3.975 mm the minimum scaled Jacobian was 0.17226 |
 | Pump | 4.9 | 14 | After a retry at 3.675 mm the minimum scaled Jacobian was 0.13766 |
 
-For the enclosure, stress changed by 0.767%, displacement by 0.052% and mass by less than 0.001% relative to the mesh with more cells. The two meshes are close in cell count. This comparison passes the 5% rule and gives limited evidence about much finer meshes. For the pump, every retry missed the required scaled Jacobian of 0.2. The 23,810-cell solve remains the only usable result for the corrected shape.
+### Measured refinement review
+
+None of the three designs qualifies. The archives contain surface triangles and summary evidence. We regenerated volume meshes and solved at the recorded bracket and enclosure settings to recover the cells meeting the peaks. The linked records include node coordinates, incident tetrahedron corners and mesh digests. The local size is the edge of a regular tetrahedron of the same mean corner volume. Ratios run from the coarser displacement patch to the finer one. Every ratio must reach 1.3 before the error estimate can qualify the design.
+
+- [Bracket](bracket/local-review/measurements.json). The two solves reproduced 13,778 and 19,558 cells. Stress spacing fell from 1.114 to 1.025 mm (1.086×), displacement spacing from 2.989 to 2.491 mm (1.200×). The changes were 0.899% and 0.234%. First-order extrapolation estimates 10.41% and 1.17% remaining respectively, with too little separation for reliable inference. At 5.5 and 5.0 mm with 10 edges per turn the minimum scaled Jacobians were 0.15275 and 0.12888. Both settings failed before a solve.
+- [Enclosure](enclosure/local-review/measurements.json). The 6.2 mm setting reproduced 18,941 cells. The 6 mm replay produced 19,672 cells, so the original 18,553-cell result still has no measured comparison. Displacement spacing fell from 5.168 to 5.049 mm (1.024×), while stress spacing grew from 2.765 to 2.824 mm (0.979×). Displacement changed by 0.168% with an estimated 7.13% remaining. Stress changed by 0.626% with no fine estimate in this direction. At 9.5 mm with 8 edges per turn and 8.2 mm with 12 the minimum Jacobians were 0.05147 and 0.14266. Both exceeded the distortion limit as well.
+- [Pump](pump/local-review/measurements.json). Replaying the three retry sizes identified 19, 14 and 26 cells below 0.2. The file lists every failing cell by zero-based connectivity index, node numbers, centre in mm and Jacobian factors. The middle replay has 31,343 cells compared with 31,347 originally. Its indices apply only to the replay. The original 23,810-cell solve remains the only usable result for the corrected design.
+
+The worst pump cells at 3.750 and 3.675 mm were 13996 at (−6.004, 7.597, 8.571) and 15860 at (−7.519, −9.027, −6.974) mm. Both span the inlet annulus between radii 10 and 16 mm near the casing step. At 3.975 mm cell 101 at (5.533, −0.344, 55.226) mm has three corners along the 8 mm outlet bore and the fourth at the outer wall. The corner tetrahedra already score 0.1716, 0.1504 and 0.1739 respectively. Their curved midside nodes multiply those scores by 0.972, 0.915 and 0.991. The flat corner arrangement alone fails the limit in all three cases.
+
+One [normal draft edit](pump/local-review/0.json) rounded the inlet shoulder by 2.5 mm with the [corrected load case](pump/local-review/draft.json). The retry at 4.8 mm and 14 edges per turn produced 30,882 cells. Its worst cell moved to (−17.749, 13.144, 6.056) mm on the inlet sleeve and scored 0.15719. The draft stopped before solving.
 
 ## Bracket
 
@@ -60,7 +70,7 @@ The request asks for the lightest bracket that holds 50 kg.
 | 18 | Rib 3 mm, plate 4.6 mm, arm narrower | 4 mm | 86.8 MPa | 0.277 mm | 76.7 g |
 | 20 | The same shape as 18 | 3.6 mm | 95.3 MPa | 0.277 mm | 76.7 g |
 
-Iteration 12 met every requirement on its mesh, but the same shape failed on a finer one. The stress at the end of the rib rose by 17%, and the sag by 0.5%. After that, a shape had to hold on two meshes. Iteration 18 did not. **Iteration 17 is the proposal.** It is the lightest shape that this run found and checked, and not a proven minimum.
+Iteration 12 met every requirement on its mesh, but the same shape failed on a finer one. The stress at the end of the rib rose by 17%, and the sag by 0.5%. After that, a shape had to hold on two meshes. Iteration 18 did not. Iteration 17 was proposed under the earlier rule. It lacks the required local refinement.
 
 The slope in iteration 15 was a wrong idea. The end of the rib took the load closer to the hole, and the stress rose. In iteration 16 a thicker arm spreads the load, and the highest stress lies in the smooth rounding at the plate. The end of the rib still has a sharp inner edge under the arm. An engineer should look at it before the part is made.
 
@@ -72,7 +82,7 @@ Iterations 0 and 1 failed on a feature name with a hyphen, 3 and 6 on distorted 
 
 ## Enclosure
 
-An assembly of a base, a lid, a fan and a board, joined by mates. **Rejected p-0001** from iteration 9. Its requested finer solve with 30,906 cells ran out of memory. Iteration 8 has the same part and 18,553 cells. Its values below now have a second mesh for comparison.
+An assembly of a base, a lid, a fan and a board, joined by mates. **Rejected p-0001** from iteration 9. Its requested finer solve with 30,906 cells ran out of memory. Iteration 8 has the same part and 18,553 cells. The values below are single-mesh results.
 
 | Quantity | Result | Allowed |
 | --- | ---: | ---: |

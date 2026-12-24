@@ -60,8 +60,76 @@ impl Pipeline {
             digest = Some(mesh.provenance.geometry_sha256.clone());
             let size = mesh.provenance.request.maximum_size_m;
             let cells = mesh.mesh.cells().len() as u64;
-            let decision =
-                study.observe(&run.result, size, cells, self.accuracy_geometry.as_ref())?;
+            let mut local = None;
+            if let crate::Evidence::Cantilever {
+                tip_displacement_m,
+                root_stress_pa,
+                ..
+            } = &run.result.solution.evidence
+            {
+                let crate::prepared::Setup::Solid(solid) = trial.prepare(store, token)?.setup
+                else {
+                    return Err(SolveError::InvalidMesh(
+                        "Missing cantilever probe and root".into(),
+                    ));
+                };
+                let data = &run.result.solution.dataset;
+                let mut sample = crate::MeshSampling::displacement(data, tip_displacement_m.abs())?;
+                sample.add(
+                    "tip",
+                    data,
+                    &solid.probe.keys().copied().collect(),
+                    *tip_displacement_m,
+                )?;
+                let field = crate::calculix::point_field(data, "stress_pa", 6)?;
+                let stress = |n| {
+                    crate::calculix::axial_stress(crate::calculix::tuple(field, n), solid.axis)
+                        .abs()
+                };
+                let root = solid
+                    .constrained_nodes()
+                    .into_keys()
+                    .max_by(|&a, &b| stress(a).total_cmp(&stress(b)))
+                    .ok_or_else(|| SolveError::InvalidMesh("Missing root stress patch".into()))?;
+                sample.add("root_stress", data, &[root].into(), *root_stress_pa)?;
+                local = Some(sample);
+            }
+            if let (CaseDocument::General(case), crate::Evidence::General(evidence)) =
+                (&self.case, &run.result.solution.evidence)
+                && let crate::AnalysisEvidence::Static(step) = &evidence.details
+            {
+                let data = &run.result.solution.dataset;
+                let mut sample =
+                    crate::MeshSampling::displacement(data, step.maximum_displacement_m)?;
+                if !evidence.outputs.is_empty() {
+                    let path = store
+                        .directory(StageName::Mesh)
+                        .join(EXPORT)
+                        .join("mesh.inp");
+                    let model = crate::solid_analysis::SolidModel::new(
+                        case,
+                        crate::solid_mesh::SolidMesh::read(&path, token)?,
+                    );
+                    for (key, result) in &evidence.outputs {
+                        let name = format!("outputs/{key}/value");
+                        let nodes = crate::local_refinement::output_nodes(
+                            &model,
+                            &name,
+                            data,
+                            result.value,
+                        )?;
+                        sample.add(&name, data, &nodes, result.value)?;
+                    }
+                }
+                local = Some(sample);
+            }
+            let decision = study.observe_local(
+                &run.result,
+                size,
+                cells,
+                self.accuracy_geometry.as_ref(),
+                local.as_ref(),
+            )?;
             trial.trial_size_m = decision.next_size_m;
             decisions.push(decision);
             meshing = meshing.saturating_add(run.mesher_wall_ms);
