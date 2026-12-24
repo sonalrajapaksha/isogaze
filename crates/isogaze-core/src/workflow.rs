@@ -1,7 +1,7 @@
 //! Unified Phase 03 open -> slice -> plot -> probe/history workflow engine shared by the
 //! desktop UI and headless CLI so both execute identical typed graphs and produce exact parity.
 
-use std::fs::{self, Metadata};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -324,7 +324,7 @@ struct FileVersion {
     length: u64,
     modified: Option<SystemTime>,
     created: Option<SystemTime>,
-    identity: [i64; 4],
+    identity: Option<[u64; 4]>,
 }
 
 impl FileVersion {
@@ -335,25 +335,33 @@ impl FileVersion {
             length: metadata.len(),
             modified: metadata.modified().ok(),
             created: metadata.created().ok(),
-            identity: file_identity(&metadata),
+            identity: file_identity(path),
         })
     }
 }
 
 #[cfg(unix)]
-fn file_identity(metadata: &Metadata) -> [i64; 4] {
+fn file_identity(path: &Path) -> Option<[u64; 4]> {
     use std::os::unix::fs::MetadataExt;
-    [
-        metadata.dev().cast_signed(),
-        metadata.ino().cast_signed(),
-        metadata.ctime(),
-        metadata.ctime_nsec(),
-    ]
+    let metadata = fs::metadata(path).ok()?;
+    Some([
+        metadata.dev(),
+        metadata.ino(),
+        metadata.ctime().cast_unsigned(),
+        metadata.ctime_nsec().cast_unsigned(),
+    ])
 }
 
-#[cfg(not(unix))]
-fn file_identity(_: &Metadata) -> [i64; 4] {
-    [0; 4]
+#[cfg(windows)]
+fn file_identity(path: &Path) -> Option<[u64; 4]> {
+    let file = fs::File::open(path).ok()?;
+    let information = winapi_util::file::information(&file).ok()?;
+    Some([
+        information.volume_serial_number(),
+        information.file_index(),
+        information.last_write_time().unwrap_or_default(),
+        information.file_size(),
+    ])
 }
 
 fn file_versions(path: &Path, kind: SourceKind) -> Vec<Option<FileVersion>> {

@@ -4023,10 +4023,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let proj_path = dir.join("beam.isogaze.json");
-        let cube = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../fixtures/phase-02/f-cube.vtu")
-            .canonicalize()
-            .unwrap();
+        let cube = dir.join("f-cube.vtu");
+        std::fs::copy(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu"),
+            &cube,
+        )
+        .unwrap();
         let project = isogaze_core::workflow::default_project_for_source(
             &isogaze_core::workflow::open_source(&cube).unwrap(),
             &proj_path,
@@ -4319,10 +4321,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
-        let cube = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../fixtures/phase-02/f-cube.vtu")
-            .canonicalize()
-            .unwrap();
+        let cube = dir.join("f-cube.vtu");
+        std::fs::copy(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu"),
+            &cube,
+        )
+        .unwrap();
         let proj_path = dir.join("plain.isogaze.json");
         let project = isogaze_core::workflow::default_project_for_source(
             &isogaze_core::workflow::open_source(&cube).unwrap(),

@@ -776,8 +776,12 @@ mod tests {
     fn project(memory_bytes: u64, disk_bytes: u64) -> (tempfile::TempDir, ScopedProject) {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("project.json");
-        let source =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu");
+        let source = directory.path().join("f-cube.vtu");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu"),
+            &source,
+        )
+        .unwrap();
         let project = default_project_for_source(&open_source(&source).unwrap(), &path).unwrap();
         let mut scope = AgentScope::default();
         scope.budget.memory_bytes = memory_bytes;
@@ -805,7 +809,12 @@ mod tests {
         let document = include_str!("../../../docs/agent/interface.md");
         let documented = |key: &str| -> u64 {
             let (_, value) = document.split_once(&format!("\"{key}\": ")).unwrap();
-            value.split([',', '\n']).next().unwrap().parse().unwrap()
+            value
+                .split([',', '\r', '\n'])
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap()
         };
         let (memory, disk) = (documented("memory_bytes"), documented("disk_bytes"));
         assert_eq!(documented("concurrent_processes"), 2);
