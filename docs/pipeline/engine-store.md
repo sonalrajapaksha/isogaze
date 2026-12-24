@@ -83,3 +83,14 @@ The fluid route accepts one uniform inlet, one opposite pressure outlet and line
 
 
 The Linux Arm64 OpenFOAM receipt also ran the [120 × 32 pipe](../../fixtures/phase12/engine-comparison/pipe-refined.json) through the verified project runtime. The pressure loss was 0.32371317 Pa against 0.32000000 Pa at the 3% limit. The duct project now pins the OpenFOAM bootstrap receipt before switching to Elmer. Both program trees are verified on copy and mounted read-only at `/engine` in the pinned image. The input and writable solver directories retain their existing quotas. The release image still supplies the operating system and toolchain dependencies.
+
+## Overnight Linux library rebuild
+
+The Linux source recipe runs the full OpenFOAM 2412 `src/Allwmake` library list and builds the selected solver and inspection programs. The pinned Arm64 image provides the compiler. Disable the bootstrap environment before launching the full route.
+
+```sh
+unset ISOGAZE_OPENFOAM_ABI_BASE
+nice -n 10 python3 tools/engine_store.py rebuild openfoam-2412 --container opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483
+```
+
+The build container denies networking, limits the job to two cores and runs the recipe at niceness 10. The host preflight at 21:49 NZDT on 24 December showed 14.96 GiB available after cleaning this worktree’s debug output. The build needs at least 23 GiB free to allow 8 GiB for scratch space and retain 15 GiB. The 23:00 guard checks free space again. A full Linux library receipt is pending. The macOS bundle and Windows execution remain untested.
