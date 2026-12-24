@@ -19,7 +19,7 @@ use isogaze_core::{
     resources::Resources,
 };
 use isogaze_pipeline::{
-    DISK_BYTES, MEMORY_BYTES, PipelineDocument, ProposalStore, SolveLimits, StageStore,
+    DISK_BYTES, Docker, MEMORY_BYTES, PipelineDocument, ProposalStore, SolveLimits, StageStore,
 };
 use isogaze_verify::ReportError;
 use serde::{Deserialize, Serialize};
@@ -173,6 +173,25 @@ impl ScopedProject {
         }))
     }
 
+    pub(crate) fn solve_host(
+        &self,
+        budget: Resources,
+        token: &CancellationToken,
+    ) -> Result<Resources, ToolError> {
+        let now = self.budget()?.limits();
+        let mut host = Resources {
+            memory: budget.memory.min(now.memory.max(2 * MEMORY_BYTES)),
+            disk: budget.disk.min(now.disk.max(DISK_BYTES)),
+            shared: budget.shared,
+        };
+        if host.memory > 2 * MEMORY_BYTES
+            && let Ok(docker) = Docker::local().and_then(|docker| docker.memory_bytes(token))
+        {
+            host.memory = host.memory.min(docker.saturating_add(MEMORY_BYTES));
+        }
+        Ok(host)
+    }
+
     pub(crate) fn wall_time(&self) -> Duration {
         Duration::from_millis(self.scope.budget.wall_time_ms)
     }
@@ -210,8 +229,7 @@ impl ScopedProject {
                 "The agent scope permits no solver process",
             ));
         }
-        let share =
-            |total: u64, one_solve: u64| (total / processes).clamp(total.min(one_solve), one_solve);
+        let share = |total: u64, one_solve: u64| (total / processes).max(total.min(one_solve));
         let memory = share(budget.memory_bytes.min(limits.memory), 2 * MEMORY_BYTES);
         let disk = share(budget.disk_bytes.min(limits.disk), DISK_BYTES);
         let memory_bytes = NonZeroU64::new(memory.saturating_sub(MEMORY_BYTES)).ok_or_else(|| {
@@ -802,5 +820,29 @@ mod tests {
         assert!(budget.reserve(limits.resources(1), "second").is_err());
         drop(first);
         budget.reserve(limits.resources(1), "second").unwrap();
+    }
+
+    #[test]
+    fn two_solves_share_the_smaller_of_scope_and_host() {
+        for (scope, host, shared) in [
+            (
+                resources(8 * GIB, 2 * GIB),
+                resources(16 * GIB, 8 * GIB),
+                resources(8 * GIB, 2 * GIB),
+            ),
+            (
+                resources(64 * GIB, 64 * GIB),
+                resources(4 * GIB, GIB),
+                resources(4 * GIB, GIB),
+            ),
+        ] {
+            let (_directory, project) = project(scope.memory, scope.disk);
+            let limits = project.solve_limits(None, host).unwrap();
+            assert_eq!(limits.memory_bytes.get(), shared.memory / 2 - MEMORY_BYTES);
+            assert_eq!(limits.disk_bytes.get(), shared.disk / 2);
+            let budget = ProductBudgets::with_limits(shared);
+            let _first = budget.reserve(limits.resources(1), "first").unwrap();
+            let _second = budget.reserve(limits.resources(1), "second").unwrap();
+        }
     }
 }
