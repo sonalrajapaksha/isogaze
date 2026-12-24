@@ -117,3 +117,13 @@ The openings must be flat. The place of a leak comes from a coarse mesh of the s
 ## Evidence
 
 `cargo run -p isogaze-pipeline --example region_changes -- <folder>` checks a folder of seeded design changes. Each change has `before.json`, `after.json` and `change.json` with the regions and the true faces, which are known from how the change was made. One wrong match fails the check. A refusal does not. `--no-origins` runs the same changes without feature history.
+
+| Check, 2026-12-25 | Kept correctly | Refused | Wrong |
+| --- | --- | --- | --- |
+| 67 visible seeded changes of a bracket, 201 regions, with feature history where the case has it | 189 | 12, all of them really gone | 0 |
+| The same changes without feature history | 189 | 12, all of them really gone | 0 |
+| 10,000 random changes of a plate, 79,289 regions | 71,620 | 7,669 | 0 |
+
+The seeded changes cover one bracket with three named regions, whose length, width, web height and bore radius change. The random changes are in the unit test. They move, resize, add and remove holes, cut slots, and change the size of the plate. An earlier version made 10 wrong matches in 3,000 of these random changes, all of them with holes that traded sizes or a slot under a changed thickness. The rules above now refuse those cases.
+
+`tests/regions.rs` measures known contacts, closes and meshes a housing, finds a leak within 2 mm, and solves a cantilever that became 10% longer with its load and support found again.
