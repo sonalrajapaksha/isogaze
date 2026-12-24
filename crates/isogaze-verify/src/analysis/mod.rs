@@ -1,3 +1,4 @@
+pub mod flow;
 mod shared;
 pub mod statics;
 
@@ -21,6 +22,13 @@ impl Capability {
     pub const fn own_checks(self) -> &'static [&'static str] {
         match self {
             Self::LinearStaticSolid => &["statics.force-balance", "statics.small-displacement"],
+            Self::LaminarFlowGeneral => {
+                &["analysis.flow-mass-balance", "analysis.flow-convergence"]
+            }
+            Self::NaturalConvection => &[
+                "analysis.convection-heat-balance",
+                "analysis.convection-convergence",
+            ],
             _ => &[],
         }
     }

@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "outputs/east/value",
+    "unit": "m\u00b3/s",
+    "set": "known",
+    "value": 5e-07,
+    "relative_tolerance": 0.005,
+    "source": "Conservation and reflection symmetry of the four-port cross."
+  },
+  {
+    "quantity": "outputs/west/value",
+    "unit": "m\u00b3/s",
+    "set": "known",
+    "value": 5e-07,
+    "relative_tolerance": 0.005,
+    "source": "Conservation and reflection symmetry of the four-port cross."
+  }
+]

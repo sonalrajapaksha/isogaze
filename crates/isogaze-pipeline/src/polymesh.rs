@@ -75,7 +75,7 @@ impl PolyMesh {
                 parser.list(|parser| {
                     let name = RegionName::new("boundary", parser.next()?)?;
                     let (mut count, mut start) = (None, None);
-                    parser.dictionary(|parser, key| {
+                    parser.dictionary(false, |parser, key| {
                         match key {
                             "nFaces" => count = Some(parser.number::<usize>()?),
                             "startFace" => start = Some(parser.number::<usize>()?),
@@ -101,7 +101,7 @@ impl PolyMesh {
             parser.list(|parser| {
                 let name = RegionName::new("cellZones", parser.next()?)?;
                 let mut cells = None;
-                parser.dictionary(|parser, key| {
+                parser.dictionary(false, |parser, key| {
                     if key == "cellLabels" {
                         if parser.peek() == Some("List<label>") {
                             parser.next()?;
@@ -421,7 +421,7 @@ impl<'a, 'b> Parser<'a, 'b> {
         parser.skip_blank()?;
         parser.expect("FoamFile")?;
         let (mut ascii, mut class) = (false, false);
-        parser.dictionary(|parser, key| {
+        parser.dictionary(file == "cellZones", |parser, key| {
             match key {
                 "format" => ascii = parser.peek() == Some("ascii"),
                 "class" => class = parser.peek().is_some_and(|found| classes.contains(&found)),
@@ -582,6 +582,7 @@ impl<'a, 'b> Parser<'a, 'b> {
 
     fn dictionary(
         &mut self,
+        read_zone_metadata: bool,
         mut entry: impl FnMut(&mut Self, &str) -> Result<(), CaseError>,
     ) -> Result<(), CaseError> {
         self.expect("{")?;
@@ -589,6 +590,14 @@ impl<'a, 'b> Parser<'a, 'b> {
             let key = self.next()?;
             if key == "}" {
                 return Ok(());
+            }
+            if read_zone_metadata && key == "meta" {
+                self.expect("{")?;
+                self.expect("names")?;
+                self.list(|parser| RegionName::new("cell zone metadata", parser.next()?))?;
+                self.expect(";")?;
+                self.expect("}")?;
+                continue;
             }
             entry(self, key)?;
             loop {

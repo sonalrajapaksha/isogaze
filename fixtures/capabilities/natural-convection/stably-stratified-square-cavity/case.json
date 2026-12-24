@@ -1,0 +1,103 @@
+{
+  "version": 3,
+  "intent": "Check the linear steady conductive profile in a square cavity heated from above.",
+  "materials": [
+    {
+      "name": "model-fluid",
+      "density_kg_m3": 1.2,
+      "fluid": {
+        "kinematic_viscosity_m2_s": 1.5e-05,
+        "prandtl_number": 0.71,
+        "volume_expansion_per_k": 0.0033333333333333335
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "domain",
+      "regions": [
+        "fluid"
+      ],
+      "material": "model-fluid"
+    }
+  ],
+  "steps": [
+    {
+      "name": "run",
+      "analysis": "natural_convection",
+      "gravity_m_s2": [
+        9.81,
+        0,
+        0
+      ],
+      "reference_temperature_k": 300,
+      "conditions": [
+        {
+          "region": "hot",
+          "condition": "no_slip_wall"
+        },
+        {
+          "region": "cold",
+          "condition": "no_slip_wall"
+        },
+        {
+          "region": "insulated",
+          "condition": "no_slip_wall"
+        },
+        {
+          "region": "front",
+          "condition": "slip_wall"
+        },
+        {
+          "region": "back",
+          "condition": "slip_wall"
+        },
+        {
+          "region": "insulated",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "front",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "back",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "hot",
+          "condition": "temperature",
+          "temperature_k": 302
+        },
+        {
+          "region": "cold",
+          "condition": "temperature",
+          "temperature_k": 298
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "mean_nusselt_number",
+      "quantity": "nusselt_number",
+      "region": "hot",
+      "length_m": 0.05,
+      "temperature_difference_k": 4,
+      "relative_accuracy": 0.02,
+      "expected": {
+        "value": 1,
+        "relative_tolerance": 0.01,
+        "source": "One-dimensional exact Fourier conduction in a stably stratified closed cavity."
+      }
+    }
+  ],
+  "engine": {
+    "open_foam": {
+      "iterations": 1000,
+      "non_orthogonal_correctors": 1,
+      "pressure_relaxation": 0.3,
+      "velocity_relaxation": 0.7
+    }
+  }
+}

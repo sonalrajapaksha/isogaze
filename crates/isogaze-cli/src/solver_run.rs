@@ -4,7 +4,8 @@ use crate::{
 };
 use isogaze_core::{journal::ManifestUpdate, project::PreviewProject, project_lock::ProjectLock};
 use isogaze_pipeline::{
-    CaseDocument, Continuation, Docker, PipelineDocument, PreparedCase, Progress, SolveGrant,
+    CaseDocument, Continuation, Docker, EngineDigest, PipelineDocument, PreparedCase, Progress,
+    SolveGrant,
 };
 use std::{
     env,
@@ -25,12 +26,16 @@ pub(crate) fn solve(args: &[String]) -> Result<(), CliError> {
     let mut memory_bytes = None;
     let mut disk_bytes = None;
     let mut estimate_from = None;
+    let mut engine = None;
     let mut continuation = Continuation::default();
     for option in options.chunks(2) {
         match option {
             [flag, path] if flag == "--out" && output.is_none() => output = Some(path),
             [flag, path] if flag == "--project" && project.is_none() => project = Some(path),
             [flag, path] if flag == "--mesh" && mesh.is_none() => mesh = Some(Path::new(path)),
+            [flag, digest] if flag == "--engine-sha256" && engine.is_none() => {
+                engine = Some(EngineDigest::new(digest.clone()).map_err(CliError::from_case)?);
+            }
             [flag, path] if flag == "--checkpoint" && continuation.save.is_none() => {
                 continuation.save = Some(Path::new(path));
             }
@@ -91,9 +96,15 @@ pub(crate) fn solve(args: &[String]) -> Result<(), CliError> {
     }
     .limits(
         wall_time
-            .or(configured.map(|entry| entry.wall_time_s))
+            .or(configured.as_ref().map(|entry| entry.wall_time_s))
             .unwrap_or_default(),
     );
+    let engine = engine.or_else(|| configured.and_then(|entry| entry.engine_sha256));
+    if engine.is_some() && continuation.active() {
+        return Err(CliError::invalid(
+            "checkpoint and resume require a Docker solver route",
+        ));
+    }
     let staging_root = match continuation.save {
         Some(path) => path
             .parent()
@@ -126,6 +137,17 @@ pub(crate) fn solve(args: &[String]) -> Result<(), CliError> {
         estimate_from.filter(|_| !continuation.active()),
     ));
     let run = || {
+        if let Some(engine) = &engine {
+            return Docker::solve_from_store(
+                engine,
+                &stage,
+                &admitted,
+                &staging_root,
+                limits,
+                &token,
+                |_| {},
+            );
+        }
         Docker::local()?.solve_continuing(
             &stage,
             &admitted,
