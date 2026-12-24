@@ -171,9 +171,11 @@ The first two read files only. The last one starts containers.
 | 67 visible seeded changes of a bracket, 201 regions, with feature history where the case has it | 189 | 12, all of them really gone | 0 |
 | The same changes without feature history | 189 | 12, all of them really gone | 0 |
 | 60 visible wide changes, 646 regions, without feature history, first run | 602 | 44, of which 11 are really gone | 0 |
+| 33 hidden seeded changes of the bracket, 99 regions | 91 | 8, all of them really gone | 0 |
+| 30 hidden wide changes, 311 regions, without feature history | 290 | 21, of which 5 are really gone | 0 |
 | 10,000 random changes of a plate, 79,289 regions | 71,620 | 7,669 | 0 |
 
-The wide changes cover an enclosure, a pump and two imported STEP files, with splits, merges, moved, resized, added and removed holes, and parts turned as a whole. Their truth was committed as checksums before the first run, and the matcher was not changed after it. 30 more changes were set aside and never run. [How they were made](../../fixtures/phase13/regions/README.md#wide-changes)
+The wide changes cover an enclosure, a pump and two imported STEP files, with splits, merges, moved, resized, added and removed holes, and parts turned as a whole. Their truth was committed as checksums before the first run, and the matcher was not changed after it. 30 more wide changes were set aside, and the coordinator ran them after the matcher was finished. [How they were made](../../fixtures/phase13/regions/README.md#wide-changes)
 
 33 of the 44 refusals had a true match that an engineer must choose. Most come from four causes:
 
