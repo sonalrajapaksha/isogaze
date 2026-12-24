@@ -199,6 +199,7 @@ pub(super) fn mesh_request(
         geometry: "shape.step".into(),
         solver: Solver::Calculix,
         maximum_size_m: size_m,
+        region_sizes_m: Default::default(),
         selection_tolerance_m: 1e-6,
         boundaries,
         volumes,
