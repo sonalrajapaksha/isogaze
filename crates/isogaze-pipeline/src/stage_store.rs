@@ -84,7 +84,7 @@ impl StageName {
         match self {
             Self::Geometry => 1,
             Self::Mesh => 3,
-            Self::Case => 5,
+            Self::Case => 6,
             Self::Solve => 4,
             Self::Verify => 10,
         }
@@ -917,6 +917,13 @@ mod tests {
             assert!(StageStore::open(&path).is_err(), "{foreign}");
             assert!(path.join(foreign).is_file() && path.join("staged-kept").is_dir());
         }
+    }
+
+    #[test]
+    fn cached_case_without_engine_selection_is_invalid() {
+        let legacy = StageSignature::at_revision(StageName::Case, 5, &[], &[b"duct"]);
+        let current = StageSignature::new(StageName::Case, &[], &[b"duct"]);
+        assert_ne!(current, legacy);
     }
 
     #[test]
