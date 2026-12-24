@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "max_centerline_temperature",
+    "unit": "K",
+    "value": 322.39521,
+    "relative_tolerance": 0.005,
+    "source": "Exact 1D Poisson conduction with uniform generation",
+    "set": "known"
+  },
+  {
+    "quantity": "surface_heat_flux",
+    "unit": "W/m^2",
+    "value": 20000.0,
+    "relative_tolerance": 0.005,
+    "source": "Exact global energy balance",
+    "set": "known"
+  }
+]

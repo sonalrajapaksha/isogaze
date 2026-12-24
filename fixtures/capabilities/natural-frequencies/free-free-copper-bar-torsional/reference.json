@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "torsional_natural_frequency_mode_1",
+    "unit": "Hz",
+    "value": 2896.786966,
+    "relative_tolerance": 0.01,
+    "source": "Exact 1D torsional wave equation, free-free circular shaft",
+    "set": "known"
+  },
+  {
+    "quantity": "torsional_natural_frequency_mode_2",
+    "unit": "Hz",
+    "value": 5793.573932,
+    "relative_tolerance": 0.01,
+    "source": "Exact 1D torsional wave equation, free-free circular shaft",
+    "set": "known"
+  }
+]
