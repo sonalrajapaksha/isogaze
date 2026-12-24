@@ -1,6 +1,6 @@
 # Capability registry
 
-[Evidence rules](../product/full-platform/evidence.md) · [Capability matrix](../product/full-platform/capability-matrix.md) · [Connectors](connectors.md) · [Product model](product-model.md)
+[Evidence rules](../product/full-platform/evidence.md) · [Capability matrix](../product/full-platform/capability-matrix.md) · [Connectors](connectors.md) · [Case architecture](../product/full-platform/architecture.md#2-case-model-free-of-any-engine)
 
 The registry says how well each kind of analysis is proven. Nobody types a level. The level follows from stored evidence, and the evidence comes from running reference cases.
 

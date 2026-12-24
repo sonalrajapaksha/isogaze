@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "outputs/axial_natural_frequency_mode_1/value",
+    "unit": "Hz",
+    "value": 4742.244644,
+    "relative_tolerance": 0.01,
+    "source": "Exact 1D longitudinal wave equation, free-free bar",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/axial_natural_frequency_mode_2/value",
+    "unit": "Hz",
+    "value": 9484.489288,
+    "relative_tolerance": 0.01,
+    "source": "Exact 1D longitudinal wave equation, free-free bar",
+    "set": "known"
+  }
+]

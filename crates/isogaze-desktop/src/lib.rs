@@ -38,3 +38,5 @@ pub use hooks::{
     DesktopHooks, ExportRequest, HookAction, HookCapabilities, HookContext, NoopHooks,
 };
 pub use workflow_bridge::CoreWorkflowHooks;
+
+mod solve_resources;
