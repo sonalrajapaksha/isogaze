@@ -260,6 +260,13 @@ impl AgentState {
             .is_some_and(|draft| matches!(draft.progress(), Progress::Waiting | Progress::Working))
     }
 
+    pub fn regions(&self) -> Vec<String> {
+        self.current()
+            .and_then(|draft| draft.iterations.last())
+            .map(|last| last.part.regions.clone())
+            .unwrap_or_default()
+    }
+
     pub fn sketch(&self) -> Option<Sketch> {
         self.current()?.iterations.last()?.part.sketch.clone()
     }

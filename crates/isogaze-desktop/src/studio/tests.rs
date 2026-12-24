@@ -160,9 +160,11 @@ fn frame(
         events,
         ..Default::default()
     };
-    ctx.run_ui(raw, |ui| {
+    let mut output = ctx.run_ui(raw, |ui| {
         egui::CentralPanel::default().show(ui, |ui| show(ui));
-    })
+    });
+    output.textures_delta.clear();
+    output
 }
 
 #[test]
@@ -213,10 +215,10 @@ fn measures_are_in_the_unit_of_the_file() {
 fn a_click_picks_the_face_or_edge_in_front_and_not_one_behind_it() {
     let model = block();
     let ctx = egui::Context::default();
-    ctx.set_style(Theme::Light.style(&FontSet::default()));
+    ctx.set_global_style(Theme::Light.style(&FontSet::default()));
     let mut view = CadView::default();
     view.camera.fit(&model);
-    let mut click = |view: &mut CadView, at: egui::Pos2| {
+    let click = |view: &mut CadView, at: egui::Pos2| {
         let press = |pressed| egui::Event::PointerButton {
             pos: at,
             button: egui::PointerButton::Primary,
@@ -234,7 +236,7 @@ fn a_click_picks_the_face_or_edge_in_front_and_not_one_behind_it() {
                     model: &model,
                     marks: Marks::default(),
                     notice: None,
-                    background: ViewportBackground::Auto,
+                    background: ViewportBackground::Automatic,
                 };
                 if let Some(ViewAction::Pick { item, .. }) = view.ui(ui, "test", &shown) {
                     picked = Some(item);
@@ -347,14 +349,14 @@ fn every_tab_draws_in_both_themes() {
     drafts::create(&project, "A lighter bracket").unwrap();
     for theme in [Theme::Light, Theme::Dark] {
         let ctx = egui::Context::default();
-        ctx.set_style(theme.style(&FontSet::default()));
+        ctx.set_global_style(theme.style(&FontSet::default()));
         let mut studio = StudioState::default();
         studio.show_model(block());
         studio.picked = vec![Picked::Face(face("face-1"))];
         for (tab, _) in StudioTab::ALL {
             studio.tab = tab;
             let output = frame(&ctx, Vec::new(), |ui| {
-                studio.ui(ui, ViewportBackground::Auto, Some(&project));
+                studio.ui(ui, ViewportBackground::Automatic, Some(&project));
             });
             assert!(!output.shapes.is_empty());
         }

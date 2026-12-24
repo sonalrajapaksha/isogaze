@@ -1,5 +1,5 @@
 use eframe::egui::{self, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, pos2, vec2};
-use isogaze_pipeline::sketch::{Constraint, Curve, Operation, Sketch};
+use isogaze_pipeline::sketch::{Constraint, Curve, Operation, Plane, Sketch};
 use isogaze_pipeline::sketch_solver::{
     SketchError, Solved, check_profile, circle_through, points_of, solve,
 };
@@ -66,6 +66,7 @@ pub struct SketchEditor {
 impl Default for SketchEditor {
     fn default() -> Self {
         Self::new(Sketch {
+            plane: Plane::Xy,
             points_mm: Vec::new(),
             curves: Vec::new(),
             constraints: Vec::new(),
@@ -108,6 +109,7 @@ impl SketchEditor {
     pub fn undo(&mut self) {
         if let Some(sketch) = self.undo.pop() {
             self.sketch = sketch;
+            self.pending.clear();
             self.selected.clear();
             self.settle();
         }
@@ -280,9 +282,23 @@ impl SketchEditor {
         }
     }
 
-    pub fn controls(&mut self, ui: &mut egui::Ui) {
+    pub fn controls(&mut self, ui: &mut egui::Ui, regions: &[String]) {
         let palette = Palette::for_ui(ui);
         heading(ui, "Sketch");
+        let planes = [Plane::Xy, Plane::Xz, Plane::Yz]
+            .into_iter()
+            .chain(regions.iter().cloned().map(Plane::Region));
+        let combo = egui::ComboBox::from_label("Plane")
+            .selected_text(plane_name(&self.sketch.plane))
+            .show_ui(ui, |ui| {
+                for plane in planes {
+                    let name = plane_name(&plane);
+                    ui.selectable_value(&mut self.sketch.plane, plane, name);
+                }
+            });
+        combo.response.on_hover_text(
+            "The regions of the draft are listed here. A region must be one flat face.",
+        );
         match &self.solved {
             Err(error) => status(ui, Icon::Error, palette.fault, &error.to_string()),
             Ok(_) if self.sketch.points_mm.is_empty() => {
@@ -797,6 +813,15 @@ impl SketchEditor {
         for point in &self.pending {
             painter.circle_filled(to_screen(*point), 4., palette.accent);
         }
+    }
+}
+
+fn plane_name(plane: &Plane) -> String {
+    match plane {
+        Plane::Xy => "XY".into(),
+        Plane::Xz => "XZ".into(),
+        Plane::Yz => "YZ".into(),
+        Plane::Region(name) => format!("Face of region {name}"),
     }
 }
 

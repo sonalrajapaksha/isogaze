@@ -346,6 +346,7 @@ mod tests {
 
     fn rectangle() -> Sketch {
         Sketch {
+            plane: Default::default(),
             points_mm: vec![[0., 0.], [19., 1.], [21., 11.], [-1., 9.]],
             curves: vec![
                 Curve::Line([0, 1]),
@@ -417,6 +418,7 @@ mod tests {
     #[test]
     fn the_bulge_of_an_arc_counts_when_it_crosses_the_axis() {
         let sketch = Sketch {
+            plane: Default::default(),
             points_mm: vec![[1., 0.], [-1., 1.], [1., 2.]],
             curves: vec![Curve::Arc([0, 1, 2]), Curve::Line([2, 0])],
             constraints: vec![],

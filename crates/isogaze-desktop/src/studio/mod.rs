@@ -340,7 +340,8 @@ impl StudioState {
                     },
                     (StudioTab::Parameters, _) => self.agent.parameters_ui(ui),
                     (StudioTab::Sketch, _) => {
-                        self.sketch.controls(ui);
+                        let regions = self.agent.regions();
+                        self.sketch.controls(ui, &regions);
                         if let Some(saved) = save_sketch(
                             ui,
                             &mut self.agent,
