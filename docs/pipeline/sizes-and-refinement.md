@@ -41,9 +41,9 @@ On public vis-part-047 the independent linear benchmark reproduced 0.00001655 at
 
 ## Flat cells in thin walls
 
-A thin wall has almost no nodes inside, so Gmsh leaves flat cells in it at every mesh size. If a quadratic solid mesh has a cell with a scaled Jacobian below 0.2, `gmsh/relocate.py` moves nodes until all cells reach 0.22 or nothing improves, for at most 25 sweeps. A node inside a solid may move in every direction, and a node inside a flat face only within that face. Nodes on edges, corners and round faces stay. A move counts only if the worst cell around the node gets better, so no cell can turn over. The limit of 0.2 is unchanged, and a mesh that already meets it is not touched.
+A thin wall has almost no nodes inside, so Gmsh leaves flat cells in it at every mesh size. If a quadratic solid mesh has a cell with a scaled Jacobian below 0.2 or an angle skew above 0.75, `gmsh/relocate.py` moves nodes. It stops when every cell is 1.3 times better than both limits or nothing improves, after at most 25 sweeps. A node inside a solid may move in every direction, a node inside a flat face only within that face, and a node on a straight edge only along that edge. Nodes on corners, curved edges and round faces stay. A move counts only if the worst cell around the node gets better, so no cell can turn over. The limit of 0.2 is unchanged, and a mesh that already meets it is not touched.
 
-Measured on 25 December 2026 with the pinned image and one core:
+Measured on 25 December 2026 with the pinned image and one core. These numbers are from the first version, which moved no nodes on straight edges and did not look at the angles:
 
 | Shape | Size, divisions per turn | Cells | Below 0.2 before | After |
 | --- | --- | ---: | ---: | ---: |
@@ -72,6 +72,8 @@ Measured with 16 divisions per turn. Every shape passes at the last step.
 | Bracket with a deep rib | 5 mm | 0.105 | 0.196 | 0.232 |
 
 A mesh that meets the limits at first is written as Gmsh made it.
+
+With angles and straight edges in the repair, two assemblies at 6 mm and 12 divisions per turn improved but still failed. The enclosure went from 80 bad cells to 52, and the pump from 111 to 57. Such shapes need a simpler detail or thicker walls.
 
 The [B29 geometry corpus](../quality/geometry-corpus.md) records the independent checks and their limits.
 
