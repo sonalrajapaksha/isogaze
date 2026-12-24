@@ -11,7 +11,7 @@ use crate::design::{
     paint_icon,
 };
 
-use super::model::{CadModel, Picked, Units, number};
+use super::model::{CadModel, Picked, Units, number, part_name};
 
 pub fn button(ui: &mut egui::Ui, label: &str, kind: ControlKind, enabled: bool) -> bool {
     let palette = Palette::for_ui(ui);
@@ -137,7 +137,7 @@ pub fn properties(
                 .part_of(one)
                 .filter(|_| !matches!(one, Picked::Part(_)))
             {
-                fact(ui, "Part", &part.name);
+                fact(ui, "Part", part_name(&part.name));
             }
             measures(ui, model, one);
             for finding in model.findings_of(one) {

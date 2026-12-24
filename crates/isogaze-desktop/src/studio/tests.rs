@@ -1,8 +1,9 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::f64::consts::PI;
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
-use isogaze_pipeline::draft::{Iteration, Parameter, Part, create_project, record};
+use isogaze_pipeline::draft::{DraftBudget, Iteration, Parameter, Part, create_project, record};
 use isogaze_pipeline::sketch::{Operation, Plane};
 use isogaze_pipeline::{
     ChangeId, ChangeKind, ChangeState, Docker, EdgeId, FaceId, GEOMETRY_GRANT, GeometryDocument,
@@ -10,7 +11,7 @@ use isogaze_pipeline::{
 };
 use serde_json::{Value, json};
 
-use super::agent::AgentState;
+use super::agent::{Against, AgentState};
 use super::direct::{self, DirectEdit, hole};
 use super::drafts::{self, Progress, Verdict, differences, outcome};
 use super::model::{CadModel, DOCUMENT_FILE, OpenError, Picked, VIEW_FILE, number};
@@ -407,6 +408,53 @@ fn every_tab_draws_in_both_themes() {
 }
 
 #[test]
+fn every_control_has_a_name_and_the_keyboard_reaches_the_tree_the_view_and_the_tabs() {
+    let folder = tempfile::tempdir().unwrap();
+    let project = folder.path().join("project.json");
+    let id = drafts::create(&project, "A lighter bracket").unwrap();
+    let mut found = Vec::new();
+    drafts::refresh(&project, &mut found).unwrap();
+    assert_eq!(found[0].id, id);
+    for (tab, name) in StudioTab::ALL {
+        let ctx = egui::Context::default();
+        ctx.set_global_style(Theme::Light.style(&FontSet::default()));
+        ctx.enable_accesskit();
+        let mut studio = StudioState::default();
+        studio.show_model(block());
+        studio.picked = vec![Picked::Face(face("face-1"))];
+        studio.tab = tab;
+        let mut reached = BTreeSet::new();
+        for _ in 0..60 {
+            let tab_key = egui::Event::Key {
+                key: egui::Key::Tab,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let output = frame(&ctx, vec![tab_key], |ui| {
+                studio.ui(ui, ViewportBackground::Automatic, Some(&project));
+            });
+            let update = output.platform_output.accesskit_update.unwrap();
+            for (id, node) in &update.nodes {
+                let title = node.label().or(node.value()).unwrap_or_default();
+                if node.supports_action(egui::accesskit::Action::Click) {
+                    assert!(!title.is_empty(), "{name}: {node:?}");
+                }
+                if *id == update.focus {
+                    reached.insert(title.to_owned());
+                }
+            }
+        }
+        for (_, other) in StudioTab::ALL {
+            assert!(reached.contains(other), "{name}: {other} in {reached:?}");
+        }
+        assert!(reached.iter().any(|at| at.contains("Faces")), "{reached:?}");
+        assert!(reached.len() > 10, "{name}: {reached:?}");
+    }
+}
+
+#[test]
 fn a_drawn_rectangle_is_sized_and_saved_in_the_draft_and_an_open_line_is_not() {
     let mut editor = SketchEditor::default();
     editor.tool = Tool::Line;
@@ -621,12 +669,62 @@ fn the_engineer_edits_the_same_draft_as_the_agent_until_it_is_stopped() {
     boss.click([-2., 5.]);
     let with_boss = Part {
         sketch: Some(boss.finished().unwrap()),
-        ..on_top.part
+        ..on_top.part.clone()
     };
     let raised = wait(Task::build(with_boss)).unwrap();
     assert_eq!(raised.region_faces("top").len(), 1);
     let added = 1e9 * (raised.volume_m3().unwrap() - shown.volume_m3().unwrap());
     assert!((added - 300.).abs() < 1e-3, "{added}");
+    let mut pocket = SketchEditor::default();
+    pocket.sketch.plane = Plane::Region("top".into());
+    pocket.sketch.operation = Operation::CutMm(4.);
+    pocket.tool = Tool::Circle;
+    pocket.click([-10., 0.]);
+    pocket.click([-7., 0.]);
+    let with_pocket = Part {
+        sketch: Some(pocket.finished().unwrap()),
+        ..on_top.part
+    };
+    let cut = wait(Task::build(with_pocket)).unwrap();
+    let removed = 1e9 * (shown.volume_m3().unwrap() - cut.volume_m3().unwrap());
+    assert!((removed - 36. * PI).abs() < 1e-3, "{removed}");
+    let mut ring = SketchEditor::default();
+    ring.sketch.plane = Plane::Xz;
+    ring.sketch.operation = Operation::RevolveDegrees(360.);
+    ring.tool = Tool::Rectangle;
+    ring.click([5., 0.]);
+    ring.click([10., 4.]);
+    let turned = wait(Task::build(Part {
+        sketch: Some(ring.finished().unwrap()),
+        ..Part::default()
+    }))
+    .unwrap();
+    let volume = 1e9 * turned.volume_m3().unwrap();
+    assert!((volume - 300. * PI).abs() < 1e-3, "{volume}");
+
+    let record_file = found[0].directory.join("draft.json");
+    let mut draft: Value = serde_json::from_slice(&std::fs::read(&record_file).unwrap()).unwrap();
+    draft["start"] = json!({
+        "from_design": true, "part": found[0].iterations[0].part, "setup": null,
+        "requirements": [], "budget": DraftBudget::default(),
+    });
+    std::fs::write(&record_file, draft.to_string()).unwrap();
+    let ctx = egui::Context::default();
+    ctx.set_global_style(Theme::Light.style(&FontSet::default()));
+    let mut studio = StudioState::default();
+    studio.agent.compared_with = Some(Against::Design);
+    let design = found[0].directory.join("design");
+    while !studio.shapes.ready.contains_key(&design) {
+        frame(&ctx, Vec::new(), |ui| {
+            studio.ui(ui, ViewportBackground::Automatic, Some(&project));
+        });
+        studio.agent.compared_with = Some(Against::Design);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let design = studio.shape_before(Against::Design).unwrap();
+    let same = design.volume_m3().unwrap() / shown.volume_m3().unwrap();
+    assert!((same - 1.).abs() < 1e-9, "{same}");
+
     let mut gone = candidate.part.clone();
     gone.regions
         .insert("top".into(), direct::region(&[top], &shown.document.faces));

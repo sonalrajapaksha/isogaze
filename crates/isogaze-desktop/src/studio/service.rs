@@ -101,7 +101,7 @@ impl Task<CadModel> {
             let mut model = CadModel::new(path, built.geometry.document, built.geometry.view)
                 .map_err(|error| error.to_string())?;
             model.name_draft_regions(built.regions);
-            Ok(model)
+            Ok::<_, String>(model)
         })
     }
 }

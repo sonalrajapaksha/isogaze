@@ -531,7 +531,10 @@ impl CadModel {
 
     pub fn title(&self, picked: &Picked) -> Option<String> {
         match picked {
-            Picked::Part(id) => self.document.part(id).map(|part| part.name.clone()),
+            Picked::Part(id) => self
+                .document
+                .part(id)
+                .map(|part| part_name(&part.name).to_owned()),
             Picked::Face(id) => self.face(id).map(|face| self.face_title(face)),
             Picked::Edge(id) => self.edge(id).map(|edge| self.edge_title(edge)),
         }
@@ -568,6 +571,13 @@ impl Units {
     pub fn point(self, point: [f64; 3]) -> String {
         let [x, y, z] = point.map(|value| number(value / self.metres));
         format!("{x}, {y}, {z} {}", self.symbol)
+    }
+}
+
+pub fn part_name(name: &str) -> &str {
+    match name {
+        "" | "COMPOUND" | "SOLID" => "Unnamed part",
+        name => name,
     }
 }
 

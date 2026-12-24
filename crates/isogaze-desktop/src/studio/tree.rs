@@ -7,7 +7,7 @@ use crate::design::{
     Control, ControlKind, ControlState, Icon, Metrics, Palette, emphasis_label, icon_button,
 };
 
-use super::model::{CadModel, Picked};
+use super::model::{CadModel, Picked, part_name};
 
 const INDENT: f32 = 12.;
 
@@ -166,7 +166,7 @@ impl TreeState {
                         _ => None,
                     };
                     let name = match row {
-                        Row::Part(part) => part.name.clone(),
+                        Row::Part(part) => part_name(&part.name).to_owned(),
                         Row::Group(_, name, count) => format!("{name} ({count})"),
                         Row::Face(face) => model.face_title(face),
                         Row::Edge(edge) => model.edge_title(edge),
