@@ -3,7 +3,7 @@ use crate::{
     adapter::{AdapterConfig, AdapterFormat, AdapterRequest, inspect_adapter, read_adapter},
     admission::SourceEstimate,
     formats::{
-        DECODE_RESERVATION, Format, ReadProgress, read_frd_frames, read_mesh,
+        DECODE_RESERVATION, Format, ReadProgress, read_frd_file_admitted, read_mesh,
         read_vtk_file_admitted,
     },
     project_source::{AdapterBlock, SourceSelection},
@@ -95,6 +95,28 @@ pub fn open_imported_source_with_progress(
         let source = OpenedSource::imported(path.to_path_buf(), before, selection, series)?;
         return Ok((source, admission));
     }
+    if matches!(selection, SourceSelection::Native { .. }) && format == Format::Frd {
+        let (frames, admission) =
+            read_frd_file_admitted(path, generation, budgets, cancellation, progress).map_err(
+                |error| match error {
+                    crate::formats::FormatError::Admission(error) => {
+                        WorkflowError::Admission(error)
+                    }
+                    other => failed(other),
+                },
+            )?;
+        check_current(&selection, path, cancellation, &before)?;
+        let frames = frames
+            .into_iter()
+            .map(|frame| Frame {
+                time: frame.time,
+                dataset: frame.dataset,
+            })
+            .collect();
+        let source =
+            OpenedSource::imported(path.to_path_buf(), before, selection, TimeSeries { frames })?;
+        return Ok((source, admission));
+    }
     let decode = |bytes| {
         budgets.reserve(
             Resources {
@@ -107,21 +129,10 @@ pub fn open_imported_source_with_progress(
     let (series, native_lease) = match &mut selection {
         SourceSelection::Native { .. } => {
             let lease = decode(DECODE_RESERVATION)?;
-            let frames = if format == Format::Frd {
-                read_frd_frames(path, generation)
-                    .map_err(failed)?
-                    .into_iter()
-                    .map(|frame| Frame {
-                        time: frame.time,
-                        dataset: frame.dataset,
-                    })
-                    .collect()
-            } else {
-                vec![Frame {
-                    time: 0.0,
-                    dataset: Arc::new(read_mesh(path, format, generation).map_err(failed)?),
-                }]
-            };
+            let frames = vec![Frame {
+                time: 0.0,
+                dataset: Arc::new(read_mesh(path, format, generation).map_err(failed)?),
+            }];
             (TimeSeries { frames }, Some(lease))
         }
         SourceSelection::Multiblock { .. } => {

@@ -430,7 +430,7 @@ pub struct JobManager {
 impl JobManager {
     /// Spawns a single bounded background worker with queue capacity `queue_capacity`.
     pub fn new(queue_capacity: usize) -> Result<Self, SubmitError> {
-        let budgets = ProductBudgets::detect(&std::env::temp_dir())
+        let budgets = ProductBudgets::detect_live(&std::env::temp_dir())
             .map(Arc::new)
             .map_err(|e| e.to_string());
         Self::with_budgets(queue_capacity, budgets)

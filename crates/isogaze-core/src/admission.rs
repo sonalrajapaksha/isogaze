@@ -2,7 +2,10 @@ use crate::{
     Dataset,
     catalog::catalog_vtu_ascii,
     graph::CancellationToken,
-    resources::{Budget, Lease, MemoryPolicy, ResourceError, Resources, host_memory_snapshot},
+    resources::{
+        Budget, HostMemorySnapshot, Lease, MemoryHeadroom, MemoryPolicy, ResourceError, Resources,
+        host_memory_snapshot,
+    },
     vtk_series::{SeriesError, catalog_vtu_series},
     vtk_xml::VtkXmlError,
 };
@@ -10,8 +13,13 @@ use std::{
     fmt,
     mem::size_of_val,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 use thiserror::Error;
+
+#[cfg(test)]
+#[path = "admission_tests.rs"]
+mod tests;
 
 pub const ENV_MEMORY_BUDGET: &str = "ISOGAZE_MEMORY_BUDGET_BYTES";
 pub const ENV_STAGING_BUDGET: &str = "ISOGAZE_STAGING_BUDGET_BYTES";
@@ -45,8 +53,9 @@ impl fmt::Display for Dimension {
 #[derive(Debug, Error)]
 pub enum AdmissionError {
     #[error(
-        "refused: {what} needs {requested} bytes of {dimension} but only {available} bytes are available ({held} held by open sources, {limit} total); the current source was left unchanged",
-        available = limit.saturating_sub(*held)
+        "refused: {what} needs {requested} bytes of {dimension} but only {available} bytes are available ({held} held by open sources, {limit} total); the current source was left unchanged{help}",
+        available = limit.saturating_sub(*held),
+        help = memory_retry(*host_free)
     )]
     Refused {
         what: String,
@@ -54,6 +63,7 @@ pub enum AdmissionError {
         requested: u64,
         limit: u64,
         held: u64,
+        host_free: Option<u64>,
     },
     #[error("cannot size {path}: {reason}")]
     Estimate { path: PathBuf, reason: String },
@@ -63,6 +73,12 @@ pub enum AdmissionError {
     Series(#[from] SeriesError),
     #[error("request cancelled")]
     Cancelled,
+}
+
+fn memory_retry(host_free: Option<u64>) -> String {
+    host_free.map_or_else(String::new, |bytes| {
+        format!(". System memory free now: {bytes} bytes. Close other apps and try again")
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,10 +130,15 @@ pub struct SourceAdmission {
 
 impl SourceAdmission {
     pub fn finish_reading<'a>(&mut self, datasets: impl IntoIterator<Item = &'a Dataset>) {
-        let mut remaining = datasets
-            .into_iter()
-            .map(dataset_storage_bytes)
-            .fold(0, u64::saturating_add);
+        self.finish_reading_bytes(
+            datasets
+                .into_iter()
+                .map(dataset_storage_bytes)
+                .fold(0, u64::saturating_add),
+        );
+    }
+
+    pub(crate) fn finish_reading_bytes(&mut self, mut remaining: u64) {
         let mut retained = 0;
         for lease in &mut self._leases {
             let keep = lease.amount().memory.min(remaining);
@@ -160,6 +181,36 @@ pub struct ProductBudgets {
     host_memory: Option<u64>,
 }
 
+#[derive(Clone)]
+struct MemoryRefresh {
+    probe: Arc<dyn Fn() -> Option<HostMemorySnapshot> + Send + Sync>,
+    memory: bool,
+    shared: bool,
+    unified_device_cap: Option<u64>,
+}
+
+impl MemoryRefresh {
+    fn sample(&self, amount: Resources) -> MemoryHeadroom {
+        let memory = self.memory && amount.memory != 0;
+        let shared = self.shared && amount.shared != 0;
+        if !(memory || shared) {
+            return MemoryHeadroom::default();
+        }
+        let Some(host) = (self.probe)() else {
+            return MemoryHeadroom::default();
+        };
+        let caps = MemoryPolicy::default().compute_budgets(&host, None);
+        let shared_cap = self
+            .unified_device_cap
+            .map_or(caps.gpu_budget_bytes, |cap| caps.host_budget_bytes.min(cap));
+        MemoryHeadroom {
+            memory: memory.then_some(caps.host_budget_bytes),
+            shared: shared.then_some(shared_cap),
+            host_free: Some(host.available_bytes),
+        }
+    }
+}
+
 impl ProductBudgets {
     pub fn with_limits(limits: Resources) -> Self {
         Self {
@@ -169,13 +220,22 @@ impl ProductBudgets {
     }
 
     pub fn detect(staging_root: &Path) -> Result<Self, AdmissionError> {
+        Self::detect_config(staging_root, false)
+    }
+
+    pub fn detect_live(staging_root: &Path) -> Result<Self, AdmissionError> {
+        Self::detect_config(staging_root, true)
+    }
+
+    fn detect_config(staging_root: &Path, live: bool) -> Result<Self, AdmissionError> {
         let snapshot = host_memory_snapshot().ok();
         let policy = MemoryPolicy::default();
         let computed = snapshot.map(|host| policy.compute_budgets(&host, None));
         let fallback_memory = FALLBACK_HOST_MEMORY / 100 * MEMORY_PERCENT;
         let fallback_shared = FALLBACK_HOST_MEMORY / 100 * SHARED_PERCENT;
         let host_cap = computed.map_or(fallback_memory, |c| c.host_budget_bytes);
-        let shared_default = match crate::gpu::gpu_info() {
+        let gpu = crate::gpu::gpu_info();
+        let shared_default = match &gpu {
             Some(gpu) => {
                 let pool = gpu.recommended_max_working_set / 100 * SHARED_PERCENT;
                 let free = pool.saturating_sub(gpu.current_allocated);
@@ -187,19 +247,33 @@ impl ProductBudgets {
             }
             None => computed.map_or(fallback_shared, |c| c.gpu_budget_bytes),
         };
-        let memory = env_bytes(ENV_MEMORY_BUDGET)?.unwrap_or(host_cap);
-        let shared = env_bytes(ENV_SHARED_BUDGET)?.unwrap_or(shared_default);
+        let memory = env_bytes(ENV_MEMORY_BUDGET)?;
+        let shared = env_bytes(ENV_SHARED_BUDGET)?;
         let staging = match env_bytes(ENV_STAGING_BUDGET)? {
             Some(v) => v,
             None => crate::resources::available_disk_bytes(staging_root)
                 .map_or(0, |free| free / 100 * STAGING_PERCENT),
         };
+        let budget = Budget::new(Resources {
+            memory: memory.unwrap_or(host_cap),
+            disk: staging,
+            shared: shared.unwrap_or(shared_default),
+        });
+        let budget = if live {
+            let refresh = MemoryRefresh {
+                probe: Arc::new(|| host_memory_snapshot().ok()),
+                memory: memory.is_none(),
+                shared: shared.is_none() && gpu.as_ref().is_none_or(|gpu| gpu.unified_memory),
+                unified_device_cap: gpu
+                    .filter(|gpu| gpu.unified_memory)
+                    .map(|gpu| gpu.recommended_max_working_set / 100 * SHARED_PERCENT),
+            };
+            budget.with_headroom(move |amount| refresh.sample(amount))
+        } else {
+            budget
+        };
         Ok(Self {
-            budget: Budget::new(Resources {
-                memory,
-                disk: staging,
-                shared,
-            }),
+            budget,
             host_memory: snapshot.map(|h| h.total_bytes),
         })
     }
@@ -221,9 +295,9 @@ impl ProductBudgets {
     }
 
     pub fn reserve(&self, amount: Resources, what: &str) -> Result<Lease, AdmissionError> {
-        let limit = self.budget.limit();
-        let held = self.budget.used();
-        self.budget.try_reserve(amount).map_err(|error| {
+        self.budget.try_reserve_observed(amount).map_err(|failure| {
+            let limit = failure.limit;
+            let held = failure.used;
             let (dimension, requested, limit, held) = if amount.memory > limit.memory - held.memory
             {
                 (Dimension::Memory, amount.memory, limit.memory, held.memory)
@@ -232,7 +306,7 @@ impl ProductBudgets {
             } else {
                 (Dimension::Shared, amount.shared, limit.shared, held.shared)
             };
-            match error {
+            match failure.error {
                 ResourceError::Cancelled => AdmissionError::Cancelled,
                 _ => AdmissionError::Refused {
                     what: what.to_string(),
@@ -240,6 +314,11 @@ impl ProductBudgets {
                     requested,
                     limit,
                     held,
+                    host_free: failure.headroom.host_free.filter(|_| match dimension {
+                        Dimension::Memory => failure.headroom.memory.is_some(),
+                        Dimension::Shared => failure.headroom.shared.is_some(),
+                        Dimension::Staging => false,
+                    }),
                 },
             }
         })

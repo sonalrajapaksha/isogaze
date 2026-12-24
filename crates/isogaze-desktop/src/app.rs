@@ -336,6 +336,9 @@ pub struct DesktopApp {
     palette_query: String,
     return_focus_id: Option<egui::Id>,
     status_banner: Option<(String, bool)>,
+    opening_path: Option<PathBuf>,
+    open_error: Option<transport::OpenError>,
+    retry_source: Option<arrivals::RetrySource>,
 
     a11y: A11yAudit,
     startup_instant: Instant,
@@ -518,6 +521,9 @@ impl DesktopApp {
             palette_query: String::new(),
             return_focus_id: None,
             status_banner: None,
+            opening_path: None,
+            open_error: None,
+            retry_source: None,
 
             a11y: A11yAudit::default(),
             startup_instant: Instant::now(),
@@ -590,6 +596,7 @@ impl DesktopApp {
     }
 
     fn open_pipeline_project(&mut self, path: PathBuf) {
+        self.retry_source = None;
         self.session.reopening_solver_autosave = None;
         if self.active_dataset.is_none() {
             self.catalog = VirtualCatalog::new(0, 0);
@@ -831,6 +838,8 @@ impl DesktopApp {
                         self.multiblock_browser.reset();
                     }
                     self.source_path = Some(path.clone());
+                    self.opening_path = None;
+                    self.open_error = None;
                     self.source_kind = Some(kind);
                     self.boundary_flow = boundary_flow;
                     self.opened_source = opened_source.clone();
@@ -2463,6 +2472,7 @@ struct DesktopTabViewer<'a> {
     viewport_background: &'a mut crate::design::ViewportBackground,
     cut_open: &'a mut bool,
     render_snapshot: Option<&'a Arc<RenderSnapshot>>,
+    open_error: Option<&'a transport::OpenError>,
     texture: Option<viewport_raster::ViewTexture>,
     last_pick: &'a mut Option<PickResult>,
     focus_marker: &'a mut Option<key_answers::FocusMarker>,
@@ -2646,6 +2656,7 @@ impl eframe::App for DesktopApp {
                 viewport_background: &mut self.viewport_background,
                 cut_open: &mut self.cut_open,
                 render_snapshot: self.render_snapshot.as_ref(),
+                open_error: self.open_error.as_ref(),
                 texture: view_texture,
                 inside: &mut self.inside,
                 picture_view: &mut self.picture_view,
@@ -3529,6 +3540,44 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn retry_reopens_the_refused_source_in_the_same_window() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = folder.path().join("retry.vtu");
+        let fixture =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu");
+        std::fs::copy(&fixture, &source).unwrap();
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".to_string(),
+            false,
+        );
+        let budgets = |memory| {
+            Arc::new(isogaze_core::admission::ProductBudgets::with_limits(
+                isogaze_core::resources::Resources {
+                    memory,
+                    disk: 1 << 30,
+                    shared: 1 << 30,
+                },
+            ))
+        };
+        app.jobs = JobManager::with_budgets(16, Ok(budgets(16))).unwrap();
+        app.open_path(source.clone(), Duration::ZERO);
+        wait_desktop_idle(&mut app, 10);
+        assert!(app.status_banner.as_ref().unwrap().0.contains("needs"));
+        assert!(app.retry_source.is_some());
+        assert!(app.active_dataset.is_none());
+
+        app.jobs = JobManager::with_budgets(16, Ok(budgets(1 << 30))).unwrap();
+        app.retry_failed_open();
+        wait_desktop_idle(&mut app, 10);
+        assert!(app.retry_source.is_none());
+        assert_eq!(app.source_path.as_ref(), Some(&source));
+        assert_eq!(app.active_dataset.as_ref().unwrap().cells.types.len(), 1);
     }
 
     #[test]

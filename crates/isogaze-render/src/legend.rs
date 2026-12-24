@@ -9,28 +9,42 @@ use crate::{
 const LETTER: f32 = 14.0;
 const BAR_STEPS: usize = 256;
 
-fn number(value: f64) -> String {
-    let size = value.abs();
-    if value == 0.0 {
-        "0".into()
-    } else if (1e-3..1e5).contains(&size) {
-        let places = (3 - size.log10().floor() as i32).clamp(0, 6) as usize;
-        let text = format!("{value:.places$}");
-        if text.contains('.') {
-            text.trim_end_matches('0').trim_end_matches('.').into()
-        } else {
-            text
-        }
-    } else {
-        format!("{value:.3e}")
+fn number_with_scale(value: f64, scale: f64) -> String {
+    if !value.is_finite() {
+        return value.to_string();
     }
+    if value == 0.0 {
+        return "0".into();
+    }
+    let scientific = scale != 0.0 && !(1e-3..1e5).contains(&scale);
+    let rounded = format!("{value:.3e}").parse::<f64>().unwrap_or(value);
+    let non_zero = if rounded == 0.0 { value } else { rounded };
+    if scientific || non_zero.abs() < 1e-6 {
+        format!("{non_zero:e}")
+    } else {
+        non_zero.to_string()
+    }
+}
+
+#[cfg(test)]
+fn number(value: f64) -> String {
+    number_with_scale(value, value.abs())
 }
 
 pub(crate) fn scale_of(size: [usize; 2]) -> f32 {
     (size[0].min(size[1]) as f32 / 900.0).max(0.6)
 }
 
+#[cfg(test)]
 fn field_title(name: &str) -> String {
+    field_title_for(name, isogaze_core::Association::Point, false)
+}
+
+fn field_title_for(
+    name: &str,
+    association: isogaze_core::Association,
+    disambiguate: bool,
+) -> String {
     let unit = field_unit(name);
     let name = name.rsplit('.').next().unwrap_or(name);
     let base = match name {
@@ -58,7 +72,16 @@ fn field_title(name: &str) -> String {
             })
         }
     };
-    unit.map_or_else(|| base.clone(), |unit| format!("{base} ({unit})"))
+    let assoc = match association {
+        isogaze_core::Association::Point => "points",
+        isogaze_core::Association::Cell => "cells",
+    };
+    let label = unit.map_or_else(|| base.clone(), |unit| format!("{base} ({unit})"));
+    if disambiguate {
+        format!("{label}, {assoc}")
+    } else {
+        label
+    }
 }
 
 fn rounded_panel(
@@ -131,11 +154,20 @@ pub(crate) fn draw_legend(picture: &mut Picture, snapshot: &RenderSnapshot, styl
         return;
     };
     let domain = snapshot.color_domain;
-    let mut title = field_title(&stats.field_name);
+    let both_associations = snapshot
+        .dataset
+        .field(isogaze_core::Association::Point, &stats.field_name)
+        .is_some()
+        && snapshot
+            .dataset
+            .field(isogaze_core::Association::Cell, &stats.field_name)
+            .is_some();
+    let mut title = field_title_for(&stats.field_name, stats.association, both_associations);
     if domain.log {
         title.push_str("  ·  Log scale");
     }
-    let labels = [0.0, 0.5, 1.0].map(|share| number(domain.value(share)));
+    let value_scale = domain.range[0].abs().max(domain.range[1].abs());
+    let labels = [0.0, 0.5, 1.0].map(|share| number_with_scale(domain.value(share), value_scale));
     let label_widths: f32 = labels.iter().map(|label| label_width(label, caption)).sum();
     let bar = label_width(&title, letter)
         .max(label_widths + 2.0 * caption)
@@ -232,10 +264,15 @@ mod tests {
             (101325.0, "1.013e5"),
             (1234.56, "1235"),
             (0.012345, "0.01235"),
-            (-2e-7, "-2.000e-7"),
+            (-2e-7, "-2e-7"),
             (1000.0, "1000"),
         ] {
             assert_eq!(number(value), text);
         }
+        assert_eq!(
+            super::number_with_scale(1.05064e-5, 0.017495568),
+            "0.00001051"
+        );
+        assert_eq!(super::number_with_scale(0.017495568, 0.017495568), "0.0175");
     }
 }

@@ -57,23 +57,32 @@ impl DesktopApp {
                             colors.secondary
                         };
                         let (summary, detail) = status_presentation(msg, *is_err);
-                        let max_w = (ui.available_width() - 96.0).max(120.0);
+                        let has_retry = self.retry_source.is_some();
+                        let reserve = if has_retry { 188.0 } else { 96.0 };
+                        let max_w = (ui.available_width() - reserve).max(120.0);
                         let response = ui
                             .allocate_ui_with_layout(
                                 egui::vec2(max_w, 20.0),
                                 egui::Layout::left_to_right(egui::Align::Center),
                                 |ui| {
-                                    ui.add(
-                                        egui::Label::new(
-                                            egui::RichText::new(&summary).color(color),
-                                        )
-                                        .truncate(),
-                                    )
+                                    let label = egui::Label::new(
+                                        egui::RichText::new(&summary).color(color),
+                                    );
+                                    ui.add(if has_retry {
+                                        label.wrap()
+                                    } else {
+                                        label.truncate()
+                                    })
                                     .on_hover_text(&detail)
                                 },
                             )
                             .inner;
                         label_accesskit_node(ui.ctx(), response.id, &detail);
+                        if has_retry
+                            && ui_control(ui, "Try again", ControlKind::Quiet, true).clicked()
+                        {
+                            self.retry_failed_open();
+                        }
                     } else if let Some(path) = self
                         .shown_run
                         .as_ref()
@@ -462,9 +471,56 @@ impl DesktopApp {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct OpenError {
+    pub(super) file_name: Option<String>,
+    pub(super) summary: String,
+    pub(super) guidance: String,
+    pub(super) detail: String,
+}
+
 fn normalize_technical_error(message: &str) -> String {
     let cleaned = clean(message);
     cleaned.replace("XML syntax error: syntax error: ", "XML syntax error: ")
+}
+
+pub(super) fn open_error_presentation(path: Option<&Path>, message: &str) -> OpenError {
+    let technical = normalize_technical_error(message);
+    let file_name = path
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_str())
+        .map(clean)
+        .filter(|n| !n.is_empty());
+    let target = file_name
+        .as_deref()
+        .map_or_else(|| "file".to_owned(), |name| format!("'{name}'"));
+    if technical.contains("missing required XML element <VTKFile>") {
+        return OpenError {
+            file_name,
+            summary: format!("Could not open {target} — the file is empty."),
+            guidance: "Choose a non-empty simulation file or project to open.".to_owned(),
+            detail: technical,
+        };
+    }
+    if technical.contains("XML syntax error:")
+        || technical.contains("unexpected end of XML document")
+        || technical.contains("XML attribute error:")
+        || technical.contains("UTF-8 decoding error:")
+    {
+        return OpenError {
+            file_name,
+            summary: format!("Could not open {target} — the file is incomplete or damaged."),
+            guidance: "Check that the file finished writing, or choose another simulation file."
+                .to_owned(),
+            detail: technical,
+        };
+    }
+    OpenError {
+        file_name,
+        summary: format!("Could not open {target}."),
+        guidance: status_summary(&technical),
+        detail: technical,
+    }
 }
 
 pub(super) fn status_presentation(message: &str, is_error: bool) -> (String, String) {
@@ -547,5 +603,26 @@ mod tests {
         );
         assert!(detail.contains("XML syntax error:"));
         assert!(!detail.contains("syntax error: syntax error:"));
+    }
+
+    #[test]
+    fn open_error_includes_file_name_and_guidance() {
+        let empty = open_error_presentation(
+            Some(Path::new("/tmp/empty.vtu")),
+            "missing required XML element <VTKFile>",
+        );
+        assert_eq!(empty.file_name.as_deref(), Some("empty.vtu"));
+        assert!(empty.summary.contains("empty.vtu"));
+        assert!(empty.summary.contains("empty"));
+        assert!(!empty.guidance.is_empty());
+        assert!(empty.detail.contains("<VTKFile>"));
+
+        let broken = open_error_presentation(
+            Some(Path::new("/tmp/cut.vtu")),
+            "XML syntax error: syntax error: tag not closed",
+        );
+        assert!(broken.summary.contains("cut.vtu"));
+        assert!(broken.summary.contains("incomplete or damaged"));
+        assert!(!broken.detail.contains("syntax error: syntax error:"));
     }
 }

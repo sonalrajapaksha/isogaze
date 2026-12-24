@@ -2,6 +2,12 @@ use super::*;
 use crate::session::Arrival;
 use persistence::Leaving;
 
+pub(super) struct RetrySource {
+    path: PathBuf,
+    project: Option<OpeningProject>,
+    run: Option<shown_run::OpeningRun>,
+}
+
 impl DesktopApp {
     pub(super) fn next_event(&mut self) -> Option<JobEvent> {
         self.refresh_changed_projects();
@@ -74,8 +80,17 @@ impl DesktopApp {
             }
             JobEvent::CatalogDiscovered { .. } if self.active_dataset.is_none() => Some(event),
             JobEvent::Failed { error, .. } => {
+                let retry = self.opening_path.take().map(|path| RetrySource {
+                    path,
+                    project: self.session.opening.take(),
+                    run: self.opening_run.take(),
+                });
                 self.give_up_opening();
-                self.status_banner = Some((error, true));
+                if !self.jobs.is_opening() {
+                    let failed_path = retry.as_ref().map(|r| r.path.clone());
+                    self.retry_source = retry;
+                    self.record_open_failure(failed_path.as_deref(), error);
+                }
                 None
             }
             JobEvent::Cancelled { .. } => {
@@ -237,14 +252,28 @@ impl DesktopApp {
         );
     }
 
+    pub(super) fn record_open_failure(&mut self, path: Option<&Path>, error: String) {
+        let presented = transport::open_error_presentation(path, &error);
+        self.status_banner = Some((error, true));
+        if self.active_dataset.is_none() {
+            self.open_error = Some(presented);
+        } else {
+            self.report(
+                format!("{} {}", presented.summary, presented.guidance),
+                true,
+            );
+        }
+    }
+
     pub(super) fn load_source(
         &mut self,
         path: PathBuf,
         delay: Duration,
         project: Option<OpeningProject>,
     ) -> bool {
+        self.retry_source = None;
         if let Err(error) = classify_source_path(&path) {
-            self.status_banner = Some((error, true));
+            self.record_open_failure(Some(&path), error);
             return false;
         }
         let selection = project
@@ -260,12 +289,13 @@ impl DesktopApp {
             }
             Ok(_) => self.jobs.submit_open_source(path.clone(), delay),
             Err(error) => {
-                self.status_banner = Some((error.to_string(), true));
+                self.record_open_failure(Some(&path), error.to_string());
                 return false;
             }
         };
         match submitted {
             Ok(_) => {
+                self.opening_path = Some(path.clone());
                 self.viewer_job_id = None;
                 self.opening_run = None;
                 self.session.arrived = None;
@@ -274,17 +304,26 @@ impl DesktopApp {
                 true
             }
             Err(error) => {
-                self.status_banner = Some((format!("Failed to queue open job: {error}"), true));
+                self.record_open_failure(Some(&path), format!("Failed to queue open job: {error}"));
                 false
             }
         }
     }
 
     pub(super) fn give_up_opening(&mut self) {
+        self.opening_path = None;
         self.jobs.give_up_opening();
         self.session.arrived = None;
         self.session.opening = None;
         self.give_up_opening_run();
+    }
+
+    pub(super) fn retry_failed_open(&mut self) {
+        if let Some(retry) = self.retry_source.take()
+            && self.load_source(retry.path, Duration::ZERO, retry.project)
+        {
+            self.opening_run = retry.run;
+        }
     }
 
     pub(super) fn another_open_is_pending(&self) -> bool {
@@ -315,6 +354,7 @@ impl DesktopApp {
         let Some(event) = self.session.arrived.take() else {
             return;
         };
+        self.opening_path = None;
         self.jobs.show_opening();
         self.show_opening_run();
         if !self.keep_view

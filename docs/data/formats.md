@@ -66,6 +66,9 @@ They read the payload in chunks and report progress as arrays are decoded.
 The memory budget accounts for the peak during reading and retains the
 dataset reservation afterward. A refusal reports the required and available
 memory. Set `ISOGAZE_MEMORY_BUDGET_BYTES` to override the detected budget.
+The desktop checks current system memory when admitting a new read. After
+a refusal, close other apps and use **Try again** to reopen the same source
+without restarting Isogaze. Environment overrides remain fixed.
 Binary legacy VTK includes big-endian unstructured grids and polygonal
 datasets from versions 4.2 and 5.1.
 
@@ -85,14 +88,20 @@ unsupported. The reader reconciles shared points when the leaves supply
 global point IDs, including declarations in `PPointData GlobalIds`. Without
 IDs, point identities remain local to each piece.
 
+CalculiX FRD files are read in two passes. The first checks records and
+sizes the mesh and its result steps for the memory budget. The second
+loads ASCII or binary records in chunks, with progress and cancellation in
+both passes. Result steps share geometry and their field arrays stay in
+memory for time selection. Files above 4 GiB are refused.
+
 The bounded in-memory mesh reader, including buffers received from plugins
 and partitions, retains the 16 MiB input limit, 500,000-point limit and
-2,000,000-index limit. FRD, Gmsh, STL, PLY and the other mesh readers that do
+2,000,000-index limit. Gmsh, STL, PLY and the other mesh readers that do
 not stream use those limits. Point tables allow up to 64 columns and
 2,000,000 numeric values. STL retains three points per facet. Surface writers
 discard scientific arrays, and the CSV writer discards fields and topology.
 The native VTU writer streams ASCII output. The imported source fingerprint
-for binary VTU and legacy VTK reads the file in chunks up to the 4 GiB
+for binary VTU, legacy VTK and FRD reads the file in chunks up to the 4 GiB
 project input limit.
 
 The additional VTK adapter entries require filesystem confinement. The
