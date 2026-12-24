@@ -2,9 +2,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use isogaze_core::project::sha256_bytes;
+use isogaze_core::sidecar::{keep_copy, replace_regular};
 use isogaze_pipeline::{
     Body, Change, ChangeId, ChangeKind, ChangeState, Curve, Edge, EdgeId, Face, FaceId, Finding,
-    GeometryDocument, GeometryView, LengthUnit, Part, PartId, SourceFormat, Surface,
+    GeometryDocument, GeometryResult, GeometryView, LengthUnit, Part, PartId, Region,
+    RegionDocument, RegionMatch, RegionOutcome, SourceFormat, Surface,
 };
 use thiserror::Error;
 
@@ -15,8 +17,6 @@ pub const VIEW_FILE: &str = "view.json";
 pub enum OpenError {
     #[error("{} is not a shape Isogaze can open. Choose a STEP file or a geometry.json file.", .0.display())]
     UnknownFormat(PathBuf),
-    #[error("{} is a STEP file. Reading STEP needs the geometry service, which this build does not have yet.", .0.display())]
-    NeedsGeometryService(PathBuf),
     #[error("Could not read {}: {message}", path.display())]
     Unreadable { path: PathBuf, message: String },
     #[error("The picture in {} belongs to another shape. Read the shape again.", .0.display())]
@@ -30,10 +30,11 @@ pub enum Picked {
     Edge(EdgeId),
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct NamedRegion {
-    pub name: String,
-    pub faces: Vec<Face>,
+#[derive(Debug, Clone)]
+pub struct UnmatchedRegions {
+    record: RegionDocument,
+    pub report: Vec<RegionMatch>,
+    pub assigned: BTreeMap<String, Vec<FaceId>>,
 }
 
 #[derive(Debug, Clone)]
@@ -42,7 +43,9 @@ pub struct CadModel {
     pub key: String,
     pub document: GeometryDocument,
     pub view: GeometryView,
-    pub regions: Vec<NamedRegion>,
+    regions: Option<RegionDocument>,
+    pub unmatched: Option<UnmatchedRegions>,
+    pub repaired: Option<Vec<u8>>,
     pub decisions: BTreeMap<ChangeId, ChangeState>,
     pub hidden: BTreeSet<PartId>,
     face_index: HashMap<FaceId, usize>,
@@ -58,7 +61,6 @@ impl CadModel {
             .map(str::to_ascii_lowercase);
         match extension.as_deref() {
             Some("json") => Self::read(path),
-            Some("step" | "stp") => Err(OpenError::NeedsGeometryService(path.to_path_buf())),
             _ => Err(OpenError::UnknownFormat(path.to_path_buf())),
         }
     }
@@ -72,7 +74,190 @@ impl CadModel {
         let view_path = path.with_file_name(VIEW_FILE);
         let view =
             GeometryView::read(&view_path).map_err(|error| unreadable(&view_path, &error))?;
-        Self::new(path.to_path_buf(), document, view)
+        Self::new(path.to_path_buf(), document, view)?.with_saved_regions()
+    }
+
+    pub fn from_step(path: PathBuf, result: GeometryResult) -> Result<Self, OpenError> {
+        Self::new(path, result.document, result.view)?.with_saved_regions()
+    }
+
+    pub fn repaired(path: PathBuf, result: GeometryResult) -> Result<Self, OpenError> {
+        let mut model = Self::new(path, result.document, result.view)?;
+        model.repaired = Some(result.shape);
+        Ok(model)
+    }
+
+    pub fn can_be_repaired(&self) -> bool {
+        super::service::is_step(&self.path)
+    }
+
+    fn region_file(&self) -> PathBuf {
+        self.path.with_extension("regions.json")
+    }
+
+    fn with_saved_regions(mut self) -> Result<Self, OpenError> {
+        let path = self.region_file();
+        if path.exists() {
+            let record = RegionDocument::read(&path).map_err(|error| OpenError::Unreadable {
+                path,
+                message: error.to_string(),
+            })?;
+            self.take_regions(record);
+        }
+        Ok(self)
+    }
+
+    pub fn take_regions(&mut self, record: RegionDocument) {
+        let report = record.match_with(&self.document, &BTreeMap::new());
+        let matches = report.regions.clone();
+        let carried = report.accepted().and_then(|regions| {
+            RegionDocument::record(self.document.clone(), BTreeMap::new(), regions)
+        });
+        match carried {
+            Ok(mut carried) => {
+                carried.assignments = record.assignments;
+                self.regions = Some(carried);
+                self.unmatched = None;
+            }
+            Err(_) => {
+                self.regions = None;
+                self.unmatched = Some(UnmatchedRegions {
+                    record,
+                    report: matches,
+                    assigned: BTreeMap::new(),
+                });
+            }
+        }
+    }
+
+    pub fn current_regions(&self) -> Option<RegionDocument> {
+        self.regions
+            .clone()
+            .or_else(|| Some(self.unmatched.as_ref()?.record.clone()))
+    }
+
+    pub fn regions(&self) -> &[Region] {
+        self.regions.as_ref().map_or(&[], |record| &record.regions)
+    }
+
+    pub fn region_faces(&self, name: &str) -> Vec<FaceId> {
+        if let Some(region) = self.regions().iter().find(|region| region.name == name) {
+            return region.faces.clone();
+        }
+        let Some(unmatched) = &self.unmatched else {
+            return Vec::new();
+        };
+        if let Some(faces) = unmatched.assigned.get(name) {
+            return faces.clone();
+        }
+        unmatched
+            .report
+            .iter()
+            .find(|region| region.name == name)
+            .map(|region| match &region.outcome {
+                RegionOutcome::Kept { faces } | RegionOutcome::Split { faces } => faces.clone(),
+                RegionOutcome::Ambiguous { candidates, .. } => candidates.clone(),
+                RegionOutcome::Lost { .. } => Vec::new(),
+            })
+            .unwrap_or_default()
+    }
+
+    fn save_regions(&self) -> Result<(), String> {
+        let Some(record) = self.regions.as_ref().filter(|_| self.repaired.is_none()) else {
+            return Ok(());
+        };
+        let path = self.region_file();
+        serde_json::to_vec(record)
+            .map_err(std::io::Error::from)
+            .and_then(|bytes| replace_regular(&path, &bytes))
+            .map_err(|error| format!("Could not save {}: {error}", path.display()))
+    }
+
+    fn set_regions(&mut self, regions: Vec<Region>) -> Result<(), String> {
+        let mut record = RegionDocument::record(self.document.clone(), BTreeMap::new(), regions)
+            .map_err(|error| error.to_string())?;
+        if let Some(earlier) = &self.regions {
+            record.assignments.clone_from(&earlier.assignments);
+        }
+        self.regions = Some(record);
+        self.save_regions()
+    }
+
+    pub fn remove_region(&mut self, name: &str) -> Result<(), String> {
+        if let Some(unmatched) = self.unmatched.take() {
+            let mut record = unmatched.record;
+            record.regions.retain(|region| region.name != name);
+            self.take_regions(record);
+            return self.save_regions();
+        }
+        let left = self
+            .regions()
+            .iter()
+            .filter(|region| region.name != name)
+            .cloned()
+            .collect();
+        self.set_regions(left)
+    }
+
+    pub fn assign_region(&mut self, name: &str, faces: Vec<FaceId>) {
+        if let Some(unmatched) = &mut self.unmatched
+            && !faces.is_empty()
+        {
+            unmatched.assigned.insert(name.to_owned(), faces);
+        }
+    }
+
+    pub fn confirm_assignments(&mut self, engineer: &str, reason: &str) -> Result<(), String> {
+        let Some(unmatched) = &self.unmatched else {
+            return Ok(());
+        };
+        let record = unmatched
+            .record
+            .reassign(
+                self.document.clone(),
+                BTreeMap::new(),
+                &unmatched.assigned,
+                engineer,
+                reason,
+            )
+            .map_err(|error| error.to_string())?;
+        self.regions = Some(record);
+        self.unmatched = None;
+        self.save_regions()
+    }
+
+    pub fn save_repaired(&mut self) -> Result<PathBuf, String> {
+        let shape = self.repaired.as_ref().ok_or("Nothing was repaired.")?;
+        let stem = self
+            .path
+            .file_stem()
+            .map_or_else(|| "shape".into(), |stem| stem.to_string_lossy());
+        let wanted = self.path.with_file_name(format!("{stem} repaired.step"));
+        let path = keep_copy(&wanted, shape)
+            .map_err(|error| format!("Could not save {}: {error}", wanted.display()))?;
+        self.path.clone_from(&path);
+        self.repaired = None;
+        self.save_regions()?;
+        Ok(path)
+    }
+
+    pub fn all_decisions(&self) -> BTreeMap<ChangeId, ChangeState> {
+        self.document
+            .changes
+            .iter()
+            .map(|change| (change.id.clone(), self.state_of(change)))
+            .collect()
+    }
+
+    pub fn newly_accepted(&self) -> usize {
+        self.document
+            .changes
+            .iter()
+            .filter(|change| {
+                change.state == ChangeState::Proposed
+                    && self.state_of(change) == ChangeState::Accepted
+            })
+            .count()
     }
 
     pub fn new(
@@ -98,7 +283,9 @@ impl CadModel {
                 .iter()
                 .map(|body| (body.id.0.clone(), body.part.clone()))
                 .collect(),
-            regions: Vec::new(),
+            regions: None,
+            unmatched: None,
+            repaired: None,
             decisions: BTreeMap::new(),
             hidden: BTreeSet::new(),
             path,
@@ -212,22 +399,20 @@ impl CadModel {
         if faces.is_empty() {
             return Err("Pick at least one face first.".into());
         }
-        let faces = faces
-            .iter()
-            .map(|id| {
-                self.face(id)
-                    .cloned()
-                    .ok_or_else(|| format!("{id} is not in this shape."))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        match self.regions.iter_mut().find(|region| region.name == name) {
-            Some(region) => region.faces = faces,
-            None => self.regions.push(NamedRegion {
-                name: name.to_owned(),
-                faces,
-            }),
+        if self.unmatched.is_some() {
+            return Err("Assign or remove the regions that were not found again first.".into());
         }
-        Ok(())
+        let mut regions: Vec<Region> = self
+            .regions()
+            .iter()
+            .filter(|region| region.name != name)
+            .cloned()
+            .collect();
+        regions.push(Region {
+            name: name.to_owned(),
+            faces: faces.to_vec(),
+        });
+        self.set_regions(regions)
     }
 
     pub fn state_of(&self, change: &Change) -> ChangeState {

@@ -4,9 +4,9 @@ The Model work area shows the shape of a part or an assembly, and the drafts tha
 
 ## Open a shape
 
-Select **Open shape** and choose a `geometry.json` file. The file `view.json` must be in the same folder and must come from the same source file. The studio refuses a pair that does not match.
+Select **Open shape** and choose a STEP file or a `geometry.json` file. You can also give the file on the command line.
 
-The studio does not read STEP files by itself. Until the geometry service is connected, it refuses a STEP file and says why. It never shows another shape in its place.
+The [geometry service](../pipeline/geometry.md) reads a STEP file in a container. If Docker or the geometry packages are missing, the studio says what to install. **Cancel** stops the work. A `geometry.json` file needs its `view.json` in the same folder, and the studio refuses a view that comes from another source.
 
 ## Look at a shape
 
@@ -26,11 +26,19 @@ The view is made of triangles. The measures come from the geometry document and 
 
 ## Name a region
 
-Pick one or more faces, enter a name and select **Save name**. The studio keeps the recorded properties of each face, not only its number. Named regions stay in memory only and are lost when the shape is closed.
+Pick one or more faces, enter a name and select **Save name**. The names are stored beside the shape in `<shape name>.regions.json`, a [region document](../pipeline/regions.md) with the recorded properties of all faces.
+
+When the shape changes, the studio finds the regions again. If one is lost or ambiguous, none is used and **Properties** lists what has to be done. For each of them, pick the faces and select **Assign picked faces**, or select **Remove region**. Then enter your name and a reason and select **Save assignments**. The studio never chooses the faces for you.
+
+The regions of a draft belong to its part and cannot be named here.
 
 ## Decide on repairs
 
-**Repairs** lists each proposed change by kind. Select a change to highlight its faces and edges. Accept or refuse one change, or all changes of one kind. A decision does not change the geometry document. The accepted changes cannot be applied until the geometry service is connected.
+**Repairs** lists each proposed change by kind. Select a change to highlight its faces and edges. Accept or refuse one change, or all changes of one kind.
+
+**Apply accepted** makes a repaired shape with the geometry service. A change without a decision is not made. Each applied change shows its volume and area before and after. The repaired shape is not saved until you select **Save repaired shape**, which writes a new STEP file beside the source. The source file never changes. **Back to the shape as read** drops the repaired shape.
+
+The size below which a feature counts as small follows from the size of the largest body. The studio has no field for it.
 
 ## Follow a draft
 

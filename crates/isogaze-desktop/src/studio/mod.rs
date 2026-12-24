@@ -1,8 +1,10 @@
 pub mod agent;
+pub mod direct;
 pub mod drafts;
 pub mod model;
 pub mod panels;
 mod raster;
+mod service;
 pub mod sketch;
 #[cfg(test)]
 mod tests;
@@ -11,7 +13,7 @@ pub mod viewport;
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
 
 use eframe::egui;
@@ -24,8 +26,9 @@ use crate::design::{
 use crate::native_open::{NativeOpenResult, open_dialog_async};
 
 use agent::{AgentAction, AgentState};
-use model::{CadModel, DOCUMENT_FILE, OpenError, Picked};
-use panels::{button, heading, help, status};
+use model::{CadModel, DOCUMENT_FILE, Picked};
+use panels::{AssignmentForm, button, heading, help, status};
+use service::{Work, is_step};
 use sketch::SketchEditor;
 use tree::TreeState;
 use viewport::{CadView, Marks, Shown, ViewAction};
@@ -58,12 +61,10 @@ pub enum StudioAction {
     ReviewProposal,
 }
 
-type Loaded = Result<CadModel, OpenError>;
-
 #[derive(Default)]
 struct Shapes {
     ready: HashMap<PathBuf, Result<CadModel, String>>,
-    loading: HashMap<PathBuf, Receiver<Loaded>>,
+    loading: HashMap<PathBuf, Work>,
 }
 
 #[derive(Default)]
@@ -76,7 +77,9 @@ pub struct StudioState {
     shown_region: Option<String>,
     region_name: String,
     notice: Option<Result<String, String>>,
-    opening: Option<(PathBuf, Receiver<Loaded>)>,
+    opening: Option<Work>,
+    as_read: Option<CadModel>,
+    assignment: AssignmentForm,
     dialog: Option<Receiver<NativeOpenResult>>,
     shapes: Shapes,
     view: CadView,
@@ -88,29 +91,19 @@ pub struct StudioState {
 }
 
 pub fn is_shape_file(path: &Path) -> bool {
-    path.file_name().is_some_and(|name| name == DOCUMENT_FILE)
-        || path.extension().is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("step") || extension.eq_ignore_ascii_case("stp")
-        })
-}
-
-fn load(path: PathBuf) -> Receiver<Loaded> {
-    let (sender, receiver) = channel();
-    std::thread::spawn(move || {
-        let _ = sender.send(CadModel::open(&path));
-    });
-    receiver
+    path.file_name().is_some_and(|name| name == DOCUMENT_FILE) || is_step(path)
 }
 
 impl StudioState {
     pub fn open(&mut self, path: PathBuf) {
         self.notice = None;
-        self.opening = Some((path.clone(), load(path)));
+        self.opening = Some(Work::open(path));
     }
 
     pub fn show_model(&mut self, model: CadModel) {
         self.view.camera.fit(&model);
         self.model = Some(model);
+        self.as_read = None;
         self.shows_draft = false;
         self.forget_selection();
         self.tree = TreeState::default();
@@ -131,20 +124,19 @@ impl StudioState {
         if self.is_busy() {
             ctx.request_repaint_after(LOADING);
         }
-        if let Some((path, receiver)) = &self.opening {
-            match receiver.try_recv() {
-                Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => {
-                    self.notice = Some(Err(format!("Reading {} stopped.", path.display())));
-                    self.opening = None;
+        if let Some(loaded) = self.opening.as_ref().and_then(Work::finished) {
+            self.opening = None;
+            match loaded {
+                Ok(model) if model.repaired.is_some() => {
+                    self.notice =
+                        Some(Ok("You see the repaired shape. It is not saved yet.".into()));
+                    let as_read = self.as_read.take().or_else(|| self.model.take());
+                    self.show_model(model);
+                    self.as_read = as_read;
+                    self.tab = StudioTab::Changes;
                 }
-                Ok(loaded) => {
-                    self.opening = None;
-                    match loaded {
-                        Ok(model) => self.show_model(model),
-                        Err(error) => self.notice = Some(Err(error.to_string())),
-                    }
-                }
+                Ok(model) => self.show_model(model),
+                Err(error) => self.notice = Some(Err(error.to_string())),
             }
         }
         if let Some(dialog) = &self.dialog {
@@ -164,18 +156,15 @@ impl StudioState {
             }
         }
         let shapes = &mut self.shapes;
-        shapes
-            .loading
-            .retain(|path, receiver| match receiver.try_recv() {
-                Err(TryRecvError::Empty) => true,
-                Err(TryRecvError::Disconnected) => false,
-                Ok(loaded) => {
-                    shapes
-                        .ready
-                        .insert(path.clone(), loaded.map_err(|error| error.to_string()));
-                    false
-                }
-            });
+        shapes.loading.retain(|path, work| match work.finished() {
+            None => true,
+            Some(loaded) => {
+                shapes
+                    .ready
+                    .insert(path.clone(), loaded.map_err(|error| error.to_string()));
+                false
+            }
+        });
     }
 
     pub fn ui(
@@ -204,7 +193,7 @@ impl StudioState {
         .flatten()
         {
             if !self.shapes.ready.contains_key(&path) && !self.shapes.loading.contains_key(&path) {
-                self.shapes.loading.insert(path.clone(), load(path));
+                self.shapes.loading.insert(path.clone(), Work::open(path));
             }
         }
         let frame = egui::Frame::new()
@@ -270,9 +259,13 @@ impl StudioState {
                         }
                         ui.colored_label(palette.caution, "You see a draft, not the design.");
                     }
-                    if let Some((path, _)) = &self.opening {
+                    self.repaired_ui(ui);
+                    if let Some(work) = &self.opening {
                         ui.spinner();
-                        ui.label(format!("Reading {}", path.display()));
+                        ui.label(format!("{} {}", work.what, work.path.display()));
+                        if button(ui, "Cancel", ControlKind::Secondary, true) {
+                            work.cancel();
+                        }
                     }
                     match &self.notice {
                         Some(Ok(text)) => status(ui, Icon::Check, palette.pass, text),
@@ -281,6 +274,33 @@ impl StudioState {
                     }
                 });
             });
+    }
+
+    fn repaired_ui(&mut self, ui: &mut egui::Ui) {
+        if self.shows_draft || self.opening.is_some() {
+            return;
+        }
+        let Some(model) = &mut self.model else { return };
+        if model.repaired.is_some() && button(ui, "Save repaired shape", ControlKind::Primary, true)
+        {
+            self.notice = Some(
+                model
+                    .save_repaired()
+                    .map(|path| format!("Saved {}", path.display())),
+            );
+        }
+        if self.as_read.is_some()
+            && button(
+                ui,
+                "Back to the shape as read",
+                ControlKind::Secondary,
+                true,
+            )
+            && let Some(as_read) = self.as_read.take()
+        {
+            self.show_model(as_read);
+            self.notice = None;
+        }
     }
 
     fn left_side(&mut self, ui: &mut egui::Ui, drafted: Option<&Path>) {
@@ -304,7 +324,10 @@ impl StudioState {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        panels::regions(ui, model, &mut self.shown_region);
+                        let changed = panels::regions(ui, model, &mut self.shown_region);
+                        if changed.is_some() {
+                            self.notice = changed;
+                        }
                     });
             });
         if let Some((item, add)) = self.tree.ui(ui, model, &self.picked) {
@@ -361,14 +384,35 @@ impl StudioState {
                         }
                     }
                     (StudioTab::Properties, Some(model)) => {
-                        let saved =
-                            panels::properties(ui, model, &self.picked, &mut self.region_name);
+                        let assigned = panels::unmatched_regions(
+                            ui,
+                            model,
+                            &self.picked,
+                            &mut self.shown_region,
+                            &mut self.assignment,
+                        );
+                        let saved = panels::properties(
+                            ui,
+                            model,
+                            &self.picked,
+                            &mut self.region_name,
+                            drafted.is_some(),
+                        )
+                        .or(assigned);
                         if saved.is_some() {
                             self.notice = saved;
                         }
                     }
                     (StudioTab::Changes, Some(model)) => {
-                        panels::changes(ui, model, &mut self.shown_change, &mut self.picked);
+                        if panels::changes(
+                            ui,
+                            model,
+                            &mut self.shown_change,
+                            &mut self.picked,
+                            self.opening.is_some(),
+                        ) {
+                            self.opening = Some(Work::apply(model));
+                        }
                     }
                     (_, None) => help(ui, "Open a shape first."),
                 }
@@ -573,12 +617,9 @@ fn marks(
 ) -> Marks {
     let mut marks = Marks {
         picked: picked.to_vec(),
-        region: region
-            .as_ref()
-            .and_then(|name| model.regions.iter().find(|region| region.name == *name))
-            .map_or_else(BTreeSet::new, |region| {
-                region.faces.iter().map(|face| face.id.clone()).collect()
-            }),
+        region: region.as_ref().map_or_else(BTreeSet::new, |name| {
+            model.region_faces(name).into_iter().collect()
+        }),
         ..Marks::default()
     };
     if let Some(change) = change {
