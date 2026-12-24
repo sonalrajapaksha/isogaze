@@ -26,7 +26,7 @@
       "modes": 2,
       "conditions": [
         {
-          "region": "x0",
+          "region": "x0_pin",
           "condition": "fixed",
           "axes": [
             "x",
@@ -34,7 +34,7 @@
           ]
         },
         {
-          "region": "x1",
+          "region": "x1_pin",
           "condition": "fixed",
           "axes": [
             "z"
@@ -50,7 +50,7 @@
           ]
         },
         {
-          "region": "y0",
+          "region": "y0_pin",
           "condition": "fixed",
           "axes": [
             "y",
@@ -58,7 +58,7 @@
           ]
         },
         {
-          "region": "y1",
+          "region": "y1_pin",
           "condition": "fixed",
           "axes": [
             "z"

@@ -118,7 +118,7 @@ def build_command(recipe, inputs, output, work, container):
 set -u
 mkdir /tmp/isogaze-build || exit
 cd /tmp/isogaze-build || exit
-bash /rebuild.sh /sources /install
+nice -n 10 bash /rebuild.sh /sources /install
 status=$?
 find . -maxdepth 1 -type f -name '*.log' -exec cp {} /diagnostics/ \;
 exit "$status"

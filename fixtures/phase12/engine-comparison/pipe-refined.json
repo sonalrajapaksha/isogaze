@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "reference_relative_tolerance": 0.03,
+  "physics": {
+    "problem": "pipe",
+    "radius_m": 0.005,
+    "length_m": 0.5,
+    "density_kg_m3": 1000.0,
+    "kinematic_viscosity_m2_s": 0.000001,
+    "inlet_mean_velocity_m_s": 0.002,
+    "axial_cells": 120,
+    "radial_cells": 32,
+    "iterations": 400
+  }
+}

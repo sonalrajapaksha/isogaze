@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/pressure-loss/value",
+    "unit": "Pa",
+    "set": "known",
+    "value": 0.39721964863291326,
+    "relative_tolerance": 0.03,
+    "source": "Rectangular Poiseuille series integrated across the duct cross section, 100 odd modes."
+  }
+]

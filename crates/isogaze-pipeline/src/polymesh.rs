@@ -43,61 +43,6 @@ pub(crate) struct PolyMesh {
 }
 
 impl PolyMesh {
-    pub(crate) fn one_layer_depth(
-        &self,
-        eligible_end: impl Fn(&MeshPatch) -> bool,
-        eligible_axis: impl Fn(usize) -> bool,
-    ) -> Option<usize> {
-        let ends = self
-            .patches
-            .iter()
-            .filter(|patch| eligible_end(patch))
-            .collect::<Vec<_>>();
-        let [front, back] = ends.as_slice() else {
-            return None;
-        };
-        if ends
-            .iter()
-            .any(|patch| patch.faces.len() != self.cell_count())
-        {
-            return None;
-        }
-        (0..3).find(|&axis| {
-            if !eligible_axis(axis) {
-                return false;
-            }
-            let (min, max) = self
-                .points()
-                .iter()
-                .map(|point| point[axis])
-                .fold((f64::INFINITY, f64::NEG_INFINITY), |(min, max), point| {
-                    (min.min(point), max.max(point))
-                });
-            let tolerance = (max - min) * 1e-10;
-            let on_plane = |point: Vector, plane: f64| (point[axis] - plane).abs() <= tolerance;
-            if min >= max
-                || !self
-                    .points()
-                    .iter()
-                    .all(|&point| on_plane(point, min) || on_plane(point, max))
-            {
-                return false;
-            }
-            let covers = |patch: &MeshPatch, plane| {
-                let mut cells = vec![false; self.cell_count()];
-                patch.faces.clone().all(|face| {
-                    let (cell, _) = self.face_cells(face);
-                    !std::mem::replace(&mut cells[cell], true)
-                        && self
-                            .face_corners(face)
-                            .iter()
-                            .all(|&node| on_plane(self.points()[node], plane))
-                })
-            };
-            (covers(front, min) && covers(back, max)) || (covers(front, max) && covers(back, min))
-        })
-    }
-
     pub(crate) fn read(directory: &Path, budget: &mut MeshBudget) -> Result<Self, CaseError> {
         let mut texts = Vec::new();
         for file in FILES {

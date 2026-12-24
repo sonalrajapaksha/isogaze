@@ -65,7 +65,11 @@ impl Analysis {
             Self::Buckling { .. } => {
                 matches!(
                     condition,
-                    Fixed { .. } | SurfaceForce { .. } | Moment { .. } | Pressure { .. } | Free
+                    Fixed { .. }
+                        | UniformDisplacement { .. }
+                        | SurfaceForce { .. }
+                        | Pressure { .. }
+                        | Free
                 )
             }
             Self::Harmonic { .. } => {
@@ -103,6 +107,7 @@ impl ConditionKind {
     pub const fn name(&self) -> &'static str {
         match self {
             Self::Fixed { .. } => "fixed",
+            Self::UniformDisplacement { .. } => "uniform_displacement",
             Self::Displacement { .. } => "displacement",
             Self::SurfaceForce { .. } => "surface_force",
             Self::Moment { .. } => "moment",
@@ -664,6 +669,9 @@ impl GeneralCase {
         let foreign = match self.solver() {
             Solver::Calculix => self.engine.open_foam.map(|_| "open_foam"),
             Solver::OpenFoam => self.engine.calculix.map(|_| "calculix"),
+            Solver::Elmer => {
+                unreachable!("engine settings describe the case before route selection")
+            }
         };
         match foreign {
             None => Ok(()),

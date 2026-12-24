@@ -18,7 +18,7 @@ The OpenFOAM 2412 Docker route passed the four-port cross. Each outlet gave 4.99
 
 The first 40 × 40 cavity runs gave Nusselt numbers 1.118680 and 2.257024 at Rayleigh numbers 1,000 and 10,000. Both met their fixed reference tolerances and heat-balance checks. Their convergence reports flagged the normalized transverse velocity residual. The largest transverse velocity was below 1.5 × 10⁻¹⁹ m/s, with in-plane peaks above 0.0038 m/s.
 
-The convergence check now exempts a transverse component only when the mesh has exactly one layer between two adiabatic slip planes, gravity is tangent to those planes, and the measured ratio of transverse to peak velocity is at most 64 times double-precision machine epsilon. The active equations still use the 10⁻⁵ residual limit, and the reference Nusselt tolerance is 2%.
+Flow and convection use the same velocity test. The solver must finish the requested iterations and report a normal exit. Pressure and any temperature equation retain the 10⁻⁵ residual limit. Each velocity component reaching 0.1% of the imposed or buoyant velocity scale must meet the residual limit. For a smaller component the maximum cellwise change over the last two iterations must be within 10⁻⁵ of that scale. The comparison uses the physical speed even when the solution is stationary.
 
 Both cavity cases passed after applying that check. The Nusselt values and heat imbalances were reproduced. The relative heat imbalances were 1.80 × 10⁻⁴ at Rayleigh number 1,000 and 3.49 × 10⁻⁵ at Rayleigh number 10,000. The verified runs used the 40 × 40 one-layer hexahedral meshes.
 
@@ -26,15 +26,15 @@ Both cavity cases passed after applying that check. The Nusselt values and heat 
 
 All five version 3 references passed using the pinned Docker route and their `blockMeshDict` files. The three rectangular ducts gave pressure drops of 0.662995 Pa, 0.411361 Pa and 0.357897 Pa for width-to-height ratios of one, two and three. Each tee outlet gave 2.5 × 10⁻⁷ m³/s. The large-Reynolds-number inlet was refused, the viscosity-unit mistake failed the pressure reference, and the missing-pressure-outlet case was refused before launch.
 
-For the aspect-ratio-two duct, the analytic pressure drop is 0.41979751594341896 Pa. Change the cell count in the same block dictionary and hold the case and boundary conditions fixed. The coarse and intermediate runs exceeded the 3% reference tolerance. The errors approached the reference with the expected second-order trend.
+For the aspect-ratio-two duct, the analytic pressure drop is 0.41979751594341896 Pa. The 12, 24 and 48 cell cross-section refinements use the same inlet and fluid. The coarsest misses the fixed 3% limit. The finest has 0.534% error.
 
 | Cells | Pressure drop (Pa) | Absolute error (Pa) | Order from previous mesh |
 | --- | --- | --- | --- |
 | 12 × 12 × 6 | 0.38963291160 | 0.03016460434 | |
-| 18 × 18 × 9 | 0.40533034352 | 0.01446717242 | 1.81 |
-| 24 × 24 × 12 | 0.41136112736 | 0.00843638858 | 1.87 |
+| 24 × 24 × 12 | 0.41136112736 | 0.00843638858 | 1.84 |
+| 48 × 48 × 24 | 0.41755796464 | 0.00223955130 | 1.91 |
 
-The 36 × 36 × 18 run reached the 30-second limit. These results are for the structured meshes.
+The finest solve took about 301 seconds under a ten-minute limit. The [refined circular pipe](../../fixtures/phase12/engine-comparison/pipe-refined.json) gave 0.323713 Pa against the Hagen–Poiseuille value of 0.32 Pa, an error of 1.16% at a 3% tolerance.
 
 ## Cavity resolution results
 
@@ -53,3 +53,9 @@ For Rayleigh numbers 100,000 and 1,000,000, the original 80 × 80 and 120 × 120
 ## Rotating annulus
 
 The pinned Docker route passed the [rotating annular Couette case](../../fixtures/capabilities/laminar-flow-general/rotating-annular-couette/README.md). The radial pressure rise was 0.082070 Pa against 0.086881 Pa from the analytic velocity profile, a 5.54% difference against the fixed 10% tolerance. The one-layer mesh had slip end faces. The connector checks the pressure and in-plane velocity residuals. It exempts the transverse residual only with zero prescribed transverse velocity and a measured component within 64 times double-precision machine epsilon of the peak velocity. The seeded wall motion across its fixed mesh faces was refused before launching OpenFOAM.
+
+## Extended cavity verification
+
+The graded Rayleigh 100,000 and 1,000,000 cavities passed both the reference and convergence checks. Their Nusselt numbers were 4.521775 and 8.838850, within 0.062% and 0.442% of the published values. The runs took 184 and 143 seconds. The 120 × 120 conjugate-gradient trial at Rayleigh 1,000,000 reached the five-minute limit. The passing 96 × 96 mesh used wall grading and GAMG. The equation and verification tolerances stayed fixed.
+
+The stably stratified cavity passed with a Nusselt number of 0.999756. The maximum change in velocity divided by the buoyancy speed was about 5.95 × 10⁻¹¹. The water correlation case at Prandtl number 7 gave 2.3252 against 2.5806 and exceeded its 8% tolerance. The recorded Level 2 range covers the tested air enclosures.

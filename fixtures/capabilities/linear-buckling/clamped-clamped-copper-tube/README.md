@@ -4,6 +4,8 @@
 
 A hollow circular tube of Copper C11000 ($E = 117\text{ GPa}$, $\nu = 0.34$) with length $L = 40\text{ in}$ ($1.016\text{ m}$), outer diameter $d_o = 1.0\text{ in}$, and inner diameter $d_i = 0.8\text{ in}$ is clamped at both ends (one end free to translate axially) under uniaxial compression.
 
+The loaded end is fixed laterally. All its nodes share the same axial displacement, so the end translates along the tube axis without rotating.
+
 ## Derivation
 
 With $I = \frac{\pi}{64}(d_o^4 - d_i^4)$ and effective length $L_e = L/2$:

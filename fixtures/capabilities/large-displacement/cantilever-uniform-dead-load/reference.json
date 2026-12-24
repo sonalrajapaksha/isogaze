@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "outputs/tip_horizontal_displacement/value",
+    "unit": "m",
+    "value": -0.09289231196625303,
+    "relative_tolerance": 0.015,
+    "source": "Numerical elastica for a uniformly distributed dead load",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/tip_vertical_displacement/value",
+    "unit": "m",
+    "value": 0.39281532579467265,
+    "relative_tolerance": 0.015,
+    "source": "Numerical elastica for a uniformly distributed dead load",
+    "set": "known"
+  }
+]
