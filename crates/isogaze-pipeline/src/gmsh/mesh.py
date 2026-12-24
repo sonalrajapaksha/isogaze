@@ -11,6 +11,7 @@ MESH_TAG_OFFSET = 1
 MESH_ADAPT = 1
 FRONTAL_DELAUNAY = 6
 MOST_ELASTIC_CELLS = 40_000
+ANY_SKEW = 0.999
 RELATIVE_MASS = 1e-6
 RELATIVE_FACE_AREA = 1e-4
 LAYERS_PER_EDGE_AND_DIAMETER = 1 / 25
@@ -318,7 +319,9 @@ def mesh_with(surface_algorithm, volumes, job):
     if job["element_order"] == 1 or mesh_accepted(job):
         return
     gmsh.model.mesh.setOrder(1)
-    moved = improve_cells(gmsh.model)
+    quality = job.get("solid_quality")
+    limits = (quality[0] * np.sqrt(2), ANY_SKEW) if quality else SOLVER_LIMITS
+    moved = improve_cells(gmsh.model, limits)
     print(f"isogaze_relocated {moved}", flush=True)
     gmsh.model.mesh.setOrder(2)
     if not mesh_accepted(job):
@@ -405,6 +408,10 @@ def main():
         if job["element_order"] == 2 and not mesh_accepted(job):
             gmsh.model.mesh.clear()
             mesh_with(MESH_ADAPT, volumes, job)
+            quality = job.get("solid_quality")
+            if quality and not mesh_accepted(job):
+                edges, largest_move_m = straighten_edges(gmsh.model, quality[0])
+                print(f"isogaze_straight_edges {edges} {largest_move_m:.6g}", flush=True)
     gmsh.option.setNumber("Mesh.MshFileVersion", 2.2)
     gmsh.option.setNumber("Mesh.Binary", 0)
     gmsh.option.setNumber("Mesh.SaveAll", 0)

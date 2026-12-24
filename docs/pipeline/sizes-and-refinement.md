@@ -43,6 +43,15 @@ On public vis-part-047 the independent linear benchmark reproduced 0.00001655 at
 
 A thin wall has almost no nodes inside, so Gmsh leaves flat cells in it at every mesh size. If a quadratic solid mesh has a cell with a scaled Jacobian below 0.2 or an angle skew above 0.75, `gmsh/relocate.py` moves nodes. It stops when every cell is 1.3 times better than both limits or nothing improves, after at most 25 sweeps. A node inside a solid may move in every direction, a node inside a flat face only within that face, and a node on a straight edge only along that edge. Nodes on corners, curved edges and round faces stay. A move counts only if the worst cell around the node gets better, so no cell can turn over. The limit of 0.2 is unchanged, and a mesh that already meets it is not touched.
 
+The repair runs only when the finished quadratic mesh misses the limits of its job. A job without limits of its own uses the two values above. A job with `solid_quality`, such as one from the B29 runner, moves nodes only until its own limits are met with the same margin, and it does not judge the angle skew. B29 asks for 0.05, so its meshes keep flatter cells than the 0.2 of a solver job. Do not read a B29 pass as a mesh that a solver job accepts.
+
+Time of the repair for the B29 limits, on one core of the project computer on 25 December 2026:
+
+| Part | Cells | Aimed at 0.2 | Aimed at the limit of the job |
+| --- | ---: | ---: | ---: |
+| Part 107 | 21,270 | 2.6 s | 0.17 s |
+| Part 111 | 66,070 | 18.9 s | 0.27 s |
+
 Measured on 25 December 2026 with the pinned image and one core. These numbers are from the first version, which moved no nodes on straight edges and did not look at the angles:
 
 | Shape | Size, divisions per turn | Cells | Below 0.2 before | After |
@@ -55,12 +64,24 @@ Measured on 25 December 2026 with the pinned image and one core. These numbers a
 
 A version that also moved nodes along cylinders left more bad cells in the pump, 407 instead of 340, and made quadratic cells near zero on two shapes. It was removed.
 
+### Straight edges at a cusp
+
+Where an arc runs smoothly into a line, the angle between them is zero. A quadratic cell with exact curved edges has a value near zero in that corner, for every mesh size. When both attempts fail for a job with `solid_quality`, `straighten_edges` makes the edges of such cells straight, if the cell then meets the limit. The surface of the mesh moves there. `MeshResult.straight_edges` gives the number of edges and the largest move, and the B29 report lists them as a simplification. A solver job never gets straight edges, because its reports do not show them yet.
+
+| Part | Lowest value before | After | Edges | Largest move |
+| --- | ---: | ---: | ---: | ---: |
+| Part 105 | 0.0004 | 0.103 | 8 | 9.4 micrometres |
+| Part 108 | 0.0004 | 0.097 | 3 | 27 micrometres |
+
+On part 109 the step does not help, because the part has an edge of 9 micrometres.
+
 ### Curved cells and the second attempt
 
 A quadratic cell beside a round hole can fail although its corners are good, because its curved edge cuts deep into it. `mesh.py` measures the finished quadratic mesh with the rule of the pipeline, which is the corner Jacobian times the curvature ratio, and the angle limit. It acts only when that fails.
 
 1. It spreads the curvature into the neighbour cells with the `HighOrderElastic` step of Gmsh. Nodes on the surface stay. This step needs much memory, so a mesh with more than 40,000 cells skips it.
-2. If the mesh still fails, it starts again with Frontal-Delaunay surfaces and repeats the repair and the first step.
+2. If the mesh still fails, it starts again with the other surface method and repeats the repair and the first step. The first attempt uses Frontal-Delaunay and the second MeshAdapt. The table below was measured when the order was the other way round.
+3. If that fails too and the job has limits of its own, it makes the edges at a cusp straight, as described above.
 
 Measured with 16 divisions per turn. Every shape passes at the last step.
 

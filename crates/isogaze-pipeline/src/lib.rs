@@ -106,7 +106,7 @@ pub use general_evidence::{
 pub use gmsh::{
     Axis, BoundarySelection, BoundarySelector, FacePlace, GMSH_IMAGE, GMSH_KERNEL, GMSH_VERSION,
     GeometryFormat, MeshJob, MeshProgress, MeshProvenance, MeshRequest, MeshResult, MeshSummary,
-    Sweep, VolumeSelection, VolumeSelector, requested_geometry,
+    StraightEdges, Sweep, VolumeSelection, VolumeSelector, requested_geometry,
 };
 pub use interior_drop::InteriorPressureDrop;
 use isogaze_core::graph::{CancellationToken, StageOperation};

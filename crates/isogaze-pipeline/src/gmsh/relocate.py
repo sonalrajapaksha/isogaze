@@ -2,6 +2,7 @@ import numpy as np
 
 SCALED_JACOBIAN_LIMIT = 0.2
 LARGEST_SKEW = 0.75
+SOLVER_LIMITS = (SCALED_JACOBIAN_LIMIT, LARGEST_SKEW)
 GOAL = 1.3
 MOST_CELLS = 150_000
 SWEEPS = 25
@@ -48,10 +49,10 @@ def skew(cells):
     return skew_from(*edges_of(cells))
 
 
-def score(cells):
+def score(cells, limits=SOLVER_LIMITS):
     measured = edges_of(cells)
-    shape = jacobian_from(*measured) * np.sqrt(2) / SCALED_JACOBIAN_LIMIT
-    return np.minimum(shape, (1 - skew_from(*measured)) / (1 - LARGEST_SKEW))
+    shape = jacobian_from(*measured) * np.sqrt(2) / limits[0]
+    return np.minimum(shape, (1 - skew_from(*measured)) / (1 - limits[1]))
 
 
 def directions_in_space():
@@ -90,7 +91,7 @@ def movable_nodes(model):
     return movable
 
 
-def improve_cells(model):
+def improve_cells(model, limits=SOLVER_LIMITS):
     corners = model.mesh.getElementsByType(4)[1].reshape(-1, 4)
     if not len(corners) or len(corners) > MOST_CELLS:
         return 0
@@ -99,7 +100,7 @@ def improve_cells(model):
     tags = tags[order]
     points = coordinates.reshape(-1, 3)[order]
     cells = np.searchsorted(tags, corners)
-    if score(points[cells]).min() >= 1:
+    if score(points[cells], limits).min() >= 1:
         return 0
     movable = movable_nodes(model)
     by_node = np.argsort(cells.ravel(), kind="stable")
@@ -108,7 +109,7 @@ def improve_cells(model):
     can_move = np.array([int(tag) in movable for tag in tags])
     waiting = can_move.copy()
     for _ in range(SWEEPS):
-        poor = np.flatnonzero(score(points[cells]) < GOAL)
+        poor = np.flatnonzero(score(points[cells], limits) < GOAL)
         improved = False
         for node in np.unique(cells[poor]):
             if not waiting[node]:
@@ -116,7 +117,7 @@ def improve_cells(model):
             waiting[node] = False
             around = cells[by_node[first[node] : first[node + 1]] // 4]
             corner = around == node
-            best = score(points[around]).min()
+            best = score(points[around], limits).min()
             if best <= 0 or best >= GOAL:
                 continue
             nearby = np.unique(around)
@@ -126,7 +127,7 @@ def improve_cells(model):
                 places = points[node] + step * nearest * movable[int(tags[node])][0]
                 trials = np.repeat(points[around][None], len(places), axis=0)
                 trials[:, corner] = places[:, None, :]
-                worst = score(trials).min(axis=1)
+                worst = score(trials, limits).min(axis=1)
                 chosen = worst.argmax()
                 if worst[chosen] > best + 1e-6:
                     best = worst[chosen]
@@ -183,3 +184,24 @@ def meets_limits(model):
         (corners * curvature_ratio(cells)).min() >= SCALED_JACOBIAN_LIMIT
         and skew(cells[:, :4]).max() <= LARGEST_SKEW
     )
+
+
+def straighten_edges(model, limit):
+    tags, coordinates, _ = model.mesh.getNodes()
+    order = np.argsort(tags)
+    tags = tags[order]
+    points = coordinates.reshape(-1, 3)[order]
+    cells = np.searchsorted(tags, model.mesh.getElementsByType(11)[1].reshape(-1, 10))
+    corners = scaled_jacobian(points[cells[:, :4]]) * np.sqrt(2)
+    before = points.copy()
+    for _ in range(SWEEPS):
+        poor = cells[(corners >= limit) & (corners * curvature_ratio(points[cells]) < limit)]
+        if not len(poor):
+            break
+        for index, ends in enumerate(TETRAHEDRON_EDGES):
+            points[poor[:, 4 + index]] = points[poor[:, list(ends)]].mean(axis=1)
+    moves = np.linalg.norm(points - before, axis=1)
+    moved = np.flatnonzero(moves > 1e-9 * np.ptp(points, axis=0).max())
+    for node in moved:
+        model.mesh.setNode(int(tags[node]), points[node], [])
+    return len(moved), float(moves.max())
