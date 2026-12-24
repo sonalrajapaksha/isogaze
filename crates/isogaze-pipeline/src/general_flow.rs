@@ -415,12 +415,12 @@ impl Connector for GeneralFlow {
             finite_volume_mesh(Some(self.quality()), &FLOW_MESH_LIMITS)?,
             mass_balance(imbalance, inflow_error, wrong_direction)?,
             convergence,
-            crate::flow_settling::check(output_history, &evidence.outputs)?,
+            crate::flow_settling::check(output_history, self.case.outputs())?,
             crate::flow_range::resolution_check(
                 self.conditions(),
-                evidence
-                    .outputs
-                    .values()
+                self.case
+                    .outputs()
+                    .iter()
                     .map(|output| output.relative_accuracy)
                     .fold(1., f64::min),
             )?,
