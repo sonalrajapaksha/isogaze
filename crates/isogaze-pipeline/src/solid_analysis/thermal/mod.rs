@@ -9,7 +9,7 @@ use super::{
 use crate::{
     CaseError, GeneralCase, MeshQuality, Solution, SolveError,
     connector::{Connector, ConnectorResult},
-    general::{Analysis, ConditionKind, Place, Quantity, Target},
+    general::{Analysis, Place, Quantity, Target},
     general_evidence::{AnalysisEvidence, GeneralEvidence},
     geometry::{Vector, add, norm, subtract},
     solid_mesh::SolidMesh,
