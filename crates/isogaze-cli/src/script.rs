@@ -29,7 +29,7 @@ use isogaze_verify::{ReportError, VerificationReport};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{CliError, file_formats, product_budgets};
+use crate::{CliError, file_formats, picture_memory::PictureMemory, product_budgets};
 
 pub(super) const PROTOCOL: u32 = 1;
 const MAX_LINE: u64 = 256 * 1024;
@@ -300,6 +300,11 @@ impl Session {
                     &request,
                     self.generation,
                     &self.cancellation,
+                    &PictureMemory {
+                        budgets: &self.budgets,
+                        source_share: 0,
+                        copies: 1,
+                    },
                 )?;
                 Ok(json!({"path": path}))
             }
@@ -618,7 +623,9 @@ fn picture(
     request: &PictureRequest,
     generation: u64,
     cancellation: &CancellationToken,
+    memory: &PictureMemory,
 ) -> Result<(), CliError> {
+    let expected = memory.before_building(&dataset)?;
     let snapshot = RenderSnapshot::build(
         dataset.clone(),
         None,
@@ -629,6 +636,7 @@ fn picture(
         ColorMap::default(),
         false,
     );
+    let _more = memory.after_building(snapshot.memory(), &expected)?;
     let mut camera = Camera::default();
     camera.reset_to_bounds(snapshot.radius);
     camera.frame_picture(&snapshot, request.size, false);

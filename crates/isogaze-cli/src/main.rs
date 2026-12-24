@@ -4,6 +4,7 @@ mod filters;
 mod parent_lifetime;
 mod partition;
 mod picture;
+mod picture_memory;
 mod pipeline;
 mod plugins;
 mod proposal;
