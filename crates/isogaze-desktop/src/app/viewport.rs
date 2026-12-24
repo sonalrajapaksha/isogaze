@@ -379,7 +379,17 @@ impl DesktopTabViewer<'_> {
                                 }
                             });
                         ui.add_space(Metrics::GAP * 2.0);
-                        if ui_control(ui, "Open…", ControlKind::Primary, true).clicked() {
+                        if self.can_retry_open
+                            && ui_control(ui, "Try again", ControlKind::Primary, true).clicked()
+                        {
+                            self.actions.retry_open = true;
+                        }
+                        let open_style = if self.can_retry_open {
+                            ControlKind::Quiet
+                        } else {
+                            ControlKind::Primary
+                        };
+                        if ui_control(ui, "Open…", open_style, true).clicked() {
                             self.actions.open_modal = true;
                         }
                     } else {

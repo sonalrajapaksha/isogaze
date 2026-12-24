@@ -1142,11 +1142,21 @@ fn load_imported(
                 bytes_read: std::fs::metadata(path).map_or(0, |metadata| metadata.len()),
             });
         }
-        Err(error) => events.send(JobEvent::Failed {
-            job_id,
-            revision,
-            error: format!("{error}; the current source was left unchanged"),
-        }),
+        Err(error) => {
+            let message = if matches!(
+                error,
+                WorkflowError::Admission(AdmissionError::Refused { .. })
+            ) {
+                error.to_string()
+            } else {
+                format!("{error}; the current source was left unchanged")
+            };
+            events.send(JobEvent::Failed {
+                job_id,
+                revision,
+                error: message,
+            });
+        }
     }
 }
 

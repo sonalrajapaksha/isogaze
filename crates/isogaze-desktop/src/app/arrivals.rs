@@ -296,6 +296,7 @@ impl DesktopApp {
         match submitted {
             Ok(_) => {
                 self.opening_path = Some(path.clone());
+                self.open_error = None;
                 self.viewer_job_id = None;
                 self.opening_run = None;
                 self.session.arrived = None;

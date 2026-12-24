@@ -2436,6 +2436,7 @@ struct PendingUiActions {
     run_quality: Option<RenderQuality>,
     derivative_field: Option<(Association, String)>,
     open_modal: bool,
+    retry_open: bool,
     cancel_job: bool,
     reset_camera: bool,
     focus_world_point: Option<[f64; 3]>,
@@ -2498,6 +2499,7 @@ struct DesktopTabViewer<'a> {
     cut_open: &'a mut bool,
     render_snapshot: Option<&'a Arc<RenderSnapshot>>,
     open_error: Option<&'a transport::OpenError>,
+    can_retry_open: bool,
     texture: Option<viewport_raster::ViewTexture>,
     last_pick: &'a mut Option<PickResult>,
     focus_marker: &'a mut Option<key_answers::FocusMarker>,
@@ -2682,6 +2684,7 @@ impl eframe::App for DesktopApp {
                 cut_open: &mut self.cut_open,
                 render_snapshot: self.render_snapshot.as_ref(),
                 open_error: self.open_error.as_ref(),
+                can_retry_open: self.retry_source.is_some(),
                 texture: view_texture,
                 inside: &mut self.inside,
                 picture_view: &mut self.picture_view,
@@ -2761,6 +2764,9 @@ impl eframe::App for DesktopApp {
 
         if actions.open_modal {
             self.open_open_modal(&ctx);
+        }
+        if actions.retry_open {
+            self.retry_failed_open();
         }
         if actions.open_evidence {
             self.area_state.right_drawer_open = true;
