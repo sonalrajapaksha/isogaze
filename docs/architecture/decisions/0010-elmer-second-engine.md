@@ -1,6 +1,6 @@
 # ADR 0010. Elmer as the second solver route
 
-Phase 12 decision. The first comparison is steady conduction on the same mesh and boundary values as CalculiX. The connector uses the version 3 case and passes files between separately executed processes.
+Phase 12 decision. The first comparison is steady conduction on the same mesh and boundary values as CalculiX. The planned connector uses the version 3 case and passes files between separately executed processes.
 
 | Candidate | License | Build effort | Overlap with Phase 12 |
 | --- | --- | --- | --- |
