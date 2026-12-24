@@ -267,7 +267,10 @@ def local_sizes(job, boundary_regions, volume_regions):
                     entities = gmsh.model.getBoundary(entities, combined=False, oriented=False)
             fields.append(field)
     return fields
+
+
 def mesh_with(surface_algorithm, volumes, job):
+    gmsh.option.setNumber("Mesh.MeshSizeFactor", 1)
     gmsh.option.setNumber("Mesh.Algorithm", surface_algorithm)
     gmsh.option.setNumber("Mesh.OptimizeNetgen", 0)
     mesh_solids(volumes, job.get("refinement_centre_m"))

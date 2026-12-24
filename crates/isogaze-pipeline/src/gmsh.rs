@@ -333,6 +333,7 @@ impl GeometryFormat {
 
 #[derive(Debug, Clone)]
 pub struct MeshJob {
+    pub(crate) cell_limit: Option<u64>,
     pub(crate) size_floor_m: Option<f64>,
     wall_spacing_m: Option<f64>,
     refinement_centre_m: Option<[f64; 3]>,
@@ -414,6 +415,7 @@ impl MeshJob {
             format,
             source_sha256,
             wall_spacing_m: None,
+            cell_limit: None,
             size_floor_m: None,
             refinement_centre_m: None,
             staged,
@@ -515,6 +517,7 @@ impl MeshJob {
             .map(|p| p.map(f64::to_bits))
             .hash(&mut signature);
         self.source_sha256.hash(&mut signature);
+        self.cell_limit.hash(&mut signature);
         self.size_floor_m.map(f64::to_bits).hash(&mut signature);
         serde_json::to_vec(&self.request)
             .map_err(|error| SolveError::InvalidMesh(error.to_string()))?
@@ -555,6 +558,7 @@ impl MeshJob {
             sweep: Option<&'a Sweep>,
             maximum_sweep_layers: u32,
             wall_spacing_m: Option<f64>,
+            cell_limit: Option<u64>,
             size_floor_m: Option<f64>,
             refinement_centre_m: Option<[f64; 3]>,
             edges_per_turn: Option<u32>,
@@ -576,6 +580,7 @@ impl MeshJob {
             sweep: self.request.sweep.as_ref(),
             maximum_sweep_layers: MAX_SWEEP_LAYERS,
             wall_spacing_m: self.wall_spacing_m,
+            cell_limit: self.cell_limit,
             size_floor_m: self.size_floor_m,
             refinement_centre_m: self.refinement_centre_m,
             edges_per_turn: self.request.edges_per_turn,
