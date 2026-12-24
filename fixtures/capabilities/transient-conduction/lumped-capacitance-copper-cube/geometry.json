@@ -1,0 +1,18 @@
+{
+  "capability": "transient-conduction",
+  "shape": "cube",
+  "dimensions": {
+    "side_m": 0.02
+  },
+  "material": {
+    "name": "Copper",
+    "density_kg_m3": 8960.0,
+    "specific_heat_j_kgk": 385.0,
+    "conductivity_w_mk": 385.0
+  },
+  "kind": {
+    "equations": "linear-transient-heat-conduction",
+    "step_type": "heat-transfer-transient",
+    "element_family": "DC3D20"
+  }
+}

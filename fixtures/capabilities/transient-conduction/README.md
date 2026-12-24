@@ -25,11 +25,11 @@ Refine spatial element size $h$ and time step $\Delta t$ across three levels ($h
 
 | Case | Shape | Material | Unit system | Quantities |
 | --- | --- | --- | --- | --- |
-| `lumped-capacitance-copper-sphere` | Small sphere | Copper | SI (m, W, K, s) | $T(300\text{ s})$, $T(900\text{ s})$ |
+| `lumped-capacitance-copper-cube` | Small cube | Copper | SI (m, W, K, s) | $T(300\text{ s})$, $T(900\text{ s})$ |
 | `slab-step-surface-temperature-steel` | Planar slab | Steel | SI (m, W, K, s) | Centerline $T(100\text{ s})$ |
 | `semi-infinite-concrete-wall-step` | Thick wall | Concrete | SI (m, W, K, s) | $T(0.05\text{ m}, 1800\text{ s})$, surface flux |
 | `slab-convective-cooling-aluminum` | Planar slab | Al 6061 | mm, W, K, s | Centerline & surface $T(20\text{ s})$ |
-| `solid-cylinder-step-surface-titanium` | Circular rod | Ti-6Al-4V | US customary -> SI | Centerline $T(60\text{ s})$ |
+| `slab-step-surface-titanium` | Planar slab | Ti-6Al-4V | US customary -> SI | Centerline $T(60\text{ s})$ |
 
 ## Declared kind
 

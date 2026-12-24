@@ -1,0 +1,104 @@
+{
+  "version": 3,
+  "intent": "Find lumped-capacitance cooling temperatures of a 20 mm copper cube at 300 s and 900 s.",
+  "materials": [
+    {
+      "name": "copper",
+      "density_kg_m3": 8960.0,
+      "thermal": {
+        "conductivity_w_m_k": 385.0,
+        "specific_heat_j_kg_k": 385.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "cube",
+      "regions": [
+        "body"
+      ],
+      "material": "copper",
+      "initial_temperature_k": 500.0
+    }
+  ],
+  "steps": [
+    {
+      "name": "cool",
+      "analysis": "transient_heat",
+      "duration_s": 900.0,
+      "time_step_s": 15.0,
+      "conditions": [
+        {
+          "region": "left",
+          "condition": "convection",
+          "film_coefficient_w_m2_k": 20.0,
+          "ambient_temperature_k": 300.0
+        },
+        {
+          "region": "right",
+          "condition": "convection",
+          "film_coefficient_w_m2_k": 20.0,
+          "ambient_temperature_k": 300.0
+        },
+        {
+          "region": "ymin",
+          "condition": "convection",
+          "film_coefficient_w_m2_k": 20.0,
+          "ambient_temperature_k": 300.0
+        },
+        {
+          "region": "ymax",
+          "condition": "convection",
+          "film_coefficient_w_m2_k": 20.0,
+          "ambient_temperature_k": 300.0
+        },
+        {
+          "region": "zmin",
+          "condition": "convection",
+          "film_coefficient_w_m2_k": 20.0,
+          "ambient_temperature_k": 300.0
+        },
+        {
+          "region": "zmax",
+          "condition": "convection",
+          "film_coefficient_w_m2_k": 20.0,
+          "ambient_temperature_k": 300.0
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "cube_temperature_at_300s",
+      "quantity": "temperature",
+      "point_m": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "time_s": 300.0,
+      "relative_accuracy": 0.005,
+      "expected": {
+        "value": 418.690319,
+        "relative_tolerance": 0.005,
+        "source": "Exact lumped capacitance"
+      }
+    },
+    {
+      "name": "cube_temperature_at_900s",
+      "quantity": "temperature",
+      "point_m": [
+        0.01,
+        0.01,
+        0.01
+      ],
+      "time_s": 900.0,
+      "relative_accuracy": 0.005,
+      "expected": {
+        "value": 341.800925,
+        "relative_tolerance": 0.005,
+        "source": "Exact lumped capacitance"
+      }
+    }
+  ]
+}

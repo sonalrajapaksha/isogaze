@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "block": {
+    "origin_m": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "size_m": [
+      0.1,
+      0.08,
+      0.06
+    ],
+    "divisions": [
+      4,
+      2
+    ],
+    "layers": [
+      {
+        "name": "body",
+        "divisions": 2
+      }
+    ],
+    "element": "hexahedron20",
+    "faces": {
+      "x_min": "x0",
+      "x_max": "x1",
+      "y_min": "y0",
+      "z_min": "z0"
+    }
+  }
+}

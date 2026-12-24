@@ -1,29 +1,16 @@
 {
   "capability": "metal-plasticity",
+  "set": "known",
   "shape": "hollow_cylinder",
-  "units": {
-    "length": "mm",
-    "stress": "MPa",
-    "pressure": "MPa"
-  },
   "dimensions": {
-    "inner_radius_mm": 20.0,
-    "outer_radius_mm": 40.0
+    "inner_radius_m": 0.02,
+    "outer_radius_m": 0.04
   },
   "material": {
     "name": "Aluminum 6061-T6",
-    "young_modulus_mpa": 68900.0,
+    "young_modulus_pa": 68900000000.0,
     "poisson_ratio": 0.33,
-    "yield_stress_mpa": 276.0,
-    "isotropic_hardening_mpa": 0.0
-  },
-  "mesh_study": {
-    "radial_divisions": [
-      8,
-      16,
-      32
-    ],
-    "expected_order": 2
+    "yield_stress_pa": 276000000.0
   },
   "kind": {
     "equations": "small-strain-j2-elastoplasticity",
