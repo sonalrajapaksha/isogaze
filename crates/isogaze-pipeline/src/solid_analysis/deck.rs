@@ -1,12 +1,12 @@
 use super::SolidModel;
 use crate::{
     SolveError,
-    calculix::{PRINTED_NODES, SCRIPT, write_mixed_mesh, write_set},
+    calculix::{PRINTED_NODES, SCRIPT, write_mesh, write_set},
     general::{ConditionKind, Material, Step},
     geometry::*,
     solid::Support,
 };
-use std::{collections::BTreeSet, fmt::Write, fs, path::Path};
+use std::{fmt::Write, fs, path::Path};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct MaterialCards {
@@ -19,22 +19,16 @@ pub(crate) fn save(deck: &str, root: &Path) -> Result<&'static str, SolveError> 
 }
 
 pub(crate) fn model(model: &SolidModel, cards: MaterialCards) -> String {
-    model_with(model, cards, &BTreeSet::new(), |_| None)
+    model_with(model, cards, |_| None)
 }
 
 pub(crate) fn model_with(
     model: &SolidModel,
     cards: MaterialCards,
-    fully_integrated: &BTreeSet<usize>,
     more_cards: impl Fn(&Material) -> Option<String>,
 ) -> String {
     let mut deck = String::new();
-    write_mixed_mesh(
-        &mut deck,
-        &model.mesh.points,
-        &model.mesh.elements,
-        fully_integrated,
-    );
+    write_mesh(&mut deck, &model.mesh.points, &model.mesh.elements);
     for (index, body) in model.bodies.iter().enumerate() {
         write_set(
             &mut deck,

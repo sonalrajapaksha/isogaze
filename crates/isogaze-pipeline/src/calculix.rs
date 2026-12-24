@@ -9,12 +9,7 @@ use isogaze_verify::{
     EquilibriumResidual, FeaInputs, FeaMeshQuality, FieldAssociation, FieldQuantity, NodalForce,
     ReferenceComparison, RegionCoverage, ResultField, SolverLogSummary,
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fmt::Write,
-    fs,
-    path::Path,
-};
+use std::{collections::BTreeMap, fmt::Write, fs, path::Path};
 
 pub(crate) const SCRIPT: &str = r#"
 version=$(ccx -v 2>&1) || true
@@ -55,15 +50,6 @@ pub(crate) fn write_set(deck: &mut String, header: &str, members: &[usize]) {
 }
 
 pub(crate) fn write_mesh(deck: &mut String, points: &[Vector], elements: &Elements) {
-    write_mixed_mesh(deck, points, elements, &BTreeSet::new());
-}
-
-pub(crate) fn write_mixed_mesh(
-    deck: &mut String,
-    points: &[Vector],
-    elements: &Elements,
-    fully_integrated: &BTreeSet<usize>,
-) {
     deck.push_str("*NODE\n");
     for (index, [x, y, z]) in points.iter().enumerate() {
         writeln!(deck, "{},{x:.10e},{y:.10e},{z:.10e}", index + 1).unwrap();
@@ -73,21 +59,8 @@ pub(crate) fn write_mixed_mesh(
         Elements::QuadraticHexahedra(_) => "C3D20R",
         Elements::QuadraticTetrahedra(_) => "C3D10",
     };
-    let full_type = match elements {
-        Elements::QuadraticHexahedra(_) => "C3D20",
-        _ => element_type,
-    };
-    let mut current = "";
+    writeln!(deck, "*ELEMENT,TYPE={element_type}").unwrap();
     for (index, cell) in elements.iter().enumerate() {
-        let wanted = if fully_integrated.contains(&index) {
-            full_type
-        } else {
-            element_type
-        };
-        if wanted != current {
-            writeln!(deck, "*ELEMENT,TYPE={wanted}").unwrap();
-            current = wanted;
-        }
         write!(deck, "{}", index + 1).unwrap();
         for (position, node) in cell.iter().enumerate() {
             let separator = if position == NODES_ON_FIRST_LINE {

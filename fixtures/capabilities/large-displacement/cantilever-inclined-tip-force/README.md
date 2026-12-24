@@ -5,3 +5,7 @@
 - Dead tip force $P=15.725775\text{ N}$ ($F_x=-11.119802\text{ N}, F_z=11.119802\text{ N}$).
 - Exact elastica displacements: $u_x=-0.122175\text{ m}, u_z=0.296204\text{ m}$.
 - License: CC0-1.0.
+
+## Support
+
+The clamped end is held along the strip on its whole face, across the thickness on its middle line, and across the width on its other middle line. It can contract freely, as the exact solution assumes.
