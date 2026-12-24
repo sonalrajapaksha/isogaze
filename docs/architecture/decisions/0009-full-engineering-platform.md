@@ -1,6 +1,6 @@
 # ADR 0009. Full engineering platform
 
-Status: Proposed on 24 December 2026. The owner requested the direction. Accepting it amends [ADR 0002](0002-local-agentic-simulation-platform.md).
+Status: Accepted by the owner on 24 December 2026, including Isogaze solvers under the rule below. Amends [ADR 0002](0002-local-agentic-simulation-platform.md).
 
 ## Context
 

@@ -4,7 +4,7 @@
 **Product:** A local agentic simulation platform for CFD and FEA engineering
 **Audience:** Founders, engineers, technical leads and implementation agents
 
-[ADR 0002](docs/architecture/decisions/0002-local-agentic-simulation-platform.md) records the decision behind this specification. The proposed [ADR 0009](docs/architecture/decisions/0009-full-engineering-platform.md) widens it to a full engineering platform. The [archived ParaView-alternative master](docs/archive/paraview-alternative-master-spec.md) holds the earlier direction, its complaint research and the full text that retained requirements cite.
+[ADR 0002](docs/architecture/decisions/0002-local-agentic-simulation-platform.md) records the decision behind this specification. [ADR 0009](docs/architecture/decisions/0009-full-engineering-platform.md) widens it to a full engineering platform. The [archived ParaView-alternative master](docs/archive/paraview-alternative-master-spec.md) holds the earlier direction, its complaint research and the full text that retained requirements cite.
 
 ## 0. Executive decision
 
@@ -12,7 +12,7 @@ Build a platform where engineers and agents take a design through geometry, mesh
 
 The first commercial wedge is **local agentic CFD and linear FEA for engineering teams that cannot send geometry or results to a vendor cloud**. Defence, aerospace, automotive, energy and IP-sensitive product teams are the first segment.
 
-Isogaze is not a solver, a geometry kernel or a cloud service. ADR 0009 would allow Isogaze solvers in tier P3. It does not certify designs. Engineers remain responsible for engineering decisions, and Isogaze gives them the evidence to make those decisions.
+Isogaze is not a solver, a geometry kernel or a cloud service. ADR 0009 allows Isogaze solvers in tier P3. It does not certify designs. Engineers remain responsible for engineering decisions, and Isogaze gives them the evidence to make those decisions.
 
 **North-star experience:** An engineer states an objective and constraints. An agent proposes a parametric change, meshes it, runs the solver locally, and returns results with a verification report. The engineer inspects the evidence in the workbench, approves or rejects the step, and can reproduce the whole run from the CLI on another machine.
 
@@ -23,7 +23,7 @@ Isogaze is not a solver, a geometry kernel or a cloud service. ADR 0009 would al
 - **P0 / Workstation 1.0:** A supported local release that completes the design loop for one CFD and one linear FEA problem class on a workstation.
 - **P1 / Professional:** Customer-controlled cluster execution, CAD-tool connectors, more physics, extensions and enterprise review.
 - **P2 / Platform:** Distributed multi-rank execution, in-situ coupling and domain packs, scheduled only on customer demand.
-- **P3 / Full platform (proposed):** Coverage of the work that engineers do today with Ansys, Abaqus, ParaView, CAD and manufacturing tools, and measured leads over them. Starts only when ADR 0009 is accepted.
+- **P3 / Full platform:** Coverage of the work that engineers do today with Ansys, Abaqus, ParaView, CAD and manufacturing tools, and measured leads over them.
 - **Research:** Experimental methods, including native GPU solvers and surrogate models. Never silently replace a validated path.
 - Every requirement is a proposed target, not evidence that the product exists or meets a benchmark.
 
@@ -140,9 +140,9 @@ Import STEP, heal and defeature for simulation, extract fluid regions and keep b
 #### GEO-02 — parametric code-CAD / P1
 Drive parametric models written as code, through build123d on OpenCascade, so agents change parameters rather than edit geometry by hand. Record the model source and parameters in provenance.
 
-### 3.6 Full engineering platform / P3, proposed
+### 3.6 Full engineering platform / P3
 
-These requirements come from the proposed [ADR 0009](docs/architecture/decisions/0009-full-engineering-platform.md) and the [full platform plan](docs/product/full-platform/README.md). They do not change P0 or P1. The [capability matrix](docs/product/full-platform/capability-matrix.md) lists the scope, and the [evidence rules](docs/product/full-platform/evidence.md) define when a capability counts.
+These requirements come from [ADR 0009](docs/architecture/decisions/0009-full-engineering-platform.md) and the [full platform plan](docs/product/full-platform/README.md). They do not change P0 or P1. The [capability matrix](docs/product/full-platform/capability-matrix.md) lists the scope, and the [evidence rules](docs/product/full-platform/evidence.md) define when a capability counts.
 
 | ID | Tier | Requirement |
 |---|---|---|
@@ -234,7 +234,7 @@ The [benchmark specification](docs/quality/benchmarks.md) defines measurement co
 
 ## 6. Roadmap
 
-The [phase plan](plans/README.md) assigns delivery. Phases 00–04 built the core. Phases 05–09 deliver Workstation 1.0. Phases 10–11 deliver the first P1 capabilities. P2 work stays in the backlog until a customer needs it. Phases 12–21 are proposed for tier P3 and start when ADR 0009 is accepted.
+The [phase plan](plans/README.md) assigns delivery. Phases 00–04 built the core. Phases 05–09 deliver Workstation 1.0. Phases 10–11 deliver the first P1 capabilities. P2 work stays in the backlog until a customer needs it. Phases 12–21 deliver tier P3.
 
 ## 7. Commercial thesis and risks
 

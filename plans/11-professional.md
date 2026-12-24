@@ -12,4 +12,4 @@ Exit with B08 on a real customer-controlled endpoint, published P1 support matri
 
 ## Backlog
 
-In-situ coupling, domain packs, native GPU solvers and surrogate models stay unscheduled until a customer needs them. Each needs a decision record before it enters a phase. The proposed [ADR 0009](../docs/architecture/decisions/0009-full-engineering-platform.md) would schedule native GPU solvers and surrogate models in Phases 18 and 19.
+In-situ coupling, domain packs, native GPU solvers and surrogate models stay unscheduled until a customer needs them. Each needs a decision record before it enters a phase. [ADR 0009](../docs/architecture/decisions/0009-full-engineering-platform.md) schedules native GPU solvers and surrogate models in Phases 18 and 19.

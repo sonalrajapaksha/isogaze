@@ -1,6 +1,6 @@
 # Phase 12 — Engine and evidence foundation
 
-Requires Phase 08 and an accepted [ADR 0009](../docs/architecture/decisions/0009-full-engineering-platform.md). Phases 09 and 10 can continue in parallel. Use the [architecture](../docs/product/full-platform/architecture.md) and the [evidence rules](../docs/product/full-platform/evidence.md).
+Requires Phase 08. The scope comes from [ADR 0009](../docs/architecture/decisions/0009-full-engineering-platform.md). Phases 09 and 10 can continue in parallel. Use the [architecture](../docs/product/full-platform/architecture.md) and the [evidence rules](../docs/product/full-platform/evidence.md).
 
 1. Build the capability registry. The CLI, the desktop and the agent show the same level, range and evidence for every capability. Move the connector conformance work of Phase 11 here.
 2. Let a solve use the cores, memory and time that the engineer grants. Add estimates, checkpoints and continuation.

@@ -2,7 +2,7 @@
 
 [Capability matrix](capability-matrix.md) · [How Isogaze gets ahead](leads.md) · [Architecture](architecture.md) · [Physics build-out](physics.md) · [Evidence](evidence.md) · [ADR 0009](../../architecture/decisions/0009-full-engineering-platform.md) · [Phase plan](../../../plans/README.md)
 
-Status: proposed on 24 December 2026. The owner asked for a platform that covers what Ansys, Abaqus and ParaView do on all fronts and goes far beyond them. This plan says how. It describes work to be done. The [capability matrix](capability-matrix.md) says what exists today.
+Status: accepted by the owner on 24 December 2026. The targets are proposals until they are measured. The owner asked for a platform that covers what Ansys, Abaqus and ParaView do on all fronts and goes far beyond them. This plan says how. It describes work to be done. The [capability matrix](capability-matrix.md) says what exists today.
 
 ## The goal
 
@@ -119,19 +119,19 @@ At the end of each phase, the same three products go through the whole chain tha
 
 These are small, and each one is useful if the plan stops after it.
 
-1. Accept or change [ADR 0009](../../architecture/decisions/0009-full-engineering-platform.md).
-2. Build the capability registry, and fill it with what exists today (12A).
-3. Raise the solver limits to the size of the machine, with the memory admission that the viewer already uses (12B).
-4. Describe the general case model and express the two existing templates in it (12C).
-5. Add modal analysis with CalculiX as the first new capability. It is small, it has exact answers, and it exercises every part of the chain (12D). Add the engine store, materials, requirements and claims beside it (12E).
-6. Run the ten-capability measurement and publish the forecast (12F).
+1. Build the capability registry, and fill it with what exists today (12A).
+2. Raise the solver limits to the size of the machine, with the memory admission that the viewer already uses (12B).
+3. Describe the general case model and express the two existing templates in it (12C).
+4. Add modal analysis with CalculiX as the first new capability. It is small, it has exact answers, and it exercises every part of the chain (12D). Add the engine store, materials, requirements and claims beside it (12E).
+5. Run the ten-capability measurement and publish the forecast (12F).
 
 ## Decisions for the owner
 
-| Decision | Recommendation | Needed by |
+The owner accepted the wider scope and Isogaze solvers on 24 December 2026, and judges the phases for now.
+
+| Open decision | Recommendation | Needed by |
 | --- | --- | --- |
-| Accept the wider scope and that Isogaze may write its own solvers | Yes, with the rule that route C needs a reference answer first | Phase 12 |
-| Money for a test machine with an NVIDIA card, or cluster time | Yes. An 8 GB laptop cannot produce the evidence | Phase 12 |
+| Renting a machine with an NVIDIA card | Yes, by the hour, with a monthly limit. An 8 GB laptop cannot produce the evidence | Phase 12 |
 | Access to one commercial solver for comparison, with legal review | Yes. Without it, no capability can reach level 4 against that tool, and published references carry the plan to level 3 | Phase 14 |
-| Two or three practising engineers who judge every phase | Yes, starting now | Phase 12 |
+| Two or three outside engineers | Needed for level 4 and for B19, because the judges of a lead may not be on the team | Phase 14 |
 | Which industry comes first when phases compete | Product and machine design, because the three products fit it | Phase 14 |
