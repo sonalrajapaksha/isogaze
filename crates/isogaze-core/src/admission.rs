@@ -130,10 +130,15 @@ pub struct SourceAdmission {
 
 impl SourceAdmission {
     pub fn finish_reading<'a>(&mut self, datasets: impl IntoIterator<Item = &'a Dataset>) {
-        let mut remaining = datasets
-            .into_iter()
-            .map(dataset_storage_bytes)
-            .fold(0, u64::saturating_add);
+        self.finish_reading_bytes(
+            datasets
+                .into_iter()
+                .map(dataset_storage_bytes)
+                .fold(0, u64::saturating_add),
+        );
+    }
+
+    pub(crate) fn finish_reading_bytes(&mut self, mut remaining: u64) {
         let mut retained = 0;
         for lease in &mut self._leases {
             let keep = lease.amount().memory.min(remaining);

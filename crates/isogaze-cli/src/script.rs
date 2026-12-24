@@ -403,7 +403,10 @@ pub(super) fn open(
     token: &CancellationToken,
 ) -> Result<(Arc<Dataset>, SourceAdmission), CliError> {
     let format = Format::detect(path).ok_or_else(|| issue("unknown source extension"))?;
-    if matches!(format, Format::Vtu | Format::Pvd | Format::Vtk) {
+    if matches!(
+        format,
+        Format::Vtu | Format::Pvd | Format::Vtk | Format::Frd
+    ) {
         match open_source_admitted_cancellable(path, budgets, token) {
             Ok((source, admission)) => {
                 let dataset = source
@@ -415,31 +418,6 @@ pub(super) fn open(
                 if format == Format::Vtu && is_extended_vtu(&error) => {}
             Err(error) => return Err(issue(error)),
         }
-    }
-    if format == Format::Frd {
-        let _decode = budgets
-            .reserve(
-                Resources {
-                    memory: DECODE_RESERVATION,
-                    ..Resources::default()
-                },
-                &path.display().to_string(),
-            )
-            .map_err(CliError::from_admission)?;
-        let frames =
-            isogaze_core::formats::read_frd_frames(path, 1).map_err(file_formats::format_error)?;
-        let dataset = frames
-            .get(frame)
-            .ok_or_else(|| issue("frame index is outside the FRD timeline"))?
-            .dataset
-            .clone();
-        let admission = budgets
-            .admit_decode(
-                SourceEstimate::from_dataset(&dataset),
-                &path.display().to_string(),
-            )
-            .map_err(CliError::from_admission)?;
-        return Ok((dataset, admission));
     }
     if frame != 0 {
         return Err(issue("frame selection requires a PVD or FRD time series"));

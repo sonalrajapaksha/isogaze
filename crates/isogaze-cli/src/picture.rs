@@ -7,7 +7,7 @@ use isogaze_core::{
     Association, Dataset,
     admission::{AdmissionError, ProductBudgets, SourceAdmission},
     export::OverwritePolicy,
-    formats::{DECODE_RESERVATION, Format, is_extended_vtu, read_frd_frames},
+    formats::{DECODE_RESERVATION, Format, is_extended_vtu, read_frd_file_admitted},
     graph::{CancellationToken, NodeId},
     project::PreviewProject,
     publication::GraphOutputs,
@@ -109,6 +109,26 @@ fn load_mesh(source: &Path, format: Format, budgets: &ProductBudgets) -> Result<
             _admission: vec![admission],
         });
     }
+    if format == Format::Frd {
+        let (frames, admission) = read_frd_file_admitted(
+            source,
+            1,
+            budgets,
+            &CancellationToken::default(),
+            &mut |_| {},
+        )
+        .map_err(file_formats::format_error)?;
+        return Ok(Loaded {
+            frames: frames
+                .into_iter()
+                .map(|frame| (frame.time, frame.dataset))
+                .collect(),
+            chosen: 0,
+            outputs: None,
+            project: None,
+            _admission: vec![admission],
+        });
+    }
     let admission = budgets
         .admit_resources(
             Resources {
@@ -118,15 +138,7 @@ fn load_mesh(source: &Path, format: Format, budgets: &ProductBudgets) -> Result<
             &source.display().to_string(),
         )
         .map_err(CliError::from_admission)?;
-    let frames = if format == Format::Frd {
-        read_frd_frames(source, 1)
-            .map_err(file_formats::format_error)?
-            .into_iter()
-            .map(|frame| (frame.time, frame.dataset))
-            .collect()
-    } else {
-        vec![(0.0, Arc::new(file_formats::read(source, format)?))]
-    };
+    let frames = vec![(0.0, Arc::new(file_formats::read(source, format)?))];
     Ok(Loaded {
         frames,
         chosen: 0,
