@@ -273,10 +273,11 @@ impl Nonlinear {
             maximum_displacement_m: displacement.iter().map(|&u| norm(u)).fold(0., f64::max),
             bend_within_element: self.bend_within_element(&displacement),
             maximum_von_mises_stress_pa: self
+                .model
                 .largest_in_bodies(|node| results::von_mises(stress[node])),
             maximum_plastic_strain: plastic_strain
                 .as_ref()
-                .map(|strain| self.largest_in_bodies(|node| strain[node])),
+                .map(|strain| self.model.largest_in_bodies(|node| strain[node])),
         };
         Ok(StepState {
             evidence,
@@ -285,25 +286,6 @@ impl Nonlinear {
             plastic_strain,
             reaction,
         })
-    }
-
-    fn largest_in_bodies(&self, value: impl Fn(usize) -> f64) -> BTreeMap<String, f64> {
-        let elements: Vec<_> = self.model.mesh.elements.iter().collect();
-        self.model
-            .case
-            .bodies()
-            .iter()
-            .zip(&self.model.bodies)
-            .map(|(body, parts)| {
-                let largest = parts
-                    .elements
-                    .iter()
-                    .flat_map(|&element| elements[element])
-                    .map(|&node| value(node))
-                    .fold(0., f64::max);
-                (body.name.to_string(), largest)
-            })
-            .collect()
     }
 
     fn bend_within_element(&self, displacement: &[Vector]) -> f64 {

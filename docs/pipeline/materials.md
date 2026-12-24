@@ -52,4 +52,4 @@ Version 3 cases store material values inline (scalars and curves) so solver inpu
 
 - Built-in strength values and plasticity curves are `estimate` entries until verified against licensed or open primary standard tables; engineers making strength claims must enter verified lower-bound standard or customer-measured values.
 - Custom material entry in the desktop form creates scalar solid records in the current session; curve editing and fluid custom entry use JSON files via the CLI.
-- `check_general_case_materials` is wired into `Statics::checks`; future analysis connectors call the same function to emit `material.valid-range`.
+- `check_general_case_materials` is wired into `Statics::checks`; future analysis connectors call the same function to emit `material.valid-range`. It compares each strength only with the peak stress of the bodies that use that material. A mesh point that two bodies share holds the mean stress of both, so its value counts for both bodies.
