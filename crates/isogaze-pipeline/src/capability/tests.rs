@@ -6,6 +6,7 @@ use crate::{CaseDocument, PreparedCase};
 use isogaze_verify::{
     CapabilityEvidence, CapabilityUse, CaseEvidence, CaseOutcome, CaseSet, Comparison, Conditions,
     Covered, Engine, Level, Measure, MeshStudy, Parameter, Reference, StudyBasis, StudyPoint,
+    output_name,
 };
 use std::path::{Path, PathBuf};
 
@@ -174,6 +175,87 @@ fn b18_the_level_drops_when_any_one_case_is_removed() {
             removed.name
         );
     }
+}
+
+#[test]
+fn b18_stored_levels_drop_for_another_engine_fewer_cases_and_a_wider_range() {
+    let mut proven = Vec::new();
+    for capability in CAPABILITIES {
+        let evidence = capability.evidence();
+        let Some((engine, conditions, outputs)) = evidence.cases.iter().find_map(|case| {
+            let CaseOutcome::Reference { comparisons, .. } = &case.outcome else {
+                return None;
+            };
+            let found = CapabilityUse {
+                capability: capability.id.into(),
+                engine: case.engine.clone(),
+                conditions: case.conditions.clone()?,
+                outputs: comparisons
+                    .iter()
+                    .filter_map(|comparison| {
+                        let name = output_name(&comparison.reference.quantity)?;
+                        Some((name.to_string(), comparison.measure.clone()?))
+                    })
+                    .collect(),
+            };
+            (!found.conditions.parameters.is_empty()
+                && evidence.assess_use(&found).level == Level::Verified)
+                .then_some((found.engine, found.conditions, found.outputs))
+        }) else {
+            continue;
+        };
+        let used = CapabilityUse {
+            capability: capability.id.into(),
+            engine,
+            conditions,
+            outputs,
+        };
+        let id = capability.id;
+
+        let mut other_engine = used.clone();
+        other_engine.engine.version.push_str(".1");
+        assert_eq!(
+            evidence.assess(&other_engine.engine).level,
+            Level::Runs,
+            "{id}"
+        );
+        assert_eq!(
+            evidence.assess_use(&other_engine).level,
+            Level::Runs,
+            "{id}"
+        );
+
+        let is_reference =
+            |case: &CaseEvidence| matches!(case.outcome, CaseOutcome::Reference { .. });
+        let mut four_references = evidence.clone();
+        let mut kept = 0;
+        four_references.cases.retain(|case| {
+            kept += usize::from(is_reference(case));
+            !is_reference(case) || kept <= 4
+        });
+        let mut no_mistakes = evidence.clone();
+        no_mistakes.cases.retain(is_reference);
+        for reduced in [four_references, no_mistakes] {
+            assert_eq!(reduced.assess(&used.engine).level, Level::Runs, "{id}");
+            assert_eq!(reduced.assess_use(&used).level, Level::Runs, "{id}");
+        }
+
+        for (name, parameter) in &used.conditions.parameters {
+            let step = 1e6 * parameter.value.abs().max(1.);
+            let mut outside = used.clone();
+            outside.conditions.parameters.get_mut(name).unwrap().value = match parameter.covered {
+                Covered::AtLeastSmallest => parameter.value - step,
+                _ => parameter.value + step,
+            };
+            assert_eq!(
+                evidence.assess_use(&outside).level,
+                Level::Runs,
+                "{id}: {name}"
+            );
+        }
+        proven.push(id);
+    }
+    assert!(proven.len() >= 10, "{proven:?}");
 }
 
 #[test]
