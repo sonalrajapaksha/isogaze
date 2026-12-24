@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use eframe::egui::{self, Color32, Sense, Stroke, vec2};
 use isogaze_pipeline::{
     Change, ChangeId, ChangeKind, ChangeState, Curve, EdgeJoin, Face, FaceId, FindingKind,
-    SourceFormat, Surface,
+    RegionOutcome, SourceFormat, Surface,
 };
 
 use crate::design::{
@@ -88,6 +88,7 @@ pub fn properties(
     model: &mut CadModel,
     picked: &[Picked],
     region_name: &mut String,
+    is_draft: bool,
 ) -> Option<Result<String, String>> {
     let palette = Palette::for_ui(ui);
     let units = model.units();
@@ -177,6 +178,13 @@ pub fn properties(
         return None;
     }
     heading(ui, "Name this region");
+    if is_draft {
+        help(
+            ui,
+            "The regions of a draft belong to its part. The agent names them there.",
+        );
+        return None;
+    }
     help(ui, "A load or a support refers to this name.");
     ui.add_space(Metrics::UNIT);
     let mut saved = None;
@@ -349,38 +357,160 @@ pub fn between(a: &Face, b: &Face, units: Units) -> Option<(&'static str, String
     }
 }
 
-pub fn regions(ui: &mut egui::Ui, model: &mut CadModel, shown: &mut Option<String>) {
+pub fn regions(
+    ui: &mut egui::Ui,
+    model: &mut CadModel,
+    shown: &mut Option<String>,
+) -> Option<Result<String, String>> {
     let palette = Palette::for_ui(ui);
     heading(ui, "Regions");
-    if model.regions.is_empty() {
+    if model.unmatched.is_some() {
+        status(
+            ui,
+            Icon::Warning,
+            palette.caution,
+            "The shape changed. Some regions were not found again. See Properties.",
+        );
+        return None;
+    }
+    if model.regions().is_empty() {
         help(ui, "None yet. Pick a face and give it a name.");
-        return;
+        return None;
     }
     let mut removed = None;
-    for region in &model.regions {
+    for region in model.regions() {
         ui.horizontal(|ui| {
-            let selected = shown.as_ref() == Some(&region.name);
-            let row = Control {
-                label: &format!("{} ({})", region.name, region.faces.len()),
-                state: if selected {
-                    ControlState::Selected
-                } else {
-                    ControlState::Ready
-                },
-            }
-            .show_kind(ui, palette, ControlKind::Tree);
-            if row.clicked() {
-                *shown = (!selected).then(|| region.name.clone());
-            }
+            let label = format!("{} ({})", region.name, region.faces.len());
+            region_row(ui, palette, &region.name, &label, shown);
             let name = format!("Remove the name {}", region.name);
             if icon_button(ui, Icon::Trash, &name, palette, false).clicked() {
                 removed = Some(region.name.clone());
             }
         });
     }
-    if let Some(name) = removed {
-        model.regions.retain(|region| region.name != name);
+    let removed = removed?;
+    Some(
+        model
+            .remove_region(&removed)
+            .map(|()| format!("The name {removed} is removed.")),
+    )
+}
+
+fn region_row(
+    ui: &mut egui::Ui,
+    palette: Palette,
+    name: &str,
+    label: &str,
+    shown: &mut Option<String>,
+) {
+    let selected = shown.as_deref() == Some(name);
+    let row = Control {
+        label,
+        state: if selected {
+            ControlState::Selected
+        } else {
+            ControlState::Ready
+        },
     }
+    .show_kind(ui, palette, ControlKind::Tree);
+    if row.clicked() {
+        *shown = (!selected).then(|| name.to_owned());
+    }
+}
+
+#[derive(Default)]
+pub struct AssignmentForm {
+    engineer: String,
+    reason: String,
+}
+
+pub fn unmatched_regions(
+    ui: &mut egui::Ui,
+    model: &mut CadModel,
+    picked: &[Picked],
+    shown: &mut Option<String>,
+    form: &mut AssignmentForm,
+) -> Option<Result<String, String>> {
+    let unmatched = model.unmatched.clone()?;
+    let palette = Palette::for_ui(ui);
+    heading(ui, "Regions to assign again");
+    help(
+        ui,
+        "The shape changed. A load or a support on these regions cannot be used until each has its faces again. Pick the faces in the view, then assign them.",
+    );
+    let faces: Vec<FaceId> = picked
+        .iter()
+        .filter_map(|item| match item {
+            Picked::Face(id) => Some(id.clone()),
+            _ => None,
+        })
+        .collect();
+    let mut left = 0;
+    let mut result = None;
+    for region in &unmatched.report {
+        let assigned = unmatched.assigned.get(&region.name);
+        let (icon, colour, text) = match (&region.outcome, assigned) {
+            (RegionOutcome::Kept { .. } | RegionOutcome::Split { .. }, _) => continue,
+            (_, Some(faces)) => (
+                Icon::Check,
+                palette.pass,
+                format!("Assigned to {} faces", faces.len()),
+            ),
+            (RegionOutcome::Lost { reason }, None) => {
+                (Icon::Error, palette.fault, format!("Lost: {reason}"))
+            }
+            (RegionOutcome::Ambiguous { reason, .. }, None) => (
+                Icon::Warning,
+                palette.caution,
+                format!("Ambiguous: {reason}"),
+            ),
+        };
+        left += usize::from(assigned.is_none());
+        card(ui, shown.as_ref() == Some(&region.name), |ui| {
+            region_row(ui, palette, &region.name, &region.name, shown);
+            status(ui, icon, colour, &text);
+            ui.horizontal(|ui| {
+                if button(
+                    ui,
+                    &format!("Assign picked faces ({})", faces.len()),
+                    ControlKind::Secondary,
+                    !faces.is_empty(),
+                ) {
+                    model.assign_region(&region.name, faces.clone());
+                }
+                if button(ui, "Remove region", ControlKind::Quiet, true) {
+                    result = Some(
+                        model
+                            .remove_region(&region.name)
+                            .map(|()| format!("The region {} is removed.", region.name)),
+                    );
+                }
+            });
+        });
+        ui.add_space(Metrics::UNIT);
+    }
+    for (value, name) in [
+        (&mut form.engineer, "Your name"),
+        (&mut form.reason, "Reason for the assignment"),
+    ] {
+        let field = ui.add(
+            egui::TextEdit::singleline(value)
+                .desired_width(f32::INFINITY)
+                .hint_text(name),
+        );
+        field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, name));
+        ui.add_space(Metrics::UNIT);
+    }
+    let ready = left == 0 && !form.engineer.trim().is_empty() && !form.reason.trim().is_empty();
+    if button(ui, "Save assignments", ControlKind::Primary, ready) {
+        result = Some(
+            model
+                .confirm_assignments(&form.engineer, &form.reason)
+                .map(|()| "The regions are assigned.".into()),
+        );
+        form.reason.clear();
+    }
+    result
 }
 
 pub fn change_name(kind: ChangeKind) -> &'static str {
@@ -416,7 +546,8 @@ pub fn changes(
     model: &mut CadModel,
     shown: &mut Option<ChangeId>,
     picked: &mut Vec<Picked>,
-) {
+    is_busy: bool,
+) -> bool {
     let palette = Palette::for_ui(ui);
     heading(ui, "Proposed repairs");
     if model.document.changes.is_empty() {
@@ -464,26 +595,19 @@ pub fn changes(
             ui.add_space(Metrics::UNIT);
         }
     }
-    let accepted = model
-        .document
-        .changes
-        .iter()
-        .filter(|change| {
-            change.state == ChangeState::Proposed && model.state_of(change) == ChangeState::Accepted
-        })
-        .count();
+    let accepted = model.newly_accepted();
+    let mut apply = false;
     if !model.document.changes.is_empty() {
         ui.add_space(Metrics::GAP);
-        button(
+        apply = button(
             ui,
             &format!("Apply accepted ({accepted})"),
             ControlKind::Primary,
-            false,
+            accepted > 0 && !is_busy && model.can_be_repaired(),
         );
-        help(
-            ui,
-            "Applying needs the geometry service, which this build does not have yet.",
-        );
+        if !model.can_be_repaired() {
+            help(ui, "Open the STEP file itself to apply repairs.");
+        }
     }
     if !model.document.findings.is_empty() {
         heading(ui, "Found in the shape");
@@ -511,6 +635,7 @@ pub fn changes(
             ui.add_space(Metrics::UNIT);
         }
     }
+    apply
 }
 
 fn change_card(
@@ -543,13 +668,16 @@ fn change_card(
         fact(ui, "Size", &units.length(change.size_m));
         match &change.effect {
             Some(effect) => {
+                let volume = |value: Option<f64>| {
+                    value.map_or_else(|| "no closed volume".into(), |value| units.volume(value))
+                };
                 fact(
                     ui,
                     "Volume",
                     &format!(
                         "{} → {}",
-                        units.volume(effect.volume_before_m3),
-                        units.volume(effect.volume_after_m3)
+                        volume(effect.volume_before_m3),
+                        volume(effect.volume_after_m3)
                     ),
                 );
                 fact(

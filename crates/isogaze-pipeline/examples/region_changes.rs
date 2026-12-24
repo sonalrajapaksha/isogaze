@@ -31,14 +31,23 @@ struct Count {
     wrong: usize,
 }
 
+fn geometry(path: &Path) -> Result<GeometryDocument, Box<dyn Error>> {
+    let mut document: serde_json::Value = serde_json::from_slice(&fs::read(path)?)?;
+    let source = &mut document["source"];
+    if source.get("shape_sha256").is_none() {
+        source["shape_sha256"] = source["sha256"].clone();
+    }
+    Ok(GeometryDocument::parse(&serde_json::to_vec(&document)?)?)
+}
+
 fn judge(folder: &Path, with_origins: bool, count: &mut Count) -> Result<(), Box<dyn Error>> {
     let mut change: Change = serde_json::from_slice(&fs::read(folder.join("change.json"))?)?;
     if !with_origins {
         change.origins_before.clear();
         change.origins_after.clear();
     }
-    let before = GeometryDocument::read(&folder.join("before.json"))?;
-    let after = GeometryDocument::read(&folder.join("after.json"))?;
+    let before = geometry(&folder.join("before.json"))?;
+    let after = geometry(&folder.join("after.json"))?;
     let regions = change
         .regions
         .into_iter()

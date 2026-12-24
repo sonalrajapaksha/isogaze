@@ -7,11 +7,8 @@ use super::*;
 use crate::design::{Control, ControlKind, ControlState, Metrics, emphasis_label};
 
 impl DesktopTabViewer<'_> {
-    pub(super) fn ui_model_area(&mut self, ui: &mut egui::Ui) {
-        let project = self
-            .shown_project
-            .or(self.source_path.map(PathBuf::as_path))
-            .filter(|path| crate::native_open::is_project_file(path));
+    pub(super) fn ui_model_area(&mut self, ui: &mut egui::Ui, open_project: Option<&Path>) {
+        let project = self.shown_project.or(open_project);
         if let Some(crate::studio::StudioAction::ReviewProposal) =
             self.studio.ui(ui, *self.viewport_background, project)
         {

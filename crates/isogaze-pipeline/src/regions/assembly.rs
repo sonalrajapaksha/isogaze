@@ -170,7 +170,7 @@ impl fmt::Display for FluidRefusal {
                 if let (Some([x, y, z]), Some(width)) = (place_m, width_m) {
                     write!(
                         formatter,
-                        ". It leaks near x {x:.5}, y {y:.5}, z {z:.5} m through a passage about {width:.2e} m wide"
+                        ". It leaks near x {x:.5}, y {y:.5}, z {z:.5} m through a passage at least {width:.2e} m wide"
                     )?;
                 }
                 formatter.write_str(". Close it, or choose it as an opening")

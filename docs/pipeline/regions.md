@@ -26,7 +26,7 @@ A face number is only an index into the recorded shape. The number of a face in 
 
 1. A face with the same place, shape and size is the same face.
 2. A face on the same surface was cut, extended, split or joined. The same surface means the same plane, axis or centre.
-3. A face with the same shape and size at another place was moved. Several equal faces must move together, or each by less than a quarter of their distance.
+3. A face with the same shape and size at another place was moved. Several equal faces must move together, or each by less than a quarter of their distance. A round face counts as moved only if no other round face of the same direction is unexplained or closer to the new place.
 4. A flat face that changed both its size and its place is found by its neighbours. At least three quarters of them, and at least three, must agree. Two are enough for an outer face of the part.
 
 The kind of surface, the direction, and whether it is a hole or a shaft must always agree. Two pieces of evidence that point to different faces make the region ambiguous.
@@ -52,7 +52,7 @@ Add `regions` to the `pipeline` entry of the project:
 "regions": {"record": "regions.json", "geometry": "geometry.json", "origins": "origins.json"}
 ```
 
-`geometry` is the geometry document of the CAD file that the mesh request names. Its checksum must match that file. In the mesh request, select a recorded region by its name:
+`geometry` is the geometry document of the CAD file that the mesh request names. Its `shape_sha256` must be the checksum of that file. In the mesh request, select a recorded region by its name:
 
 ```json
 {"name": "bearing", "select": {"by": "region"}}
@@ -108,7 +108,7 @@ A `rim_face` is a face with exactly one hole. Otherwise give the edges of one fl
 
 | Refusal | Meaning |
 | --- | --- |
-| The space is not closed | The message gives the narrowest place on the widest way out and its approximate width. One leak is reported at a time |
+| The space is not closed | The message gives the narrowest place on the widest way out, and a width that the passage has at least. The real passage can be several times wider. One leak is reported at a time |
 | The openings do not lead to one volume | The message shows which openings belong together. Ask for each volume on its own |
 | An open shell | A body without a closed surface has no inside |
 
@@ -117,3 +117,13 @@ The openings must be flat. The place of a leak comes from a coarse mesh of the s
 ## Evidence
 
 `cargo run -p isogaze-pipeline --example region_changes -- <folder>` checks a folder of seeded design changes. Each change has `before.json`, `after.json` and `change.json` with the regions and the true faces, which are known from how the change was made. One wrong match fails the check. A refusal does not. `--no-origins` runs the same changes without feature history.
+
+| Check, 2026-12-25 | Kept correctly | Refused | Wrong |
+| --- | --- | --- | --- |
+| 67 visible seeded changes of a bracket, 201 regions, with feature history where the case has it | 189 | 12, all of them really gone | 0 |
+| The same changes without feature history | 189 | 12, all of them really gone | 0 |
+| 10,000 random changes of a plate, 79,289 regions | 71,620 | 7,669 | 0 |
+
+The seeded changes cover one bracket with three named regions, whose length, width, web height and bore radius change. The random changes are in the unit test. They move, resize, add and remove holes, cut slots, and change the size of the plate. An earlier version made 10 wrong matches in 3,000 of these random changes, all of them with holes that traded sizes or a slot under a changed thickness. The rules above now refuse those cases.
+
+`tests/regions.rs` measures known contacts, closes and meshes a housing, finds a leak within 2 mm, and solves a cantilever that became 10% longer with its load and support found again.

@@ -599,6 +599,11 @@ impl DesktopApp {
     }
 
     fn open_path(&mut self, path: PathBuf, delay: Duration) {
+        if crate::studio::is_shape_file(&path) {
+            self.area_state.active = work_areas::WorkArea::Model;
+            self.studio.open(path);
+            return;
+        }
         if path
             .extension()
             .and_then(|e| e.to_str())
@@ -2780,7 +2785,9 @@ impl eframe::App for DesktopApp {
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(crate::design::Palette::for_ui(ui).panel))
                 .show(ui, |ui| match active_area {
-                    work_areas::WorkArea::Model => viewer.ui_model_area(ui),
+                    work_areas::WorkArea::Model => {
+                        viewer.ui_model_area(ui, self.active_review_project.as_deref())
+                    }
                     work_areas::WorkArea::SetUp => viewer.ui_setup_area(ui, &ctx),
                     work_areas::WorkArea::Review => viewer.ui_review_area(ui, &ctx),
                     work_areas::WorkArea::Results => {

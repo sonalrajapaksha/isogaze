@@ -234,7 +234,6 @@ def describe_face(tag):
     return {
         "area_m2": occ.getMass(2, tag),
         "centre_m": list(occ.getCenterOfMass(2, tag)),
-        "kind": gmsh.model.getType(2, tag),
     }
 
 

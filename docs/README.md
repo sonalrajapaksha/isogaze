@@ -10,17 +10,17 @@ Detail specs written before the pivot cite sections of the [archived ParaView-al
 | Full platform | [Plan](product/full-platform/README.md), [Capability matrix](product/full-platform/capability-matrix.md), [Leads](product/full-platform/leads.md), [Architecture](product/full-platform/architecture.md), [Physics build-out](product/full-platform/physics.md), [Evidence](product/full-platform/evidence.md) |
 | Agent | [Agent tool interface and permissions](agent/interface.md), [Design proposals](agent/proposals.md), [Design study](agent/design-study.md), [Phase 05 agent evidence](product/phase-05-status.md), [Phase 06 isolation evidence](product/phase-06-status.md) |
 | Verification | [Verification checks and reports](science/verification.md) |
-| Pipeline | [Solver, mesher and case setup connectors](pipeline/connectors.md), [geometry service](pipeline/geometry.md) |
+| Pipeline | [Solver, mesher and case setup connectors](pipeline/connectors.md), [geometry service](pipeline/geometry.md), [named regions, contacts and fluid volumes](pipeline/regions.md) |
 | Design | [Workspace and screen specifications](design/workspace.md), [layout and workflow wireframes](design/layouts.md), [Interaction and accessibility](design/interaction.md) |
 | Architecture | [System boundaries and contracts](architecture/system.md), [Decision register](architecture/decisions/README.md) |
 | Data | [Canonical model](data/model.md), [Format compatibility](data/formats.md), [Indexing and storage](data/ingest.md), [Phase 02 fixtures](data/phase-02-fixtures.md), [Phase 02 time series](data/phase-02-time-series.md), [Phase 04 multiblock](data/phase-04-multiblock.md), [Phase 04 selective PVD](data/phase-04-selective-pvd.md), [Phase 04 VTK adapter](data/phase-04-vtk-adapter.md) |
 | Science | [Numerical contract](science/numerics.md), [Operator specifications](science/operators.md), [Cells with curved edges](science/curved-cells.md) |
-| Visualization | [Engineer’s guide](visualization/guide.md), [3D viewport](visualization/viewport.md), [Charts, time and comparison](visualization/analysis.md) |
+| Visualization | [Engineer’s guide](visualization/guide.md), [Model studio](visualization/model-studio.md), [3D viewport](visualization/viewport.md), [Charts, time and comparison](visualization/analysis.md) |
 | Runtime | [Graph and demand planning](runtime/graph.md), [Resources and job lifecycle](runtime/jobs.md), [Phase 04 resource evidence](runtime/phase-04-resource-evidence.md) |
 | Projects and outputs | [Persistence](projects/persistence.md), [CLI, Python and exports](projects/automation-and-export.md) |
 | Platform | [Remote and cluster execution](platform/compute.md), [Extensions and domain coverage](platform/extensions.md) |
 | Security | [Threat model and data governance](security/threat-model.md) |
-| Quality | [Fixture and validation plan](quality/validation.md), [Benchmark gates](quality/benchmarks.md), [Traceability](quality/traceability.md) |
+| Quality | [Fixture and validation plan](quality/validation.md), [Benchmark gates](quality/benchmarks.md), [Traceability](quality/traceability.md), [Geometry corpus](quality/geometry-corpus.md) |
 | Delivery and support | [CI](delivery/ci.md), [Developer preview packaging](delivery/developer-preview.md), [Release and operations](delivery/release.md), [User documentation and support](support/docs-and-support.md) |
 
 New specs describe required behavior and planned evidence. Track fixture status, supported variants and performance results as the implementation lands. Preserve explicit unsupported cases and make scope changes visible through the decision register and release sign-off.

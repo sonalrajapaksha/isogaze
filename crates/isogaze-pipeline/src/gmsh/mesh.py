@@ -42,7 +42,8 @@ def faces_at(region, entities, tolerance):
         for tag in entities
     }
     found = []
-    for face in region["select"]["faces"]:
+    selection = region["select"]
+    for face in selection.get("faces", [selection]):
         matches = [
             tag
             for tag, (area, centre) in measured.items()
@@ -80,7 +81,6 @@ def assign(dimension, kind, entities, names, requested, tolerance):
                     f"region {name} includes {kind} {tag}, which does not bound one volume",
                 )
             claim(name, int(tag))
-    records = {}
     for region in requested:
         if region["select"]["by"] == "remaining":
             continue
@@ -93,19 +93,9 @@ def assign(dimension, kind, entities, names, requested, tolerance):
                 stop(INVALID_REQUEST, f"part {region['name']} fits {len(matches)} volumes")
             claim(region["name"], matches[0])
             continue
-        if region["select"]["by"] == "faces":
+        if region["select"]["by"] in ("faces", "cad_face"):
             for tag in faces_at(region, entities, tolerance):
                 claim(region["name"], tag)
-            continue
-        if region["select"]["by"] == "cad_face":
-            if not records:
-                records = {tag: record(2, tag) for tag in entities}
-            selection = region["select"]
-            target = (selection["area_m2"], selection["centre_m"])
-            matches = [tag for tag, info in records.items() if same_shape(target, info, tolerance)]
-            if len(matches) != 1:
-                stop(INVALID_REQUEST, f"CAD face {region['name']} matches {len(matches)} surfaces by area and centre")
-            claim(region["name"], matches[0])
             continue
         for tag in entities:
             bounds = gmsh.model.getBoundingBox(dimension, tag)

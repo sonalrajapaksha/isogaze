@@ -6,6 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+tempfile = "3"
 isogaze-core = { path = "../isogaze-core" }
 isogaze-render = { path = "../isogaze-render" }
 isogaze-pipeline = { path = "../isogaze-pipeline" }
@@ -21,7 +22,6 @@ objc2 = "0.6"
 
 [dev-dependencies]
 pollster = "1"
-tempfile = "3"
 isogaze-test-support = { path = "../isogaze-test-support" }
 
 [[test]]

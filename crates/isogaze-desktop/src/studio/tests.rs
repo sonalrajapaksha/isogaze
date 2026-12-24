@@ -4,14 +4,17 @@ use std::path::{Path, PathBuf};
 use eframe::egui;
 use isogaze_pipeline::draft::{Iteration, Parameter, Part};
 use isogaze_pipeline::{
-    ChangeId, ChangeKind, ChangeState, EdgeId, FaceId, GeometryDocument, GeometryView,
+    ChangeId, ChangeKind, ChangeState, Docker, EdgeId, FaceId, GEOMETRY_GRANT, GeometryDocument,
+    GeometryJob, GeometryLimits, GeometryView, SolveError, WallTime,
 };
 use serde_json::{Value, json};
 
 use super::agent::{AgentState, add_iteration};
+use super::direct::{DirectEdit, hole};
 use super::drafts::{self, Progress, Verdict, differences, outcome};
 use super::model::{CadModel, DOCUMENT_FILE, OpenError, Picked, VIEW_FILE, number};
 use super::panels::between;
+use super::service::Work;
 use super::sketch::{Item, SketchEditor, Tool};
 use super::viewport::{CadView, Marks, Shown, ViewAction};
 use super::{StudioState, StudioTab};
@@ -21,7 +24,8 @@ const SIZE: [f64; 3] = [0.04, 0.02, 0.01];
 
 fn block_json() -> (Value, Value) {
     let [x, y, z] = SIZE;
-    let faces: [(&str, [f64; 3], [[f64; 3]; 4]); 6] = [
+    type Side = (&'static str, [f64; 3], [[f64; 3]; 4]);
+    let faces: [Side; 6] = [
         (
             "face-1",
             [0., 0., 1.],
@@ -67,7 +71,7 @@ fn block_json() -> (Value, Value) {
     let document = json!({
         "version": 1,
         "source": {
-            "name": "block.step", "sha256": "ab", "format": "step", "unit": "millimetre",
+            "name": "block.step", "sha256": "ab", "shape_sha256": "ab", "format": "step", "unit": "millimetre",
             "metres_per_unit": 0.001, "schema": null, "kernel": "test"
         },
         "parts": [{
@@ -168,11 +172,7 @@ fn frame(
 }
 
 #[test]
-fn a_shape_without_the_geometry_service_is_refused_and_never_replaced_by_another() {
-    assert!(matches!(
-        CadModel::open(Path::new("part.STEP")),
-        Err(OpenError::NeedsGeometryService(_))
-    ));
+fn a_view_of_another_shape_is_refused() {
     assert!(matches!(
         CadModel::open(Path::new("part.xyz")),
         Err(OpenError::UnknownFormat(_))
@@ -287,16 +287,48 @@ fn repairs_are_decided_one_by_one_or_by_kind_and_the_document_stays_as_read() {
     );
 }
 
+fn saved_block(folder: &Path, edit: impl FnOnce(&mut Value)) -> CadModel {
+    let (mut document, view) = block_json();
+    edit(&mut document);
+    let path = folder.join(DOCUMENT_FILE);
+    std::fs::write(&path, document.to_string()).unwrap();
+    std::fs::write(folder.join(VIEW_FILE), view.to_string()).unwrap();
+    CadModel::open(&path).unwrap()
+}
+
 #[test]
-fn a_region_keeps_the_properties_of_its_faces() {
-    let mut model = block();
+fn a_region_is_kept_on_disk_and_a_lost_one_waits_for_an_engineer() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut model = saved_block(folder.path(), |_| {});
     assert!(model.name_region(" ", &[face("face-1")]).is_err());
     assert!(model.name_region("load", &[]).is_err());
     assert!(model.name_region("load", &[face("face-99")]).is_err());
     model.name_region("load", &[face("face-1")]).unwrap();
-    model.name_region("load", &[face("face-2")]).unwrap();
-    assert_eq!(model.regions.len(), 1);
-    assert_eq!(model.regions[0].faces[0].normal, [0., 0., -1.]);
+    model.name_region("support", &[face("face-2")]).unwrap();
+    assert!(model.name_region("other", &[face("face-1")]).is_err());
+    assert_eq!(model.regions().len(), 2);
+
+    let reopened = saved_block(folder.path(), |_| {});
+    assert_eq!(reopened.region_faces("load"), [face("face-1")]);
+
+    let mut changed = saved_block(folder.path(), |document| {
+        document["source"]["shape_sha256"] = json!("cd");
+        document["faces"][0]["surface"] = json!({"type": "freeform", "kernel_type": "bspline"});
+    });
+    assert!(changed.regions().is_empty());
+    assert!(changed.name_region("new", &[face("face-3")]).is_err());
+    assert!(
+        changed
+            .confirm_assignments("An engineer", "New top")
+            .is_err()
+    );
+    changed.assign_region("load", vec![face("face-1")]);
+    assert!(changed.confirm_assignments(" ", "New top").is_err());
+    changed
+        .confirm_assignments("An engineer", "New top")
+        .unwrap();
+    assert_eq!(changed.region_faces("load"), [face("face-1")]);
+    assert_eq!(changed.region_faces("support"), [face("face-2")]);
 }
 
 #[test]
@@ -396,4 +428,127 @@ fn a_drawn_rectangle_is_sized_and_saved_in_the_draft_and_an_open_line_is_not() {
     let saved = found[0].iterations.last().unwrap();
     assert_eq!(saved.part.sketch.as_ref().unwrap().curves.len(), 4);
     assert!(saved.reason.contains("Base plate"));
+}
+
+#[test]
+fn a_step_file_is_read_repaired_saved_and_read_again() {
+    let finish = |work: Work| {
+        loop {
+            if let Some(loaded) = work.finished() {
+                return loaded;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("part.step");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/phase13/geometry/faults/features.step");
+    std::fs::copy(fixture, &path).unwrap();
+    let source = std::fs::read(&path).unwrap();
+    let mut model = match finish(Work::open(path.clone())) {
+        Ok(model) => model,
+        Err(error) => {
+            let error = error.to_string();
+            assert!(
+                error.contains("not installed") || error.contains("Docker"),
+                "{error}"
+            );
+            eprintln!("skipped: {error}");
+            return;
+        }
+    };
+    assert!(!model.document.changes.is_empty());
+    let largest = model
+        .document
+        .faces
+        .iter()
+        .max_by(|a, b| a.area_m2.total_cmp(&b.area_m2))
+        .unwrap()
+        .id
+        .clone();
+    model.name_region("load", &[largest]).unwrap();
+    let kinds: Vec<_> = model.document.changes.iter().map(|it| it.kind).collect();
+    for kind in kinds {
+        model.decide_kind(kind, ChangeState::Accepted);
+    }
+    let before = model.volume_m3().unwrap();
+    let mut repaired = finish(Work::apply(&model)).unwrap();
+    assert!(repaired.repaired.is_some());
+    assert_ne!(repaired.volume_m3().unwrap(), before);
+    assert!(repaired.unmatched.is_none(), "{:?}", repaired.unmatched);
+    let saved = repaired.save_repaired().unwrap();
+    assert_ne!(saved, path);
+    assert_eq!(std::fs::read(&path).unwrap(), source);
+    let again = finish(Work::open(saved)).unwrap();
+    assert!((again.volume_m3().unwrap() / repaired.volume_m3().unwrap() - 1.).abs() < 1e-9);
+    assert_eq!(again.region_faces("load").len(), 1);
+}
+
+#[test]
+fn a_face_is_moved_and_a_hole_changed_by_a_feature_that_finds_them_by_their_measures() {
+    let base = "from build123d import *\npart = Box(40, 20, 10) - Pos(8, 0, 0) * Cylinder(4, 10)\n";
+    let build = |source: &str| {
+        let staging = tempfile::tempdir().unwrap();
+        let job = GeometryJob::build(source, &BTreeMap::new(), GeometryLimits::default()).unwrap();
+        Docker::local().and_then(|docker| {
+            docker.geometry(
+                &job,
+                &staging.path().canonicalize().unwrap(),
+                GEOMETRY_GRANT.limits(WallTime::DEFAULT),
+                &Default::default(),
+            )
+        })
+    };
+    let volume = |document: &GeometryDocument| {
+        1e9 * document
+            .bodies
+            .iter()
+            .map(|body| body.volume_m3.unwrap())
+            .sum::<f64>()
+    };
+    let start = match build(base) {
+        Ok(result) => result.document,
+        Err(SolveError::Unavailable(reason) | SolveError::Unsupported(reason)) => {
+            eprintln!("skipped: {reason}");
+            return;
+        }
+        Err(error) => panic!("{error}"),
+    };
+    let top = start.faces.iter().find(|it| it.normal[2] > 0.9).unwrap();
+    let round = start.faces.iter().find(|it| hole(it).is_ok()).unwrap();
+    assert!(DirectEdit::MoveFace { mm: 1. }.source(round).is_err());
+    assert!(
+        DirectEdit::ResizeHole { diameter_mm: 6. }
+            .source(top)
+            .is_err()
+    );
+    let solid = |height: f64, radius: f64| height * (800. - std::f64::consts::PI * radius * radius);
+    for (edit, face, wanted) in [
+        (DirectEdit::MoveFace { mm: 2.5 }, top, solid(12.5, 4.)),
+        (DirectEdit::MoveFace { mm: -3. }, top, solid(7., 4.)),
+        (
+            DirectEdit::ResizeHole { diameter_mm: 10. },
+            round,
+            solid(10., 5.),
+        ),
+        (
+            DirectEdit::ResizeHole { diameter_mm: 5. },
+            round,
+            solid(10., 2.5),
+        ),
+    ] {
+        let made = build(&format!("{base}{}", edit.source(face).unwrap())).unwrap();
+        let found = volume(&made.document);
+        assert!(
+            (found - wanted).abs() < 1e-3,
+            "{edit:?}: {found} and {wanted}"
+        );
+    }
+    let gone = format!(
+        "from build123d import *\npart = Box(5, 5, 5)\n{}",
+        DirectEdit::MoveFace { mm: 1. }.source(top).unwrap()
+    );
+    let error = build(&gone).unwrap_err().to_string();
+    assert!(error.contains("not there any more"), "{error}");
 }
