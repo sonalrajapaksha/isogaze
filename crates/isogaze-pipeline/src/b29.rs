@@ -728,22 +728,42 @@ impl Docker {
                     let mut request = document.tetra_request(name, &plan)?;
                     request.boundaries.clear();
                     request.region_sizes_m.clear();
-                    request.maximum_size_m = sizing.size_m;
+                    let small_body = source_volume_m3 < 100. * sizing.target_m.powi(3);
+                    let bulk = if small_body {
+                        sizing.target_m
+                    } else {
+                        sizing.size_m
+                    };
+                    request.maximum_size_m = bulk;
                     let smallest = sizing
                         .curved_faces
                         .iter()
                         .map(|face| face.size_m)
-                        .fold(sizing.size_m, f64::min);
-                    request.edges_per_turn = (smallest < sizing.size_m).then_some(24);
+                        .fold(bulk, f64::min);
+                    request.edges_per_turn = (smallest < bulk || small_body).then_some(24);
                     request.volumes = vec![crate::VolumeSelection {
                         name: "solids".into(),
                         select: crate::VolumeSelector::Remaining {},
                     }];
                     let mut job = MeshJob::new(request, &staging.input())?;
-                    job.size_floor_m = Some(smallest);
+                    let floor = if small_body { smallest / 4. } else { smallest };
+                    if floor < smallest || bulk < sizing.size_m {
+                        simplifications.push(B29Simplification {
+                            kind: "SurfaceSizing".into(),
+                            description: format!(
+                                "{}: small solid uses bulk {bulk} m and a curved surface floor of {floor} m",
+                                sizing.body.0
+                            ),
+                            count: copies as usize,
+                            volume_delta_m3: 0.,
+                            area_delta_m2: 0.,
+                        });
+                    }
+                    job.size_floor_m = Some(floor);
                     job.cell_limit = Some(allowance);
                     job.solid_quality =
                         Some([limits.minimum_scaled_jacobian, limits.maximum_aspect_ratio]);
+                    let first_started = Instant::now();
                     let mut result = timed(&mut stages.mesh_ms, || {
                         self.mesh(&job.stage()?, &job, staging_root, budget()?, cancellation)
                     })?;
@@ -764,6 +784,12 @@ impl Docker {
                     if evaluate_metrics(&initial, limits).0 || result.worst_tetrahedron().is_none()
                     {
                         budget()?;
+                        simplifications.extend(straight_edges(&result, copies));
+                        return Ok(initial);
+                    }
+                    if budget()?.wall_time < first_started.elapsed() {
+                        refinement_blocked =
+                            Some("Less time remains than the first mesh used".into());
                         simplifications.extend(straight_edges(&result, copies));
                         return Ok(initial);
                     }
@@ -918,7 +944,7 @@ fn straight_edges(result: &crate::MeshResult, copies: u64) -> Option<B29Simplifi
     Some(B29Simplification {
         kind: "StraightEdges".into(),
         description: format!(
-            "Curved cell edges made straight, largest move {} m. Volume and area are measured on corner nodes and do not include it",
+            "Curved cell edges moved towards their chord, largest move {} m. Volume and area are measured on corner nodes and do not include it",
             straight.largest_move_m
         ),
         count: straight.edges as usize * copies as usize,
