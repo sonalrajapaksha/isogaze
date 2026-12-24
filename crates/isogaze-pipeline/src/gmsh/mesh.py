@@ -305,7 +305,7 @@ def main():
         mesh_solids(volumes, job.get("refinement_centre_m"))
         gmsh.model.mesh.optimize("Netgen")
         if job["element_order"] == 2:
-            moved = improve_interior(gmsh.model.mesh)
+            moved = improve_cells(gmsh.model)
             print(f"isogaze_relocated {moved}", flush=True)
         gmsh.model.mesh.setOrder(job["element_order"])
     gmsh.option.setNumber("Mesh.MshFileVersion", 2.2)

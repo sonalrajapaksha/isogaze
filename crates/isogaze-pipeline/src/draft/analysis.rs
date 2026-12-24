@@ -24,6 +24,7 @@ use std::{
 
 const MOST_CELLS: f64 = 150_000.;
 const MESH_RETRIES: u32 = 3;
+const FINER: f64 = 0.75;
 const MOST_SOLVES: u32 = 3;
 const EDGES_PER_TURN: u32 = 24;
 const SIZES_PER_DIAGONAL: f64 = 30.;
@@ -307,26 +308,29 @@ impl Analysis<'_> {
         } = *self;
         let case = setup.parsed()?;
         let document = &built.geometry.document;
-        let request = mesh_request(document, faces, &case, size_mm)?;
-        let mesh_size_mm = request.maximum_size_m * 1e3;
-        let solved_request = json!(request).to_string();
-        let mut job = MeshJob::new(request, directory)?;
+        let mut request = mesh_request(document, faces, &case, size_mm)?;
         let mut retries = 0;
         let mesh = loop {
+            let job = MeshJob::new(request.clone(), directory)?;
             let mesh = docker.mesh(&job.stage()?, &job, directory, limits, token)?;
             let failures = mesh.quality.failures(mesh.mesh.element());
             if failures.is_empty() {
                 break mesh;
             }
-            if retries == MESH_RETRIES {
-                return Err(SolveError::InvalidMesh(format!(
-                    "the mesh of this shape is too distorted to solve, also after {MESH_RETRIES} finer tries: {}. Remove very thin places and very short edges, or change mesh_size_mm",
-                    crate::list(&failures)
-                )));
+            let size_mm = request.maximum_size_m * 1e3;
+            let finer = mesh_request(document, faces, &case, Some(size_mm * FINER));
+            match finer {
+                Ok(finer) if retries < MESH_RETRIES => request = finer,
+                _ => {
+                    return Err(SolveError::InvalidMesh(format!(
+                        "the mesh of this shape is too distorted to solve, also with a mesh size of {size_mm:.2} mm: {}. Remove very thin places and very short edges, or change mesh_size_mm",
+                        crate::list(&failures)
+                    )));
+                }
             }
-            job = job.refine_worst(&mesh, 2 * MOST_CELLS as u64)?;
             retries += 1;
         };
+        let mesh_size_mm = request.maximum_size_m * 1e3;
         let export = tempfile::tempdir_in(directory)?;
         let export = export.path().join("mesh");
         mesh.export(&export, &[])?;
@@ -351,7 +355,7 @@ impl Analysis<'_> {
             .map(|check| check.outcome.reason.clone())
             .collect();
         let files = [
-            ("mesh.json", solved_request),
+            ("mesh.json", json!(request).to_string()),
             ("case.json", setup.case.to_string()),
             (
                 "stress.json",

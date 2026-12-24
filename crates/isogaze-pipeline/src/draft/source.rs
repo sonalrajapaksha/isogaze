@@ -17,7 +17,7 @@ const RESERVED: [&str; 4] = ["part", "parameters", "regions", "math"];
 pub(super) struct Composed {
     pub text: String,
     pub values: BTreeMap<String, f64>,
-    blocks: Vec<(usize, String)>,
+    blocks: Vec<(usize, Option<String>)>,
 }
 
 fn is_identifier(name: &str) -> bool {
@@ -183,6 +183,16 @@ impl Part {
 
 impl Composed {
     fn push(&mut self, text: &str) {
+        self.start(None);
+        self.append(text);
+    }
+
+    fn start(&mut self, name: Option<&str>) {
+        let first = self.text.lines().count() + 1;
+        self.blocks.push((first, name.map(Into::into)));
+    }
+
+    fn append(&mut self, text: &str) {
         self.text.push_str(text);
         if !text.ends_with('\n') {
             self.text.push('\n');
@@ -190,9 +200,8 @@ impl Composed {
     }
 
     fn block(&mut self, name: &str, text: &str) {
-        let first = self.text.lines().count() + 1;
-        self.blocks.push((first, name.into()));
-        self.push(text);
+        self.start(Some(name));
+        self.append(text);
     }
 
     pub(super) fn explain(&self, message: &str) -> String {
@@ -203,7 +212,8 @@ impl Composed {
         let Ok(line) = rest[..digits].parse::<usize>() else {
             return message.into();
         };
-        let Some((first, name)) = self.blocks.iter().rev().find(|(first, _)| *first <= line) else {
+        let Some((first, Some(name))) = self.blocks.iter().rev().find(|(first, _)| *first <= line)
+        else {
             let said = rest[digits..].trim_start_matches(": ");
             return format!(
                 "{before}{}",

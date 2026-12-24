@@ -1,4 +1,5 @@
 def ig_loops(points, curves):
+    points = [tuple(point) for point in points]
     edges = []
     circles = []
     for curve in curves:

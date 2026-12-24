@@ -32,7 +32,7 @@ The new project lets the agent use the part tools, propose requirements and read
 | `part_read` | The source, all iterations with reason, mass and margin, and the budget that is left |
 | `part_finish` | One proposal from an iteration that meets every requirement |
 
-`part_edit` takes a `reason` and any of these changes: `part`, `source`, `parameters`, `values`, `features`, `remove`, `regions`, `sketch` and `undo`. They apply in the order undo or part, remove, source, parameters, values, features, regions, sketch.
+`part_edit` takes a `reason` and any of these changes: `part`, `source`, `parameters`, `values`, `features`, `remove`, `regions`, `sketch` and `undo`. A change with a wrong name, a missing feature or a value outside its range is refused and uses no iteration. They apply in the order undo or part, remove, source, parameters, values, features, regions, sketch.
 
 The result of an iteration holds the size, the volume, the mass, the regions and the features. For a solved shape it adds each requirement with value, limit and margin, the requirement with the smallest margin, and `worst`. `worst` says where the highest stress is, which features meet there, and what lowers it. This text comes from fixed rules on the shape and the stress. It is a hint and not a proof.
 

@@ -47,7 +47,7 @@ part = assembly.compound()
 | `coaxial(part, face, other, other_face)` | The round faces get the same axis. The part keeps its place along it |
 | `fixed(part, other)` | The part stays where it is and takes no other mate |
 
-Each mate moves the part that is named first. Take the faces from the shapes as you added them. `compound` checks every mate again. It refuses mates that contradict each other, a second part without a mate, and parts that overlap by more than 0.01 mm³.
+Each mate moves the part that is named first. `face_to_face` turns it until the two faces look at each other. If both look the same way, the part ends up reversed. Choose its opposite face and a negative `gap` instead. Take the faces from the shapes as you added them. `compound` checks every mate again. It refuses mates that contradict each other, a second part without a mate, and parts that overlap by more than 0.01 mm³.
 
 A load case with several bodies names each part as a region. Isogaze joins parts that touch, so that they share the mesh at their common face. Such parts behave as one piece. Bolts, sliding and lifting are not modelled, because contact is not supported yet.
 
@@ -82,7 +82,7 @@ The stress beside a rigid support grows without limit when the mesh gets finer, 
 
 The same is true for a sharp inner corner. When the highest stress lies on one, the shape does not meet the requirements, whatever the number is.
 
-The mesh size is a thirtieth of the longest diagonal unless the change gives `mesh_size_mm`. A mesh with distorted cells is refined there up to three times. If it stays distorted, the shape is not solved.
+The mesh size is a thirtieth of the longest diagonal unless the change gives `mesh_size_mm`. If the mesh has distorted cells, Isogaze tries up to three times again, each time with three quarters of the size. If it stays distorted, the shape is not solved.
 
 Without `accuracy`, a solve uses one mesh and says nothing about its error. With `accuracy`, Isogaze halves the mesh size until the largest displacement changes by less than this fraction. It stops after three solves, or before a mesh of 150,000 cells. `mesh.check` holds the change of the displacement and of the judged stress. Only the displacement decides when to stop. The proposal repeats both changes, or says that the mesh was not checked.
 
