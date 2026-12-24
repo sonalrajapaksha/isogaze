@@ -185,6 +185,7 @@ fn report(case: &PreparedCase, forces: &[Vector]) -> (VerificationReport, f64) {
     .unwrap();
     let report = verification::report(
         case,
+        case.solver().version(),
         verification::thresholds(case),
         VerificationInputs::CalculixLinearCantilever(inputs),
         verification::ResultSources::single("0".repeat(64)).identity(1),
