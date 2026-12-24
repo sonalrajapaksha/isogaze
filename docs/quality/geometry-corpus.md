@@ -34,6 +34,8 @@ Each result includes wall times in milliseconds for supervised read, accepted ch
 
 Use `--compare-wall-time 60` only when a second measurement is requested. The main run keeps the original 30-second deadline. After the primary batch completes, only timeouts get a separate 60-second diagnostic attempt. Other outcomes are reused. Both rates share the original denominator and retain every quality and deviation limit. The JSON comparison lists the repeated attempts and both deadlines. An input digest mismatch aborts comparison. A longer run never converts a primary timeout into a gate pass or changes the CLI exit status.
 
+The assembly runner meshes identical source solids once, then measures all placements. A file fails if one required solid fails. Inspect `solid_results` for individual body IDs, target sizes, estimated cell costs and measured errors. The stage clocks accumulate across distinct solids. `skipped_changes` maps the service change ID to its reason. Accepted changes alone appear in `simplifications`.
+
 ## Repeated part check
 
 A local check used the public assembly fixture in `fixtures/phase13/geometry/assembly/shape.step`. It pointed the second occurrence at representation #36 and product #31 and shifted point #20 to (0, 0, -150) mm. The original separate bolt definition stayed in the file. The geometry reader returned three bodies. The B29 run at 62c4cec7 meshed the two plate occurrences together once (2,963 tetrahedra each) and the bolt once (6,111). The total was 12,037 tetrahedra, with minimum scaled Jacobian 0.179712 and whole-file time 14.935 s against the 30 s deadline. This is a synthetic reuse check outside the corpus denominator.
