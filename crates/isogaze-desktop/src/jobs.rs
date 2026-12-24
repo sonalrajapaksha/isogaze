@@ -165,6 +165,7 @@ pub enum JobEvent {
         dataset: Arc<Dataset>,
         time_series: Option<Arc<TimeSeries>>,
         boundary_flow: Option<Arc<isogaze_core::flow::BoundaryFlow>>,
+        requested: Option<Arc<isogaze_pipeline::GeneralEvidence>>,
         admission: Option<Arc<SourceAdmission>>,
         bytes_read: u64,
     },
@@ -1121,6 +1122,7 @@ fn load_imported(
                 dataset,
                 time_series,
                 boundary_flow: None,
+                requested: None,
                 admission: Some(Arc::new(admission)),
                 bytes_read: std::fs::metadata(path).map_or(0, |metadata| metadata.len()),
             });
@@ -1379,6 +1381,7 @@ fn handle_command(
                                 dataset,
                                 time_series,
                                 boundary_flow: None,
+                requested: None,
                                 admission: Some(Arc::new(admission)),
                                 bytes_read,
                             });
@@ -1479,6 +1482,7 @@ fn handle_command(
                                 dataset: Arc::new(view.dataset),
                                 time_series: None,
                                 boundary_flow: view.boundary_flow.map(Arc::new),
+                                requested: view.requested.map(Arc::new),
                                 admission: Some(Arc::new(admission)),
                                 bytes_read,
                             });

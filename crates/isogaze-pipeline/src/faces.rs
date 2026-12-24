@@ -57,6 +57,39 @@ impl SurfaceMeasure {
     }
 }
 
+impl SurfaceMeasure {
+    pub(crate) fn of_line(points: &[Vector], nodes: &[usize], has_middle_nodes: bool) -> Self {
+        let mut node_share: BTreeMap<usize, f64> = BTreeMap::new();
+        let mut length = 0.;
+        let (stride, weights): (usize, &[f64]) = if has_middle_nodes {
+            (2, &[1. / 6., 4. / 6., 1. / 6.])
+        } else {
+            (1, &[0.5, 0.5])
+        };
+        for part in nodes.windows(stride + 1).step_by(stride) {
+            let size = norm(subtract(points[part[stride]], points[part[0]]));
+            length += size;
+            for (&node, weight) in part.iter().zip(weights) {
+                *node_share.entry(node).or_default() += weight * size;
+            }
+        }
+        for share in node_share.values_mut() {
+            *share /= length;
+        }
+        let centroid = node_share
+            .iter()
+            .fold([0.; 3], |sum, (&node, &share)| {
+                add(sum, scale(points[node], share))
+            });
+        Self {
+            nodes: nodes.iter().copied().collect(),
+            centroid,
+            node_share,
+            ..Self::default()
+        }
+    }
+}
+
 pub(crate) fn integrate(points: &[Vector], face: &[usize], mut visit: impl FnMut(FacePoint)) {
     let mut at = |shape: &[f64], along_a: &[f64], along_b: &[f64], weight: f64| {
         let combine = |factors: &[f64]| {

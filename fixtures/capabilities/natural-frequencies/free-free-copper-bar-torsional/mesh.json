@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "cylinder": {
+  "solid_cylinder": {
     "radius_m": 0.009525,
     "length_m": 0.381,
     "core_divisions": 2,

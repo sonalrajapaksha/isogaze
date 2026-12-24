@@ -30,10 +30,10 @@ mod project_evidence;
 mod proposal;
 mod quality;
 mod result_fields;
-mod round_bar;
 mod section;
 mod solid;
 mod solid_analysis;
+mod solid_cylinder;
 mod solid_mesh;
 mod solution;
 mod solved_dataset;
@@ -48,7 +48,7 @@ mod wall_time;
 
 pub use agent_journal::{AgentJournal, JournalEntry, JournalTail};
 pub use built_mesh::{
-    Block, BlockFace, BuiltMesh, CylinderSector, HexahedronOrder, Layer, PipeWedge, SectorFace,
+    Block, BlockFace, BlockLine, BuiltMesh, CylinderSector, HexahedronOrder, Layer, LineAxis, PipeWedge, SectorFace,
 };
 pub use case::*;
 pub use docker::{Docker, RecoveredStaging};
@@ -90,7 +90,7 @@ pub use result_fields::{
     SolverView, is_solver_result, read_solver_result, read_solver_result_cancellable,
     read_solver_view,
 };
-pub use round_bar::{Cylinder, CylinderFace};
+pub use solid_cylinder::{CylinderFace, SolidCylinder};
 use serde::{Deserialize, Serialize};
 pub use solution::{Provenance, Solution, SolveResult, SolveSummary};
 pub use solved_dataset::SolvedDataset;

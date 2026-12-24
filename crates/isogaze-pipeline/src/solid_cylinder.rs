@@ -16,7 +16,7 @@ const CORE_HALF_WIDTH: f64 = 0.45;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Cylinder {
+pub struct SolidCylinder {
     pub radius_m: f64,
     pub length_m: f64,
     pub core_divisions: u32,
@@ -71,7 +71,7 @@ impl Part {
     }
 }
 
-impl Cylinder {
+impl SolidCylinder {
     pub(crate) fn node_bound(&self) -> u64 {
         let axial = self
             .layers
@@ -205,7 +205,7 @@ mod tests {
     #[test]
     fn a_cylinder_is_closed_and_has_the_right_area_and_volume() {
         for element in [HexahedronOrder::Hexahedron8, HexahedronOrder::Hexahedron20] {
-            let mesh = Cylinder {
+            let mesh = SolidCylinder {
                 radius_m: 0.02,
                 length_m: 0.1,
                 core_divisions: 4,

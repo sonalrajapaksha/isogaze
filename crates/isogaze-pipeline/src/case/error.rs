@@ -69,6 +69,15 @@ pub enum CaseError {
         analysis: &'static str,
     },
     #[error(
+        "the line {line} does not run along nodes of the mesh. Change its place or the divisions of the block"
+    )]
+    MeshLine { line: String },
+    #[error("{condition} on the line {region} has no area to act on. Use a boundary face, or give a total force")]
+    NoArea {
+        condition: &'static str,
+        region: String,
+    },
+    #[error(
         "the mesh has no point at {point_m:?} m, the nearest one is at {nearest_m:?} m. Place a mesh point there or ask for a value on a region"
     )]
     NoMeshPoint {

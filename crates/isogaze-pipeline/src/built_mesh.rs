@@ -4,7 +4,7 @@ use crate::{
     faces::SurfaceMeasure,
     geometry::Vector,
     mesh_budget::invalid,
-    round_bar::Cylinder,
+    solid_cylinder::SolidCylinder,
     solid::Elements,
     solid_mesh::{SolidMesh, SolidSurface, side_nodes},
 };
@@ -46,7 +46,7 @@ pub struct BuiltMesh {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cylinder_sector: Option<CylinderSector>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cylinder: Option<Cylinder>,
+    pub solid_cylinder: Option<SolidCylinder>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pipe_wedge: Option<PipeWedge>,
 }
@@ -60,6 +60,24 @@ pub struct Block {
     pub layers: Vec<Layer>,
     pub element: HexahedronOrder,
     pub faces: BTreeMap<BlockFace, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<BlockLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlockLine {
+    pub name: String,
+    pub along: LineAxis,
+    pub at: [f64; 2],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LineAxis {
+    X,
+    Y,
+    Z,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -149,7 +167,7 @@ impl BuiltMesh {
             version: MESH_VERSION,
             block: Some(block),
             cylinder_sector: None,
-            cylinder: None,
+            solid_cylinder: None,
             pipe_wedge: None,
         }
     }
@@ -159,7 +177,7 @@ impl BuiltMesh {
             version: MESH_VERSION,
             block: None,
             cylinder_sector: None,
-            cylinder: None,
+            solid_cylinder: None,
             pipe_wedge: Some(pipe),
         }
     }
@@ -176,7 +194,7 @@ impl BuiltMesh {
         let shapes = (
             &self.block,
             &self.cylinder_sector,
-            &self.cylinder,
+            &self.solid_cylinder,
             &self.pipe_wedge,
         );
         let sound = match shapes {
@@ -195,7 +213,7 @@ impl BuiltMesh {
             (None, None, None, Some(_)) => return Ok(()),
             _ => {
                 return Err(
-                    "a built mesh needs exactly one of block, cylinder_sector, cylinder and pipe_wedge"
+                    "a built mesh needs exactly one of block, cylinder_sector, solid_cylinder and pipe_wedge"
                         .into(),
                 );
             }
@@ -203,7 +221,7 @@ impl BuiltMesh {
         if !sound {
             return Err("the size of the shape is outside the supported range".into());
         }
-        let (nodes, is_divided) = if let Some(cylinder) = &self.cylinder {
+        let (nodes, is_divided) = if let Some(cylinder) = &self.solid_cylinder {
             (cylinder.node_bound(), cylinder.has_divisions())
         } else {
             let lattice = self.lattice().expect("a solid shape has a lattice");
@@ -303,7 +321,7 @@ impl BuiltMesh {
     }
 
     pub(crate) fn solid(&self, sha256: String) -> Result<SolidMesh, CaseError> {
-        if let Some(cylinder) = &self.cylinder {
+        if let Some(cylinder) = &self.solid_cylinder {
             return cylinder.solid(sha256);
         }
         let Some(lattice) = self.lattice() else {
@@ -396,6 +414,43 @@ impl BuiltMesh {
                 })
             })
             .collect::<Result<_, CaseError>>()?;
+        let mut surfaces: Vec<SolidSurface> = surfaces;
+        for line in self.block.iter().flat_map(|block| &block.lines) {
+            let (axis, others) = match line.along {
+                LineAxis::X => (0, [1, 2]),
+                LineAxis::Y => (1, [0, 2]),
+                LineAxis::Z => (2, [0, 1]),
+            };
+            let steps = [nx, ny, nz];
+            let mut at = [0; 3];
+            for (other, fraction) in others.into_iter().zip(line.at) {
+                let step = fraction * steps[other] as f64;
+                if !(0. ..=1.).contains(&fraction) || (step - step.round()).abs() > 1e-6 {
+                    return Err(CaseError::MeshLine {
+                        line: line.name.clone(),
+                    });
+                }
+                at[other] = step.round() as usize;
+            }
+            let mut nodes = Vec::new();
+            for step in 0..=steps[axis] {
+                at[axis] = step;
+                if is_node(at) {
+                    nodes.push(number[slot(at)]);
+                }
+            }
+            let corners = steps[axis] / 2 + 1;
+            if nodes.len() < corners || (nodes.len() != corners && nodes.len() != 2 * corners - 1) {
+                return Err(CaseError::MeshLine {
+                    line: line.name.clone(),
+                });
+            }
+            surfaces.push(SolidSurface {
+                name: RegionName::new("lines", &line.name)?,
+                sides: Vec::new(),
+                measure: SurfaceMeasure::of_line(&points, &nodes, nodes.len() != corners),
+            });
+        }
         Ok(SolidMesh {
             points,
             elements,
@@ -403,5 +458,53 @@ impl BuiltMesh {
             surfaces,
             sha256,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn beam_with_line(at: [f64; 2]) -> Result<SolidMesh, CaseError> {
+        BuiltMesh::of_block(Block {
+            origin_m: [0.; 3],
+            size_m: [1., 0.2, 0.1],
+            divisions: [4, 2],
+            layers: vec![Layer {
+                name: "beam".into(),
+                divisions: 2,
+            }],
+            element: HexahedronOrder::Hexahedron20,
+            faces: BTreeMap::new(),
+            lines: vec![BlockLine {
+                name: "middle".into(),
+                along: LineAxis::Y,
+                at,
+            }],
+        })
+        .solid(String::new())
+    }
+
+    #[test]
+    fn a_line_spreads_a_force_over_its_nodes_and_must_follow_the_mesh() {
+        let mesh = beam_with_line([0.5, 0.5]).unwrap();
+        let line = &mesh.surfaces[0].measure;
+        let shares: Vec<f64> = line.node_share.values().copied().collect();
+        let exact = [1. / 12., 4. / 12., 2. / 12., 4. / 12., 1. / 12.];
+        assert_eq!(shares.len(), exact.len());
+        for (found, exact) in shares.iter().zip(exact) {
+            assert!((found - exact).abs() < 1e-12);
+        }
+        for (found, exact) in line.centroid.iter().zip([0.5, 0.1, 0.05]) {
+            assert!((found - exact).abs() < 1e-12);
+        }
+        assert!(matches!(
+            beam_with_line([0.51, 0.5]),
+            Err(CaseError::MeshLine { .. })
+        ));
+        assert!(matches!(
+            beam_with_line([0.125, 0.25]),
+            Err(CaseError::MeshLine { .. })
+        ));
     }
 }

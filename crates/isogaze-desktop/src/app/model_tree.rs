@@ -855,6 +855,10 @@ impl DesktopTabViewer<'_> {
             .zip(self.time_display.displayed_index)
             .and_then(|(series, index)| series.frames.get(index));
         let ds = shown_frame.map_or(ds, |frame| &frame.dataset);
+        let requested = self
+            .requested
+            .map(|evidence| key_answers::requested_answers(evidence, self.active_field.as_ref()))
+            .unwrap_or_default();
         let answers = self.key_answers_cache.answers(
             ds,
             self.active_field.as_ref(),
@@ -864,12 +868,12 @@ impl DesktopTabViewer<'_> {
         if self.key_answers_cache.is_pending() {
             ui.ctx().request_repaint_after(Duration::from_millis(30));
         }
-        if answers.is_empty() {
+        if answers.is_empty() && requested.is_empty() {
             return;
         }
         emphasis_label(ui, "Key results", Metrics::BODY);
         ui.add_space(Metrics::UNIT);
-        for answer in answers.iter() {
+        for answer in requested.iter().chain(answers.iter()) {
             let Some(binding) = &answer.field_binding else {
                 ui.label(&answer.label).on_hover_text(&answer.exact_tooltip);
                 if !answer.value_text.is_empty() {

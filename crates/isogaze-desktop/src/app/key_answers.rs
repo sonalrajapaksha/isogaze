@@ -4,6 +4,7 @@ use std::sync::{
 };
 
 use isogaze_core::{Association, Dataset, Field, flow::BoundaryFlow};
+use isogaze_pipeline::AnalysisEvidence;
 
 use super::wording;
 use crate::native_open::SourceKind;
@@ -292,6 +293,39 @@ pub(super) struct CameraChange {
     filter_edit: u64,
 }
 
+pub(crate) fn requested_answers(
+    evidence: &isogaze_pipeline::GeneralEvidence,
+    active_field: Option<&(Association, String)>,
+) -> Vec<KeyAnswer> {
+    let row = |label: String, value: f64, unit: &str| {
+        let unit = (unit != "1").then_some(unit);
+        KeyAnswer {
+            exact_tooltip: format!(
+                "{label}: {}",
+                wording::format_exact_with_unit(value, unit)
+            ),
+            label,
+            value_text: wording::format_with_unit(value, unit),
+            location: None,
+            field_binding: None,
+        }
+    };
+    let shown_mode = match &evidence.details {
+        AnalysisEvidence::Frequency(found) => active_field
+            .and_then(|(_, name)| wording::mode_of_shape(name))
+            .and_then(|mode| {
+                let frequency = found.frequencies_hz.get(mode.checked_sub(1)?)?;
+                Some(row(format!("Mode {mode}, size is relative"), *frequency, "Hz"))
+            }),
+        _ => None,
+    };
+    let outputs = evidence.outputs.iter().map(|(name, output)| {
+        let label = crate::review_text::readable_parameter(name, None);
+        row(label, output.value, &output.unit)
+    });
+    shown_mode.into_iter().chain(outputs).collect()
+}
+
 pub(crate) fn summarize_dataset(
     dataset: &Dataset,
     active_field: Option<&(Association, String)>,
@@ -534,6 +568,7 @@ pub(crate) fn summarize_dataset(
 
     if answers.is_empty()
         && let Some((assoc, name)) = active_field
+        && wording::mode_of_shape(name).is_none()
         && let Some(field) = dataset.field(*assoc, name)
         && let Some(answer) = maximum_answer(dataset, field, format!("Highest {}", field.name))
     {
@@ -755,6 +790,28 @@ mod review_tests {
         );
         assert_result(&app.key_answers_cache.answers[0], "Highest stress", "8");
         assert_result(&app.key_answers_cache.answers[1], "Max movement", "0.01");
+    }
+
+    #[test]
+    fn a_solved_mode_shows_its_frequency_and_the_requested_outputs() {
+        let evidence: isogaze_pipeline::GeneralEvidence =
+            serde_json::from_value(serde_json::json!({
+                "capability": "natural-frequencies",
+                "outputs": {"first_bending": {
+                    "unit": "Hz", "value": 26.27, "relative_accuracy": 0.02
+                }},
+                "analysis": "frequency",
+                "frequencies_hz": [26.27, 49.2],
+                "effective_mass_kg": [[0.0, 0.0, 0.1], [0.0, 0.1, 0.0]],
+                "moving_mass_kg": [0.2, 0.2, 0.2],
+                "midside_deviation": [0.01, 0.01]
+            }))
+            .unwrap();
+        let shown = (Association::Point, "mode_002_shape".into());
+        let answers = requested_answers(&evidence, Some(&shown));
+        assert_eq!(answers.len(), 2);
+        assert_result(&answers[0], "Mode 2, size is relative", "49.2 Hz");
+        assert_eq!(answers[1].value_text, "26.27 Hz");
     }
 
     #[test]
