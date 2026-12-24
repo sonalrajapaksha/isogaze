@@ -184,7 +184,7 @@ impl Connector for Thermal {
                 }).ok_or_else(|| CaseError::UnsupportedAnalysis(format!("heat flow needs a thermal condition on {region}")))?;
                 let frame = observed_frame(&frames, final_frame, *time_s)?;
                 let power = integrals.as_ref().expect("heat-flow output needs a conduction solution")
-                    .boundary_power(model, step, condition, frame)
+                    .boundary_power(model, step, condition, frame, &frames)
                     .map_err(|error| CaseError::UnsupportedAnalysis(error.to_string()))?;
                 Ok(output.quantity.heat_flow_value(power, model.mesh.surface(region)?.measure.area))
             }

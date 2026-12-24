@@ -1,0 +1,418 @@
+{
+  "version": 1,
+  "capability": "transient-conduction",
+  "cases": [
+    {
+      "name": "adiabatic-source-ramp",
+      "set": "known",
+      "case_sha256": "5b22e56eaf7efd947d56220817541865352856a7d563c5a4763628a330d91ae9",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:41:24Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/primary/value",
+              "unit": "K",
+              "value": 380.9749122578968,
+              "relative_tolerance": 0.01,
+              "source": "Analytic solution in this case's README",
+              "set": "known"
+            },
+            "measured": 380.983
+          }
+        ]
+      }
+    },
+    {
+      "name": "cold-faces-step",
+      "set": "known",
+      "case_sha256": "2898697592d63cf66453ef2f7fbcfa2f9fdd8dd8e9b79a0cf56f2b1285ebe3c9",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:41:35Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/primary/value",
+              "unit": "K",
+              "value": 362.51246879116474,
+              "relative_tolerance": 0.01,
+              "source": "Analytic solution in this case's README",
+              "set": "known"
+            },
+            "measured": 362.539
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/primary/value",
+          "against": "differences",
+          "reference": 362.51246879116474,
+          "expected_order": 2.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.3333333333333333,
+              "measured": 362.492
+            },
+            {
+              "size": 0.16666666666666666,
+              "measured": 362.558
+            },
+            {
+              "size": 0.08333333333333333,
+              "measured": 362.539
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "mistake-coarse-time-step-oscillation",
+      "set": "known",
+      "case_sha256": "8ef5149efa6f7fce3bd57448bfbe40a07193a59492d651263377a4e32c3610af",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:42:08Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Missing initial_temperature_k on transient heat body must be refused.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: body slab cannot run: a transient heat step needs its initial_temperature_k"
+      }
+    },
+    {
+      "name": "mistake-diffusivity-unit-mismatch",
+      "set": "known",
+      "case_sha256": "10821c47129a546d4ad34b9c732d7e440af10ed729bcf7e4598ec9c2dcd60225",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:42:08Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Density entered as 7.85 kg/m^3 (g/cm^3 unit error), outside plausible solid densities.",
+        "flagged_by": "material.plausible",
+        "found": true,
+        "detail": "analysis.expected-values: centerline_temperature_at_100s is 3.000000e2 K and 3.352967e2 was expected within 0.5%; thermal.energy-balance: The thermal energy residual is compared with the heat moved or stored.; material.plausible: steel_bad.density_kg_m3 = 7.8500 kg/m^3 is outside plausible range [50.00, 23000.0] kg/m^3 (likely entered in g/cm^3, t/m^3, or t/mm^3 instead of kg/m^3); steel_bad.thermal_diffusivity = 1.2999e-2 m^2/s is outside plausible range [1.00e-8, 2.00e-3] m^2/s (likely density in g/cm^3, specific heat in kJ/(kg*K), or conductivity in mW/(m*K))"
+      }
+    },
+    {
+      "name": "mistake-missing-density",
+      "set": "known",
+      "case_sha256": "1a9abb38e83fa83eb83fcd7ffefecae078afaea1717d8ad8757cb6ce049c79ab",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:42:13Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The material has no mass density, leaving its heat capacity undefined.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: material material needs density_kg_m3 for the analysis transient-conduction"
+      }
+    },
+    {
+      "name": "mistake-transient-material-temperature",
+      "set": "known",
+      "case_sha256": "184b4d5eba6fa3760fda7ac966bf78b20cc01c538f134dda0df935014253cda7",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:42:13Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The initial temperature is above the material temperature range, and the interior remains outside it after the first increment.",
+        "flagged_by": "thermal.material-temperature",
+        "found": true,
+        "detail": "thermal.material-temperature: Compare the temperature envelope with declared material limits."
+      }
+    },
+    {
+      "name": "mistake-zero-specific-heat",
+      "set": "known",
+      "case_sha256": "efc56e16c2740db997b7ed440e581e7f39439917c2200be31332dab90677996b",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:42:33Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Specific heat cp set to 0 J/(kg*K) in transient heat conduction case.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: materials[0].thermal.specific_heat_j_kg_k is 0, outside the supported range 1e0 to 1e5"
+      }
+    },
+    {
+      "name": "mistake-zero-time-step",
+      "set": "known",
+      "case_sha256": "b4233b8d29aa2dc745beff93d781898e61626e46d554b73526af22c6f3c9b9c3",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:42:33Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "A zero time step prevents the transient solver from advancing physical time.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: steps[0].time_step_s is 0, outside the supported range 3.0000000000000003e-4 to 3e1"
+      }
+    },
+    {
+      "name": "semi-infinite-concrete-wall-step",
+      "set": "known",
+      "case_sha256": "03c210d7d930b67d1baba835f62145a00156cac9dad3f57d6b9cb5053c2b2293",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:42:33Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/temperature_at_50mm_1800s/value",
+              "unit": "K",
+              "value": 321.635221,
+              "relative_tolerance": 0.01,
+              "source": "Exact semi-infinite erf similarity solution",
+              "set": "known"
+            },
+            "measured": 321.467
+          },
+          {
+            "reference": {
+              "quantity": "outputs/surface_heat_flux_at_1800s/value",
+              "unit": "W/m^2",
+              "value": 2238.505073,
+              "relative_tolerance": 0.015,
+              "source": "Exact semi-infinite erf similarity solution",
+              "set": "known"
+            },
+            "measured": 2247.0064
+          }
+        ]
+      }
+    },
+    {
+      "name": "slab-convective-cooling-aluminum",
+      "set": "known",
+      "case_sha256": "10acada6c4090f0559e9ad163057272b6566b81527176676c014d7f6bfb71c39",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:42:50Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/centerline_temperature_at_20s/value",
+              "unit": "K",
+              "value": 412.286462,
+              "relative_tolerance": 0.01,
+              "source": "Exact 1D Sturm-Liouville slab with Robin BC",
+              "set": "known"
+            },
+            "measured": 412.461
+          },
+          {
+            "reference": {
+              "quantity": "outputs/surface_temperature_at_20s/value",
+              "unit": "K",
+              "value": 389.968924,
+              "relative_tolerance": 0.01,
+              "source": "Exact 1D Sturm-Liouville slab with Robin BC",
+              "set": "known"
+            },
+            "measured": 390.1120000000001
+          }
+        ]
+      }
+    },
+    {
+      "name": "slab-step-surface-temperature-steel",
+      "set": "known",
+      "case_sha256": "0a3fe916152d47fe9947f118c4d501c535cd1744cc8b6d6858e93ec988942212",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:42:59Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/centerline_temperature_at_100s/value",
+              "unit": "K",
+              "value": 335.296716,
+              "relative_tolerance": 0.005,
+              "source": "Exact 1D Fourier series for planar slab step BC",
+              "set": "known"
+            },
+            "measured": 335.872
+          }
+        ],
+        "failures": [
+          "thermal.energy-balance: The thermal energy residual is compared with the heat moved or stored."
+        ],
+        "mesh_study": {
+          "quantity": "outputs/centerline_temperature_at_100s/value",
+          "against": "differences",
+          "reference": 335.296716,
+          "expected_order": 2.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.016666666666666666,
+              "measured": 335.859
+            },
+            {
+              "size": 0.008333333333333333,
+              "measured": 335.871
+            },
+            {
+              "size": 0.004166666666666667,
+              "measured": 335.872
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "slab-with-two-films",
+      "set": "known",
+      "case_sha256": "e7df84590d09d54591630886f0e6c044c23a4a297a6549683c997ccb08117b74",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:44:22Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/primary/value",
+              "unit": "K",
+              "value": 378.86566054924054,
+              "relative_tolerance": 0.01,
+              "source": "Analytic solution in this case's README",
+              "set": "known"
+            },
+            "measured": 378.858
+          }
+        ]
+      }
+    },
+    {
+      "name": "solid-cylinder-step-surface-titanium",
+      "set": "known",
+      "case_sha256": "964c8c4db178d4dc99671df124fd49c9430d6c6c46d3d443b328346ad6dda255",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T07:45:05Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the range of this analysis is not described yet"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/centerline_temperature_at_60s/value",
+              "unit": "K",
+              "value": 368.183312,
+              "relative_tolerance": 0.01,
+              "source": "Exact cylindrical Bessel series for step surface temperature",
+              "set": "known"
+            },
+            "measured": 369.467
+          }
+        ],
+        "failures": [
+          "thermal.energy-balance: The thermal energy residual is compared with the heat moved or stored."
+        ]
+      }
+    }
+  ]
+}
