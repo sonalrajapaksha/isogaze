@@ -320,10 +320,26 @@ impl StageStore {
         self.recover_containers_under(docker, &std::env::temp_dir())
     }
 
+    pub(crate) fn recover_local_containers(
+        &self,
+    ) -> Result<Vec<crate::docker::RecoveredStaging>, SolveError> {
+        self.recover_containers_with(&std::env::temp_dir(), |path| {
+            crate::Docker::local()?.recover_staging(path)
+        })
+    }
+
     pub(crate) fn recover_containers_under(
         &self,
         docker: &crate::Docker,
         base_root: &Path,
+    ) -> Result<Vec<crate::docker::RecoveredStaging>, SolveError> {
+        self.recover_containers_with(base_root, |path| docker.recover_staging(path))
+    }
+
+    fn recover_containers_with(
+        &self,
+        base_root: &Path,
+        recover: impl FnOnce(&Path) -> Result<crate::docker::StagingRecovery, SolveError>,
     ) -> Result<Vec<crate::docker::RecoveredStaging>, SolveError> {
         let active_file = self.root.join(ACTIVE_STAGING_FILE);
         if !self.has_abandoned_containers() {
@@ -373,7 +389,7 @@ impl StageStore {
                 active_file.display()
             )));
         }
-        let recovery = docker.recover_staging(&run_path)?;
+        let recovery = recover(&run_path)?;
         if let Some(path) = recovery.in_use.first() {
             return Err(SolveError::Failed(format!(
                 "another process still uses {}. Wait for it or stop it, then try again",

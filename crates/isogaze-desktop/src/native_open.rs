@@ -317,39 +317,48 @@ fn run_native_file_dialog(initial_dir: Option<&Path>) -> NativeOpenResult {
 
 #[cfg(target_os = "windows")]
 fn run_native_file_dialog(initial_dir: Option<&Path>) -> NativeOpenResult {
-    let init_line = initial_dir
-        .filter(|d| d.is_dir())
-        .map(|d| {
-            let escaped = d.display().to_string().replace('\'', "''");
-            format!("$d.InitialDirectory = '{escaped}';")
-        })
-        .unwrap_or_default();
     let patterns = file_patterns(";");
     let ps = format!(
-        "Add-Type -AssemblyName System.Windows.Forms; \
+        "$ErrorActionPreference = 'Stop'; \
+         [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); \
+         Add-Type -AssemblyName System.Windows.Forms; \
          $d = New-Object System.Windows.Forms.OpenFileDialog; \
          $d.Title = 'Open Isogaze Dataset'; \
          $d.Filter = 'Supported Datasets ({patterns})|{patterns}|All files (*.*)|*.*'; \
-         {init_line} \
-         if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ Write-Output $d.FileName }}"
+         if ($env:ISOGAZE_PICKER_DIRECTORY) {{ $d.InitialDirectory = $env:ISOGAZE_PICKER_DIRECTORY }}; \
+         if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ [Console]::WriteLine($d.FileName) }}"
     );
-    match Command::new("powershell")
-        .args(["-NoProfile", "-STA", "-Command", &ps])
-        .output()
-    {
-        Ok(out) if out.status.success() => {
-            let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if text.is_empty() {
-                NativeOpenResult::Cancelled
-            } else {
-                NativeOpenResult::Selected(PathBuf::from(text))
-            }
-        }
+    let mut command = Command::new("powershell.exe");
+    command.args(["-NoProfile", "-STA", "-Command", &ps]);
+    if let Some(path) = initial_dir.filter(|path| path.is_dir()) {
+        command.env("ISOGAZE_PICKER_DIRECTORY", path);
+    } else {
+        command.env_remove("ISOGAZE_PICKER_DIRECTORY");
+    }
+    match command.output() {
+        Ok(out) if out.status.success() => windows_picker_path(&out.stdout),
         Ok(out) => NativeOpenResult::Unavailable(format!(
             "Windows OpenFileDialog failed: {}",
             String::from_utf8_lossy(&out.stderr).trim()
         )),
         Err(err) => NativeOpenResult::Unavailable(format!("powershell unavailable: {err}")),
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_picker_path(output: &[u8]) -> NativeOpenResult {
+    match std::str::from_utf8(output) {
+        Ok(path) => {
+            let path = path.trim_end_matches(['\r', '\n']);
+            if path.is_empty() {
+                NativeOpenResult::Cancelled
+            } else {
+                NativeOpenResult::Selected(PathBuf::from(path))
+            }
+        }
+        Err(_) => NativeOpenResult::Unavailable(
+            "Windows OpenFileDialog returned an invalid UTF-8 path".into(),
+        ),
     }
 }
 
@@ -361,6 +370,23 @@ fn run_native_file_dialog(_initial_dir: Option<&Path>) -> NativeOpenResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_file_picker_preserves_unicode_and_spaces() {
+        let path = r"C:\Flows & strains\Écoulement-日本語\Résultat 'final'.vtu";
+        let output = format!("{path}\r\n");
+        assert!(
+            matches!(windows_picker_path(output.as_bytes()), NativeOpenResult::Selected(found) if found.as_path() == Path::new(path))
+        );
+        assert!(matches!(
+            windows_picker_path(b""),
+            NativeOpenResult::Cancelled
+        ));
+        assert!(matches!(
+            windows_picker_path(&[0xff]),
+            NativeOpenResult::Unavailable(_)
+        ));
+    }
 
     #[test]
     fn classifies_supported_and_rejects_unknown_extensions() {

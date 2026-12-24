@@ -79,6 +79,42 @@ jobs:
       - name: Build workspace
         run: cargo build --workspace --locked
 
+      - name: Draw through Direct3D 12 software graphics and open the desktop
+        if: matrix.os == 'windows-2025'
+        shell: pwsh
+        env:
+          WGPU_BACKEND: dx12
+          ISOGAZE_SOFTWARE_GPU: '1'
+        run: |
+          New-Item -ItemType Directory -Path windows-graphics
+          & target/debug/isogaze.exe picture fixtures/phase-02/f-cube.vtu --out windows-graphics/dx12-picture.png --size 960x540 |
+            Tee-Object -FilePath windows-graphics/picture.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $picture = Get-Content windows-graphics/picture.json -Raw | ConvertFrom-Json
+          if ($picture.path -ne 'drawn through software graphics (Dx12)') {
+            throw "Expected DX12 software graphics, got $($picture.path)"
+          }
+          $env:ISOGAZE_SMOKE_PICTURE = Join-Path $PWD 'windows-graphics/dx12-desktop.png'
+          & target/debug/isogaze-desktop.exe --smoke --size 1280x800 --theme light |
+            Tee-Object -FilePath windows-graphics/desktop.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Select-String -Quiet -Path windows-graphics/desktop.log -Pattern 'wgpu_adapter=.*Dx12, Cpu')) {
+            throw 'The desktop did not open with the DX12 software adapter'
+          }
+          if (-not (Select-String -Quiet -Path windows-graphics/desktop.log -Pattern '^viewport_renderer=wgpu$')) {
+            throw 'The 3D viewport fell back from Direct3D 12'
+          }
+          if (-not (Test-Path $env:ISOGAZE_SMOKE_PICTURE -PathType Leaf)) {
+            throw 'The desktop did not capture its window'
+          }
+      - name: Keep Windows software graphics pictures and logs
+        if: always() && matrix.os == 'windows-2025'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-graphics
+          path: windows-graphics/
+          if-no-files-found: ignore
+
   live:
     name: Live external tools on Linux x86-64
     needs: specification

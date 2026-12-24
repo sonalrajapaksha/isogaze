@@ -1,4 +1,5 @@
 mod boundary;
+pub(crate) mod curved;
 mod geometry;
 mod graph;
 pub use boundary::{BoundaryFlow, FlowOpening, boundary_flow};
@@ -194,6 +195,8 @@ impl Trace {
 pub enum FlowError {
     #[error("flow tracing needs tetrahedra, hexahedra, wedges or pyramids")]
     NoSolidCells,
+    #[error("cell {cell_index} of VTK type {cell_type} turns inside out")]
+    TurnedCell { cell_index: usize, cell_type: u8 },
     #[error("select a three-component point or cell velocity field")]
     InvalidVelocityField,
     #[error("trace limits and tolerance must be finite and positive, with 1 to 100,000 steps")]
@@ -229,13 +232,7 @@ impl<'a> Velocity<'a> {
         if field.components != 3 {
             return Err(FlowError::InvalidVelocityField);
         }
-        let locator = CellLocator::build(mesh, cancelled).ok_or_else(|| {
-            if cancelled() {
-                FlowError::Cancelled
-            } else {
-                FlowError::NoSolidCells
-            }
-        })?;
+        let locator = CellLocator::build(mesh, cancelled)?;
         let size = norm(locator.bounds().map(|[lo, hi]| hi - lo));
         Ok(Self {
             locator,

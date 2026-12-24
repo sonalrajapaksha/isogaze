@@ -71,3 +71,7 @@ The [memory estimate](../runtime/graph.md) counts these pieces before the filter
 If a middle node is too far from the middle of its edge, a part of the cell is turned inside out. Such a cell has no correct volume or values. Filters that need its shape stop and name the cell. The check looks at the sign of the volume at the corners of 64 pieces of the cell, so a very small turned part between these places can stay unseen. A middle node at a quarter of the edge, as used at the tip of a crack, is allowed. A cell with all its nodes in mirror order is also allowed.
 
 Filters that only choose cells or move points do not make this check.
+
+## Flow and line profiles
+
+Streamlines, steady and time-dependent particles, and line profiles locate points directly in the quadratic volume. They interpolate point fields using all nodes and read cell fields from the enclosing cell. They refuse a turned solid and name it. Streamline and particle positions still carry the numerical error of the time integrator. An inlet with named point membership uses its curved faces when the membership includes their middle nodes.
