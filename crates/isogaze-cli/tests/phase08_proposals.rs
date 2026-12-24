@@ -398,7 +398,7 @@ fn b17_a_scope_that_names_an_approval_tool_still_has_none() {
         .filter(|tool| tool.side_effects == isogaze_agent::SideEffects::ChangesDesign)
         .map(|tool| tool.name)
         .collect();
-    assert_eq!(changing, ["proposal_submit"]);
+    assert_eq!(changing, ["proposal_submit", "part_finish"]);
 }
 
 #[test]

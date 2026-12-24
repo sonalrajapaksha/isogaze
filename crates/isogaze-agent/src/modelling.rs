@@ -6,6 +6,8 @@ use isogaze_core::graph::CancellationToken;
 use isogaze_pipeline::{
     Docker, Proposal, SolveLimits, Submitter,
     draft::{Draft, DraftBudget},
+    sketch::Sketch,
+    sketch_solver::solve,
 };
 use serde_json::{Value, json};
 use std::path::Path;
@@ -38,12 +40,32 @@ pub fn edit(
     let outcome = draft
         .edit(&args.change, &docker, limits, token)
         .map_err(ToolError::solve)?;
-    Ok(json!({
+    let mut value = json!({
         "iteration": outcome.index,
         "result": outcome.iteration.result,
         "solve_ms": outcome.iteration.solve_ms,
         "budget_left": budget_left(&draft),
-    }))
+    });
+    if let Some(sketch) = &outcome.iteration.part.sketch {
+        value["sketch"] = json!(sketch_notes(sketch));
+    }
+    Ok(value)
+}
+
+fn sketch_notes(sketch: &Sketch) -> Vec<String> {
+    let Ok(solved) = solve(sketch) else {
+        return Vec::new();
+    };
+    let freedom = match solved.free_directions {
+        0 => "The sketch is fully constrained.".into(),
+        free => format!(
+            "The sketch is under-constrained. Its points can still move in {free} directions. Add dimensions or constraints to fix them."
+        ),
+    };
+    let repeated = solved.redundant.iter().map(|constraint| {
+        format!("Constraint {constraint} repeats what the others say. You can remove it.")
+    });
+    std::iter::once(freedom).chain(repeated).collect()
 }
 
 pub fn read(project: &Path, args: &PartReadArgs) -> Result<Value, ToolError> {
@@ -140,4 +162,36 @@ fn state(draft: &Draft) -> Value {
         "iterations": iterations,
         "budget_left": budget_left(draft),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sketch(constraints: Value) -> Sketch {
+        serde_json::from_value(json!({
+            "plane": "xy",
+            "points_mm": [[0.0, 0.0], [10.0, 0.0]],
+            "curves": [],
+            "constraints": constraints,
+            "operation": {"extrude_mm": 5.0}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_sketch_says_what_can_still_move_and_what_repeats() {
+        let free = sketch_notes(&sketch(json!([])));
+        assert!(free[0].contains("under-constrained"), "{free:?}");
+        let repeated = sketch_notes(&sketch(json!([
+            {"horizontal": [0, 1]},
+            {"horizontal": [0, 1]}
+        ])));
+        assert!(
+            repeated
+                .iter()
+                .any(|note| note.contains("Constraint 1 repeats")),
+            "{repeated:?}"
+        );
+    }
 }

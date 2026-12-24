@@ -3,10 +3,7 @@ from dataclasses import dataclass, field
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_REVERSED, TopAbs_VERTEX
 from OCP.TopExp import TopExp, TopExp_Explorer
 from OCP.TopoDS import TopoDS
-from OCP.TopTools import (
-    TopTools_IndexedDataMapOfShapeListOfShape,
-    TopTools_IndexedMapOfShape,
-)
+from OCP.TopTools import TopTools_IndexedMapOfShape
 from OCP.BRep import BRep_Tool
 
 from outcome import refuse
@@ -31,8 +28,12 @@ def edges_of(shape):
 
 
 def faces_by_edge(shape):
-    found = TopTools_IndexedDataMapOfShapeListOfShape()
-    TopExp.MapShapesAndAncestors_s(shape, TopAbs_EDGE, TopAbs_FACE, found)
+    found = {}
+    for face in faces_of(shape):
+        for edge in explore(face, TopAbs_EDGE):
+            around = found.setdefault(hash(edge), [])
+            if not around or not around[-1].IsSame(face):
+                around.append(face)
     return found
 
 
