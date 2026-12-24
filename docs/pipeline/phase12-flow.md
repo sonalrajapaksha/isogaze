@@ -66,3 +66,9 @@ The stably stratified cavity passed with a Nusselt number of 0.999756. The maxim
 The [natural convection ledger](../../fixtures/capabilities/natural-convection/evidence.json) covers the four air cavities and the stable conduction limit. The [duct ledger](../../fixtures/capabilities/laminar-flow-general/evidence.json) covers five rectangular sections. The registry found all three seeded errors in each suite. Both suites reached Level 2 in the documented ranges. The translating wall and symmetric cross also passed their direct checks.
 
 The same velocity check also passed the previously authored 3:1 duct and three-port tee. These cases supplied additional runs outside the five-case duct series. The tetrahedral [duct migration](../../fixtures/phase12/engine-comparison/project-duct/README.md) checks volume conservation on two engines. Its pressure difference needs a separate mesh study.
+
+## Built pipe wedge
+
+A `pipe_wedge` mesh is a 5° sector that OpenFOAM's `blockMesh` builds from the sizes in the mesh request. The two sector faces meet on the axis, so the cells there have edges without length. Isogaze accepts this only for a mesh that it builds as a pipe wedge. `checkMesh` measures the cells during the run and `cfd.mesh-quality` judges them. A solid mesh with such an edge is refused as before.
+
+Pressure drops are read from the patches. Volume flows are scaled from the sector to the whole pipe. The report has the checks of a version 1 pipe, and also compares the expected values of the case and checks its materials.

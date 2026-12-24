@@ -127,6 +127,14 @@ Some of these numbers are known only after the solve. Before it, the level is 1 
 
 A mesh finer than the coarsest passing case and a duct longer than the shortest one are inside. A result outside is at level 1. So is a result whose shape Isogaze cannot compare with the cases, such as a bend or a bracket. A failed case outside the range stays in the list and does not lower the level.
 
+### Known limit: one range for all shapes
+
+The numbers of the range are shared by all passing cases of a kind. A combination of shape, steps, loads and supports needs only one passing case to be admitted, and it then gets the whole range. The registry does not check that a case with this combination was near these numbers.
+
+For example, the longest side in the buckling cases is 50 to 400 times the thinnest, and the middle side is 1 to 100 times the thinnest. The 400 comes from one copper tube and the 100 from one square plate on guided edges. The two clamped blocks are columns with a ratio of 50 and 100, and a middle side of 1 and 2. A clamped strip with the sides 400, 50 and 1 has a combination that passed and lies inside both bounds, so these numbers do not keep it out of level 2. No case resembles it.
+
+A reader who needs certainty should compare the result with the nearest case in `isogaze capability show`.
+
 A report stores the capability, the engine and the conditions of its result, and never a level. The level is worked out when the report is shown. A report without these facts, such as one from an older version, is at level 1.
 
 ## Where the level is shown

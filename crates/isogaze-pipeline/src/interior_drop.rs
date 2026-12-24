@@ -278,6 +278,7 @@ mod tests {
                 mean_pressure_pa: Some(0.),
             }],
             pressure_drop_pa: 1.,
+            outputs: Default::default(),
         };
         behind_uniform_inlet(&setup, &falling_pressure(&setup), &evidence)
     }

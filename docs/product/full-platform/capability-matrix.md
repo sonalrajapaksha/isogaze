@@ -16,10 +16,10 @@ This is the list of what "all fronts" means. Each row is a kind of work, not a m
 
 | State today | Rows |
 | --- | ---: |
-| Verified within a tested range (level 2) | 1 |
-| Runs, with less proof (level 1) | 15 |
-| Can be shown, not solved (`V`) | 2 |
-| Absent (level 0) | 89 |
+| Verified within a tested range (level 2) | 9 |
+| Runs, with less proof (level 1) | 16 |
+| Can be shown, not solved (`V`) | 1 |
+| Absent (level 0) | 81 |
 | **Total** | **107** |
 
 No row is at level 3, 4 or 5. Work package 12A checked the first levels against the rules on 24 December 2026. The [audit](#audit-of-the-first-levels) says what changed. The agreement of the viewer with VTK covers the operators and meshes in `tools/compare_with_vtk.py`. It does not cover ParaView as a whole.
@@ -48,20 +48,38 @@ What the two solver capabilities do not show:
 - Version 1 cases with wedge or linear brick meshes have no stored cases and are at level 1.
 - No held-out case has run yet. The coordinator of Phase 12 runs them at the end.
 
+### Rows raised by the registry
+
+On the evening of 24 December 2026 the registry computed level 2 for eight more rows and level 1 for one. All of them come from stored version 3 cases. The level holds for one type of quantity and for the shapes, loads and supports of the cases, and not for the whole row.
+
+| Row | Now | Proven quantity | Not proven |
+| --- | :---: | --- | --- |
+| Large displacement and rotation | 2 | Displacement of clamped blocks | Stress, other shapes |
+| Natural frequencies and mode shapes | 2 | Frequencies of blocks and round bars | Mode shapes |
+| Harmonic response | 2 | Response amplitude of blocks | Stress, other shapes |
+| Linear buckling | 2 | Buckling factor of columns, a tube and a plate | Shells and assemblies |
+| Metal plasticity and cyclic hardening | 2 | Stress with isotropic hardening | Cyclic loads, kinematic hardening, plastic strain (four cases) |
+| Conduction, steady and transient | 2 | Temperature in both, and heat flow in steady conduction | Heat flux |
+| Thermal stress, one way and two way | 2 | Stress, one way | Two way, displacement (three cases) |
+| Natural convection | 2 | Mean Nusselt number of square air cavities at Rayleigh numbers of 1000 to 1,000,000 | Tall slots, water |
+| Laminar flow, general inlets and outlets | 1 | None at level 2 | The cases that fail are in the [registry](../../pipeline/capabilities.md) |
+
+The range of a capability is shared by all its cases, so it admits some combinations that no case resembles. The registry page describes this [known limit](../../pipeline/capabilities.md#known-limit-one-range-for-all-shapes).
+
 ## Structures: analysis types
 
 | Capability | Reference | Now | First route | Second route | Phase |
 | --- | --- | :---: | --- | --- | :---: |
 | Linear static, one part | Both | 2 | CalculiX | Code_Aster | 14 |
 | Linear static, assemblies | Both | 0 | CalculiX | Code_Aster | 14 |
-| Large displacement and rotation | Both | 0 | CalculiX | Code_Aster | 14 |
-| Natural frequencies and mode shapes | Both | `V` | CalculiX | Code_Aster | 12 |
+| Large displacement and rotation | Both | 2 | CalculiX | Code_Aster | 14 |
+| Natural frequencies and mode shapes | Both | 2 | CalculiX | Code_Aster | 12 |
 | Prestressed modes, rotating parts, cyclic symmetry | Both | 0 | CalculiX | Code_Aster† | 14 |
-| Harmonic response | Both† | 0 | CalculiX | Code_Aster | 14 |
+| Harmonic response | Both† | 2 | CalculiX | Code_Aster | 14 |
 | Transient response, modal and direct | Both | 0 | CalculiX | Code_Aster | 14 |
 | Random vibration | Both | 0 | Isogaze, from modes | Code_Aster | 14 |
 | Response spectrum and seismic | Both | 0 | Code_Aster | Isogaze, from modes | 14 |
-| Linear buckling | Both† | 0 | CalculiX | Code_Aster | 14 |
+| Linear buckling | Both† | 2 | CalculiX | Code_Aster | 14 |
 | Post-buckling and collapse | Both† | 0 | Code_Aster | CalculiX† | 14 |
 | Limit load and shakedown | Ansys† | 0 | Code_Aster | Bridge | 14 |
 | Explicit dynamics: drop, crash, blast | Both | 0 | OpenCourant | CalculiX | 17 |
@@ -79,7 +97,7 @@ What the two solver capabilities do not show:
 | Shells, beams, trusses and membranes | Both | `V` | CalculiX | Code_Aster | 14 |
 | Layered composites and their failure | Both | 0 | CalculiX | Code_Aster | 14 |
 | Elastic, orthotropic and temperature dependent | Both | 0 | CalculiX | Code_Aster | 14 |
-| Metal plasticity and cyclic hardening | Both | 0 | CalculiX | Code_Aster | 14 |
+| Metal plasticity and cyclic hardening | Both | 2 | CalculiX | Code_Aster | 14 |
 | Rate dependence and creep | Both† | 0 | CalculiX | Code_Aster | 14 |
 | Rubber, foam and viscoelasticity | Both | 0 | CalculiX | Code_Aster | 14 |
 | Damage and failure of ductile metals | Both | 0 | Code_Aster | OpenCourant | 14 |
@@ -102,9 +120,9 @@ What the two solver capabilities do not show:
 
 | Capability | Reference | Now | First route | Second route | Phase |
 | --- | --- | :---: | --- | --- | :---: |
-| Conduction, steady and transient | Both | 0 | CalculiX | Code_Aster | 15 |
+| Conduction, steady and transient | Both | 2 | CalculiX | Code_Aster | 15 |
 | Surface radiation and phase change | Both† | 0 | OpenFOAM | CalculiX (radiation only) | 15 |
-| Thermal stress, one way and two way | Both | 0 | CalculiX | Code_Aster | 14 |
+| Thermal stress, one way and two way | Both | 2 | CalculiX | Code_Aster | 14 |
 | Fluid and solid together | Ansys | 0 | OpenFOAM | SU2 | 15 |
 | Electronics cooling, with fans and boards | Ansys | 0 | OpenFOAM | SU2 (CHT only) | 15 |
 
@@ -113,13 +131,13 @@ What the two solver capabilities do not show:
 | Capability | Reference | Now | First route | Second route | Phase |
 | --- | --- | :---: | --- | --- | :---: |
 | Laminar flow in ducts | Ansys | 1 | OpenFOAM | SU2 | 15 |
-| Laminar flow, general inlets and outlets | Ansys | 0 | OpenFOAM | SU2 | 15 |
+| Laminar flow, general inlets and outlets | Ansys | 1 | OpenFOAM | SU2 | 15 |
 | Steady turbulence (RANS) | Ansys | 0 | OpenFOAM | SU2 | 15 |
 | Laminar to turbulent transition | Ansys | 0 | SU2 | OpenFOAM | 15 |
 | Transient turbulence (DES, LES) | Ansys | 0 | OpenFOAM | SU2 | 15 |
 | Compressible, up to supersonic | Ansys | 0 | SU2 | OpenFOAM | 15 |
 | Hypersonic and real gas | Ansys | 0 | SU2 | OpenFOAM† | 17 |
-| Natural convection | Ansys† | 0 | OpenFOAM | SU2 | 15 |
+| Natural convection | Ansys† | 2 | OpenFOAM | SU2 | 15 |
 | Rotating machinery | Ansys | 0 | OpenFOAM | SU2 | 15 |
 | Free surfaces | Ansys | 0 | OpenFOAM | Own engine | 15 |
 | Boiling, cavitation and bubbly flow | Ansys | 0 | OpenFOAM | Bridge | 17 |

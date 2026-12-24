@@ -2,6 +2,8 @@ mod agent_journal;
 mod beam_accuracy;
 mod boundary_flow;
 mod built_mesh;
+#[cfg(test)]
+mod built_mesh_tests;
 mod calculix;
 mod capability;
 mod case;
@@ -18,6 +20,7 @@ mod equilibrium_tests;
 mod faces;
 mod flow;
 mod flow_accuracy;
+mod flow_outputs;
 mod flow_range;
 mod general_evidence;
 mod general_flow;
@@ -122,6 +125,7 @@ pub use stage_inspect::{
 };
 pub use stage_store::{StageName, StageStore};
 use std::{
+    collections::BTreeMap,
     fs::File,
     io::{self, Write},
     path::Path,
@@ -432,6 +436,8 @@ pub enum Evidence {
     Pipe {
         patches: Vec<Patch>,
         pressure_drop_pa: f64,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        outputs: BTreeMap<String, general_evidence::OutputValue>,
     },
     Cantilever {
         tip_displacement_m: f64,

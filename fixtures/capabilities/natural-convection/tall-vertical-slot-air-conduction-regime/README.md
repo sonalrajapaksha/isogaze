@@ -17,3 +17,7 @@ $$v(x) = \frac{g \beta \Delta T W^2}{12 \nu} \frac{x}{W}\left(1 - \frac{x}{W}\ri
 
 - Relative tolerance: `0.02` (2%).
 - License: CC0-1.0.
+
+## Known problem with the reference
+
+This case fails and marks the limit of the capability. The reference holds for a slot without ends, and the ends of this slot carry extra heat. The [capability README](../README.md#cases-that-mark-the-limit) has the measurements.

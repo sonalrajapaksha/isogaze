@@ -259,6 +259,21 @@ impl VerificationRequest {
 }
 
 impl VerificationReport {
+    pub fn with_checks(
+        mut self,
+        checks: impl IntoIterator<Item = ReportCheck>,
+    ) -> Result<Self, ReportError> {
+        for check in checks {
+            if check.outcome.verdict == Verdict::NotApplicable {
+                self.coverage.not_applicable_checks.push(check.id.clone());
+            }
+            self.checks.push(check);
+        }
+        self.verdict = worst(&self.checks);
+        self.validate()?;
+        Ok(self)
+    }
+
     pub fn with_mesh_quality_override(
         mut self,
         accepted: MeshQualityOverride,
@@ -360,6 +375,8 @@ impl VerificationReport {
 
     fn has_every_check(&self) -> bool {
         const SHARED_CHECKS: usize = 6;
+        const ADDED_CHECKS: [&str; 2] =
+            [crate::analysis::EXPECTED_VALUES_CHECK, "material.plausible"];
         if let ResultKind::Analysis(capability) = self.kind {
             return capability
                 .required_checks()
@@ -371,8 +388,12 @@ impl VerificationReport {
                     && check.outcome.verdict != Verdict::NotApplicable
             })
         };
-        self.checks.len() == SHARED_CHECKS + 1
-            || (self.checks.len() == SHARED_CHECKS && judged_by_reference())
+        let own_checks = self
+            .checks
+            .iter()
+            .filter(|check| !ADDED_CHECKS.contains(&check.id.as_str()))
+            .count();
+        own_checks == SHARED_CHECKS + 1 || (own_checks == SHARED_CHECKS && judged_by_reference())
     }
 
     pub fn validate_solver_report(&self) -> Result<(), ReportError> {

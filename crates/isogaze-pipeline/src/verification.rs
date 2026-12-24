@@ -3,7 +3,7 @@ use isogaze_verify::{
     CfdBounds, CfdConvergence, CfdMeshLimits, CfdThresholds, FeaBounds, FeaConvergence,
     FeaMeshLimits, FeaThresholds, ForceBalanceTolerance, MassBalanceTolerance, ReferenceTolerance,
     ResultIdentity, SolverProvenance, VerificationInputs, VerificationReport, VerificationRequest,
-    VerificationThresholds,
+    VerificationThresholds, analysis::expected_values,
 };
 use std::{collections::BTreeMap, path::Path};
 
@@ -17,7 +17,7 @@ use crate::{
     solid::Elements,
 };
 
-const WEDGE_ANGLE_DEG: f64 = 5.;
+pub(crate) const WEDGE_ANGLE_DEG: f64 = 5.;
 pub(crate) const FLOW_MESH_LIMITS: CfdMeshLimits = CfdMeshLimits {
     minimum_volume_m3: 0.0,
     maximum_non_orthogonality_deg: 70.0,
@@ -259,6 +259,14 @@ impl Solution {
         let report = VerificationReport {
             capability: Some(case.capability_used_by(self)),
             ..report(case, thresholds(case), inputs, self.identity.clone())?
+        };
+        let report = match (&case.document, &self.evidence) {
+            (crate::CaseDocument::General(general), Evidence::Pipe { outputs, .. }) => report
+                .with_checks([
+                    expected_values(&general.expected_values(outputs))?,
+                    crate::materials::check_material_plausibility(general),
+                ])?,
+            _ => report,
         };
         match admitted.mesh_quality_override() {
             Some(accepted) => report.with_mesh_quality_override(accepted.clone()),
