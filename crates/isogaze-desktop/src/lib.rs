@@ -9,6 +9,7 @@ pub mod app;
 pub mod catalog;
 pub mod comparison_panel;
 pub mod design;
+mod graph_room;
 pub mod hooks;
 pub mod jobs;
 pub mod multiblock_browser;

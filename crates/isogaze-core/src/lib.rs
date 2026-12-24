@@ -10,6 +10,7 @@ pub mod autosave;
 mod bounded_xml;
 pub mod catalog;
 pub mod chart;
+mod clip_memory;
 pub mod confinement;
 pub mod execution;
 pub mod export;

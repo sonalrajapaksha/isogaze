@@ -68,6 +68,8 @@ mod inside;
 mod inspector;
 mod key_answers;
 mod macros;
+#[cfg(test)]
+mod memory_tests;
 mod model_tree;
 mod persistence;
 mod picture_export;
@@ -288,6 +290,7 @@ pub struct DesktopApp {
     bundled_fixtures: Vec<PathBuf>,
 
     camera: Camera,
+    fitted_camera: Option<Camera>,
     camera_undo: Vec<key_answers::CameraChange>,
     active_field: Option<(Association, String)>,
     pending_field: Option<filter_chain::PendingField>,
@@ -473,6 +476,7 @@ impl DesktopApp {
             bundled_fixtures,
 
             camera: Camera::default(),
+            fitted_camera: None,
             camera_undo: Vec::new(),
             active_field: None,
             pending_field: None,
@@ -1202,10 +1206,27 @@ impl DesktopApp {
         });
     }
 
-    pub(super) fn fit_camera_to_radius(&mut self, radius: f32, force_margin: bool) {
-        self.camera.reset_to_bounds(radius);
-        if force_margin || self.time.frame_count() > 1 {
-            self.camera.distance = self.camera.distance.max(radius * 2.75);
+    pub(super) fn fit_camera(&mut self) {
+        let start = Camera::default();
+        self.look_from(start.yaw, start.pitch);
+    }
+
+    pub(super) fn look_from(&mut self, yaw: f32, pitch: f32) {
+        let Some(snapshot) = &self.render_snapshot else {
+            return;
+        };
+        self.camera.yaw = yaw;
+        self.camera.pitch = pitch;
+        self.camera
+            .frame_model(snapshot, self.viewport_raster.physical_size);
+        self.fitted_camera = Some(self.camera);
+        self.render_dirty = true;
+    }
+
+    fn resize_view(&mut self, pixels: [usize; 2]) {
+        self.viewport_raster.physical_size = pixels;
+        if self.fitted_camera == Some(self.camera) {
+            self.look_from(self.camera.yaw, self.camera.pitch);
         }
     }
 
@@ -1629,10 +1650,7 @@ impl DesktopApp {
                 self.render_dirty = true;
             }
             PaletteCommand::ResetCamera => {
-                if let Some(snap) = &self.render_snapshot {
-                    self.fit_camera_to_radius(snap.radius, true);
-                    self.render_dirty = true;
-                }
+                self.fit_camera();
             }
             PaletteCommand::PickCenterCell => self.pick_viewport(ctx, [0.5, 0.5]),
             PaletteCommand::StepTimeBackward => {
@@ -2799,11 +2817,8 @@ impl eframe::App for DesktopApp {
             self.picture_work.cancel();
             self.jobs.request_cancel();
         }
-        if actions.reset_camera
-            && let Some(snap) = &self.render_snapshot
-        {
-            self.fit_camera_to_radius(snap.radius, true);
-            self.render_dirty = true;
+        if actions.reset_camera {
+            self.fit_camera();
         }
         if let Some(world) = actions.focus_world_point {
             self.focus_camera_on_point(world);
@@ -2811,7 +2826,7 @@ impl eframe::App for DesktopApp {
         if let Some(pixels) = actions.view_pixels
             && self.viewport_raster.physical_size != pixels
         {
-            self.viewport_raster.physical_size = pixels;
+            self.resize_view(pixels);
             ctx.request_repaint();
         }
         if actions.camera_moving {
@@ -3695,7 +3710,7 @@ mod tests {
         assert_eq!(app.active_dataset.as_ref().unwrap().cells.types.len(), 1);
         assert_eq!(app.multiblock_browser.leaf_count(), 0);
         assert!(app.multiblock_browser.snapshot().is_none());
-        let held_by_source = app.active_admission.as_ref().unwrap().reserved;
+        let held_by_source = app.active_admission.as_ref().unwrap().holds();
         assert_eq!(budgets.held(), held_by_source);
 
         app.open_path(vtm.clone(), Duration::ZERO);
@@ -3703,7 +3718,7 @@ mod tests {
         app.multiblock_browser.select(vec![0, 1]);
         wait_desktop_idle(&mut app, 10);
         assert!(app.active_dataset.as_ref().unwrap().cells.types.len() > 1);
-        let leaf_reserved = app.active_admission.as_ref().unwrap().reserved;
+        let leaf_reserved = app.active_admission.as_ref().unwrap().holds();
         assert_eq!(budgets.held(), leaf_reserved);
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -3756,9 +3771,14 @@ mod tests {
             Some((Association::Point, "speed_m_s".to_string()))
         );
         let snapshot = app.render_snapshot.clone().unwrap();
-        let mut fitted = Camera::default();
-        fitted.reset_to_bounds(snapshot.radius);
-        assert_eq!(app.camera.distance, fitted.distance);
+        for size in [app.viewport_raster.physical_size, [1900, 500], [500, 1200]] {
+            app.resize_view(size);
+            assert!(app.camera.shows_model(&snapshot, size), "{size:?}");
+        }
+        app.camera.zoom(0.5, snapshot.radius);
+        let zoomed = app.camera;
+        app.resize_view([700, 700]);
+        assert_eq!(app.camera, zoomed);
 
         app.add_default_filter("slice");
         app.run_pipeline_with_options(

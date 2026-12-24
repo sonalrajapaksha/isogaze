@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use crate::{
     Association, Dataset,
+    clip_memory::{ClipInput, MeshSize, clip_need},
     graph::{GraphRevision, NodeId, Operation, StageOperation},
     operators::{
         ContourPolygon, CurvedPieces, Plane, SlicePolygon, SurfaceFace, contour_pieces,
@@ -19,7 +20,6 @@ const SLICE_CORNERS: u64 = 6;
 const CONTOUR_CORNERS: u64 = 4;
 const TENSOR: u64 = 72;
 const DIRECTED_EDGE: usize = 48;
-const TETRAHEDRA_IN_A_CELL: u64 = 6;
 const PIECES_IN_A_TETRAHEDRON: u64 = 2;
 const PIECE_CORNERS: u64 = 6;
 const LARGEST_FORMULA: u64 = 3;
@@ -63,12 +63,12 @@ impl Tuples {
 
 #[derive(Clone, Copy)]
 struct Extent {
-    points: u64,
-    cells: u64,
-    corners: u64,
+    whole: MeshSize,
+    pieces: MeshSize,
     point_parts: u64,
     cell_parts: u64,
     is_curved: bool,
+    is_moved: bool,
 }
 
 impl Extent {
@@ -82,21 +82,33 @@ impl Extent {
                 .sum()
         };
         Self {
-            points: dataset.points.len() as u64,
-            cells: dataset.cells.types.len() as u64,
-            corners: dataset.cells.connectivity.len() as u64,
+            whole: MeshSize::of(dataset),
+            pieces: MeshSize::default(),
             point_parts: parts(Association::Point),
             cell_parts: parts(Association::Cell),
             is_curved: first_curved(dataset).is_some(),
+            is_moved: false,
         }
     }
 
     fn bytes(self) -> u64 {
-        let points = self.points.saturating_mul(POSITION + 8 * self.point_parts);
-        let cells = self.cells.saturating_mul(9 + 8 * self.cell_parts);
+        let size = self.size();
+        let points = size.points.saturating_mul(POSITION + 8 * self.point_parts);
+        let cells = size.cells.saturating_mul(9 + 8 * self.cell_parts);
         points
             .saturating_add(cells)
-            .saturating_add(self.corners.saturating_mul(8))
+            .saturating_add(size.corners.saturating_mul(8))
+    }
+
+    fn size(self) -> MeshSize {
+        self.whole.plus(self.pieces)
+    }
+
+    fn tuples(self, source: &Tuples) -> Tuples {
+        Tuples {
+            point: source.point.max(POSITION + 8 * self.point_parts),
+            cell: source.cell.max(9 + 8 * self.cell_parts),
+        }
     }
 
     fn add_parts(&mut self, association: Association, parts: u64) {
@@ -108,33 +120,38 @@ impl Extent {
 
     fn after(mut self, operation: &Operation, source: &Dataset) -> Self {
         match operation {
-            Operation::Clip(clip) => {
-                let growth = self.cells.div_ceil(source.cells.types.len().max(1) as u64);
-                let curved = clip.curved_pieces(source).filter(|_| self.is_curved);
-                if let Some(CurvedPieces { all, .. }) = curved {
+            Operation::Clip(clip) if self.is_curved => {
+                let growth = self
+                    .size()
+                    .cells
+                    .div_ceil(source.cells.types.len().max(1) as u64);
+                if let Some(CurvedPieces {
+                    all,
+                    cut_tetrahedra,
+                }) = clip.curved_pieces(source)
+                {
                     self.is_curved = all.cells == 0;
-                    let cells = all.cells.saturating_mul(growth);
-                    let tetrahedra = all.tetrahedra.saturating_mul(growth);
-                    let points = all.points.saturating_mul(growth);
-                    self.points = self.points.saturating_add(points);
-                    self.cells = self.cells.saturating_add(cells);
-                    self.corners = self
-                        .corners
-                        .saturating_add(tetrahedra.saturating_mul(TETRAHEDRON_CORNERS));
+                    let pieces = cut_tetrahedra
+                        .saturating_mul(growth)
+                        .saturating_mul(PIECES_IN_A_TETRAHEDRON);
+                    self.pieces = self
+                        .pieces
+                        .plus(MeshSize {
+                            points: all.points.saturating_mul(growth),
+                            cells: all.cells.saturating_mul(growth),
+                            corners: all
+                                .tetrahedra
+                                .saturating_mul(growth)
+                                .saturating_mul(TETRAHEDRON_CORNERS),
+                        })
+                        .plus(MeshSize {
+                            points: pieces,
+                            cells: pieces,
+                            corners: pieces.saturating_mul(PIECE_CORNERS),
+                        });
                 }
-                let tetrahedra = curved.map_or_else(
-                    || clip.cut_cells(source).saturating_mul(TETRAHEDRA_IN_A_CELL),
-                    |pieces| pieces.cut_tetrahedra,
-                );
-                let pieces = tetrahedra
-                    .saturating_mul(growth)
-                    .saturating_mul(PIECES_IN_A_TETRAHEDRON);
-                self.points = self.points.saturating_add(pieces);
-                self.cells = self.cells.saturating_add(pieces);
-                self.corners = self
-                    .corners
-                    .saturating_add(pieces.saturating_mul(PIECE_CORNERS));
             }
+            Operation::Warp(_) => self.is_moved = true,
             Operation::Calculator(calculator) => {
                 self.add_parts(calculator.association, LARGEST_FORMULA);
             }
@@ -156,11 +173,18 @@ impl Extent {
 }
 
 pub fn estimate_graph_peak_bytes(graph: &GraphRevision, source: &Dataset) -> u64 {
+    dataset_bytes(source)
+        .max(SMALLEST_NODE)
+        .saturating_add(estimate_filter_bytes(graph, source))
+}
+
+pub fn estimate_filter_bytes(graph: &GraphRevision, source: &Dataset) -> u64 {
     let source_bytes = dataset_bytes(source).max(SMALLEST_NODE);
     let tuples = Tuples::of(source);
     let start = Extent::of(source);
     let mut extents: BTreeMap<NodeId, Extent> = BTreeMap::new();
-    let mut total = source_bytes;
+    let mut held = 0_u64;
+    let mut most = 0_u64;
     for stage in graph.ordered_stages() {
         let StageOperation::Analysis(operation) = &stage.operation else {
             continue;
@@ -171,13 +195,41 @@ pub fn estimate_graph_peak_bytes(graph: &GraphRevision, source: &Dataset) -> u64
             .and_then(|input| extents.get(&input.source.stage))
             .copied()
             .unwrap_or(start);
-        let growth = input.bytes().div_ceil(start.bytes().max(1)).max(1);
-        let own = node_bytes(operation, source, source_bytes, &tuples, input.is_curved)
-            .saturating_mul(growth);
-        total = total.saturating_add(own);
-        extents.insert(stage.id, input.after(operation, source));
+        let (own, output, extent) = match operation {
+            Operation::Clip(clip) if !input.is_curved => {
+                let need = clip_need(
+                    clip,
+                    source,
+                    &input.tuples(&tuples),
+                    ClipInput {
+                        whole: input.whole,
+                        pieces: input.pieces,
+                        is_moved: input.is_moved,
+                    },
+                );
+                let extent = Extent {
+                    whole: need.kept,
+                    pieces: need.pieces,
+                    ..input
+                };
+                (
+                    need.peak.saturating_add(SMALLEST_NODE),
+                    extent.bytes(),
+                    extent,
+                )
+            }
+            _ => {
+                let growth = input.bytes().div_ceil(start.bytes().max(1)).max(1);
+                let own = node_bytes(operation, source, source_bytes, &tuples, input.is_curved)
+                    .saturating_mul(growth);
+                (own, own, input.after(operation, source))
+            }
+        };
+        most = most.max(held.saturating_add(own));
+        held = held.saturating_add(output);
+        extents.insert(stage.id, extent);
     }
-    total
+    most
 }
 
 fn node_bytes(
@@ -245,12 +297,7 @@ fn node_bytes(
                 cut_tetrahedra,
             }) => clip_bytes(source, source_bytes, tuples, cut_tetrahedra)
                 .saturating_add(VEC_GROWTH * all.bytes(tuples)),
-            None => clip_bytes(
-                source,
-                source_bytes,
-                tuples,
-                clip.cut_cells(source).saturating_mul(TETRAHEDRA_IN_A_CELL),
-            ),
+            None => 0,
         },
         Operation::Calculator(_) | Operation::Warp(_) => source_bytes.saturating_add(
             source.points.len().max(source.cells.types.len()) as u64 * 2 * POSITION,

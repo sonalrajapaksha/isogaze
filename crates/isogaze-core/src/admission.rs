@@ -125,7 +125,7 @@ impl SourceEstimate {
 #[derive(Debug)]
 pub struct SourceAdmission {
     pub reserved: Resources,
-    _leases: Vec<Lease>,
+    leases: Mutex<Vec<Lease>>,
     shown: Mutex<u64>,
 }
 
@@ -133,13 +133,35 @@ impl SourceAdmission {
     fn holding(lease: Lease) -> Self {
         Self {
             reserved: lease.amount(),
-            _leases: vec![lease],
+            leases: Mutex::new(vec![lease]),
             shown: Mutex::default(),
         }
     }
 
     pub fn use_for_picture(&self, bytes: u64) {
+        let mut unused = self.picture_share().saturating_sub(bytes);
+        for lease in self.leases.lock().unwrap().iter_mut().rev() {
+            let shared = lease.amount().shared;
+            let returned = shared.min(unused);
+            lease.shrink_shared(shared - returned);
+            unused -= returned;
+        }
         self.change_shown(|shown| shown.saturating_add(bytes));
+    }
+
+    pub fn picture_share(&self) -> u64 {
+        self.holds().shared
+    }
+
+    pub fn holds(&self) -> Resources {
+        self.leases.lock().unwrap().iter().map(Lease::amount).fold(
+            Resources::default(),
+            |sum, part| Resources {
+                memory: sum.memory + part.memory,
+                disk: sum.disk + part.disk,
+                shared: sum.shared + part.shared,
+            },
+        )
     }
 
     pub fn picture_was_released(&self, bytes: u64) {
@@ -150,7 +172,7 @@ impl SourceAdmission {
         let mut shown = self.shown.lock().unwrap();
         *shown = change(*shown);
         let mut remaining = *shown;
-        for lease in &self._leases {
+        for lease in self.leases.lock().unwrap().iter() {
             let part = lease.amount().shared.min(remaining);
             lease.mark_shared_allocated(part);
             remaining -= part;
@@ -168,7 +190,7 @@ impl SourceAdmission {
 
     pub(crate) fn finish_reading_bytes(&mut self, mut remaining: u64) {
         let mut retained = 0;
-        for lease in &mut self._leases {
+        for lease in self.leases.get_mut().unwrap() {
             let keep = lease.amount().memory.min(remaining);
             lease.shrink(keep);
             lease.mark_memory_allocated();
@@ -188,7 +210,7 @@ impl SourceAdmission {
         self.reserved.memory += extra.memory;
         self.reserved.disk += extra.disk;
         self.reserved.shared += extra.shared;
-        self._leases.push(lease);
+        self.leases.get_mut().unwrap().push(lease);
         Ok(())
     }
 }
@@ -247,6 +269,23 @@ impl ProductBudgets {
     pub fn with_limits(limits: Resources) -> Self {
         Self {
             budget: Budget::new(limits),
+            host_memory: None,
+        }
+    }
+
+    pub fn with_memory_source(
+        limits: Resources,
+        probe: impl Fn() -> Option<HostMemorySnapshot> + Send + Sync + 'static,
+    ) -> Self {
+        let refresh = MemoryRefresh {
+            probe: Arc::new(probe),
+            memory: true,
+            shared: true,
+            is_one_pool: true,
+            unified_device_cap: None,
+        };
+        Self {
+            budget: Budget::new(limits).with_headroom(move |amount| refresh.sample(amount)),
             host_memory: None,
         }
     }

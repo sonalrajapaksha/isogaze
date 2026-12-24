@@ -15,6 +15,7 @@ use super::{
 };
 use crate::{
     Association, Dataset, Field,
+    clip_memory::MeshSize,
     execution::{FilterResult, Measure},
     graph::CancellationToken,
 };
@@ -134,6 +135,11 @@ struct Split {
     above: Vec<bool>,
 }
 
+pub(crate) struct ClipReach {
+    pub(crate) kept: MeshSize,
+    pub(crate) cut_cells: u64,
+}
+
 impl Clip {
     pub fn validate(&self) -> Result<(), OperatorError> {
         match self.shape {
@@ -202,23 +208,40 @@ impl Clip {
         all_inside.then_some(ClipSide::Inside)
     }
 
-    pub(crate) fn cut_cells(&self, dataset: &Dataset) -> u64 {
+    pub(crate) fn reach(&self, dataset: &Dataset) -> ClipReach {
         let levels = self.levels();
-        let times = levels.len().min(3) as u64;
-        let cut: usize = levels
-            .iter()
-            .map(|level| {
-                (0..dataset.cells.types.len())
-                    .filter(|&cell| {
-                        let corners = cell_corners(&dataset.cells, cell);
-                        let side = |id: &u64| level.of(dataset.points[*id as usize]);
-                        corners.iter().any(|id| side(id) < 0.0)
-                            && corners.iter().any(|id| side(id) > 0.0)
-                    })
-                    .count()
-            })
-            .sum();
-        times * cut as u64
+        let mut used = vec![false; dataset.points.len()];
+        let mut kept = MeshSize::default();
+        let mut cuts = 0_u64;
+        for cell in 0..dataset.cells.types.len() {
+            let corners = cell_corners(&dataset.cells, cell);
+            let mut is_inside = true;
+            let mut is_outside = false;
+            for level in &levels {
+                let side = |id: &u64| level.of(dataset.points[*id as usize]);
+                let below = corners.iter().any(|id| side(id) < 0.0);
+                let above = corners.iter().any(|id| side(id) > 0.0);
+                cuts += u64::from(below && above);
+                is_inside &= below || !above;
+                is_outside |= above;
+            }
+            let is_kept = match self.side {
+                ClipSide::Inside => is_inside,
+                ClipSide::Outside => is_outside,
+            };
+            if is_kept {
+                kept.cells += 1;
+                kept.corners += corners.len() as u64;
+                for &corner in corners {
+                    used[corner as usize] = true;
+                }
+            }
+        }
+        kept.points = used.into_iter().filter(|&used| used).count() as u64;
+        ClipReach {
+            kept,
+            cut_cells: cuts.saturating_mul(levels.len().min(3) as u64),
+        }
     }
 
     pub fn apply(&self, dataset: &Dataset, stop: &CancellationToken) -> FilterOutput {

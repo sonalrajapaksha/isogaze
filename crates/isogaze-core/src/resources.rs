@@ -37,9 +37,13 @@ pub struct BudgetSnapshot {
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ResourceError {
-    #[error("request exceeds resource budget")]
+    #[error(
+        "not enough memory: this needs more than Isogaze may use on this computer. Close other programs and try again, or use a smaller model"
+    )]
     TooLarge,
-    #[error("resources temporarily unavailable; retry when existing leases are released")]
+    #[error(
+        "not enough free memory at the moment. Close other programs, or wait until the running work is finished, and try again"
+    )]
     Busy,
     #[error("invalid or overflowing chunk extent")]
     InvalidExtent,
@@ -184,6 +188,18 @@ impl Budget {
             disk: a.limit.disk.saturating_sub(a.used.disk),
             shared: a.limit.shared.saturating_sub(a.used.shared),
         }
+    }
+
+    pub fn promised(&self) -> Resources {
+        let account = self.account.lock().unwrap();
+        account
+            .unallocated
+            .values()
+            .fold(Resources::default(), |sum, part| Resources {
+                memory: sum.memory.saturating_add(part.memory),
+                disk: sum.disk.saturating_add(part.disk),
+                shared: sum.shared.saturating_add(part.shared),
+            })
     }
 
     pub fn peak_used(&self) -> Resources {

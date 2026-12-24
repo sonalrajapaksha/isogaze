@@ -7,6 +7,7 @@
 //! - Immediate cancel acknowledgement (`CancelRequested`) independent of worker drain.
 //! - Prior committed output and export destinations preserved unchanged on cancel or failure.
 
+use crate::graph_room::{reserve_for_graph, unknown_memory};
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -21,9 +22,7 @@ use isogaze_core::{
     Dataset,
     admission::{AdmissionError, ProductBudgets, SourceAdmission, SourceEstimate},
     catalog::{VtuCatalog, catalog_vtu_ascii},
-    execution::{
-        ExecutionError, ExecutionOutput, estimate_graph_peak_bytes, execute_graph_partial,
-    },
+    execution::{ExecutionError, ExecutionOutput, execute_graph_partial},
     export::{ExportArtifact, ExportError},
     formats::{Format, ReadProgress, is_extended_vtu},
     graph::{CancellationToken, GraphRevision, NodeId, Operation, SubmitError, bounded_job_queue},
@@ -33,7 +32,7 @@ use isogaze_core::{
     publication::{
         GraphOutputs, PublicationError, PublicationSink, PublicationTicket, PublishedSnapshot,
     },
-    resources::{Lease, Resources},
+    resources::Resources,
     vtk_multiblock::{MultiblockCatalog, MultiblockError},
     vtk_series::{TimeSeries, catalog_vtu_series},
     workflow::{
@@ -393,22 +392,6 @@ fn displayed_dataset(
     source
         .frame_dataset(frame)
         .ok_or_else(|| format!("frame index {frame} out of range"))
-}
-
-fn reserve_for_graph(
-    budgets: &Result<Arc<ProductBudgets>, String>,
-    graph: &GraphRevision,
-    dataset: &Dataset,
-) -> Result<Lease, String> {
-    budgets
-        .as_ref()
-        .map_err(|error| format!("refused: resource budgets are unavailable: {error}"))?
-        .budget()
-        .try_reserve(Resources {
-            memory: estimate_graph_peak_bytes(graph, dataset),
-            ..Resources::default()
-        })
-        .map_err(|error| error.to_string())
 }
 
 /// Bounded worker coordinator owning `PublicationSink` instances and job history.
@@ -1245,7 +1228,7 @@ fn handle_command(
                     event_tx.send(JobEvent::Failed {
                         job_id,
                         revision,
-                        error: format!("refused: resource budgets are unavailable: {error}"),
+                        error: unknown_memory(&error),
                     });
                     return;
                 }
@@ -1529,7 +1512,8 @@ fn handle_command(
                 event_tx.send(JobEvent::Cancelled { job_id, revision });
                 return;
             }
-            let _memory = match reserve_for_graph(&budgets, &graph, &dataset) {
+            let _memory = match reserve_for_graph(&budgets, &graph, &dataset, ticket.cancellation())
+            {
                 Ok(lease) => lease,
                 Err(error) => {
                     event_tx.send(JobEvent::Failed {
@@ -1610,7 +1594,7 @@ fn handle_command(
             let reserved = displayed_dataset(&project, &source).and_then(|dataset| {
                 let graph = build_workflow_graph(&project, dataset.source_generation, revision)
                     .map_err(|error| error.to_string())?;
-                let lease = reserve_for_graph(&budgets, &graph, &dataset)?;
+                let lease = reserve_for_graph(&budgets, &graph, &dataset, ticket.cancellation())?;
                 Ok((graph, dataset, lease))
             });
             let (graph, dataset, _memory) = match reserved {
@@ -1864,7 +1848,7 @@ mod tests {
         let events = open_and_collect(&mut manager, cube);
         assert!(events.iter().any(|e| matches!(
             e,
-            JobEvent::Failed { error, .. } if error.contains("budgets are unavailable")
+            JobEvent::Failed { error, .. } if error.contains("how much memory it may use: bad override")
         )));
     }
 

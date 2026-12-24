@@ -717,10 +717,7 @@ impl DesktopApp {
         let view_menu = quiet_menu_button(ui, "View", |ui| {
             ui.set_width(244.0);
             if menu_item(ui, "Fit view", "R", true, None).clicked() {
-                if let Some(snap) = &self.render_snapshot {
-                    self.fit_camera_to_radius(snap.radius, true);
-                    self.render_dirty = true;
-                }
+                self.fit_camera();
                 ui.close();
             }
             for (label, yaw, pitch) in [
@@ -730,9 +727,7 @@ impl DesktopApp {
                 ("Isometric", 0.65_f32, 0.50_f32),
             ] {
                 if menu_item(ui, label, "", true, None).clicked() {
-                    self.camera.yaw = yaw;
-                    self.camera.pitch = pitch;
-                    self.render_dirty = true;
+                    self.look_from(yaw, pitch);
                     ui.close();
                 }
             }

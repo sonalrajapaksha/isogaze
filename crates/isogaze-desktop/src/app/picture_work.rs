@@ -131,7 +131,7 @@ impl HeldMemory {
     fn new(admission: Option<Arc<SourceAdmission>>, bytes: u64, mut lease: Lease) -> Self {
         let share = admission
             .as_ref()
-            .map_or(0, |admission| admission.reserved.shared);
+            .map_or(0, |admission| admission.picture_share());
         let from_source = bytes.min(share);
         lease.shrink_shared(bytes - from_source);
         lease.mark_allocated();
@@ -435,7 +435,7 @@ impl PictureWork {
         let source_share = order
             .admission
             .as_ref()
-            .map_or(0, |admission| admission.reserved.shared);
+            .map_or(0, |admission| admission.picture_share());
         let room = Room {
             free_share: match (&self.shown_memory, &order.admission) {
                 (Some(held), Some(admission))
@@ -629,7 +629,6 @@ impl DesktopApp {
         {
             self.focus_marker = None;
         }
-        let radius = snapshot.radius;
         if snapshot.is_simpler() {
             self.picture_work.ended = Some(PictureState::Simplified);
         }
@@ -644,7 +643,7 @@ impl DesktopApp {
         self.last_pick = None;
         self.render_dirty = true;
         if fits {
-            self.fit_camera_to_radius(radius, false);
+            self.fit_camera();
         }
     }
 
@@ -661,7 +660,7 @@ impl DesktopApp {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::app::{inside::tests::opened, tests::wait_desktop_idle};
     use isogaze_core::admission::SourceEstimate;
@@ -1001,7 +1000,7 @@ mod tests {
         assert!(reason.contains("not enough free memory"), "{reason}");
     }
 
-    fn write_sheet(path: &Path, dataset: &Dataset) {
+    pub(in crate::app) fn write_sheet(path: &Path, dataset: &Dataset) {
         use std::fmt::Write;
         let mut text = format!(
             r#"<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian"><UnstructuredGrid><Piece NumberOfPoints="{}" NumberOfCells="{}"><PointData>"#,

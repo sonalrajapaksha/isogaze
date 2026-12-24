@@ -1,12 +1,16 @@
 use super::*;
+use crate::graph_room::too_little_memory;
 use crate::render::{
     Opacities, OpacityCurve, OutlineCache, SnapshotRequest, VolumeGrid, VolumeRequest,
 };
 use crate::render::{TimeStep, whole_range};
 use isogaze_core::{
     admission::ProductBudgets,
-    execution::{AdmittedExecution, estimate_graph_peak_bytes, execute_graph_partial_admitted},
+    execution::{
+        AdmittedExecution, ExecutionError, estimate_filter_bytes, execute_graph_partial_admitted,
+    },
     graph::CancellationToken,
+    resources::ResourceError,
 };
 
 #[derive(Clone)]
@@ -161,16 +165,22 @@ impl SceneLook {
         }
         let graph = isogaze_core::graph::GraphRevision::build(self.revision, nodes)
             .map_err(|error| error.to_string())?;
+        let needed = estimate_filter_bytes(&graph, source);
         execute_graph_partial_admitted(
             &graph,
             Arc::clone(source),
             graph.revision,
             cancellation,
             budgets.budget(),
-            estimate_graph_peak_bytes(&graph, source),
+            needed,
         )
         .map(Some)
-        .map_err(|error| error.to_string())
+        .map_err(|error| match error {
+            ExecutionError::Resource(ResourceError::TooLarge | ResourceError::Busy) => {
+                too_little_memory(&graph, needed, budgets.budget().available().memory)
+            }
+            error => error.to_string(),
+        })
     }
 
     pub(super) fn whole_range(

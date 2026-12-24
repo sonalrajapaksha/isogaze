@@ -207,3 +207,22 @@ fn the_picture_share_of_a_model_is_free_only_while_a_picture_uses_it() {
     admission.picture_was_released(share);
     assert!(fits(headroom - share) && !fits(headroom - share + 1));
 }
+
+#[test]
+fn the_part_of_the_share_that_the_first_picture_leaves_over_is_given_back() {
+    let (budgets, _) = available_with_device_cap(4096 * MIB, None, Some(u64::MAX));
+    let headroom = headroom_of(4096 * MIB);
+    let share = Resources {
+        memory: 100 * MIB,
+        shared: 192 * MIB,
+        disk: 0,
+    };
+    let mut admission = SourceAdmission::holding(budgets.reserve(share, "model").unwrap());
+    admission.finish_reading_bytes(100 * MIB);
+    assert_eq!(budgets.budget().promised(), shared(192 * MIB));
+    admission.use_for_picture(17 * MIB);
+    assert_eq!(budgets.budget().promised(), Resources::default());
+    assert_eq!(admission.picture_share(), 17 * MIB);
+    assert_eq!(budgets.held(), admission.holds());
+    assert!(budgets.reserve(memory(headroom), "clip").is_ok());
+}

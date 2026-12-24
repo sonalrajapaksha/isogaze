@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
-pub use crate::graph_memory::estimate_graph_peak_bytes;
+pub use crate::graph_memory::{estimate_filter_bytes, estimate_graph_peak_bytes};
 
 use crate::{
     Association, Dataset,
@@ -370,7 +370,7 @@ fn execute_nodes(
     Ok(outputs)
 }
 
-fn operation_label(operation: &Operation) -> &'static str {
+pub fn operation_label(operation: &Operation) -> &'static str {
     match operation {
         Operation::Source { .. } => "source",
         Operation::Surface => "surface",
