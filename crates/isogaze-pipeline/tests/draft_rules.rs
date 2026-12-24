@@ -382,3 +382,28 @@ fn every_container_of_one_solve_gets_only_the_time_that_is_left() {
         "{granted:?}"
     );
 }
+
+#[test]
+fn cancelled_solves_charge_the_draft_after_reopening() {
+    let folder = tempfile::tempdir().unwrap();
+    let project = project(folder.path());
+    let mut draft = start(&project, setup()).unwrap();
+    let token = CancellationToken::default();
+    token.cancel();
+    let docker = Docker::new("absent".into(), "unused".into());
+    let change = Change {
+        reason: "Try a block".into(),
+        source: Some("part = Box(10, 10, 10)".into()),
+        solve: true,
+        ..Change::default()
+    };
+    let error = draft
+        .edit(&change, &docker, SolveLimits::DEFAULT, &token)
+        .err()
+        .unwrap();
+    assert!(matches!(error, SolveError::Cancelled), "{error:?}");
+    drop(draft);
+    let reopened = Draft::open(&project, "rules").unwrap();
+    assert!(reopened.solve_ms() > 0);
+    assert!(reopened.iterations.is_empty());
+}
