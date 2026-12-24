@@ -33,6 +33,8 @@ pub enum ProductError {
     Withdrawn(String),
     #[error("entry {0} differs from the one that was reviewed")]
     ReviewedAnother(String),
+    #[error("the project changed while the claim was checked. Try again")]
+    ProjectChanged,
     #[error("the claim is refused: {}", .0.join("; "))]
     ClaimRefused(Vec<String>),
     #[error("the project holds {MAX_ENTRIES} entries, which is the limit")]

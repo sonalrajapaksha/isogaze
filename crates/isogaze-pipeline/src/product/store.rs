@@ -52,6 +52,10 @@ impl ProductStore {
         Ok(PreviewProject::from_json(&raw)?)
     }
 
+    fn current_result(&self) -> Result<CurrentResult, ProductError> {
+        Ok(CurrentResult::read(&self.path, self.load()?))
+    }
+
     pub fn read(&self) -> Result<ProductModel, ProductError> {
         ProductModel::of_project(&self.load()?)
     }
@@ -71,7 +75,7 @@ impl ProductStore {
         if claims.is_empty() {
             return Ok(Vec::new());
         }
-        let current = CurrentResult::read(&self.path, &project);
+        let current = CurrentResult::read(&self.path, project);
         Ok(claims
             .into_iter()
             .map(|(id, claim)| {
@@ -91,7 +95,10 @@ impl ProductStore {
             .filter(|letter| !alters_display(*letter))
             .take(PROPOSER_CHARACTERS)
             .collect();
-        self.update(|project, model| {
+        let result = matches!(draft, ProductDraft::Claim(_))
+            .then(|| self.current_result())
+            .transpose()?;
+        self.update(result.as_ref(), |model| {
             if model.entries.len() >= MAX_ENTRIES {
                 return Err(ProductError::Full);
             }
@@ -105,7 +112,9 @@ impl ProductStore {
                     ProductContent::Assumption(assumption)
                 }
                 ProductDraft::Claim(request) => {
-                    let evidence = CurrentResult::read(&self.path, project)
+                    let evidence = result
+                        .as_ref()
+                        .ok_or(ProductError::ProjectChanged)?
                         .judge(model, &request.requirement)?;
                     ProductContent::Claim(Box::new(Claim {
                         requirement: request.requirement,
@@ -132,7 +141,11 @@ impl ProductStore {
         engineer: &str,
     ) -> Result<ProductUpdate, ProductError> {
         let engineer = engineer_name(engineer).map_err(ProductError::Invalid)?;
-        self.decide("product_confirm", reviewed, &engineer, |project, model| {
+        let result = matches!(reviewed.content, ProductContent::Claim(_))
+            .then(|| self.current_result())
+            .transpose()?;
+        let result = result.as_ref();
+        self.decide("product_confirm", reviewed, &engineer, result, |model| {
             if reviewed.confirmed.is_some() {
                 return Err(ProductError::AlreadyConfirmed(reviewed.id.clone()));
             }
@@ -144,7 +157,9 @@ impl ProductStore {
                         open.join(", ")
                     )]));
                 }
-                let now = CurrentResult::read(&self.path, project).judge(model, &claim.requirement);
+                let now = result
+                    .ok_or(ProductError::ProjectChanged)?
+                    .judge(model, &claim.requirement);
                 if let ClaimState::OutOfDate(reasons) = ClaimState::of(&claim.evidence, now) {
                     return Err(ProductError::ClaimRefused(reasons));
                 }
@@ -164,7 +179,7 @@ impl ProductStore {
     ) -> Result<ProductUpdate, ProductError> {
         let engineer = engineer_name(engineer).map_err(ProductError::Invalid)?;
         let reason = engineer_reason(reason).map_err(ProductError::Invalid)?;
-        self.decide("product_withdraw", reviewed, &engineer, |_, _| {
+        self.decide("product_withdraw", reviewed, &engineer, None, |_| {
             Ok(ProductEntry {
                 withdrawn: Some(decision(&engineer, Some(reason))),
                 ..reviewed.clone()
@@ -177,9 +192,10 @@ impl ProductStore {
         action: &str,
         reviewed: &ProductEntry,
         engineer: &str,
-        change: impl FnOnce(&PreviewProject, &ProductModel) -> Result<ProductEntry, ProductError>,
+        result: Option<&CurrentResult>,
+        change: impl FnOnce(&ProductModel) -> Result<ProductEntry, ProductError>,
     ) -> Result<ProductUpdate, ProductError> {
-        self.update(|project, model| {
+        self.update(result, |model| {
             let index = model
                 .entries
                 .iter()
@@ -191,7 +207,7 @@ impl ProductStore {
             if reviewed.withdrawn.is_some() {
                 return Err(ProductError::Withdrawn(reviewed.id.clone()));
             }
-            let entry = change(project, model)?;
+            let entry = change(model)?;
             let mut journal = AgentJournal::open(&self.path).map_err(ProductError::Audit)?;
             journal
                 .append(json!({
@@ -210,13 +226,17 @@ impl ProductStore {
 
     fn update(
         &self,
-        change: impl FnOnce(&PreviewProject, &mut ProductModel) -> Result<ProductEntry, ProductError>,
+        result: Option<&CurrentResult>,
+        change: impl FnOnce(&mut ProductModel) -> Result<ProductEntry, ProductError>,
     ) -> Result<ProductUpdate, ProductError> {
         let lock = ProjectLock::try_acquire(&self.path)?;
         let update = ManifestUpdate::begin(&lock)?;
         let mut project = self.load()?;
+        if result.is_some_and(|result| result.project != project) {
+            return Err(ProductError::ProjectChanged);
+        }
         let mut model = ProductModel::of_project(&project)?;
-        let entry = change(&project, &mut model)?;
+        let entry = change(&mut model)?;
         let copy_of_old_project = if project.schema_version < PRODUCT_PROJECT_VERSION {
             let old = fs::read(&self.path).map_err(ProductError::Copy)?;
             let mut copy = self.path.clone().into_os_string();
@@ -246,19 +266,20 @@ fn decision(engineer: &str, reason: Option<String>) -> EngineerDecision {
 }
 
 struct CurrentResult {
+    project: PreviewProject,
     currency: ResultCurrency,
     report: Option<VerificationReport>,
     solution: Option<(Solution, String)>,
 }
 
 impl CurrentResult {
-    fn read(path: &Path, project: &PreviewProject) -> Self {
+    fn read(path: &Path, project: PreviewProject) -> Self {
         let directory = path.parent().unwrap_or(Path::new("."));
-        let overrides = OverrideStore::of_project(project, directory);
-        let report = VerificationReport::read_solver_project(project).ok();
+        let overrides = OverrideStore::of_project(&project, directory);
+        let report = VerificationReport::read_solver_project(&project).ok();
         let (inspection, _) = inspect_project(
             path,
-            project,
+            &project,
             report.as_ref(),
             overrides.as_ref().map_err(String::as_str),
         );
@@ -268,6 +289,7 @@ impl CurrentResult {
                 .map(|solution| (solution, finished.signature))
         });
         Self {
+            project,
             currency: inspection.currency,
             report,
             solution,

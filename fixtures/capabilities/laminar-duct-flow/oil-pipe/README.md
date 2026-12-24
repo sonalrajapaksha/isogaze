@@ -11,3 +11,7 @@ The mesh study uses 20, 40 and 56 edges around the pipe. All terms are second or
 This case was added after the study of [the fastest pipe](../fastest-pipe/README.md) failed, because no other case with this kind of mesh studies the order. The tolerance, the order and the meshes were committed before its first run.
 
 The geometry and the case are our own work, under the licence of this repository.
+
+## Result of the first run
+
+The pressure drop is within its tolerance, but the study fails. The errors are -0.005%, -0.13% and -0.07%, from coarse to fine. The coarsest mesh is right by chance, because errors of opposite sign cancel, so no order can be seen. The case stays in the list as failed.

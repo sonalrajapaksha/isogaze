@@ -16,8 +16,8 @@ This is the list of what "all fronts" means. Each row is a kind of work, not a m
 
 | State today | Rows |
 | --- | ---: |
-| Verified within a tested range (level 2) | 6 |
-| Runs, with less proof (level 1) | 10 |
+| Verified within a tested range (level 2) | 1 |
+| Runs, with less proof (level 1) | 15 |
 | Can be shown, not solved (`V`) | 2 |
 | Absent (level 0) | 89 |
 | **Total** | **107** |
@@ -28,13 +28,13 @@ The matrix is the unit of planning. A row can be split when its parts need diffe
 
 ## Audit of the first levels
 
-Six rows were at level 2 by judgement. A row is now at level 2 only if the [registry](../../pipeline/capabilities.md) computes that level from stored cases. AUDIT_COUNT
+Six rows were at level 2 by judgement. A row is now at level 2 only if the [registry](../../pipeline/capabilities.md) computes that level from stored cases. One of the six stays.
 
 | Row | Before | Now | Reason |
 | --- | :---: | :---: | --- |
-| Linear static, one part | 2 | 2 | AUDIT_SOLID |
+| Linear static, one part | 2 | 2 | Only for the mean deflection of clamped rectangular beams with a force across the free end, on quadratic tetrahedra: length to height 6 to 40, width to height 0.5 to 4, Poisson ratio 0.1 to 0.45. Five cases agree with three-dimensional elasticity within 0.3%. A beam with length to height 5 fails its mesh study and lies outside the range |
 | Solid elements, linear and quadratic | 2 | 1 | Only quadratic tetrahedra have stored cases, and only for the deflection of a beam. Linear elements have none, and neither has stress |
-| Laminar flow in ducts | 2 | AUDIT_FLOW |
+| Laminar flow in ducts | 2 | 1 | The pressure drop of six pipes on swept prisms is within its tolerance, but both mesh studies on swept prisms fail to show second order, a square duct is 1.2% off against a tolerance of 1%, and pipes on tetrahedra cannot be told from bends |
 | STEP import, one part | 2 | 1 | Two parts are read in the tests. There are no reference cases with a tolerance and no seeded mistakes |
 | Slices, clips, contours, streamlines, probes, charts | 2 | 1 | The results agree with VTK on many meshes, but there are no stored cases in the registry and no seeded mistakes |
 | Verification report on every result | 2 | 1 | B16 tests every check with a clean case and a seeded defect. The registry has no cases for it |
@@ -112,7 +112,7 @@ What the two solver capabilities do not show:
 
 | Capability | Reference | Now | First route | Second route | Phase |
 | --- | --- | :---: | --- | --- | :---: |
-| Laminar flow in ducts | Ansys | 2 | OpenFOAM | SU2 | 15 |
+| Laminar flow in ducts | Ansys | 1 | OpenFOAM | SU2 | 15 |
 | Laminar flow, general inlets and outlets | Ansys | 0 | OpenFOAM | SU2 | 15 |
 | Steady turbulence (RANS) | Ansys | 0 | OpenFOAM | SU2 | 15 |
 | Laminar to turbulent transition | Ansys† | 0 | SU2 | OpenFOAM† | 15 |

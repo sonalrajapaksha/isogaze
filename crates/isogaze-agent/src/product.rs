@@ -42,7 +42,9 @@ impl ToolError {
         let code = match error {
             ProductError::Project(error) => return Self::project(error),
             ProductError::Full => ErrorCode::BudgetRefused,
-            ProductError::ReviewedAnother(_) => ErrorCode::SourceChanged,
+            ProductError::ReviewedAnother(_) | ProductError::ProjectChanged => {
+                ErrorCode::SourceChanged
+            }
             ProductError::Invalid(_)
             | ProductError::Unknown(_)
             | ProductError::AlreadyConfirmed(_)
