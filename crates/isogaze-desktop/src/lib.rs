@@ -12,6 +12,7 @@ pub mod design;
 mod graph_room;
 pub mod hooks;
 pub mod jobs;
+pub mod material_panel;
 pub mod multiblock_browser;
 pub mod native_open;
 pub mod notices;

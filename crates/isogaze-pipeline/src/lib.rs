@@ -13,6 +13,7 @@ mod flow_accuracy;
 mod geometry;
 mod gmsh;
 mod interior_drop;
+pub mod materials;
 mod mesh;
 mod mesh_budget;
 mod mesh_export;

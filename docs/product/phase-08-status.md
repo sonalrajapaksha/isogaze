@@ -133,7 +133,8 @@ A worker thread takes `ProjectLock`, writes through `ManifestUpdate` and release
 ### Limits
 
 - Autosave starts after a project has a file.
-- Quitting on macOS needs a check by hand. [Checks](../runtime/desktop-sessions.md#quitting-on-macos)
+- Quitting on macOS was checked in the live app (`orca computer` and AppKit/System Events on macOS arm64): Cmd+Q, Menu Quit (`Isogaze > Quit isogaze-desktop`) and Dock Quit (`NSRunningApplication.terminate`) each exit cleanly with code 0 when no work is unsaved, and each cancels the quit and shows the **Unsaved changes** dialog (`Save changes`, `Discard changes`, `Cancel`) when edits exist; clicking **Discard changes** exits cleanly with code 0. The logout test remains for a person. [Checks](../runtime/desktop-sessions.md#quitting-on-macos)
+- Keyboard-only navigation (`Tab`, `Cmd+K`, `Escape`) and the live macOS accessibility tree were checked with `orca computer`. Missing names and wrong roles on the color range selector, color steps stepper, model-tree visibility buttons, model-tree rows and key-result rows were fixed. Listening with VoiceOver remains for a person.
 - Discarding an autosaved version that is open leaves it on the screen until the project is opened again. The desktop says so.
 - The outline graph is not part of the project format, so it is not saved.
 - The displayed time is part of the project, so moving it counts as an unsaved change.
@@ -303,10 +304,23 @@ The review of `main...7b97b40` found these defects in the agent and the pipeline
 
 ## 08D
 
-Prepared, not complete. [Design study](../agent/design-study.md)
+Studies run and reproduced in a second environment; human engineer approval and a second physical computer remain open. [Design study](../agent/design-study.md)
 
-- Both studies have a starting design, three planned changes, an external MCP agent and a comparison tool with a tolerance that was committed first.
-- `phase08_study` drives both studies with the real agent and real solvers. Its decisions are test decisions through the library, and do not count as engineer approvals.
-- On the same machine, a copy of each approved design gives identical arrays.
+- Both studies (`cantilever` and `pipe`) ran end-to-end with the external MCP agent (`studies/agent.py`) and release binary at `a283400` in a fresh directory outside `~/isogaze-studies`.
+- Because no human engineer reviewed each step, every proposal (`p-0001`..`p-0003` per study) was recorded under `--engineer "Delegated review (no engineer)"` with a rationale referencing that step's verification report. Human engineer approval is still open.
+- **Cantilever**: Step 0 `0.7424 mm` (−0.227%), Step 1 `0.3804 mm` (−0.157%), Step 2 `0.5075 mm` (−0.084%), Step 3 `0.3700 mm` (−0.068%, under 0.4 mm limit). All 6 applicable checks passed at every step.
+- **Pipe**: Step 0 `0.06398 Pa` (−0.030%), Step 1 `0.6393 Pa` (−0.115%, reused geometry and mesh), Step 2 `0.3085 Pa` (−0.130%), Step 3 `0.2467 Pa` (−0.162%, under 0.25 Pa limit). All 6 applicable checks passed at every step.
+- **Second-environment reproduction (clean Linux container, not a second computer)**: Both approved archives (`cantilever-approved.tar.gz` and `pipe-approved.tar.gz`) were unpacked inside a clean `rust:1.96` (Debian 13 aarch64) container with a fresh Linux build of `a283400` and rerun from the archive alone (`isogaze run project.json --out second.json`). `tools/compare_results.py` returned exit code `0` (**Reproduced at the array level**) with difference `0` on coordinates and every field for both studies:
+  - Cantilever: `host macos` (`18a40a70...`) vs `host linux` (`5979b69e...`), 6,856 points, 3,885 cells, difference `0` on `coordinates`, `displacement_m`, `stress_pa`, `nodal_force_n`.
+  - Pipe: `host macos` (`5df6e0bb...`) vs `host linux` (`25670e79...`), 5,296 points, 9,060 cells, difference `0` on `coordinates`, `p`, `U`, `flow_inlet:inlet`.
 
-Open: an engineer must approve each step, and a second machine must reproduce the approved runs under B14.
+### Remaining open Phase 08 items
+
+| Item | Why it remains open |
+| --- | --- |
+| Human engineer approval of 08D proposals | Requires a human engineer; current runs record `Delegated review (no engineer)`. |
+| B14 reproduction on a second physical computer | Clean Linux container reproduction is a second environment on the same host, not a second computer. |
+| macOS logout quit test and VoiceOver audio check | Must be run by a person without logging out the user or enabling VoiceOver automatically. |
+| 08E Windows confinement, process-tree supervision and Windows CLI proposal tests | Requires a native Windows machine. |
+| Power-failure durability and full-volume disk-full test | Requires physical power loss / dedicated volume. |
+| Full 8-hour B11 soak completion | Started at `a283400` with `tools/soak_b11.py --duration 28800`; runs for 8 hours wall time. |

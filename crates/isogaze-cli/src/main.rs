@@ -1,6 +1,7 @@
 mod durability;
 mod file_formats;
 mod filters;
+mod material;
 mod parent_lifetime;
 mod partition;
 mod picture;
@@ -429,6 +430,7 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
         "solve" => solve(rest),
         "mesh" => mesh(rest),
         "case" => case(rest),
+        "material" => material::run(rest),
         "demo" if rest.is_empty() => demo(),
         "plugin" => plugins::run(rest),
         "partition" if rest.len() == 1 => partition::run(Path::new(&rest[0])),
