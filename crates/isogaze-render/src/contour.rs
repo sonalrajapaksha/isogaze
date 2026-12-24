@@ -1,5 +1,5 @@
 use super::{
-    CONTOUR_OUTLINE, RenderSegment, RenderSnapshot, SLICE_OUTLINE, curved, is_solid,
+    CONTOUR_OUTLINE, ColorDomain, RenderSegment, RenderSnapshot, SLICE_OUTLINE, curved, is_solid,
     shaded_triangle,
 };
 use isogaze_core::{
@@ -113,9 +113,13 @@ impl RenderSnapshot {
     }
 
     fn add_contour(&mut self, contour: &ContourResult, opacity: u8) {
+        let domain = self.output_domain();
         for polygon in &contour.polygons {
-            let color =
-                self.output_color(&contour.field_name, contour.isovalue, polygon.cell_index);
+            let color = self.output_color(
+                (&contour.field_name, contour.isovalue),
+                polygon.cell_index,
+                domain,
+            );
             let first = self.vertices.len() as u32;
             for point in &polygon.points {
                 let vertex = self.relative(*point);
@@ -134,7 +138,20 @@ impl RenderSnapshot {
         }
     }
 
-    pub(super) fn output_color(&self, field: &str, value: f64, cell_index: usize) -> [u8; 3] {
+    pub(super) fn output_domain(&self) -> ColorDomain {
+        if curved::has_curves(&self.dataset.cells) {
+            self.color_transfer.domain_between_nodes(self.color_domain)
+        } else {
+            self.color_domain
+        }
+    }
+
+    pub(super) fn output_color(
+        &self,
+        (field, value): (&str, f64),
+        cell_index: usize,
+        domain: ColorDomain,
+    ) -> [u8; 3] {
         let (Some((association, name)), Some(_)) = (&self.active_field, &self.field_stats) else {
             return [155, 175, 198];
         };
@@ -159,11 +176,6 @@ impl RenderSnapshot {
                         self.vector_display,
                     )
                 })
-        };
-        let domain = if crate::curved::has_curves(&self.dataset.cells) {
-            self.color_transfer.domain_between_nodes(self.color_domain)
-        } else {
-            self.color_domain
         };
         self.color_transfer.lookup(value, domain)
     }

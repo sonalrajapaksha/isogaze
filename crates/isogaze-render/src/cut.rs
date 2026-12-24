@@ -229,6 +229,7 @@ impl RenderSnapshot {
         if let Some(face) = self.curved_cut_face(&slice.dataset, opacity) {
             return face;
         }
+        let domain = self.output_domain();
         let mut face = CutMesh::default();
         for polygon in &slice.polygons {
             let first = face.vertices.len() as u32;
@@ -243,7 +244,7 @@ impl RenderSnapshot {
                 polygon.values.iter().sum::<f64>() / polygon.values.len() as f64
             };
             let material = (
-                self.output_color(&slice.field_name, value, polygon.cell_index),
+                self.output_color((&slice.field_name, value), polygon.cell_index, domain),
                 polygon.cell_index as u64,
             );
             let corners = polygon.points.len() as u32;
