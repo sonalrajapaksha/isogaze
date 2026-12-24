@@ -1,6 +1,6 @@
 use crate::{
-    CliError, USAGE, from_journal, from_lock, parse_wall_time, pipeline, product_budgets,
-    require_verified, unless_stored,
+    CliError, USAGE, from_journal, from_lock, parse_wall_time, pipeline, require_verified,
+    unless_stored,
 };
 use isogaze_core::{journal::ManifestUpdate, project::PreviewProject, project_lock::ProjectLock};
 use isogaze_pipeline::{
@@ -95,16 +95,24 @@ pub(crate) fn solve(args: &[String]) -> Result<(), CliError> {
             .unwrap_or_default(),
     );
     let staging_root = match continuation.save {
-        Some(path) => path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."))
-            .canonicalize().map_err(pipeline::runtime)?,
+        Some(path) => path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or(Path::new("."))
+            .canonicalize()
+            .map_err(pipeline::runtime)?,
         None => env::temp_dir(),
     };
     limits
         .validate_host(&staging_root)
         .map_err(CliError::from_case)?;
-    let budgets = product_budgets()?;
+    let budgets = isogaze_core::admission::ProductBudgets::detect_live(&staging_root)
+        .map_err(CliError::from_admission)?;
     let _lease = budgets
-        .reserve(limits.resources(1 + u64::from(continuation.save.is_some())), "solver and Docker client")
+        .reserve(
+            limits.resources(1 + u64::from(continuation.save.is_some())),
+            "solver and Docker client",
+        )
         .map_err(CliError::from_admission)?;
     let token = isogaze_core::graph::CancellationToken::default();
     let prepared = CaseDocument::read(Path::new(case))
@@ -119,7 +127,13 @@ pub(crate) fn solve(args: &[String]) -> Result<(), CliError> {
     ));
     let run = || {
         Docker::local()?.solve_continuing(
-            &stage, &admitted, &staging_root, limits, &token, continuation, |_| {},
+            &stage,
+            &admitted,
+            &staging_root,
+            limits,
+            &token,
+            continuation,
+            |_| {},
         )
     };
     let solution = if continuation.active() {
@@ -127,7 +141,9 @@ pub(crate) fn solve(args: &[String]) -> Result<(), CliError> {
     } else {
         run()
     };
-    let result = solution.and_then(|solution| solution.verify(&admitted)).map_err(CliError::from_case)?;
+    let result = solution
+        .and_then(|solution| solution.verify(&admitted))
+        .map_err(CliError::from_case)?;
     let destination = output.map(PathBuf::from);
     if let Some(path) = &destination {
         result.publish(path, &token).map_err(CliError::from_case)?;

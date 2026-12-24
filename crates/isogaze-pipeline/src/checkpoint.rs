@@ -1,8 +1,5 @@
 use crate::{
-    SolveError, SolveLimits, Solver,
-    docker::Staging,
-    publish_directory,
-    stage_store::tree_sha256,
+    SolveError, SolveLimits, Solver, docker::Staging, publish_directory, stage_store::tree_sha256,
 };
 use isogaze_core::{
     project::{sha256_bytes, sha256_file},
@@ -18,7 +15,8 @@ use std::{
 
 const MANIFEST: &str = "checkpoint.json";
 const FIELDS: [&str; 3] = ["U", "p", "phi"];
-const FOOTER: &[u8] = b"// ************************************************************************* //";
+const FOOTER: &[u8] =
+    b"// ************************************************************************* //";
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Continuation<'a> {
@@ -89,19 +87,29 @@ impl<'a> Checkpoint<'a> {
             && path.symlink_metadata().is_ok()
         {
             return Err(SolveError::InvalidCase(format!(
-                "checkpoint destination {} already exists", path.display()
+                "checkpoint destination {} already exists",
+                path.display()
             )));
         }
         let input = staging.input();
         let work = staging.work();
         let control_dict = input.join("system/controlDict");
-        let control = String::from_utf8(read_regular(&control_dict, 1024 * 1024)?.ok_or_else(|| {
-            SolveError::Unsupported("checkpointing needs the simpleFoam control dictionary".into())
-        })?)
-        .map_err(|_| invalid("the control dictionary is not UTF-8"))?;
-        let end = control.lines().find_map(|line| {
-            line.strip_prefix("endTime ")?.strip_suffix(';')?.parse::<u32>().ok()
-        }).filter(|end| *end >= 2 && control.contains("application simpleFoam;"))
+        let control =
+            String::from_utf8(read_regular(&control_dict, 1024 * 1024)?.ok_or_else(|| {
+                SolveError::Unsupported(
+                    "checkpointing needs the simpleFoam control dictionary".into(),
+                )
+            })?)
+            .map_err(|_| invalid("the control dictionary is not UTF-8"))?;
+        let end = control
+            .lines()
+            .find_map(|line| {
+                line.strip_prefix("endTime ")?
+                    .strip_suffix(';')?
+                    .parse::<u32>()
+                    .ok()
+            })
+            .filter(|end| *end >= 2 && control.contains("application simpleFoam;"))
             .ok_or_else(|| invalid("this solve has no intermediate simpleFoam iteration"))?;
         let mut checkpoint = Self {
             options,
@@ -119,7 +127,10 @@ impl<'a> Checkpoint<'a> {
             updated = updated.replace("startFrom startTime;", "startFrom latestTime;");
         }
         if options.save.is_some() {
-            let interval = (1..=(end / 20).max(1)).rev().find(|n| end.is_multiple_of(*n)).unwrap_or(1);
+            let interval = (1..=(end / 20).max(1))
+                .rev()
+                .find(|n| end.is_multiple_of(*n))
+                .unwrap_or(1);
             updated = updated.replace(
                 &format!("writeInterval {end};"),
                 &format!("writeInterval {interval};\npurgeWrite 2;"),
@@ -159,8 +170,9 @@ impl<'a> Checkpoint<'a> {
         }
         let raw = read_regular(&source.join(MANIFEST), 8192)?
             .ok_or_else(|| invalid("the checkpoint manifest is missing"))?;
-        let manifest: Manifest = serde_json::from_slice(&raw)
-            .map_err(|error| invalid(&format!("the checkpoint manifest is unreadable ({error})")))?;
+        let manifest: Manifest = serde_json::from_slice(&raw).map_err(|error| {
+            invalid(&format!("the checkpoint manifest is unreadable ({error})"))
+        })?;
         let iteration = manifest.part.completed_iteration;
         if manifest.version != 1
             || manifest.image != Solver::OpenFoam.image()
@@ -169,7 +181,9 @@ impl<'a> Checkpoint<'a> {
             || !(1..self.end).contains(&iteration)
             || manifest.fields.len() != FIELDS.len()
         {
-            return Err(invalid("the checkpoint does not match this case, engine, or platform"));
+            return Err(invalid(
+                "the checkpoint does not match this case, engine, or platform",
+            ));
         }
         let fields = source.join(iteration.to_string());
         if !fields.symlink_metadata()?.is_dir() {
@@ -192,8 +206,17 @@ impl<'a> Checkpoint<'a> {
         Ok(())
     }
 
-    fn save(&self, target: &Path, work: &Path, wall_ms: u64, disk_bytes: u64) -> Result<(), SolveError> {
-        let minimum = self.resumed.as_ref().map_or(0, |run| run.from.completed_iteration);
+    fn save(
+        &self,
+        target: &Path,
+        work: &Path,
+        wall_ms: u64,
+        disk_bytes: u64,
+    ) -> Result<(), SolveError> {
+        let minimum = self
+            .resumed
+            .as_ref()
+            .map_or(0, |run| run.from.completed_iteration);
         let mut candidates = fs::read_dir(work)?
             .filter_map(Result::ok)
             .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
@@ -207,7 +230,10 @@ impl<'a> Checkpoint<'a> {
             .collect::<Vec<_>>();
         candidates.sort_unstable_by_key(|(iteration, _)| std::cmp::Reverse(*iteration));
         for (iteration, from) in candidates {
-            if !FIELDS.iter().all(|field| complete_field(&from.join(field)).is_ok()) {
+            if !FIELDS
+                .iter()
+                .all(|field| complete_field(&from.join(field)).is_ok())
+            {
                 continue;
             }
             return publish_directory(target, |stage| {
@@ -232,7 +258,8 @@ impl<'a> Checkpoint<'a> {
                     },
                     fields: digests,
                 };
-                let bytes = serde_json::to_vec(&manifest).map_err(|error| invalid(&error.to_string()))?;
+                let bytes =
+                    serde_json::to_vec(&manifest).map_err(|error| invalid(&error.to_string()))?;
                 if bytes.len() as u64 > remaining {
                     return Err(SolveError::Budget("checkpoint bytes".into()));
                 }
@@ -252,7 +279,10 @@ fn complete_field(path: &Path) -> io::Result<File> {
     let mut tail = [0; 128];
     file.read_exact(&mut tail[..tail_size as usize])?;
     if !tail.windows(FOOTER.len()).any(|window| window == FOOTER) {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "incomplete OpenFOAM field"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "incomplete OpenFOAM field",
+        ));
     }
     file.rewind()?;
     Ok(file)
@@ -268,7 +298,10 @@ fn copy_field(source: &Path, destination: &Path, remaining: &mut u64) -> Result<
         if count == 0 {
             break;
         }
-        if buffer[..count].iter().any(|byte| matches!(byte, b'#' | b'$' | 0)) {
+        if buffer[..count]
+            .iter()
+            .any(|byte| matches!(byte, b'#' | b'$' | 0))
+        {
             return Err(invalid("checkpoint fields must be plain OpenFOAM data"));
         }
         use std::io::Write;

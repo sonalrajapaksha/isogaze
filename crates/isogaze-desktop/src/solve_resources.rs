@@ -6,7 +6,7 @@ use isogaze_core::{
     project::{PreviewProject, sha256_bytes},
     project_lock::ProjectLock,
 };
-use isogaze_pipeline::{PipelineDocument, SolveGrant, WallTime};
+use isogaze_pipeline::{PipelineDocument, Provenance, SolveGrant, WallTime};
 use std::{fs, path::Path};
 
 #[derive(Debug, Clone)]
@@ -17,6 +17,14 @@ pub struct ResourceEditor {
     disk_bytes: String,
     wall_time: String,
     error: Option<String>,
+    observed: Option<ResourceUse>,
+}
+
+#[derive(Debug, Clone)]
+struct ResourceUse {
+    wall_ms: u64,
+    peak_memory_bytes: Option<u64>,
+    sampled_staging_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,7 +35,11 @@ pub struct SaveResources {
 }
 
 impl ResourceEditor {
-    pub fn new(digest: String, pipeline: &PipelineDocument) -> Self {
+    pub fn new(
+        digest: String,
+        pipeline: &PipelineDocument,
+        provenance: Option<&Provenance>,
+    ) -> Self {
         Self {
             baseline: digest,
             cores: pipeline.solve_resources.cores.to_string(),
@@ -35,6 +47,11 @@ impl ResourceEditor {
             disk_bytes: pipeline.solve_resources.disk_bytes.to_string(),
             wall_time: u64::from(pipeline.wall_time_s).to_string(),
             error: None,
+            observed: provenance.map(|run| ResourceUse {
+                wall_ms: run.solver_wall_ms.saturating_add(run.connector_wall_ms),
+                peak_memory_bytes: run.container_peak_bytes,
+                sampled_staging_bytes: run.staging_peak_bytes,
+            }),
         }
     }
 
@@ -61,6 +78,20 @@ impl ResourceEditor {
             }
             if let Some(error) = &self.error {
                 ui.colored_label(crate::review_text::Tone::Bad.color_for(ui), error);
+            }
+            if let Some(observed) = &self.observed {
+                ui.label(format!(
+                    "Last solve wall time {:.3} seconds",
+                    observed.wall_ms as f64 / 1000.0
+                ));
+                if let Some(bytes) = observed.peak_memory_bytes {
+                    ui.label(format!("Last solve peak memory {bytes} bytes"));
+                } else {
+                    ui.label("Last solve peak memory unavailable");
+                }
+                if let Some(bytes) = observed.sampled_staging_bytes {
+                    ui.label(format!("Last solve sampled staging peak {bytes} bytes"));
+                }
             }
             save
         })

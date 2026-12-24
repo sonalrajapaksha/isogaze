@@ -101,7 +101,11 @@ impl CliError {
             }
             SolveError::MeshQuality { .. } => EXIT_VERIFICATION_FAILED,
             SolveError::Cancelled => EXIT_CANCELLED,
-            SolveError::Interrupted { ref cause, .. } if matches!(**cause, SolveError::Cancelled) => EXIT_CANCELLED,
+            SolveError::Interrupted { ref cause, .. }
+                if matches!(**cause, SolveError::Cancelled) =>
+            {
+                EXIT_CANCELLED
+            }
             _ => EXIT_RUNTIME_IO,
         };
         Self {

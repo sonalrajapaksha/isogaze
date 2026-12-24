@@ -1,7 +1,7 @@
 use crate::{
-    AdmittedCase, Continuation, MEMORY_BYTES, Progress, ProgressParser, Provenance, Solution, SolveError,
-    SolveLimits, Solver, calculix, checkpoint::Checkpoint, interior_drop::behind_uniform_inlet, openfoam, prepared::Setup,
-    verification::ResultSources,
+    AdmittedCase, Continuation, MEMORY_BYTES, Progress, ProgressParser, Provenance, Solution,
+    SolveError, SolveLimits, Solver, calculix, checkpoint::Checkpoint,
+    interior_drop::behind_uniform_inlet, openfoam, prepared::Setup, verification::ResultSources,
 };
 use isogaze_core::{
     graph::{CancellationToken, StageOperation},
@@ -146,7 +146,15 @@ impl Docker {
         cancellation: &CancellationToken,
         report: impl FnMut(Progress) + Send,
     ) -> Result<Solution, SolveError> {
-        self.solve_continuing(stage, case, staging_root, limits, cancellation, Continuation::default(), report)
+        self.solve_continuing(
+            stage,
+            case,
+            staging_root,
+            limits,
+            cancellation,
+            Continuation::default(),
+            report,
+        )
     }
 
     #[expect(clippy::too_many_arguments)]
@@ -188,7 +196,16 @@ impl Docker {
         cancellation: &CancellationToken,
         report: impl FnMut(Progress) + Send,
     ) -> Result<Solution, SolveError> {
-        self.solve_input_continuing(signature, case, write_input, staging_root, limits, cancellation, Continuation::default(), report)
+        self.solve_input_continuing(
+            signature,
+            case,
+            write_input,
+            staging_root,
+            limits,
+            cancellation,
+            Continuation::default(),
+            report,
+        )
     }
 
     #[expect(clippy::too_many_arguments)]
@@ -218,28 +235,41 @@ impl Docker {
         let work = staging.work();
         let script = write_input(&staging.input())?;
         let platform = platform(solver);
-        let checkpoint = Checkpoint::prepare(continuation, solver, platform, &staging, limits, &script)?;
+        let checkpoint =
+            Checkpoint::prepare(continuation, solver, platform, &staging, limits, &script)?;
         report(crate::solve_estimate(case, limits, None));
         let mut live = ProgressParser::default();
-        let run = self.run_container(
-            &ContainerJob {
-                image: solver.image(),
-                version: solver.version(),
-                platform,
-                script: &script,
-                staging: &staging,
-                started,
-                limits,
-            },
-            cancellation,
-            |line| live.line(line),
-            report,
-        )
-        .map_err(|error| match &checkpoint {
-            Some(checkpoint) if matches!(error, SolveError::Cancelled | SolveError::WallTimeExceeded { .. }) =>
-                checkpoint.interruption(error, &work, started.elapsed().as_millis() as u64, limits.disk_bytes.get()),
-            _ => error,
-        })?;
+        let run = self
+            .run_container(
+                &ContainerJob {
+                    image: solver.image(),
+                    version: solver.version(),
+                    platform,
+                    script: &script,
+                    staging: &staging,
+                    started,
+                    limits,
+                },
+                cancellation,
+                |line| live.line(line),
+                report,
+            )
+            .map_err(|error| match &checkpoint {
+                Some(checkpoint)
+                    if matches!(
+                        error,
+                        SolveError::Cancelled | SolveError::WallTimeExceeded { .. }
+                    ) =>
+                {
+                    checkpoint.interruption(
+                        error,
+                        &work,
+                        started.elapsed().as_millis() as u64,
+                        limits.disk_bytes.get(),
+                    )
+                }
+                _ => error,
+            })?;
         if run.exit_code != 0 {
             return Err(run.failure(limits));
         }

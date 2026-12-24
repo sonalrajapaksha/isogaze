@@ -28,7 +28,8 @@ mod unix {
         let (done, wait) = mpsc::channel::<()>();
         let result = thread::scope(|scope| {
             scope.spawn(move || {
-                while wait.recv_timeout(Duration::from_millis(10)) == Err(RecvTimeoutError::Timeout) {
+                while wait.recv_timeout(Duration::from_millis(10)) == Err(RecvTimeoutError::Timeout)
+                {
                     if INTERRUPTED.load(Ordering::Relaxed) {
                         token.cancel();
                         return;
@@ -48,7 +49,8 @@ mod unix {
     impl SignalHandler {
         fn install() -> io::Result<Self> {
             INTERRUPTED.store(false, Ordering::Relaxed);
-            let previous = unsafe { libc::signal(libc::SIGINT, interrupt as *const () as libc::sighandler_t) };
+            let previous =
+                unsafe { libc::signal(libc::SIGINT, interrupt as *const () as libc::sighandler_t) };
             if previous == libc::SIG_ERR {
                 return Err(io::Error::last_os_error());
             }

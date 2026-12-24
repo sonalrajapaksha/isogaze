@@ -652,7 +652,11 @@ impl DesktopApp {
                 .ok()
                 .flatten()
                 .map(|pipeline| {
-                    crate::solve_resources::ResourceEditor::new(project.digest.clone(), &pipeline)
+                    crate::solve_resources::ResourceEditor::new(
+                        project.digest.clone(),
+                        &pipeline,
+                        project.solve_provenance.as_ref(),
+                    )
                 });
         self.active_review_project = Some(project.path.clone());
         self.status_banner = Some((

@@ -1,6 +1,6 @@
 use crate::{
-    CaseDocument, ContinuedRun, Evidence, InteriorPressureDrop, Progress, SolveError, SolvedDataset, Solver,
-    publish_artifact,
+    CaseDocument, ContinuedRun, Evidence, InteriorPressureDrop, Progress, SolveError,
+    SolvedDataset, Solver, publish_artifact,
 };
 use isogaze_core::graph::CancellationToken;
 use isogaze_verify::{EquilibriumResidual, ResultIdentity, Verdict, VerificationReport};

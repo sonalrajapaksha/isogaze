@@ -61,8 +61,14 @@ impl ToolError {
                 | SolveError::MeshQuality { .. }
                 | SolveError::Case(_) => ErrorCode::InvalidInput,
                 SolveError::Cancelled => ErrorCode::Cancelled,
-                SolveError::Budget(_) | SolveError::WallTimeExceeded { .. } => ErrorCode::BudgetRefused,
-                SolveError::Interrupted { ref cause, .. } if matches!(**cause, SolveError::Cancelled) => ErrorCode::Cancelled,
+                SolveError::Budget(_) | SolveError::WallTimeExceeded { .. } => {
+                    ErrorCode::BudgetRefused
+                }
+                SolveError::Interrupted { ref cause, .. }
+                    if matches!(**cause, SolveError::Cancelled) =>
+                {
+                    ErrorCode::Cancelled
+                }
                 SolveError::Interrupted { .. } => ErrorCode::BudgetRefused,
                 SolveError::Failed(_) | SolveError::Io(_) => ErrorCode::ToolFailed,
             },

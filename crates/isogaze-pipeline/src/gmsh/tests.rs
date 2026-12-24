@@ -578,7 +578,10 @@ fn cancellation_and_wall_time_stop_the_mesher_and_clean_up() {
             &CancellationToken::default(),
         )
         .unwrap_err();
-    assert!(matches!(error, SolveError::WallTimeExceeded { .. }), "{error}");
+    assert!(
+        matches!(error, SolveError::WallTimeExceeded { .. }),
+        "{error}"
+    );
     assert_eq!(fs::read_dir(staging.path()).unwrap().count(), 0);
 }
 

@@ -124,7 +124,9 @@ pub enum SolveError {
     },
     #[error("run cancelled")]
     Cancelled,
-    #[error("the run reached its wall time limit of {seconds} s and was stopped. Raise the limit or reduce the problem")]
+    #[error(
+        "the run reached its wall time limit of {seconds} s and was stopped. Raise the limit or reduce the problem"
+    )]
     WallTimeExceeded { seconds: f64 },
     #[error("{cause}. {detail}")]
     Interrupted { cause: Box<Self>, detail: String },
