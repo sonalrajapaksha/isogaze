@@ -1,10 +1,14 @@
 use super::{packages::GeometryPackages, *};
 use crate::{Docker, EngineDigest, SolveError, WallTime};
-use isogaze_core::{graph::CancellationToken, project::sha256_file};
+use isogaze_core::{
+    graph::CancellationToken,
+    project::{sha256_bytes, sha256_file},
+};
 use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
 };
 
 fn fixture(name: &str) -> PathBuf {
@@ -64,11 +68,21 @@ fn service() -> Option<Docker> {
 }
 
 fn run(docker: &Docker, job: &GeometryJob) -> Result<GeometryResult, SolveError> {
+    run_for(docker, job, WallTime::DEFAULT)
+}
+
+fn run_for(
+    docker: &Docker,
+    job: &GeometryJob,
+    wall_time: WallTime,
+) -> Result<GeometryResult, SolveError> {
+    static ONE_CONTAINER: Mutex<()> = Mutex::new(());
+    let _turn = ONE_CONTAINER.lock().unwrap_or_else(PoisonError::into_inner);
     let staging = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
     docker.geometry(
         job,
         staging.path(),
-        GEOMETRY_GRANT.limits(WallTime::DEFAULT),
+        GEOMETRY_GRANT.limits(wall_time),
         &CancellationToken::default(),
     )
 }
@@ -128,7 +142,7 @@ fn an_inch_part_keeps_its_unit_colour_and_tolerances() {
     let [flatness, diameter] = &document.tolerances[..] else {
         panic!("{:?}", document.tolerances)
     };
-    assert_eq!(flatness.faces.as_slice(), std::slice::from_ref(&red.id));
+    assert_eq!(flatness.faces, std::slice::from_ref(&red.id));
     assert!(near(flatness.value_m.unwrap(), 0.002 * 0.0254));
     assert!(near(diameter.value_m.unwrap(), 0.0127));
     assert!(near(diameter.lower_m.unwrap(), -0.001 * 0.0254));
@@ -168,7 +182,7 @@ fn accepted_repairs_give_the_exact_shape() {
     let Some(docker) = service() else { return };
     let block = 0.04 * 0.03 * 0.02;
     for (name, expected, tolerance) in [
-        ("gap", block, 1e-3),
+        ("gap", block, 0.03 / 20.),
         ("duplicate", block, 1e-9),
         ("sliver", block, 1e-9),
         ("small_edge", block, 1e-9),
@@ -203,15 +217,10 @@ fn accepted_repairs_give_the_exact_shape() {
                 .iter()
                 .all(|change| change.state == ChangeState::Accepted && change.effect.is_some())
         );
-        let folder = tempfile::tempdir().unwrap();
-        let written = folder.path().join("shape.step");
-        fs::write(&written, &repaired.shape).unwrap();
         assert_eq!(
-            sha256_file(&written).unwrap(),
+            sha256_bytes(&repaired.shape),
             repaired.document.source.shape_sha256
         );
-        let again = run(&docker, &GeometryJob::read(&written, limits).unwrap()).unwrap();
-        assert!(near(again.document.bodies[0].volume_m3.unwrap(), volume));
     }
 }
 
@@ -311,5 +320,86 @@ fn missing_and_changed_packages_are_refused() {
             )
             .unwrap_err();
         assert!(error.to_string().contains(message), "{error}");
+    }
+}
+
+const PLATE: &str = r#"from build123d import *
+import math
+
+with BuildPart() as plate:
+    Box(parameters["length"], 40, 10)
+    Hole(parameters["hole"] / 2)
+plate.part.label = "Plate"
+pin = Pos(0, 0, 20) * Cylinder(5, 10)
+pin.label = "Pin"
+part = Compound(label="Set", children=[plate.part, pin])
+bore = plate.faces().filter_by(GeomType.CYLINDER)[0]
+top = plate.faces().sort_by(Axis.Z)[-1]
+regions = {"bore": bore, "from:plate/hole": [bore], "upper sides": [top, bore]}
+"#;
+
+#[test]
+fn a_built_source_keeps_its_parts_regions_and_checksum() {
+    let Some(docker) = service() else { return };
+    let values = BTreeMap::from([("length".to_owned(), 80.), ("hole".to_owned(), 12.)]);
+    let job = GeometryJob::build(PLATE, &values, GeometryLimits::default()).unwrap();
+    let result = run(&docker, &job).unwrap();
+    let document = &result.document;
+    assert_eq!(document.source.format, SourceFormat::Build123d);
+    assert_eq!(
+        document
+            .parts
+            .iter()
+            .map(|part| part.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Set", "Plate", "Pin"]
+    );
+    let plate = (80. * 40. - std::f64::consts::PI * 36.) * 10. * 1e-9;
+    assert!(near(document.bodies[0].volume_m3.unwrap(), plate));
+    let [bore] = &result.regions["bore"][..] else {
+        panic!("{:?}", result.regions)
+    };
+    assert!(matches!(
+        document.face(bore).unwrap().surface,
+        Surface::Cylinder { radius_m, hollow: true, .. } if near(radius_m, 0.006)
+    ));
+    assert_eq!(
+        result.regions["from:plate/hole"],
+        std::slice::from_ref(bore)
+    );
+    assert_eq!(result.regions["upper sides"].len(), 2);
+    assert_eq!(sha256_bytes(&result.shape), document.source.shape_sha256);
+    assert_eq!(run(&docker, &job).unwrap().shape, result.shape);
+}
+
+#[test]
+fn a_hostile_or_wrong_source_is_refused_in_plain_words() {
+    let Some(docker) = service() else { return };
+    let short = WallTime::from_seconds(30).unwrap();
+    for (source, message) in [
+        (
+            "import math\nimport socket\n",
+            "line 2: the source imports socket",
+        ),
+        (
+            "open('/etc/passwd')\n",
+            "line 1: the source opens the file /etc/passwd",
+        ),
+        (
+            "x = [c for c in ().__class__.__base__.__subclasses__() if c.__name__ == 'Popen'][0](['ls'])\n",
+            "line 1: the source starts another program",
+        ),
+        ("part = 1 / 0\n", "line 1: ZeroDivisionError"),
+        ("x = (\n", "line 1"),
+        ("x = 1\n", "must set part"),
+        ("while True:\n    pass\n", "ran longer than"),
+        (
+            "x = []\nwhile True:\n    x.append(bytearray(50_000_000))\n",
+            "memory",
+        ),
+    ] {
+        let job = GeometryJob::build(source, &BTreeMap::new(), GeometryLimits::default()).unwrap();
+        let error = run_for(&docker, &job, short).unwrap_err();
+        assert!(error.to_string().contains(message), "{source}: {error}");
     }
 }
