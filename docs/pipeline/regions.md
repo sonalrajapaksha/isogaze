@@ -111,7 +111,7 @@ Each new shape of a draft is compared with the last one that was built. A region
 | `refused` | The engineer withdrew it, with a reason | None |
 | `out_of_date` | The shape changed after the contact was found | Refused if it was accepted. Find the contacts again and withdraw the old entry |
 
-A bonded pair is not joined by itself. The case must name the bond, and `joins_bodies` gives both bodies one mesh with shared cells at the common face. It joins all bodies that touch, not only the accepted pairs. A load or support on a face that another body partly covers acts on the free part of that face. A face that is covered completely is refused.
+A bonded pair is not joined by itself. The case must name the bond, and `joins_bodies` gives both bodies one mesh with shared cells at the common face. It joins all bodies that touch, not only the accepted pairs. A load or support on a face that another body partly covers acts on the free part of that face. A face that is covered completely is refused. The join can number the faces anew. So the mesher finds each face again by its area, centre and bounding box, or by pieces that together have the area and centre of the old face. If neither fits, it refuses the mesh request.
 
 `isogaze solve` and the agent tool `solve_run` take a case file without a project, so they do not know the contacts.
 

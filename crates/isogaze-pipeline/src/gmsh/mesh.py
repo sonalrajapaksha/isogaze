@@ -55,19 +55,47 @@ def fitting(face, measured, tolerance):
     ]
 
 
+def pieces_of(original, bounds, reported, shapes, boxes, tolerance):
+    same = [
+        tag
+        for tag, shape in shapes.items()
+        if same_shape(original, shape, tolerance)
+        and all(abs(a - b) <= tolerance for a, b in zip(bounds, boxes[tag]))
+    ]
+    if same:
+        return same
+    if not reported or not shapes.keys() >= set(reported):
+        return []
+    within = all(
+        boxes[tag][axis] >= bounds[axis] - tolerance
+        and boxes[tag][axis + 3] <= bounds[axis + 3] + tolerance
+        for tag in reported
+        for axis in range(3)
+    )
+    area = sum(shapes[tag][0] for tag in reported)
+    centre = [sum(shapes[tag][0] * shapes[tag][1][axis] for tag in reported) / area for axis in range(3)]
+    return reported if within and same_shape(original, (area, centre), tolerance) else []
+
+
 def join_bodies(requested, tolerance):
     bodies = gmsh.model.getEntities(3)
     places = [face for region in requested for face in places_of(region)]
     surfaces = gmsh.model.getEntities(2) if places else []
     measured = {tag: record(2, tag) for _, tag in surfaces}
     wanted = sorted({tag for face in places for tag in fitting(face, measured, tolerance)})
+    bounds = {tag: gmsh.model.occ.getBoundingBox(2, tag) for tag in wanted}
     originals = bodies + [(2, tag) for tag in wanted]
     _, made = gmsh.model.occ.fragment(originals[:1], originals[1:])
     gmsh.model.occ.synchronize()
-    return {
-        tag: (measured[tag], [piece for dimension, piece in pieces if dimension == 2])
-        for tag, pieces in zip(wanted, made[len(bodies) :])
-    }
+    left = [tag for _, tag in gmsh.model.getEntities(2)] if wanted else []
+    shapes = {tag: record(2, tag) for tag in left}
+    boxes = {tag: gmsh.model.occ.getBoundingBox(2, tag) for tag in left}
+    joined = {}
+    for tag, pieces in zip(wanted, made[len(bodies) :]):
+        reported = sorted({piece for dimension, piece in pieces if dimension == 2})
+        found = pieces_of(measured[tag], bounds[tag], reported, shapes, boxes, tolerance)
+        joined[tag] = (measured[tag], found)
+    return joined
 
 
 def faces_at(region, entities, tolerance, joined):
@@ -88,8 +116,11 @@ def faces_at(region, entities, tolerance, joined):
                 stop(INVALID_REQUEST, f"region {region['name']} fits multiple original faces")
             found.extend(free)
             continue
-        if joined and len(originals) != 1:
-            stop(INVALID_REQUEST, f"region {region['name']} needs one original face")
+        if joined:
+            stop(
+                INVALID_REQUEST,
+                f"a face of region {region['name']} cannot be found again after the bodies are joined",
+            )
         matches = fitting(face, measured, tolerance)
         if len(matches) != 1:
             stop(

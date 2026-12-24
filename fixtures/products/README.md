@@ -11,6 +11,8 @@ An agent designed these products from a request in words and an empty project. I
 | `record/review.json` | Decision on the original proposal of the pump or enclosure, with the reason |
 | `mesh-review/` | Independent mesh attempts for the enclosure and the corrected pump, including the unsuccessful settings |
 | `record/N.json` | Iteration N as the draft recorded it |
+| `qualified/` | The draft that passes the present rules on two measured meshes, with every call. The local folder is removed from the paths |
+| `finer-mesh/` | The drafts that tried to qualify each product on two meshes, one folder for each draft, with every call and failure |
 | `pump/record/pump_closed/` | The second draft of the pump. `pump/setup.json` is its load case. The first one is in `pump/record/draft.json` |
 
 The agent was Claude Opus 5.6 in the role of the designer. It ran on 25 December 2026 on a computer with 8 GB of memory, where one solve got 414 to 621 MiB. The budget of each draft was 32 iterations and 1,800 s of solve time.
@@ -21,11 +23,11 @@ A review of Isogaze on the same day made the rules for a proposal stricter. The 
 
 | Product | State |
 | --- | --- |
-| Bracket | Unqualified. Iterations 16 and 17 refined by only 1.086× at the stress peak |
-| Enclosure | **Rejected p-0001** from iteration 9. Iteration 8 remains unqualified after local measurement |
-| Pump | **Rejected p-0001** for missing pressure. Corrected p-0002 from iteration 11 of `pump_closed` has only one usable mesh and does not qualify |
+| Bracket | **Qualified.** Proposal p-0001 of the draft `qualified`. Iterations 16 and 17 of the first draft stay unqualified, because they refined by only 1.086× at the stress peak |
+| Enclosure | **Not qualified.** p-0001 from iteration 9 is rejected. A finer mesh now works, but the stress keeps growing at a sharp inner corner |
+| Pump | **Not qualified.** p-0001 is rejected for missing pressure, and p-0002 has only one mesh. A finer mesh now works, but the estimated remaining error of the movement stays above 5% |
 
-No engineer has approved any of them. The review decisions below apply to the recorded proposals. The original transcripts remain unchanged.
+Qualified means that the draft accepted the design as a proposal after the mesh check. No engineer has approved any of them. The review decisions below apply to the recorded proposals. The original transcripts remain unchanged.
 
 ## Mesh review
 
@@ -41,7 +43,7 @@ We used the original single-mesh modelling tool to run each setting separately. 
 
 ### Measured refinement review
 
-None of the three designs qualifies. The archives contain surface triangles and summary evidence. We regenerated volume meshes and solved at the recorded bracket and enclosure settings to recover the cells meeting the peaks. The linked records include node coordinates, incident tetrahedron corners and mesh digests. The local size is the edge of a regular tetrahedron of the same mean corner volume. Ratios run from the coarser displacement patch to the finer one. Every ratio must reach 1.3 before the error estimate can qualify the design.
+This review covers the first drafts. None of those three designs qualifies. The archives contain surface triangles and summary evidence. We regenerated volume meshes and solved at the recorded bracket and enclosure settings to recover the cells meeting the peaks. The linked records include node coordinates, incident tetrahedron corners and mesh digests. The local size is the edge of a regular tetrahedron of the same mean corner volume. Ratios run from the coarser displacement patch to the finer one. Every ratio must reach 1.3 before the error estimate can qualify the design.
 
 - [Bracket](bracket/local-review/measurements.json). The two solves reproduced 13,778 and 19,558 cells. Stress spacing fell from 1.114 to 1.025 mm (1.086×), displacement spacing from 2.989 to 2.491 mm (1.200×). The changes were 0.899% and 0.234%. First-order extrapolation estimates 10.41% and 1.17% remaining respectively, with too little separation for reliable inference. At 5.5 and 5.0 mm with 10 edges per turn the minimum scaled Jacobians were 0.15275 and 0.12888. Both settings failed before a solve.
 - [Enclosure](enclosure/local-review/measurements.json). The 6.2 mm setting reproduced 18,941 cells. The 6 mm replay produced 19,672 cells, so the original 18,553-cell result still has no measured comparison. Displacement spacing fell from 5.168 to 5.049 mm (1.024×), while stress spacing grew from 2.765 to 2.824 mm (0.979×). Displacement changed by 0.168% with an estimated 7.13% remaining. Stress changed by 0.626% with no fine estimate in this direction. At 9.5 mm with 8 edges per turn and 8.2 mm with 12 the minimum Jacobians were 0.05147 and 0.14266. Both exceeded the distortion limit as well.
@@ -76,6 +78,27 @@ The slope in iteration 15 was a wrong idea. The end of the rib took the load clo
 
 Iterations 0 and 1 failed on a feature name with a hyphen, 3 and 6 on distorted cells, 4 on the solver input, and 7 on memory. Iterations 13 and 19 were checks on finer meshes that ran out of memory.
 
+### The qualified bracket
+
+The draft `qualified` starts from the shape of iteration 17. On a mesh that is finer where the results are decided, the highest stress of that shape rose from 85.8 MPa at the plate to 111.2 MPa at the sharp end of the rib. 92 MPa are allowed. So iteration 17 was not a safe design, and the check was right to refuse it. The agent changed four things:
+
+- The inner edges between the rib and the arm have a rounding of 3 mm.
+- The arm is 8 mm thick instead of 6 mm, and the rib 4 mm instead of 3.5 mm.
+- The rib ends 2 mm earlier.
+- The windows in the plate start lower, because the rounding under the thicker arm ran into them.
+
+| Quantity | Result | Allowed | Size ratio of the two meshes | Change | Estimated remaining error |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Stress | 85.3 MPa | 92 MPa | 2.79 | 4.68% | 2.61% |
+| Sag | 0.206 mm | 0.3 mm | 1.41 | 0.66% | 1.63% |
+| Mass | 90.7 g | 200 g | | 0% | 0% |
+
+The finer mesh has 26,139 cells, and every cell meets the 0.2 limit. The margin of the stress is 7.2%, which is more than the estimated remaining error. The bracket is 9.6 g heavier than iteration 17.
+
+![Shape of the qualified bracket and its stress](pictures/bracket-qualified.png)
+
+### The first draft
+
 ![First shape and its stress](pictures/bracket-5.png)
 
 ![Shape of iteration 17 and its stress](pictures/bracket-17.png)
@@ -95,6 +118,28 @@ An assembly of a base, a lid, a fan and a board, joined by mates. **Rejected p-0
 - The screw holes of the board are left out of the solved shape.
 
 ![Stress of the enclosure](pictures/enclosure-8.png)
+
+### Finer meshes of the enclosure
+
+The first shape now has a second mesh that the solver accepts. The two meshes have 12,366 and 24,655 cells.
+
+| Quantity | Result | Size ratio | Change | Estimated remaining error |
+| --- | ---: | ---: | ---: | ---: |
+| Stress | 3.59 MPa | 1.84 | 20.2% | 24.0% |
+| Movement of the lid | 0.717 mm | 1.58 | 2.5% | 4.3% |
+
+The movement meets the 5% limit and the stress does not. Its highest value lies 0.5 mm below the sharp inner corner where the lid is glued on the end wall. A finer mesh will not settle it.
+
+The agent tried to remove that corner in the draft:
+
+1. A rounding of 3 or 4 mm all around the lid needs too many small cells. At 10 mm and 8 edges per turn, 605 of 16,027 cells were too flat.
+2. A lid with a rounding of 12 mm along its long edges, glued on the straight side walls, gives a good mesh of about 12,000 cells. The movement falls to 0.48 mm. The highest stress moved to the sharp foot of the slot beside the end wall, 4.2 MPa. The finer mesh had 23,462 cells, and the memory allowed 23,301.
+3. A deeper slot with a round bottom gives 3.8 MPa, 2 mm from the inner corner between the end wall and the side wall. The round bottom runs into that corner with an angle of zero, and one cell there reached only 0.083 on the finer mesh.
+4. Rounding that corner as well made the rounding run into the fan, so the shape was refused.
+
+All stresses are below a fifth of the 22.5 MPa allowed. This is no proof, because the value at a sharp corner has no limit.
+
+![Stress of the enclosure with the channel lid](pictures/enclosure-channel.png)
 
 ## Pump
 
@@ -117,6 +162,27 @@ Iterations 5 to 9 failed on distorted cells or on memory. A change in Isogaze th
 - The bending stress in the free shaft end is 19.9 MPa by hand, for 200 N at 40 mm from the hub.
 - The blades became straight and 6 mm thick, the outlet became a square block, and the screw holes of the foot are left out, because the first shapes had no good mesh. Iterations 2 to 10 of the first draft show this.
 - The pressure on the small end of the shaft, about 60 N, is left out.
-- Three more settings gave no usable second result. The effect of the mesh size is still unknown.
+- Three more settings gave no usable second result with the program of that time.
 
 ![Stress of the pump](pictures/pump.png)
+
+### Finer meshes of the pump
+
+Every pump shape below was solved on two meshes with a measured size ratio. The columns with a percent sign are the estimated remaining errors, and 5% is allowed.
+
+| Shape | Cells of the finer mesh | Ratio, movement | Ratio, stress | Movement | Stress |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Iteration 11, first mesh 7.5 mm | 22,223 | 1.47 | 1.83 | 5.8% | 8.4% |
+| Iteration 11, first mesh 6.5 mm | 24,753 | 1.46 | 1.93 | 6.1% | 14.1% |
+| Casing 7 mm, cover 5 mm, hub 38 mm, rounding 12 mm | 23,665 | 1.47 | 1.81 | 5.4% | 6.1% |
+| Casing 7 mm, cover 6 mm, hub 46 mm, rounding 13 mm | 29,064 | 1.24 | 2.53 | 4.4% | 8.4% |
+| Casing 7 mm, cover 6 mm, hub 50 mm, rounding 10 mm | 24,130 | 1.49 | 2.50 | 6.9% | 5.3% |
+
+- The last shape gives 16.0 MPa of 82.5 MPa allowed, 0.035 mm of 0.1 mm and 931 g of 1,600 g. No shape passes both checks.
+- The movement itself changes little, from 1% to 3.4% between two meshes. The estimate assumes the slowest order of one, so it needs a larger ratio or a smaller change.
+- The first mesh cannot be much coarser than 9,500 cells, and the memory allows 18,000 to 32,000, depending on what else runs on the computer. The run with 32,000 could adapt its first mesh before the check. It passed the movement but had too little left for a ratio of 1.3.
+- In the shape with a hub of 46 mm the highest stress moved to the shaft beside the sharp end of the hub, where it keeps growing.
+
+A computer with more memory for one solve is the most direct next step.
+
+![Stress of the last pump shape](pictures/pump-finer.png)
