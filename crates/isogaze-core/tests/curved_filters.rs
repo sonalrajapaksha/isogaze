@@ -716,3 +716,33 @@ fn a_steep_field_or_a_large_mesh_gets_fewer_parts_instead_of_a_refusal() {
     println!("{} cells {estimate}", large.cells.types.len());
     assert!(estimate < 1500 << 20, "{estimate}");
 }
+
+#[test]
+fn a_cut_also_follows_the_fields_that_it_only_carries() {
+    for size in SIZES {
+        for kind in SOLID {
+            let straight = |point: Point| point.map(|part| part * size);
+            let height = |[_, _, z]: Point| z / size;
+            let square = |[x, y, _]: Point| (x * x + y * y) / (size * size);
+            let mesh = with_field(grid(kind, 2, straight), "height", height);
+            let mesh = with_field(mesh, "square", square);
+            let plane = Plane {
+                normal: [0.0, 0.0, 1.0],
+                offset: 0.3 * size,
+            };
+            let cuts = [
+                slice(&mesh, plane, "").unwrap().1,
+                slice(&mesh, plane, "height").unwrap().1,
+                contour_with_dataset(&mesh, "height", 0.3).unwrap().1,
+            ];
+            for cut in cuts {
+                let found = cut.field(Association::Point, "square").unwrap();
+                assert!(!cut.points.is_empty());
+                for (index, &point) in cut.points.iter().enumerate() {
+                    let error = found.values.value_f64(index).unwrap() - square(point);
+                    assert!(error.abs() < 4e-3, "{kind} {size} {error}");
+                }
+            }
+        }
+    }
+}

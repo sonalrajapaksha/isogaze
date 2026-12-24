@@ -306,11 +306,11 @@ impl Plan {
         1 << self.level
     }
 
-    fn approximation(&self) -> Approximation {
+    fn approximation(&self, has_a_field: bool) -> Approximation {
         Approximation {
             parts_per_edge: self.parts_per_edge(),
             largest_place_error: self.place_error(),
-            largest_value_error: (!self.values.is_empty()).then(|| self.value_error(0)),
+            largest_value_error: has_a_field.then(|| self.value_error(0)),
         }
     }
 }
@@ -592,7 +592,7 @@ pub(super) fn slice_curved(
             }
         }
     }
-    let fields: Vec<&Field> = field.into_iter().collect();
+    let fields = carried_fields(dataset, field);
     let plan = Plan::new(dataset, &cells, &fields, true, &|_| 0.0, stop)?;
     let straight = straighten(dataset, &cells, plan.level, Some(&distances), stop)?;
     if straight.parents.is_empty() {
@@ -603,7 +603,7 @@ pub(super) fn slice_curved(
         polygon.cell_index = straight.parents[polygon.cell_index];
     }
     result.source_dtype = whole.source_dtype;
-    result.approximation = Some(plan.approximation());
+    result.approximation = Some(plan.approximation(field.is_some()));
     Ok((result, output))
 }
 
@@ -641,7 +641,8 @@ pub(super) fn contour_curved(
         return empty();
     }
     refuse_turned(dataset, cells.iter().copied(), stop)?;
-    let plan = Plan::new(dataset, &cells, &[field], true, &|_| 0.0, stop)?;
+    let fields = carried_fields(dataset, Some(field));
+    let plan = Plan::new(dataset, &cells, &fields, true, &|_| 0.0, stop)?;
     let straight = straighten(dataset, &cells, plan.level, Some(&signed), stop)?;
     if straight.parents.is_empty() {
         return empty();
@@ -655,7 +656,7 @@ pub(super) fn contour_curved(
         polygon.cell_index = straight.parents[polygon.cell_index];
     }
     result.source_dtype = field.values.dtype();
-    result.approximation = Some(plan.approximation());
+    result.approximation = Some(plan.approximation(true));
     Ok((result, output))
 }
 
@@ -680,6 +681,15 @@ pub(crate) fn curved_contour_pieces(dataset: &Dataset, field: &str, isovalue: f6
     planned_pieces(dataset, &signed, 0.0, Some(field))
 }
 
+fn carried_fields<'a>(dataset: &'a Dataset, chosen: Option<&'a Field>) -> Vec<&'a Field> {
+    let others = dataset
+        .fields
+        .iter()
+        .filter(|field| field.association == Association::Point)
+        .filter(|field| chosen.is_none_or(|chosen| chosen.name != field.name));
+    chosen.into_iter().chain(others).collect()
+}
+
 fn planned_pieces(
     dataset: &Dataset,
     signed: &[f64],
@@ -687,7 +697,7 @@ fn planned_pieces(
     field: Option<&Field>,
 ) -> Pieces {
     let cells = reached_cells(dataset, signed, tolerance);
-    let fields: Vec<&Field> = field.into_iter().collect();
+    let fields = carried_fields(dataset, field);
     Plan::new(
         dataset,
         &cells,
