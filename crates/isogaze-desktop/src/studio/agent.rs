@@ -23,11 +23,26 @@ pub struct AgentState {
     drafts: Vec<Draft>,
     draft: Option<String>,
     pub iteration: Option<usize>,
-    pub compared_with: Option<usize>,
+    pub compared_with: Option<Against>,
     follows: bool,
     looked: Option<Instant>,
     error: Option<String>,
     edits: BTreeMap<String, f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Against {
+    Design,
+    Iteration(usize),
+}
+
+impl Against {
+    pub fn label(self) -> String {
+        match self {
+            Self::Design => "the design".into(),
+            Self::Iteration(at) => format!("iteration {at}"),
+        }
+    }
 }
 
 pub enum AgentAction {
@@ -81,6 +96,25 @@ impl AgentState {
 
     pub fn shape(&self, iteration: usize) -> Option<PathBuf> {
         self.current()?.shape_path(iteration)
+    }
+
+    pub fn design(&self) -> Option<&Part> {
+        self.current()?
+            .record
+            .start
+            .as_ref()
+            .filter(|start| start.from_design)
+            .map(|start| &start.part)
+    }
+
+    pub fn shape_against(&self, against: Against) -> Option<PathBuf> {
+        match against {
+            Against::Design => {
+                self.design()?;
+                Some(self.current()?.directory.join("design"))
+            }
+            Against::Iteration(at) => self.shape(at),
+        }
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) -> Option<AgentAction> {
@@ -150,6 +184,12 @@ impl AgentState {
     fn draft_ui(&mut self, ui: &mut egui::Ui) -> Option<AgentAction> {
         let palette = Palette::for_ui(ui);
         let id = self.draft.clone()?;
+        let first = if self.design().is_some() {
+            Against::Design
+        } else {
+            Against::Iteration(0)
+        };
+        let mut compared = None;
         let draft = self.drafts.iter_mut().find(|draft| draft.id == id)?;
         let mut action = None;
         ui.add_space(Metrics::UNIT);
@@ -185,9 +225,14 @@ impl AgentState {
                             "Proposal {proposal} holds the result. Your design changes only when you approve it."
                         ),
                     );
-                    if button(ui, "Review and decide", ControlKind::Primary, true) {
-                        action = Some(AgentAction::ReviewProposal);
-                    }
+                    ui.horizontal(|ui| {
+                        if button(ui, "Show before and after", ControlKind::Secondary, true) {
+                            compared = Some(first);
+                        }
+                        if button(ui, "Review and decide", ControlKind::Primary, true) {
+                            action = Some(AgentAction::ReviewProposal);
+                        }
+                    });
                 }
                 None => help(
                     ui,
@@ -197,6 +242,11 @@ impl AgentState {
         }
         if draft.iterations.is_empty() {
             return action;
+        }
+        if compared.is_some() {
+            self.compared_with = compared;
+            self.iteration = self.last_iteration();
+            action = Some(AgentAction::ShowIteration);
         }
         self.compare_ui(ui);
         let draft = self.drafts.iter().find(|draft| draft.id == id)?;
@@ -221,7 +271,8 @@ impl AgentState {
         let (Some(shown), Some(draft)) = (self.iteration, self.current()) else {
             return;
         };
-        if draft.iterations.len() < 2 {
+        let design = self.design();
+        if draft.iterations.len() < 2 && design.is_none() {
             return;
         }
         heading(ui, "Compare");
@@ -229,28 +280,38 @@ impl AgentState {
         ui.horizontal(|ui| {
             ui.label(format!("Iteration {shown} with"));
             egui::ComboBox::from_id_salt("studio-compare")
-                .selected_text(
-                    other.map_or_else(|| "nothing".into(), |at| format!("iteration {at}")),
-                )
+                .selected_text(other.map_or_else(|| "nothing".into(), Against::label))
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut other, None, "nothing");
-                    for at in (0..draft.iterations.len()).filter(|&at| at != shown) {
-                        ui.selectable_value(&mut other, Some(at), format!("iteration {at}"));
+                    let iterations = (0..draft.iterations.len())
+                        .filter(|&at| at != shown)
+                        .map(Against::Iteration);
+                    for against in design
+                        .map(|_| Against::Design)
+                        .into_iter()
+                        .chain(iterations)
+                    {
+                        ui.selectable_value(&mut other, Some(against), against.label());
                     }
                 });
         });
-        if let Some(before) = other.and_then(|at| draft.iterations.get(at)) {
+        let nothing = serde_json::Value::Null;
+        let before = other.and_then(|against| match against {
+            Against::Design => Some((design?, &nothing)),
+            Against::Iteration(at) => {
+                let iteration = draft.iterations.get(at)?;
+                Some((&iteration.part, &iteration.result))
+            }
+        });
+        if let Some((part, result)) = before {
             let after = &draft.iterations[shown];
-            let changes = differences(&before.part, &after.part);
+            let changes = differences(part, &after.part);
             comparison_table(
                 ui,
                 changes
                     .into_iter()
                     .map(|it| (it.what, it.before, it.after))
-                    .chain(compared_facts(
-                        &outcome(&before.result),
-                        &outcome(&after.result),
-                    )),
+                    .chain(compared_facts(&outcome(result), &outcome(&after.result))),
             );
         }
         self.compared_with = other;

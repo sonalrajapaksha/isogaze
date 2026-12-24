@@ -205,13 +205,21 @@ impl StudioState {
             .and_then(|at| self.agent.shape(at));
         for path in [
             drafted.clone(),
-            self.agent.compared_with.and_then(|at| self.agent.shape(at)),
+            self.agent
+                .compared_with
+                .and_then(|against| self.agent.shape_against(against)),
         ]
         .into_iter()
         .flatten()
         {
             if !self.shapes.ready.contains_key(&path) && !self.shapes.loading.contains_key(&path) {
-                self.shapes.loading.insert(path.clone(), Task::open(path));
+                let task = match self.agent.design() {
+                    Some(part) if path.file_name().is_some_and(|name| name == "design") => {
+                        Task::build(part.clone())
+                    }
+                    _ => Task::open(path.clone()),
+                };
+                self.shapes.loading.insert(path, task);
             }
         }
         let frame = egui::Frame::new()
@@ -500,8 +508,8 @@ impl StudioState {
             let before = self
                 .agent
                 .compared_with
-                .and_then(|at| Some((at, self.agent.shape(at)?)))
-                .and_then(|(at, path)| Some((at, self.shapes.ready.get(&path)?)));
+                .and_then(|against| Some((against, self.agent.shape_against(against)?)))
+                .and_then(|(against, path)| Some((against, self.shapes.ready.get(&path)?)));
             let model = match after {
                 None => {
                     centred(ui, "Reading the shape");
@@ -519,7 +527,7 @@ impl StudioState {
             let chosen = side_by_side(
                 ui,
                 [&mut self.other_view, &mut self.view],
-                before.map(|(at, model)| (model, format!("Before: iteration {at}"))),
+                before.map(|(against, model)| (model, format!("Before: {}", against.label()))),
                 (model, &format!("{title}: iteration {at}")),
                 marks,
                 background,

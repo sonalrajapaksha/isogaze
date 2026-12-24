@@ -1,0 +1,1 @@
+{"limits":{"gap_m":null,"maximum_area_change":0.01,"maximum_volume_change":0.01,"sliver_width_m":null,"small_edge_m":null,"small_radius_m":null,"thin_wall_m":null},"operation":"build","parameters":{"hole":12.0,"length":80.0},"source":{"name":"part.py","sha256":"dfc86ba78383aaf5287d6a0fba03a8d9dc923e20f4546868d6cff860036bdd76"},"source_seconds":84.0}
