@@ -70,11 +70,19 @@ pub enum NativeOpenResult {
 
 /// Launches the OS-native open file dialog on a background thread and returns a one-shot receiver.
 pub fn open_dataset_dialog_async(initial_dir: Option<PathBuf>) -> Receiver<NativeOpenResult> {
+    open_dialog_async(initial_dir, "Open Isogaze dataset", extensions().collect())
+}
+
+pub fn open_dialog_async(
+    initial_dir: Option<PathBuf>,
+    title: &'static str,
+    types: Vec<&'static str>,
+) -> Receiver<NativeOpenResult> {
     let (tx, rx) = mpsc::channel();
     thread::Builder::new()
         .name("isogaze-native-open".to_string())
         .spawn(move || {
-            let result = run_native_file_dialog(initial_dir.as_deref());
+            let result = run_native_file_dialog(initial_dir.as_deref(), title, &types);
             let _ = tx.send(result);
         })
         .expect("failed to spawn native open dialog thread");
@@ -224,14 +232,18 @@ pub fn discover_workspace_fixtures() -> Vec<PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
-fn run_native_file_dialog(initial_dir: Option<&Path>) -> NativeOpenResult {
-    let types = extensions()
+fn run_native_file_dialog(
+    initial_dir: Option<&Path>,
+    title: &str,
+    types: &[&str],
+) -> NativeOpenResult {
+    let types = types
+        .iter()
         .map(|ext| format!(r#""{ext}""#))
         .collect::<Vec<_>>()
         .join(", ");
-    let mut script = format!(
-        "try\nset chosen to choose file of type {{{types}}} with prompt \"Open Isogaze dataset\"",
-    );
+    let mut script =
+        format!("try\nset chosen to choose file of type {{{types}}} with prompt \"{title}\"",);
     if let Some(dir) = initial_dir
         && dir.is_dir()
     {
@@ -258,21 +270,26 @@ fn run_native_file_dialog(initial_dir: Option<&Path>) -> NativeOpenResult {
 }
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
-fn file_patterns(separator: &str) -> String {
-    extensions()
+fn file_patterns(types: &[&str], separator: &str) -> String {
+    types
+        .iter()
         .map(|ext| format!("*.{ext}"))
         .collect::<Vec<_>>()
         .join(separator)
 }
 
 #[cfg(target_os = "linux")]
-fn run_native_file_dialog(initial_dir: Option<&Path>) -> NativeOpenResult {
-    let patterns = file_patterns(" ");
+fn run_native_file_dialog(
+    initial_dir: Option<&Path>,
+    title: &str,
+    types: &[&str],
+) -> NativeOpenResult {
+    let patterns = file_patterns(types, " ");
     let mut zenity = Command::new("zenity");
     zenity
         .arg("--file-selection")
-        .arg("--title=Open Isogaze Dataset")
-        .arg(format!("--file-filter=Supported datasets | {patterns}"));
+        .arg(format!("--title={title}"))
+        .arg(format!("--file-filter=Supported files | {patterns}"));
     if let Some(dir) = initial_dir
         && dir.is_dir()
     {
@@ -298,7 +315,7 @@ fn run_native_file_dialog(initial_dir: Option<&Path>) -> NativeOpenResult {
             .map(|d| d.display().to_string())
             .unwrap_or_else(|| ".".to_string()),
     );
-    kdialog.arg(format!("{patterns} | Supported datasets"));
+    kdialog.arg(format!("{patterns} | Supported files"));
     match kdialog.output() {
         Ok(out) if out.status.success() => {
             let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -316,15 +333,19 @@ fn run_native_file_dialog(initial_dir: Option<&Path>) -> NativeOpenResult {
 }
 
 #[cfg(target_os = "windows")]
-fn run_native_file_dialog(initial_dir: Option<&Path>) -> NativeOpenResult {
-    let patterns = file_patterns(";");
+fn run_native_file_dialog(
+    initial_dir: Option<&Path>,
+    title: &str,
+    types: &[&str],
+) -> NativeOpenResult {
+    let patterns = file_patterns(types, ";");
     let ps = format!(
         "$ErrorActionPreference = 'Stop'; \
          [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); \
          Add-Type -AssemblyName System.Windows.Forms; \
          $d = New-Object System.Windows.Forms.OpenFileDialog; \
-         $d.Title = 'Open Isogaze Dataset'; \
-         $d.Filter = 'Supported Datasets ({patterns})|{patterns}|All files (*.*)|*.*'; \
+         $d.Title = '{title}'; \
+         $d.Filter = 'Supported files ({patterns})|{patterns}|All files (*.*)|*.*'; \
          if ($env:ISOGAZE_PICKER_DIRECTORY) {{ $d.InitialDirectory = $env:ISOGAZE_PICKER_DIRECTORY }}; \
          if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ [Console]::WriteLine($d.FileName) }}"
     );
@@ -363,7 +384,11 @@ fn windows_picker_path(output: &[u8]) -> NativeOpenResult {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-fn run_native_file_dialog(_initial_dir: Option<&Path>) -> NativeOpenResult {
+fn run_native_file_dialog(
+    _initial_dir: Option<&Path>,
+    _title: &str,
+    _types: &[&str],
+) -> NativeOpenResult {
     NativeOpenResult::Unavailable("Native open dialog is unsupported on this OS".to_string())
 }
 

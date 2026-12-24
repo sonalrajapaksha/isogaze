@@ -51,6 +51,7 @@ mod quality;
 mod result_fields;
 mod section;
 pub mod sketch;
+pub mod sketch_solver;
 mod solid;
 mod solid_analysis;
 mod solid_cylinder;
