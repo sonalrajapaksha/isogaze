@@ -66,7 +66,7 @@ A version that also moved nodes along cylinders left more bad cells in the pump,
 
 ### Straight edges at a cusp
 
-Where an arc runs smoothly into a line, the angle between them is zero. A quadratic cell with exact curved edges has a value near zero in that corner, for every mesh size. When both attempts fail for a job with `solid_quality`, `straighten_edges` makes the edges of such cells straight, if the cell then meets the limit. The surface of the mesh moves there. `MeshResult.straight_edges` gives the number of edges and the largest move, and the B29 report lists them as a simplification. A solver job never gets straight edges, because its reports do not show them yet.
+Where an arc runs smoothly into a line, the angle between them is zero. A quadratic cell with exact curved edges has a value near zero in that corner, for every mesh size. When an attempt fails for a job with `solid_quality`, `straighten_edges` makes the edges of such cells straight, if the cell then meets the limit. The surface of the mesh moves there. `MeshResult.straight_edges` gives the number of edges and the largest move, and the B29 report lists them as a simplification. A solver job never gets straight edges, because its reports do not show them yet.
 
 | Part | Lowest value before | After | Edges | Largest move |
 | --- | ---: | ---: | ---: | ---: |
@@ -81,7 +81,8 @@ A quadratic cell beside a round hole can fail although its corners are good, bec
 
 1. It spreads the curvature into the neighbour cells with the `HighOrderElastic` step of Gmsh. Nodes on the surface stay. This step needs much memory, so a mesh with more than 40,000 cells skips it.
 2. If the mesh still fails, it starts again with the other surface method and repeats the repair and the first step. The first attempt uses Frontal-Delaunay and the second MeshAdapt. The table below was measured when the order was the other way round.
-3. If that fails too and the job has limits of its own, it makes the edges at a cusp straight, as described above.
+
+A job with limits of its own gets straight edges at a cusp after each attempt, as described above. The second attempt cannot open an angle of zero, so it starts only when the straight edges are not enough. On part 116 the second attempt took 13.6 of 31.6 seconds.
 
 Measured with 16 divisions per turn. Every shape passes at the last step.
 

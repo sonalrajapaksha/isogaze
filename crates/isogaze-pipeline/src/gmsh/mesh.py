@@ -329,6 +329,13 @@ def mesh_with(surface_algorithm, volumes, job):
             gmsh.model.mesh.optimize("HighOrderElastic")
 
 
+def accept_with_straight_edges(job):
+    quality = job.get("solid_quality")
+    if not quality or job["element_order"] == 1 or mesh_accepted(job):
+        return None
+    return straighten_edges(gmsh.model, quality[0])
+
+
 def main():
     with open("/input/job.json", encoding="utf-8") as file:
         job = json.load(file)
@@ -404,14 +411,14 @@ def main():
             smallest = field.add("Min")
             field.setNumbers(smallest, "FieldsList", sizes)
             field.setAsBackgroundMesh(smallest)
-        mesh_with(FRONTAL_DELAUNAY, volumes, job)
-        if job["element_order"] == 2 and not mesh_accepted(job):
+        for method in (FRONTAL_DELAUNAY, MESH_ADAPT):
             gmsh.model.mesh.clear()
-            mesh_with(MESH_ADAPT, volumes, job)
-            quality = job.get("solid_quality")
-            if quality and not mesh_accepted(job):
-                edges, largest_move_m = straighten_edges(gmsh.model, quality[0])
-                print(f"isogaze_straight_edges {edges} {largest_move_m:.6g}", flush=True)
+            mesh_with(method, volumes, job)
+            straight = accept_with_straight_edges(job)
+            if job["element_order"] == 1 or mesh_accepted(job):
+                break
+        if straight:
+            print("isogaze_straight_edges {} {:.6g}".format(*straight), flush=True)
     gmsh.option.setNumber("Mesh.MshFileVersion", 2.2)
     gmsh.option.setNumber("Mesh.Binary", 0)
     gmsh.option.setNumber("Mesh.SaveAll", 0)
