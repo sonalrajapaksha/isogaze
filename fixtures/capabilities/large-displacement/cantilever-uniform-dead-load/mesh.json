@@ -13,7 +13,9 @@
     "element": "hexahedron20",
     "faces": {
       "x_min": "root",
-      "x_max": "tip"
+      "x_max": "tip",
+      "z_min": "lower",
+      "z_max": "upper"
     },
     "origin_m": [
       0.0,
