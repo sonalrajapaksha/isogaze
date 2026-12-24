@@ -22,7 +22,7 @@ mesh.joinpath("mesh.nodes").write_text(
 mesh.joinpath("mesh.elements").write_text(
     "".join(f"{index} 1 808 {' '.join(map(str, cell))}\n" for index, cell in enumerate(cells, 1))
 )
-mesh.joinpath("mesh.boundary").write_text("1 1 1 0 404 1 2 3 4\n2 2 2 0 404 9 12 11 10\n")
+mesh.joinpath("mesh.boundary").write_text("1 1 1 0 404 1 4 3 2\n2 2 2 0 404 9 10 11 12\n")
 elmer.joinpath("ELMERSOLVER_STARTINFO").write_text("case.sif\n1\n")
 elmer.joinpath("case.sif").write_text('''Header
   Check Keywords Warn
