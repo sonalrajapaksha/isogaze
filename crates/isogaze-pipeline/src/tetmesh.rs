@@ -17,7 +17,7 @@ const FACES: [[usize; 6]; 4] = [
     [2, 3, 0, 9, 7, 6],
 ];
 const MID_NODE_OFFSET: f64 = 0.25;
-const QUADRATURE: [([f64; 3], f64); 7] = [
+pub(crate) const QUADRATURE: [([f64; 3], f64); 7] = [
     ([1. / 3., 1. / 3., 1. / 3.], 0.225),
     (
         [
@@ -72,7 +72,8 @@ const QUADRATURE: [([f64; 3], f64); 7] = [
 #[derive(Debug, Clone)]
 pub(crate) struct Surface {
     pub(crate) name: RegionName,
-    faces: Vec<[usize; 6]>,
+    pub(crate) faces: Vec<[usize; 6]>,
+    pub(crate) sides: Vec<(usize, usize)>,
 }
 
 #[derive(Debug, Clone)]
@@ -511,6 +512,7 @@ impl RawMesh {
         let mut surfaces = Vec::new();
         for (name, members) in &self.surfaces {
             let mut faces = Vec::with_capacity(members.len());
+            let mut sides = Vec::with_capacity(members.len());
             for (id, face) in members {
                 budget.require_active()?;
                 let index = *element_index.get(id).ok_or_else(|| {
@@ -536,6 +538,7 @@ impl RawMesh {
                     ));
                 }
                 faces.push(FACES[*face].map(|local| elements[index][local]));
+                sides.push((index, *face));
             }
             if faces.is_empty() {
                 return Err(invalid(label, format!("boundary region {name} is empty")));
@@ -543,6 +546,7 @@ impl RawMesh {
             let surface = Surface {
                 name: name.clone(),
                 faces,
+                sides,
             };
             if let Some((_, ids)) = self.node_sets.iter().find(|(set, _)| set == name) {
                 let nodes = ids

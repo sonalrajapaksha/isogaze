@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "peak_vertical_velocity",
+    "unit": "m/s",
+    "value": 0.00130795,
+    "relative_tolerance": 0.02,
+    "source": "Exact Batchelor tall vertical slot solution",
+    "set": "known"
+  },
+  {
+    "quantity": "hot_wall_shear_stress",
+    "unit": "Pa",
+    "value": 0.00214483,
+    "relative_tolerance": 0.02,
+    "source": "Exact Batchelor tall vertical slot solution",
+    "set": "known"
+  }
+]

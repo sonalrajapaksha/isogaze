@@ -251,9 +251,15 @@ impl Design {
             staged.path(),
         )?;
         let job = pipeline.mesh_job()?;
-        if let CaseDocument::External(case) = pipeline.case() {
-            let regions = job.regions().map_err(SolveError::from)?;
-            case.check_regions(&regions).map_err(SolveError::from)?;
+        let regions = || job.regions().map_err(SolveError::from);
+        match pipeline.case() {
+            CaseDocument::External(case) => {
+                case.check_regions(&regions()?).map_err(SolveError::from)?;
+            }
+            CaseDocument::General(case) => {
+                case.check_regions(&regions()?).map_err(SolveError::from)?;
+            }
+            CaseDocument::Structured(_) => {}
         }
         Ok(())
     }

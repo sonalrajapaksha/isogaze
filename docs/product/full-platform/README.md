@@ -25,7 +25,7 @@ One application in which an engineer, or an agent working for the engineer, take
 | Trust | Every solve has a verification report, a provenance record and an approval history | A real lead already, on a narrow range |
 | Agent | Typed tools, scopes, proposals and approvals | A real lead already, on a narrow range |
 
-The solver sandbox shows how narrow the current range is. A solve gets one processor core, 256 MiB of memory by default and at most one hour. A mesh request can name 64 regions, and a STEP file can have 16 MiB. A small assembly already needs more.
+The solver sandbox shows how narrow the current range is. A solve gets one processor core, 256 MiB of memory by default and at most one hour. A mesh request can name 4,096 regions, and a STEP file can have 16 MiB. A small assembly already needs more.
 
 ## The strategy
 

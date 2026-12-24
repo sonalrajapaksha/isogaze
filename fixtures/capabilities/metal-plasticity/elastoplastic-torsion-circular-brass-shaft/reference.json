@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "torque_at_half_radius_elastic_core",
+    "unit": "N*m",
+    "value": 3660.662779,
+    "relative_tolerance": 0.015,
+    "source": "Exact elastoplastic torsion of circular shaft",
+    "set": "known"
+  },
+  {
+    "quantity": "fully_plastic_limit_torque",
+    "unit": "N*m",
+    "value": 3778.748675,
+    "relative_tolerance": 0.015,
+    "source": "Exact elastoplastic torsion of circular shaft",
+    "set": "known"
+  }
+]

@@ -1,0 +1,35 @@
+{
+  "capability": "natural-convection",
+  "shape": "square_cavity_2d",
+  "units": {
+    "length": "m",
+    "nondimensional": "1"
+  },
+  "dimensions": {
+    "side_m": 0.04
+  },
+  "fluid": {
+    "name": "Air",
+    "prandtl": 0.71
+  },
+  "dimensionless_parameters": {
+    "rayleigh": 10000.0
+  },
+  "mesh_study": {
+    "grid_cells": [
+      [
+        20,
+        20
+      ],
+      [
+        40,
+        40
+      ],
+      [
+        80,
+        80
+      ]
+    ],
+    "expected_order": 2
+  }
+}

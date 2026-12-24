@@ -1,0 +1,486 @@
+mod convert;
+mod parse;
+mod rules;
+
+use super::RegionName;
+use crate::EquationSolver;
+use isogaze_verify::Capability;
+use serde::Serialize;
+
+pub use convert::ConvertedCase;
+pub(in crate::case) use parse::axes;
+
+pub(crate) const VERSION: u32 = 3;
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GeneralCase {
+    version: u32,
+    pub(super) intent: String,
+    pub(super) materials: Vec<Material>,
+    pub(super) bodies: Vec<Body>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) interactions: Vec<Interaction>,
+    pub(super) steps: Vec<Step>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) outputs: Vec<Output>,
+    #[serde(skip_serializing_if = "EngineSettings::is_empty")]
+    pub(super) engine: EngineSettings,
+    #[serde(skip)]
+    pub(super) capability: Capability,
+}
+
+impl GeneralCase {
+    pub fn capability(&self) -> Capability {
+        self.capability
+    }
+
+    pub fn intent(&self) -> &str {
+        &self.intent
+    }
+
+    pub fn materials(&self) -> &[Material] {
+        &self.materials
+    }
+
+    pub fn bodies(&self) -> &[Body] {
+        &self.bodies
+    }
+
+    pub fn interactions(&self) -> &[Interaction] {
+        &self.interactions
+    }
+
+    pub fn steps(&self) -> &[Step] {
+        &self.steps
+    }
+
+    pub fn outputs(&self) -> &[Output] {
+        &self.outputs
+    }
+
+    pub fn engine(&self) -> &EngineSettings {
+        &self.engine
+    }
+
+    pub fn material_of(&self, body: &Body) -> &Material {
+        self.materials
+            .iter()
+            .find(|material| material.name == body.material)
+            .expect("a parsed case defines the material of each body")
+    }
+
+    pub fn step(&self, name: &RegionName) -> Option<&Step> {
+        self.steps.iter().find(|step| step.name == *name)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Material {
+    pub name: RegionName,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub density_kg_m3: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elastic: Option<Elastic>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plastic: Option<Plastic>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thermal: Option<Thermal>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expansion: Option<Expansion>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fluid: Option<FluidLaw>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<MaterialOrigin>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct MaterialOrigin {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub record: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub record_digest: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operating_temperature_k: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thickness_m: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub valid: Option<ValidRange>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub strength_pa: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub strength_is_lower_bound: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+pub struct ValidRange {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature_k: Option<[f64; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thickness_m: Option<[f64; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plastic_strain: Option<[f64; 2]>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Elastic {
+    pub young_modulus_pa: f64,
+    pub poisson_ratio: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Plastic {
+    pub hardening: Hardening,
+    pub curve: Vec<YieldPoint>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Hardening {
+    Isotropic,
+    Kinematic,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct YieldPoint {
+    pub plastic_strain: f64,
+    pub true_stress_pa: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Thermal {
+    pub conductivity_w_m_k: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub specific_heat_j_kg_k: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Expansion {
+    pub coefficient_per_k: f64,
+    pub stress_free_temperature_k: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct FluidLaw {
+    pub kinematic_viscosity_m2_s: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prandtl_number: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub volume_expansion_per_k: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Body {
+    pub name: RegionName,
+    pub regions: Vec<RegionName>,
+    pub material: RegionName,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub initial_temperature_k: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Interaction {
+    Bonded { bodies: Vec<RegionName> },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Step {
+    pub name: RegionName,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after: Option<RegionName>,
+    #[serde(flatten)]
+    pub analysis: Analysis,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub conditions: Vec<Condition>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "analysis", rename_all = "snake_case")]
+pub enum Analysis {
+    Static {
+        displacement: DisplacementTheory,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        increments: Option<Increments>,
+    },
+    Frequency {
+        modes: u32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        covers_up_to_hz: Option<f64>,
+        #[serde(skip_serializing_if = "is_zero")]
+        rigid_body_modes: u32,
+    },
+    Buckling {
+        modes: u32,
+    },
+    Harmonic {
+        from_hz: f64,
+        to_hz: f64,
+        points: u32,
+        damping_ratio: f64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        damping_source: Option<String>,
+    },
+    SteadyHeat,
+    TransientHeat {
+        duration_s: f64,
+        time_step_s: f64,
+    },
+    SteadyFlow,
+    NaturalConvection {
+        gravity_m_s2: [f64; 3],
+        reference_temperature_k: f64,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DisplacementTheory {
+    Small,
+    Large,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Increments {
+    pub first: f64,
+    pub smallest: f64,
+    pub largest: f64,
+    pub limit: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Condition {
+    #[serde(flatten)]
+    pub target: Target,
+    #[serde(flatten)]
+    pub kind: ConditionKind,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<HistoryPoint>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Target {
+    Region(RegionName),
+    Body(RegionName),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct HistoryPoint {
+    pub time_s: f64,
+    pub factor: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(tag = "condition", rename_all = "snake_case")]
+pub enum ConditionKind {
+    Fixed {
+        #[serde(serialize_with = "super::document::axis_names")]
+        axes: [bool; 3],
+    },
+    Displacement {
+        displacement_m: [Option<f64>; 3],
+    },
+    SurfaceForce {
+        force_n: [f64; 3],
+    },
+    Pressure {
+        pressure_pa: f64,
+    },
+    Free,
+    UniformTemperature {
+        temperature_k: f64,
+    },
+    Temperature {
+        temperature_k: f64,
+    },
+    HeatFlux {
+        heat_flux_w_m2: f64,
+    },
+    Convection {
+        film_coefficient_w_m2_k: f64,
+        ambient_temperature_k: f64,
+    },
+    HeatSource {
+        heat_source_w_m3: f64,
+    },
+    Adiabatic,
+    VelocityInlet {
+        mean_velocity_m_s: f64,
+        profile: super::InletProfile,
+    },
+    PressureOutlet {
+        gauge_pressure_pa: f64,
+    },
+    NoSlipWall,
+    SlipWall,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Output {
+    pub name: RegionName,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<RegionName>,
+    #[serde(flatten)]
+    pub quantity: Quantity,
+    pub relative_accuracy: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected: Option<Expected>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Expected {
+    pub value: f64,
+    pub relative_tolerance: f64,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "quantity", rename_all = "snake_case")]
+pub enum Quantity {
+    NaturalFrequency {
+        mode: u32,
+    },
+    BucklingFactor {
+        mode: u32,
+    },
+    Displacement {
+        #[serde(flatten)]
+        place: Place,
+        component: VectorComponent,
+    },
+    Stress {
+        #[serde(flatten)]
+        place: Place,
+        component: StressComponent,
+    },
+    PlasticStrain {
+        #[serde(flatten)]
+        place: Place,
+    },
+    ReactionForce {
+        region: RegionName,
+        component: VectorComponent,
+    },
+    ResponseAmplitude {
+        #[serde(flatten)]
+        place: Place,
+        component: VectorComponent,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        frequency_hz: Option<f64>,
+    },
+    ResonanceFrequency {
+        #[serde(flatten)]
+        place: Place,
+        component: VectorComponent,
+    },
+    Temperature {
+        #[serde(flatten)]
+        place: Place,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        time_s: Option<f64>,
+    },
+    HeatFlow {
+        region: RegionName,
+    },
+    VolumeFlow {
+        region: RegionName,
+    },
+    PressureDrop {
+        from: RegionName,
+        to: RegionName,
+    },
+    NusseltNumber {
+        region: RegionName,
+        length_m: f64,
+        temperature_difference_k: f64,
+    },
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
+}
+
+impl Quantity {
+    pub const fn unit(&self) -> &'static str {
+        match self {
+            Self::NaturalFrequency { .. } | Self::ResonanceFrequency { .. } => "Hz",
+            Self::BucklingFactor { .. }
+            | Self::PlasticStrain { .. }
+            | Self::NusseltNumber { .. } => "1",
+            Self::Displacement { .. } | Self::ResponseAmplitude { .. } => "m",
+            Self::Stress { .. } | Self::PressureDrop { .. } => "Pa",
+            Self::ReactionForce { .. } => "N",
+            Self::Temperature { .. } => "K",
+            Self::HeatFlow { .. } => "W",
+            Self::VolumeFlow { .. } => "m³/s",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Place {
+    Point {
+        point_m: [f64; 3],
+    },
+    Region {
+        region: RegionName,
+        statistic: Statistic,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Statistic {
+    Mean,
+    Minimum,
+    Maximum,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VectorComponent {
+    X,
+    Y,
+    Z,
+    Magnitude,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StressComponent {
+    Xx,
+    Yy,
+    Zz,
+    Xy,
+    Yz,
+    Zx,
+    VonMises,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+pub struct EngineSettings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calculix: Option<CalculixSettings>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_foam: Option<OpenFoamSettings>,
+}
+
+impl EngineSettings {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct CalculixSettings {
+    pub equation_solver: EquationSolver,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct OpenFoamSettings {
+    pub iterations: u32,
+    pub non_orthogonal_correctors: u32,
+    pub pressure_relaxation: f64,
+    pub velocity_relaxation: f64,
+}

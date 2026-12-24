@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "centerline_temperature_at_20s",
+    "unit": "K",
+    "value": 412.286462,
+    "relative_tolerance": 0.01,
+    "source": "Exact 1D Sturm-Liouville slab with Robin BC",
+    "set": "known"
+  },
+  {
+    "quantity": "surface_temperature_at_20s",
+    "unit": "K",
+    "value": 389.968924,
+    "relative_tolerance": 0.01,
+    "source": "Exact 1D Sturm-Liouville slab with Robin BC",
+    "set": "known"
+  }
+]

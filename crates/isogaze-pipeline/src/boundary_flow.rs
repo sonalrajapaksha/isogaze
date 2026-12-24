@@ -22,7 +22,7 @@ pub(crate) fn for_result(case: &CaseDocument, evidence: &Evidence) -> Option<Bou
             })?;
             (inlet.region.as_str(), outlet.region.as_str())
         }
-        _ => return None,
+        CaseDocument::Structured(_) | CaseDocument::General(_) => return None,
     };
     from_patches(patches, inlet, outlet)
 }
