@@ -26,7 +26,7 @@ impl DesktopApp {
                     .is_some_and(|f| f.components > 1)
             });
         let tight = avail_w < if wide_field_controls { 1420.0 } else { 1220.0 };
-        let hide_secondary_filters = avail_w < 1140.0;
+        let icon_only_filters = avail_w < if wide_field_controls { 1240.0 } else { 1140.0 };
 
         egui::Panel::top("isogaze_top_bar")
             .frame(
@@ -95,18 +95,15 @@ impl DesktopApp {
                     {
                         self.perform_undo();
                     }
-                    if avail_w >= 1120.0 {
-                        let redo_tip =
-                            format!("Redo ({})", display_shortcut(&ctx, "Ctrl/Cmd+Shift+Z"));
-                        if ui
-                            .add_enabled_ui(self.outline.can_redo(), |ui| {
-                                icon_button(ui, Icon::Redo, &redo_tip, colors, false)
-                            })
-                            .inner
-                            .clicked()
-                        {
-                            self.perform_redo();
-                        }
+                    let redo_tip = format!("Redo ({})", display_shortcut(&ctx, "Ctrl/Cmd+Shift+Z"));
+                    if ui
+                        .add_enabled_ui(self.outline.can_redo(), |ui| {
+                            icon_button(ui, Icon::Redo, &redo_tip, colors, false)
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        self.perform_redo();
                     }
 
                     ui.separator();
@@ -132,7 +129,7 @@ impl DesktopApp {
                     });
 
                     if self.area_state.active == WorkArea::Results {
-                        self.show_results_toolbar_controls(ui, &ctx, tight, hide_secondary_filters);
+                        self.show_results_toolbar_controls(ui, &ctx, tight, icon_only_filters);
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -243,7 +240,7 @@ impl DesktopApp {
         ui: &mut egui::Ui,
         ctx: &egui::Context,
         tight: bool,
-        hide_secondary_filters: bool,
+        icon_only_filters: bool,
     ) {
         let colors = panel_palette(ui);
         let ready = self.active_dataset.is_some();
@@ -254,30 +251,40 @@ impl DesktopApp {
         };
         ui.separator();
 
-        if icon_label_button(
+        let filter_btn = |ui: &mut egui::Ui, icon: Icon, label: &str, tip: &str, enabled: bool| {
+            if icon_only_filters {
+                ui.add_enabled_ui(enabled, |ui| icon_button(ui, icon, tip, colors, false))
+                    .inner
+            } else {
+                let state = if enabled {
+                    ControlState::Ready
+                } else {
+                    ControlState::Disabled
+                };
+                icon_label_button(ui, icon, label, colors, ControlKind::Quiet, state)
+                    .on_hover_text(tip)
+            }
+        };
+
+        if filter_btn(
             ui,
             Icon::Slice,
             "Slice",
-            colors,
-            ControlKind::Quiet,
-            ready_state,
+            "Slice — Cut through the middle of the model",
+            ready,
         )
-        .on_hover_text("Cut through the middle of the model")
         .clicked()
         {
             self.add_default_filter("slice");
         }
-        if !hide_secondary_filters
-            && icon_label_button(
-                ui,
-                Icon::Clip,
-                "Clip",
-                colors,
-                ControlKind::Quiet,
-                ready_state,
-            )
-            .on_hover_text("Clip the model by a plane, box, or sphere")
-            .clicked()
+        if filter_btn(
+            ui,
+            Icon::Clip,
+            "Clip",
+            "Clip — Clip the model by a plane, box, or sphere",
+            ready,
+        )
+        .clicked()
         {
             self.add_default_filter("clip");
         }
@@ -287,21 +294,14 @@ impl DesktopApp {
             selected.is_some_and(|node| matches!(node.operation, Operation::Streamlines { .. }));
         let can_trace = rerun || self.nearest_solid_velocity_input().is_some();
 
-        if !hide_secondary_filters
-            && icon_label_button(
-                ui,
-                Icon::Streamlines,
-                "Streamlines",
-                colors,
-                ControlKind::Quiet,
-                if can_trace {
-                    ControlState::Ready
-                } else {
-                    ControlState::Disabled
-                },
-            )
-            .on_hover_text("Trace flow streamlines from the inlet")
-            .clicked()
+        if filter_btn(
+            ui,
+            Icon::Streamlines,
+            "Streamlines",
+            "Streamlines — Trace flow streamlines from the inlet",
+            can_trace,
+        )
+        .clicked()
         {
             if !rerun {
                 self.add_default_filter("streamlines");
@@ -314,6 +314,7 @@ impl DesktopApp {
                 );
             }
         }
+        let _ = ready_state;
 
         let bends = self
             .active_dataset
@@ -373,15 +374,15 @@ impl DesktopApp {
             let current_label = self
                 .active_field
                 .as_ref()
-                .map(|(_, n)| wording::field_display_name(n))
+                .map(|(a, n)| wording::field_display_label(ds, *a, n))
                 .unwrap_or_else(|| "Field".to_owned());
             let mut chosen_field = None;
             let field_resp = egui::ComboBox::from_id_salt("viewport_field_combo")
-                .width(if tight { 100.0 } else { 116.0 })
+                .width(if tight { 104.0 } else { 132.0 })
                 .selected_text(current_label)
                 .show_ui(ui, |ui| {
                     for f in ds.fields.iter() {
-                        let label = wording::field_display_name(&f.name);
+                        let label = wording::field_display_label(ds, f.association, &f.name);
                         let is_selected = self
                             .active_field
                             .as_ref()

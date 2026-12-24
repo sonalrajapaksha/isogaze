@@ -331,6 +331,8 @@ pub struct DesktopApp {
     palette_query: String,
     return_focus_id: Option<egui::Id>,
     status_banner: Option<(String, bool)>,
+    opening_path: Option<PathBuf>,
+    open_error: Option<transport::OpenError>,
 
     a11y: A11yAudit,
     startup_instant: Instant,
@@ -514,6 +516,8 @@ impl DesktopApp {
             palette_query: String::new(),
             return_focus_id: None,
             status_banner: None,
+            opening_path: None,
+            open_error: None,
 
             a11y: A11yAudit::default(),
             startup_instant: Instant::now(),
@@ -822,6 +826,8 @@ impl DesktopApp {
                         self.multiblock_browser.reset();
                     }
                     self.source_path = Some(path.clone());
+                    self.opening_path = None;
+                    self.open_error = None;
                     self.source_kind = Some(kind);
                     self.boundary_flow = boundary_flow;
                     self.opened_source = opened_source.clone();
@@ -2453,6 +2459,7 @@ struct DesktopTabViewer<'a> {
     viewport_background: &'a mut crate::design::ViewportBackground,
     cut_open: &'a mut bool,
     render_snapshot: Option<&'a Arc<RenderSnapshot>>,
+    open_error: Option<&'a transport::OpenError>,
     texture: Option<viewport_raster::ViewTexture>,
     last_pick: &'a mut Option<PickResult>,
     focus_marker: &'a mut Option<key_answers::FocusMarker>,
@@ -2635,6 +2642,7 @@ impl eframe::App for DesktopApp {
                 viewport_background: &mut self.viewport_background,
                 cut_open: &mut self.cut_open,
                 render_snapshot: self.render_snapshot.as_ref(),
+                open_error: self.open_error.as_ref(),
                 texture: view_texture,
                 inside: &mut self.inside,
                 picture_view: &mut self.picture_view,
