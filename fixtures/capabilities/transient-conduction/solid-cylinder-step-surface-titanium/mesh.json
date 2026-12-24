@@ -4,8 +4,8 @@
     "radius_m": 0.0254,
     "length_m": 0.02,
     "element": "hexahedron20",
-    "core_divisions": 8,
-    "rim_divisions": 8,
+    "core_divisions": 4,
+    "rim_divisions": 4,
     "layers": [
       {
         "name": "body",

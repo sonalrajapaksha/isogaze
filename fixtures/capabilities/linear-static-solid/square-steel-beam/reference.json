@@ -1,0 +1,8 @@
+{
+  "quantity": "tip_displacement_m",
+  "unit": "m",
+  "value": 0.0007429573,
+  "relative_tolerance": 0.01,
+  "source": "Three-dimensional elasticity, tools/clamped_beam_reference.py",
+  "set": "known"
+}

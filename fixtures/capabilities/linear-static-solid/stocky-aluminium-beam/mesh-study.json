@@ -1,0 +1,20 @@
+{
+  "quantity": "tip_displacement_m",
+  "against": "reference",
+  "expected_order": 1.4,
+  "order_tolerance": 0.4,
+  "meshes": [
+    {
+      "mesh": "mesh-coarse.json",
+      "size": 0.025
+    },
+    {
+      "mesh": "mesh-medium.json",
+      "size": 0.0166667
+    },
+    {
+      "mesh": "mesh.json",
+      "size": 0.01
+    }
+  ]
+}

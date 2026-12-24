@@ -12,16 +12,16 @@
       0.002
     ],
     "divisions": [
-      20,
+      28,
       2
     ],
     "layers": [
       {
-        "name": "invar_vol",
+        "name": "brass_vol",
         "divisions": 1
       },
       {
-        "name": "brass_vol",
+        "name": "invar_vol",
         "divisions": 1
       }
     ],

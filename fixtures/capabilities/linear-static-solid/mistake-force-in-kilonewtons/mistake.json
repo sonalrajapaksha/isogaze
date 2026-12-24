@@ -1,0 +1,4 @@
+{
+  "mistake": "A force of 100 N is entered as 100 kN",
+  "flagged_by": "fea.physical-bounds"
+}

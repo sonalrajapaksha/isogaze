@@ -104,7 +104,7 @@ fn reserve(
         .map_err(ToolError::admission)
 }
 
-fn value(result: &impl Serialize) -> Result<Value, ToolError> {
+pub(crate) fn value(result: &impl Serialize) -> Result<Value, ToolError> {
     serde_json::to_value(result)
         .map_err(|error| ToolError::new(ErrorCode::ToolFailed, error.to_string()))
 }

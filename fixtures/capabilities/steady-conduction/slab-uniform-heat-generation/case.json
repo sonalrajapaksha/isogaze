@@ -82,7 +82,8 @@
         "value": 32.0,
         "relative_tolerance": 0.005,
         "source": "Exact global energy balance"
-      }
+      },
+      "direction": "outward"
     }
   ]
 }

@@ -9,11 +9,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    CfdBounds, CfdConvergence, CfdMeshLimits, CheckDefinition, CheckOutcome, FeaBounds,
-    FeaConvergence, FeaMeshLimits, ForceBalanceTolerance, MassBalanceTolerance, MeshFailure,
-    ReferenceTolerance, ResultKind, Verdict, VerificationInputs, cfd_accuracy_definition,
-    cfd_accuracy_range, cfd_boundary_consistency, cfd_boundary_definition, cfd_bounds,
-    cfd_conservation, cfd_convergence, cfd_mesh_quality, cfd_reference_comparison,
+    CapabilityUse, CfdBounds, CfdConvergence, CfdMeshLimits, CheckDefinition, CheckOutcome,
+    FeaBounds, FeaConvergence, FeaMeshLimits, ForceBalanceTolerance, MassBalanceTolerance,
+    MeshFailure, ReferenceTolerance, ResultKind, Verdict, VerificationInputs,
+    cfd_accuracy_definition, cfd_accuracy_range, cfd_boundary_consistency, cfd_boundary_definition,
+    cfd_bounds, cfd_conservation, cfd_convergence, cfd_mesh_quality, cfd_reference_comparison,
     fea_accuracy_definition, fea_accuracy_range, fea_boundary_consistency, fea_boundary_definition,
     fea_bounds, fea_conservation, fea_convergence, fea_mesh_quality, fea_reference_comparison,
 };
@@ -122,6 +122,8 @@ pub struct VerificationReport {
     pub plots: Vec<EvidenceSeries>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mesh_quality_override: Option<MeshQualityOverride>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capability: Option<CapabilityUse>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -251,6 +253,7 @@ impl VerificationRequest {
             coverage,
             plots,
             mesh_quality_override: None,
+            capability: None,
         })
     }
 }

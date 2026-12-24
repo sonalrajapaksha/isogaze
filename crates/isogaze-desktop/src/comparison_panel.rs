@@ -636,6 +636,10 @@ fn draw_slot_summary(ui: &mut egui::Ui, slot: ComparisonSlot, state: &SlotState,
                     ui.ctx().accesskit_node_builder(status.id, |node| {
                         node.set_label(format!("Verdict: {}", verdict.text))
                     });
+                    crate::capability_panel::draw_standing(
+                        ui,
+                        &isogaze_pipeline::ResultStanding::of_report(report),
+                    );
                     if let Some(notice) = notice {
                         let line = notice
                             .text
@@ -949,6 +953,7 @@ mod tests {
                 },
                 plots: vec![],
                 mesh_quality_override: None,
+                capability: None,
             }),
             currency,
         }
