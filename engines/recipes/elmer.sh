@@ -8,6 +8,7 @@ export LC_ALL=C
 tar --no-same-owner -xf "$sources/elmer-9.0.tgz"
 "$cmake" -S elmerfem-release-9.0 -B build -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_C_STANDARD=11 \
+    '-DCMAKE_C_FLAGS=-Wno-error=implicit-function-declaration -Wno-error=incompatible-pointer-types' \
     -DCMAKE_INSTALL_PREFIX="$output" -DCMAKE_Fortran_FLAGS=-fallow-argument-mismatch \
     -DWITH_MPI=OFF -DWITH_OpenMP=OFF -DWITH_ELMERGUI=OFF \
     -DWITH_Mumps=OFF -DWITH_Hypre=OFF -DWITH_Trilinos=OFF > elmer.log 2>&1

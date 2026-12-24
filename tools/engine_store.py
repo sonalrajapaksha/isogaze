@@ -158,7 +158,13 @@ def rebuild(root, name, manifest, original_recipe, container=None):
         if result.returncode:
             print(build_log.read_text(errors="replace")[-8000:], file=sys.stderr)
             for diagnostic in sorted(build.glob("*.log")):
-                print(f"{diagnostic.name}\n{diagnostic.read_text(errors='replace')[-4000:]}", file=sys.stderr)
+                content = diagnostic.read_text(errors="replace")
+                errors = [
+                    line for line in content.splitlines()
+                    if re.search(r"(?:fatal |cmake )?error:", line, re.IGNORECASE)
+                ]
+                print(f"{diagnostic.name}\n" + "\n".join(errors[:12]), file=sys.stderr)
+                print(content[-2500:], file=sys.stderr)
             raise ValueError(f"build of {name} exited with status {result.returncode}")
         machine = platform.machine().lower()
         if container is not None:

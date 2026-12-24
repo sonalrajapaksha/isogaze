@@ -528,7 +528,7 @@ fn depth_axis(mesh: &PolyMesh, walls: &BTreeMap<String, Wall>, gravity: Vector) 
                 (min.min(point), max.max(point))
             });
         let tolerance = (max - min) * 1e-10;
-        let on_plane = |point: Vector, plane| (point[axis] - plane).abs() <= tolerance;
+        let on_plane = |point: Vector, plane: f64| (point[axis] - plane).abs() <= tolerance;
         if min >= max
             || !mesh
                 .points()
