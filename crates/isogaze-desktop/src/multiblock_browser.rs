@@ -115,7 +115,7 @@ impl Default for MultiblockBrowser {
             visible_rows: Vec::new(),
             last_open_used_index: false,
             last_persistent_open: None,
-            budgets: ProductBudgets::detect(&std::env::temp_dir())
+            budgets: ProductBudgets::detect_live(&std::env::temp_dir())
                 .map(Arc::new)
                 .map_err(|e| e.to_string()),
         }

@@ -66,6 +66,9 @@ They read the payload in chunks and report progress as arrays are decoded.
 The memory budget accounts for the peak during reading and retains the
 dataset reservation afterward. A refusal reports the required and available
 memory. Set `ISOGAZE_MEMORY_BUDGET_BYTES` to override the detected budget.
+The desktop checks current system memory when admitting a new read. After
+a refusal, close other apps and use **Try again** to reopen the same source
+without restarting Isogaze. Environment overrides remain fixed.
 Binary legacy VTK includes big-endian unstructured grids and polygonal
 datasets from versions 4.2 and 5.1.
 

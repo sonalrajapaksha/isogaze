@@ -138,6 +138,7 @@ impl RenderSnapshot {
             opacity,
             line_width,
             layer,
+            rough_radius: None,
             cancellation: None,
         };
         let mut mesh = request.build();

@@ -71,20 +71,36 @@ impl Budget {
     }
 
     pub fn try_reserve(&self, amount: Resources) -> Result<Lease, ResourceError> {
+        self.try_reserve_with_headroom(amount, || (None, None))
+            .map_err(|(error, _)| error)
+    }
+
+    pub(crate) fn try_reserve_with_headroom(
+        &self,
+        amount: Resources,
+        headroom: impl FnOnce() -> (Option<u64>, Option<u64>),
+    ) -> Result<Lease, (ResourceError, BudgetSnapshot)> {
         let mut account = self.0.lock().unwrap();
+        let (memory, shared) = headroom();
+        if let Some(memory) = memory {
+            account.limit.memory = account.used.memory.saturating_add(memory);
+        }
+        if let Some(shared) = shared {
+            account.limit.shared = account.used.shared.saturating_add(shared);
+        }
         if amount.memory > account.limit.memory
             || amount.disk > account.limit.disk
             || amount.shared > account.limit.shared
         {
             account.refusals = account.refusals.saturating_add(1);
-            return Err(ResourceError::TooLarge);
+            return Err((ResourceError::TooLarge, account.snapshot()));
         }
         if amount.memory > account.limit.memory - account.used.memory
             || amount.disk > account.limit.disk - account.used.disk
             || amount.shared > account.limit.shared - account.used.shared
         {
             account.refusals = account.refusals.saturating_add(1);
-            return Err(ResourceError::Busy);
+            return Err((ResourceError::Busy, account.snapshot()));
         }
         account.used.memory += amount.memory;
         account.used.disk += amount.disk;
@@ -121,13 +137,18 @@ impl Budget {
     }
 
     pub fn snapshot(&self) -> BudgetSnapshot {
-        let a = self.0.lock().unwrap();
+        self.0.lock().unwrap().snapshot()
+    }
+}
+
+impl Account {
+    fn snapshot(&self) -> BudgetSnapshot {
         BudgetSnapshot {
-            limit: a.limit,
-            used: a.used,
-            peak_used: a.peak_used,
-            active_leases: a.active_leases,
-            refusals: a.refusals,
+            limit: self.limit,
+            used: self.used,
+            peak_used: self.peak_used,
+            active_leases: self.active_leases,
+            refusals: self.refusals,
         }
     }
 }
@@ -382,6 +403,7 @@ fn sysctl_u64(name_nul: &[u8]) -> std::io::Result<u64> {
 
 #[cfg(target_os = "macos")]
 fn macos_available_memory_bytes(page_size: u64) -> Option<u64> {
+    static HOST: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     #[repr(C)]
     #[derive(Default)]
     struct VmStatistics64 {
@@ -424,7 +446,7 @@ fn macos_available_memory_bytes(page_size: u64) -> Option<u64> {
     let mut count = (std::mem::size_of::<VmStatistics64>() / std::mem::size_of::<i32>()) as u32;
     let kr = unsafe {
         host_statistics64(
-            mach_host_self(),
+            *HOST.get_or_init(|| mach_host_self()),
             HOST_VM_INFO64,
             (&mut stats as *mut VmStatistics64).cast(),
             &mut count,
