@@ -1022,7 +1022,7 @@ mod tests {
     use std::{
         fs,
         os::unix::fs::symlink,
-        sync::atomic::{AtomicBool, AtomicU64, Ordering},
+        sync::atomic::{AtomicBool, Ordering},
     };
 
     #[test]
