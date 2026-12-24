@@ -1,0 +1,20 @@
+{
+  "without_history": {
+    "event": "solve_estimate",
+    "expected_memory_bytes": null,
+    "expected_wall_ms": null,
+    "reason": "No comparable measurement for this case, engine and resource grant"
+  },
+  "with_history": {
+    "event": "solve_estimate",
+    "expected_memory_bytes": 21553152,
+    "expected_wall_ms": 4535,
+    "reason": "Previous matching run on this operating system"
+  },
+  "measured_second_run": {
+    "solver_wall_ms": 422,
+    "connector_wall_ms": 1470,
+    "solver_peak_memory_bytes": 21192704,
+    "observed_staging_peak_bytes": 190304
+  }
+}

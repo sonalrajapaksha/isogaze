@@ -1,0 +1,77 @@
+{
+  "version": 3,
+  "intent": "Check the temperature rise from a uniform imposed heat flux.",
+  "materials": [
+    {
+      "name": "material",
+      "thermal": {
+        "conductivity_w_m_k": 40.0
+      },
+      "origin": {
+        "valid": {
+          "temperature_k": [
+            275,
+            450
+          ]
+        }
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "solid",
+      "regions": [
+        "solid"
+      ],
+      "material": "material"
+    }
+  ],
+  "steps": [
+    {
+      "name": "heat",
+      "analysis": "steady_heat",
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "heat_flux",
+          "heat_flux_w_m2": -15000
+        },
+        {
+          "region": "x_max",
+          "condition": "temperature",
+          "temperature_k": 300.0
+        },
+        {
+          "region": "y_min",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "y_max",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "z_min",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "z_max",
+          "condition": "adiabatic"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "primary",
+      "quantity": "temperature",
+      "relative_accuracy": 0.005,
+      "expected": {
+        "value": 330.0,
+        "relative_tolerance": 0.005,
+        "source": "Analytic solution in this case's README"
+      },
+      "region": "x_min",
+      "statistic": "mean"
+    }
+  ]
+}

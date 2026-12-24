@@ -284,7 +284,12 @@ impl Docker {
         let platform = platform(solver);
         let checkpoint =
             Checkpoint::prepare(continuation, solver, platform, &staging, limits, &script)?;
-        report(crate::solve_estimate(case, limits, None));
+        report(crate::solve_estimate(
+            case,
+            limits,
+            None,
+            engine.map(|engine| &engine.digest),
+        ));
         let run = match route {
             SolveRoute::Native(engine) => {
                 engine.run(solver, &staging, limits, started, cancellation, report)
