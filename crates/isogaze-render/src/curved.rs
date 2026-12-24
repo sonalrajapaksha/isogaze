@@ -207,7 +207,7 @@ pub(crate) fn outline(dataset: &Dataset, crease_degrees: f64) -> Vec<[[f64; 3]; 
             .iter()
             .map(|&node| dataset.points[node as usize])
             .collect();
-        let Some(pattern) = Pattern::of_face(Element::face_type(local), level) else {
+        let Some(pattern) = Pattern::of_face(Element::face_type(local.len()), level) else {
             continue;
         };
         for side in &pattern.sides {

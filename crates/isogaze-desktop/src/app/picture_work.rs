@@ -743,7 +743,7 @@ mod tests {
     }
 
     fn show(app: &mut DesktopApp, dataset: Dataset, budgets: &Arc<ProductBudgets>) {
-        app.jobs = JobManager::with_budgets(16, Ok(Arc::clone(budgets)));
+        app.jobs = JobManager::with_budgets(16, Ok(Arc::clone(budgets))).unwrap();
         let admission = budgets
             .admit_estimate(SourceEstimate::from_dataset(&dataset), 1, "the model")
             .unwrap();
@@ -786,7 +786,8 @@ mod tests {
                 disk: 0,
                 shared: 100,
             }))),
-        );
+        )
+        .unwrap();
         app.active_admission = None;
         app.rebuild_render_snapshot();
         app.wait_for_the_picture();
@@ -866,7 +867,8 @@ mod tests {
                     disk: 0,
                     shared: limits.gpu_budget_bytes,
                 }))),
-            );
+            )
+            .unwrap();
             assert!(app.load_source(path, Duration::ZERO, None));
             wait_desktop_idle(&mut app, 60);
             assert_eq!(app.picture_work.state(), None, "{is_shell}");

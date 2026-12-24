@@ -135,7 +135,11 @@ fn a_curved_cell_is_a_closed_surface_with_its_true_volume_at_every_size() {
             let share = enclosed(&snapshot) / drawn;
             assert!((share - 1.0).abs() < 1e-5, "{kind} {scale} {share}");
             let gain = (drawn - coarse) / (fine - drawn);
-            assert!((3.5..4.5).contains(&gain), "{kind} {scale} {gain}");
+            let is_exact = (fine - drawn).abs() < 1e-9 * drawn;
+            assert!(
+                is_exact || (3.5..4.5).contains(&gain),
+                "{kind} {scale} {gain}"
+            );
         }
     }
 }

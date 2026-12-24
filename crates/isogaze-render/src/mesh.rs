@@ -191,7 +191,7 @@ impl MeshRequest<'_> {
                     let local = shape[face.face as usize];
                     if shape::is_quadratic(kind) {
                         let nodes: Vec<u64> = local.iter().map(|&at| corners[at]).collect();
-                        let pattern = Pattern::of_face(Element::face_type(local), level);
+                        let pattern = Pattern::of_face(Element::face_type(local.len()), level);
                         for side in
                             self.add_curved_face(&mut mesh, &mut used, &nodes, pattern, cell)
                         {

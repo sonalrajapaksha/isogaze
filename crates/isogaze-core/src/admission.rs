@@ -106,6 +106,21 @@ pub struct SourceAdmission {
 }
 
 impl SourceAdmission {
+    pub fn finish_reading<'a>(&mut self, datasets: impl IntoIterator<Item = &'a Dataset>) {
+        let mut left: u64 = datasets
+            .into_iter()
+            .map(crate::graph_memory::dataset_bytes)
+            .fold(0, u64::saturating_add);
+        let mut kept = 0;
+        for lease in &mut self._leases {
+            lease.shrink_memory(left);
+            let memory = lease.amount().memory;
+            left -= memory;
+            kept += memory;
+        }
+        self.reserved.memory = kept;
+    }
+
     pub fn extend(
         &mut self,
         budgets: &ProductBudgets,

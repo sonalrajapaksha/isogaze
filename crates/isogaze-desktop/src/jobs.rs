@@ -1085,13 +1085,19 @@ fn load_imported(
         return;
     }
     match opened {
-        Ok((source, admission)) => {
+        Ok((source, mut admission)) => {
             let dataset = source
                 .frame_dataset(0)
                 .expect("validated source has a first frame");
             let default_project =
                 default_project_for_source(&source, path.with_extension("isogaze.json"));
             let time_series = source.series().cloned().map(Arc::new);
+            match &time_series {
+                Some(series) => {
+                    admission.finish_reading(series.frames.iter().map(|frame| &*frame.dataset));
+                }
+                None => admission.finish_reading([&*dataset]),
+            }
             events.send(JobEvent::CatalogDiscovered {
                 job_id,
                 path: path.to_path_buf(),
@@ -1279,7 +1285,7 @@ fn handle_command(
                         SourceKind::VtuAscii => vtu_admission.expect("VTU source was sized"),
                         _ => budgets.admit_pvd_series(&path),
                     };
-                    let admission = match admitted {
+                    let mut admission = match admitted {
                         Ok(admission) => admission,
                         Err(error) => {
                             event_tx.send(JobEvent::Failed {
@@ -1335,6 +1341,12 @@ fn handle_command(
                                 .frame_dataset(0)
                                 .expect("validated OpenedSource always has frame 0");
                             let time_series = opened.series().cloned().map(Arc::new);
+                            match &time_series {
+                                Some(series) => admission.finish_reading(
+                                    series.frames.iter().map(|frame| &*frame.dataset),
+                                ),
+                                None => admission.finish_reading([&*dataset]),
+                            }
                             let default_project = default_project_for_source(
                                 &opened,
                                 path.with_file_name("isogaze-desktop-preview.isogaze.json"),
@@ -1417,13 +1429,14 @@ fn handle_command(
                         .and_then(|_reading| {
                             let view = read_solver_view(&path, &cancellation)
                                 .map_err(|error| error.to_string())?;
-                            let admission = budgets
+                            let mut admission = budgets
                                 .admit_estimate(
                                     SourceEstimate::from_dataset(&view.dataset),
                                     1,
                                     &what,
                                 )
                                 .map_err(|error| error.to_string())?;
+                            admission.finish_reading([&view.dataset]);
                             Ok((view, admission))
                         });
                     if cancellation.is_cancelled() {

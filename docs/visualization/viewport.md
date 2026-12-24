@@ -25,7 +25,9 @@ A solid mesh is drawn as its outer faces only. A face that two cells share is ne
 The window never builds a picture itself. `app/picture_work.rs` gives each request to one worker thread, which builds the picture, copies it to the graphics card in parts of 8 MB and hands it over complete. Until then the old picture stays, and its camera fit, picks, markers and overlays stay with it. The view says **Preparing 5.0 million cells** after 300 ms.
 
 - Only the newest request waits. A running build stops when the model or its results changed, or when it has run for 400 ms. A shorter build finishes, so that a slider still shows steps on the way.
-- The worker reserves the memory of the new picture, in main memory and on the graphics card, while the old one still holds its own. If there is too little, the old picture stays and the view gives the reason.
+- When a file is read, its memory reservation shrinks from the estimate for reading to the true size of the data. Opening also reserves a share for the picture, so the first picture uses this share before it asks for more.
+- The worker reserves what a picture needs beyond that share, in main memory and on the graphics card. If the old and the new picture do not fit together, the old one is released first, its last image stays on the screen, and the view says that it is preparing. If the new one still does not fit, the view gives the reason and the amount that is missing.
+- The graphics card is also started by a worker, and the key results of a model with more than 100,000 points or cells are computed by one.
 - **Cancel** stops the build. The camera fit that belonged to it is kept for the next picture.
 - The bounds and field ranges in the panels are computed by the same worker, once for each dataset.
 
@@ -39,6 +41,8 @@ Faces of [quadratic cells](../science/curved-cells.md) are drawn as curved. Each
 - The lines show only the true edges of the cells, and they follow the curve. **Points** shows only true nodes.
 - A pick gives the source cell, the value in its middle, and the node nearest to the pointer on the screen. This can be a middle node, or a node on the far side of the cell.
 - A sampled volume finds the place inside the curved cell for each sample and uses the quadratic field there.
+
+To measure this in the real window, start `isogaze-desktop --audit-events --open <file>`. It then draws without a pause and prints each gap between frames of 50 ms or more (`[HOLD]`), and the time at which the picture appears or is refused (`[PICTURE]`).
 
 The decision, its limits and measured frame times are in [ADR 0007](../architecture/decisions/0007-gpu-rendering.md).
 

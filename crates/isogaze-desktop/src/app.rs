@@ -63,6 +63,7 @@ mod dialogs;
 mod filter_chain;
 mod filter_forms;
 mod flow_view;
+mod hold_audit;
 mod inside;
 mod inspector;
 mod key_answers;
@@ -343,6 +344,7 @@ pub struct DesktopApp {
     frame_times_ms: Vec<f64>,
     smoke_mode: bool,
     audit_events: bool,
+    hold_audit: Option<hold_audit::HoldAudit>,
     smoke_step: usize,
     smoke_step_started: Instant,
     smoke_log: Vec<String>,
@@ -524,6 +526,7 @@ impl DesktopApp {
             frame_times_ms: Vec::new(),
             smoke_mode: config.smoke_mode,
             audit_events: config.audit_events,
+            hold_audit: config.audit_events.then(hold_audit::HoldAudit::new),
             smoke_step: 0,
             smoke_step_started: Instant::now(),
             smoke_log: Vec::new(),
@@ -2560,6 +2563,7 @@ impl eframe::App for DesktopApp {
         self.receive_graphics_card();
         self.poll_job_events();
         self.receive_picture();
+        self.audit_holds(&ctx);
         self.settle_volume();
         self.settle_picture();
         self.ui_picture_export(&ctx);
