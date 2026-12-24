@@ -376,7 +376,7 @@ mod tests {
         let path = r"C:\Flows & strains\Écoulement-日本語\Résultat 'final'.vtu";
         let output = format!("{path}\r\n");
         assert!(
-            matches!(windows_picker_path(output.as_bytes()), NativeOpenResult::Selected(found) if found == PathBuf::from(path))
+            matches!(windows_picker_path(output.as_bytes()), NativeOpenResult::Selected(found) if found.as_path() == Path::new(path))
         );
         assert!(matches!(
             windows_picker_path(b""),
