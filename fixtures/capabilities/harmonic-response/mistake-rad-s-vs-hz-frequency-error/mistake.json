@@ -1,4 +1,4 @@
 {
-  "mistake": "Excitation frequency supplied in rad/s instead of Hz (shifted by 2*pi).",
-  "flagged_by": "fea.reference-comparison"
+  "mistake": "Harmonic step without preceding frequency step must be refused.",
+  "flagged_by": "refusal"
 }

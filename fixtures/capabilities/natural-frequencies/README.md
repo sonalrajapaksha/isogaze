@@ -31,7 +31,7 @@ Refine the characteristic element size $h$ across at least three structured leve
 | `simply-supported-aluminum-beam` | Rectangular beam | Al 6061-T6 | mm-MPa-tonne | Bending 1, 2 |
 | `clamped-free-titanium-beam` | Rectangular cantilever | Ti-6Al-4V | SI (m, Pa, kg/m³) | Bending 1, 2 |
 | `simply-supported-brass-square-plate` | Square thin plate | Cartridge brass | SI (m, Pa, kg/m³) | Flexural (1,1), (1,2) |
-| `free-free-copper-bar-torsional` | Circular shaft | Copper C11000 | US customary -> SI | Torsional 1, 2 |
+| `free-free-copper-bar-axial` | Square bar | Copper C11000 | US customary -> SI | Axial 1, 2 |
 
 ## Declared kind
 

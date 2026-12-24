@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/tip_axial_displacement_amplitude/value",
+    "unit": "m",
+    "value": 5.79519e-05,
+    "relative_tolerance": 0.02,
+    "source": "Exact 1D axial bar modal harmonic response",
+    "set": "known"
+  }
+]

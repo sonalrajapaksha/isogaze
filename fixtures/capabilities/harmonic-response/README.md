@@ -24,11 +24,11 @@ Refine mesh ($h_0, h_0/2, h_0/4$) and for modal-superposition harmonic analysis 
 
 | Case | Shape | Material / System | Unit system | Quantities |
 | --- | --- | --- | --- | --- |
-| `sdof-mass-spring-damper-steel-rod` | SDOF mass-spring-damper | Steel spring | SI (m, N, Hz) | Amplitude & phase at $r=0.5, 1.0$ |
-| `axial-bar-harmonic-tip-force-aluminum` | Fixed-free bar | Al 6061-T6 ($\eta=0.04$) | SI (m, Pa, N, Hz) | Tip amplitude & phase at $800\text{ Hz}$ |
-| `simply-supported-steel-beam-midspan-harmonic` | Simply supported beam | Steel ($\zeta=0.02$) | mm-MPa-N-Hz | Midspan amplitude at $0.8 f_1$ & $f_1$ |
-| `cantilever-titanium-beam-base-excitation` | Cantilever beam | Ti-6Al-4V ($\zeta=0.03$) | SI (m, Pa, Hz) | Resonant relative tip amplitude |
-| `two-dof-coupled-oscillator-antiresonance` | 2-DOF vibration absorber | Tuned mass damper | SI (m, N, Hz) | Main mass & absorber amplitudes |
+| `axial-bar-harmonic-steel-resonant` | Fixed-free bar | Structural steel ($\zeta=0.02$) | SI (m, Pa, N, Hz) | Resonant tip amplitude |
+| `axial-bar-harmonic-tip-force-aluminum` | Fixed-free bar | Al 6061-T6 ($\zeta=0.02$) | SI (m, Pa, N, Hz) | Tip amplitude at $800\text{ Hz}$ |
+| `cantilever-steel-beam-harmonic-subres` | Cantilever beam | Steel ($\zeta=0.02$) | mm-MPa-N-Hz | Sub-resonant tip amplitude at $0.8 f_1$ |
+| `cantilever-titanium-beam-harmonic-resonant` | Cantilever beam | Ti-6Al-4V ($\zeta=0.03$) | SI (m, Pa, N, Hz) | Resonant tip amplitude |
+| `axial-bar-harmonic-brass-offres` | Fixed-free bar | Cartridge brass ($\zeta=0.025$) | SI (m, Pa, N, Hz) | Off-resonant tip amplitude at $600\text{ Hz}$ |
 
 ## Declared kind
 

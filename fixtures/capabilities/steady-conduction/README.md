@@ -29,8 +29,8 @@ Refine characteristic element size $h$ across three levels ($h_0, h_0/2, h_0/4$)
 | `composite-wall-series` | Two-layer slab | Steel + insulation | SI (m, W, K) | Heat flux, interface $T$ |
 | `hollow-cylinder-radial` | Thick pipe | Copper | mm, W, K | Total heat rate, mid-radius $T$ |
 | `slab-uniform-heat-generation` | Planar wall | Al 6061 | SI (m, W, K) | Max $T$, surface heat flux |
-| `hollow-sphere-convection` | Hollow sphere | Alumina ceramic | SI (m, W, K) | Heat rate, outer $T$ |
-| `rectangular-plate-laplace-2d` | 2D rectangle | Titanium | SI (m, W, K) | Center $T$, top heat rate per thickness |
+| `hollow-cylinder-convection` | Hollow cylinder | Alumina ceramic | SI (m, W, K) | Heat rate, outer $T$ |
+| `convective-fin-titanium` | Rectangular fin | Titanium | SI (m, W, K) | Tip $T$, base heat rate |
 
 ## Declared kind
 
