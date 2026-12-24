@@ -1,0 +1,31 @@
+{
+  "fixture_bytes": 314573190,
+  "cpu_burners": 2,
+  "instrument": "phase04_native_instrument, debug",
+  "trials": [
+    {
+      "launch": "unbundled",
+      "result": [
+        "no window"
+      ],
+      "status": 2
+    },
+    {
+      "launch": "bundled",
+      "result": [
+        "learned,idle=false,reading=false,states=2",
+        "could not observe an active read state"
+      ],
+      "status": 3
+    },
+    {
+      "launch": "bundled with updated coordinates",
+      "result": [
+        "learned,idle=true,reading=false,states=3",
+        "could not observe an active read state"
+      ],
+      "status": 3
+    }
+  ],
+  "acknowledgements_measured": 0
+}
