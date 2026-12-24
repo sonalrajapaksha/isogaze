@@ -21,6 +21,7 @@ const HEXAHEDRON_FACES: [&[usize]; 6] = [
 #[derive(Debug, Clone)]
 pub(crate) enum Elements {
     Hexahedra(Vec<[usize; 8]>),
+    QuadraticHexahedra(Vec<[usize; 20]>),
     QuadraticTetrahedra(Vec<[usize; 10]>),
 }
 
@@ -28,6 +29,7 @@ impl Elements {
     pub(crate) fn len(&self) -> usize {
         match self {
             Self::Hexahedra(cells) => cells.len(),
+            Self::QuadraticHexahedra(cells) => cells.len(),
             Self::QuadraticTetrahedra(cells) => cells.len(),
         }
     }
@@ -35,13 +37,14 @@ impl Elements {
     pub(crate) fn iter(&self) -> Box<dyn Iterator<Item = &[usize]> + '_> {
         match self {
             Self::Hexahedra(cells) => Box::new(cells.iter().map(|cell| cell.as_slice())),
+            Self::QuadraticHexahedra(cells) => Box::new(cells.iter().map(|cell| cell.as_slice())),
             Self::QuadraticTetrahedra(cells) => Box::new(cells.iter().map(|cell| cell.as_slice())),
         }
     }
 
     fn corner_faces(&self) -> &'static [&'static [usize]] {
         match self {
-            Self::Hexahedra(_) => &HEXAHEDRON_FACES,
+            Self::Hexahedra(_) | Self::QuadraticHexahedra(_) => &HEXAHEDRON_FACES,
             Self::QuadraticTetrahedra(_) => &TETRAHEDRON_FACES,
         }
     }
@@ -81,7 +84,7 @@ pub(crate) struct SolidSetup {
 
 const STRUCTURED_FACE_NODES: usize = 9;
 
-fn cantilever_deflection(force: f64, length: f64, modulus: f64, width: f64, height: f64) -> f64 {
+pub(crate) fn cantilever_deflection(force: f64, length: f64, modulus: f64, width: f64, height: f64) -> f64 {
     force * length.powi(3) / (3. * modulus * (width * height.powi(3) / 12.))
 }
 
@@ -314,7 +317,7 @@ impl SolidSetup {
     }
 }
 
-fn extent(points: &[Vector]) -> f64 {
+pub(crate) fn extent(points: &[Vector]) -> f64 {
     (0..3)
         .map(|axis| {
             let (low, high) = points
@@ -375,7 +378,7 @@ impl Body {
     }
 }
 
-fn require_supported_bodies(
+pub(crate) fn require_supported_bodies(
     points: &[Vector],
     elements: &Elements,
     supports: &[Support],

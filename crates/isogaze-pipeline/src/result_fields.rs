@@ -193,6 +193,11 @@ fn flow_density(case: &CaseDocument) -> Option<f64> {
             Problem::LaminarPipeFlow(flow) => Some(flow.fluid.density_kg_m3),
             Problem::LinearStaticCantilever(_) => None,
         },
+        CaseDocument::General(case) => case
+            .capability()
+            .is_flow()
+            .then(|| case.material_of(&case.bodies()[0]).density_kg_m3)
+            .flatten(),
     }
 }
 
@@ -221,22 +226,28 @@ fn flow_fields(solved: &Dataset, density: f64) -> Result<Vec<Field>, SolveError>
 }
 
 fn solid_fields(solved: &Dataset) -> Result<Vec<Field>, SolveError> {
-    let displacement = values(solved, Association::Point, "displacement_m", 3)?;
-    let stress = values(solved, Association::Point, "stress_pa", 6)?;
-    let mut fields = vec![
-        field(
-            "von_mises_stress_pa",
-            Association::Point,
-            1,
-            stress.chunks_exact(6).map(von_mises).collect(),
-        ),
-        field(
-            "displacement_magnitude_m",
-            Association::Point,
-            1,
-            magnitudes(&displacement),
-        ),
-    ];
+    let mut fields = Vec::new();
+    for source in solved.fields.iter() {
+        if source.association != Association::Point {
+            continue;
+        }
+        let (name, derive): (String, fn(&[f64]) -> Vec<f64>) = if source.components == 6
+            && let Some(stem) = source.name.strip_suffix("stress_pa")
+        {
+            (format!("{stem}von_mises_stress_pa"), |stress| {
+                stress.chunks_exact(6).map(von_mises).collect()
+            })
+        } else if source.components == 3
+            && let Some(stem) = source.name.strip_suffix("displacement_m")
+        {
+            (format!("{stem}displacement_magnitude_m"), magnitudes)
+        } else {
+            continue;
+        };
+        let values = values(solved, Association::Point, &source.name, source.components)?;
+        fields.push(field(&name, Association::Point, 1, derive(&values)));
+    }
+    fields.sort_by_key(|field| !field.name.ends_with("von_mises_stress_pa"));
     fields.extend(solved.fields.iter().cloned());
     Ok(fields)
 }

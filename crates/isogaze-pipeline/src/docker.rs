@@ -224,10 +224,19 @@ impl Docker {
                 let sources = ResultSources::calculix(&work)?;
                 (dataset.into(), evidence, sources, Some(residual))
             }
+            Setup::General(connector) => {
+                let result = connector.read(&work, &log, generation)?;
+                (
+                    result.dataset,
+                    crate::Evidence::General(result.evidence),
+                    result.sources,
+                    None,
+                )
+            }
         };
         let interior_pressure_drop = match &case.setup {
             Setup::Flow(setup) => behind_uniform_inlet(setup, &dataset, &evidence),
-            Setup::Solid(_) => None,
+            Setup::Solid(_) | Setup::General(_) => None,
         };
         let mut parser = ProgressParser::default();
         let progress = log.lines().filter_map(|line| parser.line(line)).collect();

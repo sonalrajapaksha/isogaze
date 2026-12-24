@@ -58,6 +58,27 @@ pub enum CaseError {
         condition: &'static str,
         found: usize,
     },
+    #[error("{field} refers to {name}, which the case does not define")]
+    UnknownName { field: String, name: String },
+    #[error("two {kind} are named {name}, ignoring letter case")]
+    DuplicateName { kind: &'static str, name: String },
+    #[error("material {material} needs {property} for the analysis {analysis}")]
+    MissingProperty {
+        material: String,
+        property: &'static str,
+        analysis: &'static str,
+    },
+    #[error(
+        "the mesh has no point at {point_m:?} m, the nearest one is at {nearest_m:?} m. Place a mesh point there or ask for a value on a region"
+    )]
+    NoMeshPoint {
+        point_m: [f64; 3],
+        nearest_m: [f64; 3],
+    },
+    #[error("{0} is not supported")]
+    UnsupportedAnalysis(String),
+    #[error("{step} cannot run: {detail}")]
+    InvalidStep { step: String, detail: String },
     #[error("the constraints allow rigid body motion: {detail}")]
     UnderConstrained { detail: String },
     #[error("region {region} cannot carry its condition: {detail}")]

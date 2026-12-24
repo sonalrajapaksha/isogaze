@@ -1,0 +1,170 @@
+use crate::{
+    CaseError, GeneralCase, MeshQuality, calculix,
+    general::{Condition, ConditionKind, Material, Step, Target},
+    geometry::*,
+    solid::{Support, extent, require_supported_bodies},
+    solid_mesh::{SolidMesh, SolidSurface},
+    verification::element_limits,
+};
+use isogaze_verify::{FeaMeshLimits, FeaMeshQuality, MeshFailure};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone)]
+pub(crate) struct ModelBody {
+    pub(crate) material: Material,
+    pub(crate) elements: Vec<usize>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct SolidModel {
+    pub(crate) case: GeneralCase,
+    pub(crate) mesh: SolidMesh,
+    pub(crate) bodies: Vec<ModelBody>,
+}
+
+pub(crate) struct PressedSurface<'a> {
+    pub(crate) surface: &'a SolidSurface,
+    pub(crate) pressure_pa: f64,
+}
+
+impl SolidModel {
+    pub(crate) fn new(case: &GeneralCase, mesh: SolidMesh) -> Self {
+        let bodies = case
+            .bodies()
+            .iter()
+            .map(|body| ModelBody {
+                material: case.material_of(body).clone(),
+                elements: mesh
+                    .volumes
+                    .iter()
+                    .filter(|(name, _)| body.regions.contains(name))
+                    .flat_map(|(_, elements)| elements.iter().copied())
+                    .collect(),
+            })
+            .collect();
+        Self {
+            case: case.clone(),
+            mesh,
+            bodies,
+        }
+    }
+
+    pub(crate) fn on_surfaces<'a>(
+        &'a self,
+        step: &'a Step,
+    ) -> impl Iterator<Item = (&'a SolidSurface, &'a Condition)> {
+        step.conditions
+            .iter()
+            .filter_map(|condition| match &condition.target {
+                Target::Region(name) => Some((
+                    self.mesh
+                        .surface(name)
+                        .expect("the regions of a connected case are in the mesh"),
+                    condition,
+                )),
+                Target::Body(_) => None,
+            })
+    }
+
+    pub(crate) fn supports(&self, step: &Step) -> Vec<Support> {
+        self.on_surfaces(step)
+            .filter_map(|(surface, condition)| match condition.kind {
+                ConditionKind::Fixed { axes } => Some(Support {
+                    name: surface.name.to_string(),
+                    nodes: surface.measure.nodes.iter().copied().collect(),
+                    axes,
+                }),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub(crate) fn held(&self, step: &Step) -> Vec<Support> {
+        let mut held = self.supports(step);
+        held.extend(
+            self.on_surfaces(step)
+                .filter_map(|(surface, condition)| match condition.kind {
+                    ConditionKind::Displacement { displacement_m } => Some(Support {
+                        name: surface.name.to_string(),
+                        nodes: surface.measure.nodes.iter().copied().collect(),
+                        axes: displacement_m.map(|value| value.is_some()),
+                    }),
+                    _ => None,
+                }),
+        );
+        held
+    }
+
+    pub(crate) fn require_held_bodies(&self, step: &Step) -> Result<(), CaseError> {
+        require_supported_bodies(&self.mesh.points, &self.mesh.elements, &self.held(step))
+    }
+
+    pub(crate) fn held_axes(&self, step: &Step) -> BTreeMap<usize, [bool; 3]> {
+        let mut nodes = BTreeMap::new();
+        for support in self.held(step) {
+            for node in support.nodes {
+                let held = nodes.entry(node).or_insert([false; 3]);
+                *held = std::array::from_fn(|axis| held[axis] || support.axes[axis]);
+            }
+        }
+        nodes
+    }
+
+    pub(crate) fn nodal_forces(&self, step: &Step) -> BTreeMap<usize, Vector> {
+        let mut forces: BTreeMap<usize, Vector> = BTreeMap::new();
+        for (surface, condition) in self.on_surfaces(step) {
+            if let ConditionKind::SurfaceForce { force_n } = condition.kind {
+                for (&node, &share) in &surface.measure.node_share {
+                    let total = forces.entry(node).or_default();
+                    *total = add(*total, scale(force_n, share));
+                }
+            }
+        }
+        forces
+    }
+
+    pub(crate) fn pressures<'a>(&'a self, step: &'a Step) -> Vec<PressedSurface<'a>> {
+        self.on_surfaces(step)
+            .filter_map(|(surface, condition)| match condition.kind {
+                ConditionKind::Pressure { pressure_pa } => Some(PressedSurface {
+                    surface,
+                    pressure_pa,
+                }),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub(crate) fn applied_loads(&self, step: &Step) -> BTreeMap<usize, Vector> {
+        let mut loads = self.nodal_forces(step);
+        for pressed in self.pressures(step) {
+            for (&node, &area) in &pressed.surface.measure.node_outward_area {
+                let total = loads.entry(node).or_default();
+                *total = add(*total, scale(area, -pressed.pressure_pa));
+            }
+        }
+        loads
+    }
+
+    pub(crate) fn extent_m(&self) -> f64 {
+        extent(&self.mesh.points)
+    }
+
+    pub(crate) fn quality(&self) -> Option<FeaMeshQuality> {
+        calculix::mesh_quality(&self.mesh.points, &self.mesh.elements)
+    }
+
+    pub(crate) fn mesh_quality(&self) -> Option<MeshQuality> {
+        self.quality().map(MeshQuality::Calculix)
+    }
+
+    pub(crate) fn mesh_limits(&self) -> FeaMeshLimits {
+        element_limits(&self.mesh.elements)
+    }
+
+    pub(crate) fn mesh_failures(&self) -> Vec<MeshFailure> {
+        self.quality()
+            .map(|quality| self.mesh_limits().failures(&quality))
+            .unwrap_or_default()
+    }
+}
