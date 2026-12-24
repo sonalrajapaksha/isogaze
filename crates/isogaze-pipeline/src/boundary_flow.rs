@@ -3,6 +3,14 @@ use isogaze_core::flow::{BoundaryFlow, FlowOpening, boundary_flow};
 use crate::{CaseDocument, Evidence, FlowCondition, Patch, Physics, Problem};
 
 pub(crate) fn for_result(case: &CaseDocument, evidence: &Evidence) -> Option<BoundaryFlow> {
+    if let (CaseDocument::General(document), Evidence::General(general)) = (case, evidence) {
+        let crate::general_evidence::AnalysisEvidence::Flow { patches, .. } = &general.details
+        else {
+            return None;
+        };
+        let flow = document.as_duct_flow().ok()?;
+        return duct_openings(&flow, patches);
+    }
     let Evidence::Pipe { patches, .. } = evidence else {
         return None;
     };
@@ -14,17 +22,28 @@ pub(crate) fn for_result(case: &CaseDocument, evidence: &Evidence) -> Option<Bou
             let Problem::LaminarPipeFlow(flow) = case.problem() else {
                 return None;
             };
-            let inlet = flow.boundaries.iter().find(|boundary| {
-                matches!(boundary.condition, FlowCondition::VelocityInlet { .. })
-            })?;
-            let outlet = flow.boundaries.iter().find(|boundary| {
-                matches!(boundary.condition, FlowCondition::PressureOutlet { .. })
-            })?;
-            (inlet.region.as_str(), outlet.region.as_str())
+            return duct_openings(flow, patches);
         }
-        _ => return None,
+        CaseDocument::Structured(_) | CaseDocument::General(_) => return None,
     };
     from_patches(patches, inlet, outlet)
+}
+
+fn duct_openings(flow: &crate::FlowCase, patches: &[Patch]) -> Option<BoundaryFlow> {
+    let mut inlets = flow
+        .boundaries
+        .iter()
+        .filter(|patch| matches!(patch.condition, FlowCondition::VelocityInlet { .. }));
+    let mut outlets = flow
+        .boundaries
+        .iter()
+        .filter(|patch| matches!(patch.condition, FlowCondition::PressureOutlet { .. }));
+    let inlet = inlets.next()?;
+    let outlet = outlets.next()?;
+    if inlets.next().is_some() || outlets.next().is_some() {
+        return None;
+    }
+    from_patches(patches, inlet.region.as_str(), outlet.region.as_str())
 }
 
 pub(crate) fn from_patches(patches: &[Patch], inlet: &str, outlet: &str) -> Option<BoundaryFlow> {

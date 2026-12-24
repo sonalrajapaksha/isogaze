@@ -1,0 +1,180 @@
+# General case model (version 3)
+
+[Connectors](connectors.md) · [Add an analysis](add-an-analysis.md) · [Capability registry](capabilities.md) · [Architecture](../product/full-platform/architecture.md#2-case-model-free-of-any-engine)
+
+A version 3 case describes physics in the words of an engineer. It names no engine, except in the optional `engine` settings. The types are in `crates/isogaze-pipeline/src/case/general/`.
+
+```json
+{
+  "version": 3,
+  "intent": "Find the lowest frequencies of a clamped beam.",
+  "materials": [
+    {"name": "steel", "density_kg_m3": 7850, "elastic": {"young_modulus_pa": 2.1e11, "poisson_ratio": 0.3}}
+  ],
+  "bodies": [{"name": "beam", "regions": ["beam"], "material": "steel"}],
+  "steps": [
+    {
+      "name": "modes",
+      "analysis": "frequency",
+      "modes": 4,
+      "conditions": [
+        {"region": "root", "condition": "fixed", "axes": ["x", "y", "z"]},
+        {"region": "sides", "condition": "free"}
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "first", "quantity": "natural_frequency", "mode": 1, "relative_accuracy": 0.02,
+      "expected": {"value": 32.8, "relative_tolerance": 0.02, "source": "Euler-Bernoulli beam"}
+    }
+  ]
+}
+```
+
+A document has at most 1 MiB and each list at most 4,096 entries, with at most 64 steps. An unknown field, a missing unit and a duplicate name are errors that name the field. The unit is the end of the field name, and all units are SI.
+
+## Parts
+
+| Part | Content |
+| --- | --- |
+| `intent` | What the analysis must decide, in one or two sentences. Required |
+| `materials` | `density_kg_m3`, `elastic`, `plastic`, `thermal`, `expansion`, `fluid`. An analysis that needs a missing property is refused. `origin` names the record that the values came from, with its valid range |
+| `bodies` | Volume regions of the mesh with a material. `initial_temperature_k` is for a transient heat step |
+| `interactions` | `bonded` joins two or more bodies that share the mesh at their common face. Bodies that no bond joins are refused, because contact is not supported yet |
+| `steps` | Run in order. Each step after the first one names the step before it in `after` and starts from its state |
+| `outputs` | Requested values with a wanted `relative_accuracy`. `expected` is a hand calculation, and the report compares the result with it |
+| `engine` | Optional settings: `calculix.equation_solver`, or `open_foam` with iterations, correctors and relaxation |
+
+Plastic curves hold true stress against plastic strain and start at zero plastic strain.
+
+## Steps and capabilities
+
+The steps and materials decide the capability. A sequence that is not in this table is refused.
+
+| Steps | Capability |
+| --- | --- |
+| One `static` step with `"displacement": "small"` | `linear-static-solid` |
+| `static` steps with `"displacement": "large"` | `large-displacement` |
+| `static` steps with a plastic material | `metal-plasticity` |
+| `frequency` | `natural-frequencies` |
+| `buckling` | `linear-buckling` |
+| `frequency`, then `harmonic` | `harmonic-response` |
+| `steady_heat` | `steady-conduction` |
+| `transient_heat` | `transient-conduction` |
+| `steady_heat` or `transient_heat`, then a small `static` step, or one `static` step with a `uniform_temperature` | `thermal-stress` |
+| `steady_flow` | `laminar-flow-general` |
+| `natural_convection` | `natural-convection` |
+
+## Conditions
+
+A condition acts on a boundary `region`, or on a `body` for `uniform_temperature` and `heat_source`. Every boundary region of the mesh needs a condition in at least one step, so a forgotten region is an error. A region can have several conditions if they do not contradict each other.
+
+| Step | Conditions |
+| --- | --- |
+| `static` | `fixed`, `displacement` (a number or `null` for each axis), `surface_force` (total force), `moment`, `pressure`, `uniform_temperature`, `free` |
+| `frequency` | `fixed`, `free`. `rigid_body_modes` says how many are expected, normally none |
+| `buckling` | `fixed`, `uniform_displacement`, `surface_force`, `moment`, `pressure`, `free` |
+| `harmonic` | `surface_force`, `moment`, `pressure`, `free`. The supports come from the frequency step |
+| `steady_heat`, `transient_heat` | `temperature`, `heat_flux` (into the body), `convection`, `heat_source`, `adiabatic`. In a transient step, `history` multiplies the value over time |
+| `steady_flow` | `velocity_inlet`, `pressure_outlet`, `no_slip_wall`, `slip_wall`, `moving_wall`, `rotating_wall` |
+| `natural_convection` | One wall condition and one heat condition for each region |
+
+`moment` with `vector_n_m` acts about the centroid of the face. It becomes a traction that grows linearly with the distance from the centroid, so its net force is zero and the face can still deform. For bending this is the exact stress distribution of beam theory, and for torsion it is exact on a round face.
+
+Steady flow accepts `{"region":"wall","moving_wall":{"velocity_m_s":[0.1,0,0]}}` or `{"region":"wall","rotating_wall":{"origin_m":[0,0,0],"axis":[0,0,1],"rad_s":2}}`. Wall motion must be tangent to each face. A closed volume can be driven by wall motion. With openings, give each inlet and outlet its own condition.
+
+Buckling steps refuse applied moments. To model a clamp that slides along the load axis, fix its transverse axes and give the same region `{"condition":"uniform_displacement","axes":["z"]}` for the free axis. The selected axes have equal displacement across all nodes of the region. One region can use this condition, and its tied degrees of freedom must be free of fixed conditions. The fixed supports must already restrain rigid-body motion.
+
+## Outputs
+
+`natural_frequency`, `buckling_factor`, `displacement`, `stress`, `plastic_strain`, `reaction_force`, `response_amplitude`, `resonance_frequency`, `temperature`, `heat_flow`, `volume_flow`, `pressure_drop`, `nusselt_number`.
+
+A value of a field is taken at a `point_m`, which must be a mesh point, or on a `region` with the statistic `mean`, `minimum` or `maximum`. A mesh point is required because a value between points would be an interpolation that the reader cannot see.
+
+The evidence holds each value under the name of its output, so a reference case addresses it as `outputs/tip_displacement/value`.
+
+A `heat_flow` output reports power into the domain by default. Set `direction` to `outward` for power leaving the domain. Set `per_area` to `true` for mean heat flux in W/m², or use `symmetry_copies` to scale integrated power to the number of identical sectors represented. A transient `heat_flow` can specify `time_s` at a saved increment. A symmetry multiplier does not change the mean flux.
+
+## Meshes
+
+A case takes one of these with `--mesh`:
+
+- a CalculiX mesh file with ten-node tetrahedra or an OpenFOAM `polyMesh` folder, as in version 2
+- a built mesh, a JSON file that needs no mesher
+
+```json
+{
+  "version": 1,
+  "block": {
+    "origin_m": [0, 0, 0], "size_m": [1, 0.04, 0.04],
+    "divisions": [20, 2], "layers": [{"name": "beam", "divisions": 2}],
+    "element": "hexahedron20",
+    "faces": {"x_min": "root", "x_max": "tip"}
+  }
+}
+```
+
+`divisions` counts the elements along x and y. Each layer along z is a volume region of its own, and all elements along z have the same height. A face without a name is free of any condition. `lines` names lines of mesh nodes inside a block, for a pinned support or a force on a line: `{"name": "start", "along": "y", "at": [0, 0.5]}` runs along y at the start of x and half of the height. `at` holds fractions of the other two sizes. A line can carry `fixed`, `displacement` and `surface_force`, but nothing that needs an area. `hexahedron8` uses incompatible modes, and `hexahedron20` uses reduced integration. `cylinder_sector` has `inner_radius_m`, `outer_radius_m`, `angle_deg` up to 180 and `length_m`, with `divisions` along the radius and the angle and the faces `inner`, `outer`, `start_angle`, `end_angle`, `bottom` and `top`. `solid_cylinder` is a round bar along z with `radius_m`, `length_m`, `core_divisions` across the core, a square with sides that bend slightly outwards so that no corner of an element opens too far, `rim_divisions` from the core to the surface and the faces `side`, `bottom` and `top`. `hollow_sphere` is a positive-octant (one-eighth) three-block cubed-sphere mesh with `inner_radius_m`, `outer_radius_m`, `angular_divisions`, radial `layers`, and faces `inner`, `outer`, `x_symmetry`, `y_symmetry` and `z_symmetry`. `pipe_wedge` is the axisymmetric pipe mesh of version 1.
+
+The built-in `annulus` uses `inner_radius_m`, `outer_radius_m`, `length_m` and `divisions` in radial, angular and axial order. Its `fluid` volume has `inner`, `outer`, `inlet` at z = 0 and `outlet` at z = length_m. The end region names also work with wall conditions.
+
+## Conversion
+
+`isogaze case convert old.json --out new.json` writes the version 3 form. A version 1 case also needs `--mesh-out`, because its mesh becomes a file. The reference formula becomes the `expected` value of an output. `crates/isogaze-pipeline/tests/general_case.rs` proves that the solver input is the same byte for byte.
+
+## Natural frequencies
+
+`modes` counts every mode from the lowest one, also free motions of the whole body. `rigid_body_modes` declares how many free motions are intended, and a different number fails the check. `covers_up_to_hz` states up to which frequency no mode may be missing. The step needs quadratic elements, because linear ones are too stiff in bending. A mode shape has no size, so the result shows each shape scaled to a largest movement of 1.
+
+The check `frequency.effective-mass` compares the moving mass of the solver with the mass that the mesh, the density and the supports give. For each axis, Isogaze integrates the mass that moves when all nodes that are free along it move together. It uses the same integration points as CalculiX, so the two values agree to the printed digits. The moving mass can be larger than the mass of the body when only a line of nodes is held, because a corner node of a quadratic element has a negative share of the mass. The difference may be 0.1 % of the mass of the body.
+
+## Balance of a static step
+
+The report adds up the loads and the reactions of every static step. `statics.force-balance` compares their forces, and `statics.moment-balance` their moments about the middle of the supports. The moments may differ by 1 %. A step whose forces are close to zero, such as a release, is measured against the largest force of all steps. `nonlinear.force-balance` and `nonlinear.moment-balance` do the same at the end of each nonlinear step, on the deformed shape for large displacement. Only the moment shows when a solver stops too early in a slender part, because the forces can balance there while the part is still far from equilibrium. A step that couples temperature with stress has no moment balance. A body that expands freely has no forces at all, so the check would only compare rounding errors.
+
+## Large displacement and plasticity
+
+`static` steps with `"displacement": "large"`, or with a `plastic` material, are solved in increments. `increments` sets the `first`, `smallest` and `largest` part of the load and the `limit` on their number. Without it they are 0.1, 0.0001, 0.2 and 200. `largest` is at most 0.5, because a single increment does not show whether the path matters. If the solver cannot reach the full load, the solve fails and there is no result. The solver accepts an increment when the remaining forces are below 0.01 % of the mean force. Its own default is 0.5 %, which is too loose for slender parts.
+
+- **Steps.** Each step lists all its conditions. A region that is not held again is released. The report checks the balance at the end of every step. The result file shows the end of the last one, and an output can name an earlier `step`.
+- **Release.** CalculiX removes a support at once. For a plastic material, Isogaze first moves the prescribed displacements back by 0.1 %. The material is then elastic again, and the solver starts the release with the elastic stiffness. Without this, the release does not converge. If the material yields again in the other direction during the release, the path matters. Use several steps with a displacement then.
+- **Direction of loads.** `surface_force` keeps its direction. `pressure` follows the surface.
+- **Moment with large displacement.** Refused. Isogaze wrote the moment as a pressure that turns with the face. For a slender strip bent to a quarter circle, CalculiX then either stopped or accepted a state in which the support carried less than half of the moment. A stricter tolerance or a rigid end face needed more than 90 seconds.
+- **Single rows of elements.** A row of quadratic hexahedra with one element across its section is refused in these steps. With reduced integration, such a row can deform without resistance and does not converge. With full integration, it converged to a deflection that was up to 6 % too small in the reference cases. Use at least two elements across the section in one direction.
+- **Hardening curve.** The stress must not fall along the curve, so softening is refused. Beyond its last point the solver keeps the stress constant. `plasticity.curve-range` fails when the strain gets there. A curve of one point means a constant yield stress and has no range.
+
+| Check | Fails when |
+| --- | --- |
+| `nonlinear.force-balance` | The loads on the deformed shape and the reactions differ by more than 0.5 % of the largest force, at the end of any step |
+| `nonlinear.moment-balance` | The moments of the loads and of the reactions about the middle of the supports differ by more than 1 %. In a very slender part, the solver can accept a state that is not in equilibrium |
+| `nonlinear.element-distortion` | The deformed elements break the limits of the mesh check |
+| `nonlinear.mesh-resolution` | The middle of an element edge moves more than 3 % of the edge length away from the line between its ends |
+| `large-displacement.small-strain` | The von Mises stress is above 2 % of Young's modulus, where a linear elastic law no longer holds |
+| `plasticity.curve-range` | The plastic strain passes the last point of the curve or the range of the material record |
+| `plasticity.small-theory` | With `"displacement": "small"`, the displacement is above 10 % of the size or the plastic strain above 5 % |
+
+There is no check of the energy balance yet.
+
+## Harmonic response
+
+A `frequency` step gives the modes and the supports, and the `harmonic` step adds up the response of the modes. `points` is the number of frequencies between each pair of neighbouring natural frequencies, with both included, so every resonance in the range is computed exactly. A `response_amplitude` with `frequency_hz` is computed at that frequency. Without it, it is the largest amplitude in the range. `resonance_frequency` is the computed frequency with the largest amplitude, so its accuracy depends on `points`.
+
+`"base_acceleration": {"vector_m_s2": [0, 0, 9.81]}` on the harmonic step shakes all supports together. The displacements are then relative to the supports.
+
+| Check | Fails when |
+| --- | --- |
+| `frequency.effective-mass` | The mass or the density is wrong, as for natural frequencies |
+| `harmonic.modes-cover-range` | The highest mode is below 1.5 times the highest frequency of the range |
+| `harmonic.missing-modes` | The part of the load that the computed modes miss is above 2 % of a requested response. A static step with the same load gives the exact sum of all modes at zero frequency. A response below a thousandth of the largest response of the body counts as that thousandth, because the direction hardly moves and its printed value is rounding noise |
+| `harmonic.mesh-resolution` | A mode that matters bends too much within one element |
+| `harmonic.damping-source` | Never fails. It warns when the case gives no source for the damping |
+| `harmonic.small-amplitude` | The amplitude is above 10 % of the size |
+
+Free motions, a phase as an output, and a different damping for each mode are not supported.
+
+## Limits
+
+- A `static` step for a linear body holds one load case.
+- Prestress in frequency and buckling steps, contact, shells and beams are not supported.
+- Steps with small and large displacement cannot be mixed.

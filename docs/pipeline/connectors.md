@@ -1,5 +1,7 @@
 # Solver, mesher and case setup connectors
 
+[Local engine store](engine-store.md) · [Capability registry](capabilities.md) · [Solve resources](solve-resources.md) · [Thermal analyses](thermal.md) · [Phase 12 flow connectors](phase12-flow.md)
+
 [Master §3.4–3.5](../../Master-Spec.md) · [ADR 0001](../architecture/decisions/0001-rust-core-and-isolated-adapters.md) · [Jobs](../runtime/jobs.md) · [Phase 04 VTK adapter](../data/phase-04-vtk-adapter.md)
 
 This spec covers SOL-01, SOL-02, MESH-01, CASE-01, GEO-01 and GEO-02. Isogaze drives external tools. It does not reimplement solvers, meshers or geometry kernels.
@@ -27,11 +29,11 @@ Connectors live in the `isogaze-pipeline` crate, one module per tool family. Eac
 | FEA solver, external mesh | CalculiX 2.23 | Small-displacement, isotropic linear static solids in C3D10 elements with one loaded face and one or more fixed faces | Same fields. The dataset keeps each C3D10 element as a quadratic tetrahedron with its ten nodes (VTK type 24) |
 | Mesher | gmsh 4.15.2 with OpenCASCADE 7.9.3 | Tetrahedral volume meshes from STEP or a subset of gmsh geometry. Four-node elements for OpenFOAM, C3D10 for CalculiX | Mesh with named regions, quality metrics, OpenFOAM and CalculiX exports |
 
-The [solver ADR](../architecture/decisions/0005-solver-versions-and-distribution.md) gives image digests, supported engine architectures and the Docker isolation policy. The reference runs used macOS arm64 with Docker Desktop. Windows builds expose the same interface and return `Unsupported` for execution while process-tree supervision is unavailable. Native solvers are outside the current support matrix.
+The [solver ADR](../architecture/decisions/0005-solver-versions-and-distribution.md) gives image digests, supported engine architectures and the Docker isolation policy. The reference runs used macOS arm64 with Docker Desktop. Windows builds expose the same interface and return `Unsupported` for execution while process-tree supervision is unavailable. The engine store records the platforms and cases checked with local builds.
 
 ## Case document
 
-A case document is JSON of at most 16 KiB. Its `version` selects the format. Version 1 builds its own structured mesh. Version 2 attaches materials and conditions to the named regions of an exported mesh.
+A case document is JSON of at most 1 MiB. Its `version` selects the format. Version 1 builds its own structured mesh. Version 2 attaches materials and conditions to the named regions of an exported mesh. Version 3 is the [general case model](case-model.md), which every new analysis uses. `isogaze case convert` turns version 1 and 2 into version 3 without a change of the solver input.
 
 ### Version 1
 
@@ -138,6 +140,8 @@ A version 2 mesh must meet the limits of the [mesh quality check](../science/ver
 
 `--out`, `destination` in MCP `solve_run` and the stored `solve` stage hold the mesh and fields under `dataset`. One file may have 64 MiB.
 
+Isogaze estimates the size of a solid result from the mesh and the number of stored fields, and refuses the solve before it starts when the file cannot hold it. The estimate counts 10 bytes for a value that CalculiX prints, 19 bytes for a value of a mode shape and 4 bytes for a held direction, which is exactly zero. A result of 5,376 points with 200 mode shapes took 62.8 MiB. For 43 stored results of static, harmonic, frequency, large displacement and plastic cases, the estimate was 84 % to 95 % of the real size. It stays below the real size so that a result that fits is not refused. A result up to about a fifth above the limit can therefore still be solved and then refused. No heat result was measured. Use larger cells or ask for fewer modes. A polyhedral flow result has its own estimate from the same limit.
+
 | `schema_version` | When | Mesh and values |
 | --- | --- | --- |
 | 1 | Version 1 pipes, swept flow meshes and beams | `dataset.cells` lists the VTK cells, and `fields` has one value for each point or cell |
@@ -223,7 +227,7 @@ OpenFOAM exports go to `constant/polyMesh` with one patch per boundary region an
 
 ### Limits
 
-A request is limited to 16 KiB, a STEP file to 16 MiB, a `.geo` file to 1 MiB and a request to 64 regions. The run has the same memory, staging and network policy as a solver. Hybrid meshes, boundary layers and local size control are not supported.
+A request is limited to 1 MiB, a STEP file to 16 MiB, a `.geo` file to 1 MiB and a request to 4,096 regions. The run has the same memory, staging and network policy as a solver. Hybrid meshes, boundary layers and local size control are not supported.
 
 ## Pipeline stages
 

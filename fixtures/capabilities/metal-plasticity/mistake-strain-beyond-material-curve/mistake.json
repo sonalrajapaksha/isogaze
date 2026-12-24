@@ -1,0 +1,4 @@
+{
+  "mistake": "Applied displacement drives equivalent plastic strain beyond the last point of the hardening curve.",
+  "flagged_by": "plasticity.curve-range"
+}

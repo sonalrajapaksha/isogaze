@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "outputs/plate_natural_frequency_mode_1_1/value",
+    "unit": "Hz",
+    "value": 86.575841,
+    "relative_tolerance": 0.02,
+    "source": "Exact Kirchhoff-Love Navier simply supported plate",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/plate_natural_frequency_mode_1_2/value",
+    "unit": "Hz",
+    "value": 216.439602,
+    "relative_tolerance": 0.02,
+    "source": "Exact Kirchhoff-Love Navier simply supported plate",
+    "set": "known"
+  }
+]

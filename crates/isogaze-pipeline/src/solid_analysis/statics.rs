@@ -1,0 +1,217 @@
+use super::result_size::StoredFields;
+use super::{
+    SolidModel, deck,
+    outputs::{stress_component, vector_component},
+    results,
+};
+use crate::solid_analysis::conditions::{self, Parameters};
+use crate::{
+    GeneralCase, MeshQuality, Solution, SolveError, Solver, calculix,
+    connector::{Connector, ConnectorResult},
+    general::Quantity,
+    general_evidence::{AnalysisEvidence, GeneralEvidence, StaticEvidence},
+    geometry::*,
+    solid_mesh::SolidMesh,
+    verification::ResultSources,
+};
+use isogaze_verify::{
+    Conditions, MeshFailure, ReportCheck,
+    analysis::{
+        expected_values, finite_element_mesh, moment_balance, solver_finished,
+        statics::{StaticLimits, elastic_yield, force_balance, small_displacement},
+    },
+};
+use std::{collections::BTreeMap, path::Path};
+
+const LIMITS: StaticLimits = StaticLimits {
+    force_balance_relative: 1.01e-4,
+    displacement_to_size: 0.1,
+    volume_above_strength: 0.01,
+};
+
+#[derive(Debug)]
+pub(crate) struct Statics {
+    model: SolidModel,
+}
+
+impl Statics {
+    pub(crate) fn new(case: &GeneralCase, mesh: SolidMesh) -> Result<Self, SolveError> {
+        let model = SolidModel::new(case, mesh);
+        model.require_held_bodies(&case.steps()[0])?;
+        model.require_places()?;
+        Ok(Self { model })
+    }
+
+    fn stress_in_bodies(&self, solution: &Solution) -> Result<BTreeMap<String, f64>, SolveError> {
+        let stress = calculix::point_field(&solution.dataset, "stress_pa", 6)?;
+        let at = |index| stress.values.value_f64(index).unwrap_or(f64::NAN);
+        Ok(self.model.largest_in_bodies(|node| {
+            results::von_mises(std::array::from_fn(|component| at(6 * node + component)))
+        }))
+    }
+}
+
+impl Connector for Statics {
+    fn write(&self, directory: &Path) -> Result<&'static str, SolveError> {
+        let step = &self.model.case.steps()[0];
+        let supports = self.model.supports(step);
+        let mut text = deck::model(&self.model, deck::MaterialCards::default());
+        deck::node_sets(&mut text, &self.model, &supports);
+        deck::fixed(&mut text, &supports);
+        text.push_str(&format!(
+            "*STEP\n*STATIC{}\n",
+            deck::equation_solver(&self.model)
+        ));
+        deck::displacements(&mut text, &self.model, step);
+        deck::loads(&mut text, &self.model, step);
+        text.push_str("*NODE PRINT,NSET=_NODES\nRF\n");
+        text.push_str("*NODE FILE\nU,RF\n*EL FILE\nS\n*END STEP\n");
+        deck::save(&text, directory)
+    }
+
+    fn require_storable_result(&self, _solver: Solver, limit: u64) -> Result<(), SolveError> {
+        self.model.require_storable_result(
+            StoredFields {
+                movements: 1,
+                values_per_point: 9,
+                ..Default::default()
+            },
+            limit,
+        )
+    }
+
+    fn read(&self, work: &Path, log: &str, generation: u64) -> Result<ConnectorResult, SolveError> {
+        results::require_finished(log, "static step")?;
+        let model = &self.model;
+        let step = &model.case.steps()[0];
+        let points = model.mesh.points.len();
+        let frd = results::frd(work)?;
+        let displacement = results::vectors(&frd, "DISP", points)?;
+        let stress = results::tensors(&frd, points)?;
+        let internal = results::vectors(&frd, "FORC", points)?;
+        let applied = model.applied_loads(step);
+        let held = model.held_axes(step);
+        let reaction = |node: usize| -> Vector {
+            let load = applied.get(&node).copied().unwrap_or_default();
+            let axes = held.get(&node).copied().unwrap_or_default();
+            std::array::from_fn(|axis| {
+                if axes[axis] {
+                    internal[node][axis] - load[axis]
+                } else {
+                    0.
+                }
+            })
+        };
+        let outputs = model.outputs(|output| match &output.quantity {
+            Quantity::Displacement { place, component } => model.at(place, |node| {
+                vector_component(*component, displacement[node])
+            }),
+            Quantity::Stress { place, component } => {
+                model.at(place, |node| stress_component(*component, stress[node]))
+            }
+            Quantity::ReactionForce { region, component } => {
+                let nodes = &model.mesh.surface(region)?.measure.nodes;
+                let total = nodes
+                    .iter()
+                    .fold([0.; 3], |sum, &node| add(sum, reaction(node)));
+                Ok(vector_component(*component, total))
+            }
+            other => unreachable!("a parsed static case has no output {other:?}"),
+        })?;
+        let force_scale_n = model.largest_region_force(step, reaction);
+        let reactions = held.keys().map(|&node| (node, reaction(node))).collect();
+        let evidence = StaticEvidence {
+            moment_balance: model.moment_balance(
+                &model.mesh.points,
+                &applied,
+                &reactions,
+                force_scale_n,
+            ),
+            volume_above_strength: model
+                .volume_above_strength(|node| results::von_mises(stress[node])),
+            force_scale_n,
+            applied_force_n: applied
+                .values()
+                .fold([0.; 3], |sum, &force| add(sum, force)),
+            reaction_force_n: held
+                .keys()
+                .fold([0.; 3], |sum, &node| add(sum, reaction(node))),
+            maximum_displacement_m: displacement.iter().map(|&u| norm(u)).fold(0., f64::max),
+            maximum_von_mises_stress_pa: stress
+                .iter()
+                .map(|&s| results::von_mises(s))
+                .fold(0., f64::max),
+        };
+        let fields = vec![
+            results::point_field("displacement_m", &displacement),
+            results::point_field("stress_pa", &stress),
+            results::point_field("nodal_force_n", &internal),
+        ];
+        Ok(ConnectorResult {
+            dataset: results::dataset(model, generation, fields)?.into(),
+            evidence: GeneralEvidence {
+                capability: model.case.capability(),
+                outputs,
+                details: AnalysisEvidence::Static(evidence),
+            },
+            sources: ResultSources::calculix(work)?,
+        })
+    }
+
+    fn checks(
+        &self,
+        solution: &Solution,
+        evidence: &GeneralEvidence,
+    ) -> Result<Vec<ReportCheck>, SolveError> {
+        let AnalysisEvidence::Static(found) = &evidence.details else {
+            return Err(results::foreign_evidence());
+        };
+        Ok(vec![
+            solver_finished(
+                results::finished(&solution.log),
+                "CalculiX did not finish the static step.",
+            )?,
+            finite_element_mesh(self.model.quality(), &self.model.mesh_limits())?,
+            force_balance(
+                found.applied_force_n,
+                found.reaction_force_n,
+                found.force_scale_n,
+                &LIMITS,
+            )?,
+            moment_balance("statics.moment-balance", &[found.moment_balance])?,
+            small_displacement(found.maximum_displacement_m, self.model.extent_m(), &LIMITS)?,
+            elastic_yield(found.volume_above_strength, &LIMITS)?,
+            expected_values(&self.model.case.expected_values(&evidence.outputs))?,
+            crate::materials::check_general_case_materials(
+                &self.model.case,
+                None,
+                None,
+                &self.stress_in_bodies(solution)?,
+            ),
+        ])
+    }
+
+    fn conditions(&self) -> Conditions {
+        conditions::known(&self.model)
+    }
+
+    fn reached(&self, evidence: &GeneralEvidence) -> Parameters {
+        conditions::reached(&self.model, evidence)
+    }
+
+    fn limits(&self) -> serde_json::Value {
+        serde_json::json!(LIMITS)
+    }
+
+    fn limitations(&self) -> Vec<String> {
+        vec!["The force check covers translational balance. Stress at a sharp inner corner or at the edge of a support grows without limit as the mesh is refined.".into()]
+    }
+
+    fn mesh_quality(&self) -> Option<MeshQuality> {
+        self.model.mesh_quality()
+    }
+
+    fn mesh_failures(&self) -> Vec<MeshFailure> {
+        self.model.mesh_failures()
+    }
+}

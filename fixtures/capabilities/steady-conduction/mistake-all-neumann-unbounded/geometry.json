@@ -1,0 +1,10 @@
+{
+  "capability": "steady-conduction",
+  "kind": {
+    "equations": "linear-steady-heat-conduction",
+    "step_type": "heat-transfer-steady",
+    "element_family": "DC3D20"
+  },
+  "seeded_mistake": "mistake-all-neumann-unbounded",
+  "description": "All boundaries specified as insulated Neumann with nonzero internal heat generation (no steady solution)."
+}

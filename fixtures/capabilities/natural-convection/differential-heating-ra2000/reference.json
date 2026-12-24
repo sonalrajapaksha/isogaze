@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/mean_nusselt_number/value",
+    "unit": "1",
+    "value": 1.320627171716876,
+    "relative_tolerance": 0.03,
+    "source": "Independent clamped streamfunction and thermal diffusion calculation, 32 and 64 intervals with Richardson extrapolation",
+    "set": "known"
+  }
+]

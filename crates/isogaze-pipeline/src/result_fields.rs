@@ -45,6 +45,7 @@ pub fn read_solver_result_cancellable(
 pub struct SolverView {
     pub dataset: Dataset,
     pub boundary_flow: Option<isogaze_core::flow::BoundaryFlow>,
+    pub requested: Option<crate::GeneralEvidence>,
 }
 
 pub fn read_solver_view(
@@ -113,13 +114,20 @@ pub fn read_solver_view(
         fields,
     )
     .map_err(|error| SolveError::Failed(error.to_string()))?;
-    let boundary_flow = stored
+    let evidence = stored
         .evidence
-        .and_then(|evidence| serde_json::from_value::<Evidence>(evidence).ok())
-        .and_then(|evidence| crate::boundary_flow::for_result(&stored.provenance.case, &evidence));
+        .and_then(|evidence| serde_json::from_value::<Evidence>(evidence).ok());
+    let boundary_flow = evidence
+        .as_ref()
+        .and_then(|evidence| crate::boundary_flow::for_result(&stored.provenance.case, evidence));
+    let requested = match evidence {
+        Some(Evidence::General(evidence)) => Some(evidence),
+        _ => None,
+    };
     Ok(SolverView {
         dataset,
         boundary_flow,
+        requested,
     })
 }
 
@@ -193,10 +201,24 @@ fn flow_density(case: &CaseDocument) -> Option<f64> {
             Problem::LaminarPipeFlow(flow) => Some(flow.fluid.density_kg_m3),
             Problem::LinearStaticCantilever(_) => None,
         },
+        CaseDocument::General(case) => case
+            .capability()
+            .is_flow()
+            .then(|| case.material_of(&case.bodies()[0]).density_kg_m3)
+            .flatten(),
     }
 }
 
 fn flow_fields(solved: &Dataset, density: f64) -> Result<Vec<Field>, SolveError> {
+    if solved.field(Association::Point, "velocity").is_some() {
+        let pressure = values(solved, Association::Point, "pressure", 1)?;
+        let velocity = values(solved, Association::Point, "velocity", 3)?;
+        return Ok(vec![
+            field("speed_m_s", Association::Point, 1, magnitudes(&velocity)),
+            field("pressure_pa", Association::Point, 1, pressure),
+            field("velocity_m_s", Association::Point, 3, velocity),
+        ]);
+    }
     let pressure = values(solved, Association::Cell, "p", 1)?
         .into_iter()
         .map(|kinematic| kinematic * density)
@@ -221,22 +243,30 @@ fn flow_fields(solved: &Dataset, density: f64) -> Result<Vec<Field>, SolveError>
 }
 
 fn solid_fields(solved: &Dataset) -> Result<Vec<Field>, SolveError> {
-    let displacement = values(solved, Association::Point, "displacement_m", 3)?;
-    let stress = values(solved, Association::Point, "stress_pa", 6)?;
-    let mut fields = vec![
-        field(
-            "von_mises_stress_pa",
-            Association::Point,
-            1,
-            stress.chunks_exact(6).map(von_mises).collect(),
-        ),
-        field(
-            "displacement_magnitude_m",
-            Association::Point,
-            1,
-            magnitudes(&displacement),
-        ),
-    ];
+    let mut fields = Vec::new();
+    for source in solved.fields.iter() {
+        if source.association != Association::Point {
+            continue;
+        }
+        let read = || values(solved, Association::Point, &source.name, source.components);
+        let (name, derived) = if source.components == 6
+            && let Some(stem) = source.name.strip_suffix("stress_pa")
+        {
+            let von_mises = read()?.chunks_exact(6).map(von_mises).collect();
+            (format!("{stem}von_mises_stress_pa"), von_mises)
+        } else if source.components == 3
+            && let Some(stem) = source.name.strip_suffix("displacement_m")
+        {
+            (
+                format!("{stem}displacement_magnitude_m"),
+                magnitudes(&read()?),
+            )
+        } else {
+            continue;
+        };
+        fields.push(field(&name, Association::Point, 1, derived));
+    }
+    fields.sort_by_key(|field| !field.name.ends_with("von_mises_stress_pa"));
     fields.extend(solved.fields.iter().cloned());
     Ok(fields)
 }
@@ -372,6 +402,56 @@ mod tests {
             read(&shown, Association::Point, "velocity_m_s")[..6],
             [1.5, 2.0, 0.5, 3.0, 4.0, 0.0]
         );
+    }
+
+    fn elmer_duct() -> tempfile::NamedTempFile {
+        let file = stored(
+            include_str!("../../../fixtures/phase12/engine-comparison/project-duct/case.json"),
+            two_wedges(json!([
+                {"name": "pressure", "association": "point", "components": 1, "values": vec![0.14;8]},
+                {"name": "velocity", "association": "point", "components": 3,
+                 "values": ([0.003,0.004,0.].repeat(8))}
+            ])),
+        );
+        let mut result: Value =
+            serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+        result["provenance"]["solver"] = json!("elmer");
+        result["evidence"] = json!({
+            "problem":"general","analysis":"flow","capability":"laminar-flow-general","outputs":{},
+            "patches":[
+                {"name":"inlet","faces":3,"area_m2":0.0004,"outward_flow_m3_s":-4e-7,"mean_pressure_pa":0.14},
+                {"name":"outlet","faces":3,"area_m2":0.0004,"outward_flow_m3_s":4e-7,"mean_pressure_pa":0.0}
+            ]
+        });
+        std::fs::write(file.path(), serde_json::to_vec(&result).unwrap()).unwrap();
+        file
+    }
+
+    #[test]
+    fn elmer_duct_view_uses_nodal_si_fields_without_scaling_pressure() {
+        let file = elmer_duct();
+        let view = read_solver_view(file.path(), &Default::default()).unwrap();
+        assert_eq!(
+            read(&view.dataset, Association::Point, "pressure_pa"),
+            [0.14; 8]
+        );
+        assert_eq!(
+            read(&view.dataset, Association::Point, "speed_m_s"),
+            [0.005; 8]
+        );
+        assert_eq!(
+            read(&view.dataset, Association::Point, "velocity_m_s")[..3],
+            [0.003, 0.004, 0.]
+        );
+    }
+
+    #[test]
+    fn elmer_duct_view_retains_the_named_openings() {
+        let file = elmer_duct();
+        let stored: StoredResult =
+            serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+        let evidence = serde_json::from_value(stored.evidence.unwrap()).unwrap();
+        assert!(crate::boundary_flow::for_result(&stored.provenance.case, &evidence).is_some());
     }
 
     #[test]

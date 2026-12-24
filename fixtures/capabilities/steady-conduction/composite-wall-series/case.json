@@ -1,0 +1,105 @@
+{
+  "version": 3,
+  "intent": "Find total heat flow and interface temperature through a two-layer composite steel and insulation wall.",
+  "materials": [
+    {
+      "name": "steel",
+      "thermal": {
+        "conductivity_w_m_k": 50.0
+      }
+    },
+    {
+      "name": "insulation",
+      "thermal": {
+        "conductivity_w_m_k": 0.2
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "steel_layer",
+      "regions": [
+        "steel_vol"
+      ],
+      "material": "steel"
+    },
+    {
+      "name": "insulation_layer",
+      "regions": [
+        "insul_vol"
+      ],
+      "material": "insulation"
+    }
+  ],
+  "interactions": [
+    {
+      "kind": "bonded",
+      "bodies": [
+        "steel_layer",
+        "insulation_layer"
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "name": "conduction",
+      "analysis": "steady_heat",
+      "conditions": [
+        {
+          "region": "hot",
+          "condition": "temperature",
+          "temperature_k": 400.0
+        },
+        {
+          "region": "cold",
+          "condition": "temperature",
+          "temperature_k": 300.0
+        },
+        {
+          "region": "s1",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "s2",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "s3",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "s4",
+          "condition": "adiabatic"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "total_heat_flow",
+      "quantity": "heat_flow",
+      "region": "hot",
+      "relative_accuracy": 0.005,
+      "expected": {
+        "value": 99.009901,
+        "relative_tolerance": 0.005,
+        "source": "Exact 1D series thermal resistance network"
+      }
+    },
+    {
+      "name": "interface_temperature",
+      "quantity": "temperature",
+      "point_m": [
+        0.25,
+        0.1,
+        0.05
+      ],
+      "relative_accuracy": 0.005,
+      "expected": {
+        "value": 399.009901,
+        "relative_tolerance": 0.005,
+        "source": "Exact 1D series thermal resistance network"
+      }
+    }
+  ]
+}

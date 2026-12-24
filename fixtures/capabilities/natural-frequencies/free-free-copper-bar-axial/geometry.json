@@ -1,0 +1,19 @@
+{
+  "capability": "natural-frequencies",
+  "shape": "circular_cylinder",
+  "dimensions": {
+    "length_m": 0.381,
+    "diameter_m": 0.01905
+  },
+  "material": {
+    "name": "Copper C11000",
+    "young_modulus_pa": 117000000000.0,
+    "poisson_ratio": 0.34,
+    "density_kg_m3": 8960.0
+  },
+  "kind": {
+    "equations": "linear-elastodynamics-modal",
+    "step_type": "frequency",
+    "element_family": "C3D20"
+  }
+}

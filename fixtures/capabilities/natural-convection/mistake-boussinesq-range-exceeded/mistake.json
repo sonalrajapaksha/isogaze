@@ -1,0 +1,4 @@
+{
+  "mistake": "Missing thermal condition on a natural_convection wall must be refused.",
+  "flagged_by": "refusal"
+}

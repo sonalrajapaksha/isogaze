@@ -13,6 +13,7 @@ use std::{
 
 const LIMITS: SolveLimits = SolveLimits {
     wall_time: Duration::from_secs(600),
+    ..SolveLimits::DEFAULT
 };
 
 fn mesh_step(request: &str, directory: &Path) -> Option<(PathBuf, MeshQuality)> {
@@ -384,4 +385,61 @@ fn a_swept_flow_without_a_reference_passes_inside_the_shown_range() {
     };
     assert_eq!(accuracy_verdict(&result), Verdict::Pass);
     assert_eq!(result.verification_report.verdict, Verdict::Pass);
+}
+
+#[test]
+fn tightening_accuracy_rechecks_mesh_resolution_on_a_stored_solution() {
+    for folder in [
+        "natural-convection/de-vahl-davis-cavity-ra1e3",
+        "laminar-flow-general/developed-rectangular-duct-aspect1",
+    ] {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/capabilities")
+            .join(folder);
+        let mesh = root.join("polyMesh");
+        let original = std::fs::read_to_string(root.join("case.json")).unwrap();
+        let Some(run) = solve(&original, &mesh) else {
+            return;
+        };
+        let verdict = |report: &isogaze_verify::VerificationReport| {
+            report
+                .checks
+                .iter()
+                .find(|item| item.id == "flow.mesh-resolution")
+                .unwrap()
+                .outcome
+                .verdict
+        };
+        assert_eq!(
+            verdict(&run.verification_report),
+            isogaze_verify::Verdict::Pass
+        );
+        let mut requested: serde_json::Value = serde_json::from_str(&original).unwrap();
+        requested["outputs"][0]["relative_accuracy"] = serde_json::json!(0.0001);
+        let updated = PreparedCase::new(
+            CaseDocument::parse(&serde_json::to_vec(&requested).unwrap()).unwrap(),
+            Some(&mesh),
+            &CancellationToken::default(),
+        )
+        .unwrap()
+        .admit()
+        .unwrap();
+        let checked = run.solution.verify(&updated).unwrap();
+        let settled = checked
+            .verification_report
+            .checks
+            .iter()
+            .find(|check| check.id == "flow.output-settled")
+            .unwrap();
+        assert_eq!(
+            settled.outcome.evidence[1].value,
+            Some(0.0001 / 4.0),
+            "{folder}"
+        );
+        assert_eq!(
+            verdict(&checked.verification_report),
+            isogaze_verify::Verdict::Warn,
+            "{folder}"
+        );
+    }
 }

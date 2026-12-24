@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/primary/value",
+    "unit": "K",
+    "value": 378.86566054924054,
+    "relative_tolerance": 0.01,
+    "source": "Analytic solution in this case's README",
+    "set": "known"
+  }
+]

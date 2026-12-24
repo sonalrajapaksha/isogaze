@@ -1,0 +1,113 @@
+{
+  "version": 3,
+  "intent": "Check the response of a plastifying shaft with an elastic core of radius 0.8 R and a bonded elastic loading grip.",
+  "materials": [
+    {
+      "name": "brass",
+      "elastic": {
+        "young_modulus_pa": 110000000000.0,
+        "poisson_ratio": 0.34
+      },
+      "plastic": {
+        "hardening": "isotropic",
+        "curve": [
+          {
+            "plastic_strain": 0.0,
+            "true_stress_pa": 200000000.0
+          },
+          {
+            "plastic_strain": 0.05,
+            "true_stress_pa": 200000000.0
+          }
+        ]
+      }
+    },
+    {
+      "name": "elastic_grip",
+      "elastic": {
+        "young_modulus_pa": 110000000000.0,
+        "poisson_ratio": 0.34
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "shaft",
+      "regions": [
+        "body"
+      ],
+      "material": "brass"
+    },
+    {
+      "name": "loading_collar",
+      "regions": [
+        "grip"
+      ],
+      "material": "elastic_grip"
+    }
+  ],
+  "steps": [
+    {
+      "name": "twist",
+      "analysis": "static",
+      "displacement": "small",
+      "increments": {
+        "first": 0.25,
+        "smallest": 0.0001,
+        "largest": 0.25,
+        "limit": 100
+      },
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "moment",
+          "vector_n_m": [
+            0.0,
+            0.0,
+            3295.068845025496
+          ]
+        },
+        {
+          "region": "outer",
+          "condition": "free"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "midspan_tangential_displacement",
+      "quantity": "displacement",
+      "expected": {
+        "value": 0.00017582940016229516,
+        "relative_tolerance": 0.03,
+        "source": "Circular shaft with an elastic core of radius 0.8 R"
+      },
+      "relative_accuracy": 0.03,
+      "point_m": [
+        0.025,
+        0.0,
+        0.05
+      ],
+      "component": "y"
+    }
+  ],
+  "interactions": [
+    {
+      "kind": "bonded",
+      "bodies": [
+        "shaft",
+        "loading_collar"
+      ]
+    }
+  ]
+}

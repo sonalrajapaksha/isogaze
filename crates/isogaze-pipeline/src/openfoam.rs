@@ -23,6 +23,12 @@ const SCRIPT: &str = r#"
 set +e
 source /usr/lib/openfoam/openfoam2412/etc/bashrc
 set -e
+if test -d /engine; then
+    export PATH="/engine/bin:$PATH"
+    export LD_LIBRARY_PATH="/engine/lib:$LD_LIBRARY_PATH"
+    export FOAM_ETC=/engine/etc
+    test -x /engine/bin/checkMesh
+fi
 test "${WM_PROJECT_VERSION#v}" = 2412 || exit 78
 trap 'find /work -type l -delete' EXIT
 cp -Rs /input/. /work/
@@ -52,7 +58,12 @@ else
 fi
 "#;
 
-fn dictionary(root: &Path, file: &str, class: &str, body: &str) -> Result<(), SolveError> {
+pub(crate) fn dictionary(
+    root: &Path,
+    file: &str,
+    class: &str,
+    body: &str,
+) -> Result<(), SolveError> {
     let object = file.rsplit('/').next().unwrap();
     fs::write(
         root.join(file),
@@ -63,7 +74,7 @@ fn dictionary(root: &Path, file: &str, class: &str, body: &str) -> Result<(), So
     Ok(())
 }
 
-fn vector([x, y, z]: Vector) -> String {
+pub(crate) fn vector([x, y, z]: Vector) -> String {
     format!("({x:e} {y:e} {z:e})")
 }
 
@@ -72,13 +83,15 @@ fn velocity_entry(role: &PatchRole) -> String {
         PatchRole::Inlet {
             velocity: InletVelocity::Uniform(velocity),
             ..
-        } => {
+        }
+        | PatchRole::MovingWall(InletVelocity::Uniform(velocity)) => {
             format!(" value uniform {};", vector(*velocity))
         }
         PatchRole::Inlet {
             velocity: InletVelocity::PerFace(velocities),
             ..
-        } => format!(
+        }
+        | PatchRole::MovingWall(InletVelocity::PerFace(velocities)) => format!(
             " value nonuniform List<vector> {}\n(\n{}\n);",
             velocities.len(),
             velocities
@@ -92,10 +105,10 @@ fn velocity_entry(role: &PatchRole) -> String {
     format!("type {};{value}", role.velocity_type())
 }
 
-fn pressure_entry(role: &PatchRole) -> String {
+fn pressure_entry(role: &PatchRole, reference: f64) -> String {
     let value = match role {
         PatchRole::Outlet { kinematic_pressure } => {
-            format!(" value uniform {kinematic_pressure:e};")
+            format!(" value uniform {:e};", kinematic_pressure - reference)
         }
         _ => String::new(),
     };
@@ -109,7 +122,7 @@ fn field(
     dimensions: &str,
     initial: &str,
     setup: &FlowSetup,
-    entry: fn(&PatchRole) -> String,
+    entry: impl Fn(&PatchRole) -> String,
 ) -> Result<(), SolveError> {
     let boundaries: String = setup
         .patches
@@ -180,6 +193,11 @@ pub(crate) fn write(setup: &FlowSetup, root: &Path) -> Result<&'static str, Solv
         setup,
         velocity_entry,
     )?;
+    let outlet = setup
+        .patches
+        .iter()
+        .find(|patch| matches!(patch.role, PatchRole::Outlet { .. }));
+    let reference = setup.pressure_origin();
     field(
         root,
         "p",
@@ -187,13 +205,19 @@ pub(crate) fn write(setup: &FlowSetup, root: &Path) -> Result<&'static str, Solv
         "0 2 -2 0 0 0 0",
         "0",
         setup,
-        pressure_entry,
+        |role| pressure_entry(role, reference),
     )?;
-    let outlet = &setup.outlet().name;
+    let iterations = setup.numerics.iterations;
     let mut functions = String::new();
     for patch in setup.patches.iter().map(|patch| &patch.name) {
         for (operation, field) in [("areaAverage", "p"), ("sum", "phi")] {
-            let write_control = if patch == outlet && field == "phi" {
+            let pressure_tracking = format!(
+                "timeStep; writeInterval 1; timeStart {}",
+                crate::pressure_samples::first_iteration(iterations)
+            );
+            let write_control = if field == "p" {
+                pressure_tracking.as_str()
+            } else if outlet.is_some_and(|outlet| patch == &outlet.name) && field == "phi" {
                 "timeStep; writeInterval 1"
             } else {
                 "writeTime"
@@ -215,7 +239,7 @@ pub(crate) fn write(setup: &FlowSetup, root: &Path) -> Result<&'static str, Solv
             ));
         }
     }
-    let iterations = setup.numerics.iterations;
+    functions.push_str(&crate::openfoam_velocity_check::function(iterations));
     dictionary(
         root,
         "system/controlDict",
@@ -263,11 +287,16 @@ solvers {{
     p {{ {} tolerance 1e-10; relTol 0.01; }}
     U {{ solver smoothSolver; smoother symGaussSeidel; tolerance 1e-11; relTol 0.01; }}
 }}
-SIMPLE {{ nNonOrthogonalCorrectors {}; }}
+SIMPLE {{ nNonOrthogonalCorrectors {};{} }}
 relaxationFactors {{ fields {{ p {}; }} equations {{ U {}; }} }}
 "#,
             setup.numerics.pressure_solver,
             setup.numerics.non_orthogonal_correctors,
+            if outlet.is_none() {
+                " pRefCell 0; pRefValue 0;"
+            } else {
+                ""
+            },
             setup.numerics.pressure_relaxation,
             setup.numerics.velocity_relaxation
         ),
@@ -353,7 +382,7 @@ fn polyhedral_dataset(
     ))
 }
 
-fn internal_field(text: &str) -> Option<Vec<f32>> {
+pub(crate) fn internal_field<T: std::str::FromStr>(text: &str) -> Option<Vec<T>> {
     let (_, field) = text.split_once("internalField")?;
     let (list, _) = field
         .trim_start()
@@ -373,6 +402,28 @@ pub(crate) fn read(
     log: &str,
     generation: u64,
 ) -> Result<(SolvedDataset, Evidence, String), SolveError> {
+    let (dataset, patches, digest) = read_flow(setup, work, log, generation)?;
+    let pressure_drop_pa =
+        crate::boundary_flow::from_patches(&patches, &setup.inlet().name, &setup.outlet().name)
+            .map(|balance| balance.pressure_drop_pa)
+            .ok_or_else(|| SolveError::Failed("missing inlet or outlet pressure".into()))?;
+    Ok((
+        dataset,
+        Evidence::Pipe {
+            patches,
+            pressure_drop_pa,
+            outputs: BTreeMap::new(),
+        },
+        digest,
+    ))
+}
+
+pub(crate) fn read_flow(
+    setup: &FlowSetup,
+    work: &Path,
+    log: &str,
+    generation: u64,
+) -> Result<(SolvedDataset, Vec<Patch>, String), SolveError> {
     let (dataset, digest) = match &setup.mesh {
         FlowMesh::External(mesh) if mesh.has_polyhedra() => {
             polyhedral_dataset(mesh, &work.join("cell_fields"), generation)?
@@ -382,13 +433,19 @@ pub(crate) fn read(
             (dataset.into(), digest)
         }
     };
+    let reference = setup.pressure_origin();
+    let dataset = dataset.with_pressure_origin(reference)?;
     let dataset = match &setup.mesh {
         FlowMesh::External(mesh) => {
-            let label = setup.inlet().name.as_str();
-            let patch = crate::RegionName::new("inlet region", label)
-                .ok()
-                .and_then(|name| mesh.patch(&name));
-            if let Some(patch) = patch {
+            let inlet = setup
+                .patches
+                .iter()
+                .find(|patch| matches!(patch.role, PatchRole::Inlet { .. }));
+            if let Some((label, patch)) = inlet.and_then(|inlet| {
+                let label = inlet.name.as_str();
+                let patch = mesh.patch(&crate::RegionName::new("inlet region", label).ok()?)?;
+                Some((label, patch))
+            }) {
                 let points = inlet_vertices(mesh, patch, &dataset);
                 dataset.with_inlet(label, points)
             } else {
@@ -417,21 +474,10 @@ pub(crate) fn read(
             faces,
             area_m2,
             outward_flow_m3_s: flow,
-            mean_pressure_pa: pressure.map(|p| p * setup.density_kg_m3),
+            mean_pressure_pa: pressure.map(|p| (p + reference) * setup.density_kg_m3),
         });
     }
-    let pressure_drop_pa =
-        crate::boundary_flow::from_patches(&patches, &setup.inlet().name, &setup.outlet().name)
-            .map(|balance| balance.pressure_drop_pa)
-            .ok_or_else(|| SolveError::Failed("missing inlet or outlet pressure".into()))?;
-    Ok((
-        dataset,
-        Evidence::Pipe {
-            patches,
-            pressure_drop_pa,
-        },
-        digest,
-    ))
+    Ok((dataset, patches, digest))
 }
 
 fn header<'a>(text: &'a str, name: &str) -> Option<&'a str> {
@@ -465,6 +511,7 @@ pub(crate) fn verification_inputs(
     let Evidence::Pipe {
         patches,
         pressure_drop_pa,
+        ..
     } = evidence
     else {
         unreachable!()
@@ -699,6 +746,7 @@ mod tests {
         let evidence = Evidence::Pipe {
             patches: Vec::new(),
             pressure_drop_pa: 0.32,
+            outputs: Default::default(),
         };
         let check = |initial: &str, velocity_type: &str| {
             let log: String = (1..=3)

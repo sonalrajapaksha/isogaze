@@ -1,0 +1,107 @@
+{
+  "version": 3,
+  "intent": "Verify elastoplastic internal pressurization of a thick copper hollow sphere at mid-wall plastic front.",
+  "materials": [
+    {
+      "name": "copper",
+      "elastic": {
+        "young_modulus_pa": 117000000000.0,
+        "poisson_ratio": 0.34
+      },
+      "plastic": {
+        "hardening": "isotropic",
+        "curve": [
+          {
+            "plastic_strain": 0.0,
+            "true_stress_pa": 140000000.0
+          },
+          {
+            "plastic_strain": 0.05,
+            "true_stress_pa": 140000000.0
+          }
+        ]
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "sphere",
+      "regions": [
+        "body"
+      ],
+      "material": "copper"
+    }
+  ],
+  "steps": [
+    {
+      "name": "pressurize",
+      "analysis": "static",
+      "displacement": "small",
+      "increments": {
+        "first": 0.05,
+        "smallest": 0.001,
+        "largest": 0.1,
+        "limit": 100
+      },
+      "conditions": [
+        {
+          "region": "sym_x",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "sym_y",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "sym_z",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "inner",
+          "condition": "pressure",
+          "pressure_pa": 167488563.6
+        },
+        {
+          "region": "outer",
+          "condition": "free"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "outer_surface_von_mises_stress",
+      "quantity": "stress",
+      "expected": {
+        "value": 59062500.0,
+        "relative_tolerance": 0.03,
+        "source": "Spherical Lam\u00e9 stress outside the plastic front"
+      },
+      "relative_accuracy": 0.03,
+      "region": "outer",
+      "statistic": "mean",
+      "component": "von_mises"
+    },
+    {
+      "name": "bore_equivalent_plastic_strain",
+      "quantity": "plastic_strain",
+      "region": "inner",
+      "statistic": "mean",
+      "relative_accuracy": 0.03,
+      "expected": {
+        "value": 0.003751282051282053,
+        "relative_tolerance": 0.03,
+        "source": "Spherical elastoplastic equilibrium and plastic incompressibility"
+      }
+    }
+  ]
+}

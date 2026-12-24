@@ -1,0 +1,4 @@
+{
+  "mistake": "The solver stops after 20 iterations",
+  "flagged_by": "cfd.residuals"
+}

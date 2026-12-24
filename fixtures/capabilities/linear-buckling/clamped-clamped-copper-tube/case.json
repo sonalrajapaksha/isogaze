@@ -1,0 +1,91 @@
+{
+  "version": 3,
+  "intent": "Find the first Euler buckling load factor of a clamped-clamped hollow copper tube (180-degree symmetry half).",
+  "materials": [
+    {
+      "name": "copper",
+      "elastic": {
+        "young_modulus_pa": 117000000000.0,
+        "poisson_ratio": 0.34
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "tube",
+      "regions": [
+        "body"
+      ],
+      "material": "copper"
+    }
+  ],
+  "steps": [
+    {
+      "name": "buckle",
+      "analysis": "buckling",
+      "modes": 2,
+      "conditions": [
+        {
+          "region": "bot",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "top",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y"
+          ]
+        },
+        {
+          "region": "top",
+          "condition": "uniform_displacement",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "top",
+          "condition": "surface_force",
+          "force_n": [
+            0.0,
+            0.0,
+            -5000.0
+          ]
+        },
+        {
+          "region": "sym1",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "sym2",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "buckling_factor_mode_1",
+      "quantity": "buckling_factor",
+      "mode": 1,
+      "relative_accuracy": 0.02,
+      "expected": {
+        "value": 5.397707,
+        "relative_tolerance": 0.02,
+        "source": "Exact Euler clamped-clamped tube"
+      }
+    }
+  ]
+}

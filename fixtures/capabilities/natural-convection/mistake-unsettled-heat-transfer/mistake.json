@@ -1,0 +1,4 @@
+{
+  "mistake": "Stop while the hot-wall heat transfer still changes.",
+  "flagged_by": "flow.output-settled"
+}

@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "outputs/pressure_drop/value",
+    "unit": "Pa",
+    "value": 1.0,
+    "relative_tolerance": 0.03,
+    "source": "Exact cylindrical annular Poiseuille solution",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/volume_flow_rate/value",
+    "unit": "m\u00b3/s",
+    "value": 6.256521e-05,
+    "relative_tolerance": 0.015,
+    "source": "Exact cylindrical annular Poiseuille solution",
+    "set": "known"
+  }
+]

@@ -1,0 +1,22 @@
+{
+  "capability": "harmonic-response",
+  "set": "known",
+  "shape": "rectangular_prism",
+  "dimensions": {
+    "length_m": 1.2,
+    "width_m": 0.02,
+    "height_m": 0.02
+  },
+  "material": {
+    "name": "Structural steel",
+    "young_modulus_pa": 210000000000.0,
+    "poisson_ratio": 0.3,
+    "density_kg_m3": 7850.0,
+    "modal_damping_ratio": 0.05
+  },
+  "kind": {
+    "equations": "linear-steady-state-harmonic-dynamics",
+    "step_type": "steady-state-dynamics",
+    "element_family": "C3D20"
+  }
+}

@@ -1,0 +1,138 @@
+{
+  "version": 3,
+  "intent": "Check the stress or expansion from a uniform temperature change.",
+  "materials": [
+    {
+      "name": "material",
+      "thermal": {
+        "conductivity_w_m_k": 40.0
+      },
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.3
+      },
+      "expansion": {
+        "coefficient_per_k": 1.2e-05,
+        "stress_free_temperature_k": 300.0
+      },
+      "origin": {
+        "valid": {
+          "temperature_k": [
+            275,
+            450
+          ]
+        }
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "solid",
+      "regions": [
+        "solid"
+      ],
+      "material": "material"
+    }
+  ],
+  "steps": [
+    {
+      "name": "heat",
+      "analysis": "steady_heat",
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "temperature",
+          "temperature_k": 380.0
+        },
+        {
+          "region": "x_max",
+          "condition": "temperature",
+          "temperature_k": 380.0
+        },
+        {
+          "region": "y_min",
+          "condition": "temperature",
+          "temperature_k": 380.0
+        },
+        {
+          "region": "y_max",
+          "condition": "temperature",
+          "temperature_k": 380.0
+        },
+        {
+          "region": "z_min",
+          "condition": "temperature",
+          "temperature_k": 380.0
+        },
+        {
+          "region": "z_max",
+          "condition": "temperature",
+          "temperature_k": 380.0
+        }
+      ]
+    },
+    {
+      "name": "stress",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "x_min",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "y_min",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "z_min",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "x_max",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "y_max",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "z_max",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        }
+      ],
+      "after": "heat"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "primary",
+      "quantity": "stress",
+      "relative_accuracy": 0.005,
+      "point_m": [
+        0,
+        0.02,
+        0.02
+      ],
+      "component": "xx"
+    }
+  ]
+}

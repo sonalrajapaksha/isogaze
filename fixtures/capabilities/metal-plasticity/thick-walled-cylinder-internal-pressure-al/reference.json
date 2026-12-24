@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/inner_wall_hoop_stress/value",
+    "unit": "Pa",
+    "value": 138697348.5927,
+    "relative_tolerance": 0.02,
+    "source": "Exact Hill (1950) plane-strain von Mises cylinder",
+    "set": "known"
+  }
+]

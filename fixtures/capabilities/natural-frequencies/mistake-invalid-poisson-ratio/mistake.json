@@ -1,0 +1,4 @@
+{
+  "mistake": "Isotropic material supplied with Poisson ratio 0.55, above the limit of 0.5.",
+  "flagged_by": "refusal"
+}

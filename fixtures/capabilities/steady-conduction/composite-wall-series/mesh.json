@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "block": {
+    "origin_m": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "size_m": [
+      0.5,
+      0.2,
+      0.07
+    ],
+    "divisions": [
+      4,
+      2
+    ],
+    "layers": [
+      {
+        "name": "steel_vol",
+        "divisions": 5
+      },
+      {
+        "name": "insul_vol",
+        "divisions": 2
+      }
+    ],
+    "element": "hexahedron20",
+    "faces": {
+      "z_min": "hot",
+      "z_max": "cold",
+      "x_min": "s1",
+      "x_max": "s2",
+      "y_min": "s3",
+      "y_max": "s4"
+    }
+  }
+}

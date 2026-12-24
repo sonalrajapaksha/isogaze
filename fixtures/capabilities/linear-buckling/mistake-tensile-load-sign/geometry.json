@@ -1,0 +1,10 @@
+{
+  "capability": "linear-buckling",
+  "kind": {
+    "equations": "linear-eigenvalue-buckling",
+    "step_type": "buckle",
+    "element_family": "C3D20"
+  },
+  "seeded_mistake": "mistake-tensile-load-sign",
+  "description": "Reference axial load applied in tension instead of compression, producing a negative buckling eigenvalue."
+}

@@ -26,16 +26,18 @@ impl WorkArea {
 pub(crate) enum SetUpTab {
     #[default]
     Status,
+    Materials,
     Catalog,
     Export,
 }
 
 impl SetUpTab {
-    pub(crate) const ALL: [Self; 3] = [Self::Status, Self::Catalog, Self::Export];
+    pub(crate) const ALL: [Self; 4] = [Self::Status, Self::Materials, Self::Catalog, Self::Export];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Status => "Project & Run",
+            Self::Materials => "Materials",
             Self::Catalog => "Data & Blocks",
             Self::Export => "Export",
         }
@@ -57,16 +59,26 @@ pub(crate) enum ReviewTab {
     Evidence,
     Comparison,
     Agent,
+    Requirements,
+    Capabilities,
 }
 
 impl ReviewTab {
-    pub(crate) const ALL: [Self; 3] = [Self::Evidence, Self::Comparison, Self::Agent];
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Evidence,
+        Self::Comparison,
+        Self::Agent,
+        Self::Requirements,
+        Self::Capabilities,
+    ];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Evidence => "Verification",
             Self::Comparison => "Comparison",
             Self::Agent => "Agent Review",
+            Self::Requirements => "Requirements",
+            Self::Capabilities => "Capabilities",
         }
     }
 
@@ -75,6 +87,8 @@ impl ReviewTab {
             DockPane::VerificationReport => Some(Self::Evidence),
             DockPane::IterationComparison => Some(Self::Comparison),
             DockPane::AgentReview => Some(Self::Agent),
+            DockPane::Requirements => Some(Self::Requirements),
+            DockPane::Capabilities => Some(Self::Capabilities),
             _ => None,
         }
     }
@@ -100,7 +114,9 @@ impl AreaState {
             }
             DockPane::VerificationReport
             | DockPane::IterationComparison
-            | DockPane::AgentReview => {
+            | DockPane::AgentReview
+            | DockPane::Requirements
+            | DockPane::Capabilities => {
                 self.active = WorkArea::Review;
                 if let Some(tab) = ReviewTab::from_pane(pane) {
                     self.review_tab = tab;

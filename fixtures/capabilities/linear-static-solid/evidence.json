@@ -1,0 +1,478 @@
+{
+  "version": 1,
+  "capability": "linear-static-solid",
+  "cases": [
+    {
+      "name": "deep-beam",
+      "set": "known",
+      "case_sha256": "5c9a196289bf840d207941ffd664797dd5d70acfe96a6d7fc9a1557271f584bb",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T05:30:58Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic tetrahedra",
+          "shape": "clamped rectangular beam, force across the free end"
+        },
+        "parameters": {
+          "elements_through_thinnest_side": {
+            "value": 0.9077592853044752,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_height": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "width_to_height": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "tip_displacement_m",
+              "unit": "m",
+              "value": 0.00002422763,
+              "relative_tolerance": 0.01,
+              "source": "Three-dimensional elasticity, tools/clamped_beam_reference.py",
+              "set": "known"
+            },
+            "measured": 0.00002411717916666663
+          }
+        ],
+        "mesh_study": {
+          "quantity": "tip_displacement_m",
+          "against": "reference",
+          "reference": 0.00002422763,
+          "expected_order": 1.4,
+          "order_tolerance": 0.4,
+          "points": [
+            {
+              "size": 0.05,
+              "measured": 0.0000241241134326179
+            },
+            {
+              "size": 0.025,
+              "measured": 0.00002411717916666663
+            },
+            {
+              "size": 0.0125,
+              "measured": 0.000024193722603053796
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "flat-soft-beam",
+      "set": "known",
+      "case_sha256": "6d3d48e06d2629547a234440df7c8b210652519be73c28eec1399a422bf4c1a5",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T05:31:08Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic tetrahedra",
+          "shape": "clamped rectangular beam, force across the free end"
+        },
+        "parameters": {
+          "elements_through_thinnest_side": {
+            "value": 0.8608620856695711,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_height": {
+            "value": 20.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.45,
+            "unit": "1",
+            "covered": "between"
+          },
+          "width_to_height": {
+            "value": 4.000000000000001,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "tip_displacement_m",
+              "unit": "m",
+              "value": 0.000176116,
+              "relative_tolerance": 0.01,
+              "source": "Three-dimensional elasticity, tools/clamped_beam_reference.py",
+              "set": "known"
+            },
+            "measured": 0.00017558556089963392
+          }
+        ]
+      }
+    },
+    {
+      "name": "mistake-force-in-kilonewtons",
+      "set": "known",
+      "case_sha256": "a317d28d81fdb23ac33e317f8cbe612342fee196801b62a3a1194d920422d1a0",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T05:31:15Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic tetrahedra",
+          "shape": "clamped rectangular beam, force across the free end"
+        },
+        "parameters": {
+          "elements_through_thinnest_side": {
+            "value": 0.8626592640013583,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_height": {
+            "value": 25.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "width_to_height": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "A force of 100 N is entered as 100 kN",
+        "flagged_by": "fea.physical-bounds",
+        "found": true,
+        "detail": "fea.physical-bounds: Required evidence or limits are invalid, or displacement exceeds the declared limit."
+      }
+    },
+    {
+      "name": "mistake-incompressible-material",
+      "set": "known",
+      "case_sha256": "6af88ca1a0f1023f4ed0f2d542bfbf429540ea71ce72fd87e0ba08ee64cdb0fd",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T05:31:19Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "A Poisson ratio of 0.5 is entered for a linear elastic solid",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: materials[0].poisson_ratio is 0.5, outside the supported range between -1 and 0.5, exclusive"
+      }
+    },
+    {
+      "name": "mistake-model-of-another-length",
+      "set": "known",
+      "case_sha256": "51525f56c3737994fd6398f0b3c3fe03e0a21ce93f7b80c3aaaa178aa568e0d6",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T05:40:05Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The drawing says 0.9 m and the modelled part is 1.0 m long",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: reference.length_m does not describe this case: the fixed and loaded faces are 1.0000e0 m apart"
+      }
+    },
+    {
+      "name": "mistake-root-slides",
+      "set": "known",
+      "case_sha256": "650b81c15dc1bb7aa81ca27a5f0aa8523ab9cfc6fd2e764da262a30e78b92793",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T05:31:21Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The root is not held in the direction of the force",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: the constraints allow rigid body motion: no fixed boundary region holds the z axis"
+      }
+    },
+    {
+      "name": "slender-beam",
+      "set": "known",
+      "case_sha256": "5bc38087f8e5d16885dc7947f66dc7ec0b41cf37d978ec152299410e1d54df46",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T05:31:21Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic tetrahedra",
+          "shape": "clamped rectangular beam, force across the free end"
+        },
+        "parameters": {
+          "elements_through_thinnest_side": {
+            "value": 1.0292227692348712,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_height": {
+            "value": 40.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.1,
+            "unit": "1",
+            "covered": "between"
+          },
+          "width_to_height": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "tip_displacement_m",
+              "unit": "m",
+              "value": 0.0006401462,
+              "relative_tolerance": 0.01,
+              "source": "Three-dimensional elasticity, tools/clamped_beam_reference.py",
+              "set": "known"
+            },
+            "measured": 0.0006401147499999995
+          }
+        ]
+      }
+    },
+    {
+      "name": "square-steel-beam",
+      "set": "known",
+      "case_sha256": "06d67693739bfa84467280faa03fbac4a1719bf428e492d85f54ad3bfe8cec2b",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T05:31:25Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic tetrahedra",
+          "shape": "clamped rectangular beam, force across the free end"
+        },
+        "parameters": {
+          "elements_through_thinnest_side": {
+            "value": 0.8626592640013583,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_height": {
+            "value": 25.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "width_to_height": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "tip_displacement_m",
+              "unit": "m",
+              "value": 0.0007429573,
+              "relative_tolerance": 0.01,
+              "source": "Three-dimensional elasticity, tools/clamped_beam_reference.py",
+              "set": "known"
+            },
+            "measured": 0.0007423595833333326
+          }
+        ]
+      }
+    },
+    {
+      "name": "stocky-aluminium-beam",
+      "set": "known",
+      "case_sha256": "789e859782c9d4cee9fb0ff574ca74c7bcf3cd3bb5f93d1dfff6def69c4e80a2",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T05:39:27Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic tetrahedra",
+          "shape": "clamped rectangular beam, force across the free end"
+        },
+        "parameters": {
+          "elements_through_thinnest_side": {
+            "value": 2.146095032381792,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_height": {
+            "value": 5.999999999999999,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.33,
+            "unit": "1",
+            "covered": "between"
+          },
+          "width_to_height": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "tip_displacement_m",
+              "unit": "m",
+              "value": 0.00009957048558,
+              "relative_tolerance": 0.01,
+              "source": "Three-dimensional elasticity, tools/clamped_beam_reference.py",
+              "set": "known"
+            },
+            "measured": 0.00009947523789331422
+          }
+        ],
+        "mesh_study": {
+          "quantity": "tip_displacement_m",
+          "against": "reference",
+          "reference": 0.00009957048558,
+          "expected_order": 1.4,
+          "order_tolerance": 0.4,
+          "points": [
+            {
+              "size": 0.025,
+              "measured": 0.00009911112499999993
+            },
+            {
+              "size": 0.0166667,
+              "measured": 0.0000993863628093418
+            },
+            {
+              "size": 0.01,
+              "measured": 0.00009947523789331422
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "upright-aluminium-beam",
+      "set": "known",
+      "case_sha256": "9b7400964113bf7164b05004d978b09106c68cf68c53e51de349ee648c38a3eb",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T05:31:28Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic tetrahedra",
+          "shape": "clamped rectangular beam, force across the free end"
+        },
+        "parameters": {
+          "elements_through_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_height": {
+            "value": 10.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.25,
+            "unit": "1",
+            "covered": "between"
+          },
+          "width_to_height": {
+            "value": 0.5,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "tip_displacement_m",
+              "unit": "m",
+              "value": 0.0003826729,
+              "relative_tolerance": 0.01,
+              "source": "Three-dimensional elasticity, tools/clamped_beam_reference.py",
+              "set": "known"
+            },
+            "measured": 0.00038249174302161856
+          }
+        ]
+      }
+    }
+  ]
+}

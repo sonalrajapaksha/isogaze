@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "outputs/tip_deflection/value",
+    "unit": "m",
+    "value": 0.001541653,
+    "relative_tolerance": 0.025,
+    "source": "Exact Timoshenko bimetallic strip",
+    "set": "held_out"
+  },
+  {
+    "quantity": "outputs/outer_fiber_axial_stress/value",
+    "unit": "Pa",
+    "value": -26323253.58763133,
+    "relative_tolerance": 0.03,
+    "source": "Laminate equilibrium for two bonded elastic layers",
+    "set": "held_out"
+  }
+]

@@ -1,0 +1,40 @@
+{
+  "capability": "thermal-stress",
+  "shape": "bimetallic_strip",
+  "units": {
+    "length": "mm",
+    "stress": "MPa",
+    "temperature": "K",
+    "curvature": "1/mm"
+  },
+  "dimensions": {
+    "length_mm": 100.0,
+    "width_mm": 0.4,
+    "layer1_thickness_mm": 1.0,
+    "layer2_thickness_mm": 1.0
+  },
+  "materials": [
+    {
+      "layer": 1,
+      "name": "Invar",
+      "young_modulus_mpa": 141000.0,
+      "poisson_ratio": 0.29,
+      "alpha_1_k": 1.2e-06
+    },
+    {
+      "layer": 2,
+      "name": "Brass",
+      "young_modulus_mpa": 110000.0,
+      "poisson_ratio": 0.34,
+      "alpha_1_k": 1.9e-05
+    }
+  ],
+  "thermal_load": {
+    "delta_t_k": 50.0
+  },
+  "kind": {
+    "equations": "one-way-linear-thermoelasticity",
+    "step_type": "static-thermal-stress",
+    "element_family": "C3D20"
+  }
+}

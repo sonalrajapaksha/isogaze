@@ -11,6 +11,7 @@
 | [ADR 0007. Drawing with the graphics card](0007-gpu-rendering.md) | Accepted 24 December 2026 from tests and measurements on an Apple M2 | ParaView parity |
 | [ADR 0008. Partitioned execution](0008-partitioned-execution.md) | Accepted for the bounded stdio subset with local process parity | Phase 11 |
 | [ADR 0009. Full engineering platform](0009-full-engineering-platform.md) | Accepted 24 December 2026 by the owner; amends ADR 0002 | Phase 12 |
+| [ADR 0010. Elmer as the second solver route](0010-elmer-second-engine.md) | Selected in Phase 12 | B28 |
 
 | Open decision | Evidence needed | Required by |
 | --- | --- | --- |

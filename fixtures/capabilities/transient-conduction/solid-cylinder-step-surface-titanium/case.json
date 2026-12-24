@@ -1,0 +1,65 @@
+{
+  "version": 3,
+  "intent": "Find centerline temperature at 60 s of a solid Ti-6Al-4V cylinder cooled by a step outer surface temperature.",
+  "materials": [
+    {
+      "name": "ti6al4v",
+      "density_kg_m3": 4430.0,
+      "thermal": {
+        "conductivity_w_m_k": 6.7,
+        "specific_heat_j_kg_k": 526.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "rod",
+      "regions": [
+        "body"
+      ],
+      "material": "ti6al4v",
+      "initial_temperature_k": 500.0
+    }
+  ],
+  "steps": [
+    {
+      "name": "cool",
+      "analysis": "transient_heat",
+      "duration_s": 60.0,
+      "conditions": [
+        {
+          "region": "outer",
+          "condition": "temperature",
+          "temperature_k": 300.0
+        },
+        {
+          "region": "end_a",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "end_b",
+          "condition": "adiabatic"
+        }
+      ],
+      "time_step_s": 1.0
+    }
+  ],
+  "outputs": [
+    {
+      "name": "centerline_temperature_at_60s",
+      "quantity": "temperature",
+      "point_m": [
+        0.0,
+        0.0,
+        0.01
+      ],
+      "relative_accuracy": 0.01,
+      "expected": {
+        "value": 368.183312,
+        "relative_tolerance": 0.01,
+        "source": "Exact cylindrical Bessel series"
+      },
+      "time_s": 60.0
+    }
+  ]
+}

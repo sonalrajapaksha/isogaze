@@ -1,0 +1,44 @@
+{
+  "capability": "transient-conduction",
+  "shape": "thick_slab",
+  "units": {
+    "length": "m",
+    "temperature": "K",
+    "time": "s",
+    "heat_flux": "W/m^2"
+  },
+  "dimensions": {
+    "thickness_m": 1.0
+  },
+  "material": {
+    "name": "Concrete",
+    "conductivity_w_mk": 1.4,
+    "density_kg_m3": 2300.0,
+    "specific_heat_j_kgk": 880.0
+  },
+  "initial_temperature_k": 290.0,
+  "boundary_conditions": [
+    {
+      "region": "x_min",
+      "temperature_k": 390.0
+    },
+    {
+      "region": "x_max",
+      "type": "adiabatic"
+    }
+  ],
+  "evaluation_time_s": 1800.0,
+  "mesh_study": {
+    "divisions": [
+      50,
+      100,
+      200
+    ],
+    "expected_order": 2
+  },
+  "kind": {
+    "equations": "linear-transient-heat-conduction",
+    "step_type": "heat-transfer-transient",
+    "element_family": "DC3D20"
+  }
+}

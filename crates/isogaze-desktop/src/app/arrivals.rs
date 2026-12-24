@@ -112,6 +112,7 @@ impl DesktopApp {
             | JobEvent::WorkflowCommitted { .. }
             | JobEvent::VolumeSampled { .. }
             | JobEvent::PictureSaved { .. }
+            | JobEvent::SolveResourcesRefused { .. }
             | JobEvent::Cancelled { .. } => None,
             JobEvent::Autosaved {
                 project_path,

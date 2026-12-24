@@ -1,0 +1,41 @@
+{
+  "capability": "transient-conduction",
+  "shape": "slab",
+  "units": {
+    "length": "mm",
+    "temperature": "K",
+    "time": "s"
+  },
+  "dimensions": {
+    "thickness_mm": 80.0
+  },
+  "material": {
+    "name": "Aluminum 6061",
+    "conductivity_w_mk": 167.0,
+    "density_kg_m3": 2700.0,
+    "specific_heat_j_kgk": 896.0
+  },
+  "initial_temperature_k": 450.0,
+  "boundary_conditions": [
+    {
+      "region": "x_min_and_x_max",
+      "type": "convection",
+      "htc_w_m2k": 2000.0,
+      "ambient_temperature_k": 300.0
+    }
+  ],
+  "evaluation_time_s": 20.0,
+  "mesh_study": {
+    "through_thickness_divisions": [
+      10,
+      20,
+      40
+    ],
+    "expected_order": 2
+  },
+  "kind": {
+    "equations": "linear-transient-heat-conduction",
+    "step_type": "heat-transfer-transient",
+    "element_family": "DC3D20"
+  }
+}

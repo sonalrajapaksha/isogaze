@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Cost, ErrorCode, JobHandle, JobProgress, JobResult, JobState, Quality, ToolArgs, ToolError,
-    ToolResult, operations, pipeline, proposals,
+    ToolResult, operations, pipeline, product, proposals,
     scope::{MAX_ARGUMENT_BYTES, ScopedProject},
     verification,
 };
@@ -421,12 +421,14 @@ impl Agent {
                 warnings.extend(verified.not_stored);
                 let report = verified.report;
                 generations.extend(report["result"]["source_generation"].as_u64());
+                state_level(&report, &mut provenance, &mut warnings);
                 report
             }
             ToolArgs::VerifyReport(_) => {
                 provenance.push(project.path().display().to_string());
                 let report = verification::read(project)?;
                 generations.extend(report["result"]["source_generation"].as_u64());
+                state_level(&report, &mut provenance, &mut warnings);
                 report
             }
             ToolArgs::Mesh(args) => {
@@ -443,9 +445,10 @@ impl Agent {
             }
             ToolArgs::Solve(args) => {
                 provenance.push(args.path.display().to_string());
-                let wall_time = project.tool_wall_time(args.wall_time_s)?;
+                let host = project.solve_host(budget.limits(), token)?;
+                let limits = project.solve_limits(args.wall_time_s, host)?;
                 let destination = args.destination.clone();
-                let result = pipeline::solve(args, wall_time, budget, token, |event| {
+                let result = pipeline::solve(args, limits, budget, token, |event| {
                     self.progress(id, JobProgress::Solve(event));
                 })?;
                 generations.push(result.solution.dataset.source_generation);
@@ -463,6 +466,11 @@ impl Agent {
                         error.message
                     ));
                 }
+                state_level(
+                    &json!(result.verification_report),
+                    &mut provenance,
+                    &mut warnings,
+                );
                 json!(result.summary(Some(destination)))
             }
             ToolArgs::ProposalSubmit(args) => {
@@ -473,6 +481,17 @@ impl Agent {
             ToolArgs::ProposalStatus(args) => {
                 provenance.push(project.path().display().to_string());
                 proposals::status(&project.proposals()?, args, budget)?
+            }
+            ToolArgs::Capabilities(_) => product::capabilities()?,
+            ToolArgs::ProductRead(_) => {
+                provenance.push(project.path().display().to_string());
+                product::read(&isogaze_pipeline::ProductStore::new(project.path()))?
+            }
+            ToolArgs::ProductPropose(args) => {
+                provenance.push(project.path().display().to_string());
+                let client = self.0.client.get().map_or("library", String::as_str);
+                let store = isogaze_pipeline::ProductStore::new(project.path());
+                product::propose(&store, args, client)?
             }
             ToolArgs::Export(args) => {
                 provenance.push(self.0.project.path().display().to_string());
@@ -633,6 +652,18 @@ fn was_sampled(data: &Value) -> bool {
                     .as_array()
                     .is_some_and(|values| values.len() == operations::SAMPLE_LIMIT)
             })
+}
+
+fn state_level(report: &Value, provenance: &mut Vec<String>, warnings: &mut Vec<String>) {
+    let used = serde_json::from_value(report["capability"].clone()).ok();
+    let standing = isogaze_pipeline::ResultStanding::of_use(used.as_ref());
+    provenance.push(standing.level_text.clone());
+    if standing.experimental {
+        warnings.push(format!(
+            "This result is experimental: {}",
+            standing.reasons.join("; ")
+        ));
+    }
 }
 
 #[cfg(test)]

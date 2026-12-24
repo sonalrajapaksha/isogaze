@@ -1,0 +1,43 @@
+{
+  "contour": {
+    "field": "pressure",
+    "isovalue": 135
+  },
+  "display_association": "point",
+  "display_field": "pressure",
+  "history_field": "pressure",
+  "name": "Developed square duct pressure loss",
+  "pipeline": {
+    "case": "case.json",
+    "mesh": "mesh.json",
+    "version": 1,
+    "wall_time_s": 300,
+    "engine_sha256": "cba85efc15099090b64817ac1fa597d3f6503f3d5b59871e72f4b170a3fd0741"
+  },
+  "probe_point": [
+    0.5,
+    0.5,
+    0.5
+  ],
+  "quality": "exact",
+  "schema_version": 1,
+  "selected_frame_index": 0,
+  "selected_time": 0,
+  "slice": {
+    "field": "pressure",
+    "normal": [
+      0,
+      0,
+      1
+    ],
+    "offset": 0.5
+  },
+  "source_kind": "vtu",
+  "source_path": "cube.vtu",
+  "source_sha256": "6da9d13e2cc7bfcb15476cf3cc5f90c8c84c220bce5813ac239f1d6d2f01cf99",
+  "threshold": {
+    "field": "pressure",
+    "maximum": 135,
+    "minimum": 135
+  }
+}

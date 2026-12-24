@@ -6,17 +6,20 @@
 //! exact CSV/SVG/PNG exports.
 
 pub mod app;
+pub mod capability_panel;
 pub mod catalog;
 pub mod comparison_panel;
 pub mod design;
 mod graph_room;
 pub mod hooks;
 pub mod jobs;
+pub mod material_panel;
 pub mod multiblock_browser;
 pub mod native_open;
 pub mod notices;
 pub mod outline;
 pub mod pipeline_status_panel;
+pub mod product_panel;
 pub mod project_persistence;
 pub mod project_review;
 pub mod proposal_review_panel;
@@ -37,3 +40,5 @@ pub use hooks::{
     DesktopHooks, ExportRequest, HookAction, HookCapabilities, HookContext, NoopHooks,
 };
 pub use workflow_bridge::CoreWorkflowHooks;
+
+mod solve_resources;

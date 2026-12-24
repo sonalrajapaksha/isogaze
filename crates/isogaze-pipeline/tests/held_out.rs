@@ -17,6 +17,7 @@ const SQUARE_DUCT_GRADIENT: f64 = 28.454;
 const DEVELOPED: std::ops::Range<f64> = 0.7..0.95;
 const LIMITS: SolveLimits = SolveLimits {
     wall_time: Duration::from_secs(1200),
+    ..SolveLimits::DEFAULT
 };
 
 type Vector = [f64; 3];
@@ -168,7 +169,7 @@ fn mesh_and_solve(
     mesh.export(&export, &[]).unwrap();
     let file = match solver {
         Solver::OpenFoam => "constant/polyMesh",
-        Solver::Calculix => "mesh.inp",
+        Solver::Calculix | Solver::Elmer => "mesh.inp",
     };
     let case = PreparedCase::new(
         CaseDocument::parse(document.to_string().as_bytes()).unwrap(),

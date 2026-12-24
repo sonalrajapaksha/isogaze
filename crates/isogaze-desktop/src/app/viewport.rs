@@ -477,6 +477,11 @@ pub(super) fn trust_state_for_verification(
     };
     match (&shown.currency, &shown.report) {
         (isogaze_pipeline::ResultCurrency::Current, Ok(report)) => match report.verdict {
+            isogaze_verify::Verdict::Pass
+                if isogaze_pipeline::ResultStanding::of_report(report).experimental =>
+            {
+                TrustState::CheckedExperimental
+            }
             isogaze_verify::Verdict::Pass => TrustState::CheckedCurrent,
             isogaze_verify::Verdict::Fail => TrustState::Failed("verification failed"),
             isogaze_verify::Verdict::Warn => TrustState::CheckedWithWarnings(""),
@@ -535,6 +540,7 @@ mod trust_tests {
             },
             plots: vec![],
             mesh_quality_override: None,
+            capability: None,
         }
     }
 
@@ -570,12 +576,34 @@ mod trust_tests {
 
     #[test]
     fn filter_edits_do_not_change_trust_state_but_a_changed_case_does() {
-        let current = Some(crate::verification_panel::ShownReport {
-            currency: isogaze_pipeline::ResultCurrency::Current,
-            report: Ok(sample_report(isogaze_verify::Verdict::Pass)),
-        });
+        let proven = isogaze_pipeline::RegisteredCapability::find("linear-static-solid")
+            .unwrap()
+            .evidence()
+            .cases
+            .iter()
+            .find(|case| case.name == "square-steel-beam")
+            .unwrap();
+        let mut report = sample_report(isogaze_verify::Verdict::Pass);
+        let mut shown = |capability| {
+            report.capability = capability;
+            crate::verification_panel::ShownReport {
+                currency: isogaze_pipeline::ResultCurrency::Current,
+                report: Ok(report.clone()),
+            }
+        };
+        let unknown = shown(None);
         assert_eq!(
-            trust_state_for_verification(false, current.as_ref()),
+            trust_state_for_verification(false, Some(&unknown)),
+            TrustState::CheckedExperimental
+        );
+        let verified = shown(Some(isogaze_verify::CapabilityUse {
+            capability: "linear-static-solid".into(),
+            engine: proven.engine.clone(),
+            conditions: proven.conditions.clone().unwrap(),
+            outputs: Default::default(),
+        }));
+        assert_eq!(
+            trust_state_for_verification(false, Some(&verified)),
             TrustState::CheckedCurrent
         );
         let stale_case = Some(crate::verification_panel::ShownReport {

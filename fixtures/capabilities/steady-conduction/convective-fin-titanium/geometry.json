@@ -1,0 +1,18 @@
+{
+  "capability": "steady-conduction",
+  "shape": "rectangular_fin",
+  "dimensions": {
+    "length_m": 0.12,
+    "width_m": 0.05,
+    "thickness_m": 0.004
+  },
+  "material": {
+    "name": "Titanium",
+    "conductivity_w_mk": 21.9
+  },
+  "kind": {
+    "equations": "linear-steady-heat-conduction",
+    "step_type": "heat-transfer-steady",
+    "element_family": "DC3D20"
+  }
+}

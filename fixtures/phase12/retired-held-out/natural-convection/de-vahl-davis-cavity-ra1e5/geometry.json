@@ -1,0 +1,75 @@
+{
+  "capability": "natural-convection",
+  "set": "held_out",
+  "shape": "square_cavity_2d",
+  "dimensions": {
+    "side_m": 0.08
+  },
+  "fluid": {
+    "name": "Air",
+    "prandtl": 0.71
+  },
+  "dimensionless_parameters": {
+    "rayleigh": 100000.0
+  },
+  "kind": {
+    "equations": "steady-laminar-boussinesq-natural-convection",
+    "step_type": "steady-buoyant-flow",
+    "element_family": "fv-hexahedra-2nd-order"
+  },
+  "materials": [
+    {
+      "name": "air",
+      "density_kg_m3": 1.2,
+      "fluid": {
+        "kinematic_viscosity_m2_s": 1.56e-05,
+        "prandtl_number": 0.71,
+        "volume_expansion_per_k": 0.00333
+      }
+    }
+  ],
+  "boundary_conditions": [
+    {
+      "region": "hot",
+      "condition": "no_slip_wall"
+    },
+    {
+      "region": "hot",
+      "condition": "temperature",
+      "temperature_k": 301.024655
+    },
+    {
+      "region": "cold",
+      "condition": "no_slip_wall"
+    },
+    {
+      "region": "cold",
+      "condition": "temperature",
+      "temperature_k": 298.975345
+    },
+    {
+      "region": "bottom",
+      "condition": "no_slip_wall"
+    },
+    {
+      "region": "bottom",
+      "condition": "adiabatic"
+    },
+    {
+      "region": "top",
+      "condition": "no_slip_wall"
+    },
+    {
+      "region": "top",
+      "condition": "adiabatic"
+    },
+    {
+      "region": "front_back",
+      "condition": "slip_wall"
+    },
+    {
+      "region": "front_back",
+      "condition": "adiabatic"
+    }
+  ]
+}

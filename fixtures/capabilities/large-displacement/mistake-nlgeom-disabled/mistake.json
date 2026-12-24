@@ -1,0 +1,4 @@
+{
+  "mistake": "Geometric nonlinearity disabled on large-deflection elastica cantilever, violating small-displacement assumption.",
+  "flagged_by": "statics.small-displacement"
+}

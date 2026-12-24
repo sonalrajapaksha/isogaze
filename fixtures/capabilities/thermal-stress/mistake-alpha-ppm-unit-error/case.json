@@ -1,0 +1,77 @@
+{
+  "version": 3,
+  "intent": "Seeded mistake: material without expansion law in thermal-stress step must be refused.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.3
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "bar",
+      "regions": [
+        "body"
+      ],
+      "material": "steel"
+    }
+  ],
+  "steps": [
+    {
+      "name": "thermal",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "body": "bar",
+          "condition": "uniform_temperature",
+          "temperature_k": 373.15
+        },
+        {
+          "region": "end_a",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "end_b",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "ymin",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "zmin",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "axial_stress",
+      "quantity": "stress",
+      "point_m": [
+        0.25,
+        0.02,
+        0.02
+      ],
+      "component": "xx",
+      "relative_accuracy": 0.005
+    }
+  ]
+}

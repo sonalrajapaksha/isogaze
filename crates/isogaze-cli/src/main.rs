@@ -1,14 +1,20 @@
+mod capability;
+mod case_convert;
 mod durability;
 mod file_formats;
 mod filters;
+mod material;
 mod parent_lifetime;
 mod partition;
 mod picture;
 mod picture_memory;
 mod pipeline;
 mod plugins;
+mod product;
 mod proposal;
 mod script;
+mod solve_interrupt;
+mod solver_run;
 
 use durability::{from_journal, from_lock};
 use isogaze_core::{
@@ -65,7 +71,7 @@ const EXIT_RUNTIME_IO: u8 = 5;
 const EXIT_REFUSED: u8 = 6;
 const EXIT_VERIFICATION_FAILED: u8 = 7;
 
-const USAGE: &str = "usage: isogaze project <safe-open|recover|checkpoint|autosave|relink> <project.json> [options] | verify <result-or-project> [--project <manifest>] | run <project.json> [--out <result.json>] | accept-mesh <project.json> --engineer <name> --reason <text> | proposal list <project.json> | proposal show <project.json> <id> | proposal approve <project.json> <id> --engineer <name> [--reason <text>] | proposal reject <project.json> <id> --engineer <name> --reason <text> | proposal resolve <project.json> <id> --keep <current|approved> --engineer <name> --reason <text> | solve <case.json> [--mesh <polyMesh|mesh.inp>] [--wall-time <seconds>] [--out <result.json>] [--project <manifest>] | mesh <request.json> [--wall-time <seconds>] [--out <mesh.json>] [--export <new-directory>] [--wall <region>]... | case write <case.json> [--mesh <polyMesh|mesh.inp>] --out <directory> | case template <laminar-pipe|linear-cantilever> | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | script | plugin <install|enable|disable|run> | partition <plan.json> | formats | convert <source> <destination> | inspect <dataset> [--format <fmt>] | validate <dataset> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [--filters <filters.json>] [options] | execute <project.json> [--node-vtu <id>] [options] | export <project.json> [--slice-csv <path> [--slice-node <id>]] [options] | picture <dataset|project.json> --out <file.png> [view options] | movie <dataset|project.json> --out <folder|file.gif|file.mp4> (--orbit | --time-steps | --particles <velocity>) [--frames <n>] [--fps <n>] [view options] (view options: --size <WxH> --field <name|none> --association <point|cell> --component <magnitude|x|y|z> --color-map <name> --range <min,max> --log-scale --background <light|gray|dark|white|black|transparent|#rrggbb> --show <surface|edges|wireframe|points> --camera <yaw,pitch,zoom> --orthographic --opacity <0..1> --node-opacity <id=0..1> --volume <samples> --smooth --occlusion --shadows --traced --samples <n> --time <t> --no-legend --no-axes --processor --overwrite) | benchmark <series.pvd> [--trials <n>]";
+const USAGE: &str = "usage: isogaze project <safe-open|recover|checkpoint|autosave|relink> <project.json> [options] | verify <result-or-project> [--project <manifest>] | run <project.json> [--out <result.json>] | accept-mesh <project.json> --engineer <name> --reason <text> | proposal list <project.json> | proposal show <project.json> <id> | proposal approve <project.json> <id> --engineer <name> [--reason <text>] | proposal reject <project.json> <id> --engineer <name> --reason <text> | proposal resolve <project.json> <id> --keep <current|approved> --engineer <name> --reason <text> | solve <case.json> [--mesh <polyMesh|mesh.inp|mesh.json>] [--engine-sha256 <digest>] [--cores <count>] [--memory-bytes <bytes>] [--disk-bytes <bytes>] [--wall-time <seconds>] [--estimate-from <result.json>] [--checkpoint <new-directory>] [--resume <checkpoint-directory>] [--out <result.json>] [--project <manifest>] | mesh <request.json> [--wall-time <seconds>] [--out <mesh.json>] [--export <new-directory>] [--wall <region>]... | case write <case.json> [--mesh <polyMesh|mesh.inp|mesh.json>] --out <directory> | case convert <case.json> --out <case-v3.json> [--mesh-out <mesh.json>] | case template <laminar-pipe|linear-cantilever> | capability list [--cases <folder>] | capability show <id> | capability check <id> [--cases <folder>] [--case <name>] [--engine-sha256 <digest>] [--wall-time <seconds>] [--record <evidence.json>] | product show <project.json> | product propose <project.json> <draft.json> | product confirm <project.json> <id> --engineer <name> | product withdraw <project.json> <id> --engineer <name> --reason <text> | agent serve --project <path> | demo | field-stats <file.vtu> --field <name> [--association point|cell] [--tile-values <n>] | script | plugin <install|enable|disable|run> | partition <plan.json> | formats | convert <source> <destination> | inspect <dataset> [--format <fmt>] | validate <dataset> [--format <fmt>] [--block <name|i,j>] [--object-kind <kind>] [--time <t>] [--point-arrays <a,b>] [--cell-arrays <a,b>] | recipe <f-cube.vtu> | history <series.pvd> [--field <name>] [--point <x,y,z>] | save-project <source.pvd|.vtu> --out <project.json> [--filters <filters.json>] [options] | execute <project.json> [--node-vtu <id>] [options] | export <project.json> [--slice-csv <path> [--slice-node <id>]] [options] | picture <dataset|project.json> --out <file.png> [view options] | movie <dataset|project.json> --out <folder|file.gif|file.mp4> (--orbit | --time-steps | --particles <velocity>) [--frames <n>] [--fps <n>] [view options] (view options: --size <WxH> --field <name|none> --association <point|cell> --component <magnitude|x|y|z> --color-map <name> --range <min,max> --log-scale --background <light|gray|dark|white|black|transparent|#rrggbb> --show <surface|edges|wireframe|points> --camera <yaw,pitch,zoom> --orthographic --opacity <0..1> --node-opacity <id=0..1> --volume <samples> --smooth --occlusion --shadows --traced --samples <n> --time <t> --no-legend --no-axes --processor --overwrite) | benchmark <series.pvd> [--trials <n>]";
 
 #[derive(Debug)]
 struct CliError {
@@ -99,6 +105,11 @@ impl CliError {
             }
             SolveError::MeshQuality { .. } => EXIT_VERIFICATION_FAILED,
             SolveError::Cancelled => EXIT_CANCELLED,
+            SolveError::Interrupted { ref cause, .. }
+                if matches!(**cause, SolveError::Cancelled) =>
+            {
+                EXIT_CANCELLED
+            }
             _ => EXIT_RUNTIME_IO,
         };
         Self {
@@ -426,9 +437,10 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
         "run" => pipeline::run(rest),
         "proposal" => proposal::run(rest),
         "accept-mesh" => pipeline::accept_mesh(rest),
-        "solve" => solve(rest),
+        "solve" => solver_run::solve(rest),
         "mesh" => mesh(rest),
         "case" => case(rest),
+        "material" => material::run(rest),
         "demo" if rest.is_empty() => demo(),
         "plugin" => plugins::run(rest),
         "partition" if rest.len() == 1 => partition::run(Path::new(&rest[0])),
@@ -437,6 +449,8 @@ fn run(args: Vec<String>) -> Result<(), CliError> {
         "plugin-worker" => plugins::worker(rest),
         "script" if rest.is_empty() => script::run(),
         "formats" if rest.is_empty() => file_formats::list(),
+        "product" => product::run(rest),
+        "capability" if !rest.is_empty() => capability::run(rest),
         "convert" if rest.len() == 2 => file_formats::convert(&rest[0], &rest[1]),
         "inspect" if !rest.is_empty() => inspect(rest),
         "validate" if !rest.is_empty() => validate(rest),
@@ -532,6 +546,7 @@ fn unless_stored(
 }
 
 fn require_verified(report: &isogaze_verify::VerificationReport) -> Result<(), CliError> {
+    capability::state_level(&isogaze_pipeline::ResultStanding::of_report(report));
     if report.verdict == isogaze_verify::Verdict::Fail {
         return Err(CliError {
             code: EXIT_VERIFICATION_FAILED,
@@ -550,6 +565,10 @@ fn case(args: &[String]) -> Result<(), CliError> {
                 .into_iter()
                 .find(|template| template.name() == name)
                 .ok_or_else(|| CliError::invalid(USAGE))?;
+            let offered = isogaze_pipeline::RegisteredCapability::find(template.capability())
+                .map_err(CliError::from_case)?;
+            let standing = offered.standing(offered.evidence());
+            eprintln!("{}: {}", standing.level_text, standing.title);
             print!("{}", template.document());
             Ok(())
         }
@@ -576,100 +595,11 @@ fn case(args: &[String]) -> Result<(), CliError> {
             println!("{}", serde_json::json!(prepared.summary(output.into())));
             Ok(())
         }
+        [action, document, options @ ..] if action == "convert" => {
+            case_convert::convert(Path::new(document), options)
+        }
         _ => Err(CliError::invalid(USAGE)),
     }
-}
-
-fn solve(args: &[String]) -> Result<(), CliError> {
-    use isogaze_pipeline::{CaseDocument, DISK_BYTES, Docker, MEMORY_BYTES, PreparedCase};
-
-    let [case, options @ ..] = args else {
-        return Err(CliError::invalid(USAGE));
-    };
-    let mut output = None;
-    let mut project = None;
-    let mut mesh = None;
-    let mut wall_time = None;
-    for option in options.chunks(2) {
-        match option {
-            [flag, path] if flag == "--out" && output.is_none() => output = Some(path),
-            [flag, path] if flag == "--project" && project.is_none() => project = Some(path),
-            [flag, path] if flag == "--mesh" && mesh.is_none() => mesh = Some(Path::new(path)),
-            [flag, seconds] if flag == "--wall-time" && wall_time.is_none() => {
-                wall_time = Some(parse_wall_time(seconds)?);
-            }
-            _ => return Err(CliError::invalid(USAGE)),
-        }
-    }
-    let project = project
-        .map(|path| Path::new(path).canonicalize())
-        .transpose()
-        .map_err(pipeline::runtime)?;
-    let lock = project
-        .as_deref()
-        .map(ProjectLock::try_acquire)
-        .transpose()
-        .map_err(from_lock)?;
-    let update = lock
-        .as_ref()
-        .map(ManifestUpdate::begin)
-        .transpose()
-        .map_err(from_journal)?;
-    let load_project = || {
-        project
-            .as_deref()
-            .map(PreviewProject::load_safe)
-            .transpose()
-            .map_err(CliError::from_project)
-    };
-    load_project()?;
-    let token = isogaze_core::graph::CancellationToken::default();
-    let prepared = CaseDocument::read(Path::new(case))
-        .and_then(|document| PreparedCase::new(document, mesh, &token))
-        .map_err(CliError::from_case)?;
-    let stage = prepared.stage().map_err(CliError::from_case)?;
-    let admitted = prepared.admit().map_err(CliError::from_case)?;
-    let budgets = product_budgets()?;
-    let _lease = budgets
-        .reserve(
-            isogaze_core::resources::Resources {
-                memory: MEMORY_BYTES * 2,
-                disk: DISK_BYTES,
-                shared: 0,
-            },
-            "solver and Docker client",
-        )
-        .map_err(CliError::from_admission)?;
-    let result = Docker::local()
-        .and_then(|docker| {
-            docker.solve(
-                &stage,
-                &admitted,
-                &env::temp_dir(),
-                wall_time.unwrap_or_default().into(),
-                &token,
-                |_| {},
-            )
-        })
-        .and_then(|solution| solution.verify(&admitted))
-        .map_err(CliError::from_case)?;
-    let destination = output.map(PathBuf::from);
-    if let Some(path) = &destination {
-        result.publish(path, &token).map_err(CliError::from_case)?;
-    }
-    let unsynced = match load_project()? {
-        Some(loaded) => unless_stored(
-            result
-                .verification_report
-                .store_solver_project(loaded.project, &loaded.project_path),
-        )?,
-        None => None,
-    };
-    let journaled = update.map(ManifestUpdate::commit).transpose();
-    println!("{}", serde_json::json!(result.summary(destination)));
-    unsynced.map_or(Ok(()), Err)?;
-    journaled.map_err(from_journal)?;
-    require_verified(&result.verification_report)
 }
 
 fn parse_wall_time(seconds: &str) -> Result<isogaze_pipeline::WallTime, CliError> {

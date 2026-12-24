@@ -1,0 +1,1079 @@
+{
+  "version": 1,
+  "capability": "large-displacement",
+  "cases": [
+    {
+      "name": "cantilever-elastica-brass-inclined30",
+      "set": "known",
+      "case_sha256": "2b53d2bc474abce43ec68d3d18091d4891b4aa159c5222cea68429144be110c3",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T08:53:44Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along no side",
+          "shape": "block",
+          "steps": "static with large displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.00000000000002,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.7198731195360836,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 199.99999999999997,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 5.142857142857142,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.34,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.005981089534141068,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.19999999999999918,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_horizontal_displacement/value",
+              "unit": "m",
+              "value": -0.218593,
+              "relative_tolerance": 0.02,
+              "source": "Exact Euler elastica (alpha=2.5, angle=30.0 deg)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.2179429166666667
+          },
+          {
+            "reference": {
+              "quantity": "outputs/tip_vertical_displacement/value",
+              "unit": "m",
+              "value": 0.454847,
+              "relative_tolerance": 0.02,
+              "source": "Exact Euler elastica (alpha=2.5, angle=30.0 deg)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.4541125000000001
+          }
+        ]
+      }
+    },
+    {
+      "name": "cantilever-elastica-tip-force",
+      "set": "known",
+      "case_sha256": "ff8102f55e5e86ea54b59d9b413b19c8e7daf5a01b968b0b67fa01ae28b27576",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T08:54:10Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "static with large displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 4.1666666666666705,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.6538652785031862,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 166.66666666666666,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.33,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.007065604642266887,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.2399999999999998,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_horizontal_displacement/value",
+              "unit": "m",
+              "value": -0.12721,
+              "relative_tolerance": 0.02,
+              "source": "Exact Euler elastica (alpha=3.0, angle=0.0 deg)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.126878
+          },
+          {
+            "reference": {
+              "quantity": "outputs/tip_vertical_displacement/value",
+              "unit": "m",
+              "value": 0.301627,
+              "relative_tolerance": 0.02,
+              "source": "Exact Euler elastica (alpha=3.0, angle=0.0 deg)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.301161
+          }
+        ]
+      }
+    },
+    {
+      "name": "cantilever-elastica-titanium-alpha4",
+      "set": "known",
+      "case_sha256": "3f603815c94e63dea9d028a486bbd1c0c576cea54f46513dde36a8445a0ab377",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T08:53:52Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "static with large displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.000000000000023,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.7454716703630666,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 200.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 5.333333333333333,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.342,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.007025093496830152,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.1999999999999991,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_horizontal_displacement/value",
+              "unit": "m",
+              "value": -0.197365,
+              "relative_tolerance": 0.02,
+              "source": "Exact Euler elastica (alpha=4.0, angle=0.0 deg)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.1969078333333334
+          },
+          {
+            "reference": {
+              "quantity": "outputs/tip_vertical_displacement/value",
+              "unit": "m",
+              "value": 0.401979,
+              "relative_tolerance": 0.02,
+              "source": "Exact Euler elastica (alpha=4.0, angle=0.0 deg)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.40142058333333336
+          }
+        ]
+      }
+    },
+    {
+      "name": "cantilever-inclined-tip-force",
+      "set": "known",
+      "case_sha256": "ae40d0e463768f763cc0754f290af8c4d6199b9e9923e2e551e5850cd380d4e5",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T08:54:01Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along no side",
+          "shape": "block",
+          "steps": "static with large displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.000000000000017,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.6296063487360188,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 200.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 4.999999999999999,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.34,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.004909232209432982,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.19999999999999932,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_horizontal_displacement/value",
+              "unit": "m",
+              "value": -0.122175,
+              "relative_tolerance": 0.02,
+              "source": "Exact Euler elastica (alpha=2.0, angle=45.0 deg)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.12173724999999999
+          },
+          {
+            "reference": {
+              "quantity": "outputs/tip_vertical_displacement/value",
+              "unit": "m",
+              "value": 0.296204,
+              "relative_tolerance": 0.02,
+              "source": "Exact Euler elastica (alpha=2.0, angle=45.0 deg)",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.29563624999999993
+          }
+        ]
+      }
+    },
+    {
+      "name": "cantilever-opposing-dead-loads",
+      "set": "known",
+      "case_sha256": "c82d7202a1a2abb866805b040f90565f0004a69c673ba246f8ed7d2b02dcea8f",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T08:40:51Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "static with large displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 16.666666666666732,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.2707591937961872,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 100.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.004439218503354949,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.2399999999999991,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_horizontal_displacement/value",
+              "unit": "m",
+              "value": -0.02693358974588703,
+              "relative_tolerance": 0.02,
+              "source": "Inextensible elastica under opposed dead loads, shooting and Green integral",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.026944846874999977
+          },
+          {
+            "reference": {
+              "quantity": "outputs/tip_vertical_displacement/value",
+              "unit": "m",
+              "value": -0.1270029223829547,
+              "relative_tolerance": 0.02,
+              "source": "Inextensible elastica under opposed dead loads, shooting and Green integral",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.12703692708333322
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/tip_vertical_displacement/value",
+          "measure": {
+            "kind": "displacement",
+            "place": "mean"
+          },
+          "against": "differences",
+          "reference": -0.1270029223829547,
+          "expected_order": 2.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.08,
+              "measured": -0.1273474166666666
+            },
+            {
+              "size": 0.04,
+              "measured": -0.12708212500000005
+            },
+            {
+              "size": 0.02,
+              "measured": -0.12703692708333322
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "cantilever-uniform-dead-load",
+      "set": "known",
+      "case_sha256": "2d7b0167891f705679a478b6ecac29fe1ea6bc04c1254bfe1eb056b6a225d4a4",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T08:42:44Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "static with large displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 8.333333333333341,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.40191881902896764,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 166.66666666666666,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.005307079073601393,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.2399999999999998,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_horizontal_displacement/value",
+              "unit": "m",
+              "value": -0.09289231196625303,
+              "relative_tolerance": 0.015,
+              "source": "Numerical elastica for a uniformly distributed dead load",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.09218369583333333
+          },
+          {
+            "reference": {
+              "quantity": "outputs/tip_vertical_displacement/value",
+              "unit": "m",
+              "value": 0.39281532579467265,
+              "relative_tolerance": 0.015,
+              "source": "Numerical elastica for a uniformly distributed dead load",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.3911386666666667
+          }
+        ]
+      }
+    },
+    {
+      "name": "mistake-excessive-single-step",
+      "set": "known",
+      "case_sha256": "beb8d307a2171ca20d7ef09cf7864189064b374aa57bd9c45f9372c9568b7b25",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T08:42:53Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The full load of a strongly nonlinear step is applied in one increment.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: steps[0].increments must be increments with largest at most 0.5, so that a step has at least two of them, and a limit that is high enough to reach the full load"
+      }
+    },
+    {
+      "name": "mistake-follower-load-mismatch",
+      "set": "known",
+      "case_sha256": "7ffef4705695c54d73677865833d448a40ce6da08500ab4ffce37f972af7b112",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T08:42:53Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Mixed small and large displacement steps in one case must be refused.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: a mix of small and large displacement steps in one case is not supported"
+      }
+    },
+    {
+      "name": "mistake-nlgeom-disabled",
+      "set": "known",
+      "case_sha256": "70c7b3717450d4970322696a8779951dee60bfa236900f64f1778bffd4a65dc1",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T08:42:53Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "static with small displacement",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 8.333333333333341,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 166.66666666666666,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.33,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.1199999999999999,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Geometric nonlinearity disabled on large-deflection elastica cantilever, violating small-displacement assumption.",
+        "flagged_by": "statics.small-displacement",
+        "found": true,
+        "detail": "statics.force-balance: The applied forces and the reactions do not balance.; statics.small-displacement: The displacement is too large for a linear step. Use a static step with large displacement.; analysis.expected-values: tip_vertical_displacement is 4.936900e-1 m and 3.016270e-1 was expected within 2%"
+      }
+    },
+    {
+      "name": "inclined-force-elastica",
+      "set": "held_out",
+      "case_sha256": "a501078067d7e94b2d9dd863ed7a76a53b339b230ea6e50f0b68a025cc2b3187",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T10:54:55Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along no side",
+          "shape": "block",
+          "steps": "static with large displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 4.296875000000012,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.7316786448880052,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 171.875,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.33,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.007383040038728733,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.23272727272727206,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_horizontal_displacement/value",
+              "unit": "m",
+              "value": -0.176551,
+              "relative_tolerance": 0.02,
+              "source": "Exact Euler elastica (alpha=2.8, angle=20.0 deg)",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.17606058333333335
+          },
+          {
+            "reference": {
+              "quantity": "outputs/tip_vertical_displacement/value",
+              "unit": "m",
+              "value": 0.362216,
+              "relative_tolerance": 0.02,
+              "source": "Exact Euler elastica (alpha=2.8, angle=20.0 deg)",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.36165483333333337
+          }
+        ]
+      }
+    },
+    {
+      "name": "strip-uniform-dead-loading",
+      "set": "held_out",
+      "case_sha256": "d92b230b5178fd32477dc16d39c7c7e8decdeee14da51526a7229da2851a8a8a",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T10:54:58Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "static with large displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 13.33333333333342,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.3155195553112556,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 266.6666666666667,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 5.333333333333333,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.00239386832451417,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.14999999999999905,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_horizontal_displacement/value",
+              "unit": "m",
+              "value": -0.045621237658374,
+              "relative_tolerance": 0.015,
+              "source": "Numerical elastica for a uniformly distributed dead load",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.045465266666666636
+          },
+          {
+            "reference": {
+              "quantity": "outputs/tip_vertical_displacement/value",
+              "unit": "m",
+              "value": 0.24874576259961476,
+              "relative_tolerance": 0.015,
+              "source": "Numerical elastica for a uniformly distributed dead load",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.2482675833333332
+          }
+        ]
+      }
+    },
+    {
+      "name": "vertical-force-elastica",
+      "set": "held_out",
+      "case_sha256": "a22234895c491602b31093ea3438c1b1a59d0849b3601d602197fac7ae241b92",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T10:55:07Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "force along the shortest side",
+          "shape": "block",
+          "steps": "static with large displacement",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.000000000000023,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "displacement_to_longest_side": {
+            "value": 0.5931127399037472,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 200.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 5.333333333333333,
+            "unit": "1",
+            "covered": "between"
+          },
+          "poisson_ratio": {
+            "value": 0.342,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "stress_to_stiffness": {
+            "value": 0.005161259258342864,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.1999999999999991,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/tip_horizontal_displacement/value",
+              "unit": "m",
+              "value": -0.125975,
+              "relative_tolerance": 0.02,
+              "source": "Exact Euler elastica (alpha=2.5, angle=0.0 deg)",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": -0.12561850000000002
+          },
+          {
+            "reference": {
+              "quantity": "outputs/tip_vertical_displacement/value",
+              "unit": "m",
+              "value": 0.333396,
+              "relative_tolerance": 0.02,
+              "source": "Exact Euler elastica (alpha=2.5, angle=0.0 deg)",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "displacement",
+              "place": "mean"
+            },
+            "measured": 0.33283725000000003
+          }
+        ]
+      }
+    }
+  ]
+}

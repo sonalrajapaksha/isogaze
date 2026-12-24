@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/mean_nusselt_number/value",
+    "unit": "1",
+    "value": 1.0,
+    "relative_tolerance": 0.015,
+    "source": "Exact Batchelor (1954) tall vertical slot conduction regime",
+    "set": "known"
+  }
+]

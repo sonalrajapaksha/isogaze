@@ -1,0 +1,4 @@
+{
+  "mistake": "Elastic-only analysis run above material yield stress without plasticity enabled.",
+  "flagged_by": "statics.elastic-yield"
+}

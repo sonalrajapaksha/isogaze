@@ -1,0 +1,20 @@
+{
+  "capability": "metal-plasticity",
+  "set": "known",
+  "shape": "hollow_cylinder",
+  "dimensions": {
+    "inner_radius_m": 0.02,
+    "outer_radius_m": 0.04
+  },
+  "material": {
+    "name": "Aluminum 6061-T6",
+    "young_modulus_pa": 68900000000.0,
+    "poisson_ratio": 0.33,
+    "yield_stress_pa": 276000000.0
+  },
+  "kind": {
+    "equations": "small-strain-j2-elastoplasticity",
+    "step_type": "static-plasticity",
+    "element_family": "C3D20R"
+  }
+}

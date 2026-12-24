@@ -8,7 +8,7 @@ pub struct WallTime(u64);
 
 impl WallTime {
     pub const MINIMUM_SECONDS: u64 = 1;
-    pub const MAXIMUM_SECONDS: u64 = 3600;
+    pub const MAXIMUM_SECONDS: u64 = u64::MAX / 1000;
     pub const DEFAULT: Self = Self(120);
 
     pub fn from_seconds(seconds: u64) -> Result<Self, SolveError> {
@@ -48,35 +48,6 @@ impl From<WallTime> for u64 {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct SolveLimits {
-    pub wall_time: Duration,
-}
-
-impl From<WallTime> for SolveLimits {
-    fn from(wall_time: WallTime) -> Self {
-        Self {
-            wall_time: wall_time.duration(),
-        }
-    }
-}
-
-impl Default for SolveLimits {
-    fn default() -> Self {
-        WallTime::DEFAULT.into()
-    }
-}
-
-impl SolveLimits {
-    pub(crate) fn exceeded(&self) -> SolveError {
-        SolveError::Budget(format!(
-            "the run reached its wall time limit of {} s and was stopped. Raise the limit, up to {} s, or reduce the problem",
-            self.wall_time.as_secs_f64(),
-            WallTime::MAXIMUM_SECONDS
-        ))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,11 +55,11 @@ mod tests {
     #[test]
     fn wall_time_is_bounded_when_built_and_when_read() {
         assert_eq!(WallTime::default().duration(), Duration::from_secs(120));
-        for seconds in [1, 3600] {
+        for seconds in [1, 3601, WallTime::MAXIMUM_SECONDS] {
             let parsed: WallTime = serde_json::from_str(&seconds.to_string()).unwrap();
             assert_eq!(parsed, WallTime::from_seconds(seconds).unwrap());
         }
-        for text in ["0", "3601", "-1", "1.5", "\"120\""] {
+        for text in ["0", "18446744073709552", "-1", "1.5", "\"120\""] {
             assert!(serde_json::from_str::<WallTime>(text).is_err(), "{text}");
         }
     }

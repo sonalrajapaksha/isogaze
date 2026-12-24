@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/buckling_factor_mode_1/value",
+    "unit": "1",
+    "value": 5.397707,
+    "relative_tolerance": 0.02,
+    "source": "Exact Euler clamped-clamped copper tube (180 deg half, P0=5 kN)",
+    "set": "known"
+  }
+]

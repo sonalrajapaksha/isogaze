@@ -1,0 +1,48 @@
+{
+  "capability": "linear-buckling",
+  "shape": "circular_cylinder",
+  "units": {
+    "length": "mm",
+    "stress": "MPa",
+    "force": "N"
+  },
+  "dimensions": {
+    "length_mm": 1200.0,
+    "diameter_mm": 24.0
+  },
+  "material": {
+    "name": "Aluminum 6061-T6",
+    "young_modulus_mpa": 68900.0,
+    "poisson_ratio": 0.33
+  },
+  "boundary_conditions": [
+    {
+      "region": "x_min",
+      "type": "clamped"
+    },
+    {
+      "region": "x_max",
+      "type": "free"
+    }
+  ],
+  "loads": [
+    {
+      "region": "x_max",
+      "type": "axial_compression_unit_load_n",
+      "value": 1.0
+    }
+  ],
+  "mesh_study": {
+    "axial_divisions": [
+      20,
+      40,
+      80
+    ],
+    "expected_order": 2
+  },
+  "kind": {
+    "equations": "linear-eigenvalue-buckling",
+    "step_type": "buckle",
+    "element_family": "C3D20"
+  }
+}

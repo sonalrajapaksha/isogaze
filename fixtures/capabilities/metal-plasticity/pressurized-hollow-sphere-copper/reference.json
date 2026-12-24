@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "outputs/outer_surface_von_mises_stress/value",
+    "unit": "Pa",
+    "value": 59062500.0,
+    "relative_tolerance": 0.03,
+    "source": "Spherical Lam\u00e9 stress outside the plastic front",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/bore_equivalent_plastic_strain/value",
+    "unit": "1",
+    "value": 0.003751282051282053,
+    "relative_tolerance": 0.03,
+    "source": "Spherical elastoplastic equilibrium and plastic incompressibility",
+    "set": "known"
+  }
+]

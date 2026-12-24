@@ -1,0 +1,159 @@
+use crate::{CliError, EXIT_VERIFICATION_FAILED, USAGE, product_budgets};
+use isogaze_core::{graph::CancellationToken, resources::Resources};
+use isogaze_pipeline::{
+    CAPABILITIES, CASES_DIRECTORY, CaseEngine, DISK_BYTES, Docker, EVIDENCE_FILE, EngineDigest,
+    MEMORY_BYTES, RegisteredCapability, ResultStanding, capability_folder, read_present_evidence,
+    record_evidence, registry, run_capability,
+};
+use isogaze_verify::CaseEvidence;
+use serde_json::json;
+use std::path::{Path, PathBuf};
+
+const HELP: &str = "usage: isogaze capability list [--cases <folder>]
+       isogaze capability show <id>
+       isogaze capability check <id> [options]
+
+options of check:
+  --cases <folder>          the folder <id> with its cases, or the folder that holds it
+                            (default: fixtures/capabilities)
+  --case <name>             run one case
+  --engine-sha256 <digest>  use an engine from the local store
+  --wall-time <seconds>     the limit of each solve (default: 120)
+  --record <file>           where the evidence is written
+                            (default: evidence.json beside the cases)";
+
+pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args[..] {
+        ["list"] => print(&json!({"capabilities": registry()})),
+        ["list", "--cases", cases] => {
+            let standings = CAPABILITIES
+                .iter()
+                .map(|capability| {
+                    read_present_evidence(Path::new(cases), capability.id)
+                        .map(|evidence| capability.standing(&evidence))
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(CliError::from_case)?;
+            print(&json!({"capabilities": standings}))
+        }
+        ["show", id] => {
+            let capability = RegisteredCapability::find(id).map_err(CliError::from_case)?;
+            let evidence = capability.evidence();
+            print(&json!({
+                "capability": capability.standing(evidence),
+                "cases": evidence.cases.iter().map(view).collect::<Vec<_>>(),
+            }))
+        }
+        ["--help"] | ["check", "--help"] | ["check", _, "--help"] => {
+            println!("{HELP}");
+            Ok(())
+        }
+        ["check", id, ref options @ ..] => check(id, options),
+        _ => Err(CliError::invalid(USAGE)),
+    }
+}
+
+fn view(case: &CaseEvidence) -> serde_json::Value {
+    let mut view = json!(case);
+    view["passed"] = case.passed().into();
+    view
+}
+
+fn print(value: &serde_json::Value) -> Result<(), CliError> {
+    println!("{value:#}");
+    Ok(())
+}
+
+fn check(id: &str, options: &[&str]) -> Result<(), CliError> {
+    let capability = RegisteredCapability::find(id).map_err(CliError::from_case)?;
+    let (mut cases, mut record, mut only, mut wall_time) = (None, None, None, None);
+    let mut stored = None;
+    for option in options.chunks(2) {
+        match option {
+            ["--cases", path] if cases.is_none() => cases = Some(PathBuf::from(path)),
+            ["--record", path] if record.is_none() => record = Some(PathBuf::from(path)),
+            ["--case", name] if only.is_none() => only = Some(*name),
+            ["--engine-sha256", digest] if stored.is_none() => {
+                stored = Some(EngineDigest::new((*digest).into()).map_err(CliError::from_case)?);
+            }
+            ["--wall-time", seconds] if wall_time.is_none() => {
+                wall_time = Some(crate::parse_wall_time(seconds)?);
+            }
+            _ => return Err(CliError::invalid(USAGE)),
+        }
+    }
+    let cases = cases.unwrap_or_else(|| PathBuf::from(CASES_DIRECTORY));
+    let folder = capability_folder(&cases, id).map_err(CliError::from_case)?;
+    let record = record.unwrap_or_else(|| folder.join(EVIDENCE_FILE));
+    if let Some(missing) = record
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty() && !parent.is_dir())
+    {
+        return Err(CliError::invalid(format!(
+            "the evidence cannot be written, because there is no folder {}",
+            missing.display()
+        )));
+    }
+    let _lease = product_budgets()?
+        .reserve(
+            Resources {
+                memory: MEMORY_BYTES * 2,
+                disk: DISK_BYTES * 2,
+                shared: 0,
+            },
+            "capability cases",
+        )
+        .map_err(CliError::from_admission)?;
+    let docker = match Docker::local() {
+        Err(_) if stored.is_some() => None,
+        docker => Some(docker.map_err(CliError::from_case)?),
+    };
+    let engine = CaseEngine {
+        docker: docker.as_ref(),
+        stored: stored.as_ref(),
+    };
+    let run = run_capability(
+        capability,
+        &cases,
+        only,
+        wall_time.unwrap_or_default(),
+        engine,
+        &CancellationToken::default(),
+        |case| {
+            eprintln!(
+                "{} {}",
+                if case.passed() { "pass" } else { "FAIL" },
+                case.name
+            )
+        },
+    )
+    .map_err(CliError::from_case)?;
+    let evidence = record_evidence(&record, id, &run).map_err(CliError::from_case)?;
+    print(&json!({
+        "recorded": record,
+        "capability": capability.standing_with(&evidence, run.engine.clone()),
+        "cases": run.cases.iter().map(view).collect::<Vec<_>>(),
+    }))?;
+    let failed = run.cases.iter().filter(|case| !case.passed()).count();
+    if failed > 0 {
+        return Err(CliError {
+            code: EXIT_VERIFICATION_FAILED,
+            message: format!("{failed} of {} cases failed", run.cases.len()),
+        });
+    }
+    Ok(())
+}
+
+pub(crate) fn state_level(standing: &ResultStanding) {
+    let about = standing.capability.as_deref().unwrap_or("this result");
+    if standing.reasons.is_empty() {
+        eprintln!("{}: {about}", standing.level_text);
+    } else {
+        eprintln!(
+            "{}: {about}. {}",
+            standing.level_text,
+            standing.reasons.join("; ")
+        );
+    }
+}

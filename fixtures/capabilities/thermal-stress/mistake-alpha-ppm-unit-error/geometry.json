@@ -1,0 +1,10 @@
+{
+  "capability": "thermal-stress",
+  "kind": {
+    "equations": "one-way-linear-thermoelasticity",
+    "step_type": "static-thermal-stress",
+    "element_family": "C3D20"
+  },
+  "seeded_mistake": "mistake-alpha-ppm-unit-error",
+  "description": "Thermal expansion coefficient entered in ppm/K (12.0) instead of 1/K (1.2e-5)."
+}

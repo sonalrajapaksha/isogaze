@@ -1,0 +1,46 @@
+{
+  "capability": "steady-conduction",
+  "shape": "hollow_cylinder",
+  "units": {
+    "length": "mm",
+    "conductivity": "W/(m*K)",
+    "temperature": "K",
+    "heat_rate": "W"
+  },
+  "dimensions": {
+    "inner_radius_mm": 20.0,
+    "outer_radius_mm": 50.0,
+    "length_mm": 200.0
+  },
+  "material": {
+    "name": "Copper",
+    "conductivity_w_mk": 385.0
+  },
+  "boundary_conditions": [
+    {
+      "region": "inner_wall",
+      "temperature_k": 373.15
+    },
+    {
+      "region": "outer_wall",
+      "temperature_k": 293.15
+    },
+    {
+      "region": "end_caps",
+      "type": "adiabatic"
+    }
+  ],
+  "mesh_study": {
+    "radial_divisions": [
+      6,
+      12,
+      24
+    ],
+    "expected_order": 2
+  },
+  "kind": {
+    "equations": "linear-steady-heat-conduction",
+    "step_type": "heat-transfer-steady",
+    "element_family": "DC3D20"
+  }
+}

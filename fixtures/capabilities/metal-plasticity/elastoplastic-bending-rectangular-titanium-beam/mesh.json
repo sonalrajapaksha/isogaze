@@ -1,0 +1,176 @@
+{
+  "version": 1,
+  "block": {
+    "size_m": [
+      0.2,
+      0.02,
+      0.04
+    ],
+    "divisions": [
+      12,
+      2
+    ],
+    "element": "hexahedron20",
+    "faces": {
+      "x_min": "root",
+      "y_min": "symmetry"
+    },
+    "origin_m": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "layers": [
+      {
+        "name": "body",
+        "divisions": 8
+      }
+    ],
+    "lines": [
+      {
+        "name": "datum",
+        "along": "y",
+        "at": [
+          0,
+          0.5
+        ]
+      },
+      {
+        "name": "line_0",
+        "along": "y",
+        "at": [
+          1,
+          0.0
+        ]
+      },
+      {
+        "name": "line_1",
+        "along": "y",
+        "at": [
+          1,
+          0.0625
+        ]
+      },
+      {
+        "name": "line_2",
+        "along": "y",
+        "at": [
+          1,
+          0.125
+        ]
+      },
+      {
+        "name": "line_3",
+        "along": "y",
+        "at": [
+          1,
+          0.1875
+        ]
+      },
+      {
+        "name": "line_4",
+        "along": "y",
+        "at": [
+          1,
+          0.25
+        ]
+      },
+      {
+        "name": "line_5",
+        "along": "y",
+        "at": [
+          1,
+          0.3125
+        ]
+      },
+      {
+        "name": "line_6",
+        "along": "y",
+        "at": [
+          1,
+          0.375
+        ]
+      },
+      {
+        "name": "line_7",
+        "along": "y",
+        "at": [
+          1,
+          0.4375
+        ]
+      },
+      {
+        "name": "line_8",
+        "along": "y",
+        "at": [
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "line_9",
+        "along": "y",
+        "at": [
+          1,
+          0.5625
+        ]
+      },
+      {
+        "name": "line_10",
+        "along": "y",
+        "at": [
+          1,
+          0.625
+        ]
+      },
+      {
+        "name": "line_11",
+        "along": "y",
+        "at": [
+          1,
+          0.6875
+        ]
+      },
+      {
+        "name": "line_12",
+        "along": "y",
+        "at": [
+          1,
+          0.75
+        ]
+      },
+      {
+        "name": "line_13",
+        "along": "y",
+        "at": [
+          1,
+          0.8125
+        ]
+      },
+      {
+        "name": "line_14",
+        "along": "y",
+        "at": [
+          1,
+          0.875
+        ]
+      },
+      {
+        "name": "line_15",
+        "along": "y",
+        "at": [
+          1,
+          0.9375
+        ]
+      },
+      {
+        "name": "line_16",
+        "along": "y",
+        "at": [
+          1,
+          1.0
+        ]
+      }
+    ]
+  }
+}

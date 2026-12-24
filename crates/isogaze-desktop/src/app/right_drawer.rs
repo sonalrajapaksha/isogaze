@@ -35,6 +35,7 @@ impl DesktopTabViewer<'_> {
                     self.actions.pipeline_action = Some(act);
                 }
             }
+            SetUpTab::Materials => self.material_panel.ui(ui, palette),
             SetUpTab::Catalog => self.ui_catalog(ui, ctx),
             SetUpTab::Export => self.ui_analysis(ui),
         }
@@ -142,6 +143,8 @@ impl DesktopTabViewer<'_> {
                     self.actions.comparison_action = Some(act);
                 }
             }
+            ReviewTab::Requirements => self.product_panel.ui(ui, ctx),
+            ReviewTab::Capabilities => self.capability_panel.ui(ui),
             ReviewTab::Agent => {
                 let act = self.proposal_review.ui(ui, ctx);
                 if act != ProposalReviewAction::None {

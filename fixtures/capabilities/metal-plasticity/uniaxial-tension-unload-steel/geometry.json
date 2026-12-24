@@ -1,0 +1,22 @@
+{
+  "capability": "metal-plasticity",
+  "set": "known",
+  "shape": "rectangular_prism",
+  "dimensions": {
+    "length_m": 0.2,
+    "width_m": 0.02,
+    "height_m": 0.02
+  },
+  "material": {
+    "name": "Structural steel",
+    "young_modulus_pa": 200000000000.0,
+    "poisson_ratio": 0.3,
+    "yield_stress_pa": 250000000.0,
+    "isotropic_hardening_pa": 2000000000.0
+  },
+  "kind": {
+    "equations": "small-strain-j2-elastoplasticity",
+    "step_type": "static-plasticity",
+    "element_family": "C3D20R"
+  }
+}

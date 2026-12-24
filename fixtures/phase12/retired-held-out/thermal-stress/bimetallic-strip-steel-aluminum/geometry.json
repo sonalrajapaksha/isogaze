@@ -1,0 +1,74 @@
+{
+  "capability": "thermal-stress",
+  "set": "held_out",
+  "shape": "block",
+  "dimensions": {
+    "origin_m": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "size_m": [
+      0.12,
+      0.012,
+      0.0025
+    ]
+  },
+  "thermal_load": {
+    "delta_t_k": 40.0
+  },
+  "kind": {
+    "equations": "linear-isotropic-thermoelasticity",
+    "step_type": "steady-temperature-then-static",
+    "element_family": "C3D20R"
+  },
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.3
+      },
+      "expansion": {
+        "coefficient_per_k": 1.2e-05,
+        "stress_free_temperature_k": 293.15
+      }
+    },
+    {
+      "name": "al6061",
+      "elastic": {
+        "young_modulus_pa": 68900000000.0,
+        "poisson_ratio": 0.33
+      },
+      "expansion": {
+        "coefficient_per_k": 2.36e-05,
+        "stress_free_temperature_k": 293.15
+      }
+    }
+  ],
+  "boundary_conditions": [
+    {
+      "body": "steel_layer",
+      "condition": "uniform_temperature",
+      "temperature_k": 333.15
+    },
+    {
+      "body": "al_layer",
+      "condition": "uniform_temperature",
+      "temperature_k": 333.15
+    },
+    {
+      "region": "root",
+      "condition": "fixed",
+      "axes": [
+        "x",
+        "y",
+        "z"
+      ]
+    },
+    {
+      "region": "tip",
+      "condition": "free"
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "capability": "natural-convection",
+  "shape": "vertical_slot_2d",
+  "units": {
+    "length": "m",
+    "temperature": "K",
+    "velocity": "m/s"
+  },
+  "dimensions": {
+    "width_m": 0.01,
+    "height_m": 0.2
+  },
+  "fluid": {
+    "name": "Air",
+    "nu_m2_s": 1.56e-05,
+    "alpha_m2_s": 2.2e-05,
+    "beta_1_k": 0.00333,
+    "prandtl": 0.71
+  },
+  "thermal_load": {
+    "delta_t_k": 10.0,
+    "gravity_m_s2": 9.81
+  },
+  "mesh_study": {
+    "width_cells": [
+      12,
+      24,
+      48
+    ],
+    "expected_order": 2
+  },
+  "kind": {
+    "equations": "steady-laminar-boussinesq-natural-convection",
+    "step_type": "steady-buoyant-flow",
+    "element_family": "fv-hexahedra-2nd-order"
+  }
+}

@@ -41,6 +41,8 @@ pub(crate) enum PatchRole {
         kinematic_pressure: f64,
     },
     Wall,
+    SlipWall,
+    MovingWall(InletVelocity),
     Wedge,
 }
 
@@ -54,7 +56,7 @@ impl PatchRole {
     pub(crate) fn mesh_type(&self) -> &'static str {
         match self {
             Self::Inlet { .. } | Self::Outlet { .. } => "patch",
-            Self::Wall => "wall",
+            Self::Wall | Self::SlipWall | Self::MovingWall(_) => "wall",
             Self::Wedge => "wedge",
         }
     }
@@ -65,7 +67,9 @@ impl PatchRole {
                 pressure: InletPressure::ExtrapolatedFromMomentum,
                 ..
             } => "fixedFluxExtrapolatedPressure",
-            Self::Inlet { .. } | Self::Wall => "zeroGradient",
+            Self::Inlet { .. } | Self::Wall | Self::SlipWall | Self::MovingWall(_) => {
+                "zeroGradient"
+            }
             Self::Outlet { .. } => "fixedValue",
             Self::Wedge => "wedge",
         }
@@ -76,6 +80,8 @@ impl PatchRole {
             Self::Inlet { .. } => "fixedValue",
             Self::Outlet { .. } => "zeroGradient",
             Self::Wall => "noSlip",
+            Self::SlipWall => "slip",
+            Self::MovingWall(_) => "fixedValue",
             Self::Wedge => "wedge",
         }
     }
@@ -107,7 +113,13 @@ pub(crate) struct FlowSetup {
     pub(crate) maximum_speed_m_s: Option<f64>,
 }
 
-fn hagen_poiseuille(density: f64, viscosity: f64, length: f64, velocity: f64, radius: f64) -> f64 {
+pub(crate) fn hagen_poiseuille(
+    density: f64,
+    viscosity: f64,
+    length: f64,
+    velocity: f64,
+    radius: f64,
+) -> f64 {
     8. * density * viscosity * length * velocity / radius.powi(2)
 }
 
@@ -121,7 +133,7 @@ fn faceting_area(rim_edges: &[f64], radius: f64) -> f64 {
         .sum()
 }
 
-struct Opening {
+pub(crate) struct Opening {
     area: f64,
     outward: Vector,
     centre: Vector,
@@ -130,7 +142,7 @@ struct Opening {
 }
 
 impl Opening {
-    fn measure(mesh: &PolyMesh, region: &crate::RegionName) -> Result<Self, CaseError> {
+    pub(crate) fn measure(mesh: &PolyMesh, region: &crate::RegionName) -> Result<Self, CaseError> {
         let patch = mesh.patch(region).ok_or_else(|| CaseError::UnknownRegion {
             region: region.to_string(),
         })?;
@@ -167,7 +179,7 @@ impl Opening {
         })
     }
 
-    fn developed_profile(
+    pub(crate) fn developed_profile(
         &self,
         region: &crate::RegionName,
         mean_velocity: f64,
@@ -196,6 +208,15 @@ impl Opening {
 }
 
 impl FlowSetup {
+    pub(crate) fn whole_to_modelled(&self) -> f64 {
+        match self.mesh {
+            FlowMesh::Wedge { .. } => {
+                std::f64::consts::TAU / crate::verification::WEDGE_ANGLE_DEG.to_radians().sin()
+            }
+            FlowMesh::External(_) => 1.,
+        }
+    }
+
     pub(crate) fn require_own_result(&self, dataset: &SolvedDataset) -> Result<(), SolveError> {
         let is_own = match &self.mesh {
             FlowMesh::Wedge {
@@ -354,6 +375,11 @@ impl FlowSetup {
                         kinematic_pressure: gauge_pressure_pa / case.fluid.density_kg_m3,
                     },
                     FlowCondition::NoSlipWall => PatchRole::Wall,
+                    _ => {
+                        return Err(CaseError::UnsupportedAnalysis(
+                            "a nonstationary or slipping wall in a legacy flow case".into(),
+                        ));
+                    }
                 };
                 Ok(FlowPatch {
                     name: boundary.region.to_string(),
@@ -434,6 +460,16 @@ impl FlowSetup {
             reference_section,
             maximum_speed_m_s: case.reference.map(|_| PEAK_SPEED_FACTOR * velocity),
         })
+    }
+
+    pub(crate) fn pressure_origin(&self) -> f64 {
+        self.patches
+            .iter()
+            .find_map(|patch| match patch.role {
+                PatchRole::Outlet { kinematic_pressure } => Some(kinematic_pressure),
+                _ => None,
+            })
+            .unwrap_or(0.)
     }
 
     pub(crate) fn inlet(&self) -> &FlowPatch {

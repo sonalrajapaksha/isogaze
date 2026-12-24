@@ -7,7 +7,7 @@ pub(crate) struct MeshedSection {
     points: Vec<Vector>,
     triangles: Vec<[usize; 3]>,
     fixed: Vec<bool>,
-    first_centre: usize,
+    nodes: BTreeMap<usize, usize>,
 }
 
 impl MeshedSection {
@@ -22,7 +22,6 @@ impl MeshedSection {
                 });
             }
         }
-        let first_centre = points.len();
         let mut uses = BTreeMap::<[usize; 2], usize>::new();
         let mut triangles = Vec::new();
         for (corners, positions) in faces {
@@ -44,7 +43,7 @@ impl MeshedSection {
             points,
             triangles,
             fixed,
-            first_centre,
+            nodes: ids,
         }
     }
 
@@ -52,7 +51,23 @@ impl MeshedSection {
         &self,
         budget: &MeshBudget,
     ) -> Result<Option<Vec<f64>>, CaseError> {
-        self.developed_shape_within(self.points.len(), budget)
+        Ok(self
+            .developed_shape_within(self.points.len(), budget)?
+            .map(|mut speed| speed.split_off(self.nodes.len())))
+    }
+
+    pub(crate) fn nodal_shape(
+        &self,
+        budget: &MeshBudget,
+    ) -> Result<Option<BTreeMap<usize, f64>>, CaseError> {
+        Ok(self
+            .developed_shape_within(self.points.len(), budget)?
+            .map(|speed| {
+                self.nodes
+                    .iter()
+                    .map(|(&node, &index)| (node, speed[index]))
+                    .collect()
+            }))
     }
 
     fn developed_shape_within(
@@ -124,9 +139,9 @@ impl MeshedSection {
                 direction[node] = scaled[node] + ratio * direction[node];
             }
         }
-        let shape = speed.split_off(self.first_centre);
+        let shape = &speed[self.nodes.len()..];
         let converged = energy <= target;
-        Ok((converged && shape.iter().all(|value| *value > 0.)).then_some(shape))
+        Ok((converged && shape.iter().all(|value| *value > 0.)).then_some(speed))
     }
 }
 
@@ -176,6 +191,23 @@ mod tests {
         let budget = MeshBudget::new(&token);
         assert!(section.developed_shape(&budget).unwrap().is_some());
         assert_eq!(section.developed_shape_within(8, &budget), Ok(None));
+    }
+
+    #[test]
+    fn developed_nodes_keep_the_wall_fixed_when_the_inlet_is_numbered_backwards() {
+        let mut faces = rectangle(4, 1.);
+        faces.reverse();
+        let section = MeshedSection::new(&faces);
+        let token = CancellationToken::default();
+        let speeds = section
+            .nodal_shape(&MeshBudget::new(&token))
+            .unwrap()
+            .unwrap();
+        for (&node, &speed) in &speeds {
+            let wall = matches!(node % 5, 0 | 4) || matches!(node / 5, 0 | 4);
+            assert_eq!(speed == 0., wall);
+        }
+        assert!(speeds[&12] > speeds[&7]);
     }
 
     #[test]

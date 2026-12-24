@@ -1,0 +1,57 @@
+{
+  "version": 3,
+  "intent": "Attempt a linear buckling step with an unsupported applied moment.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.3
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "column",
+      "regions": [
+        "body"
+      ],
+      "material": "steel"
+    }
+  ],
+  "steps": [
+    {
+      "name": "buckle",
+      "analysis": "buckling",
+      "modes": 1,
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "moment",
+          "vector_n_m": [
+            0,
+            0,
+            100
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "buckling_factor_mode_1",
+      "quantity": "buckling_factor",
+      "mode": 1,
+      "relative_accuracy": 0.02
+    }
+  ]
+}

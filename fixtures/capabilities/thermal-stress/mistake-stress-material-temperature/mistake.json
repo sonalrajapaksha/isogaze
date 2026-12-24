@@ -1,0 +1,4 @@
+{
+  "mistake": "The thermal load takes the solid outside the declared temperature range of its constant material properties.",
+  "flagged_by": "thermal.material-temperature"
+}

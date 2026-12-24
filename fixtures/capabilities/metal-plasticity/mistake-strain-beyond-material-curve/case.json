@@ -1,0 +1,91 @@
+{
+  "version": 3,
+  "intent": "Seeded mistake: applied strain drives plastic strain beyond declared valid range.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 200000000000.0,
+        "poisson_ratio": 0.3
+      },
+      "plastic": {
+        "hardening": "isotropic",
+        "curve": [
+          {
+            "plastic_strain": 0.0,
+            "true_stress_pa": 250000000.0
+          },
+          {
+            "plastic_strain": 0.02,
+            "true_stress_pa": 290000000.0
+          }
+        ]
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "bar",
+      "regions": [
+        "body"
+      ],
+      "material": "steel"
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "region": "end_a",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "ymin",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "zmin",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "end_b",
+          "condition": "displacement",
+          "displacement_m": [
+            0.01,
+            null,
+            null
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "residual_plastic_strain",
+      "quantity": "plastic_strain",
+      "point_m": [
+        0.1,
+        0.01,
+        0.01
+      ],
+      "relative_accuracy": 0.01,
+      "expected": {
+        "value": 0.00865,
+        "relative_tolerance": 0.05,
+        "source": "In-range uniaxial plastic strain for 1% total strain"
+      }
+    }
+  ]
+}

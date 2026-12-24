@@ -1,0 +1,4 @@
+{
+  "mistake": "All boundaries specified as insulated Neumann with nonzero internal heat generation (no steady solution).",
+  "flagged_by": "refusal"
+}

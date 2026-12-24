@@ -1,0 +1,4 @@
+{
+  "mistake": "A linear brick mesh has only one element across the bending thickness and is refused by the quadratic element requirement.",
+  "flagged_by": "refusal"
+}

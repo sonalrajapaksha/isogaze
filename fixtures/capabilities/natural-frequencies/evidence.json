@@ -1,0 +1,1150 @@
+{
+  "version": 1,
+  "capability": "natural-frequencies",
+  "cases": [
+    {
+      "name": "cantilever-steel-bar-axial",
+      "set": "known",
+      "case_sha256": "f9b0b4d97903ad3f6b061162cae0a46656ca5d8e9038efa7966b270ebdc71a1d",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T09:04:19Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "solid cylinder",
+          "steps": "natural frequencies",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 4.125368327061933,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 29.999999999999993,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 34.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.7983161958327258,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.3333333333333275,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/axial_natural_frequency_mode_1/value",
+              "unit": "Hz",
+              "value": 1077.540449,
+              "relative_tolerance": 0.01,
+              "source": "Exact 1D longitudinal wave equation, fixed-free bar",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "natural_frequency"
+            },
+            "measured": 1077.523846
+          },
+          {
+            "reference": {
+              "quantity": "outputs/axial_natural_frequency_mode_2/value",
+              "unit": "Hz",
+              "value": 3232.621346,
+              "relative_tolerance": 0.01,
+              "source": "Exact 1D longitudinal wave equation, fixed-free bar",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "natural_frequency"
+            },
+            "measured": 3232.173446
+          },
+          {
+            "reference": {
+              "quantity": "outputs/axial_natural_frequency_mode_3/value",
+              "unit": "Hz",
+              "value": 5387.702243,
+              "relative_tolerance": 0.015,
+              "source": "Exact 1D longitudinal wave equation, fixed-free bar",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "natural_frequency"
+            },
+            "measured": 5385.632101
+          }
+        ]
+      }
+    },
+    {
+      "name": "clamped-free-titanium-beam",
+      "set": "known",
+      "case_sha256": "5cf29b88c06c18d21ae8daf1feb162081c11cd8d1b221859a77992a09972dfb6",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T09:04:35Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "natural frequencies",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.1250000000000027,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 62.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.875,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.342,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.6399999999999995,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/bending_natural_frequency_mode_1/value",
+              "unit": "Hz",
+              "value": 26.199892,
+              "relative_tolerance": 0.02,
+              "source": "Exact Euler-Bernoulli clamped-free cantilever",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "natural_frequency"
+            },
+            "measured": 26.26986938
+          },
+          {
+            "reference": {
+              "quantity": "outputs/bending_natural_frequency_mode_2/value",
+              "unit": "Hz",
+              "value": 164.191923,
+              "relative_tolerance": 0.02,
+              "source": "Exact Euler-Bernoulli clamped-free cantilever",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "natural_frequency"
+            },
+            "measured": 164.4333131
+          }
+        ]
+      }
+    },
+    {
+      "name": "free-free-copper-bar-axial",
+      "set": "known",
+      "case_sha256": "4851497f3be9b87719f87a54d8f8cb79c150f9bd3611f773afab77b5950f2b2f",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T09:04:39Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "solid cylinder",
+          "steps": "natural frequencies",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.6669940684994913,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 20.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 26.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.34,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.7983161958327258,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.499999999999995,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/axial_natural_frequency_mode_1/value",
+              "unit": "Hz",
+              "value": 4742.244644,
+              "relative_tolerance": 0.01,
+              "source": "Exact 1D longitudinal wave equation, free-free bar",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "natural_frequency"
+            },
+            "measured": 4741.400002
+          },
+          {
+            "reference": {
+              "quantity": "outputs/axial_natural_frequency_mode_2/value",
+              "unit": "Hz",
+              "value": 9484.489288,
+              "relative_tolerance": 0.01,
+              "source": "Exact 1D longitudinal wave equation, free-free bar",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "natural_frequency"
+            },
+            "measured": 9477.734977
+          }
+        ]
+      }
+    },
+    {
+      "name": "free-free-copper-bar-torsional",
+      "set": "known",
+      "case_sha256": "0cc22eb1698878bf6f3285a6ae07bf25e152df76e9ef8214bc6badd98bda122b",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T09:04:51Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "solid cylinder",
+          "steps": "natural frequencies",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.6669940684994913,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 20.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 20.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.34,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.7983161958327258,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.499999999999995,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/torsional_natural_frequency_mode_1/value",
+              "unit": "Hz",
+              "value": 2896.786966,
+              "relative_tolerance": 0.01,
+              "source": "Exact 1D torsional wave equation, free-free circular shaft",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "natural_frequency"
+            },
+            "measured": 2896.787365
+          },
+          {
+            "reference": {
+              "quantity": "outputs/torsional_natural_frequency_mode_2/value",
+              "unit": "Hz",
+              "value": 5793.573932,
+              "relative_tolerance": 0.01,
+              "source": "Exact 1D torsional wave equation, free-free circular shaft",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "natural_frequency"
+            },
+            "measured": 5793.590886
+          }
+        ]
+      }
+    },
+    {
+      "name": "mistake-density-unit-mismatch",
+      "set": "known",
+      "case_sha256": "bc931056d260f97b19cfee17e77217edf46ab39845ea69fcc6db5b4a8229b2f8",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T09:05:00Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "natural frequencies",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 8.000000000000018,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 80.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.33,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.12499999999999972,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Density entered in g/cm³ in the field for kg/m³, which makes every frequency about 32 times too high.",
+        "flagged_by": "material.plausible",
+        "found": true,
+        "detail": "frequency.effective-mass: A density of 2.700e0 kg/m³ is outside the range of solids, 10 to 23000 kg/m³. The unit is probably wrong.; material.plausible: aluminium.density_kg_m3 = 2.7000 kg/m^3 is outside plausible range [50.00, 23000.0] kg/m^3 (likely entered in g/cm^3, t/m^3, or t/mm^3 instead of kg/m^3)"
+      }
+    },
+    {
+      "name": "mistake-invalid-poisson-ratio",
+      "set": "known",
+      "case_sha256": "47d3d186d93ce9f9e61e113ba33c722b4c7aac0876d52e29ebfdd0ec4573b5ae",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T09:05:02Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Isotropic material supplied with Poisson ratio 0.55, above the limit of 0.5.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: materials[0].elastic.poisson_ratio is 0.55, outside the supported range between -1 and 0.5, exclusive"
+      }
+    },
+    {
+      "name": "mistake-mesh-too-coarse",
+      "set": "known",
+      "case_sha256": "dc9c541f8b1e7dd13b5a3a9b135fab87e576600f12cc222212b594b79837b238",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T09:05:02Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "natural frequencies",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 15.625,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 62.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.875,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 8.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.342,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.064,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Four elements along the beam for modes with several half waves.",
+        "flagged_by": "frequency.mesh-resolution",
+        "found": true,
+        "detail": "frequency.mesh-resolution: The mesh is too coarse for mode 1, 2, 3, 4, 5, 6, 7, 8. Use smaller elements or ask for fewer modes."
+      }
+    },
+    {
+      "name": "mistake-unconstrained-rigid-modes",
+      "set": "known",
+      "case_sha256": "65968a30eb67a703d291b401ea1fb6fafd1bc80d95aa0036f253d9c3bce68ba1",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T09:05:04Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "All supports removed on a clamped cantilever, which leaves six free motions that the case does not declare.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: the constraints allow rigid body motion: the fixed regions and the supported bodies hold 0 of 6 rigid motions of one of the 1 bodies in the mesh. Elements form one body only where they share a face, so join the bodies over a face or fix each of them"
+      }
+    },
+    {
+      "name": "mistake-wrong-number-of-free-motions",
+      "set": "known",
+      "case_sha256": "1d97c9647882fa70131239fdb456280b15b26b7851463f38c3a97c6cb3b028dd",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T09:05:04Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "solid cylinder",
+          "steps": "natural frequencies",
+          "supports": "none"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.6669940684994913,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 20.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 20.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.34,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 0.7983161958327258,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 1.499999999999995,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "The case declares three free motions, but the shaft has no support and six free motions.",
+        "flagged_by": "frequency.rigid-body-modes",
+        "found": true,
+        "detail": "frequency.rigid-body-modes: 6 modes are free motions of the whole body, and the case declares 3. A support is missing or too many modes were declared."
+      }
+    },
+    {
+      "name": "simply-supported-aluminum-beam",
+      "set": "known",
+      "case_sha256": "070f6e23d41c9808ce337cc2ed50ca80fd3d70586d98bd1036a1646e2298a993",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T09:05:15Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "natural frequencies",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 8.000000000000055,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 80.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.33,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.4999999999999968,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/bending_natural_frequency_mode_1/value",
+              "unit": "Hz",
+              "value": 35.791262,
+              "relative_tolerance": 0.015,
+              "source": "Exact Euler-Bernoulli simply supported beam",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "natural_frequency"
+            },
+            "measured": 35.78246393
+          },
+          {
+            "reference": {
+              "quantity": "outputs/bending_natural_frequency_mode_2/value",
+              "unit": "Hz",
+              "value": 143.165047,
+              "relative_tolerance": 0.015,
+              "source": "Exact Euler-Bernoulli simply supported beam",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "natural_frequency"
+            },
+            "measured": 143.0246606
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/bending_natural_frequency_mode_1/value",
+          "measure": {
+            "kind": "natural_frequency"
+          },
+          "against": "differences",
+          "reference": 35.791262,
+          "expected_order": 4.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.01,
+              "measured": 35.78437643
+            },
+            {
+              "size": 0.005,
+              "measured": 35.78257682
+            },
+            {
+              "size": 0.0025,
+              "measured": 35.78246393
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "simply-supported-brass-square-plate",
+      "set": "known",
+      "case_sha256": "46c4d923be9c753428a015324bd3c1048502185e6bb83835ba6e198739367859",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T09:05:37Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "natural frequencies",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.000000000000019,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 100.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 100.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 7.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.34,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.19999999999999926,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/plate_natural_frequency_mode_1_1/value",
+              "unit": "Hz",
+              "value": 86.575841,
+              "relative_tolerance": 0.02,
+              "source": "Exact Kirchhoff-Love Navier simply supported plate",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "natural_frequency"
+            },
+            "measured": 86.21933645
+          },
+          {
+            "reference": {
+              "quantity": "outputs/plate_natural_frequency_mode_1_2/value",
+              "unit": "Hz",
+              "value": 216.439602,
+              "relative_tolerance": 0.02,
+              "source": "Exact Kirchhoff-Love Navier simply supported plate",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "natural_frequency"
+            },
+            "measured": 215.7402342
+          }
+        ]
+      }
+    },
+    {
+      "name": "clamped-clamped-stainless-beam",
+      "set": "held_out",
+      "case_sha256": "27b041002bd088568b17e936274b38f3eeae45b4acbee3032c102b144ba576c7",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T10:55:25Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "natural frequencies",
+          "supports": "clamped"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 5.41666666666668,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 54.166666666666664,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 2.0833333333333335,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.3692307692307683,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/bending_natural_frequency_mode_1/value",
+              "unit": "Hz",
+              "value": 143.399444,
+              "relative_tolerance": 0.02,
+              "source": "Exact Euler-Bernoulli clamped-clamped beam",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "natural_frequency"
+            },
+            "measured": 144.0276466
+          }
+        ]
+      }
+    },
+    {
+      "name": "fixed-fixed-titanium-bar-axial",
+      "set": "held_out",
+      "case_sha256": "f9064fbef270a8f0b7117786276994641e12bb14e10400e3f2ee20989ec99534",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T10:55:26Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "natural frequencies",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.0000000000000027,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 30.000000000000004,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.34,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.6666666666666661,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/axial_natural_frequency_mode_1/value",
+              "unit": "Hz",
+              "value": 2815.767311,
+              "relative_tolerance": 0.01,
+              "source": "Exact 1D longitudinal wave equation, fixed-fixed bar",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "natural_frequency"
+            },
+            "measured": 2814.577378
+          }
+        ]
+      }
+    },
+    {
+      "name": "supported-square-plate",
+      "set": "held_out",
+      "case_sha256": "59f72f091d10c6bb89bc1e83ee2f9be68ab6ac9b45fe601bafbbfea75429ecc8",
+      "engine": {
+        "name": "CalculiX",
+        "version": "2.23",
+        "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
+      },
+      "recorded_at": "2026-12-24T10:55:26Z",
+      "conditions": {
+        "setting": {
+          "mesh": "quadratic hexahedra"
+        },
+        "features": {
+          "bodies": "one",
+          "loads": "none",
+          "shape": "block",
+          "steps": "natural frequencies",
+          "supports": "guided"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 6.250000000000003,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "longest_to_thinnest_side": {
+            "value": 100.00000000000001,
+            "unit": "1",
+            "covered": "between"
+          },
+          "middle_to_thinnest_side": {
+            "value": 100.00000000000001,
+            "unit": "1",
+            "covered": "between"
+          },
+          "modes": {
+            "value": 6.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "poisson_ratio": {
+            "value": 0.33,
+            "unit": "1",
+            "covered": "between"
+          },
+          "scaled_jacobian": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "stiffness_contrast": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "at_most_largest"
+          },
+          "thinnest_side_to_longest_edge": {
+            "value": 0.15999999999999992,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/plate_natural_frequency_mode_1_1/value",
+              "unit": "Hz",
+              "value": 107.84249623533056,
+              "relative_tolerance": 0.02,
+              "source": "Exact Kirchhoff-Love Navier rectangular plate",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "natural_frequency"
+            },
+            "measured": 107.3873801
+          },
+          {
+            "reference": {
+              "quantity": "outputs/plate_natural_frequency_mode_2_1/value",
+              "unit": "Hz",
+              "value": 269.6062405883264,
+              "relative_tolerance": 0.02,
+              "source": "Exact Kirchhoff-Love Navier rectangular plate",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "natural_frequency"
+            },
+            "measured": 268.7146905
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -3,12 +3,12 @@ use isogaze_verify::{
     CfdBounds, CfdConvergence, CfdMeshLimits, CfdThresholds, FeaBounds, FeaConvergence,
     FeaMeshLimits, FeaThresholds, ForceBalanceTolerance, MassBalanceTolerance, ReferenceTolerance,
     ResultIdentity, SolverProvenance, VerificationInputs, VerificationReport, VerificationRequest,
-    VerificationThresholds,
+    VerificationThresholds, analysis::expected_values,
 };
 use std::{collections::BTreeMap, path::Path};
 
 use crate::{
-    AdmittedCase, PreparedCase, Solution, SolveError, SolveResult, calculix,
+    AdmittedCase, Evidence, PreparedCase, Solution, SolveError, SolveResult, calculix,
     flow::{FlowMesh, FlowSetup, InletVelocity, PatchRole},
     flow_accuracy,
     geometry::{dot, polygon_area_and_centre},
@@ -17,7 +17,7 @@ use crate::{
     solid::Elements,
 };
 
-const WEDGE_ANGLE_DEG: f64 = 5.;
+pub(crate) const WEDGE_ANGLE_DEG: f64 = 5.;
 pub(crate) const FLOW_MESH_LIMITS: CfdMeshLimits = CfdMeshLimits {
     minimum_volume_m3: 0.0,
     maximum_non_orthogonality_deg: 70.0,
@@ -98,6 +98,7 @@ pub(crate) fn thresholds(case: &PreparedCase) -> VerificationThresholds {
             },
             reference,
         }),
+        Setup::General(_) => unreachable!("a connector of a version 3 case holds its own limits"),
         Setup::Solid(solid) => VerificationThresholds::CalculixLinearCantilever(FeaThresholds {
             convergence: FeaConvergence {
                 residual_to_load_max: 1e-5,
@@ -126,11 +127,38 @@ impl ResultSources {
         }
     }
 
+    pub(crate) fn with_previous_velocity(
+        mut self,
+        work: &Path,
+        iterations: u32,
+    ) -> Result<Self, SolveError> {
+        let previous = work
+            .join(iterations.saturating_sub(1).to_string())
+            .join("U");
+        if previous.is_file() {
+            self.supporting_sha256
+                .insert("previous-U".into(), sha256_file(previous)?);
+        }
+        Ok(self)
+    }
+
     pub(crate) fn calculix(work: &Path) -> Result<Self, SolveError> {
         Ok(Self {
             primary_sha256: sha256_file(work.join("beam.frd"))?,
             supporting_sha256: [("beam.dat".into(), sha256_file(work.join("beam.dat"))?)].into(),
         })
+    }
+
+    pub(crate) fn calculix_thermal(work: &Path, coupled: bool) -> Result<Self, SolveError> {
+        let mut sources = Self::calculix(work)?;
+        if coupled {
+            for name in ["heat.frd", "heat.dat", "temperature.inc"] {
+                sources
+                    .supporting_sha256
+                    .insert(name.into(), sha256_file(work.join(name))?);
+            }
+        }
+        Ok(sources)
     }
 
     pub(crate) fn supporting_sha256(&self) -> &BTreeMap<String, String> {
@@ -157,9 +185,9 @@ impl ResultSources {
     }
 }
 
-fn element_limits(elements: &Elements) -> FeaMeshLimits {
+pub(crate) fn element_limits(elements: &Elements) -> FeaMeshLimits {
     match elements {
-        Elements::Hexahedra(_) => HEXAHEDRAL_MESH_LIMITS,
+        Elements::Hexahedra(_) | Elements::QuadraticHexahedra(_) => HEXAHEDRAL_MESH_LIMITS,
         Elements::QuadraticTetrahedra(_) => TETRAHEDRAL_MESH_LIMITS,
     }
 }
@@ -174,6 +202,14 @@ impl Solution {
     }
 
     pub(crate) fn report(&self, admitted: &AdmittedCase) -> Result<VerificationReport, SolveError> {
+        self.report_with_mesh_study(admitted, None)
+    }
+
+    pub(crate) fn report_with_mesh_study(
+        &self,
+        admitted: &AdmittedCase,
+        studied_output: Option<&str>,
+    ) -> Result<VerificationReport, SolveError> {
         let case = admitted.case();
         if self.provenance.mesh_sha256 != case.mesh_sha256
             || self.provenance.case.solver_settings()? != case.document.solver_settings()?
@@ -182,7 +218,36 @@ impl Solution {
                 "the solution belongs to another case or mesh".into(),
             ));
         }
+        if let Setup::General(connector) = &case.setup {
+            let Evidence::General(evidence) = &self.evidence else {
+                return Err(SolveError::InvalidCase(
+                    "the solution has no evidence of a version 3 case".into(),
+                ));
+            };
+            let mut checks = connector.checks(self, evidence)?;
+            if self.provenance.solver == crate::Solver::OpenFoam
+                && let Some(warning) = connector.inlet_pressure_warning(studied_output)?
+            {
+                checks.push(warning);
+            }
+            if let crate::CaseDocument::General(general) = &case.document {
+                checks.push(crate::materials::check_material_plausibility(general));
+            }
+            let mut report = VerificationReport::of_analysis(
+                evidence.capability,
+                self.identity.clone(),
+                solver_provenance(case, &self.provenance.version)?,
+                checks,
+                connector.limitations(),
+            )?;
+            report.capability = Some(case.capability_used_by(self));
+            return Ok(match admitted.mesh_quality_override() {
+                Some(accepted) => report.with_mesh_quality_override(accepted.clone())?,
+                None => report,
+            });
+        }
         let inputs = match &case.setup {
+            Setup::General(_) => unreachable!("handled above"),
             Setup::Flow(setup) => {
                 setup.require_own_result(&self.dataset)?;
                 VerificationInputs::SimpleFoamLaminarDuct(openfoam::verification_inputs(
@@ -204,7 +269,24 @@ impl Solution {
                 )?)
             }
         };
-        let report = report(case, thresholds(case), inputs, self.identity.clone())?;
+        let report = VerificationReport {
+            capability: Some(case.capability_used_by(self)),
+            ..report(
+                case,
+                &self.provenance.version,
+                thresholds(case),
+                inputs,
+                self.identity.clone(),
+            )?
+        };
+        let report = match (&case.document, &self.evidence) {
+            (crate::CaseDocument::General(general), Evidence::Pipe { outputs, .. }) => report
+                .with_checks([
+                    expected_values(&general.expected_values(outputs))?,
+                    crate::materials::check_material_plausibility(general),
+                ])?,
+            _ => report,
+        };
         match admitted.mesh_quality_override() {
             Some(accepted) => report.with_mesh_quality_override(accepted.clone()),
             None => Ok(report),
@@ -213,20 +295,33 @@ impl Solution {
     }
 }
 
+fn solver_provenance(case: &PreparedCase, version: &str) -> Result<SolverProvenance, SolveError> {
+    let case_bytes = serde_json::to_vec(case.document())
+        .map_err(|error| SolveError::Failed(error.to_string()))?;
+    Ok(SolverProvenance {
+        case_id: sha256_bytes(&case_bytes),
+        solver_version: version.into(),
+    })
+}
+
+pub(crate) fn limits(case: &PreparedCase) -> Result<Vec<u8>, SolveError> {
+    match &case.setup {
+        Setup::General(connector) => serde_json::to_vec(&connector.limits()),
+        _ => serde_json::to_vec(&thresholds(case)),
+    }
+    .map_err(|error| SolveError::Failed(error.to_string()))
+}
+
 pub(crate) fn report(
     case: &PreparedCase,
+    version: &str,
     thresholds: VerificationThresholds,
     inputs: VerificationInputs,
     result: ResultIdentity,
 ) -> Result<VerificationReport, SolveError> {
-    let case_bytes = serde_json::to_vec(case.document())
-        .map_err(|error| SolveError::Failed(error.to_string()))?;
     VerificationRequest {
         result,
-        provenance: SolverProvenance {
-            case_id: sha256_bytes(&case_bytes),
-            solver_version: case.solver().version().into(),
-        },
+        provenance: solver_provenance(case, version)?,
         inputs,
         thresholds,
     }
@@ -322,6 +417,19 @@ mod tests {
             PreparedCase::structured(case).unwrap(),
             PreparedCase::new(document, Some(&mesh), &Default::default()).unwrap(),
         ]
+    }
+
+    #[test]
+    fn report_version_follows_the_selected_engine() {
+        let [case, _] = flow_cases(0.001);
+        let version = crate::Solver::Elmer.version();
+        assert_ne!(case.solver().version(), version);
+        assert_eq!(
+            super::solver_provenance(&case, version)
+                .unwrap()
+                .solver_version,
+            version
+        );
     }
 
     fn mass_balance(case: &PreparedCase, inlet: f64, outlet: f64) -> CheckOutcome {

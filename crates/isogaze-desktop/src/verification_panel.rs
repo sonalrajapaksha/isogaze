@@ -174,6 +174,10 @@ fn draw_report(
                 );
             }
         });
+    crate::capability_panel::draw_standing(
+        ui,
+        &isogaze_pipeline::ResultStanding::of_report(report),
+    );
     if let Some(accepted) = &report.mesh_quality_override {
         ui.colored_label(
             Tone::Caution.color_for(ui),
@@ -813,6 +817,7 @@ pub fn result_kind_label(kind: ResultKind) -> &'static str {
     match kind {
         ResultKind::SimpleFoamLaminarDuct => "OpenFOAM Laminar Duct",
         ResultKind::CalculixLinearCantilever => "CalculiX Linear Cantilever",
+        ResultKind::Analysis(capability) => capability.title(),
     }
 }
 

@@ -1,0 +1,10 @@
+{
+  "capability": "harmonic-response",
+  "kind": {
+    "equations": "linear-steady-state-harmonic-dynamics",
+    "step_type": "steady-state-dynamics",
+    "element_family": "C3D20"
+  },
+  "seeded_mistake": "mistake-insufficient-retained-modes",
+  "description": "Modal superposition truncates retained modes below excitation frequency."
+}

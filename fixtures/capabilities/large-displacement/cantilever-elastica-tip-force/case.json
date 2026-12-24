@@ -1,0 +1,95 @@
+{
+  "version": 3,
+  "intent": "Find large-displacement tip deflections of a Aluminum 6061-T6 cantilever under dead tip force.",
+  "materials": [
+    {
+      "name": "mat",
+      "elastic": {
+        "young_modulus_pa": 68900000000.0,
+        "poisson_ratio": 0.33
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "beam",
+      "regions": [
+        "body"
+      ],
+      "material": "mat"
+    }
+  ],
+  "steps": [
+    {
+      "name": "load",
+      "analysis": "static",
+      "displacement": "large",
+      "increments": {
+        "first": 0.1,
+        "smallest": 0.001,
+        "largest": 0.2,
+        "limit": 100
+      },
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "surface_force",
+          "force_n": [
+            -0.0,
+            0.0,
+            27.9045
+          ]
+        },
+        {
+          "region": "root_mid_height",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "root_mid_width",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "tip_horizontal_displacement",
+      "quantity": "displacement",
+      "region": "tip",
+      "statistic": "mean",
+      "component": "x",
+      "relative_accuracy": 0.02,
+      "expected": {
+        "value": -0.12721,
+        "relative_tolerance": 0.02,
+        "source": "Exact Euler elastica"
+      }
+    },
+    {
+      "name": "tip_vertical_displacement",
+      "quantity": "displacement",
+      "region": "tip",
+      "statistic": "mean",
+      "component": "z",
+      "relative_accuracy": 0.02,
+      "expected": {
+        "value": 0.301627,
+        "relative_tolerance": 0.02,
+        "source": "Exact Euler elastica"
+      }
+    }
+  ]
+}

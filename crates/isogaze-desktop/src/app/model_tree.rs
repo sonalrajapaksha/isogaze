@@ -230,6 +230,9 @@ impl DesktopTabViewer<'_> {
                         } else {
                             format!("Show {title}")
                         };
+                        eye_resp.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, &eye_label)
+                        });
                         label_accesskit_node(&ctx, eye_resp.id, &eye_label);
                         if eye_resp.on_hover_text(&eye_label).clicked() {
                             to_show = Some((row.node.id, !row.visible));
@@ -357,6 +360,9 @@ impl DesktopTabViewer<'_> {
 
                     let label = status_text
                         .map_or_else(|| title.clone(), |status| format!("{title}, {status}"));
+                    row_resp.widget_info(|| {
+                        egui::WidgetInfo::selected(egui::Role::Button, true, is_selected, &label)
+                    });
                     label_accesskit_node(&ctx, row_resp.id, &label);
                     if row_resp.on_hover_text(tooltip).clicked() && !eye_clicked && !menu_clicked {
                         to_select = Some(row.node.id);
@@ -855,6 +861,10 @@ impl DesktopTabViewer<'_> {
             .zip(self.time_display.displayed_index)
             .and_then(|(series, index)| series.frames.get(index));
         let ds = shown_frame.map_or(ds, |frame| &frame.dataset);
+        let requested = self
+            .requested
+            .map(|evidence| key_answers::requested_answers(evidence, self.active_field.as_ref()))
+            .unwrap_or_default();
         let answers = self.key_answers_cache.answers(
             ds,
             self.active_field.as_ref(),
@@ -864,12 +874,12 @@ impl DesktopTabViewer<'_> {
         if self.key_answers_cache.is_pending() {
             ui.ctx().request_repaint_after(Duration::from_millis(30));
         }
-        if answers.is_empty() {
+        if answers.is_empty() && requested.is_empty() {
             return;
         }
         emphasis_label(ui, "Key results", Metrics::BODY);
         ui.add_space(Metrics::UNIT);
-        for answer in answers.iter() {
+        for answer in requested.iter().chain(answers.iter()) {
             let Some(binding) = &answer.field_binding else {
                 ui.label(&answer.label).on_hover_text(&answer.exact_tooltip);
                 if !answer.value_text.is_empty() {
@@ -915,6 +925,10 @@ impl DesktopTabViewer<'_> {
                 val_galley,
                 if marked { palette.accent } else { palette.ink },
             );
+            let key_label = format!("{}: {}", answer.label, answer.value_text);
+            resp.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::Button, true, marked, &key_label)
+            });
             if resp.on_hover_text(&answer.exact_tooltip).clicked() {
                 if let Some(pos) = answer.location {
                     *self.focus_marker = Some(key_answers::FocusMarker {

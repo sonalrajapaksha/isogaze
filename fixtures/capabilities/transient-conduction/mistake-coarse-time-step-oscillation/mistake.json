@@ -1,0 +1,4 @@
+{
+  "mistake": "Missing initial_temperature_k on transient heat body must be refused.",
+  "flagged_by": "refusal"
+}

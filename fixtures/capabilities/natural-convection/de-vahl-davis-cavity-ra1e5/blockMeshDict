@@ -1,0 +1,16 @@
+FoamFile { version 2.0; format ascii; class dictionary; object blockMeshDict; }
+scale 1;
+vertices (
+    (0 0 0) (0.1 0 0) (0.1 0.1 0) (0 0.1 0)
+    (0 0 0.005) (0.1 0 0.005) (0.1 0.1 0.005) (0 0.1 0.005)
+);
+blocks (hex (0 1 2 3 4 5 6 7) fluid (80 80 1) simpleGrading (((0.25 0.35 3) (0.5 0.3 1) (0.25 0.35 0.333333333333)) ((0.25 0.35 3) (0.5 0.3 1) (0.25 0.35 0.333333333333)) 1));
+edges ();
+boundary (
+    hot { type wall; faces ((0 4 7 3)); }
+    cold { type wall; faces ((1 2 6 5)); }
+    front { type wall; faces ((0 3 2 1)); }
+    back { type wall; faces ((4 5 6 7)); }
+    insulated { type wall; faces ((0 1 5 4) (3 7 6 2)); }
+);
+mergePatchPairs ();

@@ -84,9 +84,9 @@ impl StageName {
         match self {
             Self::Geometry => 1,
             Self::Mesh => 3,
-            Self::Case => 5,
+            Self::Case => 6,
             Self::Solve => 4,
-            Self::Verify => 9,
+            Self::Verify => 11,
         }
     }
 
@@ -707,15 +707,19 @@ pub(crate) fn revision(number: u64, stages: Vec<Stage>) -> Result<GraphRevision,
 }
 
 pub(crate) fn tree_sha256(directory: &Path) -> io::Result<String> {
-    let mut files = Vec::new();
-    collect_files(directory, "", &mut files)?;
-    files.sort_unstable();
     let mut listing = String::new();
-    for name in files {
+    for name in tree_files(directory)? {
         let digest = sha256_file(directory.join(&name))?;
         listing.push_str(&format!("{}:{name}:{digest}\n", name.len()));
     }
     Ok(sha256_bytes(listing.as_bytes()))
+}
+
+pub(crate) fn tree_files(directory: &Path) -> io::Result<Vec<String>> {
+    let mut files = Vec::new();
+    collect_files(directory, "", &mut files)?;
+    files.sort_unstable();
+    Ok(files)
 }
 
 fn collect_files(directory: &Path, prefix: &str, files: &mut Vec<String>) -> io::Result<()> {
@@ -913,6 +917,13 @@ mod tests {
             assert!(StageStore::open(&path).is_err(), "{foreign}");
             assert!(path.join(foreign).is_file() && path.join("staged-kept").is_dir());
         }
+    }
+
+    #[test]
+    fn cached_case_without_engine_selection_is_invalid() {
+        let legacy = StageSignature::at_revision(StageName::Case, 5, &[], &[b"duct"]);
+        let current = StageSignature::new(StageName::Case, &[], &[b"duct"]);
+        assert_ne!(current, legacy);
     }
 
     #[test]

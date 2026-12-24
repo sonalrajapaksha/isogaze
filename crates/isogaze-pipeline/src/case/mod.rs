@@ -1,5 +1,6 @@
 mod document;
 mod error;
+pub mod general;
 mod reader;
 mod templates;
 
@@ -10,4 +11,5 @@ pub use document::{
 };
 pub(crate) use document::{MINIMUM_FORCE_N, document_version, read_document};
 pub use error::CaseError;
+pub use general::{ConvertedCase, GeneralCase};
 pub use templates::Template;

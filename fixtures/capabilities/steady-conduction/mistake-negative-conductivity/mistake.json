@@ -1,0 +1,4 @@
+{
+  "mistake": "Thermal conductivity supplied as k = -10 W/(m*K).",
+  "flagged_by": "refusal"
+}

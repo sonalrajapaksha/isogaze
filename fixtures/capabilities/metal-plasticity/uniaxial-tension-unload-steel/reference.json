@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "outputs/peak_axial_stress/value",
+    "unit": "Pa",
+    "value": 267326732.6733,
+    "relative_tolerance": 0.005,
+    "source": "Exact 1D J2 linear isotropic hardening plasticity",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/residual_plastic_strain/value",
+    "unit": "1",
+    "value": 0.008663366,
+    "relative_tolerance": 0.005,
+    "source": "Exact 1D J2 linear isotropic hardening plasticity",
+    "set": "known"
+  }
+]

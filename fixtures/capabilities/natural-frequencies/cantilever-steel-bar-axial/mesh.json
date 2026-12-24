@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "solid_cylinder": {
+    "radius_m": 0.02,
+    "length_m": 1.2,
+    "core_divisions": 2,
+    "rim_divisions": 1,
+    "layers": [
+      {
+        "name": "rod",
+        "divisions": 40
+      }
+    ],
+    "element": "hexahedron20",
+    "faces": {
+      "bottom": "root"
+    }
+  }
+}

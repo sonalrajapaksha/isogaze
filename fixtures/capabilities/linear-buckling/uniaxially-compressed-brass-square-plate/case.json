@@ -1,0 +1,83 @@
+{
+  "version": 3,
+  "intent": "Find the uniaxial buckling load factor of a simply supported square brass plate under 10 kN compression.",
+  "materials": [
+    {
+      "name": "brass",
+      "elastic": {
+        "young_modulus_pa": 110000000000.0,
+        "poisson_ratio": 0.34
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "plate",
+      "regions": [
+        "body"
+      ],
+      "material": "brass"
+    }
+  ],
+  "steps": [
+    {
+      "name": "buckle",
+      "analysis": "buckling",
+      "modes": 2,
+      "conditions": [
+        {
+          "region": "x0_pin",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "z"
+          ]
+        },
+        {
+          "region": "x1_pin",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "x1",
+          "condition": "surface_force",
+          "force_n": [
+            -10000.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "region": "y0_pin",
+          "condition": "fixed",
+          "axes": [
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "y1_pin",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "buckling_factor_mode_1",
+      "quantity": "buckling_factor",
+      "mode": 1,
+      "relative_accuracy": 0.02,
+      "expected": {
+        "value": 10.229689,
+        "relative_tolerance": 0.02,
+        "source": "Exact Bryan square plate"
+      }
+    }
+  ]
+}

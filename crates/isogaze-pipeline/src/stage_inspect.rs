@@ -339,6 +339,7 @@ impl<'a> Expected<'a> {
                     .iter()
                     .find(|record| record.stage == StageName::Case)
                     .map_or("", |record| &record.artifact_sha256),
+                self.pipeline.engine_sha256(),
             ),
             StageName::Verify => {
                 let overrides = self

@@ -1,0 +1,890 @@
+{
+  "version": 1,
+  "capability": "laminar-flow-general",
+  "cases": [
+    {
+      "name": "circular-pipe-water",
+      "set": "known",
+      "case_sha256": "0fb0980e63c5a61429b33ce03e4760e90ac9e2206460847754cb41d83c9624b3",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T09:58:41Z",
+      "conditions": {
+        "setting": {
+          "mesh": "wedge",
+          "shape": "straight round pipe"
+        },
+        "parameters": {
+          "axial_cells": {
+            "value": 80.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_diameter": {
+            "value": 25.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "radial_cells": {
+            "value": 24.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "reynolds_number": {
+            "value": 478.08383233532936,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/pressure_drop/value",
+              "unit": "Pa",
+              "value": 0.668,
+              "relative_tolerance": 0.02,
+              "source": "Exact Hagen-Poiseuille circular pipe",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "pressure_drop"
+            },
+            "measured": 0.9207714874582
+          }
+        ],
+        "failures": [
+          "cfd.reference-comparison: The reference or tolerance is invalid, or the measured value differs beyond tolerance.",
+          "analysis.expected-values: pressure_drop is 9.207715e-1 Pa and 6.680000e-1 was expected within 2%"
+        ],
+        "mesh_study": {
+          "quantity": "outputs/pressure_drop/value",
+          "measure": {
+            "kind": "pressure_drop"
+          },
+          "against": "reference",
+          "reference": 0.668,
+          "expected_order": 2.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.002,
+              "measured": 0.8812001263829999
+            },
+            {
+              "size": 0.001,
+              "measured": 0.910518591444
+            },
+            {
+              "size": 0.0005,
+              "measured": 0.9207714874582
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "concentric-annulus-water",
+      "set": "known",
+      "case_sha256": "8fdfef590e77f02510d725c9abe24b3ea48501018a79c7946221b2c734697183",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T09:58:46Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the rectangular duct range needs a developed inlet, an opposite pressure outlet and fixed no-slip side walls"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/pressure_drop/value",
+              "unit": "Pa",
+              "value": 1.0,
+              "relative_tolerance": 0.03,
+              "source": "Exact cylindrical annular Poiseuille solution",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "pressure_drop"
+            },
+            "measured": 0.985962564118
+          }
+        ]
+      }
+    },
+    {
+      "name": "couette-poiseuille-channel-oil",
+      "set": "known",
+      "case_sha256": "2164ccb2e089e8c37d71e0c69904ca3280974948dc4bb4e0ca35b70ba7e6bc41",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T09:58:52Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the rectangular duct range needs a developed inlet, an opposite pressure outlet and fixed no-slip side walls"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/pressure_drop/value",
+              "unit": "Pa",
+              "value": 40.0,
+              "relative_tolerance": 0.03,
+              "source": "Exact Couette-Poiseuille Navier-Stokes solution",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "pressure_drop"
+            },
+            "measured": 40.0884318423
+          }
+        ]
+      }
+    },
+    {
+      "name": "developed-rectangular-duct-aspect1",
+      "set": "known",
+      "case_sha256": "c9d4e773ece79cb17a8bef4e1c15589c7dd82e25d48c17c407e6d9e731c4f32a",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T09:58:57Z",
+      "conditions": {
+        "setting": {
+          "geometry": "straight rectangular duct with a developed inlet and stationary walls"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "effective_wall_cells": {
+            "value": 12.000000000479995,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_hydraulic_diameter": {
+            "value": 6.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "reynolds_number": {
+            "value": 5.0000000000000036,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/pressure-loss/value",
+              "unit": "Pa",
+              "value": 0.6828996903901305,
+              "relative_tolerance": 0.03,
+              "source": "Exact no-slip rectangular Poiseuille solution from the separation-of-variables series.",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "pressure_drop"
+            },
+            "measured": 0.66299477224
+          }
+        ]
+      }
+    },
+    {
+      "name": "developed-rectangular-duct-aspect1p5",
+      "set": "known",
+      "case_sha256": "31fb8414bc915bfabd99d8c2fdd967b762958c187907c860ebf35049b0bf387a",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T09:59:03Z",
+      "conditions": {
+        "setting": {
+          "geometry": "straight rectangular duct with a developed inlet and stationary walls"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 1.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "effective_wall_cells": {
+            "value": 12.000000000479995,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_hydraulic_diameter": {
+            "value": 5.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "reynolds_number": {
+            "value": 3.0000000000000044,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/pressure-loss/value",
+              "unit": "Pa",
+              "value": 0.39721964863291326,
+              "relative_tolerance": 0.03,
+              "source": "Rectangular Poiseuille series integrated across the duct cross section, 100 odd modes.",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "pressure_drop"
+            },
+            "measured": 0.38849382422999995
+          }
+        ]
+      }
+    },
+    {
+      "name": "developed-rectangular-duct-aspect2",
+      "set": "known",
+      "case_sha256": "90e2193117747a8d65499813039bf231bcc5f37a741954b1e9f3a102b081b76a",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T09:59:12Z",
+      "conditions": {
+        "setting": {
+          "geometry": "straight rectangular duct with a developed inlet and stationary walls"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "effective_wall_cells": {
+            "value": 23.999999980799405,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_hydraulic_diameter": {
+            "value": 4.499999999999999,
+            "unit": "1",
+            "covered": "between"
+          },
+          "reynolds_number": {
+            "value": 6.666666666666638,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/pressure-loss/value",
+              "unit": "Pa",
+              "value": 0.41979751594341896,
+              "relative_tolerance": 0.03,
+              "source": "Exact no-slip rectangular Poiseuille solution from the separation-of-variables series.",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "pressure_drop"
+            },
+            "measured": 0.41755796464
+          }
+        ],
+        "mesh_study": {
+          "quantity": "outputs/pressure-loss/value",
+          "measure": {
+            "kind": "pressure_drop"
+          },
+          "against": "reference",
+          "reference": 0.41979751594341896,
+          "expected_order": 2.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.0016666666666666668,
+              "measured": 0.3896329116
+            },
+            {
+              "size": 0.0008333333333333334,
+              "measured": 0.41136112735999997
+            },
+            {
+              "size": 0.0004166666666666667,
+              "measured": 0.41755796464
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "developed-rectangular-duct-aspect2p5",
+      "set": "known",
+      "case_sha256": "6755cee4a5893ea9d47713bdbaaf7da4f9b80004ab8639d1f3326380d3133a8d",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T10:02:07Z",
+      "conditions": {
+        "setting": {
+          "geometry": "straight rectangular duct with a developed inlet and stationary walls"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.5,
+            "unit": "1",
+            "covered": "between"
+          },
+          "effective_wall_cells": {
+            "value": 12.000000000479995,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_hydraulic_diameter": {
+            "value": 6.3,
+            "unit": "1",
+            "covered": "between"
+          },
+          "reynolds_number": {
+            "value": 6.6666666666666705,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/pressure-loss/value",
+              "unit": "Pa",
+              "value": 1.4703743113163155,
+              "relative_tolerance": 0.03,
+              "source": "Rectangular Poiseuille series integrated across the duct cross section, 100 odd modes.",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "pressure_drop"
+            },
+            "measured": 1.44386357356
+          }
+        ]
+      }
+    },
+    {
+      "name": "developed-rectangular-duct-aspect4",
+      "set": "known",
+      "case_sha256": "7ea91df05d2a6f4825d461db2bdf0bd60ba2b150099b4f76ff1e409149fe76fb",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T10:02:30Z",
+      "conditions": {
+        "setting": {
+          "geometry": "straight rectangular duct with a developed inlet and stationary walls"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 4.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "effective_wall_cells": {
+            "value": 12.000000000479995,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_hydraulic_diameter": {
+            "value": 3.75,
+            "unit": "1",
+            "covered": "between"
+          },
+          "reynolds_number": {
+            "value": 7.4666666666666694,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/pressure-loss/value",
+              "unit": "Pa",
+              "value": 0.8704726500855419,
+              "relative_tolerance": 0.03,
+              "source": "Rectangular Poiseuille series integrated across the duct cross section, 100 odd modes.",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "pressure_drop"
+            },
+            "measured": 0.855209444079
+          }
+        ]
+      }
+    },
+    {
+      "name": "mistake-coarse-duct",
+      "set": "known",
+      "case_sha256": "0a60e574e5f31b725627eda4e2f36b5279f271091ec4f9ec67e84d0af3b3695c",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T10:02:55Z",
+      "conditions": {
+        "setting": {
+          "geometry": "straight rectangular duct with a developed inlet and stationary walls"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "effective_wall_cells": {
+            "value": 7.9999999999999485,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_hydraulic_diameter": {
+            "value": 4.499999999999999,
+            "unit": "1",
+            "covered": "between"
+          },
+          "reynolds_number": {
+            "value": 6.666666666666649,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Only eight cells span the narrow dimension of the developed duct.",
+        "flagged_by": "flow.mesh-resolution",
+        "found": true,
+        "detail": "flow.mesh-resolution: Estimated mesh error 6.72% exceeds 3.00%. Refine at both transverse directions of the duct to at least 11.97 effective wall cells and repeat the mesh study."
+      }
+    },
+    {
+      "name": "mistake-mass-imbalance-outlet",
+      "set": "known",
+      "case_sha256": "cde79d7feed4ee6d138ffd827847c6b33477d8fdf7535374a79981b54e7321fe",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T10:03:01Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Missing pressure_outlet boundary condition in steady flow must be refused.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: step flow cannot run: it needs at least one pressure_outlet"
+      }
+    },
+    {
+      "name": "mistake-multiport-reynolds-limit",
+      "set": "known",
+      "case_sha256": "82c1bd4c441b0685433bbc99506b32601fc5555f50cc730ece8ef1d633109737",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T10:03:01Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Flow at Re = 50000 requested with laminar-flow-general solver outside declared laminar range.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: Reynolds number at north is 56418.95835477563, outside the supported range below 2000"
+      }
+    },
+    {
+      "name": "mistake-rectangular-viscosity-units",
+      "set": "known",
+      "case_sha256": "af81b2812d8c3494bed7a50a6ba4d1b61a83e479e9a298ac4e77a87c660b8300",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T10:03:03Z",
+      "conditions": {
+        "setting": {
+          "geometry": "straight rectangular duct with a developed inlet and stationary walls"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 2.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "effective_wall_cells": {
+            "value": 13.474844014980956,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_hydraulic_diameter": {
+            "value": 4.499999999999999,
+            "unit": "1",
+            "covered": "between"
+          },
+          "reynolds_number": {
+            "value": 0.008333333333333314,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Dynamic viscosity entered as kinematic viscosity (off by factor rho).",
+        "flagged_by": "material.plausible",
+        "found": true,
+        "detail": "analysis.expected-values: pressure-loss is 3.312575e2 Pa and 4.197975e-1 was expected within 3%; material.plausible: model-fluid.fluid.kinematic_viscosity_m2_s = 8.0000e-3 m^2/s is outside plausible range [1.00e-7, 1.00e-3] m^2/s (likely dynamic viscosity mu (Pa*s) entered where kinematic viscosity nu = mu/rho (m^2/s) is required, or cSt instead of m^2/s)"
+      }
+    },
+    {
+      "name": "mistake-turbulent-reynolds-laminar-model",
+      "set": "known",
+      "case_sha256": "6e53ae2df957b91bc8a283601094eb835371c53402b1b987e9921cc60956f624",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T10:05:56Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Flow at Re = 50000 requested with laminar-flow-general solver outside declared laminar range.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: parameters lie outside the supported template"
+      }
+    },
+    {
+      "name": "mistake-viscosity-dynamic-vs-kinematic",
+      "set": "known",
+      "case_sha256": "d705b89f6b5d32fef23da1eff083540cd9df3afcfde1d1f3e1f3bc787f4f9fce",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T10:05:56Z",
+      "conditions": {
+        "setting": {
+          "mesh": "wedge",
+          "shape": "straight round pipe"
+        },
+        "parameters": {
+          "axial_cells": {
+            "value": 20.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_diameter": {
+            "value": 25.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "radial_cells": {
+            "value": 8.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "reynolds_number": {
+            "value": 0.47904191616766467,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "Dynamic viscosity entered as kinematic viscosity (off by factor rho).",
+        "flagged_by": "material.plausible",
+        "found": true,
+        "detail": "cfd.reference-comparison: The reference or tolerance is invalid, or the measured value differs beyond tolerance.; analysis.expected-values: pressure_drop is 6.606415e2 Pa and 6.680000e-1 was expected within 2%; material.plausible: water_bad.fluid.kinematic_viscosity_m2_s = 1.0020e-3 m^2/s is outside plausible range [1.00e-7, 1.00e-3] m^2/s (likely dynamic viscosity mu (Pa*s) entered where kinematic viscosity nu = mu/rho (m^2/s) is required, or cSt instead of m^2/s)"
+      }
+    },
+    {
+      "name": "mistake-wall-flow-normal",
+      "set": "known",
+      "case_sha256": "c7de9f3e26c7b489a9e018af21516faf48ec2e16b7caf1e1cd83464620ff370c",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T10:05:59Z",
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "A stationary wall boundary cannot move normally through its fixed mesh faces.",
+        "flagged_by": "refusal",
+        "found": true,
+        "detail": "invalid case: region inner cannot carry its condition: wall motion must be tangent to each face and at most 100 m/s"
+      }
+    },
+    {
+      "name": "rotating-annular-couette",
+      "set": "known",
+      "case_sha256": "174cf29b703e4d609cb0022d15d1c39aa0c0fccb298a2d5e62ca1bac0c7a5b08",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T10:05:59Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the rectangular duct range needs a developed inlet, an opposite pressure outlet and fixed no-slip side walls"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/radial-pressure/value",
+              "unit": "Pa",
+              "value": 0.08688100246757505,
+              "relative_tolerance": 0.03,
+              "source": "Exact annular Couette velocity profile integrated in the radial momentum equation.",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "pressure_drop"
+            },
+            "measured": 0.08546534123491999
+          }
+        ]
+      }
+    },
+    {
+      "name": "symmetric-four-port-cross",
+      "set": "known",
+      "case_sha256": "e9999ffd60fd92838895512e3bcf7eb46bb8fe9bf40ccded161d0d98f4fbbe96",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T10:09:20Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the rectangular duct range needs a developed inlet, an opposite pressure outlet and fixed no-slip side walls"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/east/value",
+              "unit": "m³/s",
+              "value": 5e-7,
+              "relative_tolerance": 0.005,
+              "source": "Conservation and reflection symmetry of the four-port cross.",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "volume_flow"
+            },
+            "measured": 4.985280793e-7
+          },
+          {
+            "reference": {
+              "quantity": "outputs/west/value",
+              "unit": "m³/s",
+              "value": 5e-7,
+              "relative_tolerance": 0.005,
+              "source": "Conservation and reflection symmetry of the four-port cross.",
+              "set": "known"
+            },
+            "measure": {
+              "kind": "volume_flow"
+            },
+            "measured": 5.014719207e-7
+          }
+        ]
+      }
+    },
+    {
+      "name": "concentric-oil-flow",
+      "set": "held_out",
+      "case_sha256": "5669fc19a87227f824f76f5d1a6ed1b9e6b7b6544f91e81546802ec2ac550522",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T10:54:30Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the rectangular duct range needs a developed inlet, an opposite pressure outlet and fixed no-slip side walls"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/pressure_drop/value",
+              "unit": "Pa",
+              "value": 15.216808488473918,
+              "relative_tolerance": 0.03,
+              "source": "Fully developed annular Poiseuille flow",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "pressure_drop"
+            },
+            "measured": 15.1196997406
+          }
+        ]
+      }
+    },
+    {
+      "name": "moving-channel-model-fluid",
+      "set": "held_out",
+      "case_sha256": "e7eca50a001d8d1fd159e61f2cbee54c6aaf75482e998dd5c6579daca3b075fc",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T10:54:44Z",
+      "conditions": {
+        "setting": {},
+        "parameters": {},
+        "not_comparable": "the rectangular duct range needs a developed inlet, an opposite pressure outlet and fixed no-slip side walls"
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/pressure_drop/value",
+              "unit": "Pa",
+              "value": 30.0,
+              "relative_tolerance": 0.03,
+              "source": "Couette–Poiseuille flow in a long channel",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "pressure_drop"
+            },
+            "measured": 30.213829615199998
+          }
+        ]
+      }
+    },
+    {
+      "name": "rectangular-glycol-model",
+      "set": "held_out",
+      "case_sha256": "085ee7faae85e8b71db4566128aeff27ef79cd364fecdefcb4cded8ba22749d1",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T10:54:48Z",
+      "conditions": {
+        "setting": {
+          "geometry": "straight rectangular duct with a developed inlet and stationary walls"
+        },
+        "parameters": {
+          "aspect_ratio": {
+            "value": 3.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "effective_wall_cells": {
+            "value": 12.000000000479995,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_hydraulic_diameter": {
+            "value": 4.000000000000001,
+            "unit": "1",
+            "covered": "between"
+          },
+          "reynolds_number": {
+            "value": 6.000000000000013,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "reference",
+        "comparisons": [
+          {
+            "reference": {
+              "quantity": "outputs/pressure_drop/value",
+              "unit": "Pa",
+              "value": 0.47249525325483294,
+              "relative_tolerance": 0.03,
+              "source": "Rectangular Poisson equation with independent double sine expansion",
+              "set": "held_out"
+            },
+            "measure": {
+              "kind": "pressure_drop"
+            },
+            "measured": 0.46431370377
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "version": 3,
+  "intent": "Compare the cantilever tip displacements under an evenly distributed transverse dead load.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 200000000000.0,
+        "poisson_ratio": 0.3
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "strip",
+      "regions": [
+        "body"
+      ],
+      "material": "steel"
+    }
+  ],
+  "steps": [
+    {
+      "name": "bend",
+      "analysis": "static",
+      "displacement": "large",
+      "increments": {
+        "first": 0.025,
+        "smallest": 1e-05,
+        "largest": 0.05,
+        "limit": 500
+      },
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "free"
+        },
+        {
+          "region": "lower",
+          "condition": "surface_force",
+          "force_n": [
+            0.0,
+            0.0,
+            194.4
+          ]
+        },
+        {
+          "region": "upper",
+          "condition": "surface_force",
+          "force_n": [
+            0.0,
+            0.0,
+            194.4
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "tip_horizontal_displacement",
+      "quantity": "displacement",
+      "region": "tip",
+      "statistic": "mean",
+      "component": "x",
+      "relative_accuracy": 0.015,
+      "expected": {
+        "value": -0.09289231196625303,
+        "source": "Numerical elastica for a uniformly distributed dead load",
+        "relative_tolerance": 0.015
+      }
+    },
+    {
+      "name": "tip_vertical_displacement",
+      "quantity": "displacement",
+      "region": "tip",
+      "statistic": "mean",
+      "component": "z",
+      "relative_accuracy": 0.015,
+      "expected": {
+        "value": 0.39281532579467265,
+        "source": "Numerical elastica for a uniformly distributed dead load",
+        "relative_tolerance": 0.015
+      }
+    }
+  ]
+}

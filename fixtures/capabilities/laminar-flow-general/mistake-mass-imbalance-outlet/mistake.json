@@ -1,0 +1,4 @@
+{
+  "mistake": "Missing pressure_outlet boundary condition in steady flow must be refused.",
+  "flagged_by": "refusal"
+}

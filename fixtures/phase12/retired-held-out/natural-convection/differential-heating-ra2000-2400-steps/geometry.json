@@ -1,0 +1,75 @@
+{
+  "capability": "natural-convection",
+  "set": "held_out",
+  "shape": "square_cavity_2d",
+  "dimensions": {
+    "side_m": 0.1
+  },
+  "fluid": {
+    "name": "Model air",
+    "prandtl": 0.71
+  },
+  "dimensionless_parameters": {
+    "rayleigh": 2000.0
+  },
+  "kind": {
+    "equations": "steady-laminar-boussinesq-natural-convection",
+    "step_type": "steady-buoyant-flow",
+    "element_family": "fv-hexahedra-2nd-order"
+  },
+  "materials": [
+    {
+      "name": "model-fluid",
+      "density_kg_m3": 1.2,
+      "fluid": {
+        "kinematic_viscosity_m2_s": 1.5e-05,
+        "prandtl_number": 0.71,
+        "volume_expansion_per_k": 0.0033333333333333335
+      }
+    }
+  ],
+  "boundary_conditions": [
+    {
+      "region": "hot",
+      "condition": "no_slip_wall"
+    },
+    {
+      "region": "cold",
+      "condition": "no_slip_wall"
+    },
+    {
+      "region": "insulated",
+      "condition": "no_slip_wall"
+    },
+    {
+      "region": "front",
+      "condition": "slip_wall"
+    },
+    {
+      "region": "back",
+      "condition": "slip_wall"
+    },
+    {
+      "region": "insulated",
+      "condition": "adiabatic"
+    },
+    {
+      "region": "front",
+      "condition": "adiabatic"
+    },
+    {
+      "region": "back",
+      "condition": "adiabatic"
+    },
+    {
+      "region": "hot",
+      "condition": "temperature",
+      "temperature_k": 300.0096911745704
+    },
+    {
+      "region": "cold",
+      "condition": "temperature",
+      "temperature_k": 299.9903088254296
+    }
+  ]
+}

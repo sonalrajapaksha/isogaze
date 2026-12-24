@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/buckling_factor_mode_1/value",
+    "unit": "1",
+    "value": 3.264076,
+    "relative_tolerance": 0.015,
+    "source": "Exact Euler clamped-free square Al column (P0=1000 N)",
+    "set": "known"
+  }
+]

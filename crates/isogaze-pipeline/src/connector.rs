@@ -1,0 +1,188 @@
+use crate::{
+    BuiltMesh, CaseError, GeneralCase, MeshQuality, Solution, SolveError, SolvedDataset, Solver,
+    flow::FlowSetup,
+    general::{ConditionKind, Target},
+    general_evidence::GeneralEvidence,
+    mesh_budget::MeshBudget,
+    polymesh::PolyMesh,
+    prepared::Setup,
+    solid_analysis,
+    solid_mesh::SolidMesh,
+    verification::{FLOW_MESH_LIMITS, ResultSources},
+};
+use isogaze_core::graph::CancellationToken;
+use isogaze_verify::{Capability, Conditions, MeshFailure, Parameter, ReportCheck};
+use std::{collections::BTreeMap, fmt::Debug, path::Path, sync::Arc};
+
+pub(crate) struct ConnectorResult {
+    pub(crate) dataset: SolvedDataset,
+    pub(crate) evidence: GeneralEvidence,
+    pub(crate) sources: ResultSources,
+}
+
+pub(crate) trait Connector: Debug + Send + Sync {
+    fn write(&self, directory: &Path) -> Result<&'static str, SolveError>;
+
+    fn read(&self, work: &Path, log: &str, generation: u64) -> Result<ConnectorResult, SolveError>;
+
+    fn checks(
+        &self,
+        solution: &Solution,
+        evidence: &GeneralEvidence,
+    ) -> Result<Vec<ReportCheck>, SolveError>;
+
+    fn limits(&self) -> serde_json::Value;
+
+    fn limitations(&self) -> Vec<String>;
+
+    fn require_storable_result(&self, _solver: Solver, _limit: u64) -> Result<(), SolveError> {
+        Ok(())
+    }
+
+    fn write_elmer(&self, _directory: &Path) -> Result<&'static str, SolveError> {
+        Err(SolveError::Unsupported(
+            "Elmer is unavailable for this analysis".into(),
+        ))
+    }
+
+    fn read_elmer(
+        &self,
+        _work: &Path,
+        _log: &str,
+        _generation: u64,
+    ) -> Result<ConnectorResult, SolveError> {
+        Err(SolveError::Unsupported(
+            "Elmer is unavailable for this analysis".into(),
+        ))
+    }
+
+    fn inlet_pressure_warning(
+        &self,
+        _studied: Option<&str>,
+    ) -> Result<Option<ReportCheck>, SolveError> {
+        Ok(None)
+    }
+
+    fn conditions(&self) -> Conditions {
+        Conditions {
+            not_comparable: Some("the range of this analysis is not described yet".into()),
+            ..Conditions::default()
+        }
+    }
+
+    fn reached(&self, _evidence: &GeneralEvidence) -> BTreeMap<String, Parameter> {
+        BTreeMap::new()
+    }
+
+    fn mesh_quality(&self) -> Option<MeshQuality>;
+
+    fn mesh_failures(&self) -> Vec<MeshFailure>;
+}
+
+pub(crate) fn connect(
+    case: &GeneralCase,
+    mesh: &Path,
+    token: &CancellationToken,
+) -> Result<(Setup, String), SolveError> {
+    match case.solver() {
+        Solver::Elmer => unreachable!("the digest selects Elmer after preparing the case"),
+        Solver::Calculix => {
+            let mesh = SolidMesh::read(mesh, token)?;
+            case.check_regions(&mesh.regions())?;
+            require_areas(case, &mesh)?;
+            let sha256 = mesh.sha256.clone();
+            let connector: Arc<dyn Connector> = match case.capability() {
+                Capability::LinearStaticSolid => {
+                    Arc::new(solid_analysis::Statics::new(case, mesh)?)
+                }
+                Capability::LargeDisplacement | Capability::MetalPlasticity => {
+                    Arc::new(solid_analysis::Nonlinear::new(case, mesh)?)
+                }
+                Capability::HarmonicResponse => {
+                    Arc::new(solid_analysis::Harmonic::new(case, mesh)?)
+                }
+                Capability::LinearBuckling => Arc::new(solid_analysis::Buckling::new(case, mesh)?),
+                Capability::NaturalFrequencies => {
+                    Arc::new(solid_analysis::Frequency::new(case, mesh)?)
+                }
+                Capability::SteadyConduction
+                | Capability::TransientConduction
+                | Capability::ThermalStress => Arc::new(solid_analysis::Thermal::new(case, mesh)?),
+                other => return Err(without_connector(other)),
+            };
+            Ok((Setup::General(connector), sha256))
+        }
+        Solver::OpenFoam => {
+            let mut budget = MeshBudget::new(token);
+            let mesh = if BuiltMesh::is_document(mesh) {
+                let (built, sha256) = BuiltMesh::read_hashed(mesh)?;
+                if let Some(pipe) = built.pipe_wedge {
+                    let wedge = case.as_wedge_flow(&pipe)?;
+                    let setup = FlowSetup::structured(&wedge).expect("a wedge flow is a pipe case");
+                    return Ok((Setup::Flow(setup), sha256));
+                }
+                let annulus = built.annulus.ok_or(CaseError::MeshArgument(
+                    "a flow needs a polyMesh folder, annulus or pipe wedge",
+                ))?;
+                PolyMesh::annulus(annulus, sha256, &mut budget)?
+            } else {
+                PolyMesh::read(mesh, &mut budget)?
+            };
+            case.check_regions(&mesh.regions())?;
+            let sha256 = mesh.sha256.clone();
+            if mesh.is_tetrahedral() {
+                let failures = FLOW_MESH_LIMITS.failures(&mesh.quality());
+                if !failures.is_empty() {
+                    return Err(SolveError::MeshQuality {
+                        mesh_sha256: sha256,
+                        failures,
+                    });
+                }
+            }
+            match case.capability() {
+                Capability::LaminarFlowGeneral => {
+                    let flow = case.as_duct_flow()?;
+                    let connector =
+                        crate::general_flow::GeneralFlow::new(case, flow, mesh, &mut budget)?;
+                    Ok((Setup::General(Arc::new(connector)), sha256))
+                }
+                Capability::NaturalConvection => {
+                    let connector =
+                        crate::natural_convection::NaturalConvection::new(case, mesh, &mut budget)?;
+                    Ok((Setup::General(Arc::new(connector)), sha256))
+                }
+                other => Err(without_connector(other)),
+            }
+        }
+    }
+}
+
+fn require_areas(case: &GeneralCase, mesh: &SolidMesh) -> Result<(), CaseError> {
+    let conditions = case.steps().iter().flat_map(|step| &step.conditions);
+    for condition in conditions {
+        let Target::Region(region) = &condition.target else {
+            continue;
+        };
+        let needs_area = matches!(
+            condition.kind,
+            ConditionKind::Moment { .. }
+                | ConditionKind::Pressure { .. }
+                | ConditionKind::HeatFlux { .. }
+                | ConditionKind::Convection { .. }
+        );
+        if needs_area && mesh.surface(region)?.sides.is_empty() {
+            return Err(CaseError::NoArea {
+                condition: condition.kind.name(),
+                region: region.to_string(),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn without_connector(capability: Capability) -> SolveError {
+    SolveError::Unsupported(format!(
+        "the analysis {} is defined, but no engine is connected to it yet",
+        capability.id()
+    ))
+}

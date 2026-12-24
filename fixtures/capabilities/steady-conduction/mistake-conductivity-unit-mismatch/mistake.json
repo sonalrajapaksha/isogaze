@@ -1,0 +1,4 @@
+{
+  "mistake": "Thermal conductivity entered as 5000 W/(m*K) (unit mismatch), outside plausible solid conductivities.",
+  "flagged_by": "material.plausible"
+}

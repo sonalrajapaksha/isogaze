@@ -1,6 +1,6 @@
 # Full engineering platform plan
 
-[Capability matrix](capability-matrix.md) · [How Isogaze gets ahead](leads.md) · [Architecture](architecture.md) · [Physics build-out](physics.md) · [Evidence](evidence.md) · [ADR 0009](../../architecture/decisions/0009-full-engineering-platform.md) · [Phase plan](../../../plans/README.md)
+[Capability matrix](capability-matrix.md) · [Forecast](forecast.md) · [How Isogaze gets ahead](leads.md) · [Architecture](architecture.md) · [Physics build-out](physics.md) · [Evidence](evidence.md) · [ADR 0009](../../architecture/decisions/0009-full-engineering-platform.md) · [Phase plan](../../../plans/README.md)
 
 Status: accepted by the owner on 24 December 2026. The targets are proposals until they are measured. The owner asked for a platform that covers what Ansys, Abaqus and ParaView do on all fronts and goes far beyond them. This plan says how. It describes work to be done. The [capability matrix](capability-matrix.md) says what exists today.
 
@@ -25,7 +25,7 @@ One application in which an engineer, or an agent working for the engineer, take
 | Trust | Every solve has a verification report, a provenance record and an approval history | A real lead already, on a narrow range |
 | Agent | Typed tools, scopes, proposals and approvals | A real lead already, on a narrow range |
 
-The solver sandbox shows how narrow the current range is. A solve gets one processor core, 256 MiB of memory by default and at most one hour. A mesh request can name 64 regions, and a STEP file can have 16 MiB. A small assembly already needs more.
+The solver sandbox shows how narrow the current range is. A solve gets one processor core, 256 MiB of memory by default and at most one hour. A mesh request can name 4,096 regions, and a STEP file can have 16 MiB. A small assembly already needs more.
 
 ## The strategy
 

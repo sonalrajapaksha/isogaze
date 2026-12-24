@@ -4,8 +4,8 @@ mod msh;
 mod tests;
 
 use crate::{
-    CaseError, DISK_BYTES, Docker, MEMORY_BYTES, MeshRegion, RegionKind, RegionName, SolveError,
-    SolveLimits, Solver,
+    CaseError, DISK_BYTES, Docker, MeshRegion, RegionKind, RegionName, SolveError, SolveLimits,
+    Solver,
     docker::{ContainerJob, Staging, native_platform, tree_bytes},
     mesh::{Element, RegionSummary, VolumeMesh, require_region_names},
     mesh_export::{write_calculix_mesh, write_poly_mesh},
@@ -33,11 +33,11 @@ const REPORTED_OCC_VERSION: &str = "7.9.3";
 
 const ARTIFACT_VERSION: u32 = 1;
 const REQUEST_VERSION: u32 = 1;
-pub(crate) const MAX_REQUEST_BYTES: u64 = 16 * 1024;
+pub(crate) const MAX_REQUEST_BYTES: u64 = 1 << 20;
 const MAX_STEP_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_GEO_BYTES: u64 = 1024 * 1024;
 const EXPORT_BYTES: u64 = DISK_BYTES / 2;
-const MAX_REGIONS: usize = 64;
+const MAX_REGIONS: usize = 4096;
 const MAX_SWEEP_LAYERS: u32 = 10_000;
 const EDGES_PER_TURN: std::ops::RangeInclusive<u32> = 6..=10_000;
 const DEFAULT_SELECTION_TOLERANCE_M: f64 = 1e-6;
@@ -131,7 +131,7 @@ impl MeshRequest {
         match self.solver {
             Solver::OpenFoam if self.sweep.is_some() => Element::Wedge6,
             Solver::OpenFoam => Element::Tetrahedron4,
-            Solver::Calculix => Element::Tetrahedron10,
+            Solver::Calculix | Solver::Elmer => Element::Tetrahedron10,
         }
     }
 
@@ -589,7 +589,9 @@ impl MeshResult {
         publish_directory(destination, |files| {
             match self.provenance.request.solver {
                 Solver::OpenFoam => write_poly_mesh(&self.mesh, walls, files)?,
-                Solver::Calculix => write_calculix_mesh(&self.mesh, &files.join("mesh.inp"))?,
+                Solver::Calculix | Solver::Elmer => {
+                    write_calculix_mesh(&self.mesh, &files.join("mesh.inp"))?
+                }
             }
             if tree_bytes(files)? > EXPORT_BYTES {
                 return Err(SolveError::Budget("exported mesh bytes".into()));
@@ -668,8 +670,9 @@ impl Docker {
                 platform,
                 script: SCRIPT,
                 staging: &staging,
+                runtime: None,
                 started,
-                wall_time: limits.wall_time,
+                limits,
             },
             cancellation,
             |line| live.line(line),
@@ -684,7 +687,7 @@ impl Docker {
             return Err(SolveError::InvalidMesh(reason.into()));
         }
         if run.exit_code != 0 {
-            return Err(run.failure());
+            return Err(run.failure(limits));
         }
         let raw = fs::read(staging.work().join("mesh.msh"))?;
         let text = std::str::from_utf8(&raw)
@@ -715,8 +718,8 @@ impl Docker {
                 image: GMSH_IMAGE.into(),
                 platform: platform.into(),
                 host_os: std::env::consts::OS.into(),
-                container_memory_limit_bytes: MEMORY_BYTES,
-                staging_limit_bytes: DISK_BYTES,
+                container_memory_limit_bytes: limits.memory_bytes.get(),
+                staging_limit_bytes: limits.disk_bytes.get(),
                 wall_time_limit_ms: limits.wall_time.as_millis() as u64,
                 request: job.request.clone(),
                 geometry_format: job.format,

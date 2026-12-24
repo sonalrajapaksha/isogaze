@@ -1,0 +1,79 @@
+[
+  {
+    "name": "calculix-2.23",
+    "version": "2.23",
+    "platform": "macos-aarch64",
+    "receipt_sha256": "92c97ce942e44cf96f985e44c6713c241c57757e9e32a9ea1990da7e946fc11b",
+    "program_sha256": {
+      "ccx": "4e41da72051714f07995c8258fa74afe1907a62df636bdb202891f4f747c64ab"
+    },
+    "tests": {
+      "beam8p": "425 upstream displacement rows passed at the fixed tolerance",
+      "beam8f": "10 upstream eigenvalue rows matched at printed precision",
+      "native-cantilever": "Isogaze verification passed",
+      "project-reroute": "Both native and Docker routes passed with matching tip displacement"
+    }
+  },
+  {
+    "name": "calculix-2.23",
+    "version": "2.23",
+    "platform": "linux-aarch64",
+    "receipt_sha256": "59111c7f0b7a40519f506c76c90320ad6202783bbdc51f83ea2ad22dc2fafc20",
+    "program_sha256": {
+      "ccx": "6741e00ddb5bfbc58f561b496c7db1a42be65340d504721e608a6584f99a2758"
+    },
+    "tests": {
+      "beam8p": "Completed and wrote results",
+      "beam8f": "Completed and wrote results"
+    }
+  },
+  {
+    "name": "openfoam-2412",
+    "version": "2412",
+    "platform": "linux-aarch64",
+    "receipt_sha256": "cba85efc15099090b64817ac1fa597d3f6503f3d5b59871e72f4b170a3fd0741",
+    "program_sha256": {
+      "blockMesh": "b1b85d46a03c06a117f85d511778671f565c592029683ef7cfa7e0c31569bf8b",
+      "buoyantBoussinesqSimpleFoam": "c3c3b9243549f6d9a6710502de33cc364776ca8f23b3cb2938cf083948635eda",
+      "checkMesh": "bd78e845e003fd87a5974c6c8ab9b6b593a089464077997c30fb03e5173f797c",
+      "foamDictionary": "e1849ec0aca2620fa54281abf060ad904e342a7052e14522e13e5b3fcec24497",
+      "foamListTimes": "8f15139b3caf3968264ad4283b76329d01686d74d43c2dd9f2bbb4d408426310",
+      "foamToVTK": "ea5f3d8eac70d276c652cfcd99202d40010d10258d0ed89ebeb0a39caa931d9b",
+      "simpleFoam": "4bdf2624e8c1990ccb381b5bfb09061fd0fb5b31fc10cc363a13c39fddb03504"
+    },
+    "build_container": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483",
+    "library_source": "Cached OpenCFD release libraries",
+    "tests": {
+      "phase06-pipe": "Mesh check passed, relative pressure error 0.010700721562499904, flux imbalance zero at printed precision"
+    }
+  },
+  {
+    "name": "elmer-9.0",
+    "version": "9.0",
+    "platform": "linux-aarch64",
+    "receipt_sha256": "ee241e8ca39cf09c01b01eeaa36ca5e5dc29d68e56b35438ca595ad3062cfee8",
+    "program_sha256": {
+      "ElmerSolver": "88312f780aabaf7be898f84e437c073d5a04402c55d0be39beb92ab2c1b2fe8d"
+    },
+    "build_container": "dolfinx/dev-env@sha256:26cba2e85b7899e2938ff67fcc725a61a1c08ecb7d64455a223ea002f8de4436",
+    "tests": {
+      "version": "Serial ElmerSolver 9.0 launched",
+      "steady-conduction-slab": "All four midplane nodes were 350 K for Elmer and CalculiX. Absolute tolerance 0.001 K."
+    }
+  },
+  {
+    "name": "elmer-9.0",
+    "version": "9.0",
+    "platform": "linux-aarch64",
+    "receipt_sha256": "d64e41b23ae5ca3aa5194f176b0eaec3d15f53079397baa3e1b95babeb982353",
+    "program_sha256": {
+      "ElmerSolver": "88312f780aabaf7be898f84e437c073d5a04402c55d0be39beb92ab2c1b2fe8d"
+    },
+    "build_container": "dolfinx/dev-env@sha256:26cba2e85b7899e2938ff67fcc725a61a1c08ecb7d64455a223ea002f8de4436",
+    "tests": {
+      "version": "ElmerSolver 9.0 started in the offline Linux Arm64 container",
+      "project-conduction": "64 W reaction within 0.5% and global energy balance passed after switching the project digest from the default CalculiX route.",
+      "project-duct": "Uniform inlet on the shared linear tetrahedral mesh. Elmer returned 3.9999999782e-7 cubic metres per second against 4e-7 and passed the flux and convergence checks."
+    }
+  }
+]

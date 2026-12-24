@@ -11,7 +11,7 @@ use isogaze_verify::{
 };
 use std::{collections::BTreeMap, fmt::Write, fs, path::Path};
 
-const SCRIPT: &str = r#"
+pub(crate) const SCRIPT: &str = r#"
 version=$(ccx -v 2>&1) || true
 grep -Fxq 'This is Version 2.23' <<< "$version" || exit 78
 cp /input/beam.inp .
@@ -37,10 +37,11 @@ const TET_CORNERS: [(usize, [usize; 3]); 4] = [
     (3, [0, 2, 1]),
 ];
 const SET_LINE: usize = 12;
-const PRINTED_NODES: &str = "_NODES";
+const NODES_ON_FIRST_LINE: usize = 14;
+pub(crate) const PRINTED_NODES: &str = "_NODES";
 const PRINTED_DECIMALS: i32 = 6;
 
-fn write_set(deck: &mut String, header: &str, members: &[usize]) {
+pub(crate) fn write_set(deck: &mut String, header: &str, members: &[usize]) {
     writeln!(deck, "{header}").unwrap();
     for line in members.chunks(SET_LINE) {
         let line: Vec<_> = line.iter().map(|member| (member + 1).to_string()).collect();
@@ -48,23 +49,34 @@ fn write_set(deck: &mut String, header: &str, members: &[usize]) {
     }
 }
 
-pub(crate) fn write(setup: &SolidSetup, root: &Path) -> Result<&'static str, SolveError> {
-    let mut deck = String::from("*NODE\n");
-    for (index, [x, y, z]) in setup.points.iter().enumerate() {
+pub(crate) fn write_mesh(deck: &mut String, points: &[Vector], elements: &Elements) {
+    deck.push_str("*NODE\n");
+    for (index, [x, y, z]) in points.iter().enumerate() {
         writeln!(deck, "{},{x:.10e},{y:.10e},{z:.10e}", index + 1).unwrap();
     }
-    let element_type = match setup.elements {
+    let element_type = match elements {
         Elements::Hexahedra(_) => "C3D8I",
+        Elements::QuadraticHexahedra(_) => "C3D20R",
         Elements::QuadraticTetrahedra(_) => "C3D10",
     };
     writeln!(deck, "*ELEMENT,TYPE={element_type}").unwrap();
-    for (index, cell) in setup.elements.iter().enumerate() {
+    for (index, cell) in elements.iter().enumerate() {
         write!(deck, "{}", index + 1).unwrap();
-        for node in cell {
-            write!(deck, ",{}", node + 1).unwrap();
+        for (position, node) in cell.iter().enumerate() {
+            let separator = if position == NODES_ON_FIRST_LINE {
+                ",\n"
+            } else {
+                ","
+            };
+            write!(deck, "{separator}{}", node + 1).unwrap();
         }
         deck.push('\n');
     }
+}
+
+pub(crate) fn write(setup: &SolidSetup, root: &Path) -> Result<&'static str, SolveError> {
+    let mut deck = String::new();
+    write_mesh(&mut deck, &setup.points, &setup.elements);
     for (index, section) in setup.sections.iter().enumerate() {
         write_set(
             &mut deck,
@@ -255,11 +267,16 @@ fn printed_force(text: &str) -> Option<PrintedForce> {
     })
 }
 
-fn result_cells(elements: &Elements) -> CellBlock {
+pub(crate) fn result_cells(elements: &Elements) -> CellBlock {
     let (kind, arity, connectivity): (u8, u64, Vec<u64>) = match elements {
         Elements::Hexahedra(cells) => (
             12,
             8,
+            cells.iter().flatten().map(|&node| node as u64).collect(),
+        ),
+        Elements::QuadraticHexahedra(cells) => (
+            25,
+            20,
             cells.iter().flatten().map(|&node| node as u64).collect(),
         ),
         Elements::QuadraticTetrahedra(cells) => (
@@ -417,7 +434,7 @@ pub(crate) fn verification_inputs(
     })
 }
 
-fn point_field<'a>(
+pub(crate) fn point_field<'a>(
     dataset: &'a Dataset,
     name: &str,
     components: usize,
@@ -444,7 +461,7 @@ pub(crate) fn mesh_quality(points: &[Vector], elements: &Elements) -> Option<Fea
     };
     for cell in elements.iter() {
         let (corners, ideal_angle, ideal_jacobian): (&[_], f64, f64) = match elements {
-            Elements::Hexahedra(_) => (&HEX_CORNERS, 90., 1.),
+            Elements::Hexahedra(_) | Elements::QuadraticHexahedra(_) => (&HEX_CORNERS, 90., 1.),
             Elements::QuadraticTetrahedra(_) => {
                 (&TET_CORNERS, 60., std::f64::consts::FRAC_1_SQRT_2)
             }
@@ -522,7 +539,7 @@ fn curvature_ratio(points: [Vector; 10]) -> f64 {
         .fold(1., f64::min)
 }
 
-fn read_field(
+pub(crate) fn read_field(
     frd: &str,
     target: &str,
     components: usize,

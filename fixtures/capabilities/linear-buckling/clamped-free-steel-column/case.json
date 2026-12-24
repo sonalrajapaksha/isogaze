@@ -1,0 +1,73 @@
+{
+  "version": 3,
+  "intent": "Find the first two Euler buckling load factors of a clamped-free steel column under 1000 N tip compression.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.3
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "column",
+      "regions": [
+        "body"
+      ],
+      "material": "steel"
+    }
+  ],
+  "steps": [
+    {
+      "name": "buckle",
+      "analysis": "buckling",
+      "modes": 4,
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "surface_force",
+          "force_n": [
+            -1000.0,
+            0.0,
+            0.0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "buckling_factor_mode_1",
+      "quantity": "buckling_factor",
+      "mode": 1,
+      "relative_accuracy": 0.015,
+      "expected": {
+        "value": 1.943078,
+        "relative_tolerance": 0.015,
+        "source": "Exact Euler clamped-free column"
+      }
+    },
+    {
+      "name": "buckling_factor_mode_2",
+      "quantity": "buckling_factor",
+      "mode": 3,
+      "relative_accuracy": 0.02,
+      "expected": {
+        "value": 17.487705,
+        "relative_tolerance": 0.02,
+        "source": "Exact Euler clamped-free column"
+      }
+    }
+  ]
+}

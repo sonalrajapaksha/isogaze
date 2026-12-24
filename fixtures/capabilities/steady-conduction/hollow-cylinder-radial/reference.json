@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "outputs/sector_heat_rate/value",
+    "unit": "W",
+    "value": 10560.082119,
+    "relative_tolerance": 0.01,
+    "source": "Exact cylindrical steady conduction (90 deg sector)",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/mid_radius_temperature/value",
+    "unit": "K",
+    "value": 324.290766,
+    "relative_tolerance": 0.005,
+    "source": "Exact cylindrical steady conduction",
+    "set": "known"
+  }
+]

@@ -9,19 +9,24 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    CfdBounds, CfdConvergence, CfdMeshLimits, CheckDefinition, CheckOutcome, FeaBounds,
-    FeaConvergence, FeaMeshLimits, ForceBalanceTolerance, MassBalanceTolerance, MeshFailure,
-    ReferenceTolerance, ResultKind, Verdict, VerificationInputs, cfd_accuracy_definition,
-    cfd_accuracy_range, cfd_boundary_consistency, cfd_boundary_definition, cfd_bounds,
-    cfd_conservation, cfd_convergence, cfd_mesh_quality, cfd_reference_comparison,
+    CapabilityUse, CfdBounds, CfdConvergence, CfdMeshLimits, CheckDefinition, CheckOutcome,
+    FeaBounds, FeaConvergence, FeaMeshLimits, ForceBalanceTolerance, MassBalanceTolerance,
+    MeshFailure, ReferenceTolerance, ResultKind, Verdict, VerificationInputs,
+    cfd_accuracy_definition, cfd_accuracy_range, cfd_boundary_consistency, cfd_boundary_definition,
+    cfd_bounds, cfd_conservation, cfd_convergence, cfd_mesh_quality, cfd_reference_comparison,
     fea_accuracy_definition, fea_accuracy_range, fea_boundary_consistency, fea_boundary_definition,
     fea_bounds, fea_conservation, fea_convergence, fea_mesh_quality, fea_reference_comparison,
 };
 
-const REPORT_VERSION: u32 = 1;
+pub(crate) const REPORT_VERSION: u32 = 1;
 const CALCULIX_FORCE_TABLE: &str = "beam.dat";
 const UNFINISHED_RUN: &str = "unfinished-run";
-const MESH_QUALITY_CHECKS: [&str; 2] = ["cfd.mesh-quality", "fea.mesh-quality"];
+const MESH_QUALITY_CHECKS: [&str; 3] = [
+    "cfd.mesh-quality",
+    "fea.mesh-quality",
+    "analysis.mesh-quality",
+];
+pub(crate) const SCOPE_OF_CHECKS: &str = "These checks assess agreement with the stated model. Physical validation and discretization error estimation are outside their coverage.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ResultIdentity {
@@ -117,6 +122,8 @@ pub struct VerificationReport {
     pub plots: Vec<EvidenceSeries>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mesh_quality_override: Option<MeshQualityOverride>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capability: Option<CapabilityUse>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -155,18 +162,7 @@ impl ReportError {
 
 impl VerificationRequest {
     pub fn run(&self) -> Result<VerificationReport, ReportError> {
-        let identity = &self.result;
-        if identity.id.trim().is_empty()
-            || !is_sha256(&identity.source_sha256)
-            || !identity
-                .supporting_sha256
-                .values()
-                .all(|digest| is_sha256(digest))
-            || self.provenance.case_id.trim().is_empty()
-            || self.provenance.solver_version.trim().is_empty()
-        {
-            return Err(ReportError::InvalidIdentity);
-        }
+        require_identity(&self.result, &self.provenance)?;
         let inputs = &self.inputs;
         let checks = match (&self.thresholds, inputs) {
             (
@@ -213,9 +209,7 @@ impl VerificationRequest {
             ],
             _ => return Err(ReportError::KindMismatch),
         };
-        let mut limitations = vec![
-            "These checks assess agreement with the stated model. Physical validation and discretization error estimation are outside their coverage.".into(),
-        ];
+        let mut limitations = vec![SCOPE_OF_CHECKS.into()];
         let plots = match inputs {
             VerificationInputs::SimpleFoamLaminarDuct(data) => {
                 limitations
@@ -259,11 +253,27 @@ impl VerificationRequest {
             coverage,
             plots,
             mesh_quality_override: None,
+            capability: None,
         })
     }
 }
 
 impl VerificationReport {
+    pub fn with_checks(
+        mut self,
+        checks: impl IntoIterator<Item = ReportCheck>,
+    ) -> Result<Self, ReportError> {
+        for check in checks {
+            if check.outcome.verdict == Verdict::NotApplicable {
+                self.coverage.not_applicable_checks.push(check.id.clone());
+            }
+            self.checks.push(check);
+        }
+        self.verdict = worst(&self.checks);
+        self.validate()?;
+        Ok(self)
+    }
+
     pub fn with_mesh_quality_override(
         mut self,
         accepted: MeshQualityOverride,
@@ -365,14 +375,25 @@ impl VerificationReport {
 
     fn has_every_check(&self) -> bool {
         const SHARED_CHECKS: usize = 6;
+        const ADDED_CHECKS: [&str; 2] =
+            [crate::analysis::EXPECTED_VALUES_CHECK, "material.plausible"];
+        if let ResultKind::Analysis(capability) = self.kind {
+            return capability
+                .required_checks()
+                .all(|id| self.checks.iter().any(|check| check.id == id));
+        }
         let judged_by_reference = || {
             self.checks.iter().any(|check| {
                 check.id.ends_with(".reference-comparison")
                     && check.outcome.verdict != Verdict::NotApplicable
             })
         };
-        self.checks.len() == SHARED_CHECKS + 1
-            || (self.checks.len() == SHARED_CHECKS && judged_by_reference())
+        let own_checks = self
+            .checks
+            .iter()
+            .filter(|check| !ADDED_CHECKS.contains(&check.id.as_str()))
+            .count();
+        own_checks == SHARED_CHECKS + 1 || (own_checks == SHARED_CHECKS && judged_by_reference())
     }
 
     pub fn validate_solver_report(&self) -> Result<(), ReportError> {
@@ -400,6 +421,24 @@ impl VerificationReport {
     }
 }
 
+pub(crate) fn require_identity(
+    identity: &ResultIdentity,
+    provenance: &SolverProvenance,
+) -> Result<(), ReportError> {
+    if identity.id.trim().is_empty()
+        || !is_sha256(&identity.source_sha256)
+        || !identity
+            .supporting_sha256
+            .values()
+            .all(|digest| is_sha256(digest))
+        || provenance.case_id.trim().is_empty()
+        || provenance.solver_version.trim().is_empty()
+    {
+        return Err(ReportError::InvalidIdentity);
+    }
+    Ok(())
+}
+
 fn is_sha256(digest: &str) -> bool {
     digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
@@ -417,7 +456,7 @@ fn record<T: Serialize>(
     })
 }
 
-fn worst(checks: &[ReportCheck]) -> Verdict {
+pub(crate) fn worst(checks: &[ReportCheck]) -> Verdict {
     checks
         .iter()
         .map(|check| check.outcome.verdict)

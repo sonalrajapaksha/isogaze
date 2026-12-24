@@ -1,3 +1,4 @@
+use super::GeneralCase;
 use super::{
     CaseError,
     reader::{Fields, Value},
@@ -6,7 +7,7 @@ use crate::{Case, SolveError, Solver, geometry::norm};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fmt, fs::File, io::Read, path::Path};
 
-const DOCUMENT_BYTES: u64 = 16_384;
+pub(crate) const DOCUMENT_BYTES: u64 = 1 << 20;
 const REGION_NAME_BYTES: usize = 64;
 pub(crate) const MINIMUM_FORCE_N: f64 = 1e-9;
 const LAMINAR_REYNOLDS_LIMIT: f64 = 2000.;
@@ -74,6 +75,7 @@ pub struct MeshRegion {
 pub enum CaseDocument {
     Structured(Case),
     External(ExternalCase),
+    General(GeneralCase),
 }
 
 impl CaseDocument {
@@ -84,7 +86,8 @@ impl CaseDocument {
     pub fn parse(bytes: &[u8]) -> Result<Self, SolveError> {
         match document_version(bytes)? {
             1 => Case::parse(bytes).map(Self::Structured),
-            _ => Ok(ExternalCase::parse(bytes).map(Self::External)?),
+            2 => Ok(ExternalCase::parse(bytes).map(Self::External)?),
+            _ => Ok(GeneralCase::parse(bytes).map(Self::General)?),
         }
     }
 
@@ -92,6 +95,7 @@ impl CaseDocument {
         match self {
             Self::Structured(case) => case.solver(),
             Self::External(case) => case.solver(),
+            Self::General(case) => case.solver(),
         }
     }
 
@@ -104,6 +108,7 @@ impl CaseDocument {
                     solid.reference.map(|r| r.relative_tolerance)
                 }
             },
+            Self::General(_) => None,
         }
     }
 }
@@ -120,6 +125,19 @@ impl CaseDocument {
                 .get_mut("reference")
                 .and_then(serde_json::Value::as_object_mut)
                 .map(|reference| reference.remove("relative_tolerance")),
+            Self::General(_) => {
+                for output in settings
+                    .get_mut("outputs")
+                    .and_then(serde_json::Value::as_array_mut)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(serde_json::Value::as_object_mut)
+                {
+                    output.remove("expected");
+                    output.remove("relative_accuracy");
+                }
+                settings.as_object_mut().map(|case| case.remove("intent"))
+            }
         };
         Ok(settings)
     }
@@ -152,7 +170,7 @@ pub(crate) fn document_version(bytes: &[u8]) -> Result<u32, CaseError> {
         .fields()?
         .required("version")?
         .number()?;
-    if found == 1. || found == 2. {
+    if [1., 2., 3.].contains(&found) {
         Ok(found as u32)
     } else {
         Err(CaseError::UnsupportedVersion {
@@ -209,6 +227,15 @@ pub enum FlowCondition {
         gauge_pressure_pa: f64,
     },
     NoSlipWall,
+    SlipWall,
+    MovingWall {
+        velocity_m_s: [f64; 3],
+    },
+    RotatingWall {
+        origin_m: [f64; 3],
+        axis: [f64; 3],
+        rad_s: f64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -270,9 +297,12 @@ pub enum SolidCondition {
     TractionFree,
 }
 
-const AXES: [(&str, usize); 3] = [("x", 0), ("y", 1), ("z", 2)];
+pub(super) const AXES: [(&str, usize); 3] = [("x", 0), ("y", 1), ("z", 2)];
 
-fn axis_names<S: serde::Serializer>(axes: &[bool; 3], serializer: S) -> Result<S::Ok, S::Error> {
+pub(super) fn axis_names<S: serde::Serializer>(
+    axes: &[bool; 3],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
     serializer.collect_seq(
         AXES.iter()
             .filter(|(_, axis)| axes[*axis])
@@ -317,6 +347,11 @@ impl ExternalCase {
             ("linear_static_cantilever", Solver::Calculix),
         ])? {
             Solver::OpenFoam => Problem::LaminarPipeFlow(flow_case(&mut fields)?),
+            Solver::Elmer => {
+                return Err(CaseError::UnsupportedAnalysis(
+                    "select Elmer by engine digest on a version 3 case".into(),
+                ));
+            }
             Solver::Calculix => Problem::LinearStaticCantilever(solid_case(&mut fields)?),
         };
         fields.finish()?;
@@ -406,7 +441,7 @@ impl ExternalCase {
     }
 }
 
-fn distinct<'a>(names: impl Iterator<Item = &'a RegionName>) -> Result<(), CaseError> {
+pub(super) fn distinct<'a>(names: impl Iterator<Item = &'a RegionName>) -> Result<(), CaseError> {
     let mut seen = BTreeMap::new();
     for name in names {
         if seen.insert(name.folded(), name).is_some() {
@@ -535,12 +570,12 @@ fn require_one(condition: &'static str, found: usize) -> Result<(), CaseError> {
     }
 }
 
-fn region(value: Value) -> Result<RegionName, CaseError> {
+pub(super) fn region(value: Value) -> Result<RegionName, CaseError> {
     let path = value.path().to_owned();
     RegionName::new(&path, &value.text()?)
 }
 
-fn nonempty(value: Value) -> Result<Vec<Value>, CaseError> {
+pub(super) fn nonempty(value: Value) -> Result<Vec<Value>, CaseError> {
     let field = value.path().to_owned();
     let items = value.list()?;
     if items.is_empty() {
@@ -712,14 +747,7 @@ fn solid_boundary(value: Value) -> Result<SolidBoundary, CaseError> {
         ("traction_free", Kind::Free),
     ])? {
         Kind::Fixed => {
-            let mut axes = [false; 3];
-            for value in nonempty(fields.required("axes")?)? {
-                let field = value.path().to_owned();
-                let axis = value.choice(&AXES)?;
-                if std::mem::replace(&mut axes[axis], true) {
-                    return Err(CaseError::DuplicateField { field });
-                }
-            }
+            let axes = super::general::axes(fields.required("axes")?)?;
             SolidCondition::Fixed { axes }
         }
         Kind::Force => {

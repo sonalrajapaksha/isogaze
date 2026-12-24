@@ -44,6 +44,7 @@ impl PreparedCase {
                 FlowMesh::External(mesh) => Some(MeshQuality::OpenFoam(mesh.quality())),
                 FlowMesh::Wedge { .. } => None,
             },
+            Setup::General(connector) => connector.mesh_quality(),
             Setup::Solid(solid) => {
                 calculix::mesh_quality(&solid.points, &solid.elements).map(MeshQuality::Calculix)
             }
@@ -52,6 +53,16 @@ impl PreparedCase {
 
     pub fn mesh_failures(&self) -> Result<Vec<MeshFailure>, SolveError> {
         if self.mesh_sha256.is_none() {
+            return Ok(Vec::new());
+        }
+        if let Setup::General(connector) = &self.setup {
+            return if connector.mesh_quality().is_some() {
+                Ok(connector.mesh_failures())
+            } else {
+                Err(unmeasurable_mesh())
+            };
+        }
+        if self.is_built_wedge() {
             return Ok(Vec::new());
         }
         match (verification::thresholds(self), self.mesh_quality()) {
@@ -63,11 +74,12 @@ impl PreparedCase {
                 VerificationThresholds::CalculixLinearCantilever(limits),
                 Some(MeshQuality::Calculix(quality)),
             ) => Ok(limits.mesh.failures(&quality)),
-            _ => Err(SolveError::InvalidMesh(
-                "the mesh quality cannot be measured, because an element has an edge without length"
-                    .into(),
-            )),
+            _ => Err(unmeasurable_mesh()),
         }
+    }
+
+    fn is_built_wedge(&self) -> bool {
+        matches!(&self.setup, Setup::Flow(flow) if matches!(flow.mesh, FlowMesh::Wedge { .. }))
     }
 
     pub fn admit(self) -> Result<AdmittedCase, SolveError> {
@@ -96,4 +108,10 @@ impl PreparedCase {
             }),
         }
     }
+}
+
+fn unmeasurable_mesh() -> SolveError {
+    SolveError::InvalidMesh(
+        "the mesh quality cannot be measured, because an element has an edge without length".into(),
+    )
 }

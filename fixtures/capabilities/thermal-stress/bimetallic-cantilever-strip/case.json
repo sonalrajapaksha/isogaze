@@ -1,0 +1,116 @@
+{
+  "version": 3,
+  "intent": "Find tip bending deflection of a bonded Invar-Brass bimetallic cantilever heated by +50 K.",
+  "materials": [
+    {
+      "name": "invar",
+      "elastic": {
+        "young_modulus_pa": 141000000000.0,
+        "poisson_ratio": 0.29
+      },
+      "expansion": {
+        "coefficient_per_k": 1.2e-06,
+        "stress_free_temperature_k": 293.15
+      }
+    },
+    {
+      "name": "brass",
+      "elastic": {
+        "young_modulus_pa": 110000000000.0,
+        "poisson_ratio": 0.34
+      },
+      "expansion": {
+        "coefficient_per_k": 1.9e-05,
+        "stress_free_temperature_k": 293.15
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "invar_layer",
+      "regions": [
+        "invar_vol"
+      ],
+      "material": "invar"
+    },
+    {
+      "name": "brass_layer",
+      "regions": [
+        "brass_vol"
+      ],
+      "material": "brass"
+    }
+  ],
+  "interactions": [
+    {
+      "kind": "bonded",
+      "bodies": [
+        "invar_layer",
+        "brass_layer"
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "name": "thermal",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "body": "invar_layer",
+          "condition": "uniform_temperature",
+          "temperature_k": 343.15
+        },
+        {
+          "body": "brass_layer",
+          "condition": "uniform_temperature",
+          "temperature_k": 343.15
+        },
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "free"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "tip_deflection",
+      "quantity": "displacement",
+      "region": "tip",
+      "statistic": "mean",
+      "component": "z",
+      "relative_accuracy": 0.025,
+      "expected": {
+        "value": 0.003324625,
+        "relative_tolerance": 0.025,
+        "source": "Exact Timoshenko bimetallic strip"
+      }
+    },
+    {
+      "name": "outer_fiber_axial_stress",
+      "quantity": "stress",
+      "component": "xx",
+      "relative_accuracy": 0.03,
+      "expected": {
+        "relative_tolerance": 0.03,
+        "source": "Laminate equilibrium for two bonded elastic layers",
+        "value": -32969201.71322373
+      },
+      "point_m": [
+        0.05,
+        0.0002,
+        0.002
+      ]
+    }
+  ]
+}

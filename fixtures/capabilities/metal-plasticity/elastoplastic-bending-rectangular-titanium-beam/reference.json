@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "outputs/outer_fiber_plastic_strain/value",
+    "unit": "1",
+    "value": 0.00773286467486819,
+    "relative_tolerance": 0.03,
+    "source": "Elastic-perfectly-plastic beam at half-depth yield",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/outer_fiber_yield_stress/value",
+    "unit": "Pa",
+    "value": 880000000.0,
+    "relative_tolerance": 0.03,
+    "source": "Half-depth plastic front in uniaxial pure bending",
+    "set": "known"
+  }
+]

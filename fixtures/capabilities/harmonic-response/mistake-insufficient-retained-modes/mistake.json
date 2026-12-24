@@ -1,0 +1,4 @@
+{
+  "mistake": "The frequency step keeps one mode, which lies below the frequency range of the response.",
+  "flagged_by": "harmonic.modes-cover-range"
+}

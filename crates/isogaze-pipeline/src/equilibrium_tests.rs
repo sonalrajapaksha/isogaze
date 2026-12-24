@@ -24,7 +24,7 @@ fn external() -> PreparedCase {
 fn solid(case: &PreparedCase) -> &SolidSetup {
     match &case.setup {
         Setup::Solid(setup) => setup,
-        Setup::Flow(_) => panic!("expected a solid case"),
+        Setup::Flow(_) | Setup::General(_) => panic!("expected a solid case"),
     }
 }
 
@@ -185,6 +185,7 @@ fn report(case: &PreparedCase, forces: &[Vector]) -> (VerificationReport, f64) {
     .unwrap();
     let report = verification::report(
         case,
+        case.solver().version(),
         verification::thresholds(case),
         VerificationInputs::CalculixLinearCantilever(inputs),
         verification::ResultSources::single("0".repeat(64)).identity(1),

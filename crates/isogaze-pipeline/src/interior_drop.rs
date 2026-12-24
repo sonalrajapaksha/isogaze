@@ -1,11 +1,11 @@
 use crate::{
     Evidence,
-    flow::{FlowSetup, InletVelocity, PatchRole},
+    flow::{FlowMesh, FlowSetup, InletVelocity, PatchRole},
     flow_accuracy::{StraightDuct, straight_duct},
     geometry::*,
 };
-use isogaze_core::Dataset;
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 
 const DIAMETERS_INSIDE: f64 = 2.;
 const LEAST_REACH_IN_DIAMETERS: f64 = 0.5;
@@ -35,7 +35,7 @@ struct Sample {
 
 pub(crate) fn behind_uniform_inlet(
     setup: &FlowSetup,
-    dataset: &Dataset,
+    work: &Path,
     evidence: &Evidence,
 ) -> Option<InteriorPressureDrop> {
     if !matches!(
@@ -59,12 +59,49 @@ pub(crate) fn behind_uniform_inlet(
     if distance >= duct.length {
         return missing("the duct is not longer than two hydraulic diameters");
     }
-    let Some(pressure) = mean_pressure(dataset, &duct, distance) else {
+    let folder = match &setup.mesh {
+        FlowMesh::External(mesh) if mesh.has_polyhedra() => "cell_fields".to_owned(),
+        _ => setup.numerics.iterations.to_string(),
+    };
+    let cells = match &setup.mesh {
+        FlowMesh::External(mesh) => mesh.cell_count(),
+        FlowMesh::Wedge {
+            axial_cells,
+            radial_cells,
+            ..
+        } => *axial_cells as usize * *radial_cells as usize,
+    };
+    let Some(pressure) = std::fs::read_to_string(work.join(folder).join("p"))
+        .ok()
+        .and_then(|field| crate::openfoam::internal_field::<f64>(&field))
+        .filter(|field| field.len() == cells && field.iter().all(|v| v.is_finite()))
+    else {
+        return missing("the original pressure field is unavailable");
+    };
+    let readings = match &setup.mesh {
+        FlowMesh::External(mesh) => samples(mesh, &pressure, &duct),
+        FlowMesh::Wedge { axial_cells, .. } => {
+            let stride = *axial_cells as usize;
+            let dx = duct.length / f64::from(*axial_cells);
+            pressure
+                .iter()
+                .enumerate()
+                .map(|(cell, &pressure)| Sample {
+                    along: ((cell % stride) as f64 + 0.5) * dx,
+                    extent: dx,
+                    volume: (2 * (cell / stride) + 1) as f64,
+                    pressure,
+                })
+                .collect()
+        }
+    };
+    let Some(pressure) = mean_pressure(&readings, &duct, distance) else {
         return missing("the cells near that section do not resolve the pressure along the duct");
     };
     let outlet = outlet_pressure(setup, evidence)?;
     Some(InteriorPressureDrop::Measured {
-        pressure_drop_pa: pressure * setup.density_kg_m3 - outlet,
+        pressure_drop_pa: pressure * setup.density_kg_m3
+            - (outlet - setup.pressure_origin() * setup.density_kg_m3),
         distance_from_inlet_m: distance,
         hydraulic_diameter_m: duct.hydraulic_diameter,
         reason: format!(
@@ -83,8 +120,7 @@ fn outlet_pressure(setup: &FlowSetup, evidence: &Evidence) -> Option<f64> {
         .mean_pressure_pa
 }
 
-fn mean_pressure(dataset: &Dataset, duct: &StraightDuct, distance: f64) -> Option<f64> {
-    let samples = samples(dataset, duct)?;
+fn mean_pressure(samples: &[Sample], duct: &StraightDuct, distance: f64) -> Option<f64> {
     let cell = samples
         .iter()
         .filter(|sample| (sample.along - distance).abs() <= sample.extent)
@@ -114,80 +150,28 @@ fn mean_pressure(dataset: &Dataset, duct: &StraightDuct, distance: f64) -> Optio
     (resolved && value.is_finite()).then_some(value)
 }
 
-fn samples(dataset: &Dataset, duct: &StraightDuct) -> Option<Vec<Sample>> {
-    let pressure = dataset.fields.iter().find(|field| field.name == "p")?;
-    let mut start = 0;
-    dataset
-        .cells
-        .types
-        .iter()
-        .zip(dataset.cells.offsets.iter())
-        .enumerate()
-        .map(|(cell, (&kind, &end))| {
-            let corners: Vec<Vector> = dataset.cells.connectivity[start..end as usize]
-                .iter()
-                .map(|&point| dataset.points[point as usize])
-                .collect();
-            start = end as usize;
-            let (volume, centre) = volume_and_centre(kind, &corners)?;
-            let along = |point| dot(subtract(point, duct.start), duct.axis);
-            let (low, high) = corners
-                .iter()
-                .map(|&corner| along(corner))
-                .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), x| {
-                    (low.min(x), high.max(x))
-                });
-            Some(Sample {
-                along: along(centre),
-                extent: high - low,
-                volume,
-                pressure: pressure.values.value_f64(cell)?,
-            })
+fn samples(mesh: &crate::polymesh::PolyMesh, pressure: &[f64], duct: &StraightDuct) -> Vec<Sample> {
+    let mut result: Vec<_> = mesh
+        .cell_geometry()
+        .zip(pressure)
+        .map(|((centre, volume), &pressure)| Sample {
+            along: dot(subtract(centre, duct.start), duct.axis),
+            extent: 0.,
+            volume,
+            pressure,
         })
-        .collect()
-}
-
-fn volume_and_centre(kind: u8, corners: &[Vector]) -> Option<(f64, Vector)> {
-    let sides: &[&[usize]] = match (kind, corners.len()) {
-        (10, 4) => &[&[0, 2, 1], &[0, 1, 3], &[1, 2, 3], &[2, 0, 3]],
-        (12, 8) => &[
-            &[0, 3, 2, 1],
-            &[4, 5, 6, 7],
-            &[0, 1, 5, 4],
-            &[1, 2, 6, 5],
-            &[2, 3, 7, 6],
-            &[3, 0, 4, 7],
-        ],
-        (13, 6) => &[
-            &[0, 1, 2],
-            &[3, 5, 4],
-            &[0, 3, 4, 1],
-            &[1, 4, 5, 2],
-            &[2, 5, 3, 0],
-        ],
-        (14, 5) => &[
-            &[0, 3, 2, 1],
-            &[0, 1, 4],
-            &[1, 2, 4],
-            &[2, 3, 4],
-            &[3, 0, 4],
-        ],
-        _ => return None,
-    };
-    let hub = centroid(corners.iter().copied())?;
-    let mut volume = 0.;
-    let mut moment = [0.; 3];
-    for side in sides {
-        let points: Vec<_> = side.iter().map(|&corner| corners[corner]).collect();
-        let (area, centre) = polygon_area_and_centre(&points);
-        let part = dot(area, subtract(centre, hub)) / 3.;
-        volume += part;
-        moment = add(moment, scale(subtract(centre, hub), 0.75 * part));
+        .collect();
+    for face in 0..mesh.face_count() {
+        let (owner, neighbour) = mesh.face_cells(face);
+        for &node in mesh.face_corners(face) {
+            let coordinate = dot(subtract(mesh.points()[node], duct.start), duct.axis);
+            for index in [Some(owner), neighbour].into_iter().flatten() {
+                let cell = &mut result[index];
+                cell.extent = cell.extent.max(2. * (coordinate - cell.along).abs());
+            }
+        }
     }
-    if volume == 0. {
-        return Some((0., hub));
-    }
-    Some((volume.abs(), add(hub, scale(moment, 1. / volume))))
+    result
 }
 
 #[cfg(test)]
@@ -195,16 +179,12 @@ mod tests {
     use super::*;
     use crate::{
         CaseDocument, Patch, PreparedCase, Template,
-        flow::FlowMesh,
         flow_accuracy::tests::{export, swept_pipe},
         prepared::Setup,
         test_meshes,
     };
     use serde_json::Value;
-    use std::{
-        collections::BTreeMap,
-        path::{Path, PathBuf},
-    };
+    use std::path::PathBuf;
 
     const LENGTH: f64 = 0.03;
     const GRADIENT: f64 = 10.;
@@ -237,37 +217,11 @@ mod tests {
         )
     }
 
-    fn falling_pressure(setup: &FlowSetup) -> Dataset {
-        let FlowMesh::External(mesh) = &setup.mesh else {
-            unreachable!()
-        };
-        let cells = (0..mesh.face_count())
-            .map(|face| mesh.face_cells(face).0 + 1)
-            .max()
-            .unwrap();
-        let dataset = |value: &dyn Fn(usize) -> f64| {
-            let values: Vec<f32> = (0..cells).map(|cell| value(cell) as f32).collect();
-            mesh.decomposed_dataset(1, &[("p", 1, &values)]).unwrap()
-        };
-        let duct = StraightDuct {
-            start: [0.; 3],
-            axis: [1., 0., 0.],
-            length: LENGTH,
-            hydraulic_diameter: 1.,
-        };
-        let mut centres = BTreeMap::<usize, (f64, f64)>::new();
-        for piece in samples(&dataset(&|cell| cell as f64), &duct).unwrap() {
-            let centre = centres.entry(piece.pressure as usize).or_default();
-            centre.0 += piece.volume;
-            centre.1 += piece.volume * piece.along;
-        }
-        dataset(&|cell| {
-            let (volume, moment) = centres[&cell];
-            GRADIENT * (LENGTH - moment / volume)
-        })
+    fn drop_inside(mesh: &Path, profile: &str) -> Option<InteriorPressureDrop> {
+        drop_with_gauge(mesh, profile, 0.)
     }
 
-    fn drop_inside(mesh: &Path, profile: &str) -> Option<InteriorPressureDrop> {
+    fn drop_with_gauge(mesh: &Path, profile: &str, gauge: f64) -> Option<InteriorPressureDrop> {
         let setup = flow(mesh, profile);
         let evidence = Evidence::Pipe {
             patches: vec![Patch {
@@ -275,11 +229,133 @@ mod tests {
                 faces: 1,
                 area_m2: 1.,
                 outward_flow_m3_s: None,
-                mean_pressure_pa: Some(0.),
+                mean_pressure_pa: Some(gauge * setup.density_kg_m3),
             }],
             pressure_drop_pa: 1.,
+            outputs: Default::default(),
         };
-        behind_uniform_inlet(&setup, &falling_pressure(&setup), &evidence)
+        let FlowMesh::External(grid) = &setup.mesh else {
+            unreachable!()
+        };
+        let work = tempfile::tempdir().unwrap();
+        let folder = work.path().join(if grid.has_polyhedra() {
+            "cell_fields".to_owned()
+        } else {
+            setup.numerics.iterations.to_string()
+        });
+        std::fs::create_dir(&folder).unwrap();
+        let values = grid
+            .cell_centres()
+            .iter()
+            .map(|point| format!("{:.15e}", gauge + GRADIENT * (LENGTH - point[0])))
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(
+            folder.join("p"),
+            format!(
+                "internalField nonuniform List<scalar> {} ( {values} );",
+                grid.cell_count()
+            ),
+        )
+        .unwrap();
+        behind_uniform_inlet(&setup, work.path(), &evidence)
+    }
+
+    #[test]
+    fn starting_the_pipe_at_the_outlet_gauge_avoids_a_false_initial_pressure_jump() {
+        let root = tempfile::tempdir().unwrap();
+        let mesh = export(&swept_pipe(6, 7), root.path());
+        let mut setup = flow(&mesh, "uniform");
+        let outlet = setup
+            .patches
+            .iter_mut()
+            .find(|patch| matches!(patch.role, PatchRole::Outlet { .. }))
+            .unwrap();
+        outlet.role = PatchRole::Outlet {
+            kinematic_pressure: 1000.,
+        };
+        let work = tempfile::tempdir().unwrap();
+        crate::openfoam::write(&setup, work.path()).unwrap();
+        let field = std::fs::read_to_string(work.path().join("0/p")).unwrap();
+        let initial = field
+            .split_once("internalField uniform ")
+            .unwrap()
+            .1
+            .split(';')
+            .next()
+            .unwrap()
+            .parse::<f64>()
+            .unwrap();
+        assert_eq!(initial, 0.);
+        assert!(
+            field.contains("type fixedValue; value uniform 0e0;"),
+            "{field}"
+        );
+        assert_eq!(setup.pressure_origin(), 1000.);
+    }
+
+    #[test]
+    fn the_version_one_wedge_measures_the_drop_in_double_precision() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase06/pipe.json");
+        let setup = FlowSetup::structured(&crate::Case::read(&path).unwrap()).unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let folder = work.path().join(setup.numerics.iterations.to_string());
+        std::fs::create_dir(&folder).unwrap();
+        let values = (0..24)
+            .flat_map(|_| {
+                (0..100)
+                    .map(|i| (100000. + (0.5 - (f64::from(i) + 0.5) * 0.005) * 0.001).to_string())
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(
+            folder.join("p"),
+            format!("internalField nonuniform List<scalar> 2400 ( {values} );"),
+        )
+        .unwrap();
+        let evidence = Evidence::Pipe {
+            patches: vec![Patch {
+                name: setup.outlet().name.clone(),
+                faces: 24,
+                area_m2: 1.,
+                outward_flow_m3_s: None,
+                mean_pressure_pa: Some(100000. * setup.density_kg_m3),
+            }],
+            pressure_drop_pa: 0.5,
+            outputs: Default::default(),
+        };
+        let result = behind_uniform_inlet(&setup, work.path(), &evidence);
+        let Some(InteriorPressureDrop::Measured {
+            pressure_drop_pa,
+            distance_from_inlet_m,
+            ..
+        }) = result
+        else {
+            panic!("{result:?}")
+        };
+        assert_eq!(distance_from_inlet_m, 0.02);
+        assert!((pressure_drop_pa - 0.48).abs() < 1e-6, "{pressure_drop_pa}");
+    }
+
+    #[test]
+    fn a_change_of_pressure_origin_preserves_the_interior_drop() {
+        let root = tempfile::tempdir().unwrap();
+        let mesh = export(&swept_pipe(6, 7), root.path());
+        let measured = |origin| {
+            let Some(InteriorPressureDrop::Measured {
+                pressure_drop_pa, ..
+            }) = drop_with_gauge(&mesh, "uniform", origin)
+            else {
+                panic!()
+            };
+            pressure_drop_pa
+        };
+        let baseline = measured(0.);
+        let shifted = measured(100_000.);
+        assert!(
+            (baseline - shifted).abs() < 0.001 * baseline.abs(),
+            "{baseline} {shifted}"
+        );
     }
 
     #[test]

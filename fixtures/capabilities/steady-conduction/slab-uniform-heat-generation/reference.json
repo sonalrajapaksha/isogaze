@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "outputs/max_centerline_temperature/value",
+    "unit": "K",
+    "value": 322.39521,
+    "relative_tolerance": 0.005,
+    "source": "Exact 1D Poisson conduction with uniform generation",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/face_heat_flow/value",
+    "unit": "W",
+    "value": 32.0,
+    "relative_tolerance": 0.005,
+    "source": "Exact global energy balance",
+    "set": "known"
+  }
+]

@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/tip_transverse_amplitude/value",
+    "unit": "m",
+    "value": 7.845080615229758e-05,
+    "relative_tolerance": 0.03,
+    "source": "Damped analytical modal series",
+    "set": "held_out"
+  }
+]

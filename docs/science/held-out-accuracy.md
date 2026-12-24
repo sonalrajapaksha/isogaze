@@ -1,5 +1,7 @@
 # Held-out accuracy check
 
+This page covers pipes and beams. [Hidden problems of Phase 12](phase12-held-out.md) covers the ten later capabilities.
+
 All solver settings were chosen on one pipe and one beam. This check applies them, unchanged, to parts that were not used to choose them.
 
 ## Frozen settings

@@ -128,7 +128,13 @@ pub struct ManifestExtensions {
 
 pub const VERIFICATION_REPORT_EXTENSION: &str = "verification_report";
 pub const SOLVE_VERIFICATION_EXTENSION: &str = "latest_solve_verification";
-const REPORT_EXTENSIONS: [&str; 2] = [VERIFICATION_REPORT_EXTENSION, SOLVE_VERIFICATION_EXTENSION];
+pub const PRODUCT_MODEL_EXTENSION: &str = "product_model";
+pub const PRODUCT_PROJECT_VERSION: u32 = 3;
+const PROGRAM_EXTENSIONS: [&str; 3] = [
+    VERIFICATION_REPORT_EXTENSION,
+    SOLVE_VERIFICATION_EXTENSION,
+    PRODUCT_MODEL_EXTENSION,
+];
 
 impl ManifestExtensions {
     pub fn get(&self, key: &str) -> Option<String> {
@@ -201,7 +207,7 @@ impl PreviewProject {
     pub fn validate(&self) -> Result<(), ProjectError> {
         if !matches!(
             self.schema_version,
-            PROJECT_SCHEMA_VERSION | IMPORTED_PROJECT_VERSION
+            PROJECT_SCHEMA_VERSION | IMPORTED_PROJECT_VERSION | PRODUCT_PROJECT_VERSION
         ) {
             return Err(ProjectError::UnsupportedSchemaVersion {
                 actual: self.schema_version,
@@ -215,8 +221,9 @@ impl PreviewProject {
             });
         }
         validate_source_path(&self.source_path, self.source_kind)?;
-        if (self.schema_version == IMPORTED_PROJECT_VERSION)
-            != (self.source_kind == SourceKind::Imported)
+        if self.schema_version != PRODUCT_PROJECT_VERSION
+            && (self.schema_version == IMPORTED_PROJECT_VERSION)
+                != (self.source_kind == SourceKind::Imported)
         {
             return Err(ProjectError::InvalidField {
                 field: "source_kind",
@@ -381,12 +388,16 @@ impl PreviewProject {
         let schema_version = require_u32(root, "schema_version")?;
         if !matches!(
             schema_version,
-            PROJECT_SCHEMA_VERSION | IMPORTED_PROJECT_VERSION
+            PROJECT_SCHEMA_VERSION | IMPORTED_PROJECT_VERSION | PRODUCT_PROJECT_VERSION
         ) {
             return Err(ProjectError::UnsupportedSchemaVersion {
                 actual: schema_version,
                 expected: PROJECT_SCHEMA_VERSION,
             });
+        }
+        if schema_version == PRODUCT_PROJECT_VERSION && !root.contains_key(PRODUCT_MODEL_EXTENSION)
+        {
+            return Err(ProjectError::MissingField(PRODUCT_MODEL_EXTENSION));
         }
         let name = require_string(root, "name")?;
         let source_path = require_string(root, "source_path")?;
@@ -483,8 +494,16 @@ impl PreviewProject {
     /// leaving any prior project file intact if serialization or I/O fails.
     pub fn save_atomic(&self, path: impl AsRef<Path>) -> Result<(), ProjectError> {
         let dest = path.as_ref();
-        let owned = self.to_core_json()?;
         let extensions = self.extensions_to_save(dest)?;
+        let owned = if extensions.contains_key(PRODUCT_MODEL_EXTENSION) {
+            Self {
+                schema_version: PRODUCT_PROJECT_VERSION,
+                ..self.clone()
+            }
+            .to_core_json()?
+        } else {
+            self.to_core_json()?
+        };
         let json = merge_manifest(JsonValue::Object(extensions), &owned)?;
         write_atomic(dest, json.as_bytes()).map_err(|source| {
             if was_replaced(&source) {
@@ -517,11 +536,11 @@ impl PreviewProject {
             memory.loaded_from.is_some() && memory.loaded_from == manifest_location(dest);
         let same_project = same_manifest
             || disk.get("source_path") == Some(&JsonValue::String(self.source_path.clone()));
-        let reports = REPORT_EXTENSIONS.map(|key| {
+        let reports = PROGRAM_EXTENSIONS.map(|key| {
             let on_disk = disk.remove(key);
             let report = if memory.changed.contains(key) || !same_project {
                 memory.fields.get(key).cloned()
-            } else if same_manifest {
+            } else if same_manifest && key != PRODUCT_MODEL_EXTENSION {
                 on_disk
             } else {
                 on_disk.or_else(|| memory.fields.get(key).cloned())
@@ -1615,6 +1634,43 @@ mod tests {
         opened_elsewhere.save_atomic(&second).unwrap();
         assert_fail_survives(&opened_elsewhere, &second);
 
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_product_model_missing_from_the_replaced_file_is_saved_again() {
+        let root = std::env::temp_dir().join(format!("isogaze-model-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let f_cube =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu");
+        fs::copy(f_cube, root.join("f-cube.vtu")).unwrap();
+        let source = crate::workflow::open_source(root.join("f-cube.vtu")).unwrap();
+        let path = root.join("part.json");
+        let mut project = crate::workflow::default_project_for_source(&source, &path).unwrap();
+        project.save_atomic(&path).unwrap();
+        let old = fs::read(&path).unwrap();
+        project
+            .extensions
+            .insert(PRODUCT_MODEL_EXTENSION, r#"{"entries":[]}"#)
+            .unwrap();
+        project.save_atomic(&path).unwrap();
+        let opened = PreviewProject::load_safe(&path).unwrap().project;
+        assert_eq!(opened.schema_version, PRODUCT_PROJECT_VERSION);
+
+        let replacements: [&dyn Fn(); 3] = [
+            &|| fs::remove_file(&path).unwrap(),
+            &|| fs::write(&path, "damaged").unwrap(),
+            &|| fs::write(&path, &old).unwrap(),
+        ];
+        for replace in replacements {
+            replace();
+            opened.save_atomic(&path).unwrap();
+            let saved = PreviewProject::load_safe(&path).unwrap().project;
+            assert_eq!(
+                saved.extensions.get(PRODUCT_MODEL_EXTENSION),
+                opened.extensions.get(PRODUCT_MODEL_EXTENSION)
+            );
+        }
         fs::remove_dir_all(root).unwrap();
     }
 }

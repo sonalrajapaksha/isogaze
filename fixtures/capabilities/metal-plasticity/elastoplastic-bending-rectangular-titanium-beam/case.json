@@ -1,0 +1,257 @@
+{
+  "version": 3,
+  "intent": "Verify elastoplastic pure bending of a rectangular Ti-6Al-4V beam at half-depth yield moment.",
+  "materials": [
+    {
+      "name": "ti6al4v",
+      "elastic": {
+        "young_modulus_pa": 113800000000.0,
+        "poisson_ratio": 0.342
+      },
+      "plastic": {
+        "hardening": "isotropic",
+        "curve": [
+          {
+            "plastic_strain": 0.0,
+            "true_stress_pa": 880000000.0
+          },
+          {
+            "plastic_strain": 0.05,
+            "true_stress_pa": 880000000.0
+          }
+        ]
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "beam",
+      "regions": [
+        "body"
+      ],
+      "material": "ti6al4v"
+    }
+  ],
+  "steps": [
+    {
+      "name": "bend",
+      "analysis": "static",
+      "displacement": "small",
+      "increments": {
+        "first": 0.05,
+        "smallest": 0.001,
+        "largest": 0.1,
+        "limit": 100
+      },
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x"
+          ]
+        },
+        {
+          "region": "symmetry",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "datum",
+          "condition": "fixed",
+          "axes": [
+            "z"
+          ]
+        },
+        {
+          "region": "line_0",
+          "condition": "displacement",
+          "displacement_m": [
+            0.003093145869947276,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_1",
+          "condition": "displacement",
+          "displacement_m": [
+            0.0027065026362038665,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_2",
+          "condition": "displacement",
+          "displacement_m": [
+            0.002319859402460457,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_3",
+          "condition": "displacement",
+          "displacement_m": [
+            0.0019332161687170475,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_4",
+          "condition": "displacement",
+          "displacement_m": [
+            0.001546572934973638,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_5",
+          "condition": "displacement",
+          "displacement_m": [
+            0.0011599297012302285,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_6",
+          "condition": "displacement",
+          "displacement_m": [
+            0.000773286467486819,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_7",
+          "condition": "displacement",
+          "displacement_m": [
+            0.0003866432337434095,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_8",
+          "condition": "displacement",
+          "displacement_m": [
+            -0.0,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_9",
+          "condition": "displacement",
+          "displacement_m": [
+            -0.0003866432337434095,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_10",
+          "condition": "displacement",
+          "displacement_m": [
+            -0.000773286467486819,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_11",
+          "condition": "displacement",
+          "displacement_m": [
+            -0.0011599297012302285,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_12",
+          "condition": "displacement",
+          "displacement_m": [
+            -0.001546572934973638,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_13",
+          "condition": "displacement",
+          "displacement_m": [
+            -0.0019332161687170475,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_14",
+          "condition": "displacement",
+          "displacement_m": [
+            -0.002319859402460457,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_15",
+          "condition": "displacement",
+          "displacement_m": [
+            -0.0027065026362038665,
+            null,
+            null
+          ]
+        },
+        {
+          "region": "line_16",
+          "condition": "displacement",
+          "displacement_m": [
+            -0.003093145869947276,
+            null,
+            null
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "outer_fiber_plastic_strain",
+      "quantity": "plastic_strain",
+      "expected": {
+        "value": 0.00773286467486819,
+        "relative_tolerance": 0.03,
+        "source": "Elastic-perfectly-plastic beam at half-depth yield"
+      },
+      "relative_accuracy": 0.03,
+      "point_m": [
+        0.1,
+        0.01,
+        0.0
+      ]
+    },
+    {
+      "name": "outer_fiber_yield_stress",
+      "quantity": "stress",
+      "component": "xx",
+      "point_m": [
+        0.1,
+        0.01,
+        0.0
+      ],
+      "relative_accuracy": 0.03,
+      "expected": {
+        "value": 880000000.0,
+        "relative_tolerance": 0.03,
+        "source": "Half-depth plastic front in uniaxial pure bending"
+      }
+    }
+  ]
+}

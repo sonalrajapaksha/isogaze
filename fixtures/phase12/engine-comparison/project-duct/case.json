@@ -1,0 +1,79 @@
+{
+  "version": 3,
+  "intent": "Check the loss of pressure in a square duct with a fully developed inlet.",
+  "materials": [
+    {
+      "name": "fluid",
+      "density_kg_m3": 1000,
+      "fluid": {
+        "kinematic_viscosity_m2_s": 0.0001
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "duct",
+      "regions": [
+        "fluid"
+      ],
+      "material": "fluid"
+    }
+  ],
+  "steps": [
+    {
+      "name": "flow",
+      "analysis": "steady_flow",
+      "conditions": [
+        {
+          "region": "inlet",
+          "condition": "velocity_inlet",
+          "mean_velocity_m_s": 0.001,
+          "profile": "fully_developed"
+        },
+        {
+          "region": "outlet",
+          "condition": "pressure_outlet",
+          "gauge_pressure_pa": 0.0
+        },
+        {
+          "region": "y_min",
+          "condition": "no_slip_wall"
+        },
+        {
+          "region": "y_max",
+          "condition": "no_slip_wall"
+        },
+        {
+          "region": "z_min",
+          "condition": "no_slip_wall"
+        },
+        {
+          "region": "z_max",
+          "condition": "no_slip_wall"
+        }
+      ]
+    }
+  ],
+  "engine": {
+    "open_foam": {
+      "iterations": 450,
+      "non_orthogonal_correctors": 1,
+      "pressure_relaxation": 0.3,
+      "velocity_relaxation": 0.7
+    }
+  },
+  "outputs": [
+    {
+      "name": "pressure-loss",
+      "quantity": "pressure_drop",
+      "from": "inlet",
+      "to": "outlet",
+      "relative_accuracy": 0.05,
+      "expected": {
+        "value": 0.14227076884677797,
+        "relative_tolerance": 0.05,
+        "source": "No-slip square duct Fourier series integrated over the section, first 200 odd terms."
+      }
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "capability": "laminar-flow-general",
+  "set": "held_out",
+  "shape": "rectangular_duct",
+  "dimensions": {
+    "width_m": 0.015,
+    "height_m": 0.015,
+    "length_m": 0.5
+  },
+  "fluid": {
+    "name": "Water",
+    "density_kg_m3": 998.0,
+    "dynamic_viscosity_pa_s": 0.001002
+  },
+  "kind": {
+    "equations": "steady-incompressible-laminar-navier-stokes",
+    "step_type": "steady-laminar-flow",
+    "element_family": "fv-hexahedra-2nd-order"
+  },
+  "materials": [
+    {
+      "name": "water",
+      "density_kg_m3": 998.0,
+      "fluid": {
+        "kinematic_viscosity_m2_s": 1.0040080160320641e-06
+      }
+    }
+  ],
+  "boundary_conditions": [
+    {
+      "region": "inlet",
+      "condition": "velocity_inlet",
+      "mean_velocity_m_s": 0.01578334748931412,
+      "profile": "fully_developed"
+    },
+    {
+      "region": "outlet",
+      "condition": "pressure_outlet",
+      "gauge_pressure_pa": 0.0
+    },
+    {
+      "region": "walls",
+      "condition": "no_slip_wall"
+    }
+  ]
+}

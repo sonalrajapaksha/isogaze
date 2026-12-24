@@ -1,0 +1,116 @@
+{
+  "version": 3,
+  "intent": "Unequal-thickness Steel + Al 6061 bimetallic cantilever strip.",
+  "materials": [
+    {
+      "name": "steel",
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.3
+      },
+      "expansion": {
+        "coefficient_per_k": 1.2e-05,
+        "stress_free_temperature_k": 293.15
+      }
+    },
+    {
+      "name": "al6061",
+      "elastic": {
+        "young_modulus_pa": 68900000000.0,
+        "poisson_ratio": 0.33
+      },
+      "expansion": {
+        "coefficient_per_k": 2.36e-05,
+        "stress_free_temperature_k": 293.15
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "steel_layer",
+      "regions": [
+        "steel_vol"
+      ],
+      "material": "steel"
+    },
+    {
+      "name": "al_layer",
+      "regions": [
+        "al_vol"
+      ],
+      "material": "al6061"
+    }
+  ],
+  "interactions": [
+    {
+      "kind": "bonded",
+      "bodies": [
+        "steel_layer",
+        "al_layer"
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "name": "thermal",
+      "analysis": "static",
+      "displacement": "small",
+      "conditions": [
+        {
+          "body": "steel_layer",
+          "condition": "uniform_temperature",
+          "temperature_k": 333.15
+        },
+        {
+          "body": "al_layer",
+          "condition": "uniform_temperature",
+          "temperature_k": 333.15
+        },
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "free"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "tip_deflection",
+      "quantity": "displacement",
+      "region": "tip",
+      "statistic": "mean",
+      "component": "z",
+      "relative_accuracy": 0.025,
+      "expected": {
+        "value": 0.001541653,
+        "relative_tolerance": 0.025,
+        "source": "Exact Timoshenko bimetallic strip"
+      }
+    },
+    {
+      "name": "outer_fiber_axial_stress",
+      "quantity": "stress",
+      "component": "xx",
+      "point_m": [
+        0.06,
+        0.006,
+        0.0025
+      ],
+      "relative_accuracy": 0.03,
+      "expected": {
+        "value": -26323253.58763133,
+        "relative_tolerance": 0.03,
+        "source": "Laminate equilibrium for two bonded elastic layers"
+      }
+    }
+  ]
+}

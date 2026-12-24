@@ -1,0 +1,77 @@
+{
+  "version": 3,
+  "intent": "Seeded mistake: conductivity off by 1000x shifts centerline temperature.",
+  "materials": [
+    {
+      "name": "al_wrong",
+      "thermal": {
+        "conductivity_w_m_k": 5000.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "slab",
+      "regions": [
+        "body"
+      ],
+      "material": "al_wrong"
+    }
+  ],
+  "steps": [
+    {
+      "name": "conduction",
+      "analysis": "steady_heat",
+      "conditions": [
+        {
+          "body": "slab",
+          "condition": "heat_source",
+          "heat_source_w_m3": 500000.0
+        },
+        {
+          "region": "left",
+          "condition": "temperature",
+          "temperature_k": 320.0
+        },
+        {
+          "region": "right",
+          "condition": "temperature",
+          "temperature_k": 320.0
+        },
+        {
+          "region": "ymin",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "ymax",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "zmin",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "zmax",
+          "condition": "adiabatic"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "max_centerline_temperature",
+      "quantity": "temperature",
+      "point_m": [
+        0.04,
+        0.02,
+        0.02
+      ],
+      "relative_accuracy": 0.005,
+      "expected": {
+        "value": 322.39521,
+        "relative_tolerance": 0.005,
+        "source": "Exact 1D Poisson"
+      }
+    }
+  ]
+}

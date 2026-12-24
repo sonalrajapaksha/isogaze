@@ -1,0 +1,109 @@
+{
+  "version": 3,
+  "intent": "Seeded mistake: zero damping ratio in harmonic step must be refused.",
+  "materials": [
+    {
+      "name": "al",
+      "density_kg_m3": 2700.0,
+      "elastic": {
+        "young_modulus_pa": 68900000000.0,
+        "poisson_ratio": 0.33
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "bar",
+      "regions": [
+        "body"
+      ],
+      "material": "al"
+    }
+  ],
+  "steps": [
+    {
+      "name": "modes",
+      "analysis": "frequency",
+      "modes": 6,
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "tip",
+          "condition": "free"
+        },
+        {
+          "region": "ymin",
+          "condition": "fixed",
+          "axes": [
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "ymax",
+          "condition": "fixed",
+          "axes": [
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "zmin",
+          "condition": "fixed",
+          "axes": [
+            "y",
+            "z"
+          ]
+        },
+        {
+          "region": "zmax",
+          "condition": "fixed",
+          "axes": [
+            "y",
+            "z"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "harm",
+      "after": "modes",
+      "analysis": "harmonic",
+      "from_hz": 500.0,
+      "to_hz": 1500.0,
+      "points": 11,
+      "damping_ratio": 0.0,
+      "conditions": [
+        {
+          "region": "tip",
+          "condition": "surface_force",
+          "force_n": [
+            1000.0,
+            0.0,
+            0.0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "a",
+      "step": "harm",
+      "quantity": "response_amplitude",
+      "region": "tip",
+      "statistic": "mean",
+      "component": "x",
+      "frequency_hz": 1000.0,
+      "relative_accuracy": 0.02
+    }
+  ]
+}

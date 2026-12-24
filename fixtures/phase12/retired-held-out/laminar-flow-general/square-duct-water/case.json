@@ -1,0 +1,70 @@
+{
+  "version": 3,
+  "intent": "Fully developed flow in a square duct",
+  "materials": [
+    {
+      "name": "water",
+      "density_kg_m3": 998.0,
+      "fluid": {
+        "kinematic_viscosity_m2_s": 1.0040080160320641e-06
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "fluid",
+      "regions": [
+        "fluid"
+      ],
+      "material": "water"
+    }
+  ],
+  "steps": [
+    {
+      "name": "flow",
+      "analysis": "steady_flow",
+      "conditions": [
+        {
+          "region": "inlet",
+          "condition": "velocity_inlet",
+          "mean_velocity_m_s": 0.01578334748931412,
+          "profile": "fully_developed"
+        },
+        {
+          "region": "outlet",
+          "condition": "pressure_outlet",
+          "gauge_pressure_pa": 0.0
+        },
+        {
+          "region": "walls",
+          "condition": "no_slip_wall"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "pressure_drop",
+      "quantity": "pressure_drop",
+      "relative_accuracy": 0.03,
+      "expected": {
+        "value": 1.0,
+        "relative_tolerance": 0.03,
+        "source": "Fully developed flow in a square duct"
+      },
+      "from": "inlet",
+      "to": "outlet"
+    },
+    {
+      "name": "volume_flow_rate",
+      "quantity": "volume_flow",
+      "relative_accuracy": 0.03,
+      "expected": {
+        "value": 3.5512531850956767e-06,
+        "relative_tolerance": 0.03,
+        "source": "Fully developed flow in a square duct"
+      },
+      "region": "outlet"
+    }
+  ]
+}

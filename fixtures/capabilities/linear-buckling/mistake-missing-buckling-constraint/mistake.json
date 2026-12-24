@@ -1,0 +1,4 @@
+{
+  "mistake": "Buckling step omits all fixed displacement supports, leaving a rigid-body mechanism that must be refused.",
+  "flagged_by": "refusal"
+}
