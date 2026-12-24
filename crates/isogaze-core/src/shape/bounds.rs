@@ -76,7 +76,9 @@ impl Element {
         if !self.is_quadratic() {
             return 0.0;
         }
-        let bends = self.bends(values).map(f64::abs);
+        let signed = self.bends(values);
+        let diagonal = signed[6] + signed[8] - signed[4] - signed[5] - signed[7] - signed[9];
+        let bends = signed.map(f64::abs);
         let parts = f64::from(1_u32 << level);
         let edge_nodes = self.corners..self.corners + self.edges.len();
         let largest = |nodes: &[usize]| nodes.iter().fold(0.0_f64, |sum, &n| sum.max(bends[n]));
@@ -86,7 +88,10 @@ impl Element {
                 largest(&[8, 10, 12, 14]) + largest(&[9, 11, 13, 15]) + largest(&[16, 17, 18, 19])
             }
             Family::Pyramid => return bends[edge_nodes].iter().sum::<f64>() / parts,
-            _ => bends[edge_nodes].iter().sum(),
+            Family::Line => bends[2],
+            Family::Triangle => 4.0 / 3.0 * largest(&[3, 4, 5]),
+            Family::Tetrahedron => 1.5 * largest(&[4, 5, 6, 7, 8, 9]).max(diagonal.abs()),
+            Family::Wedge => 4.0 / 3.0 * largest(&[6, 7, 8, 9, 10, 11]) + largest(&[12, 13, 14]),
         };
         let inner = match self.nodes {
             9 => 2.0 * bends[8],

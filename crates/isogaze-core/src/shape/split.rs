@@ -170,7 +170,7 @@ impl Lattice {
         let weights = match side {
             Some((face, along)) => {
                 let face = self.element.faces[face];
-                let triangle = element(Element::face_type(face)).unwrap_or(self.element);
+                let triangle = element(Element::face_type(face.len())).unwrap_or(self.element);
                 weights_of(triangle, [part(along), part(k), 0.0])
                     .into_iter()
                     .map(|(node, weight)| (face[node], weight))

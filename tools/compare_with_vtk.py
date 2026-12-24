@@ -6,12 +6,15 @@ import math
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 
 import numpy as np
 import vtk
 from vtk.util.numpy_support import numpy_to_vtk, vtk_to_numpy
+
+import compare_curved_cells
 
 
 TOL = 3e-6
@@ -842,6 +845,7 @@ def main():
     parser.add_argument("--main-isogaze", type=Path)
     parser.add_argument("--quick", action="store_true", help="Run the unit-size hex and skewed meshes only")
     parser.add_argument("--existing-only", action="store_true", help="Skip extended operators and convergence")
+    parser.add_argument("--curved-only", action="store_true", help="Run the cells with curved edges only")
     parser.add_argument("--quadratic-only", action="store_true", help="Run only the curved format comparisons")
     args = parser.parse_args()
     binary = args.isogaze.resolve()
@@ -859,7 +863,7 @@ def main():
             return 1 if stat.failures else 0
         fixtures = itertools.product(("hex", "skewed") if args.quick else SHAPES,
                                      (1.,) if args.quick else SIZES)
-        for shape, size in fixtures:
+        for shape, size in () if args.curved_only else fixtures:
             directory = root / f"{shape}-{size:g}"
             directory.mkdir()
             try:
@@ -867,13 +871,23 @@ def main():
             except (ValueError, OSError, KeyError, subprocess.TimeoutExpired) as issue:
                 stat.failures += 1
                 print(f"{shape}/{size:g} suite FAIL {issue}")
-        if not args.existing_only:
+        if not (args.existing_only or args.curved_only):
             try:
                 convergence(stat, binary, root, (6, 12, 24))
                 pyramid_average(stat, binary, root)
             except (ValueError, OSError, KeyError, subprocess.TimeoutExpired) as issue:
                 stat.failures += 1
                 print(f"convergence suite FAIL {issue}")
+        if not args.existing_only:
+            try:
+                compare_curved_cells.check_all(sys.modules[__name__], stat, binary, root,
+                                               (1.,) if args.quick else SIZES)
+            except (ValueError, OSError, KeyError, subprocess.TimeoutExpired) as issue:
+                stat.failures += 1
+                print(f"curved cell suite FAIL {issue}")
+        if args.curved_only:
+            print(f"{stat.count} comparisons, {stat.failures} failures in {time.monotonic() - start:.1f} s")
+            return 1 if stat.failures else 0
         other_readers(stat, binary, root)
         try:
             unusual(stat, binary, root, old)

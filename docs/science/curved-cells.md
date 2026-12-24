@@ -19,7 +19,8 @@ The node order, the faces and the local coordinates (0 to 1) are those of VTK. A
 | Call | Result |
 | --- | --- |
 | `shape::element(cell_type)` | The table of one cell type: `corners`, `nodes`, `dimension`, `edges` with their middle node, and `faces` with their middle nodes. The linear types 3, 5, 9, 10, 12, 13 and 14 are in the same table. |
-| `Element::face_type(face)` | The VTK type of a face from its node list: 5, 9, 22, 23 or 28 |
+| `Element::face_type(nodes)` | The VTK type of a face from its number of nodes: 5, 9, 22, 23 or 28 |
+| `Element::face_corners(face)` | The corners of a face, without its middle nodes |
 | `element.functions(at)` | One weight for each node, and its derivatives along the three local coordinates |
 | `element.position(nodes, at)`, `element.tangents(nodes, at)` | The place in space, and the three derivatives of the place |
 | `element.locate(nodes, point)` | The local coordinates of a point in a solid cell, or nothing if the point is outside |
@@ -33,3 +34,40 @@ The node order, the faces and the local coordinates (0 to 1) are those of VTK. A
 The weights at the places on a face are the same numbers, bit by bit, from both cells that share the face. A face that is split as a triangle or quadrilateral gives the same places again. To join the pieces of neighbours, use the node numbers and weights of a place as its key. A place with one weight is a node of the mesh.
 
 The functions reproduce every field of second degree in a cell with straight edges. The pyramid is the exception, as in VTK: it reproduces such fields on its faces and along its height, but not across its inside.
+
+## What each filter does
+
+| Filter | Result on cells with curved edges |
+| --- | --- |
+| Probe | The true function of the cell at the point. A point in the bulge of a face is inside the cell. |
+| Integrate, point to cell | Gauss points on the true shape. The volume of a cell and the integral of its fields are exact to rounding. Lengths and areas in space contain a square root, so they are very near but not exact. |
+| Gradient, divergence, vorticity, Q-criterion | The derivatives of the true functions at each node, also at the middle nodes. The value at a node is the mean of its cells. |
+| Surface | True curved faces, VTK types 22, 23 and 28, that point outward |
+| Threshold, and a clip that keeps whole cells | The true cells |
+| Warp | Moves the middle nodes also |
+| Calculator, cell to point | One value for each node or cell, as for other cells |
+| Slice, contour, clip that cuts | Straight pieces, with a limit for the error. See the next section. |
+| Streamlines | See [flow tracing](operators.md#flow-tracing) |
+
+A pyramid has a tip where its local coordinates meet. The gradient there is taken at a distance of 10⁻⁶ of the height below the tip.
+
+## Cuts are approximations
+
+A plane cuts a curved cell along a curve. The slice, contour and clip filters split the cells into straight pieces first, and cut these. A slice or contour splits only the cells that the cut can reach. `element.range` finds these cells, so a cut through a bulge or through a peak between the nodes is not missed. A clip splits all cells at the same level, so that the pieces fit together. If the shape cuts no cell, a clip keeps the true cells. A clip that keeps whole cells also returns true cells, but it uses the pieces to decide if the shape cuts a cell. A cell that only touches the shape within the error limit can thus be on either side.
+
+All cells of one cut use the same number of parts along each edge: 1, 2, 4, 8 or 16. The filter takes the smallest number that keeps the limit below 0.1% of the model size and of the field range for a slice or contour, and below 0.4% for a clip. It stops at 16 parts, or when the next step needs more than 6 million tetrahedra. In a clip with a ball, the limit includes the flat pieces of the ball.
+
+The result reports the limit that was reached:
+
+- A slice or contour has `approximation` with `parts_per_edge`, `largest_place_error` and `largest_value_error`. The CLI and the agent tools print it. A result without curved cells does not have this entry.
+- A clip has the measures `straight parts along each curved edge`, `largest distance from the true shape` and one `largest error of point <field>` for each point field.
+
+The place error is a length: no point of a piece is farther from its true place. The value error is the largest difference between the field in a piece and the true function at the same local coordinates. Both are limits, and the real error is usually much smaller. With twice the number of parts the limit becomes four times smaller. In a pyramid it becomes two times smaller, because of the tip.
+
+The [memory estimate](../runtime/graph.md) counts these pieces before the filter starts.
+
+## Cells that are turned inside out
+
+If a middle node is too far from the middle of its edge, a part of the cell is turned inside out. Such a cell has no correct volume or values. Filters that need its shape stop and name the cell. The check looks at the sign of the volume at the corners of 64 pieces of the cell, so a very small turned part between these places can stay unseen. A middle node at a quarter of the edge, as used at the tip of a crack, is allowed. A cell with all its nodes in mirror order is also allowed.
+
+Filters that only choose cells or move points do not make this check.
