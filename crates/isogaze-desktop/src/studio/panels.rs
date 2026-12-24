@@ -517,6 +517,7 @@ pub fn change_name(kind: ChangeKind) -> &'static str {
         ChangeKind::RemoveDuplicateFace => "Remove duplicate face",
         ChangeKind::RemoveHole => "Remove hole",
         ChangeKind::RemoveFillet => "Remove fillet",
+        ChangeKind::RemoveDetail => "Remove detail",
     }
 }
 
@@ -528,6 +529,7 @@ fn finding_name(kind: FindingKind) -> &'static str {
         FindingKind::SmallEdge => "Small edge",
         FindingKind::SmallHole => "Small hole",
         FindingKind::SmallFillet => "Small fillet",
+        FindingKind::SmallDetail => "Small detail",
         FindingKind::ThinWall => "Thin wall",
         FindingKind::DuplicateFace => "Duplicate face",
         FindingKind::SelfIntersection => "Self-intersection",
@@ -686,12 +688,18 @@ fn change_card(
                     ),
                 );
             }
-            None => fact(ui, "Effect", "measured when it is applied"),
+            None => match &change.skipped {
+                Some(reason) => {
+                    ui.add(egui::Label::new(reason).wrap());
+                }
+                None => fact(ui, "Effect", "measured when it is applied"),
+            },
         }
         let (icon, colour, text) = match state {
             ChangeState::Proposed => (Icon::Info, palette.caution, "Waiting for you"),
             ChangeState::Accepted => (Icon::Check, palette.pass, "Accepted"),
             ChangeState::Refused => (Icon::Close, palette.secondary, "Refused"),
+            ChangeState::Skipped => (Icon::Info, palette.caution, "Could not be made"),
         };
         status(ui, icon, colour, text);
         if change.state != ChangeState::Proposed {

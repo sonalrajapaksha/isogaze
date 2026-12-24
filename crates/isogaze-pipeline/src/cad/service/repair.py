@@ -22,7 +22,6 @@ from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Shell
 
 from measure import (
-    Topology,
     area,
     bounds,
     diagonal,
@@ -32,6 +31,7 @@ from measure import (
     metres,
     outward,
     surface,
+    topology_of,
     triangles,
     view_deviation,
     volume,
@@ -156,7 +156,7 @@ def examine(model, allowed):
 
 
 def examine_body(model, report, body, allowed, deviation):
-    topology = Topology(body)
+    topology = topology_of(body)
     measured = {name: area(face) for name, face in body.faces.items()}
     kinds = {name: surface(face) for name, face in body.faces.items()}
     duplicates = find_duplicates(report, body, measured, kinds)
@@ -639,7 +639,7 @@ def carry_out(model, body, change, proposed, baseline, allowed):
     if change["kind"] == "remove_duplicate_face":
         baseline[1] -= sum(area(body.faces[name])[0] for name in change["faces"])
     if not targets(change).isdisjoint({**body.faces, **body.edges}):
-        present = Topology(body)
+        present = topology_of(body)
         joined = set(make(model, body, change, allowed))
         joined -= set().union(*(targets(item) for item in proposed))
         check_consent(body, present, change, proposed, joined)

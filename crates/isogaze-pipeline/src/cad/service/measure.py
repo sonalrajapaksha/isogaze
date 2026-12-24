@@ -220,7 +220,7 @@ def curve(edge):
     return {"type": "freeform", "kernel_type": kernel_name(kind)}
 
 
-def join(edge, faces):
+def join(edge, faces, turned):
     if len(faces) == 1:
         return "seam" if BRep_Tool.IsClosed_s(edge, faces[0]) else "open"
     if len(faces) > 2:
@@ -236,17 +236,42 @@ def join(edge, faces):
     if dot(*normals) > math.cos(SMOOTH_ANGLE_RAD):
         return "smooth"
     direction = coordinates(tangent)
-    used = next(
-        (item for item in explore(faces[0], TopAbs_EDGE) if item.IsSame(edge)), edge
-    )
     turn = dot(cross(*normals), direction)
-    return "convex" if (turn > 0) != is_reversed(used) else "concave"
+    return "convex" if (turn > 0) != turned(faces[0], edge) else "concave"
+
+
+def edge_turns():
+    known = {}
+
+    def turned(face, edge):
+        turns = known.get(hash(face))
+        if turns is None:
+            turns = known[hash(face)] = {}
+            for item in explore(face, TopAbs_EDGE):
+                turns.setdefault(hash(item), is_reversed(item))
+        return turns.get(hash(edge), is_reversed(edge))
+
+    return turned
+
+
+def topology_of(body):
+    known = body.topology
+    if (
+        known is None
+        or not known.shape.IsEqual(body.shape)
+        or known.names != {hash(face): name for name, face in body.faces.items()}
+        or known.faces.keys() != body.edges.keys()
+    ):
+        body.topology = known = Topology(body)
+    return known
 
 
 class Topology:
     def __init__(self, body):
         self.names = {hash(face): name for name, face in body.faces.items()}
+        self.shape = body.shape
         found = faces_by_edge(body.shape)
+        turned = edge_turns()
         self.faces = {}
         self.joins = {}
         self.neighbours = {name: [] for name in body.faces}
@@ -258,7 +283,7 @@ class Topology:
                     shapes.append(TopoDS.Face_s(item))
             around = [self.names[hash(item)] for item in shapes]
             self.faces[name] = around
-            self.joins[name] = join(edge, shapes)
+            self.joins[name] = join(edge, shapes, turned)
             for face in around:
                 self.edges[face].append(name)
                 for other in around:
@@ -269,7 +294,7 @@ class Topology:
 def document(model, findings, changes):
     bodies, faces, edges = [], [], []
     for body in model.bodies:
-        topology = Topology(body)
+        topology = topology_of(body)
         body_area, area_centre = area(body.shape)
         body_volume, volume_centre = volume(body.shape) if body.solid else (None, area_centre)
         bodies.append(
