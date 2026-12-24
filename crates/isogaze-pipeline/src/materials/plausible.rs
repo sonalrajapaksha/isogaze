@@ -9,7 +9,7 @@ const CONDUCTIVITY_RANGE: [f64; 2] = [0.015, 2_500.0];
 const SPECIFIC_HEAT_RANGE: [f64; 2] = [100.0, 15_000.0];
 const SOLID_DIFFUSIVITY_RANGE: [f64; 2] = [1.0e-8, 2.0e-3];
 const EXPANSION_RANGE: [f64; 2] = [1.0e-7, 5.0e-4];
-const LIQUID_KINEMATIC_VISCOSITY_RANGE: [f64; 2] = [1.0e-7, 5.0e-4];
+const LIQUID_KINEMATIC_VISCOSITY_RANGE: [f64; 2] = [1.0e-7, 1.0e-3];
 const GAS_KINEMATIC_VISCOSITY_RANGE: [f64; 2] = [1.0e-6, 5.0e-4];
 const YIELD_STRESS_RANGE: [f64; 2] = [1.0e5, 5.0e9];
 
