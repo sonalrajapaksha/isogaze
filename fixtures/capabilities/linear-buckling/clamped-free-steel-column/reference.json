@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "outputs/buckling_factor_mode_1/value",
+    "unit": "1",
+    "value": 1.943078,
+    "relative_tolerance": 0.015,
+    "source": "Exact Euler clamped-free column (P0=1000 N)",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/buckling_factor_mode_2/value",
+    "unit": "1",
+    "value": 17.487705,
+    "relative_tolerance": 0.02,
+    "source": "Exact Euler clamped-free column (P0=1000 N)",
+    "set": "known"
+  }
+]
