@@ -1020,6 +1020,11 @@ impl DesktopApp {
                         false,
                     ));
                 }
+                JobEvent::SolveResourcesRefused { job_id, error } => {
+                    if self.latest_inspect_job_id == Some(job_id) {
+                        self.show_resource_refusal(error);
+                    }
+                }
                 JobEvent::ProjectReviewed {
                     job_id,
                     project_path,
@@ -4579,6 +4584,53 @@ mod tests {
         );
         assert!(saw_approve, "Tab+Space should trigger Approve");
         assert!(saw_reject, "Tab+Space should trigger Reject");
+    }
+
+    #[test]
+    fn refused_resources_keep_the_inspection_and_verification() {
+        let mut app = DesktopApp::new_internal(
+            DesktopConfig::default(),
+            Box::new(crate::CoreWorkflowHooks::default()),
+            false,
+            "headless".to_string(),
+            false,
+        );
+        let path = std::env::temp_dir().join(format!(
+            "isogaze-refused-resources-{}.json",
+            std::process::id()
+        ));
+        let mut pipeline: isogaze_pipeline::PipelineDocument =
+            serde_json::from_str(r#"{"version":1,"mesh":"mesh.json","case":"case.json"}"#).unwrap();
+        pipeline.solve_resources.cores = std::num::NonZeroU32::MAX;
+        let editor = crate::solve_resources::ResourceEditor::new(String::new(), &pipeline, None);
+        let request = editor.request().unwrap();
+        app.pipeline_status.resource_editor = Some(editor);
+        app.pipeline_status.apply_inspection(
+            path.clone(),
+            Ok(isogaze_pipeline::ProjectInspection {
+                store_path: path.clone(),
+                currency: isogaze_pipeline::ResultCurrency::NoPipeline,
+                stages: vec![],
+            }),
+        );
+        app.verification_panel.apply_report(
+            path.clone(),
+            Err("previous report".into()),
+            isogaze_pipeline::ResultCurrency::NoPipeline,
+        );
+        app.save_solve_resources(path, request);
+        wait_desktop_idle(&mut app, 15);
+        assert!(
+            matches!(app.pipeline_status.inspection, Some(Ok(_))),
+            "{:?}",
+            app.pipeline_status.inspection
+        );
+        assert_eq!(
+            app.verification_panel.shown.unwrap().report.unwrap_err(),
+            "previous report"
+        );
+        assert!(!app.pipeline_status.saving_resources);
+        assert!(app.pipeline_status.resource_editor.unwrap().error.is_some());
     }
 
     #[test]

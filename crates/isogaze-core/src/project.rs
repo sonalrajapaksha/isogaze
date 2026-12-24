@@ -540,7 +540,7 @@ impl PreviewProject {
             let on_disk = disk.remove(key);
             let report = if memory.changed.contains(key) || !same_project {
                 memory.fields.get(key).cloned()
-            } else if same_manifest {
+            } else if same_manifest && key != PRODUCT_MODEL_EXTENSION {
                 on_disk
             } else {
                 on_disk.or_else(|| memory.fields.get(key).cloned())
@@ -1634,6 +1634,43 @@ mod tests {
         opened_elsewhere.save_atomic(&second).unwrap();
         assert_fail_survives(&opened_elsewhere, &second);
 
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_product_model_missing_from_the_replaced_file_is_saved_again() {
+        let root = std::env::temp_dir().join(format!("isogaze-model-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let f_cube =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu");
+        fs::copy(f_cube, root.join("f-cube.vtu")).unwrap();
+        let source = crate::workflow::open_source(root.join("f-cube.vtu")).unwrap();
+        let path = root.join("part.json");
+        let mut project = crate::workflow::default_project_for_source(&source, &path).unwrap();
+        project.save_atomic(&path).unwrap();
+        let old = fs::read(&path).unwrap();
+        project
+            .extensions
+            .insert(PRODUCT_MODEL_EXTENSION, r#"{"entries":[]}"#)
+            .unwrap();
+        project.save_atomic(&path).unwrap();
+        let opened = PreviewProject::load_safe(&path).unwrap().project;
+        assert_eq!(opened.schema_version, PRODUCT_PROJECT_VERSION);
+
+        let replacements: [&dyn Fn(); 3] = [
+            &|| fs::remove_file(&path).unwrap(),
+            &|| fs::write(&path, "damaged").unwrap(),
+            &|| fs::write(&path, &old).unwrap(),
+        ];
+        for replace in replacements {
+            replace();
+            opened.save_atomic(&path).unwrap();
+            let saved = PreviewProject::load_safe(&path).unwrap().project;
+            assert_eq!(
+                saved.extensions.get(PRODUCT_MODEL_EXTENSION),
+                opened.extensions.get(PRODUCT_MODEL_EXTENSION)
+            );
+        }
         fs::remove_dir_all(root).unwrap();
     }
 }

@@ -236,7 +236,7 @@ impl Solution {
             let mut report = VerificationReport::of_analysis(
                 evidence.capability,
                 self.identity.clone(),
-                solver_provenance(case)?,
+                solver_provenance(case, &self.provenance.version)?,
                 checks,
                 connector.limitations(),
             )?;
@@ -271,7 +271,13 @@ impl Solution {
         };
         let report = VerificationReport {
             capability: Some(case.capability_used_by(self)),
-            ..report(case, thresholds(case), inputs, self.identity.clone())?
+            ..report(
+                case,
+                &self.provenance.version,
+                thresholds(case),
+                inputs,
+                self.identity.clone(),
+            )?
         };
         let report = match (&case.document, &self.evidence) {
             (crate::CaseDocument::General(general), Evidence::Pipe { outputs, .. }) => report
@@ -289,12 +295,12 @@ impl Solution {
     }
 }
 
-fn solver_provenance(case: &PreparedCase) -> Result<SolverProvenance, SolveError> {
+fn solver_provenance(case: &PreparedCase, version: &str) -> Result<SolverProvenance, SolveError> {
     let case_bytes = serde_json::to_vec(case.document())
         .map_err(|error| SolveError::Failed(error.to_string()))?;
     Ok(SolverProvenance {
         case_id: sha256_bytes(&case_bytes),
-        solver_version: case.solver().version().into(),
+        solver_version: version.into(),
     })
 }
 
@@ -308,13 +314,14 @@ pub(crate) fn limits(case: &PreparedCase) -> Result<Vec<u8>, SolveError> {
 
 pub(crate) fn report(
     case: &PreparedCase,
+    version: &str,
     thresholds: VerificationThresholds,
     inputs: VerificationInputs,
     result: ResultIdentity,
 ) -> Result<VerificationReport, SolveError> {
     VerificationRequest {
         result,
-        provenance: solver_provenance(case)?,
+        provenance: solver_provenance(case, version)?,
         inputs,
         thresholds,
     }
@@ -410,6 +417,19 @@ mod tests {
             PreparedCase::structured(case).unwrap(),
             PreparedCase::new(document, Some(&mesh), &Default::default()).unwrap(),
         ]
+    }
+
+    #[test]
+    fn report_version_follows_the_selected_engine() {
+        let [case, _] = flow_cases(0.001);
+        let version = crate::Solver::Elmer.version();
+        assert_ne!(case.solver().version(), version);
+        assert_eq!(
+            super::solver_provenance(&case, version)
+                .unwrap()
+                .solver_version,
+            version
+        );
     }
 
     fn mass_balance(case: &PreparedCase, inlet: f64, outlet: f64) -> CheckOutcome {

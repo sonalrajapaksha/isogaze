@@ -381,7 +381,7 @@ fn polyhedral_dataset(
     ))
 }
 
-pub(crate) fn internal_field(text: &str) -> Option<Vec<f32>> {
+pub(crate) fn internal_field<T: std::str::FromStr>(text: &str) -> Option<Vec<T>> {
     let (_, field) = text.split_once("internalField")?;
     let (list, _) = field
         .trim_start()

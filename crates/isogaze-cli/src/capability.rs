@@ -132,7 +132,7 @@ fn check(id: &str, options: &[&str]) -> Result<(), CliError> {
     let evidence = record_evidence(&record, id, &run).map_err(CliError::from_case)?;
     print(&json!({
         "recorded": record,
-        "capability": capability.standing_with(&evidence, engine.of(capability.solver)),
+        "capability": capability.standing_with(&evidence, run.engine.clone()),
         "cases": run.cases.iter().map(view).collect::<Vec<_>>(),
     }))?;
     let failed = run.cases.iter().filter(|case| !case.passed()).count();

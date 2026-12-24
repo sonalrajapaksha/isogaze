@@ -11,7 +11,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:47:59Z",
+      "recorded_at": "2026-12-24T09:58:41Z",
       "conditions": {
         "setting": {
           "mesh": "wedge",
@@ -97,7 +97,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:20:17Z",
+      "recorded_at": "2026-12-24T09:58:46Z",
       "conditions": {
         "setting": {},
         "parameters": {},
@@ -119,20 +119,6 @@
               "kind": "pressure_drop"
             },
             "measured": 0.985962564118
-          },
-          {
-            "reference": {
-              "quantity": "outputs/volume_flow_rate/value",
-              "unit": "m³/s",
-              "value": 6.256521e-05,
-              "relative_tolerance": 0.015,
-              "source": "Exact cylindrical annular Poiseuille solution",
-              "set": "known"
-            },
-            "measure": {
-              "kind": "volume_flow"
-            },
-            "measured": 6.216396969e-05
           }
         ]
       }
@@ -146,7 +132,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:28:41Z",
+      "recorded_at": "2026-12-24T09:58:52Z",
       "conditions": {
         "setting": {},
         "parameters": {},
@@ -181,7 +167,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:20:59Z",
+      "recorded_at": "2026-12-24T09:58:57Z",
       "conditions": {
         "setting": {
           "geometry": "straight rectangular duct with a developed inlet and stationary walls"
@@ -238,7 +224,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:21:18Z",
+      "recorded_at": "2026-12-24T09:59:03Z",
       "conditions": {
         "setting": {
           "geometry": "straight rectangular duct with a developed inlet and stationary walls"
@@ -295,7 +281,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:35:18Z",
+      "recorded_at": "2026-12-24T09:59:12Z",
       "conditions": {
         "setting": {
           "geometry": "straight rectangular duct with a developed inlet and stationary walls"
@@ -376,7 +362,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:27:14Z",
+      "recorded_at": "2026-12-24T10:02:07Z",
       "conditions": {
         "setting": {
           "geometry": "straight rectangular duct with a developed inlet and stationary walls"
@@ -433,7 +419,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:28:23Z",
+      "recorded_at": "2026-12-24T10:02:30Z",
       "conditions": {
         "setting": {
           "geometry": "straight rectangular duct with a developed inlet and stationary walls"
@@ -490,7 +476,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:29:33Z",
+      "recorded_at": "2026-12-24T10:02:55Z",
       "conditions": {
         "setting": {
           "geometry": "straight rectangular duct with a developed inlet and stationary walls"
@@ -535,7 +521,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:29:49Z",
+      "recorded_at": "2026-12-24T10:03:01Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Missing pressure_outlet boundary condition in steady flow must be refused.",
@@ -553,7 +539,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:29:49Z",
+      "recorded_at": "2026-12-24T10:03:01Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Flow at Re = 50000 requested with laminar-flow-general solver outside declared laminar range.",
@@ -571,7 +557,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:38:04Z",
+      "recorded_at": "2026-12-24T10:03:03Z",
       "conditions": {
         "setting": {
           "geometry": "straight rectangular duct with a developed inlet and stationary walls"
@@ -616,7 +602,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:32:57Z",
+      "recorded_at": "2026-12-24T10:05:56Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Flow at Re = 50000 requested with laminar-flow-general solver outside declared laminar range.",
@@ -634,7 +620,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:48:10Z",
+      "recorded_at": "2026-12-24T10:05:56Z",
       "conditions": {
         "setting": {
           "mesh": "wedge",
@@ -680,7 +666,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:32:57Z",
+      "recorded_at": "2026-12-24T10:05:59Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "A stationary wall boundary cannot move normally through its fixed mesh faces.",
@@ -698,7 +684,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:40:29Z",
+      "recorded_at": "2026-12-24T10:05:59Z",
       "conditions": {
         "setting": {},
         "parameters": {},
@@ -733,7 +719,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:34:59Z",
+      "recorded_at": "2026-12-24T10:09:20Z",
       "conditions": {
         "setting": {},
         "parameters": {},
@@ -746,7 +732,7 @@
             "reference": {
               "quantity": "outputs/east/value",
               "unit": "m³/s",
-              "value": 5e-07,
+              "value": 5e-7,
               "relative_tolerance": 0.005,
               "source": "Conservation and reflection symmetry of the four-port cross.",
               "set": "known"
@@ -754,13 +740,13 @@
             "measure": {
               "kind": "volume_flow"
             },
-            "measured": 4.985280793e-07
+            "measured": 4.985280793e-7
           },
           {
             "reference": {
               "quantity": "outputs/west/value",
               "unit": "m³/s",
-              "value": 5e-07,
+              "value": 5e-7,
               "relative_tolerance": 0.005,
               "source": "Conservation and reflection symmetry of the four-port cross.",
               "set": "known"
@@ -768,7 +754,7 @@
             "measure": {
               "kind": "volume_flow"
             },
-            "measured": 5.014719207e-07
+            "measured": 5.014719207e-7
           }
         ]
       }

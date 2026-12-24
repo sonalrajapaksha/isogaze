@@ -303,7 +303,7 @@ impl Docker {
         };
         let runtime = engine
             .filter(|entry| entry.containerized)
-            .map(|entry| entry.snapshot(staging_root))
+            .map(|entry| entry.snapshot(&staging))
             .transpose()?;
         let platform = platform(solver);
         let checkpoint =
@@ -477,7 +477,9 @@ impl Docker {
         let staging = staging.root.path();
         let config = staging.join("docker");
         self.check_capacity(&config, limits, cancellation)?;
-        let initial_bytes = tree_bytes(staging)?;
+        let runtime_bytes = runtime.map(tree_bytes).transpose()?.unwrap_or_default();
+        let staged_bytes = || tree_bytes(staging).map(|bytes| bytes.saturating_sub(runtime_bytes));
+        let initial_bytes = staged_bytes()?;
         if initial_bytes > disk_bytes {
             return Err(SolveError::Budget("staging bytes".into()));
         }
@@ -588,7 +590,7 @@ exit "$status""#,
                         termination.cancel();
                         return;
                     }
-                    if let Ok(bytes) = tree_bytes(staging) {
+                    if let Ok(bytes) = staged_bytes() {
                         staging_peak.fetch_max(bytes, Ordering::Relaxed);
                         if bytes > disk_bytes {
                             disk_full.store(true, Ordering::Relaxed);
@@ -628,7 +630,7 @@ exit "$status""#,
         {
             return Err(limits.exceeded());
         }
-        let staging_peak_bytes = staging_peak.into_inner().max(tree_bytes(staging)?);
+        let staging_peak_bytes = staging_peak.into_inner().max(staged_bytes()?);
         if disk_full.load(Ordering::Relaxed) || staging_peak_bytes > disk_bytes {
             return Err(SolveError::Budget("staging bytes".into()));
         }
@@ -897,6 +899,10 @@ impl Staging {
 
     pub(crate) fn name(&self) -> &str {
         self.root.path().file_name().unwrap().to_str().unwrap()
+    }
+
+    pub(crate) fn runtime_root(&self) -> PathBuf {
+        self.root.path().join("docker")
     }
 
     pub(crate) fn input(&self) -> PathBuf {

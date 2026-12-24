@@ -263,7 +263,7 @@ impl NaturalConvection {
         )
     }
 
-    fn heat_flux(&self, temperatures: &[f32]) -> Result<BTreeMap<String, (f64, f64)>, SolveError> {
+    fn heat_flux(&self, temperatures: &[f64]) -> Result<BTreeMap<String, (f64, f64)>, SolveError> {
         let centres = self.mesh.cell_centres();
         self.mesh
             .patches
@@ -290,9 +290,7 @@ impl NaturalConvection {
                             )));
                         }
                         integral += size
-                            * (wall_temperature
-                                - self.reference_temperature
-                                - f64::from(temperatures[owner]))
+                            * (wall_temperature - self.reference_temperature - temperatures[owner])
                             / distance;
                     }
                 }
@@ -416,7 +414,7 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
         generation: u64,
     ) -> Result<ConnectorResult, SolveError> {
         let mut hashes = String::new();
-        let mut read = |name, components| -> Result<Vec<f32>, SolveError> {
+        let mut read = |name, components| -> Result<Vec<f64>, SolveError> {
             let file = work.join("cell_fields").join(name);
             let text = fs::read_to_string(&file)?;
             hashes.push_str(&sha256_file(file)?);
@@ -434,14 +432,15 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
             }
             Ok(values)
         };
-        let pressure = read("p", 1)?;
+        let pressure: Vec<f32> = read("p", 1)?.into_iter().map(|p| p as f32).collect();
         let velocity = read("U", 3)?;
         let mut peak_velocity_components_m_s = [0_f64; 3];
         for row in velocity.chunks_exact(3) {
             for (peak, value) in peak_velocity_components_m_s.iter_mut().zip(row) {
-                *peak = peak.max(f64::from(value.abs()));
+                *peak = peak.max(value.abs());
             }
         }
+        let velocity: Vec<f32> = velocity.into_iter().map(|u| u as f32).collect();
         let temperature = read("T", 1)?;
         let flux = self.heat_flux(&temperature)?;
         let outputs = self.thermal_outputs(&flux);
@@ -468,7 +467,7 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
         }
         let temperature: Vec<f32> = temperature
             .into_iter()
-            .map(|value| (self.reference_temperature + f64::from(value)) as f32)
+            .map(|value| (self.reference_temperature + value) as f32)
             .collect();
         let total: f64 = flux.values().map(|entry| entry.0.abs()).sum();
         let heat_imbalance = if total == 0. {
@@ -540,12 +539,12 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
             finite_volume_mesh(Some(self.mesh.quality()), &FLOW_MESH_LIMITS)?,
             heat_balance(heat_imbalance)?,
             convergence,
-            crate::flow_settling::check(output_history, &evidence.outputs)?,
+            crate::flow_settling::check(output_history, self.case.outputs())?,
             crate::flow_range::resolution_check(
                 self.thermal_resolution(evidence),
-                evidence
-                    .outputs
-                    .values()
+                self.case
+                    .outputs()
+                    .iter()
                     .map(|output| output.relative_accuracy)
                     .fold(1., f64::min),
             )?,
@@ -654,7 +653,7 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
     }
 }
 
-fn uniform_field(text: &str, components: usize, cells: usize) -> Option<Vec<f32>> {
+fn uniform_field(text: &str, components: usize, cells: usize) -> Option<Vec<f64>> {
     let (_, field) = text.split_once("internalField")?;
     let field = field
         .trim_start()
@@ -665,7 +664,26 @@ fn uniform_field(text: &str, components: usize, cells: usize) -> Option<Vec<f32>
     let values = tuple
         .split_whitespace()
         .map(str::parse)
-        .collect::<Result<Vec<f32>, _>>()
+        .collect::<Result<Vec<f64>, _>>()
         .ok()?;
     (values.len() == components).then(|| values.repeat(cells))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserve_a_small_first_cell_temperature_drop_before_wall_integration() {
+        for field in [
+            "internalField nonuniform List<scalar> 1 ( 299.999937 );",
+            "internalField uniform 299.999937;",
+        ] {
+            let values = internal_field(field)
+                .or_else(|| uniform_field(field, 1, 1))
+                .unwrap();
+            let drop_k = 300. - values[0];
+            assert!((drop_k - 0.000063).abs() < 1e-11, "{drop_k}");
+        }
+    }
 }
