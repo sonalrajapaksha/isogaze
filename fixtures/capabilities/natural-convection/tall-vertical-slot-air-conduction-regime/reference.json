@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "peak_vertical_velocity",
+    "unit": "m/s",
+    "value": 0.01679173,
+    "relative_tolerance": 0.02,
+    "source": "Exact Batchelor (1954) tall vertical slot solution",
+    "set": "known"
+  },
+  {
+    "quantity": "mean_nusselt_number",
+    "unit": "1",
+    "value": 1.0,
+    "relative_tolerance": 0.015,
+    "source": "Exact Batchelor (1954) conduction regime",
+    "set": "known"
+  }
+]

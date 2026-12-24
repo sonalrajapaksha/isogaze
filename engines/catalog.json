@@ -1,0 +1,33 @@
+{
+  "calculix-2.23": {
+    "solver": "calculix",
+    "version": "2.23",
+    "recipe": "recipes/calculix.sh",
+    "programs": ["ccx"],
+    "sources": {
+      "ccx_2.23.src.tar.bz2": ["https://www.dhondt.de/ccx_2.23.src.tar.bz2", "9c88385c10fb04f5dc6c4e98027a51bebdd8aee3920e05190d6c1dd08357d6e7"],
+      "ccx_2.23.test.tar.bz2": ["https://www.dhondt.de/ccx_2.23.test.tar.bz2", "be2259fd9a7b990d0453b30708e1b05f2cd4b6df4a90fa96f0e4abd1ae7beaa0"],
+      "spooles.2.2.tgz": ["https://www.netlib.org/linalg/spooles/spooles.2.2.tgz", "a84559a0e987a1e423055ef4fdf3035d55b65bbe4bf915efaa1a35bef7f8c5dd"],
+      "spooles.2.2.html": ["https://www.netlib.org/linalg/spooles/spooles.2.2.html", "adfc0b3a6a94fdf2542cecd844f641fe6979160d904d9dfc89ebcf2ca9d9fd45"],
+      "arpack-ng-3.9.1.tar.gz": ["https://codeload.github.com/opencollab/arpack-ng/tar.gz/refs/tags/3.9.1", "f6641deb07fa69165b7815de9008af3ea47eb39b2bb97521fbf74c97aba6e844"]
+    }
+  },
+  "openfoam-2412": {
+    "solver": "open_foam",
+    "version": "2412",
+    "recipe": "recipes/openfoam.sh",
+    "programs": ["blockMesh", "checkMesh", "simpleFoam", "buoyantBoussinesqSimpleFoam", "foamListTimes", "foamDictionary", "foamToVTK"],
+    "sources": {
+      "OpenFOAM-v2412.tgz": ["https://dl.openfoam.com/source/v2412/OpenFOAM-v2412.tgz", "c353930105c39b75dac7fa7cfbfc346390caa633a868130fd8c9816ef5f732cd"]
+    }
+  },
+  "elmer-9.0": {
+    "solver": "elmer",
+    "version": "9.0",
+    "recipe": "recipes/elmer.sh",
+    "programs": ["ElmerSolver"],
+    "sources": {
+      "elmer-9.0.tgz": ["https://codeload.github.com/ElmerCSC/elmerfem/tar.gz/refs/tags/release-9.0", "08c5bf261e87ff37456c1aa0372db3c83efabe4473ea3ea0b8ec66f5944d1aa0"]
+    }
+  }
+}

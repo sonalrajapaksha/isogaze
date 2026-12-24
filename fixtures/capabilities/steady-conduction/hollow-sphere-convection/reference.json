@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "total_heat_rate",
+    "unit": "W",
+    "value": 314.159265,
+    "relative_tolerance": 0.015,
+    "source": "Exact spherical steady conduction with Robin BC",
+    "set": "known"
+  },
+  {
+    "quantity": "outer_surface_temperature",
+    "unit": "K",
+    "value": 400.0,
+    "relative_tolerance": 0.01,
+    "source": "Exact spherical steady conduction with Robin BC",
+    "set": "known"
+  }
+]

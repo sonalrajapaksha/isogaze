@@ -1,5 +1,7 @@
 # Solver, mesher and case setup connectors
 
+[Local engine store](engine-store.md) · [Capability registry](capabilities.md)
+
 [Master §3.4–3.5](../../Master-Spec.md) · [ADR 0001](../architecture/decisions/0001-rust-core-and-isolated-adapters.md) · [Jobs](../runtime/jobs.md) · [Phase 04 VTK adapter](../data/phase-04-vtk-adapter.md)
 
 This spec covers SOL-01, SOL-02, MESH-01, CASE-01, GEO-01 and GEO-02. Isogaze drives external tools. It does not reimplement solvers, meshers or geometry kernels.

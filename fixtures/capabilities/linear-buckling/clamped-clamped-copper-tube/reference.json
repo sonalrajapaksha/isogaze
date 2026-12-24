@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "critical_buckling_load_mode_1",
+    "unit": "N",
+    "value": 53977.068784,
+    "relative_tolerance": 0.02,
+    "source": "Exact Euler clamped-clamped hollow tube",
+    "set": "known"
+  }
+]

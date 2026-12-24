@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "axial_stress",
+    "unit": "Pa",
+    "value": -201600000.0,
+    "relative_tolerance": 0.005,
+    "source": "Exact 3D linear thermoelasticity",
+    "set": "known"
+  },
+  {
+    "quantity": "lateral_strain",
+    "unit": "1",
+    "value": 0.001248,
+    "relative_tolerance": 0.005,
+    "source": "Exact 3D linear thermoelasticity",
+    "set": "known"
+  }
+]

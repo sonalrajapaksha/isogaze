@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "inner_wall_hoop_stress",
+    "unit": "Pa",
+    "value": -95904371.764,
+    "relative_tolerance": 0.015,
+    "source": "Exact Timoshenko & Goodier plane-strain hollow cylinder",
+    "set": "known"
+  },
+  {
+    "quantity": "outer_wall_hoop_stress",
+    "unit": "Pa",
+    "value": 52831190.5461,
+    "relative_tolerance": 0.015,
+    "source": "Exact Timoshenko & Goodier plane-strain hollow cylinder",
+    "set": "known"
+  }
+]

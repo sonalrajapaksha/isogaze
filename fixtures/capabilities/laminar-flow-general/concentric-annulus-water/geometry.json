@@ -1,0 +1,42 @@
+{
+  "capability": "laminar-flow-general",
+  "shape": "concentric_annulus",
+  "units": {
+    "length": "mm",
+    "pressure": "Pa",
+    "viscosity": "Pa*s",
+    "flow_rate": "m^3/s"
+  },
+  "dimensions": {
+    "inner_radius_mm": 10.0,
+    "outer_radius_mm": 25.0,
+    "length_mm": 500.0
+  },
+  "fluid": {
+    "name": "Water",
+    "density_kg_m3": 998.0,
+    "dynamic_viscosity_pa_s": 0.001002
+  },
+  "boundary_conditions": [
+    {
+      "region": "inlet",
+      "pressure_pa": 1.0
+    },
+    {
+      "region": "outlet",
+      "pressure_pa": 0.0
+    },
+    {
+      "region": "walls",
+      "type": "no_slip"
+    }
+  ],
+  "mesh_study": {
+    "radial_cells": [
+      10,
+      20,
+      40
+    ],
+    "expected_order": 2
+  }
+}

@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "midspan_sag",
+    "unit": "m",
+    "value": 0.02656646,
+    "relative_tolerance": 0.02,
+    "source": "Exact shallow extensible cable equilibrium",
+    "set": "known"
+  },
+  {
+    "quantity": "axial_tension",
+    "unit": "N",
+    "value": 9410.360289,
+    "relative_tolerance": 0.02,
+    "source": "Exact shallow extensible cable equilibrium",
+    "set": "known"
+  }
+]

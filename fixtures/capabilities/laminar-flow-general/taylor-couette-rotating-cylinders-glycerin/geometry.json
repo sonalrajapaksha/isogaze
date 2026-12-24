@@ -1,0 +1,39 @@
+{
+  "capability": "laminar-flow-general",
+  "shape": "concentric_annulus",
+  "units": {
+    "length": "m",
+    "angular_velocity": "rad/s",
+    "torque": "N*m",
+    "velocity": "m/s"
+  },
+  "dimensions": {
+    "inner_radius_m": 0.04,
+    "outer_radius_m": 0.06,
+    "height_m": 0.1
+  },
+  "fluid": {
+    "name": "Glycerin-water",
+    "density_kg_m3": 1200.0,
+    "dynamic_viscosity_pa_s": 0.15
+  },
+  "boundary_conditions": [
+    {
+      "region": "inner_wall",
+      "type": "rotating_wall",
+      "omega_rad_s": 5.0
+    },
+    {
+      "region": "outer_wall",
+      "type": "no_slip"
+    }
+  ],
+  "mesh_study": {
+    "radial_cells": [
+      8,
+      16,
+      32
+    ],
+    "expected_order": 2
+  }
+}

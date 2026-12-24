@@ -1,0 +1,31 @@
+{
+  "capability": "thermal-stress",
+  "shape": "rectangular_prism",
+  "units": {
+    "length": "mm",
+    "stress": "MPa",
+    "temperature": "K"
+  },
+  "dimensions": {
+    "lx_mm": 100.0,
+    "ly_mm": 80.0,
+    "lz_mm": 60.0
+  },
+  "material": {
+    "name": "Aluminum 6061-T6",
+    "young_modulus_mpa": 68900.0,
+    "poisson_ratio": 0.33,
+    "alpha_1_k": 2.36e-05
+  },
+  "thermal_load": {
+    "delta_t_k": 120.0
+  },
+  "mesh_study": {
+    "divisions": [
+      2,
+      4,
+      8
+    ],
+    "expected_order": 2
+  }
+}
