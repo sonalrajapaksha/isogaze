@@ -10,13 +10,14 @@ tar --no-same-owner -xf "$sources/elmer-9.0.tgz"
     -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_C_STANDARD=11 \
     '-DCMAKE_C_FLAGS=-Wno-error=implicit-function-declaration -Wno-error=incompatible-pointer-types' \
     -DCMAKE_INSTALL_PREFIX="$output" -DCMAKE_Fortran_FLAGS=-fallow-argument-mismatch \
+    -DCMAKE_Fortran_FLAGS_RELEASE=-O1 \
     -DWITH_MPI=OFF -DWITH_OpenMP=OFF -DWITH_ELMERGUI=OFF \
     -DWITH_Mumps=OFF -DWITH_Hypre=OFF -DWITH_Trilinos=OFF > elmer.log 2>&1
 "$cmake" --build build --parallel "$jobs" --target Solver_TGT HeatSolve ResultOutputSolve >> elmer.log 2>&1
 mkdir -p "$output/bin" "$output/lib/elmersolver" "$output/share/elmersolver/lib" "$output/licenses"
 find build/fem/src -maxdepth 1 -type f -name ElmerSolver -exec cp '{}' "$output/bin/ElmerSolver" \;
-find build -type f \( -name 'libelmersolver.so*' -o -name 'libmpi_stubs.so*' -o -name 'libelmersolver.dylib' -o -name 'libmpi_stubs.dylib' \) \
-    -exec cp '{}' "$output/lib/elmersolver/" \;
+find build \( -type f -o -type l \) \( -name 'lib*.so' -o -name 'lib*.so.*' -o -name 'lib*.dylib' \) \
+    -exec cp -L '{}' "$output/lib/elmersolver/" \;
 for module in HeatSolve ResultOutputSolve; do
     find build/fem/src/modules -type f \( -name "$module.so" -o -name "$module.dylib" \) \
         -exec cp '{}' "$output/share/elmersolver/lib/" \;
