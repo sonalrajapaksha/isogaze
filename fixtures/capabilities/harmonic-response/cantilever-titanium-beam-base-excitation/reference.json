@@ -1,6 +1,6 @@
 [
   {
-    "quantity": "resonant_tip_relative_displacement_amplitude",
+    "quantity": "outputs/resonant_tip_relative_displacement_amplitude/value",
     "unit": "m",
     "value": 0.00394491,
     "relative_tolerance": 0.025,

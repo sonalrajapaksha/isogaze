@@ -36,5 +36,10 @@
       24
     ],
     "expected_order": 2
+  },
+  "kind": {
+    "equations": "linear-steady-heat-conduction",
+    "step_type": "heat-transfer-steady",
+    "element_family": "DC3D20"
   }
 }

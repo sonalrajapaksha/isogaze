@@ -1,0 +1,10 @@
+{
+  "capability": "metal-plasticity",
+  "kind": {
+    "equations": "small-strain-j2-elastoplasticity",
+    "step_type": "static-plasticity",
+    "element_family": "C3D20R"
+  },
+  "seeded_mistake": "mistake-plasticity-disabled-elastic-only",
+  "description": "Purely linear elastic material used above yield, producing zero residual plastic strain on unload."
+}

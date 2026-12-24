@@ -1,6 +1,6 @@
 [
   {
-    "quantity": "midspan_sag",
+    "quantity": "outputs/midspan_sag/value",
     "unit": "m",
     "value": 0.02656646,
     "relative_tolerance": 0.02,
@@ -8,7 +8,7 @@
     "set": "known"
   },
   {
-    "quantity": "axial_tension",
+    "quantity": "outputs/axial_tension/value",
     "unit": "N",
     "value": 9410.360289,
     "relative_tolerance": 0.02,

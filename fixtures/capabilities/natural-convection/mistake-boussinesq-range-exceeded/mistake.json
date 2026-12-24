@@ -1,0 +1,4 @@
+{
+  "mistake": "Temperature difference gives beta * delta_T = 0.5, outside declared Boussinesq range (<= 0.1).",
+  "flagged_by": "refusal"
+}

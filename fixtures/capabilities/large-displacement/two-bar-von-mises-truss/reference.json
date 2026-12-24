@@ -1,6 +1,6 @@
 [
   {
-    "quantity": "apex_vertical_displacement",
+    "quantity": "outputs/apex_vertical_displacement/value",
     "unit": "mm",
     "value": 5.796365,
     "relative_tolerance": 0.02,
@@ -8,7 +8,7 @@
     "set": "known"
   },
   {
-    "quantity": "snap_through_limit_load",
+    "quantity": "outputs/snap_through_limit_load/value",
     "unit": "N",
     "value": 4191.959095,
     "relative_tolerance": 0.02,
