@@ -4,9 +4,16 @@ Geometrically nonlinear static elasticity (large displacements and finite rotati
 
 ## Declared valid range
 
-- **Physics:** Static equilibrium in the deformed configuration (`NLGEOM`), finite rotations up to $\pi\text{ rad}$, engineering strains below $2\%$, isotropic linear elastic constitutive law.
-- **Materials:** $E \in [1\text{ GPa}, 500\text{ GPa}]$, $\nu \in [0.0, 0.45]$.
-- **Geometry:** Slender strips/beams ($L/h \ge 100$), shallow trusses, and axially restrained tension members/cables where geometric nonlinearity changes deflections by $>20\%$ relative to small-displacement linear theory.
+- **Physics:** Static equilibrium in the deformed configuration (`NLGEOM`), finite rotations up to $\sim 1.2\text{ rad}$, small engineering strains ($< 1\%$), isotropic linear elastic constitutive law.
+- **Materials:** Isotropic linear elastic metals within $E \in [68.9, 200]\text{ GPa}$, $\nu \in [0.30, 0.34]$.
+- **Geometry:** Slender cantilever strips ($L/h \ge 100$) under dead tip forces (vertical and inclined).
+
+## Not covered by these cases
+
+- **Shapes:** 1D truss bars, cables/membranes, thin shells, and arch/snap-through structures (truss and cable elements are explicitly out of scope).
+- **Loads & physics:** Concentrated end bending moments (pending `moment` condition), follower pressures/forces, contact, and snap-through/arc-length instability.
+- **Materials:** Hyperelastic rubbers, finite-strain plasticity, and materials outside $E \in [68.9, 200]\text{ GPa}$.
+- **Ranges:** Large strains ($> 1\%$) and rotations exceeding $1.2\text{ rad}$.
 
 ## Mesh study specification
 
@@ -24,10 +31,10 @@ Refine mesh across three levels ($h_0, h_0/2, h_0/4$) and verify load-step conve
 
 | Case | Shape | Material | Unit system | Quantities |
 | --- | --- | --- | --- | --- |
-| `cantilever-elastica-tip-moment` | Slender strip | Steel | SI (m, Pa, N·m) | Tip $u_x$, $u_y$, $\theta$ (quarter-circle) |
-| `cantilever-elastica-tip-force` | Slender beam | Al 6061-T6 | SI (m, Pa, N) | Tip $u_x$, $u_y$, $\theta$ ($\alpha=3$) |
-| `two-bar-von-mises-truss` | Shallow 2-bar truss | Titanium | mm-MPa-N | Vertical deflection at $0.5 P_{\text{snap}}$ |
-| `axially-restrained-cable-uniform-load` | Taut slender rod/cable | Steel | SI (m, Pa, N/m) | Midspan sag and axial tension |
+| `cantilever-elastica-steel-alpha1p5` | Slender strip | Steel | SI (m, Pa, N) | Tip $u_x$, $u_y$ ($\alpha=1.5$) |
+| `cantilever-elastica-tip-force` | Slender beam | Al 6061-T6 | SI (m, Pa, N) | Tip $u_x$, $u_y$ ($\alpha=3$) |
+| `cantilever-elastica-titanium-alpha4` | Slender strip | Titanium | mm-MPa-N | Tip $u_x$, $u_y$ ($\alpha=4$) |
+| `cantilever-elastica-brass-inclined30` | Slender strip | Brass | SI (m, Pa, N) | Tip $u_x$, $u_y$ ($30^\circ$ load, $\alpha=2.5$) |
 | `cantilever-inclined-tip-force` | Slender strip | Copper | US customary -> SI | Tip $u_x$, $u_y$ ($45^\circ$ load, $\alpha=2$) |
 
 ## Declared kind

@@ -1,6 +1,6 @@
 # Solver, mesher and case setup connectors
 
-[Local engine store](engine-store.md) · [Capability registry](capabilities.md)
+[Local engine store](engine-store.md) · [Capability registry](capabilities.md) · [Solve resources](solve-resources.md) · [Thermal analyses](thermal.md) · [Phase 12 flow connectors](phase12-flow.md)
 
 [Master §3.4–3.5](../../Master-Spec.md) · [ADR 0001](../architecture/decisions/0001-rust-core-and-isolated-adapters.md) · [Jobs](../runtime/jobs.md) · [Phase 04 VTK adapter](../data/phase-04-vtk-adapter.md)
 
@@ -29,7 +29,7 @@ Connectors live in the `isogaze-pipeline` crate, one module per tool family. Eac
 | FEA solver, external mesh | CalculiX 2.23 | Small-displacement, isotropic linear static solids in C3D10 elements with one loaded face and one or more fixed faces | Same fields. The dataset keeps each C3D10 element as a quadratic tetrahedron with its ten nodes (VTK type 24) |
 | Mesher | gmsh 4.15.2 with OpenCASCADE 7.9.3 | Tetrahedral volume meshes from STEP or a subset of gmsh geometry. Four-node elements for OpenFOAM, C3D10 for CalculiX | Mesh with named regions, quality metrics, OpenFOAM and CalculiX exports |
 
-The [solver ADR](../architecture/decisions/0005-solver-versions-and-distribution.md) gives image digests, supported engine architectures and the Docker isolation policy. The reference runs used macOS arm64 with Docker Desktop. Windows builds expose the same interface and return `Unsupported` for execution while process-tree supervision is unavailable. Native solvers are outside the current support matrix.
+The [solver ADR](../architecture/decisions/0005-solver-versions-and-distribution.md) gives image digests, supported engine architectures and the Docker isolation policy. The reference runs used macOS arm64 with Docker Desktop. Windows builds expose the same interface and return `Unsupported` for execution while process-tree supervision is unavailable. The engine store records the platforms and cases checked with local builds.
 
 ## Case document
 

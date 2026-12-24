@@ -13,6 +13,7 @@ pub mod design;
 mod graph_room;
 pub mod hooks;
 pub mod jobs;
+pub mod material_panel;
 pub mod multiblock_browser;
 pub mod native_open;
 pub mod notices;
@@ -39,3 +40,5 @@ pub use hooks::{
     DesktopHooks, ExportRequest, HookAction, HookCapabilities, HookContext, NoopHooks,
 };
 pub use workflow_bridge::CoreWorkflowHooks;
+
+mod solve_resources;

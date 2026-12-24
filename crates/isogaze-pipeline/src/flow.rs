@@ -41,6 +41,8 @@ pub(crate) enum PatchRole {
         kinematic_pressure: f64,
     },
     Wall,
+    SlipWall,
+    MovingWall(InletVelocity),
     Wedge,
 }
 
@@ -54,7 +56,7 @@ impl PatchRole {
     pub(crate) fn mesh_type(&self) -> &'static str {
         match self {
             Self::Inlet { .. } | Self::Outlet { .. } => "patch",
-            Self::Wall => "wall",
+            Self::Wall | Self::SlipWall | Self::MovingWall(_) => "wall",
             Self::Wedge => "wedge",
         }
     }
@@ -65,7 +67,9 @@ impl PatchRole {
                 pressure: InletPressure::ExtrapolatedFromMomentum,
                 ..
             } => "fixedFluxExtrapolatedPressure",
-            Self::Inlet { .. } | Self::Wall => "zeroGradient",
+            Self::Inlet { .. } | Self::Wall | Self::SlipWall | Self::MovingWall(_) => {
+                "zeroGradient"
+            }
             Self::Outlet { .. } => "fixedValue",
             Self::Wedge => "wedge",
         }
@@ -76,6 +80,8 @@ impl PatchRole {
             Self::Inlet { .. } => "fixedValue",
             Self::Outlet { .. } => "zeroGradient",
             Self::Wall => "noSlip",
+            Self::SlipWall => "slip",
+            Self::MovingWall(_) => "fixedValue",
             Self::Wedge => "wedge",
         }
     }
@@ -127,7 +133,7 @@ fn faceting_area(rim_edges: &[f64], radius: f64) -> f64 {
         .sum()
 }
 
-struct Opening {
+pub(crate) struct Opening {
     area: f64,
     outward: Vector,
     centre: Vector,
@@ -136,7 +142,7 @@ struct Opening {
 }
 
 impl Opening {
-    fn measure(mesh: &PolyMesh, region: &crate::RegionName) -> Result<Self, CaseError> {
+    pub(crate) fn measure(mesh: &PolyMesh, region: &crate::RegionName) -> Result<Self, CaseError> {
         let patch = mesh.patch(region).ok_or_else(|| CaseError::UnknownRegion {
             region: region.to_string(),
         })?;
@@ -173,7 +179,7 @@ impl Opening {
         })
     }
 
-    fn developed_profile(
+    pub(crate) fn developed_profile(
         &self,
         region: &crate::RegionName,
         mean_velocity: f64,
@@ -360,6 +366,11 @@ impl FlowSetup {
                         kinematic_pressure: gauge_pressure_pa / case.fluid.density_kg_m3,
                     },
                     FlowCondition::NoSlipWall => PatchRole::Wall,
+                    _ => {
+                        return Err(CaseError::UnsupportedAnalysis(
+                            "a nonstationary or slipping wall in a legacy flow case".into(),
+                        ));
+                    }
                 };
                 Ok(FlowPatch {
                     name: boundary.region.to_string(),

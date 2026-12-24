@@ -292,3 +292,34 @@ fn a_large_document_is_read_and_an_excessive_one_refused() {
         Err(SolveError::Case(CaseError::TooLarge { .. }))
     ));
 }
+
+#[test]
+fn annulus_accepts_tangential_wall_motion_and_refuses_normal_motion() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/capabilities/laminar-flow-general/rotating-annular-couette");
+    let mesh = fixture.join("mesh.json");
+    let bytes = fs::read(fixture.join("case.json")).unwrap();
+    let case = CaseDocument::parse(&bytes).unwrap();
+    let rotating = solver_input(case, Some(&mesh));
+    let field = std::str::from_utf8(&rotating[Path::new("0/U")]).unwrap();
+    assert!(field.contains("inner { type fixedValue; value nonuniform List<vector> 40"));
+    let solution = std::str::from_utf8(&rotating[Path::new("system/fvSolution")]).unwrap();
+    assert!(solution.contains("pRefCell 0; pRefValue 0;"));
+
+    let mut case: Value = serde_json::from_slice(&bytes).unwrap();
+    let conditions = &mut case["steps"][0]["conditions"];
+    conditions[0] = json!({"region": "inner", "moving_wall": {"velocity_m_s": [0, 0, 0.01]}});
+    let translating = solver_input(
+        CaseDocument::parse(case.to_string().as_bytes()).unwrap(),
+        Some(&mesh),
+    );
+    let field = std::str::from_utf8(&translating[Path::new("0/U")]).unwrap();
+    assert!(field.contains("(0e0 0e0 1e-2)"));
+
+    case["steps"][0]["conditions"][0]["moving_wall"]["velocity_m_s"] = json!([0.01, 0, 0]);
+    let case = CaseDocument::parse(case.to_string().as_bytes()).unwrap();
+    assert!(matches!(
+        PreparedCase::new(case, Some(&mesh), &Default::default()),
+        Err(SolveError::Case(CaseError::UnsuitableRegion { detail, .. })) if detail.contains("tangent")
+    ));
+}

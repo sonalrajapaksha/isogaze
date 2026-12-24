@@ -131,7 +131,11 @@ impl Connector for Statics {
         solution: &Solution,
         evidence: &GeneralEvidence,
     ) -> Result<Vec<ReportCheck>, SolveError> {
-        let AnalysisEvidence::Static(found) = &evidence.details;
+        let AnalysisEvidence::Static(found) = &evidence.details else {
+            return Err(SolveError::Failed(
+                "missing static analysis evidence".into(),
+            ));
+        };
         Ok(vec![
             solver_finished(
                 results::finished(&solution.log),
@@ -146,6 +150,12 @@ impl Connector for Statics {
             )?,
             small_displacement(found.maximum_displacement_m, self.model.extent_m(), &LIMITS)?,
             expected_values(&self.model.case.expected_values(&evidence.outputs))?,
+            crate::materials::check_general_case_materials(
+                &self.model.case,
+                None,
+                None,
+                Some(found.maximum_von_mises_stress_pa),
+            ),
         ])
     }
 

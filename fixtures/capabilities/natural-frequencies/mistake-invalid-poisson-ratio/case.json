@@ -1,0 +1,49 @@
+{
+  "version": 3,
+  "intent": "Seeded mistake: invalid isotropic Poisson ratio >= 0.5 must be refused before solving.",
+  "materials": [
+    {
+      "name": "bad",
+      "density_kg_m3": 7850.0,
+      "elastic": {
+        "young_modulus_pa": 210000000000.0,
+        "poisson_ratio": 0.55
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "beam",
+      "regions": [
+        "body"
+      ],
+      "material": "bad"
+    }
+  ],
+  "steps": [
+    {
+      "name": "modes",
+      "analysis": "frequency",
+      "modes": 3,
+      "conditions": [
+        {
+          "region": "root",
+          "condition": "fixed",
+          "axes": [
+            "x",
+            "y",
+            "z"
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "first",
+      "quantity": "natural_frequency",
+      "mode": 1,
+      "relative_accuracy": 0.02
+    }
+  ]
+}

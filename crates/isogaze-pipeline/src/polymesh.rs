@@ -6,6 +6,7 @@ use crate::{
 use isogaze_core::project::sha256_bytes;
 use std::{collections::BTreeMap, fmt::Write, fs, ops::Range, path::Path, str::FromStr};
 
+mod annulus;
 mod decompose;
 mod dual;
 
@@ -42,6 +43,61 @@ pub(crate) struct PolyMesh {
 }
 
 impl PolyMesh {
+    pub(crate) fn one_layer_depth(
+        &self,
+        eligible_end: impl Fn(&MeshPatch) -> bool,
+        eligible_axis: impl Fn(usize) -> bool,
+    ) -> Option<usize> {
+        let ends = self
+            .patches
+            .iter()
+            .filter(|patch| eligible_end(patch))
+            .collect::<Vec<_>>();
+        let [front, back] = ends.as_slice() else {
+            return None;
+        };
+        if ends
+            .iter()
+            .any(|patch| patch.faces.len() != self.cell_count())
+        {
+            return None;
+        }
+        (0..3).find(|&axis| {
+            if !eligible_axis(axis) {
+                return false;
+            }
+            let (min, max) = self
+                .points()
+                .iter()
+                .map(|point| point[axis])
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(min, max), point| {
+                    (min.min(point), max.max(point))
+                });
+            let tolerance = (max - min) * 1e-10;
+            let on_plane = |point: Vector, plane: f64| (point[axis] - plane).abs() <= tolerance;
+            if min >= max
+                || !self
+                    .points()
+                    .iter()
+                    .all(|&point| on_plane(point, min) || on_plane(point, max))
+            {
+                return false;
+            }
+            let covers = |patch: &MeshPatch, plane| {
+                let mut cells = vec![false; self.cell_count()];
+                patch.faces.clone().all(|face| {
+                    let (cell, _) = self.face_cells(face);
+                    !std::mem::replace(&mut cells[cell], true)
+                        && self
+                            .face_corners(face)
+                            .iter()
+                            .all(|&node| on_plane(self.points()[node], plane))
+                })
+            };
+            (covers(front, min) && covers(back, max)) || (covers(front, max) && covers(back, min))
+        })
+    }
+
     pub(crate) fn read(directory: &Path, budget: &mut MeshBudget) -> Result<Self, CaseError> {
         let mut texts = Vec::new();
         for file in FILES {
@@ -75,7 +131,7 @@ impl PolyMesh {
                 parser.list(|parser| {
                     let name = RegionName::new("boundary", parser.next()?)?;
                     let (mut count, mut start) = (None, None);
-                    parser.dictionary(|parser, key| {
+                    parser.dictionary(false, |parser, key| {
                         match key {
                             "nFaces" => count = Some(parser.number::<usize>()?),
                             "startFace" => start = Some(parser.number::<usize>()?),
@@ -101,7 +157,7 @@ impl PolyMesh {
             parser.list(|parser| {
                 let name = RegionName::new("cellZones", parser.next()?)?;
                 let mut cells = None;
-                parser.dictionary(|parser, key| {
+                parser.dictionary(false, |parser, key| {
                     if key == "cellLabels" {
                         if parser.peek() == Some("List<label>") {
                             parser.next()?;
@@ -421,7 +477,7 @@ impl<'a, 'b> Parser<'a, 'b> {
         parser.skip_blank()?;
         parser.expect("FoamFile")?;
         let (mut ascii, mut class) = (false, false);
-        parser.dictionary(|parser, key| {
+        parser.dictionary(file == "cellZones", |parser, key| {
             match key {
                 "format" => ascii = parser.peek() == Some("ascii"),
                 "class" => class = parser.peek().is_some_and(|found| classes.contains(&found)),
@@ -582,6 +638,7 @@ impl<'a, 'b> Parser<'a, 'b> {
 
     fn dictionary(
         &mut self,
+        read_zone_metadata: bool,
         mut entry: impl FnMut(&mut Self, &str) -> Result<(), CaseError>,
     ) -> Result<(), CaseError> {
         self.expect("{")?;
@@ -589,6 +646,14 @@ impl<'a, 'b> Parser<'a, 'b> {
             let key = self.next()?;
             if key == "}" {
                 return Ok(());
+            }
+            if read_zone_metadata && key == "meta" {
+                self.expect("{")?;
+                self.expect("names")?;
+                self.list(|parser| RegionName::new("cell zone metadata", parser.next()?))?;
+                self.expect(";")?;
+                self.expect("}")?;
+                continue;
             }
             entry(self, key)?;
             loop {

@@ -227,6 +227,15 @@ pub enum FlowCondition {
         gauge_pressure_pa: f64,
     },
     NoSlipWall,
+    SlipWall,
+    MovingWall {
+        velocity_m_s: [f64; 3],
+    },
+    RotatingWall {
+        origin_m: [f64; 3],
+        axis: [f64; 3],
+        rad_s: f64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

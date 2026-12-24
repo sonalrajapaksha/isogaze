@@ -1,10 +1,10 @@
 [
   {
-    "quantity": "outputs/total_heat_rate/value",
+    "quantity": "outputs/sector_heat_rate/value",
     "unit": "W",
-    "value": 42240.328474,
+    "value": 10560.082119,
     "relative_tolerance": 0.01,
-    "source": "Exact cylindrical steady conduction",
+    "source": "Exact cylindrical steady conduction (90 deg sector)",
     "set": "known"
   },
   {

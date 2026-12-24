@@ -5,9 +5,12 @@ mod built_mesh;
 mod calculix;
 mod capability;
 mod case;
+mod checkpoint;
+mod checkpoint_calculix;
 mod connector;
 mod docker;
 pub mod durability;
+mod engine_store;
 mod engineer_override;
 #[cfg(test)]
 mod equilibrium_tests;
@@ -15,13 +18,17 @@ mod faces;
 mod flow;
 mod flow_accuracy;
 mod general_evidence;
+mod general_flow;
 mod geometry;
 mod gmsh;
 mod interior_drop;
+pub mod materials;
 mod mesh;
 mod mesh_budget;
 mod mesh_export;
 mod mesh_quality;
+mod native_engine;
+mod natural_convection;
 mod openfoam;
 mod pipeline;
 mod polymesh;
@@ -37,6 +44,8 @@ mod solid;
 mod solid_analysis;
 mod solid_mesh;
 mod solution;
+mod solve_estimate;
+mod solve_limits;
 mod solved_dataset;
 mod stage_inspect;
 mod stage_store;
@@ -49,16 +58,19 @@ mod wall_time;
 
 pub use agent_journal::{AgentJournal, JournalEntry, JournalTail};
 pub use built_mesh::{
-    Block, BlockFace, BuiltMesh, CylinderSector, HexahedronOrder, Layer, PipeWedge, SectorFace,
+    Annulus, Block, BlockFace, BuiltMesh, CylinderSector, HexahedronOrder, HollowSphere, Layer,
+    PipeWedge, SectorFace, SphereFace,
 };
 pub use capability::*;
 pub use case::*;
+pub use checkpoint::{CheckpointPart, CheckpointUnit, Continuation, ContinuedRun};
 pub use docker::{Docker, RecoveredStaging};
 pub use durability::{
     PipelineDurabilityError, PipelineInputKind, PipelineRecoveryReport, PipelineRelinkOutcome,
     PipelineSafeOpenReport, recover_pipeline_project, relink_pipeline_input,
     safe_open_pipeline_project,
 };
+pub use engine_store::EngineDigest;
 pub use engineer_override::OverrideStore;
 pub use general_evidence::{AnalysisEvidence, GeneralEvidence, OutputValue, StaticEvidence};
 pub use gmsh::{
@@ -93,6 +105,8 @@ pub use result_fields::{
 };
 use serde::{Deserialize, Serialize};
 pub use solution::{Provenance, Solution, SolveResult, SolveSummary};
+pub use solve_estimate::{read_solve_provenance, solve_estimate};
+pub use solve_limits::{SolveGrant, SolveLimits};
 pub use solved_dataset::SolvedDataset;
 pub use stage_inspect::{
     FinishedSolution, ProjectInspection, ResultCurrency, StageEntryStatus, StageInspectionState,
@@ -105,7 +119,7 @@ use std::{
     path::Path,
 };
 use thiserror::Error;
-pub use wall_time::{SolveLimits, WallTime};
+pub use wall_time::WallTime;
 
 pub const MEMORY_BYTES: u64 = 256 * 1024 * 1024;
 pub const DISK_BYTES: u64 = 64 * 1024 * 1024;
@@ -132,6 +146,12 @@ pub enum SolveError {
     },
     #[error("run cancelled")]
     Cancelled,
+    #[error(
+        "the run reached its wall time limit of {seconds} s and was stopped. Raise the limit or reduce the problem"
+    )]
+    WallTimeExceeded { seconds: f64 },
+    #[error("{cause}. {detail}")]
+    Interrupted { cause: Box<Self>, detail: String },
     #[error("external tool resource limit exceeded: {0}")]
     Budget(String),
     #[error("external tool failed: {0}")]
@@ -320,6 +340,11 @@ impl Case {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Progress {
+    Estimate {
+        expected_memory_bytes: Option<u64>,
+        expected_wall_ms: Option<u64>,
+        reason: String,
+    },
     Iteration {
         iteration: u32,
     },
@@ -381,7 +406,7 @@ impl ProgressParser {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Patch {
     pub name: String,
     pub faces: u64,

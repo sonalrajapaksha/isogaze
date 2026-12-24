@@ -1,0 +1,22 @@
+{
+  "capability": "harmonic-response",
+  "set": "known",
+  "shape": "rectangular_prism",
+  "dimensions": {
+    "length_m": 0.8,
+    "width_m": 0.02,
+    "height_m": 0.02
+  },
+  "material": {
+    "name": "Cartridge brass",
+    "young_modulus_pa": 110000000000.0,
+    "poisson_ratio": 0.34,
+    "density_kg_m3": 8530.0,
+    "modal_damping_ratio": 0.04
+  },
+  "kind": {
+    "equations": "linear-steady-state-harmonic-dynamics",
+    "step_type": "steady-state-dynamics",
+    "element_family": "C3D20"
+  }
+}

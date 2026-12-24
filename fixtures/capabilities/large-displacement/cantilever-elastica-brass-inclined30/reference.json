@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "outputs/tip_horizontal_displacement/value",
+    "unit": "m",
+    "value": -0.218593,
+    "relative_tolerance": 0.02,
+    "source": "Exact Euler elastica (alpha=2.5, angle=30.0 deg)",
+    "set": "known"
+  },
+  {
+    "quantity": "outputs/tip_vertical_displacement/value",
+    "unit": "m",
+    "value": 0.454847,
+    "relative_tolerance": 0.02,
+    "source": "Exact Euler elastica (alpha=2.5, angle=30.0 deg)",
+    "set": "known"
+  }
+]

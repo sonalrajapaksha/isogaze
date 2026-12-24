@@ -1,0 +1,93 @@
+{
+  "version": 3,
+  "intent": "Find centerline and surface temperatures of an 80 mm Al 6061 slab at 20 s under convective cooling.",
+  "materials": [
+    {
+      "name": "al6061",
+      "density_kg_m3": 2700.0,
+      "thermal": {
+        "conductivity_w_m_k": 167.0,
+        "specific_heat_j_kg_k": 896.0
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "slab",
+      "regions": [
+        "body"
+      ],
+      "material": "al6061",
+      "initial_temperature_k": 450.0
+    }
+  ],
+  "steps": [
+    {
+      "name": "cool",
+      "analysis": "transient_heat",
+      "duration_s": 20.0,
+      "time_step_s": 0.5,
+      "conditions": [
+        {
+          "region": "left",
+          "condition": "convection",
+          "film_coefficient_w_m2_k": 2000.0,
+          "ambient_temperature_k": 300.0
+        },
+        {
+          "region": "right",
+          "condition": "convection",
+          "film_coefficient_w_m2_k": 2000.0,
+          "ambient_temperature_k": 300.0
+        },
+        {
+          "region": "ymin",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "ymax",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "zmin",
+          "condition": "adiabatic"
+        },
+        {
+          "region": "zmax",
+          "condition": "adiabatic"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "centerline_temperature_at_20s",
+      "quantity": "temperature",
+      "point_m": [
+        0.04,
+        0.0,
+        0.0
+      ],
+      "time_s": 20.0,
+      "relative_accuracy": 0.01,
+      "expected": {
+        "value": 412.286462,
+        "relative_tolerance": 0.01,
+        "source": "Exact 1D Sturm-Liouville slab with Robin BC"
+      }
+    },
+    {
+      "name": "surface_temperature_at_20s",
+      "quantity": "temperature",
+      "region": "right",
+      "statistic": "mean",
+      "time_s": 20.0,
+      "relative_accuracy": 0.01,
+      "expected": {
+        "value": 389.968924,
+        "relative_tolerance": 0.01,
+        "source": "Exact 1D Sturm-Liouville slab with Robin BC"
+      }
+    }
+  ]
+}

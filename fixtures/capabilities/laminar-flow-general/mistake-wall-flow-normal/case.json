@@ -1,0 +1,69 @@
+{
+  "version": 3,
+  "intent": "Seeded mistake: a moving wall translates across the boundary faces",
+  "materials": [
+    {
+      "name": "model-fluid",
+      "density_kg_m3": 1000,
+      "fluid": {
+        "kinematic_viscosity_m2_s": 0.001
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "domain",
+      "regions": [
+        "fluid"
+      ],
+      "material": "model-fluid"
+    }
+  ],
+  "steps": [
+    {
+      "name": "run",
+      "analysis": "steady_flow",
+      "conditions": [
+        {
+          "region": "inner",
+          "moving_wall": {
+            "velocity_m_s": [
+              0.01,
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "region": "outer",
+          "condition": "no_slip_wall"
+        },
+        {
+          "region": "inlet",
+          "condition": "slip_wall"
+        },
+        {
+          "region": "outlet",
+          "condition": "slip_wall"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "radial-pressure",
+      "quantity": "pressure_drop",
+      "from": "outer",
+      "to": "inner",
+      "relative_accuracy": 0.1
+    }
+  ],
+  "engine": {
+    "open_foam": {
+      "iterations": 450,
+      "non_orthogonal_correctors": 1,
+      "pressure_relaxation": 0.3,
+      "velocity_relaxation": 0.7
+    }
+  }
+}

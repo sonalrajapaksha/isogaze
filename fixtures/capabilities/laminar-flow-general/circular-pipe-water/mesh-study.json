@@ -1,0 +1,20 @@
+{
+  "quantity": "outputs/pressure_drop/value",
+  "against": "reference",
+  "expected_order": 2.0,
+  "order_tolerance": 0.5,
+  "meshes": [
+    {
+      "mesh": "mesh-coarse.json",
+      "size": 0.002
+    },
+    {
+      "mesh": "mesh-medium.json",
+      "size": 0.001
+    },
+    {
+      "mesh": "mesh.json",
+      "size": 0.0005
+    }
+  ]
+}

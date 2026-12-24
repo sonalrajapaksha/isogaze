@@ -21,6 +21,14 @@ pub struct OutputValue {
 #[serde(tag = "analysis", rename_all = "snake_case")]
 pub enum AnalysisEvidence {
     Static(StaticEvidence),
+    Thermal(isogaze_verify::analysis::thermal::ThermalEvidence),
+    Flow {
+        patches: Vec<crate::Patch>,
+    },
+    NaturalConvection {
+        heat_imbalance: f64,
+        peak_velocity_components_m_s: [f64; 3],
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]

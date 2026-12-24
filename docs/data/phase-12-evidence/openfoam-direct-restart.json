@@ -1,0 +1,25 @@
+{
+  "engine": "OpenFOAM 2412",
+  "route": "direct pinned arm64 container",
+  "checkpoint_iteration": 300,
+  "final_iteration": 900,
+  "absolute_tolerance": 1e-07,
+  "relative_tolerance": 0.0001,
+  "fields": {
+    "p": {
+      "components": 2400,
+      "maximum_absolute_difference": 1.000000321264849e-13,
+      "maximum_fraction_of_predeclared_tolerance": 8.222167457097987e-07
+    },
+    "U": {
+      "components": 7200,
+      "maximum_absolute_difference": 9.999999960041972e-13,
+      "maximum_fraction_of_predeclared_tolerance": 4.23991918074713e-06
+    },
+    "phi": {
+      "components": 4676,
+      "maximum_absolute_difference": 1.0000000975124933e-19,
+      "maximum_fraction_of_predeclared_tolerance": 9.999999735975789e-13
+    }
+  }
+}

@@ -399,7 +399,9 @@ fn find_mesh(folder: &Path) -> Result<Option<PathBuf>, SolveError> {
 
 fn needs_mesher(mesh: &Path) -> Result<bool, SolveError> {
     Ok(mesh.extension().is_some_and(|kind| kind == "json")
-        && read_json::<serde_json::Value>(mesh)?.get("block").is_none())
+        && read_json::<serde_json::Value>(mesh)?
+            .get("geometry")
+            .is_some())
 }
 
 pub(crate) fn measure(solution: &Solution, quantity: &str) -> Option<f64> {

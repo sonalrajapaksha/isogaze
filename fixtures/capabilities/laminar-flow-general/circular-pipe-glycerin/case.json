@@ -1,0 +1,78 @@
+{
+  "version": 3,
+  "intent": "Find pressure drop and volume flow rate of viscous glycerin-water in a circular pipe.",
+  "materials": [
+    {
+      "name": "glycerin",
+      "density_kg_m3": 1200.0,
+      "fluid": {
+        "kinematic_viscosity_m2_s": 0.000125
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "fluid",
+      "regions": [
+        "fluid"
+      ],
+      "material": "glycerin"
+    }
+  ],
+  "steps": [
+    {
+      "name": "flow",
+      "analysis": "steady_flow",
+      "conditions": [
+        {
+          "region": "inlet",
+          "condition": "velocity_inlet",
+          "mean_velocity_m_s": 0.1,
+          "profile": "uniform"
+        },
+        {
+          "region": "outlet",
+          "condition": "pressure_outlet",
+          "gauge_pressure_pa": 0.0
+        },
+        {
+          "region": "wall",
+          "condition": "no_slip_wall"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "pressure_drop",
+      "quantity": "pressure_drop",
+      "from": "inlet",
+      "to": "outlet",
+      "relative_accuracy": 0.02,
+      "expected": {
+        "value": 150.0,
+        "relative_tolerance": 0.02,
+        "source": "Exact Hagen-Poiseuille"
+      }
+    },
+    {
+      "name": "volume_flow",
+      "quantity": "volume_flow",
+      "region": "outlet",
+      "relative_accuracy": 0.01,
+      "expected": {
+        "value": 0.000125664,
+        "relative_tolerance": 0.01,
+        "source": "Exact Hagen-Poiseuille"
+      }
+    }
+  ],
+  "engine": {
+    "open_foam": {
+      "iterations": 500,
+      "non_orthogonal_correctors": 0,
+      "pressure_relaxation": 0.3,
+      "velocity_relaxation": 0.7
+    }
+  }
+}

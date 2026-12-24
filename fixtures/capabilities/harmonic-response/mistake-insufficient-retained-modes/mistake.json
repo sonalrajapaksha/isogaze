@@ -1,4 +1,4 @@
 {
-  "mistake": "Modal superposition truncates retained modes below excitation frequency.",
-  "flagged_by": "fea.reference-comparison"
+  "mistake": "Modal superposition retains only 1 mode below excitation range, failing effective modal mass / static correction check.",
+  "flagged_by": "harmonic.modal-mass"
 }

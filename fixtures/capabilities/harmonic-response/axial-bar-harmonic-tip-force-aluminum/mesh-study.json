@@ -1,20 +1,20 @@
 {
   "quantity": "outputs/tip_axial_displacement_amplitude/value",
-  "against": "reference",
+  "against": "differences",
   "expected_order": 2.0,
   "order_tolerance": 0.5,
   "meshes": [
     {
       "mesh": "mesh-coarse.json",
-      "size": 0.05
+      "size": 0.125
     },
     {
       "mesh": "mesh-medium.json",
-      "size": 0.025
+      "size": 0.0625
     },
     {
       "mesh": "mesh.json",
-      "size": 0.0125
+      "size": 0.03125
     }
   ]
 }

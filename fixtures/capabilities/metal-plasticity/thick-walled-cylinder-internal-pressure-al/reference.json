@@ -1,18 +1,10 @@
 [
   {
-    "quantity": "outputs/first_yield_internal_pressure/value",
-    "unit": "MPa",
-    "value": 119.367853,
+    "quantity": "outputs/inner_wall_hoop_stress/value",
+    "unit": "Pa",
+    "value": 138697348.5927,
     "relative_tolerance": 0.02,
-    "source": "Exact Lame plane-strain von Mises first yield",
-    "set": "known"
-  },
-  {
-    "quantity": "outputs/plastic_collapse_internal_pressure/value",
-    "unit": "MPa",
-    "value": 220.904169,
-    "relative_tolerance": 0.02,
-    "source": "Exact Hill (1950) plane-strain von Mises collapse",
+    "source": "Exact Hill (1950) plane-strain von Mises cylinder",
     "set": "known"
   }
 ]

@@ -1,10 +1,10 @@
 [
   {
-    "quantity": "outputs/critical_buckling_load_mode_1/value",
-    "unit": "N",
-    "value": 4727.78788,
+    "quantity": "outputs/buckling_factor_mode_1/value",
+    "unit": "1",
+    "value": 4.727788,
     "relative_tolerance": 0.02,
-    "source": "Exact Euler clamped-pinned column (tan(kL)=kL)",
+    "source": "Exact Euler clamped-pinned column (P0=1000 N)",
     "set": "known"
   }
 ]

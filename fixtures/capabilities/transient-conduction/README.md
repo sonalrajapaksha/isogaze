@@ -4,9 +4,16 @@ Linear isotropic transient heat conduction ($\rho c_p \frac{\partial T}{\partial
 
 ## Declared valid range
 
-- **Physics:** Transient heat conduction with constant isotropic $k, \rho, c_p$ ($\alpha = k / (\rho c_p)$), uniform initial temperature, Dirichlet/Neumann/Robin boundary conditions.
-- **Fourier number:** $\text{Fo} = \alpha t / L^2 \in [0.005, 5.0]$.
-- **Biot number:** $\text{Bi} \in [10^{-4}, \infty)$.
+- **Physics:** Transient heat conduction with constant isotropic $k, \rho, c_p$ ($\alpha = k / (\rho c_p)$), uniform initial temperature, fixed-temperature, adiabatic, and convective boundary conditions.
+- **Materials:** Solids within $k \in [1.4, 385]\text{ W/(m·K)}$, $\rho \in [2300, 8960]\text{ kg/m}^3$, $c_p \in [385, 896]\text{ J/(kg·K)}$ (concrete, titanium, steel, aluminum, copper).
+- **Fourier and Biot numbers:** $\text{Fo} \in [0.02, 2.0]$, $\text{Bi} \in [0.001, \infty)$.
+
+## Not covered by these cases
+
+- **Shapes:** Solid cylinders (pending `solid_cylinder` mesh), solid spheres, hollow spheres, and multi-material assemblies.
+- **Loads & physics:** Time-varying boundary temperatures/fluxes, internal heat generation pulses, surface radiation, and phase change (Stefan problems).
+- **Materials:** Temperature-dependent $k(T)$ or $c_p(T)$ and anisotropic solids.
+- **Ranges:** Ultra-short thermal shock ($\text{Fo} < 0.02$) and long-time steady limits ($\text{Fo} > 2.0$).
 
 ## Mesh and time-step study specification
 
@@ -25,11 +32,11 @@ Refine spatial element size $h$ and time step $\Delta t$ across three levels ($h
 
 | Case | Shape | Material | Unit system | Quantities |
 | --- | --- | --- | --- | --- |
-| `lumped-capacitance-copper-sphere` | Small sphere | Copper | SI (m, W, K, s) | $T(300\text{ s})$, $T(900\text{ s})$ |
+| `lumped-capacitance-copper-cube` | Small cube | Copper | SI (m, W, K, s) | $T(300\text{ s})$, $T(900\text{ s})$ |
 | `slab-step-surface-temperature-steel` | Planar slab | Steel | SI (m, W, K, s) | Centerline $T(100\text{ s})$ |
 | `semi-infinite-concrete-wall-step` | Thick wall | Concrete | SI (m, W, K, s) | $T(0.05\text{ m}, 1800\text{ s})$, surface flux |
 | `slab-convective-cooling-aluminum` | Planar slab | Al 6061 | mm, W, K, s | Centerline & surface $T(20\text{ s})$ |
-| `solid-cylinder-step-surface-titanium` | Circular rod | Ti-6Al-4V | US customary -> SI | Centerline $T(60\text{ s})$ |
+| `slab-step-surface-titanium` | Planar slab | Ti-6Al-4V | US customary -> SI | Centerline $T(60\text{ s})$ |
 
 ## Declared kind
 

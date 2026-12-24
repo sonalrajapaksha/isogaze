@@ -8,7 +8,13 @@ export LC_ALL=C
 tar --no-same-owner -xf "$sources/OpenFOAM-v2412.tgz"
 cd OpenFOAM-v2412
 case $(uname -s) in
-    Darwin) compiler=Clang ;;
+    Darwin)
+        compiler=Clang
+        if [[ -e copying ]]; then
+            printf '%s\n' 'OpenFOAM requires a case-sensitive build directory. Point TMPDIR to a case-sensitive volume.'
+            exit 2
+        fi
+        ;;
     Linux) compiler=Gcc ;;
     *) printf '%s\n' 'OpenFOAM requires a Linux or macOS compiler for this recipe'; exit 2 ;;
 esac
@@ -17,11 +23,21 @@ source etc/bashrc "WM_COMPILER=$compiler" WM_MPLIB=dummy 'WM_COMPILE_CONTROL=~op
 set -e
 test "$WM_PROJECT_VERSION" = v2412
 export WM_NCOMPPROCS=$jobs
-wmake -build-info
-(cd wmake/src && make)
-wmakeLnIncludeAll -update src
-sed '/^wmake \$targetType atmosphericModels/q' src/Allwmake > src/IsogazeAllwmake
-bash -e src/IsogazeAllwmake -j "$jobs" > ../openfoam-libraries.log 2>&1
+if [[ -n ${ISOGAZE_OPENFOAM_ABI_BASE:-} ]]; then
+    test "$(uname -s)" = Linux
+    set +e
+    source "$ISOGAZE_OPENFOAM_ABI_BASE/etc/bashrc"
+    set -e
+    test "$WM_PROJECT_VERSION" = v2412
+    export FOAM_APPBIN="$PWD/isogaze-bin"
+    mkdir -p "$FOAM_APPBIN"
+else
+    wmake -build-info
+    (cd wmake/src && make)
+    wmakeLnIncludeAll -update src
+    sed '/^wmake \$targetType atmosphericModels/q' src/Allwmake > src/IsogazeAllwmake
+    bash -e src/IsogazeAllwmake -j "$jobs" > ../openfoam-libraries.log 2>&1
+fi
 apps=(
     solvers/incompressible/simpleFoam
     solvers/heatTransfer/buoyantBoussinesqSimpleFoam
@@ -37,17 +53,20 @@ for app in "${apps[@]}"; do
     cp "$FOAM_APPBIN/${app##*/}" "$output/bin/"
     "${FOAM_APPBIN}/${app##*/}" -help > "$output/${app##*/}.log" 2>&1
 done
-python3 - "$FOAM_LIBBIN" "$output/lib" <<'PY'
-from pathlib import Path
-import shutil
-import sys
-
-source, output = map(Path, sys.argv[1:])
-for path in source.rglob("*"):
-    if path.is_file() and path.suffix in (".so", ".dylib"):
-        destination = output / path.relative_to(source)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, destination)
-PY
+runtime_libraries() {
+    if [[ -n ${ISOGAZE_OPENFOAM_ABI_BASE:-} ]]; then
+        printf '%s\n' "$FOAM_LIBBIN/libfieldFunctionObjects.so"
+        ldd "$FOAM_LIBBIN/libfieldFunctionObjects.so" "$output/bin/"* |
+            awk -v root="$FOAM_LIBBIN/" 'index($3, root) == 1 { print $3 }' |
+            sort -u
+    else
+        find "$FOAM_LIBBIN" \( -name '*.so' -o -name '*.dylib' -o -name '*.so.*' \) -print
+    fi
+}
+while IFS= read -r library; do
+    name=${library#"$FOAM_LIBBIN/"}
+    mkdir -p "$output/lib/$(dirname "$name")"
+    cp -L "$library" "$output/lib/$name"
+done < <(runtime_libraries)
 cp -RL etc "$output/etc"
 cp COPYING "$output/licenses/OpenFOAM-GPL.txt"

@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "geometry": "volume.geo",
+  "solver": "open_foam",
+  "maximum_size_m": 0.0008333333333333334,
+  "boundaries": [
+    {
+      "name": "inlet",
+      "select": {
+        "by": "plane",
+        "axis": "x",
+        "at_m": 0
+      }
+    },
+    {
+      "name": "outlet",
+      "select": {
+        "by": "plane",
+        "axis": "x",
+        "at_m": 0.06
+      }
+    },
+    {
+      "name": "walls",
+      "select": {
+        "by": "remaining"
+      }
+    }
+  ],
+  "volumes": [
+    {
+      "name": "fluid",
+      "select": {
+        "by": "remaining"
+      }
+    }
+  ]
+}

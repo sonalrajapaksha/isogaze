@@ -1,0 +1,56 @@
+{
+  "version": 3,
+  "intent": "Seeded mistake: standalone harmonic step without frequency step must be refused.",
+  "materials": [
+    {
+      "name": "al",
+      "density_kg_m3": 2700.0,
+      "elastic": {
+        "young_modulus_pa": 68900000000.0,
+        "poisson_ratio": 0.33
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "bar",
+      "regions": [
+        "body"
+      ],
+      "material": "al"
+    }
+  ],
+  "steps": [
+    {
+      "name": "harm",
+      "analysis": "harmonic",
+      "from_hz": 500.0,
+      "to_hz": 1000.0,
+      "points": 11,
+      "damping_ratio": 0.02,
+      "conditions": [
+        {
+          "region": "tip",
+          "condition": "surface_force",
+          "force_n": [
+            1000.0,
+            0.0,
+            0.0
+          ]
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "a",
+      "step": "harm",
+      "quantity": "response_amplitude",
+      "region": "tip",
+      "statistic": "mean",
+      "component": "x",
+      "frequency_hz": 800.0,
+      "relative_accuracy": 0.02
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "capability": "linear-buckling",
+  "shape": "rectangular_prism",
+  "dimensions": {
+    "length_m": 1.5,
+    "width_m": 0.03,
+    "height_m": 0.015
+  },
+  "material": {
+    "name": "Structural steel",
+    "young_modulus_pa": 210000000000.0,
+    "poisson_ratio": 0.3
+  },
+  "kind": {
+    "equations": "linear-eigenvalue-buckling",
+    "step_type": "buckle",
+    "element_family": "C3D20"
+  }
+}

@@ -1,0 +1,67 @@
+{
+  "version": 3,
+  "intent": "Compare fully developed laminar pressure loss in a rectangular duct of aspect ratio 1.",
+  "materials": [
+    {
+      "name": "model-fluid",
+      "density_kg_m3": 800,
+      "fluid": {
+        "kinematic_viscosity_m2_s": 1e-05
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "domain",
+      "regions": [
+        "fluid"
+      ],
+      "material": "model-fluid"
+    }
+  ],
+  "steps": [
+    {
+      "name": "run",
+      "analysis": "steady_flow",
+      "conditions": [
+        {
+          "region": "inlet",
+          "condition": "velocity_inlet",
+          "mean_velocity_m_s": 0.005,
+          "profile": "fully_developed"
+        },
+        {
+          "region": "outlet",
+          "condition": "pressure_outlet",
+          "gauge_pressure_pa": 0
+        },
+        {
+          "region": "walls",
+          "condition": "no_slip_wall"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "pressure-loss",
+      "quantity": "pressure_drop",
+      "from": "inlet",
+      "to": "outlet",
+      "relative_accuracy": 0.03,
+      "expected": {
+        "value": 0.6828996903901305,
+        "relative_tolerance": 0.03,
+        "source": "Exact no-slip rectangular Poiseuille solution from the separation-of-variables series."
+      }
+    }
+  ],
+  "engine": {
+    "open_foam": {
+      "iterations": 1000,
+      "non_orthogonal_correctors": 1,
+      "pressure_relaxation": 0.3,
+      "velocity_relaxation": 0.7
+    }
+  }
+}

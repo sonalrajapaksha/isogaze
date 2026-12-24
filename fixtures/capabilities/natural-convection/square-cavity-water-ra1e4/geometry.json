@@ -1,0 +1,19 @@
+{
+  "capability": "natural-convection",
+  "shape": "square_cavity_2d",
+  "dimensions": {
+    "side_m": 0.01
+  },
+  "fluid": {
+    "name": "Water",
+    "prandtl": 7.0
+  },
+  "dimensionless_parameters": {
+    "rayleigh": 10000.0
+  },
+  "kind": {
+    "equations": "steady-laminar-boussinesq-natural-convection",
+    "step_type": "steady-buoyant-flow",
+    "element_family": "fv-hexahedra-2nd-order"
+  }
+}

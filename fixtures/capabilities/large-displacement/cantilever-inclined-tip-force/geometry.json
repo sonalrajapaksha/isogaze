@@ -1,36 +1,16 @@
 {
   "capability": "large-displacement",
+  "set": "known",
   "shape": "slender_strip",
-  "units": {
-    "length": "in",
-    "stress": "Pa",
-    "force": "N"
-  },
   "dimensions": {
-    "length_in": 20.0,
-    "width_in": 0.5,
-    "height_in": 0.1
+    "length_m": 0.508,
+    "width_m": 0.0127,
+    "height_m": 0.00254
   },
   "material": {
     "name": "Copper C11000",
     "young_modulus_pa": 117000000000.0,
     "poisson_ratio": 0.34
-  },
-  "loads": [
-    {
-      "region": "x_max",
-      "type": "inclined_dead_tip_force_n",
-      "magnitude_n": 15.725775,
-      "inclination_deg": 45.0
-    }
-  ],
-  "mesh_study": {
-    "axial_divisions": [
-      20,
-      40,
-      80
-    ],
-    "expected_order": 2
   },
   "kind": {
     "equations": "nonlinear-static-elasticity-nlgeom",

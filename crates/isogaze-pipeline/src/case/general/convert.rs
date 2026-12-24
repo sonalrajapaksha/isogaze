@@ -407,6 +407,19 @@ fn external_flow(case: &FlowCase) -> GeneralCase {
                     ConditionKind::PressureOutlet { gauge_pressure_pa }
                 }
                 FlowCondition::NoSlipWall => ConditionKind::NoSlipWall,
+                FlowCondition::SlipWall => ConditionKind::SlipWall,
+                FlowCondition::MovingWall { velocity_m_s } => {
+                    ConditionKind::MovingWall { velocity_m_s }
+                }
+                FlowCondition::RotatingWall {
+                    origin_m,
+                    axis,
+                    rad_s,
+                } => ConditionKind::RotatingWall {
+                    origin_m,
+                    axis,
+                    rad_s,
+                },
             };
             on(&boundary.region, kind)
         })
@@ -490,24 +503,27 @@ impl GeneralCase {
                         FlowCondition::PressureOutlet { gauge_pressure_pa }
                     }
                     ConditionKind::NoSlipWall => FlowCondition::NoSlipWall,
+                    ConditionKind::SlipWall => FlowCondition::SlipWall,
+                    ConditionKind::MovingWall { velocity_m_s } => {
+                        FlowCondition::MovingWall { velocity_m_s }
+                    }
+                    ConditionKind::RotatingWall {
+                        origin_m,
+                        axis,
+                        rad_s,
+                    } => FlowCondition::RotatingWall {
+                        origin_m,
+                        axis,
+                        rad_s,
+                    },
                     other => {
                         return Err(CaseError::UnsupportedAnalysis(format!(
-                            "the condition {} in a duct flow",
+                            "the condition {} in steady laminar flow",
                             other.name()
                         )));
                     }
                 },
             });
-        }
-        let openings = |wanted: fn(&FlowCondition) -> bool| {
-            boundaries.iter().filter(|b| wanted(&b.condition)).count()
-        };
-        if openings(|c| matches!(c, FlowCondition::VelocityInlet { .. })) != 1
-            || openings(|c| matches!(c, FlowCondition::PressureOutlet { .. })) != 1
-        {
-            return Err(CaseError::UnsupportedAnalysis(
-                "a flow with several inlets or outlets".into(),
-            ));
         }
         let settings = self.engine.open_foam.unwrap_or(OpenFoamSettings {
             iterations: 1000,
@@ -548,6 +564,7 @@ impl GeneralCase {
                     boundary.region.as_str() == "outlet" && gauge_pressure_pa == 0.
                 }
                 FlowCondition::NoSlipWall => boundary.region.as_str() == "wall",
+                _ => false,
             });
         if !has_wedge_settings || !is_plain {
             return Err(CaseError::UnsupportedAnalysis(

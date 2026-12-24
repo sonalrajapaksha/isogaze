@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "outputs/tip_transverse_amplitude/value",
+    "unit": "m",
+    "value": 0.007142471,
+    "relative_tolerance": 0.03,
+    "source": "Exact Euler-Bernoulli cantilever fundamental modal response",
+    "set": "known"
+  }
+]

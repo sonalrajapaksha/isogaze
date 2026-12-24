@@ -17,6 +17,7 @@ const SQUARE_DUCT_GRADIENT: f64 = 28.454;
 const DEVELOPED: std::ops::Range<f64> = 0.7..0.95;
 const LIMITS: SolveLimits = SolveLimits {
     wall_time: Duration::from_secs(1200),
+    ..SolveLimits::DEFAULT
 };
 
 type Vector = [f64; 3];
