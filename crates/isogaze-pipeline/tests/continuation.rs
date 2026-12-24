@@ -12,6 +12,18 @@ const RELATIVE_TOLERANCE: f64 = 1e-4;
 const ABSOLUTE_TOLERANCE: f64 = 1e-7;
 
 #[test]
+fn infeasible_memory_grant_reports_the_host_limit() {
+    let limits = SolveGrant {
+        memory_bytes: NonZeroU64::MAX,
+        ..SolveGrant::default()
+    }
+    .limits(WallTime::DEFAULT);
+    let root = tempfile::tempdir().unwrap();
+    let error = limits.validate_host(root.path()).unwrap_err();
+    assert!(matches!(&error, SolveError::Budget(reason) if reason.contains("memory") && reason.contains("host")));
+}
+
+#[test]
 fn openfoam_continues_at_larger_limits() {
     let token = CancellationToken::default();
     let docker = match Docker::local().and_then(|docker| {
