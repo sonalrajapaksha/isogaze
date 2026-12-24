@@ -476,17 +476,23 @@ def apply(model, proposed, decisions, allowed):
         if change["state"] != "accepted":
             continue
         body = bodies[change["bodies"][0]]
+        joined = set()
         first = measures(body)
         baseline = before.setdefault(body.id, list(first))
         if change["kind"] == "remove_duplicate_face":
             baseline[1] -= sum(area(body.faces[name])[0] for name in change["faces"])
-        make(model, body, change, allowed)
+        if not targets(change).isdisjoint({**body.faces, **body.edges}):
+            present = Topology(body)
+            joined = set(make(model, body, change, allowed))
+            joined -= set().union(*(targets(item) for item in proposed))
+            check_consent(body, present, change, proposed, joined)
         last = measures(body)
         change["effect"] = {
             "volume_before_m3": first[0] and first[0] * METRES**3,
             "volume_after_m3": last[0] and last[0] * METRES**3,
             "area_before_m2": first[1] * METRES**2,
             "area_after_m2": last[1] * METRES**2,
+            "joined_faces": sorted(joined),
         }
         for index, name in enumerate(("volume", "area")):
             start = baseline[index]
@@ -499,6 +505,28 @@ def apply(model, proposed, decisions, allowed):
                     f"more than the declared {allowed[name]:.3%}. Nothing was changed"
                 )
     return proposed
+
+
+def targets(change):
+    return set(change["edges" if change["kind"] == "remove_small_edge" else "faces"])
+
+
+def check_consent(body, before, change, proposed, joined):
+    accepted = set().union(*(targets(item) for item in proposed if item["state"] == "accepted"))
+    faces = before.edges.keys() - body.faces.keys()
+    around = {edge for face in faces for edge in before.edges[face]}
+    small = set().union(
+        *(item["edges"] for item in proposed if item["kind"] == "remove_small_edge")
+    )
+    edges = (before.faces.keys() & small) - body.edges.keys() - around
+    extra = sorted((faces | edges) - accepted - joined)
+    if extra:
+        others = [item["id"] for item in proposed if not targets(item).isdisjoint(extra)]
+        advice = f"Accept {', '.join(others)} too, or refuse" if others else "Refuse"
+        refuse(
+            f"{change['id']} also removes {', '.join(extra[:10])}, which nobody accepted. "
+            f"{advice} {change['id']}"
+        )
 
 
 def check_written(model, path):
@@ -519,9 +547,8 @@ def measures(body):
 
 def make(model, body, change, allowed):
     kind = change["kind"]
-    names = [*change["faces"], *change["edges"]]
     listed = {**body.faces, **body.edges}
-    if kind != "close_gap" and any(name not in listed for name in names):
+    if kind != "close_gap" and any(name not in listed for name in targets(change)):
         refuse(f"an earlier accepted change already removed what {change['id']} needs")
     if kind == "close_gap":
         shape, follow = sew(body.shape, allowed["gap_m"])
@@ -542,11 +569,10 @@ def make(model, body, change, allowed):
     if solids and not BRepCheck_Analyzer(result).IsValid():
         refuse(f"{change['id']} would leave an invalid shape")
     if set(change["faces"]) and kind not in ("close_gap", "remove_small_edge"):
-        left = {hash(face) for face in faces_of(result)}
-        if any(hash(body.faces[name]) in left for name in change["faces"]):
+        if len(list(faces_of(result))) > len(body.faces) - len(change["faces"]):
             refuse(f"OpenCASCADE did not remove all faces of {change['id']}")
     body.solid = bool(solids)
-    model.replace(body, result, follow)
+    return model.replace(body, result, follow)
 
 
 def defeature(body, names):
@@ -556,7 +582,8 @@ def defeature(body, names):
         tool.AddFaceToRemove(body.faces[name])
     tool.SetToFillHistory(True)
     tool.Build()
-    if not tool.IsDone():
+    left = {hash(face) for face in faces_of(tool.Shape())} if tool.IsDone() else set()
+    if not left or any(hash(body.faces[name]) in left for name in names):
         return None, None
 
     def follow(shape):

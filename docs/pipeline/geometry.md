@@ -94,10 +94,15 @@ A change is `proposed` until someone decides. `GeometryJob::apply` takes the rev
 
 Accepted changes are made in the order of the list. Each one records the volume and area before and after it. The total for a body must stay within `maximum_volume_change` and `maximum_area_change`, which are 1% unless the caller sets them. Beyond that, the whole job is refused and nothing is returned. The area of a duplicate face does not count as a change, because it was counted twice before.
 
+Some methods of the kernel work on the whole body and take away more than they were asked to. The service compares the faces and small edges before and after each change. When something else is gone, or when another proposed change was made without a decision, the job is refused. The message names what is gone and the changes to accept together. An accepted change that an earlier accepted change already made has the same volume and area before and after.
+
+A repair can also join a face with its neighbour. The surface stays, but one of the two ids ends. `joined_faces` in the effect of the change lists these ids, so check the regions that use them.
+
 A job is also refused when the kernel cannot make a change, when a change breaks a solid into pieces, or when the result is not valid. After a change, the service reads the written STEP file again and refuses it when its volume or area differs from the document.
 
 ## Limits
 
+- One change that the kernel cannot make stops the whole job, and slivers on real parts often share a method that takes away a neighbour. Accept such changes one by one, or keep the original shape.
 - A file that does not name its length unit is refused. Some files from the 1990s have none. Save them again in a CAD program with a unit.
 - OpenCASCADE corrects small faults while it reads a file, such as edges that miss their surface by less than the declared accuracy. The document gives the resulting tolerance but does not list these corrections one by one.
 - A wrong unit is found only when the size is unlikely or when the file states its volume or area. A part of 100 inches that is declared as 100 mm looks normal.
@@ -119,4 +124,5 @@ A job is also refused when the kernel cannot make a change, when a change breaks
 | `faults/open_shell`, `wrong_unit`, `self_intersection`, `size_lie`, `twice` | The fault is named and no change is proposed |
 | `faults/cut_off` | A damaged file is refused |
 | Sources in the tests | Parts, regions and a repeated build with the same bytes. Eight hostile or wrong sources are refused, one that never ends and one that fills the memory among them |
+| `faults/two_slivers` | Accepting one of the two slivers is refused, because the kernel removes both. Accepting both gives the exact volume |
 | `faults/gap`, `duplicate`, `sliver`, `small_edge`, `features` | The accepted repair gives the volume calculated by hand. The kernel closes the gap of 0.03 mm in part, which leaves 0.1% |
