@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "block": {
+    "origin_m": [
+      0,
+      0,
+      0
+    ],
+    "size_m": [
+      0.5,
+      0.015,
+      0.008
+    ],
+    "divisions": [
+      4,
+      1
+    ],
+    "layers": [
+      {
+        "name": "beam",
+        "divisions": 1
+      }
+    ],
+    "element": "hexahedron20",
+    "faces": {
+      "x_min": "root"
+    }
+  }
+}

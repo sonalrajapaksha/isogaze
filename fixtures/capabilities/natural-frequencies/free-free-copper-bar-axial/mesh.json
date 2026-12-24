@@ -1,34 +1,19 @@
 {
   "version": 1,
-  "block": {
-    "origin_m": [
-      0.0,
-      0.0,
-      0.0
-    ],
-    "size_m": [
-      0.381,
-      0.02,
-      0.02
-    ],
-    "divisions": [
-      20,
-      2
-    ],
+  "solid_cylinder": {
+    "radius_m": 0.009525,
+    "length_m": 0.381,
+    "core_divisions": 2,
+    "rim_divisions": 1,
     "layers": [
       {
-        "name": "body",
-        "divisions": 2
+        "name": "rod",
+        "divisions": 30
       }
     ],
     "element": "hexahedron20",
     "faces": {
-      "x_min": "root",
-      "x_max": "tip",
-      "y_min": "ymin",
-      "y_max": "ymax",
-      "z_min": "zmin",
-      "z_max": "zmax"
+      "side": "side"
     }
   }
 }

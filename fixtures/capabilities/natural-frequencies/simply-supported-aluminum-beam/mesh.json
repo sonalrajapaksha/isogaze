@@ -2,9 +2,9 @@
   "version": 1,
   "block": {
     "origin_m": [
-      0.0,
-      0.0,
-      0.0
+      0,
+      0,
+      0
     ],
     "size_m": [
       0.8,
@@ -12,19 +12,19 @@
       0.01
     ],
     "divisions": [
-      20,
-      2
+      40,
+      8
     ],
     "layers": [
       {
-        "name": "body",
-        "divisions": 2
+        "name": "beam",
+        "divisions": 4
       }
     ],
     "element": "hexahedron20",
     "faces": {
-      "x_min": "end_a",
-      "x_max": "end_b"
+      "x_min": "start",
+      "x_max": "end"
     }
   }
 }

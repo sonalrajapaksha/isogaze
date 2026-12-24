@@ -112,11 +112,21 @@ impl SolidModel {
     pub(crate) fn nodal_forces(&self, step: &Step) -> BTreeMap<usize, Vector> {
         let mut forces: BTreeMap<usize, Vector> = BTreeMap::new();
         for (surface, condition) in self.on_surfaces(step) {
-            if let ConditionKind::SurfaceForce { force_n } = condition.kind {
-                for (&node, &share) in &surface.measure.node_share {
-                    let total = forces.entry(node).or_default();
-                    *total = add(*total, scale(force_n, share));
+            let spread: BTreeMap<usize, Vector> = match condition.kind {
+                ConditionKind::SurfaceForce { force_n } => surface
+                    .measure
+                    .node_share
+                    .iter()
+                    .map(|(&node, &share)| (node, scale(force_n, share)))
+                    .collect(),
+                ConditionKind::Moment { vector_n_m } => {
+                    surface.measure.moment_forces(&self.mesh.points, vector_n_m)
                 }
+                _ => continue,
+            };
+            for (node, force) in spread {
+                let total = forces.entry(node).or_default();
+                *total = add(*total, force);
             }
         }
         forces
@@ -153,6 +163,10 @@ impl SolidModel {
         self.on_surfaces(step)
             .map(|(surface, condition)| match condition.kind {
                 ConditionKind::SurfaceForce { force_n } => norm(force_n),
+                ConditionKind::Moment { vector_n_m } => {
+                    let forces = surface.measure.moment_forces(&self.mesh.points, vector_n_m);
+                    0.5 * forces.values().map(|&force| norm(force)).sum::<f64>()
+                }
                 ConditionKind::Pressure { pressure_pa } => {
                     norm(scale(surface.measure.outward_area, pressure_pa))
                 }
@@ -166,6 +180,51 @@ impl SolidModel {
                 _ => 0.,
             })
             .fold(0., f64::max)
+    }
+
+    pub(crate) fn element_masses(&self) -> Vec<f64> {
+        let mut masses = self.mesh.element_volumes();
+        for body in &self.bodies {
+            let density = body.material.density_kg_m3.unwrap_or(f64::NAN);
+            for &element in &body.elements {
+                masses[element] *= density;
+            }
+        }
+        masses
+    }
+
+    pub(crate) fn volume_above_strength(&self, stress_pa: impl Fn(usize) -> f64) -> Option<f64> {
+        let volumes = self.mesh.element_volumes();
+        let elements: Vec<_> = self.mesh.elements.iter().collect();
+        let mut above = 0.;
+        let mut compared = 0.;
+        for body in &self.bodies {
+            let Some(strength) = body.material.origin.as_ref().and_then(|o| o.strength_pa) else {
+                continue;
+            };
+            for &element in &body.elements {
+                let nodes = elements[element];
+                let mean =
+                    nodes.iter().map(|&node| stress_pa(node)).sum::<f64>() / nodes.len() as f64;
+                compared += volumes[element];
+                if mean.is_nan() || mean > strength {
+                    above += volumes[element];
+                }
+            }
+        }
+        (compared > 0.).then(|| above / compared)
+    }
+
+    pub(crate) fn wave_crossing_hz(&self) -> f64 {
+        let slowest = self
+            .bodies
+            .iter()
+            .filter_map(|body| {
+                let law = body.material.elastic?;
+                Some((law.young_modulus_pa / body.material.density_kg_m3?).sqrt())
+            })
+            .fold(f64::INFINITY, f64::min);
+        slowest / self.extent_m()
     }
 
     pub(crate) fn extent_m(&self) -> f64 {

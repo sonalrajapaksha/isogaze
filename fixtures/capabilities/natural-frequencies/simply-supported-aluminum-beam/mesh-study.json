@@ -1,20 +1,20 @@
 {
-  "quantity": "outputs/axial_natural_frequency_mode_1/value",
-  "against": "reference",
-  "expected_order": 2.0,
+  "quantity": "outputs/bending_natural_frequency_mode_1/value",
+  "against": "differences",
+  "expected_order": 4.0,
   "order_tolerance": 0.5,
   "meshes": [
     {
       "mesh": "mesh-coarse.json",
-      "size": 0.15
+      "size": 0.01
     },
     {
       "mesh": "mesh-medium.json",
-      "size": 0.075
+      "size": 0.005
     },
     {
       "mesh": "mesh.json",
-      "size": 0.0375
+      "size": 0.0025
     }
   ]
 }

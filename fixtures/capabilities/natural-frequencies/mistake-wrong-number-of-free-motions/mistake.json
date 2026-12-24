@@ -1,0 +1,4 @@
+{
+  "mistake": "The case declares three free motions, but the shaft has no support and six free motions.",
+  "flagged_by": "frequency.rigid-body-modes"
+}

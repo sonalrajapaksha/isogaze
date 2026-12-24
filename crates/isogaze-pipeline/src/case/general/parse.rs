@@ -371,6 +371,13 @@ fn analysis(fields: &mut Fields) -> Result<Analysis, CaseError> {
                     points: fields.required("points")?.integer(2, 1000)?,
                     damping_ratio: fields.required("damping_ratio")?.within(1e-5, 0.5)?,
                     damping_source: optional(fields, "damping_source", sentence)?,
+                    base_acceleration: optional(fields, "base_acceleration", |value| {
+                        object(value, |fields| {
+                            Ok(BaseAcceleration {
+                                vector_m_s2: nonzero_vector(fields.required("vector_m_s2")?, 1e9)?,
+                            })
+                        })
+                    })?,
                 }
             }
             AnalysisName::SteadyHeat => Analysis::SteadyHeat,
@@ -416,6 +423,7 @@ enum ConditionName {
     Fixed,
     Displacement,
     SurfaceForce,
+    Moment,
     Pressure,
     Free,
     UniformTemperature,
@@ -498,6 +506,7 @@ fn condition_kind(fields: &mut Fields) -> Result<ConditionKind, CaseError> {
             ("fixed", ConditionName::Fixed),
             ("displacement", ConditionName::Displacement),
             ("surface_force", ConditionName::SurfaceForce),
+            ("moment", ConditionName::Moment),
             ("pressure", ConditionName::Pressure),
             ("free", ConditionName::Free),
             ("uniform_temperature", ConditionName::UniformTemperature),
@@ -521,6 +530,9 @@ fn condition_kind(fields: &mut Fields) -> Result<ConditionKind, CaseError> {
             },
             ConditionName::SurfaceForce => ConditionKind::SurfaceForce {
                 force_n: nonzero_vector(fields.required("force_n")?, 1e12)?,
+            },
+            ConditionName::Moment => ConditionKind::Moment {
+                vector_n_m: nonzero_vector(fields.required("vector_n_m")?, 1e12)?,
             },
             ConditionName::Pressure => ConditionKind::Pressure {
                 pressure_pa: fields.required("pressure_pa")?.within(-1e12, 1e12)?,

@@ -5,6 +5,7 @@ use crate::{
     geometry::Vector,
     mesh_budget::invalid,
     solid::Elements,
+    solid_cylinder::SolidCylinder,
     solid_mesh::{SolidMesh, SolidSurface, side_nodes},
 };
 use isogaze_core::project::sha256_bytes;
@@ -16,7 +17,7 @@ use std::{
 
 const MESH_VERSION: u32 = 1;
 const LARGEST_NODES: u64 = 2_000_000;
-const HEXAHEDRON_LATTICE: [[usize; 3]; 20] = [
+pub(crate) const HEXAHEDRON_LATTICE: [[usize; 3]; 20] = [
     [0, 0, 0],
     [2, 0, 0],
     [2, 2, 0],
@@ -48,6 +49,8 @@ pub struct BuiltMesh {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cylinder_sector: Option<CylinderSector>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solid_cylinder: Option<SolidCylinder>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hollow_sphere: Option<HollowSphere>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pipe_wedge: Option<PipeWedge>,
@@ -64,6 +67,24 @@ pub struct Block {
     pub layers: Vec<Layer>,
     pub element: HexahedronOrder,
     pub faces: BTreeMap<BlockFace, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<BlockLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlockLine {
+    pub name: String,
+    pub along: LineAxis,
+    pub at: [f64; 2],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LineAxis {
+    X,
+    Y,
+    Z,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -183,6 +204,7 @@ impl BuiltMesh {
             version: MESH_VERSION,
             block: Some(block),
             cylinder_sector: None,
+            solid_cylinder: None,
             hollow_sphere: None,
             annulus: None,
             pipe_wedge: None,
@@ -194,6 +216,7 @@ impl BuiltMesh {
             version: MESH_VERSION,
             block: None,
             cylinder_sector: None,
+            solid_cylinder: None,
             hollow_sphere: None,
             annulus: None,
             pipe_wedge: Some(pipe),
@@ -211,12 +234,13 @@ impl BuiltMesh {
         };
         let count = usize::from(self.block.is_some())
             + usize::from(self.cylinder_sector.is_some())
+            + usize::from(self.solid_cylinder.is_some())
             + usize::from(self.hollow_sphere.is_some())
             + usize::from(self.pipe_wedge.is_some())
             + usize::from(self.annulus.is_some());
         if count != 1 {
             return Err(
-                "a built mesh needs exactly one of block, cylinder_sector, hollow_sphere, pipe_wedge and annulus"
+                "a built mesh needs exactly one of block, cylinder_sector, solid_cylinder, hollow_sphere, pipe_wedge and annulus"
                     .into(),
             );
         }
@@ -266,11 +290,11 @@ impl BuiltMesh {
             }
             return Ok(());
         }
-        let sound = match (&self.block, &self.cylinder_sector) {
-            (Some(block), None) => {
+        let sound = match (&self.block, &self.cylinder_sector, &self.solid_cylinder) {
+            (Some(block), _, _) => {
                 positive(&block.size_m) && block.origin_m.iter().all(|value| value.abs() <= 1e6)
             }
-            (None, Some(sector)) => {
+            (_, Some(sector), _) => {
                 positive(&[
                     sector.inner_radius_m,
                     sector.outer_radius_m,
@@ -278,22 +302,27 @@ impl BuiltMesh {
                 ]) && sector.outer_radius_m > sector.inner_radius_m
                     && (1. ..=180.).contains(&sector.angle_deg)
             }
+            (_, _, Some(cylinder)) => positive(&[cylinder.radius_m, cylinder.length_m]),
             _ => unreachable!(),
         };
         if !sound {
             return Err("the size of the shape is outside the supported range".into());
         }
-        let lattice = self.lattice().expect("a solid shape has a lattice");
-        let nodes: u64 = lattice
-            .divisions
-            .iter()
-            .map(|&count| u64::from(count) + 1)
-            .try_fold(1, u64::checked_mul)
-            .unwrap_or(u64::MAX);
-        if lattice.divisions.contains(&0)
-            || lattice.layers.iter().any(|layer| layer.divisions == 0)
-            || nodes.saturating_mul(4) > LARGEST_NODES
-        {
+        let (nodes, is_divided) = if let Some(cylinder) = &self.solid_cylinder {
+            (cylinder.node_bound(), cylinder.has_divisions())
+        } else {
+            let lattice = self.lattice().expect("a solid shape has a lattice");
+            let corners: u64 = lattice
+                .divisions
+                .iter()
+                .map(|&count| u64::from(count) + 1)
+                .try_fold(1, u64::checked_mul)
+                .unwrap_or(u64::MAX);
+            let is_divided = !lattice.divisions.contains(&0)
+                && lattice.layers.iter().all(|layer| layer.divisions > 0);
+            (corners.saturating_mul(4), is_divided)
+        };
+        if !is_divided || nodes > LARGEST_NODES {
             return Err(format!(
                 "the divisions must be at least 1 and give at most {LARGEST_NODES} nodes"
             ));
@@ -379,6 +408,9 @@ impl BuiltMesh {
     }
 
     pub(crate) fn solid(&self, sha256: String) -> Result<SolidMesh, CaseError> {
+        if let Some(cylinder) = &self.solid_cylinder {
+            return cylinder.solid(sha256);
+        }
         if let Some(sphere) = &self.hollow_sphere {
             return build_hollow_sphere(sphere, sha256);
         }
@@ -472,6 +504,43 @@ impl BuiltMesh {
                 })
             })
             .collect::<Result<_, CaseError>>()?;
+        let mut surfaces: Vec<SolidSurface> = surfaces;
+        for line in self.block.iter().flat_map(|block| &block.lines) {
+            let (axis, others) = match line.along {
+                LineAxis::X => (0, [1, 2]),
+                LineAxis::Y => (1, [0, 2]),
+                LineAxis::Z => (2, [0, 1]),
+            };
+            let steps = [nx, ny, nz];
+            let mut at = [0; 3];
+            for (other, fraction) in others.into_iter().zip(line.at) {
+                let step = fraction * steps[other] as f64;
+                if !(0. ..=1.).contains(&fraction) || (step - step.round()).abs() > 1e-6 {
+                    return Err(CaseError::MeshLine {
+                        line: line.name.clone(),
+                    });
+                }
+                at[other] = step.round() as usize;
+            }
+            let mut nodes = Vec::new();
+            for step in 0..=steps[axis] {
+                at[axis] = step;
+                if is_node(at) {
+                    nodes.push(number[slot(at)]);
+                }
+            }
+            let corners = steps[axis] / 2 + 1;
+            if nodes.len() < corners || (nodes.len() != corners && nodes.len() != 2 * corners - 1) {
+                return Err(CaseError::MeshLine {
+                    line: line.name.clone(),
+                });
+            }
+            surfaces.push(SolidSurface {
+                name: RegionName::new("lines", &line.name)?,
+                sides: Vec::new(),
+                measure: SurfaceMeasure::of_line(&points, &nodes, nodes.len() != corners),
+            });
+        }
         Ok(SolidMesh {
             points,
             elements,
@@ -714,6 +783,7 @@ mod tests {
             version: MESH_VERSION,
             block: None,
             cylinder_sector: None,
+            solid_cylinder: None,
             hollow_sphere: Some(HollowSphere {
                 inner_radius_m: inner,
                 outer_radius_m: outer,
@@ -769,5 +839,48 @@ mod tests {
         assert!((area("sym_x") / exact_sym - 1.).abs() < 0.015);
         assert!((area("sym_y") / exact_sym - 1.).abs() < 0.015);
         assert!((area("sym_z") / exact_sym - 1.).abs() < 0.015);
+    }
+
+    fn beam_with_line(at: [f64; 2]) -> Result<SolidMesh, CaseError> {
+        BuiltMesh::of_block(Block {
+            origin_m: [0.; 3],
+            size_m: [1., 0.2, 0.1],
+            divisions: [4, 2],
+            layers: vec![Layer {
+                name: "beam".into(),
+                divisions: 2,
+            }],
+            element: HexahedronOrder::Hexahedron20,
+            faces: BTreeMap::new(),
+            lines: vec![BlockLine {
+                name: "middle".into(),
+                along: LineAxis::Y,
+                at,
+            }],
+        })
+        .solid(String::new())
+    }
+
+    #[test]
+    fn a_line_spreads_a_force_over_its_nodes_and_must_follow_the_mesh() {
+        let mesh = beam_with_line([0.5, 0.5]).unwrap();
+        let line = &mesh.surfaces[0].measure;
+        let shares: Vec<f64> = line.node_share.values().copied().collect();
+        let exact = [1. / 12., 4. / 12., 2. / 12., 4. / 12., 1. / 12.];
+        assert_eq!(shares.len(), exact.len());
+        for (found, exact) in shares.iter().zip(exact) {
+            assert!((found - exact).abs() < 1e-12);
+        }
+        for (found, exact) in line.centroid.iter().zip([0.5, 0.1, 0.05]) {
+            assert!((found - exact).abs() < 1e-12);
+        }
+        assert!(matches!(
+            beam_with_line([0.51, 0.5]),
+            Err(CaseError::MeshLine { .. })
+        ));
+        assert!(matches!(
+            beam_with_line([0.125, 0.25]),
+            Err(CaseError::MeshLine { .. })
+        ));
     }
 }

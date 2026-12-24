@@ -18,7 +18,7 @@ The release Phase 04 probes ran ten trials each with two additional CPU burners,
 | [Worker tree cleanup](b09_tree_cleanup.csv) | 303.525 ms | 6,160,384 bytes |
 | [Precancelled sparse read](cancel.csv) | 0.003 ms | 6,160,384 bytes |
 
-The dormant read numbers measure a token that was already cancelled. Interactive acknowledgement needs a separate UI timing measurement.
+The dormant read numbers measure a token that was already cancelled. The desktop timing harness initially failed to locate the unbundled probe window. A bundled probe with updated coordinates captured an active read, but the harness failed to separate the prior and active states used for timing. No desktop acknowledgement latency was measured in these attempts. [Desktop timing attempts](b09-native-ack-attempts.json)
 
 The active-reader probe cancelled a 192 MiB file after at least one quarter of the read, preserved the prior result and closed its file in all ten trials. Its request-to-return p95 was 1.132 ms, and peak RSS was 60,178,432 bytes. [Active read cancellation](read_cancel_active.csv)
 
