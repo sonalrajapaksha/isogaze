@@ -266,6 +266,22 @@ impl DesktopApp {
     }
 
     pub(super) fn save_picture(&mut self, theme: egui::Theme) -> Result<(), String> {
+        match self.picture_work.state() {
+            Some(super::picture_work::PictureState::Preparing { .. }) => {
+                return Err(
+                    "The full picture is still being prepared. Wait for it before saving".into(),
+                );
+            }
+            Some(
+                super::picture_work::PictureState::Stopped
+                | super::picture_work::PictureState::Failed(_),
+            ) => {
+                return Err(
+                    "The full picture was not prepared. Refresh the view before saving".into(),
+                );
+            }
+            _ => {}
+        }
         let snapshot = self
             .render_snapshot
             .clone()
@@ -681,6 +697,35 @@ mod tests {
         wait_desktop_idle(&mut app, 30);
         assert!(app.picture_export.message.as_ref().unwrap().1);
         assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn a_picture_waits_for_the_current_model_instead_of_saving_the_previous_view() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut app = opened("f-cube.vtu");
+        let path = folder.path().join("view.png");
+        asked(&mut app, Subject::Picture, FileKind::Mp4, &path);
+        app.rebuild_render_snapshot();
+
+        assert_eq!(
+            app.save_picture(egui::Theme::Light),
+            Err("The full picture is still being prepared. Wait for it before saving".into())
+        );
+        assert!(!path.exists());
+
+        assert!(app.picture_work.cancel());
+        app.wait_for_the_picture();
+        assert_eq!(
+            app.save_picture(egui::Theme::Light),
+            Err("The full picture was not prepared. Refresh the view before saving".into())
+        );
+        assert!(!path.exists());
+
+        app.rebuild_render_snapshot();
+        app.wait_for_the_picture();
+        app.save_picture(egui::Theme::Light).unwrap();
+        wait_desktop_idle(&mut app, 30);
+        assert!(path.exists());
     }
 
     #[test]

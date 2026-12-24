@@ -9,6 +9,7 @@ pub(super) struct HoldAudit {
     last_frame: Option<Instant>,
     longest: Duration,
     had_picture: bool,
+    was_preparing: bool,
     last_failure: Option<String>,
 }
 
@@ -19,6 +20,7 @@ impl HoldAudit {
             last_frame: None,
             longest: Duration::ZERO,
             had_picture: false,
+            was_preparing: false,
             last_failure: None,
         }
     }
@@ -33,7 +35,9 @@ impl HoldAudit {
 impl DesktopApp {
     pub(super) fn audit_holds(&mut self, ctx: &egui::Context) {
         let has_picture = self.render_snapshot.is_some();
-        let failure = match self.picture_work.state() {
+        let state = self.picture_work.state();
+        let is_preparing = matches!(state, Some(PictureState::Preparing { .. }));
+        let failure = match state {
             Some(PictureState::Failed(reason)) => Some(reason),
             _ => None,
         };
@@ -44,6 +48,10 @@ impl DesktopApp {
         let at = now.duration_since(audit.started).as_millis();
         if let Some(gap) = audit.note_frame(now) {
             println!("[HOLD] at={at} ms gap={} ms", gap.as_millis());
+        }
+        if is_preparing != audit.was_preparing {
+            audit.was_preparing = is_preparing;
+            println!("[PICTURE] preparing={is_preparing}");
         }
         if has_picture != audit.had_picture {
             audit.had_picture = has_picture;

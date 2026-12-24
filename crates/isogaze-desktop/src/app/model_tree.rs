@@ -378,9 +378,7 @@ impl DesktopTabViewer<'_> {
             let _ = self.outline.reorder_node(id, delta);
         }
         if let Some(id) = to_remove {
-            let _ = self.outline.remove_node(id);
-            filter_chain::keep_listed(&mut self.inside.opacities, self.outline);
-            self.actions.rebuild_snapshot = true;
+            filter_chain::remove_filter(self.outline, &mut self.inside.opacities, self.actions, id);
         }
         if let Some((id, visible)) = to_show {
             self.outline.set_visible(id, visible);
@@ -1205,6 +1203,39 @@ fn ui_scalar_field_picker(
 #[cfg(test)]
 mod review_tests {
     use super::*;
+
+    #[test]
+    fn removing_a_clip_commits_the_new_pipeline_while_the_view_is_preparing() {
+        let mut app = crate::app::inside::tests::opened("f-cube.vtu");
+        app.add_default_filter("clip");
+        crate::app::tests::wait_desktop_idle(&mut app, 10);
+        let clip = app.outline.selected_node().unwrap();
+        let input = app.outline.input_of(clip).unwrap();
+        assert!(!app.outline.is_visible(input));
+        app.rebuild_render_snapshot();
+
+        let mut actions = PendingUiActions::default();
+        filter_chain::remove_filter(
+            &mut app.outline,
+            &mut app.inside.opacities,
+            &mut actions,
+            clip,
+        );
+        let quality = actions
+            .run_quality
+            .expect("removing a filter should run the revised pipeline");
+        app.run_pipeline_with_options(quality, None, Duration::ZERO, "Run Exact".into());
+        crate::app::tests::wait_desktop_idle(&mut app, 10);
+        assert!(!app.outline.is_draft_dirty());
+        assert!(app.outline.is_visible(input));
+        assert!(
+            !app.committed_outputs
+                .as_ref()
+                .unwrap()
+                .output
+                .contains_key(&clip)
+        );
+    }
 
     #[test]
     fn review_23_a_hidden_calculator_still_supplies_its_field_to_its_filters() {
