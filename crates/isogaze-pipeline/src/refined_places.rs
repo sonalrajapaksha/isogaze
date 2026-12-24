@@ -10,17 +10,18 @@ pub const MOST_PLACES: usize = 2500;
 const PLACES_PER_STEP: usize = 800;
 const GROWTH: f64 = 0.3;
 const REACH: f64 = 0.35;
+const USUAL_SLOPE: f64 = -4.;
 const ENERGY_RATIO: f64 = 1.6;
-const ADAPTED_SHARE: f64 = 0.45;
+const ADAPTED_SHARE: f64 = 0.41;
 const ADAPTED_PEAK: Peak = Peak {
     ratio: 2.5,
     share: 0.8,
 };
 const CHECKED_PEAK: Peak = Peak {
-    ratio: 1.6,
+    ratio: 2.5,
     share: 0.4,
 };
-const WORTH_ADAPTING: f64 = 1.15;
+const WORTH_ADAPTING: f64 = 1.08;
 const REFINED: f64 = 1.7;
 const NEAR_PEAK: [f64; 4] = [0.85, 0.92, 0.97, 1.];
 const SAME_SIZE: f64 = 1.15;
@@ -219,12 +220,22 @@ impl Plan {
     }
 }
 
-pub(crate) fn next_factor(factor: f64, coarse_cells: usize, cells: usize, aimed: f64) -> f64 {
-    let coarse = coarse_cells as f64;
-    let added = (cells as f64 - coarse).max(1.);
-    let wanted = ((aimed - coarse).max(1.) / added).clamp(0.3, 3.);
-    let growth = ((REFINED / factor).powi(3) - 1.).max(0.1) * wanted;
-    REFINED / (1. + growth).cbrt()
+pub(crate) fn next_factor(tried: &[(f64, usize)], coarse_cells: usize, aimed: f64) -> f64 {
+    let added = |cells: f64| (cells - coarse_cells as f64).max(1.);
+    let wanted = added(aimed);
+    let Some(&(factor, cells)) = tried.last() else {
+        return 1.;
+    };
+    let growth = added(cells as f64);
+    let slope = tried
+        .iter()
+        .rev()
+        .skip(1)
+        .find(|(other, _)| (other / factor).ln().abs() > 1e-3)
+        .map(|&(other, cells)| (added(cells as f64) / growth).ln() / (other / factor).ln())
+        .filter(|slope| *slope < -1.)
+        .unwrap_or(USUAL_SLOPE);
+    (factor * (wanted / growth).powf(1. / slope)).clamp(factor * 0.7, factor * 1.4)
 }
 
 pub(crate) fn coarser(places: &[RefinedPlace], factor: f64, largest_m: f64) -> Vec<RefinedPlace> {
@@ -288,10 +299,15 @@ mod tests {
     }
 
     #[test]
-    fn the_next_mesh_moves_towards_the_wanted_number_of_cells() {
-        assert!((next_factor(1., 10_000, 20_000, 20_000.) - 1.).abs() < 1e-9);
-        assert!(next_factor(1., 10_000, 26_000, 20_000.) > 1.05);
-        assert!(next_factor(1., 10_000, 15_000, 20_000.) < 0.9);
+    fn the_next_mesh_learns_from_the_meshes_before_it() {
+        let cells = |factor: f64| 10_000 + (15_000. * factor.powi(-6)) as usize;
+        let mut tried = Vec::new();
+        for _ in 0..3 {
+            let factor = next_factor(&tried, 10_000, 20_000.);
+            tried.push((factor, cells(factor)));
+        }
+        assert!(tried[0].1.abs_diff(20_000) > 4_000);
+        assert!(tried[2].1.abs_diff(20_000) < 200, "{tried:?}");
     }
 
     #[test]

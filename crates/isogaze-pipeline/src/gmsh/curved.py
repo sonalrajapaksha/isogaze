@@ -1,11 +1,17 @@
 CURVED_GOAL = 1.1
 CURVED_SWEEPS = 12
+MIDDLE_REACH = 0.2
 
 
 def curved_score(cells, limits=SOLVER_LIMITS):
     straight = score(cells[:, :4], limits)
     shape = scaled_jacobian(cells[:, :4]) * np.sqrt(2) / limits[0]
-    return np.minimum(straight, shape * curvature_ratio(cells))
+    ends = np.array(TETRAHEDRON_EDGES)
+    first, second = cells[:, ends[:, 0]], cells[:, ends[:, 1]]
+    away = np.linalg.norm(cells[:, 4:] - (first + second) / 2, axis=2)
+    lengths = np.maximum(np.linalg.norm(second - first, axis=2), 1e-300)
+    centred = MIDDLE_REACH / np.maximum((away / lengths).max(axis=1), 1e-300)
+    return np.minimum(np.minimum(straight, shape * curvature_ratio(cells)), centred)
 
 
 def owners_of(model, tags):

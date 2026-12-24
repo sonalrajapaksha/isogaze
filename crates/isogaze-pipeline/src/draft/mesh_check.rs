@@ -357,4 +357,53 @@ mod products {
             }
         }
     }
+
+    #[test]
+    fn qualified_products_pass_on_two_measured_meshes_with_the_first_load_case() {
+        let products = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/products");
+        let mut found = 0;
+        for name in ["bracket", "enclosure", "pump"] {
+            let folder = products.join(name).join("qualified");
+            if !folder.exists() {
+                continue;
+            }
+            found += 1;
+            let load = |file: PathBuf| -> Value {
+                serde_json::from_slice(&fs::read(file).unwrap()).unwrap()
+            };
+            let draft = load(folder.join("draft.json"));
+            assert_eq!(
+                draft["start"]["setup"],
+                load(products.join(name).join("setup.json"))
+            );
+            let count = fs::read_dir(&folder)
+                .unwrap()
+                .filter(|entry| {
+                    let path = entry.as_ref().unwrap().path();
+                    path.extension().is_some_and(|kind| kind == "json")
+                        && path
+                            .file_stem()
+                            .is_some_and(|stem| stem.to_string_lossy().parse::<usize>().is_ok())
+                })
+                .count();
+            let iterations: Vec<Iteration> = (0..count)
+                .map(|at| serde_json::from_value(load(folder.join(format!("{at}.json")))).unwrap())
+                .collect();
+            assert!(draft["proposal_id"].is_string());
+            let proposed = count - 1;
+            let comparison = &iterations[proposed].result["mesh"]["check"]["comparison"];
+            assert!(
+                comparison["ratios"]
+                    .as_object()
+                    .unwrap()
+                    .values()
+                    .all(|ratio| {
+                        ratio.as_f64().unwrap() >= crate::local_refinement::MINIMUM_REFINEMENT
+                    })
+            );
+            let report = proof(&iterations, proposed).unwrap();
+            assert!(report.contains("reached 5.000% accuracy"), "{report}");
+        }
+        assert!(found > 0);
+    }
 }

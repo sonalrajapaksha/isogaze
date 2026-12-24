@@ -910,6 +910,16 @@ fn a_coarse_plate_with_holes_meets_the_limits_of_a_solver() {
     let mesh = run(&docker, &plate_job(root.path(), "")).unwrap();
     assert!(mesh.quality.failures(mesh.mesh.element()).is_empty());
     assert!(mesh.log.contains("isogaze_settled "));
+    let points = mesh.mesh.points();
+    for cell in mesh.mesh.cells() {
+        let at = |index: usize| points[cell[index] as usize];
+        for (index, [a, b]) in crate::tetmesh::EDGES.into_iter().enumerate() {
+            let middle = std::array::from_fn(|axis| (at(a)[axis] + at(b)[axis]) / 2.);
+            let away = crate::geometry::norm(crate::geometry::subtract(at(index + 4), middle));
+            let length = crate::geometry::norm(crate::geometry::subtract(at(a), at(b)));
+            assert!(away <= crate::tetmesh::MID_NODE_OFFSET * length);
+        }
+    }
 }
 
 #[test]

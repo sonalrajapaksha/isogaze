@@ -26,8 +26,8 @@ use std::{
 const MOST_CELLS: f64 = 150_000.;
 const OTHER_SIZES: [f64; 4] = [0.95, 1.05, 0.88, 0.75];
 const SLIGHTLY_COARSER: f64 = 1.03;
-const MESH_MARGIN: f64 = 0.96;
-const MOST_ADAPTED: f64 = 1.15;
+const MESH_MARGIN: f64 = 0.95;
+const MOST_ADAPTED: f64 = 1.08;
 const FINER_MESHES: usize = 5;
 const CLOSE_ENOUGH: f64 = 0.92;
 const MOST_SOLVES: u32 = 3;
@@ -524,6 +524,7 @@ impl Analysis<'_> {
             USUAL_CELLS,
         )?;
         let mut factor = 1.;
+        let mut tried = Vec::new();
         let mut best: Option<(MeshRequest, MeshResult)> = None;
         let mut refusal = None;
         for _ in 0..FINER_MESHES {
@@ -535,7 +536,8 @@ impl Analysis<'_> {
             let (mesh, failures) = self.meshed(&request, limits)?;
             let cells = mesh.mesh.cells().len();
             let fits = cells as f64 <= finer.most_cells;
-            let next = refined_places::next_factor(factor, finer.coarse_cells, cells, finer.aimed);
+            tried.push((factor, cells));
+            let next = refined_places::next_factor(&tried, finer.coarse_cells, finer.aimed);
             if !failures.is_empty() {
                 refusal = Some(self.distorted(&request, &mesh, &failures));
                 factor = if fits {
