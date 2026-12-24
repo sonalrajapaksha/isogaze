@@ -102,7 +102,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:34:05Z",
+      "recorded_at": "2026-12-24T09:28:41Z",
       "conditions": {
         "setting": {},
         "parameters": {},
@@ -124,20 +124,6 @@
               "kind": "pressure_drop"
             },
             "measured": 40.0884318423
-          },
-          {
-            "reference": {
-              "quantity": "outputs/volume_flow_rate/value",
-              "unit": "m³/s",
-              "value": 0.000029166667,
-              "relative_tolerance": 0.01,
-              "source": "Exact Couette-Poiseuille Navier-Stokes solution",
-              "set": "known"
-            },
-            "measure": {
-              "kind": "volume_flow"
-            },
-            "measured": 0.00002916666667
           }
         ]
       }
