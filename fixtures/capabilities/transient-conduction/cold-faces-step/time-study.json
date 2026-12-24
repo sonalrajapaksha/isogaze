@@ -1,0 +1,18 @@
+{
+  "quantity": "outputs/primary/value",
+  "against": "reference",
+  "cases": [
+    {
+      "case": "case-dt-coarse.json",
+      "time_step_s": 1
+    },
+    {
+      "case": "case-dt-medium.json",
+      "time_step_s": 0.5
+    },
+    {
+      "case": "case.json",
+      "time_step_s": 0.25
+    }
+  ]
+}
