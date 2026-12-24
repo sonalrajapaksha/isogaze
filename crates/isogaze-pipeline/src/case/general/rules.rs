@@ -419,10 +419,7 @@ impl GeneralCase {
                 }
                 if let Some((axis, _)) = AXES.iter().find(|(_, axis)| !held[*axis]) {
                     return Err(CaseError::UnderConstrained {
-                        detail: format!(
-                            "no region holds the {axis} axis in step {}",
-                            step.name
-                        ),
+                        detail: format!("no region holds the {axis} axis in step {}", step.name),
                     });
                 }
                 let is_heated = step.after.as_ref().is_some_and(|name| {
@@ -530,7 +527,9 @@ impl GeneralCase {
                 (
                     "fluid.prandtl_number",
                     has_convection,
-                    material.fluid.is_some_and(|law| law.prandtl_number.is_some()),
+                    material
+                        .fluid
+                        .is_some_and(|law| law.prandtl_number.is_some()),
                 ),
                 (
                     "fluid.volume_expansion_per_k",
@@ -667,7 +666,11 @@ impl GeneralCase {
         let used = volumes
             .iter()
             .map(|name| (*name, Some(RegionKind::Volume)))
-            .chain(surfaces.iter().map(|name| (*name, Some(RegionKind::Boundary))))
+            .chain(
+                surfaces
+                    .iter()
+                    .map(|name| (*name, Some(RegionKind::Boundary))),
+            )
             .chain(
                 self.outputs
                     .iter()

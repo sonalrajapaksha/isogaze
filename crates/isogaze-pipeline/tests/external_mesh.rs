@@ -13,6 +13,7 @@ use std::{
 
 const LIMITS: SolveLimits = SolveLimits {
     wall_time: Duration::from_secs(600),
+    ..SolveLimits::DEFAULT
 };
 
 fn mesh_step(request: &str, directory: &Path) -> Option<(PathBuf, MeshQuality)> {

@@ -29,11 +29,7 @@ pub(crate) fn require_finished(log: &str, what: &str) -> Result<(), SolveError> 
     )))
 }
 
-pub(crate) fn vectors(
-    frd: &str,
-    label: &str,
-    points: usize,
-) -> Result<Vec<Vector>, SolveError> {
+pub(crate) fn vectors(frd: &str, label: &str, points: usize) -> Result<Vec<Vector>, SolveError> {
     Ok(read_field(frd, label, 3, points)?
         .chunks_exact(3)
         .map(|row| [row[0], row[1], row[2]])

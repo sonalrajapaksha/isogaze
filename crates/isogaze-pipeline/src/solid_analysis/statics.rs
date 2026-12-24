@@ -58,12 +58,7 @@ impl Connector for Statics {
         deck::save(&text, directory)
     }
 
-    fn read(
-        &self,
-        work: &Path,
-        log: &str,
-        generation: u64,
-    ) -> Result<ConnectorResult, SolveError> {
+    fn read(&self, work: &Path, log: &str, generation: u64) -> Result<ConnectorResult, SolveError> {
         results::require_finished(log, "static step")?;
         let model = &self.model;
         let step = &model.case.steps()[0];
@@ -86,9 +81,9 @@ impl Connector for Statics {
             })
         };
         let outputs = model.outputs(|output| match &output.quantity {
-            Quantity::Displacement { place, component } => {
-                model.at(place, |node| vector_component(*component, displacement[node]))
-            }
+            Quantity::Displacement { place, component } => model.at(place, |node| {
+                vector_component(*component, displacement[node])
+            }),
             Quantity::Stress { place, component } => {
                 model.at(place, |node| stress_component(*component, stress[node]))
             }
@@ -107,7 +102,9 @@ impl Connector for Statics {
                 .map(|&force| norm(force))
                 .sum::<f64>()
                 .max(held.keys().map(|&node| norm(reaction(node))).sum()),
-            applied_force_n: applied.values().fold([0.; 3], |sum, &force| add(sum, force)),
+            applied_force_n: applied
+                .values()
+                .fold([0.; 3], |sum, &force| add(sum, force)),
             reaction_force_n: held
                 .keys()
                 .fold([0.; 3], |sum, &node| add(sum, reaction(node))),
@@ -153,11 +150,7 @@ impl Connector for Statics {
                 found.force_scale_n,
                 &LIMITS,
             )?,
-            small_displacement(
-                found.maximum_displacement_m,
-                self.model.extent_m(),
-                &LIMITS,
-            )?,
+            small_displacement(found.maximum_displacement_m, self.model.extent_m(), &LIMITS)?,
             expected_values(&self.model.case.expected_values(&evidence.outputs))?,
         ])
     }

@@ -84,7 +84,13 @@ pub(crate) struct SolidSetup {
 
 const STRUCTURED_FACE_NODES: usize = 9;
 
-pub(crate) fn cantilever_deflection(force: f64, length: f64, modulus: f64, width: f64, height: f64) -> f64 {
+pub(crate) fn cantilever_deflection(
+    force: f64,
+    length: f64,
+    modulus: f64,
+    width: f64,
+    height: f64,
+) -> f64 {
     force * length.powi(3) / (3. * modulus * (width * height.powi(3) / 12.))
 }
 

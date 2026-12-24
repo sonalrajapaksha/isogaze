@@ -4,7 +4,8 @@ use std::sync::Arc;
 use isogaze_core::project::{LoadedProject, PreviewProject, ProjectError, sha256_bytes};
 use isogaze_pipeline::{
     AgentJournal, DesignDocument, JournalTail, OverrideStore, PipelineDocument, ProjectEvidence,
-    ProjectInspection, Proposal, ProposalState, ProposalStore, design_inputs, inspect_project,
+    ProjectInspection, Proposal, ProposalState, ProposalStore, Provenance, design_inputs,
+    inspect_project, read_solve_provenance,
 };
 use isogaze_verify::{ReportError, VerificationReport};
 use serde_json::Value;
@@ -21,6 +22,7 @@ pub struct ReviewedProject {
     pub digest: String,
     pub inspection: ProjectInspection,
     pub evidence: Arc<ProjectEvidence>,
+    pub solve_provenance: Option<Provenance>,
     pub report: Result<VerificationReport, String>,
     pub inputs: Result<Vec<InputParam>, String>,
 }
@@ -84,6 +86,9 @@ fn read_project(path: &Path) -> Result<ReviewedProject, (String, Option<PathBuf>
         report.as_ref().ok(),
         overrides.as_ref().map_err(String::as_str),
     );
+    let solve_provenance = inspection
+        .finished_solution()
+        .and_then(|result| read_solve_provenance(&result.path).ok());
     Ok(ReviewedProject {
         inputs: read_inputs(&loaded.project, &path),
         path,
@@ -91,6 +96,7 @@ fn read_project(path: &Path) -> Result<ReviewedProject, (String, Option<PathBuf>
         digest,
         inspection,
         evidence: Arc::new(evidence),
+        solve_provenance,
         report,
     })
 }

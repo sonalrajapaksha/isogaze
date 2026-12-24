@@ -1,8 +1,15 @@
 use crate::{
     Case, CaseDocument, CaseError, ExternalCase, Problem, SolveError, Solver, calculix,
     connector::{Connector, connect},
-    docker::platform, flow::FlowSetup, mesh_budget::MeshBudget, openfoam, polymesh::PolyMesh,
-    publish_directory, solid::SolidSetup, tetmesh::TetMesh, verification::FLOW_MESH_LIMITS,
+    docker::platform,
+    flow::FlowSetup,
+    mesh_budget::MeshBudget,
+    openfoam,
+    polymesh::PolyMesh,
+    publish_directory,
+    solid::SolidSetup,
+    tetmesh::TetMesh,
+    verification::FLOW_MESH_LIMITS,
 };
 use isogaze_core::graph::{CancellationToken, CostClass, PipelineStage, PortType, StageOperation};
 use serde::Serialize;

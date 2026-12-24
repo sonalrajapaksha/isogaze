@@ -98,14 +98,7 @@ pub(crate) fn displacements(deck: &mut String, model: &SolidModel, step: &Step) 
         for (axis, value) in displacement.into_iter().enumerate() {
             if let Some(value) = value {
                 for node in &surface.measure.nodes {
-                    writeln!(
-                        deck,
-                        "{},{},{},{value:.10e}",
-                        node + 1,
-                        axis + 1,
-                        axis + 1
-                    )
-                    .unwrap();
+                    writeln!(deck, "{},{},{},{value:.10e}", node + 1, axis + 1, axis + 1).unwrap();
                 }
             }
         }

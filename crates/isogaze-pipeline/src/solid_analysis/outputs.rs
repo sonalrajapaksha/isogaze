@@ -136,7 +136,10 @@ impl SolidModel {
 }
 
 impl crate::GeneralCase {
-    pub(crate) fn expected_values(&self, found: &BTreeMap<String, OutputValue>) -> Vec<ExpectedValue> {
+    pub(crate) fn expected_values(
+        &self,
+        found: &BTreeMap<String, OutputValue>,
+    ) -> Vec<ExpectedValue> {
         self.outputs()
             .iter()
             .map(|output| {
@@ -148,10 +151,9 @@ impl crate::GeneralCase {
                         .get(output.name.as_str())
                         .map_or(f64::NAN, |value| value.value),
                     expected: expected.map(|expected| expected.value),
-                    relative_tolerance: expected
-                        .map_or(output.relative_accuracy, |expected| {
-                            expected.relative_tolerance
-                        }),
+                    relative_tolerance: expected.map_or(output.relative_accuracy, |expected| {
+                        expected.relative_tolerance
+                    }),
                 }
             })
             .collect()

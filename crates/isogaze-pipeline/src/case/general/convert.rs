@@ -46,8 +46,8 @@ impl CaseDocument {
                 None,
             ),
         };
-        let bytes = serde_json::to_vec(&draft)
-            .map_err(|error| CaseError::Malformed(error.to_string()))?;
+        let bytes =
+            serde_json::to_vec(&draft).map_err(|error| CaseError::Malformed(error.to_string()))?;
         Ok(ConvertedCase {
             case: GeneralCase::parse(&bytes)?,
             mesh,
@@ -165,15 +165,11 @@ fn tip_deflection(
 ) -> Output {
     let force = crate::geometry::norm(force_n);
     let size = cantilever_deflection(force, length, young_modulus_pa, width, height);
-    let along: Vec<_> = [
-        VectorComponent::X,
-        VectorComponent::Y,
-        VectorComponent::Z,
-    ]
-    .into_iter()
-    .zip(force_n)
-    .filter(|(_, value)| *value != 0.)
-    .collect();
+    let along: Vec<_> = [VectorComponent::X, VectorComponent::Y, VectorComponent::Z]
+        .into_iter()
+        .zip(force_n)
+        .filter(|(_, value)| *value != 0.)
+        .collect();
     let (component, value) = match along.as_slice() {
         [(component, value)] => (*component, size.copysign(*value)),
         _ => (VectorComponent::Magnitude, size),
@@ -379,7 +375,10 @@ fn external_solid(case: &SolidCase) -> GeneralCase {
             .enumerate()
             .map(|(index, law)| solid_material(index, law.young_modulus_pa, law.poisson_ratio))
             .collect(),
-        case.materials.iter().map(|law| law.regions.clone()).collect(),
+        case.materials
+            .iter()
+            .map(|law| law.regions.clone())
+            .collect(),
         static_step(conditions),
         outputs,
         EngineSettings {
@@ -528,15 +527,18 @@ impl GeneralCase {
             == V1_FLOW.non_orthogonal_correctors
             && flow.solver.pressure_relaxation == V1_FLOW.pressure_relaxation
             && flow.solver.velocity_relaxation == V1_FLOW.velocity_relaxation;
-        let is_plain = flow.boundaries.iter().all(|boundary| match boundary.condition {
-            FlowCondition::VelocityInlet { profile, .. } => {
-                boundary.region.as_str() == "inlet" && profile == crate::InletProfile::Uniform
-            }
-            FlowCondition::PressureOutlet { gauge_pressure_pa } => {
-                boundary.region.as_str() == "outlet" && gauge_pressure_pa == 0.
-            }
-            FlowCondition::NoSlipWall => boundary.region.as_str() == "wall",
-        });
+        let is_plain = flow
+            .boundaries
+            .iter()
+            .all(|boundary| match boundary.condition {
+                FlowCondition::VelocityInlet { profile, .. } => {
+                    boundary.region.as_str() == "inlet" && profile == crate::InletProfile::Uniform
+                }
+                FlowCondition::PressureOutlet { gauge_pressure_pa } => {
+                    boundary.region.as_str() == "outlet" && gauge_pressure_pa == 0.
+                }
+                FlowCondition::NoSlipWall => boundary.region.as_str() == "wall",
+            });
         if !has_wedge_settings || !is_plain {
             return Err(CaseError::UnsupportedAnalysis(
                 "a pipe wedge with other settings than a uniform velocity at inlet, zero pressure at outlet, a wall, no correctors and the relaxation factors 0.3 and 0.7".into(),

@@ -34,7 +34,10 @@ pub(crate) fn mesh(
                 &job.stage()?,
                 &job,
                 parent(&args.destination),
-                SolveLimits { wall_time },
+                SolveLimits {
+                    wall_time,
+                    ..SolveLimits::DEFAULT
+                },
                 token,
                 report,
             )
@@ -78,12 +81,17 @@ pub(crate) fn write_case(
 
 pub(crate) fn solve(
     args: SolveArgs,
-    wall_time: Duration,
+    limits: SolveLimits,
     budget: &ProductBudgets,
     token: &CancellationToken,
     report: impl FnMut(Progress) + Send,
 ) -> Result<SolveResult, ToolError> {
-    let _lease = reserve(budget, "solver and Docker client")?;
+    limits
+        .validate_host(parent(&args.destination))
+        .map_err(ToolError::solve)?;
+    let _lease = budget
+        .reserve(limits.resources(1), "solver and Docker client")
+        .map_err(ToolError::admission)?;
     let case = prepare(&args.path, args.mesh.as_deref(), token)?;
     let result = case
         .stage()
@@ -94,7 +102,7 @@ pub(crate) fn solve(
                     &stage,
                     &case,
                     parent(&args.destination),
-                    SolveLimits { wall_time },
+                    limits,
                     token,
                     report,
                 )?

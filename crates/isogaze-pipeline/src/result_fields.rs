@@ -231,21 +231,23 @@ fn solid_fields(solved: &Dataset) -> Result<Vec<Field>, SolveError> {
         if source.association != Association::Point {
             continue;
         }
-        let (name, derive): (String, fn(&[f64]) -> Vec<f64>) = if source.components == 6
+        let read = || values(solved, Association::Point, &source.name, source.components);
+        let (name, derived) = if source.components == 6
             && let Some(stem) = source.name.strip_suffix("stress_pa")
         {
-            (format!("{stem}von_mises_stress_pa"), |stress| {
-                stress.chunks_exact(6).map(von_mises).collect()
-            })
+            let von_mises = read()?.chunks_exact(6).map(von_mises).collect();
+            (format!("{stem}von_mises_stress_pa"), von_mises)
         } else if source.components == 3
             && let Some(stem) = source.name.strip_suffix("displacement_m")
         {
-            (format!("{stem}displacement_magnitude_m"), magnitudes)
+            (
+                format!("{stem}displacement_magnitude_m"),
+                magnitudes(&read()?),
+            )
         } else {
             continue;
         };
-        let values = values(solved, Association::Point, &source.name, source.components)?;
-        fields.push(field(&name, Association::Point, 1, derive(&values)));
+        fields.push(field(&name, Association::Point, 1, derived));
     }
     fields.sort_by_key(|field| !field.name.ends_with("von_mises_stress_pa"));
     fields.extend(solved.fields.iter().cloned());
