@@ -426,8 +426,6 @@ def main():
         gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", job["edges_per_turn"])
         if job.get("size_floor_m"):
             gmsh.option.setNumber("Mesh.MeshSizeMin", job["size_floor_m"])
-        elif sizes:
-            gmsh.option.setNumber("Mesh.MeshSizeMin", min(job["region_sizes_m"].values()))
     if job["sweep"]:
         gmsh.model.mesh.generate(3)
     else:
