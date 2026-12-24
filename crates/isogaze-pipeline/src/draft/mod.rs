@@ -3,6 +3,7 @@ mod change;
 mod document;
 mod finish;
 mod journal;
+mod keep;
 mod session;
 mod setup;
 mod source;

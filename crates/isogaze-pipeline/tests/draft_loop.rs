@@ -196,6 +196,67 @@ fn a_scripted_loop_takes_a_failing_bracket_to_one_proposal() {
 }
 
 #[test]
+fn a_region_on_another_face_stops_the_iteration_until_the_agent_chooses_it() {
+    let Some(docker) = docker() else { return };
+    let folder = tempfile::tempdir().unwrap();
+    let project = folder.path().canonicalize().unwrap().join("project.json");
+    create_project(&project, "Wall bracket", &json!({})).unwrap();
+    require(&project, "maximum_displacement_m", "m", 0.001, 1.0);
+    let token = CancellationToken::default();
+    let budget = DraftBudget::default();
+    let mut draft = Draft::start(&project, "faces", "A bracket", Some(setup()), budget).unwrap();
+    let mut step = |value: Value| -> Result<Value, SolveError> {
+        let outcome = draft.edit(&change(value), &docker, limits(), &token)?;
+        println!("{:#}", outcome.iteration.result);
+        Ok(outcome.iteration.result)
+    };
+    let mut first = flat_arm();
+    first["solve"] = json!(false);
+    let first = match step(first) {
+        Err(SolveError::Unavailable(error)) => {
+            isogaze_test_support::skip(format!("draft regions: {error}"));
+            return;
+        }
+        first => first.unwrap(),
+    };
+    assert!(first["error"].is_null() && first["region_state"].is_null());
+
+    let thicker = step(json!({"reason": "Stiffen the arm", "values": {"arm": 8.0}})).unwrap();
+    assert_eq!(thicker["region_state"], json!({"top": "kept"}));
+
+    let mast = json!({"name": "mast", "source": "part += Pos(40, 0, 30) * Box(10, 30, 60)"});
+    let stopped = step(json!({"reason": "Add a mast", "features": [mast]})).unwrap();
+    let error = stopped["error"].as_str().unwrap();
+    assert!(
+        error.contains("top: its expression gives") && error.contains("give the same regions"),
+        "{error}"
+    );
+
+    let top = json!({"top": "part.faces().sort_by(Axis.Z)[-1]"});
+    let chosen = step(json!({"reason": "The mast carries the lamp", "regions": top})).unwrap();
+    assert_eq!(chosen["region_state"], json!({"top": "assigned"}));
+    let assigned = &chosen["regions_assigned"][0];
+    assert_eq!(assigned["reason"], "The mast carries the lamp");
+    assert_ne!(assigned["old_faces"], assigned["new_faces"]);
+
+    let holes = "for y in (-20, 20):\n    for z in (-30, 30):\n        part -= Pos(0, y, z) * Rot(0, 90, 0) * Cylinder(3.3, 60)\npart -= Pos(77, 0, 10) * Cylinder(5, 30)";
+    let moved = step(json!({
+        "reason": "Bring the load closer",
+        "features": [{"name": "holes", "source": holes}],
+    }))
+    .unwrap();
+    let error = moved["error"].as_str().unwrap();
+    assert!(
+        error.contains("cannot move a load")
+            && error.contains("moved its centre by (-3.000, 0.000, 0.000) mm"),
+        "{error}"
+    );
+
+    let back = step(json!({"reason": "Leave the load", "undo": 1})).unwrap();
+    assert_eq!(back["region_state"], json!({"top": "kept"}));
+}
+
+#[test]
 fn two_mated_parts_share_the_load_like_the_hand_calculation() {
     let Some(docker) = docker() else { return };
     let folder = tempfile::tempdir().unwrap();

@@ -44,6 +44,10 @@ impl ProductStore {
         }
     }
 
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
     fn load(&self) -> Result<PreviewProject, ProductError> {
         let raw = fs::read_to_string(&self.path).map_err(|source| ProjectError::Io {
             path: self.path.clone(),
@@ -90,11 +94,6 @@ impl ProductStore {
         draft: ProductDraft,
         proposer: &str,
     ) -> Result<ProductUpdate, ProductError> {
-        let proposer: String = proposer
-            .chars()
-            .filter(|letter| !alters_display(*letter))
-            .take(PROPOSER_CHARACTERS)
-            .collect();
         let result = matches!(draft, ProductDraft::Claim(_))
             .then(|| self.current_result())
             .transpose()?;
@@ -122,14 +121,7 @@ impl ProductStore {
                     }))
                 }
             };
-            let entry = ProductEntry {
-                id: model.next_id(&content),
-                content,
-                proposed_by: proposer,
-                proposed_at: utc_time(SystemTime::now()),
-                confirmed: None,
-                withdrawn: None,
-            };
+            let entry = new_entry(model, content, proposer);
             model.entries.push(entry.clone());
             Ok(entry)
         })
@@ -163,6 +155,9 @@ impl ProductStore {
                 if let ClaimState::OutOfDate(reasons) = ClaimState::of(&claim.evidence, now) {
                     return Err(ProductError::ClaimRefused(reasons));
                 }
+            }
+            if let ProductContent::Regions(change) = &reviewed.content {
+                change.apply(&self.path, &engineer)?;
             }
             Ok(ProductEntry {
                 confirmed: Some(decision(&engineer, None)),
@@ -224,7 +219,7 @@ impl ProductStore {
         })
     }
 
-    fn update(
+    pub(super) fn update(
         &self,
         result: Option<&CurrentResult>,
         change: impl FnOnce(&mut ProductModel) -> Result<ProductEntry, ProductError>,
@@ -257,6 +252,25 @@ impl ProductStore {
     }
 }
 
+pub(super) fn new_entry(
+    model: &ProductModel,
+    content: ProductContent,
+    proposer: &str,
+) -> ProductEntry {
+    ProductEntry {
+        id: model.next_id(&content),
+        content,
+        proposed_by: proposer
+            .chars()
+            .filter(|letter| !alters_display(*letter))
+            .take(PROPOSER_CHARACTERS)
+            .collect(),
+        proposed_at: utc_time(SystemTime::now()),
+        confirmed: None,
+        withdrawn: None,
+    }
+}
+
 fn decision(engineer: &str, reason: Option<String>) -> EngineerDecision {
     EngineerDecision {
         engineer: engineer.into(),
@@ -265,7 +279,7 @@ fn decision(engineer: &str, reason: Option<String>) -> EngineerDecision {
     }
 }
 
-struct CurrentResult {
+pub(super) struct CurrentResult {
     project: PreviewProject,
     currency: ResultCurrency,
     report: Option<VerificationReport>,

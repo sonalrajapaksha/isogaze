@@ -39,3 +39,7 @@ The assembly runner meshes identical source solids once, then measures all place
 ## Repeated part check
 
 A local check used the public assembly fixture in `fixtures/phase13/geometry/assembly/shape.step`. It pointed the second occurrence at representation #36 and product #31 and shifted point #20 to (0, 0, -150) mm. The original separate bolt definition stayed in the file. The geometry reader returned three bodies. The B29 run at 62c4cec7 meshed the two plate occurrences together once (2,963 tetrahedra each) and the bolt once (6,111). The total was 12,037 tetrahedra, with minimum scaled Jacobian 0.179712 and whole-file time 14.935 s against the 30 s deadline. This is a synthetic reuse check outside the corpus denominator.
+
+## When to retry a surface
+
+The B29 job supplies its scaled Jacobian and aspect limits to the mesher. Before spending time on elastic optimization or a second surface algorithm it checks the unscaled corner determinant divided by the largest incident edge product, the quadratic scaled Jacobian at all four corners and six edge midpoints, the edge ratio and the inradius aspect ratio. The report recomputes those limits and also checks source volume and area. Ordinary analysis jobs keep the solver's scaled Jacobian and angular distortion checks. A passing benchmark mesh still needs the analysis checks before a solve.

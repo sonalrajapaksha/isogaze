@@ -47,3 +47,5 @@ The translating-wall case matches both analytical values. The flow-convergence c
 
 
 The [recorded duct checks](evidence.json) cover the five developed inlet cases and the 12, 24 and 48 cell pressure-loss study. The outlet imbalance, excessive multiport Reynolds number and normal wall velocity were all caught. The duct study gave pressure-loss orders of 1.84 and 1.91 and a finest-grid error of 0.534% at a fixed 3% tolerance. The registry assigns this range to straight, stationary-wall rectangular ducts. Branch junctions and rotating walls need their own comparisons.
+
+The Phase 13 repeat of the 17 public checks passed 15, including the corrected circular inlet at 0.6680876149642 Pa. The aspect-2 duct and rotating annulus reached the 120 s wall limit on this machine. Both did so again when run individually. The aspect-2 mesh study timed out too. The previous pressure order quoted above belongs to the earlier run. A timeout supplies no measured pressure and the current evidence records both failures. The reference values and comparison tolerances are unchanged.

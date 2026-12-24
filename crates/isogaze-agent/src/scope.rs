@@ -347,8 +347,26 @@ impl ScopedProject {
                 self.check_root(&self.path, false)?;
                 return Ok(None);
             }
-            ToolArgs::PartStart(_) | ToolArgs::PartFinish(_) | ToolArgs::ProductPropose(_) => {
+            ToolArgs::PartStart(_)
+            | ToolArgs::PartFinish(_)
+            | ToolArgs::ProductPropose(_)
+            | ToolArgs::RegionPropose(_) => {
                 self.check_root(&self.path, true)?;
+                return Ok(None);
+            }
+            ToolArgs::ContactPropose(_) => {
+                self.allow_process("contact search")?;
+                self.check_root(&self.path, true)?;
+                return Ok(None);
+            }
+            ToolArgs::Fluid(args) => {
+                self.allow_process("fluid volume")?;
+                self.check_root(&self.path, true)?;
+                args.destination = self.destination(&args.destination)?;
+                return Ok(None);
+            }
+            ToolArgs::RegionRead(_) | ToolArgs::ContactRead(_) => {
+                self.check_root(&self.path, false)?;
                 return Ok(None);
             }
             ToolArgs::ProposalSubmit(_)

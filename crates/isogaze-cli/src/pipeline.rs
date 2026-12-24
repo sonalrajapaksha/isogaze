@@ -116,6 +116,10 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
         )));
     }
     let project = entry.open()?;
+    project
+        .pipeline
+        .require_solvable_contacts(&entry.loaded.project)
+        .map_err(CliError::from_case)?;
     let limits = project.pipeline.limits();
     limits
         .validate_host(&std::env::temp_dir())
