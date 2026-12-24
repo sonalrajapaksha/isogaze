@@ -1,9 +1,0 @@
-{
-  "version": 1,
-  "pipe_wedge": {
-    "radius_m": 0.00635,
-    "length_m": 1.016,
-    "axial_cells": 30,
-    "radial_cells": 10
-  }
-}

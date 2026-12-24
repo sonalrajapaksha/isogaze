@@ -3,14 +3,14 @@
   "hollow_sphere": {
     "inner_radius_m": 0.0254,
     "outer_radius_m": 0.0508,
-    "angular_divisions": 4,
+    "angular_divisions": 6,
+    "element": "hexahedron20",
     "layers": [
       {
         "name": "body",
-        "divisions": 6
+        "divisions": 8
       }
     ],
-    "element": "hexahedron20",
     "faces": {
       "inner": "inner",
       "outer": "outer",

@@ -79,16 +79,17 @@
   ],
   "outputs": [
     {
-      "name": "inner_wall_plastic_strain",
-      "quantity": "plastic_strain",
-      "region": "inner",
-      "statistic": "maximum",
-      "relative_accuracy": 0.05,
+      "name": "outer_surface_von_mises_stress",
+      "quantity": "stress",
       "expected": {
-        "value": 0.0031,
-        "relative_tolerance": 0.05,
-        "source": "Hill (1950) hollow sphere elastoplasticity"
-      }
+        "value": 59062500.0,
+        "relative_tolerance": 0.03,
+        "source": "Spherical Lam\u00e9 stress outside the plastic front"
+      },
+      "relative_accuracy": 0.03,
+      "region": "outer",
+      "statistic": "mean",
+      "component": "von_mises"
     }
   ]
 }

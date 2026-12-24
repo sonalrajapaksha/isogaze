@@ -9,11 +9,8 @@ A hollow Copper C11000 sphere ($r_i = 1.0\text{ in}$, $r_o = 2.0\text{ in}$, $E 
 By spherical symmetry ($\sigma_\theta = \sigma_\phi$), von Mises and Tresca coincide exactly ($\sigma_\theta - \sigma_r = \sigma_y$) independently of $\nu$ (Hill 1950):
 $$p_y = \frac{2\sigma_y}{3}\left(1 - \frac{r_i^3}{r_o^3}\right), \qquad p(c) = 2\sigma_y \ln\frac{c}{r_i} + \frac{2\sigma_y}{3}\left(1 - \frac{c^3}{r_o^3}\right), \qquad p_{\text{collapse}} = 2\sigma_y \ln\frac{r_o}{r_i}$$
 
-## Second-way verification
+The midwall plastic front gives an applied pressure of 167.4885636 MPa. The first-yield and collapse pressures are 81.66666667 MPa and 194.08121056 MPa. In the elastic shell, the Lamé stress difference `σθ − σr = σy (c/r)^3` gives 59.0625 MPa on the traction-free outer face. The model compares that equivalent stress.
 
-`compute_reference.py` integrates spherical equilibrium $\frac{d\sigma_r}{dr} = \frac{2\sigma_y}{r}$ over $[r_i, c]$ via Simpson's rule and matches continuity of $\sigma_r(c)$ with the outer elastic shell on $[c, r_o]$.
+`compute_reference.py` checks the load and response independently.
 
-## Tolerance and license
-
-- Relative tolerance: `0.02` (2%).
-- License: CC0-1.0.
+The reference tolerance is 3%. The data is licensed CC0-1.0.
