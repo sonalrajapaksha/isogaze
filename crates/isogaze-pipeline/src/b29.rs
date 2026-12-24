@@ -165,6 +165,8 @@ pub struct B29FileResult {
     pub initial_metrics: Option<B29Metrics>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused_repair: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub skipped_changes: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metrics: Option<B29Metrics>,
     #[serde(default)]
@@ -539,6 +541,7 @@ impl Docker {
         let mut refinement_blocked = None;
         let mut initial_metrics = None;
         let mut refused_repair = None;
+        let mut skipped_changes = BTreeMap::new();
         let mut compute_wall_ms = None;
         let mut stages = B29StageTimes::default();
         let mut solid_results = Vec::new();
@@ -618,6 +621,12 @@ impl Docker {
                     Err(error) => return Err(error),
                 }
                 for change in &read.document.changes {
+                    if change.state == ChangeState::Skipped {
+                        let reason = change.skipped.as_deref().ok_or_else(|| {
+                            SolveError::Geometry("Missing skipped repair reason".into())
+                        })?;
+                        skipped_changes.insert(change.id.to_string(), reason.to_owned());
+                    }
                     if change.state == ChangeState::Accepted {
                         let effect = change.effect.as_ref().ok_or_else(|| {
                             SolveError::Geometry("Missing repair measurements".into())
@@ -820,6 +829,7 @@ impl Docker {
                 failed.initial_metrics = initial_metrics;
                 failed.refinement_blocked = refinement_blocked;
                 failed.refused_repair = refused_repair;
+                failed.skipped_changes = skipped_changes;
                 return Ok(failed);
             }
         };
@@ -851,6 +861,7 @@ impl Docker {
             initial_metrics,
             refinement_blocked,
             refused_repair,
+            skipped_changes,
             metrics: Some(metrics),
             stages,
             solid_results,
@@ -960,6 +971,7 @@ fn failed_file(
         initial_metrics: None,
         refinement_blocked: None,
         refused_repair: None,
+        skipped_changes: BTreeMap::new(),
         metrics: None,
         stages: B29StageTimes::default(),
         solid_results: Vec::new(),

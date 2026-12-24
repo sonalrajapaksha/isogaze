@@ -25,7 +25,6 @@ from OCP.GProp import GProp_GProps
 from OCP.ShapeAnalysis import ShapeAnalysis_ShapeTolerance
 from OCP.TopAbs import TopAbs_EDGE
 from OCP.TopLoc import TopLoc_Location
-from OCP.TopoDS import TopoDS
 
 from model import METRES, explore, faces_by_edge, is_reversed
 
@@ -123,9 +122,14 @@ def length(edge):
     return properties.Mass(), properties.CentreOfMass()
 
 
+@remembered
+def normals_of(face):
+    return BRepGProp_Face(face)
+
+
 def outward(face, u, v):
     point, normal = gp_Pnt(), gp_Vec()
-    BRepGProp_Face(face).Normal(u, v, point, normal)
+    normals_of(face).Normal(u, v, point, normal)
     return coordinates(point), unit(coordinates(normal))
 
 
@@ -277,10 +281,7 @@ class Topology:
         self.neighbours = {name: [] for name in body.faces}
         self.edges = {name: [] for name in body.faces}
         for name, edge in body.edges.items():
-            shapes = []
-            for item in found.FindFromKey(edge):
-                if not any(item.IsSame(other) for other in shapes):
-                    shapes.append(TopoDS.Face_s(item))
+            shapes = found[hash(edge)]
             around = [self.names[hash(item)] for item in shapes]
             self.faces[name] = around
             self.joins[name] = join(edge, shapes, turned)

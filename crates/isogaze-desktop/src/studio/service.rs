@@ -78,7 +78,7 @@ impl Task<CadModel> {
         Self::start(format!("Repairing {}", path.display()), move |token| {
             let result =
                 GeometryJob::apply(&path, &document, &decisions, GeometryLimits::default())
-                    .and_then(|job| run(&job, token))
+                    .and_then(|job| run(&job.skipping_impossible_changes(), token))
                     .map_err(|error| refused(&path, error))?;
             let mut model = CadModel::repaired(path, result)?;
             if let Some(regions) = regions {
