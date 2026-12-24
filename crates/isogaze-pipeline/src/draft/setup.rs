@@ -163,7 +163,7 @@ impl Setup {
                     .collect();
                 let [face] = fitting[..] else {
                     return Err(SolveError::Geometry(format!(
-                        "region {region} is not where its load or support acts. The shape needs exactly one {}, and it has {}. A draft cannot move a load or a support, so change the shape",
+                        "region {region} is not where its load or support acts. The shape needs {} exactly once, and it has it {} times. A draft cannot move a load or a support, so change the shape",
                         place.describe(),
                         fitting.len()
                     )));

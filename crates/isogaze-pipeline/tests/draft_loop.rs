@@ -128,11 +128,10 @@ fn a_scripted_loop_takes_a_failing_bracket_to_one_proposal() {
             "reason": "The arm bends at the plate. A rib under it adds height there",
             "undo": 0,
             "solve": true,
-            "mesh_size_mm": 5.0,
             "parameters": {"rib": {"unit": "mm", "min": 3.0, "max": 12.0, "value": 6.0}},
             "features": [
                 {"name": "rib", "source": "outline = Polyline((0, 10 - arm / 2), (72, 10 - arm / 2), (72, 10 - arm - 4), (plate / 2, -36), (0, -36), close=True)\npart += extrude(Plane.XZ * make_face(outline), amount=rib / 2, both=True)"},
-                {"name": "rounding", "source": "corners = [edge for edge in part.edges().filter_by(Axis.Y) if abs(edge.center().X - plate) < 0.01 and abs(edge.center().Z - 10) < 0.01]\npart = fillet(corners, 4)"},
+                {"name": "rounding", "source": "around = [edge for edge in part.edges() if abs(edge.center().X - plate) < 0.01 and edge.bounding_box().size.X < 0.01 and abs(edge.center().Y) < 15.01 and -36 < edge.center().Z < 10.01]\npart = fillet(around, 3)"},
             ],
         }),
     )

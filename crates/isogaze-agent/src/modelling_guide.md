@@ -33,7 +33,7 @@ Work in this order.
 1. Build without `solve` and look at the part with `part_look`. Look from several sides. Read `shortest_edge`. An edge that is much shorter than the walls is usually a mistake, and it spoils the mesh.
 2. Solve. Read `worst.why`, look at the stress, and find out why the part is weak there.
 3. Change the shape, not only a number. Use a rib, a fillet, more height, a shorter lever, a hole where the stress is low. Give the reason.
-4. When a sharp corner is the worst place, its stress is not reliable. Add a fillet first.
+4. When a sharp corner is the worst place, its stress is not reliable. Add a fillet first. Round every edge around the joint in one `fillet`, so that the rounding closes on itself. A fillet that ends on an open side runs out in a point with an angle near zero, and no mesh fits there. Use a chamfer in such a place.
 5. Compare the mass. Take material away where the stress is low, and solve again.
 6. Before you finish, solve the chosen shape again with `accuracy`, for example 0.05. Isogaze then halves the mesh size until the largest displacement changes by less than 5%. Read `mesh.check`. If the stress still changes a lot, do not trust it yet. Begin with a larger `mesh_size_mm`, because each halving gives eight times the cells.
 

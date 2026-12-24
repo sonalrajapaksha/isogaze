@@ -91,7 +91,9 @@ impl Part {
             blocks: Vec::new(),
         };
         for name in self.parameters.keys() {
-            composed.push(&format!("{name} = parameters[\"{name}\"]"));
+            composed.push(&format!(
+                "try:\n    {name}\nexcept NameError:\n    {name} = parameters[\"{name}\"]\nelse:\n    raise ValueError(\"{name} cannot name a parameter, because Python or build123d uses this name. Choose a longer one, for example {name}_size\")"
+            ));
         }
         let texts = || {
             std::iter::once(&self.source).chain(self.features.iter().map(|feature| &feature.source))

@@ -84,6 +84,8 @@ The same is true for a sharp inner corner. When the highest stress lies on one, 
 
 Unless the change gives `mesh_size_mm`, the mesh size is a thirtieth of the longest diagonal or twice the mean wall thickness of the thinnest part, whichever is smaller. A large part with thin walls gets a larger size, so that the mesh stays near 30,000 cells. If the mesh has distorted cells, Isogaze tries up to three times again, each time with three quarters of the size. If it stays distorted, the shape is not solved, and the error names the place and the feature of the worst cell.
 
+A fillet that ends on an open side of the part runs out in a point with an angle near zero. Cells there break the angle limit at every mesh size. Round the whole loop around a joint instead, or use a chamfer.
+
 Without `accuracy`, a solve uses one mesh and says nothing about its error. With `accuracy`, Isogaze halves the mesh size until the largest displacement changes by less than this fraction. It stops after three solves, or before a mesh of 150,000 cells. `mesh.check` holds the change of the displacement and of the judged stress. Only the displacement decides when to stop. The proposal repeats both changes, or says that the mesh was not checked.
 
 ## The draft folder

@@ -123,3 +123,19 @@ fn mates_place_a_part_and_refuse_a_contradiction() {
         .unwrap_err();
     assert!(contradiction.contains("contradict"), "{contradiction}");
 }
+
+#[test]
+fn a_parameter_cannot_hide_a_name_of_the_language() {
+    let mut part = Part {
+        source: "part = Box(10, 10, 10)".into(),
+        ..Part::default()
+    };
+    part.parameters.insert(
+        "round".into(),
+        serde_json::from_value(json!({"unit": "mm", "min": 1.0, "max": 5.0, "value": 2.0}))
+            .unwrap(),
+    );
+    let Some(built) = build(&part) else { return };
+    let error = built.unwrap_err();
+    assert!(error.contains("round cannot name a parameter"), "{error}");
+}
