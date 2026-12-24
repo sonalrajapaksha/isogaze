@@ -288,7 +288,7 @@ fn clip_bytes(source: &Dataset, source_bytes: u64, tuples: &Tuples, cut_tetrahed
     ))
 }
 
-pub fn dataset_bytes(dataset: &Dataset) -> u64 {
+fn dataset_bytes(dataset: &Dataset) -> u64 {
     let cells = &dataset.cells;
     let fields: u64 = dataset
         .fields

@@ -2,11 +2,12 @@ use std::path::Path;
 
 use isogaze_core::{
     Association, Dataset,
-    admission::AdmissionError,
+    admission::{AdmissionError, ProductBudgets, SourceAdmission},
     formats::{
         DECODE_RESERVATION, FORMATS, Format, FormatError, is_extended_vtu, read_frd_frames,
-        read_mesh, write_dataset,
+        read_mesh, read_vtk_file_admitted, write_dataset,
     },
+    graph::CancellationToken,
     resources::Resources,
 };
 use serde_json::json;
@@ -18,6 +19,7 @@ use crate::{
 
 pub(super) fn format_error(error: FormatError) -> CliError {
     let code = match error {
+        FormatError::Admission(error) => return CliError::from_admission(error),
         FormatError::Limit => EXIT_REFUSED,
         FormatError::Io(_) => EXIT_RUNTIME_IO,
         FormatError::Unsupported(_) => EXIT_UNSUPPORTED,
@@ -27,6 +29,25 @@ pub(super) fn format_error(error: FormatError) -> CliError {
         code,
         message: error.to_string(),
     }
+}
+
+pub(super) fn read_streamed(
+    path: &Path,
+    format: Format,
+    budgets: &ProductBudgets,
+) -> Result<Option<(Dataset, SourceAdmission)>, CliError> {
+    if !matches!(format, Format::Vtu | Format::Vtk) {
+        return Ok(None);
+    }
+    read_vtk_file_admitted(
+        path,
+        format,
+        1,
+        budgets,
+        &CancellationToken::default(),
+        &mut |_| {},
+    )
+    .map_err(format_error)
 }
 
 pub(super) fn list() -> Result<(), CliError> {
@@ -67,6 +88,9 @@ pub(super) fn convert(source: &str, destination: &str) -> Result<(), CliError> {
             Err(error) => return Err(CliError::from_admission(error)),
         }
     }
+    if let Some((dataset, _admission)) = read_streamed(source, source_format, &budgets)? {
+        return write_dataset(destination, destination_format, &dataset).map_err(format_error);
+    }
     let _reservation = budgets
         .reserve(
             Resources {
@@ -101,17 +125,26 @@ pub(super) fn report_at(
     time: Option<f64>,
 ) -> Result<(), CliError> {
     let budgets = product_budgets()?;
-    let _reservation = budgets
-        .reserve(
-            Resources {
-                memory: DECODE_RESERVATION,
-                ..Resources::default()
-            },
-            path,
+    let streamed = read_streamed(Path::new(path), format, &budgets)?;
+    let _reservation = if streamed.is_none() {
+        Some(
+            budgets
+                .admit_resources(
+                    Resources {
+                        memory: DECODE_RESERVATION,
+                        ..Resources::default()
+                    },
+                    path,
+                )
+                .map_err(CliError::from_admission)?,
         )
-        .map_err(CliError::from_admission)?;
+    } else {
+        None
+    };
     let mut frames = None;
-    let mut dataset = if format == Format::Frd {
+    let (mut dataset, _streaming_lease) = if let Some((dataset, admission)) = streamed {
+        (dataset, Some(admission))
+    } else if format == Format::Frd {
         let series = read_frd_frames(Path::new(path), 1).map_err(format_error)?;
         let selected = if let Some(time) = time {
             series
@@ -126,9 +159,9 @@ pub(super) fn report_at(
             "step": frame.step, "increment": frame.increment, "time": frame.time,
             "fields": frame.dataset.fields.iter().map(|field| &field.name).collect::<Vec<_>>(),
         })).collect::<Vec<_>>());
-        dataset
+        (dataset, None)
     } else {
-        read(Path::new(path), format)?
+        (read(Path::new(path), format)?, None)
     };
     if let Some(projection) = projection {
         dataset.fields = dataset

@@ -85,11 +85,13 @@ impl<'a> Input<'a> {
     }
 }
 
-fn value<T: std::str::FromStr>(words: &mut dyn Iterator<Item = &str>) -> Result<T, FormatError> {
+pub(super) fn value<T: std::str::FromStr>(
+    words: &mut dyn Iterator<Item = &str>,
+) -> Result<T, FormatError> {
     words.next().ok_or(BAD)?.parse().map_err(|_| BAD)
 }
 
-fn decoded(name: &str) -> Result<String, FormatError> {
+pub(super) fn decoded(name: &str) -> Result<String, FormatError> {
     let bytes = name.as_bytes();
     let digit = |at: usize| {
         bytes
@@ -114,7 +116,7 @@ fn decoded(name: &str) -> Result<String, FormatError> {
     String::from_utf8(plain).map_err(|_| BAD)
 }
 
-fn no_extra(words: &mut dyn Iterator<Item = &str>) -> Result<(), FormatError> {
+pub(super) fn no_extra(words: &mut dyn Iterator<Item = &str>) -> Result<(), FormatError> {
     if words.next().is_some() {
         Err(BAD)
     } else {
@@ -122,13 +124,13 @@ fn no_extra(words: &mut dyn Iterator<Item = &str>) -> Result<(), FormatError> {
     }
 }
 
-fn dtype(name: Option<&str>) -> Result<VtkDtype, FormatError> {
+pub(super) fn dtype(name: Option<&str>) -> Result<VtkDtype, FormatError> {
     Ok(match name.ok_or(BAD)? {
         "char" | "signed_char" => VtkDtype::Int8,
         "unsigned_char" => VtkDtype::UInt8,
         "short" => VtkDtype::Int16,
         "unsigned_short" => VtkDtype::UInt16,
-        "int" | "vtktypeint32" => VtkDtype::Int32,
+        "int" | "vtktypeint32" | "vtkIdType" | "vtkidtype" => VtkDtype::Int32,
         "unsigned_int" | "vtktypeuint32" => VtkDtype::UInt32,
         "long_long" | "vtktypeint64" => VtkDtype::Int64,
         "unsigned_long_long" | "vtktypeuint64" => VtkDtype::UInt64,

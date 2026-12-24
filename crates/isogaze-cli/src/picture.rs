@@ -100,6 +100,15 @@ fn load(path: &str, budgets: &ProductBudgets) -> Result<Loaded, CliError> {
 }
 
 fn load_mesh(source: &Path, format: Format, budgets: &ProductBudgets) -> Result<Loaded, CliError> {
+    if let Some((dataset, admission)) = file_formats::read_streamed(source, format, budgets)? {
+        return Ok(Loaded {
+            frames: vec![(0.0, Arc::new(dataset))],
+            chosen: 0,
+            outputs: None,
+            project: None,
+            _admission: vec![admission],
+        });
+    }
     let admission = budgets
         .admit_resources(
             Resources {

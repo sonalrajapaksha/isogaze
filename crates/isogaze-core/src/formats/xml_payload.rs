@@ -10,10 +10,45 @@ const BAD: FormatError = FormatError::Malformed("invalid VTK binary array");
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 #[derive(Clone, Copy)]
+pub(super) enum Compression {
+    None,
+    Zlib,
+    Lz4,
+}
+
+impl Compression {
+    pub fn present(self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    pub fn decode(self, input: &[u8], output: &mut [u8]) -> Result<(), FormatError> {
+        match self {
+            Self::Zlib => {
+                let mut decoder = ZlibDecoder::new(input);
+                decoder.read_exact(output).map_err(|_| BAD)?;
+                if decoder.read(&mut [0]).map_err(|_| BAD)? != 0
+                    || decoder.total_in() != input.len() as u64
+                {
+                    return Err(BAD);
+                }
+            }
+            Self::Lz4 => {
+                if lz4_flex::block::decompress_into(input, output).map_err(|_| BAD)? != output.len()
+                {
+                    return Err(BAD);
+                }
+            }
+            Self::None => return Err(BAD),
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct Encoding {
     pub big: bool,
     pub wide: bool,
-    pub compressed: bool,
+    pub compression: Compression,
 }
 
 impl Encoding {
@@ -39,7 +74,7 @@ impl Encoding {
             usize::try_from(value).map_err(|_| FormatError::Limit)
         };
         let first = word(&mut bytes)?;
-        if !self.compressed {
+        if !self.compression.present() {
             debit(budget, first)?;
             return Ok(bytes.get(..first).ok_or(BAD)?.to_vec());
         }
@@ -75,13 +110,9 @@ impl Encoding {
             } else {
                 block_size
             };
-            let mut decoder = ZlibDecoder::new(input);
             let start = output.len();
             output.resize(start + expected, 0);
-            decoder.read_exact(&mut output[start..]).map_err(|_| BAD)?;
-            if decoder.read(&mut [0]).map_err(|_| BAD)? != 0 || decoder.total_in() != size as u64 {
-                return Err(BAD);
-            }
+            self.compression.decode(input, &mut output[start..])?;
         }
         Ok(output)
     }
@@ -153,7 +184,7 @@ pub(super) fn dtype(raw: &str) -> Result<VtkDtype, FormatError> {
     })
 }
 
-pub(super) fn width(dtype: VtkDtype) -> usize {
+pub(crate) fn width(dtype: VtkDtype) -> usize {
     match dtype {
         VtkDtype::Int8 | VtkDtype::UInt8 => 1,
         VtkDtype::Int16 | VtkDtype::UInt16 => 2,
