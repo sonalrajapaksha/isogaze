@@ -148,6 +148,21 @@ jobs:
       - name: Test the mesher
         if: ${{ !cancelled() && steps.images.outcome == 'success' }}
         run: cargo test -p isogaze-pipeline --locked --lib -- gmsh
+      - name: Install the pinned geometry packages
+        id: geometry
+        if: ${{ !cancelled() && steps.images.outcome == 'success' }}
+        run: |
+          python3 tools/engine_store.py fetch geometry-0.12.0-x86_64
+          python3 tools/engine_store.py rebuild geometry-0.12.0-x86_64 --container dolfinx/dev-env@sha256:26cba2e85b7899e2938ff67fcc725a61a1c08ecb7d64455a223ea002f8de4436
+      - name: Test the geometry service
+        if: ${{ !cancelled() && steps.geometry.outcome == 'success' }}
+        run: 'cargo test -p isogaze-pipeline --locked --lib -- cad::'
+      - name: Test part drafts and regions
+        if: ${{ !cancelled() && steps.geometry.outcome == 'success' }}
+        run: cargo test -p isogaze-pipeline --locked --no-fail-fast --test draft_shapes --test draft_attacks --test regions
+      - name: Test the geometry commands
+        if: ${{ !cancelled() && steps.geometry.outcome == 'success' }}
+        run: cargo test -p isogaze --locked --test phase13_geometry
       - name: Compare a swept pipe, a tetrahedral pipe and beams with theory
         if: ${{ !cancelled() && steps.images.outcome == 'success' }}
         run: cargo test -p isogaze-pipeline --locked --test external_mesh -- swept_pipe_error rotated_ step_cantilever

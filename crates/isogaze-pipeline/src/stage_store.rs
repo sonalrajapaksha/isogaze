@@ -15,9 +15,12 @@ use std::{
     fs::{self, File, OpenOptions, TryLockError},
     io::{self, Read},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 const RECORD_VERSION: u32 = 1;
+const LOCK_PATIENCE: Duration = Duration::from_secs(1);
+const LOCK_RETRY: Duration = Duration::from_millis(20);
 pub(crate) const RECORD_FILE: &str = "record.json";
 const INPUTS_VERSION: u32 = 1;
 const INPUTS_FILE: &str = "inputs.json";
@@ -221,6 +224,18 @@ pub(crate) struct StoredInputs {
     pub trial_size_bits: Option<u64>,
 }
 
+fn lock_within(lock: &File, patience: Duration) -> Result<(), TryLockError> {
+    let started = Instant::now();
+    loop {
+        match lock.try_lock() {
+            Err(TryLockError::WouldBlock) if started.elapsed() < patience => {
+                std::thread::sleep(LOCK_RETRY);
+            }
+            result => return result,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct StageStore {
     root: PathBuf,
@@ -253,7 +268,7 @@ impl StageStore {
             OpenOptions::new().create(true).truncate(false).write(true),
             &root.join(LOCK_FILE),
         )?;
-        lock.try_lock().map_err(|error| match error {
+        lock_within(&lock, LOCK_PATIENCE).map_err(|error| match error {
             TryLockError::WouldBlock => SolveError::Failed(format!(
                 "another run is using the stage store {}",
                 root.display()
@@ -941,6 +956,21 @@ mod tests {
             )
         );
         assert_ne!(mesh, sign(StageName::Case, &[first], &[b"ab", b"c"]));
+    }
+
+    #[test]
+    fn a_lock_that_is_released_within_a_moment_does_not_stop_the_next_run() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("stages");
+        drop(StageStore::open(&path).unwrap());
+        let held = File::create(path.join(LOCK_FILE)).unwrap();
+        held.try_lock().unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(LOCK_PATIENCE / 5);
+            drop(held);
+        });
+        StageStore::open(&path).unwrap();
+        release.join().unwrap();
     }
 
     #[test]
