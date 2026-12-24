@@ -2,12 +2,25 @@ use crate::{CliError, EXIT_VERIFICATION_FAILED, USAGE, product_budgets};
 use isogaze_core::{graph::CancellationToken, resources::Resources};
 use isogaze_pipeline::{
     CAPABILITIES, CASES_DIRECTORY, CaseEngine, DISK_BYTES, Docker, EVIDENCE_FILE, EngineDigest,
-    MEMORY_BYTES, RegisteredCapability, ResultStanding, read_present_evidence, record_evidence,
-    registry, run_capability,
+    MEMORY_BYTES, RegisteredCapability, ResultStanding, capability_folder, read_present_evidence,
+    record_evidence, registry, run_capability,
 };
 use isogaze_verify::CaseEvidence;
 use serde_json::json;
 use std::path::{Path, PathBuf};
+
+const HELP: &str = "usage: isogaze capability list [--cases <folder>]
+       isogaze capability show <id>
+       isogaze capability check <id> [options]
+
+options of check:
+  --cases <folder>          the folder <id> with its cases, or the folder that holds it
+                            (default: fixtures/capabilities)
+  --case <name>             run one case
+  --engine-sha256 <digest>  use an engine from the local store
+  --wall-time <seconds>     the limit of each solve (default: 120)
+  --record <file>           where the evidence is written
+                            (default: evidence.json beside the cases)";
 
 pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -31,6 +44,10 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
                 "capability": capability.standing(evidence),
                 "cases": evidence.cases.iter().map(view).collect::<Vec<_>>(),
             }))
+        }
+        ["--help"] | ["check", "--help"] | ["check", _, "--help"] => {
+            println!("{HELP}");
+            Ok(())
         }
         ["check", id, ref options @ ..] => check(id, options),
         _ => Err(CliError::invalid(USAGE)),
@@ -67,7 +84,17 @@ fn check(id: &str, options: &[&str]) -> Result<(), CliError> {
         }
     }
     let cases = cases.unwrap_or_else(|| PathBuf::from(CASES_DIRECTORY));
-    let record = record.unwrap_or_else(|| cases.join(id).join(EVIDENCE_FILE));
+    let folder = capability_folder(&cases, id).map_err(CliError::from_case)?;
+    let record = record.unwrap_or_else(|| folder.join(EVIDENCE_FILE));
+    if let Some(missing) = record
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty() && !parent.is_dir())
+    {
+        return Err(CliError::invalid(format!(
+            "the evidence cannot be written, because there is no folder {}",
+            missing.display()
+        )));
+    }
     let _lease = product_budgets()?
         .reserve(
             Resources {

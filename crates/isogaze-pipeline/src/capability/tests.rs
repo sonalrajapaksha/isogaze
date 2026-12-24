@@ -1,6 +1,6 @@
 use super::{
-    CAPABILITIES, CASES_DIRECTORY, CapabilityRun, ResultStanding, parse, record_evidence,
-    run::case_sha256,
+    CAPABILITIES, CASES_DIRECTORY, CapabilityRun, ResultStanding, capability_folder, parse,
+    record_evidence, run::case_sha256,
 };
 use crate::{CaseDocument, PreparedCase};
 use isogaze_verify::{
@@ -489,4 +489,22 @@ fn a_mistake_that_only_a_known_answer_reveals_does_not_count() {
         .unwrap();
     *found = "analysis.expected-values".into();
     assert_eq!(evidence.assess_use(&used).level, Level::Runs);
+}
+
+#[test]
+fn the_cases_are_found_from_their_folder_or_the_folder_above() {
+    let root = tempfile::tempdir().unwrap();
+    let own = root.path().join("linear-buckling");
+    std::fs::create_dir(&own).unwrap();
+    for given in [root.path(), &own] {
+        assert_eq!(capability_folder(given, "linear-buckling").unwrap(), own);
+    }
+    let message = capability_folder(root.path(), "thermal-stress")
+        .unwrap_err()
+        .to_string();
+    let missing = root.path().join("thermal-stress");
+    assert!(
+        message.contains(&missing.display().to_string()),
+        "{message}"
+    );
 }

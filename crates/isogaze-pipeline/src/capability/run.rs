@@ -1,12 +1,11 @@
 use super::{RegisteredCapability, engine};
 use crate::{
     CaseDocument, Docker, EngineDigest, MeshJob, PreparedCase, Solution, SolveError, SolveLimits,
-    Solver, WallTime,
-    case::read_document,
+    Solver, WallTime, case,
     engineer_override::utc_time,
     general::Analysis,
     list,
-    stage_store::{read_json, tree_files},
+    stage_store::{self, tree_files},
 };
 use isogaze_core::{
     graph::CancellationToken,
@@ -17,7 +16,7 @@ use isogaze_verify::{
     MeshStudy, Reference, StudyBasis, StudyPoint, Verdict, VerificationReport, VerificationRequest,
     output_name,
 };
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
@@ -141,6 +140,39 @@ pub(crate) fn case_sha256(directory: &Path) -> io::Result<String> {
     Ok(sha256_bytes(listing.as_bytes()))
 }
 
+pub fn capability_folder(cases: &Path, id: &str) -> Result<PathBuf, SolveError> {
+    let inside = cases.join(id);
+    if inside.is_dir() {
+        Ok(inside)
+    } else if cases.is_dir() && cases.file_name().is_some_and(|name| name == id) {
+        Ok(cases.into())
+    } else {
+        Err(SolveError::InvalidCase(format!(
+            "there is no folder {}. Give the folder {id} or the folder that holds it",
+            inside.display()
+        )))
+    }
+}
+
+fn about(path: &Path, error: io::Error) -> SolveError {
+    io::Error::new(error.kind(), format!("{}: {error}", path.display())).into()
+}
+
+fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, SolveError> {
+    stage_store::read_json(path).map_err(|error| match error {
+        SolveError::Io(error) => about(path, error),
+        SolveError::Failed(reason) => SolveError::Failed(format!("{}: {reason}", path.display())),
+        error => error,
+    })
+}
+
+fn read_document(path: &Path) -> Result<Vec<u8>, SolveError> {
+    case::read_document(path).map_err(|error| match error {
+        SolveError::Io(error) => about(path, error),
+        error => error,
+    })
+}
+
 pub fn run_capability(
     capability: &RegisteredCapability,
     cases: &Path,
@@ -150,10 +182,10 @@ pub fn run_capability(
     token: &CancellationToken,
     mut report: impl FnMut(&CaseEvidence),
 ) -> Result<CapabilityRun, SolveError> {
-    let directory = cases.join(capability.id);
+    let directory = capability_folder(cases, capability.id)?;
     let mut folders = Vec::new();
-    for entry in fs::read_dir(&directory)? {
-        let entry = entry?;
+    for entry in fs::read_dir(&directory).map_err(|error| about(&directory, error))? {
+        let entry = entry.map_err(|error| about(&directory, error))?;
         let name = entry.file_name().to_string_lossy().into_owned();
         if entry.file_type()?.is_dir() && only.is_none_or(|only| only == name) {
             folders.push((name, entry.path()));
