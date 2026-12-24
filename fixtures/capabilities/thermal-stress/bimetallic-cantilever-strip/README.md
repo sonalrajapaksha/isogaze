@@ -2,7 +2,7 @@
 
 ## Problem
 
-A bimetallic cantilever strip of length $L = 100\text{ mm}$ and width $b = 10\text{ mm}$ consists of bonded layers of Invar ($t_1 = 1\text{ mm}, E_1 = 141000\text{ MPa}, \alpha_1 = 1.2\times 10^{-6}\text{ K}^{-1}$) and Brass ($t_2 = 1\text{ mm}, E_2 = 110000\text{ MPa}, \alpha_2 = 1.9\times 10^{-5}\text{ K}^{-1}$), heated uniformly by $\Delta T = +50\text{ K}$.
+A bimetallic cantilever strip of length $L = 100\text{ mm}$ and width $b = 10\text{ mm}$ consists of bonded layers of Invar ($t_1 = 1\text{ mm}, E_1 = 141000\text{ MPa}, \alpha_1 = 1.2\times 10^{-6}\text{ K}^{-1}$) and Brass ($t_2 = 1\text{ mm}, E_2 = 110000\text{ MPa}, \alpha_2 = 1.9\times 10^{-5}\text{ K}^{-1}$), with brass below invar to bend in the positive z direction, heated uniformly by $\Delta T = +50\text{ K}$.
 
 ## Derivation
 
