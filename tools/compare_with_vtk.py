@@ -111,11 +111,17 @@ def write_grid(grid, path, mode="ascii"):
         if mode == "ascii":
             writer.SetDataModeToAscii()
             writer.SetCompressorTypeToNone()
-        elif mode == "binary":
+        elif mode in {"binary", "inline_uncompressed"}:
             writer.SetDataModeToBinary()
+            if mode == "inline_uncompressed":
+                writer.SetCompressorTypeToNone()
         else:
             writer.SetDataModeToAppended()
-            writer.SetEncodeAppendedData(mode == "appended_base64")
+            writer.SetEncodeAppendedData(mode in {"appended_base64", "base64_uncompressed"})
+            if mode == "appended_lz4":
+                writer.SetCompressorTypeToLZ4()
+            elif mode in {"raw_uncompressed", "base64_uncompressed"}:
+                writer.SetCompressorTypeToNone()
     writer.SetInputData(grid)
     writer.SetFileName(str(path))
     if writer.Write() != 1:
@@ -319,7 +325,8 @@ def quadratic_mesh(size, curved, names=None):
 
 
 def quadratic_readers(stat, binary, directory):
-    modes = ("ascii", "binary", "appended_raw", "appended_base64",
+    modes = ("ascii", "binary", "appended_raw", "appended_base64", "appended_lz4",
+             "inline_uncompressed", "raw_uncompressed", "base64_uncompressed",
              "legacy_ascii", "legacy_binary", "legacy42_ascii", "legacy42_binary")
     for size, curved in itertools.product(SIZES, (False, True)):
         grid = quadratic_mesh(size, curved)

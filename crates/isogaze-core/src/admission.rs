@@ -43,7 +43,8 @@ impl fmt::Display for Dimension {
 #[derive(Debug, Error)]
 pub enum AdmissionError {
     #[error(
-        "refused: {what} needs {requested} bytes of {dimension} but the limit is {limit} bytes ({held} held by open sources); the current source was left unchanged"
+        "refused: {what} needs {requested} bytes of {dimension} but only {available} bytes are available ({held} held by open sources, {limit} total); the current source was left unchanged",
+        available = limit.saturating_sub(*held)
     )]
     Refused {
         what: String,
@@ -106,6 +107,16 @@ pub struct SourceAdmission {
 }
 
 impl SourceAdmission {
+    pub(crate) fn shrink_memory(&mut self, memory: u64) {
+        self.reserved.memory = self.reserved.memory.min(memory);
+        let mut remaining = self.reserved.memory;
+        for lease in &mut self._leases {
+            let keep = lease.amount().memory.min(remaining);
+            lease.shrink(keep);
+            remaining -= keep;
+        }
+    }
+
     pub fn extend(
         &mut self,
         budgets: &ProductBudgets,

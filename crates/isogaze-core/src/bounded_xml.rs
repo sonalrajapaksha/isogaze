@@ -22,6 +22,10 @@ impl<R: BufRead> BoundedXml<R> {
         self.reader.decoder()
     }
 
+    pub(crate) fn input_mut(&mut self) -> &mut R {
+        &mut self.reader.get_mut().reader
+    }
+
     pub(crate) fn read_event_into<'a>(
         &mut self,
         buffer: &'a mut Vec<u8>,

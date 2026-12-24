@@ -798,7 +798,7 @@ impl DesktopApp {
         self.poll_multiblock_leaf();
         while let Some(ev) = self.next_event() {
             match ev {
-                JobEvent::Stage { .. } => {}
+                JobEvent::Stage { .. } | JobEvent::ReadProgress { .. } => {}
                 JobEvent::CatalogDiscovered { path, catalog, .. } => {
                     let label = file_label(&path);
                     self.catalog.set_from_vtu_catalog(&label, &catalog);

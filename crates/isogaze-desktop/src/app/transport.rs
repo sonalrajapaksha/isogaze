@@ -27,9 +27,14 @@ impl DesktopApp {
                             .elapsed()
                             .as_millis() as u64;
                         if elapsed_ms >= BUSY_SHOW_DELAY_MS {
+                            let progress = active.read_progress.map_or_else(String::new, |read| {
+                                let percent =
+                                    read.completed.saturating_mul(100) / read.total.max(1);
+                                format!(" {percent}%")
+                            });
                             ui.colored_label(
                                 colors.secondary,
-                                format!("{} — {}", active.label, active.state.label()),
+                                format!("{} — {}{progress}", active.label, active.state.label()),
                             );
                             if ui_control(ui, "Cancel", ControlKind::Quiet, true)
                                 .on_hover_text("Cancel [X]")

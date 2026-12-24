@@ -9,7 +9,7 @@ use std::time::SystemTime;
 use thiserror::Error;
 
 mod imported;
-pub use imported::open_imported_source;
+pub use imported::{open_imported_source, open_imported_source_with_progress};
 
 use crate::{
     Association, Dataset, FieldRange, VtkDtype,
@@ -756,17 +756,26 @@ pub fn open_source_admitted(
     path: impl AsRef<Path>,
     budgets: &ProductBudgets,
 ) -> Result<(OpenedSource, SourceAdmission), WorkflowError> {
+    open_source_admitted_cancellable(path, budgets, &CancellationToken::default())
+}
+
+pub fn open_source_admitted_cancellable(
+    path: impl AsRef<Path>,
+    budgets: &ProductBudgets,
+    cancellation: &CancellationToken,
+) -> Result<(OpenedSource, SourceAdmission), WorkflowError> {
+    ProductBudgets::check_cancelled(cancellation)?;
     let path = path.as_ref();
     let admission = match SourceKind::from_path(path) {
         Some(SourceKind::Vtu) => match budgets.admit_vtu(path) {
             Err(AdmissionError::Vtu(error)) if crate::formats::is_extended_vtu(&error) => {
-                return open_imported_source(path, None, budgets, &CancellationToken::default(), 1);
+                return open_imported_source(path, None, budgets, cancellation, 1);
             }
             admission => admission?,
         },
         Some(SourceKind::Pvd) => budgets.admit_pvd_series(path)?,
         Some(SourceKind::Imported) => unreachable!(),
-        None => return open_imported_source(path, None, budgets, &CancellationToken::default(), 1),
+        None => return open_imported_source(path, None, budgets, cancellation, 1),
     };
     Ok((open_source(path)?, admission))
 }
@@ -780,7 +789,7 @@ pub fn open_loaded_source_admitted(
     if let Some(selection) = SourceSelection::from_project(&loaded.project)? {
         open_imported_source(path, Some(&selection), budgets, cancellation, 1)
     } else {
-        open_source_admitted(path, budgets)
+        open_source_admitted_cancellable(path, budgets, cancellation)
     }
 }
 
