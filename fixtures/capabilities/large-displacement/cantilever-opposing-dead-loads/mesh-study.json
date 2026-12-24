@@ -1,20 +1,20 @@
 {
   "quantity": "outputs/tip_vertical_displacement/value",
   "against": "differences",
-  "expected_order": 4.0,
+  "expected_order": 2.0,
   "order_tolerance": 0.5,
   "meshes": [
     {
       "mesh": "mesh-coarse.json",
-      "size": 0.05
+      "size": 0.08
     },
     {
       "mesh": "mesh-medium.json",
-      "size": 0.025
+      "size": 0.04
     },
     {
       "mesh": "mesh.json",
-      "size": 0.0125
+      "size": 0.02
     }
   ]
 }

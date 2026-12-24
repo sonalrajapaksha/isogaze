@@ -2,14 +2,18 @@
   "version": 1,
   "solid_cylinder": {
     "radius_m": 0.025,
-    "length_m": 0.5,
+    "length_m": 0.125,
     "element": "hexahedron20",
-    "core_divisions": 3,
-    "rim_divisions": 3,
+    "core_divisions": 4,
+    "rim_divisions": 4,
     "layers": [
       {
         "name": "body",
-        "divisions": 10
+        "divisions": 12
+      },
+      {
+        "name": "grip",
+        "divisions": 3
       }
     ],
     "faces": {
