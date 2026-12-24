@@ -1,7 +1,9 @@
+mod element_order;
 mod frd;
 mod legacy;
 mod mesh;
 mod parallel;
+mod streamed;
 mod writer;
 mod xml;
 mod xml_payload;
@@ -15,7 +17,9 @@ use thiserror::Error;
 use crate::{CellBlock, DataError, Dataset, Field};
 
 pub use frd::FrdFrame;
+pub use streamed::{ReadProgress, read_vtk_file_admitted};
 pub use writer::{write_dataset, write_vtu};
+pub(crate) use xml_payload::width as value_width;
 
 pub const INPUT_LIMIT: usize = 16 * 1024 * 1024;
 pub const DECODE_RESERVATION: u64 = 192 * 1024 * 1024;
@@ -265,6 +269,8 @@ pub enum FormatError {
     Dataset(#[from] DataError),
     #[error(transparent)]
     Partition(#[from] crate::partition::PartitionError),
+    #[error(transparent)]
+    Admission(#[from] crate::admission::AdmissionError),
 }
 
 pub fn parallel_piece_paths(path: &Path) -> Result<Vec<std::path::PathBuf>, FormatError> {

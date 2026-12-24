@@ -60,6 +60,10 @@ impl GpuRenderer {
         }
     }
 
+    pub fn forget_pictures(&mut self) {
+        self.scenes.clear();
+    }
+
     pub fn show_loaded(&mut self, picture: LoadedPicture) -> Result<(), GpuError> {
         self.check_lost()?;
         self.scenes.clear();

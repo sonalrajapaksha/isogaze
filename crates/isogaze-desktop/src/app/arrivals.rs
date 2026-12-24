@@ -5,6 +5,7 @@ use persistence::Leaving;
 impl DesktopApp {
     pub(super) fn next_event(&mut self) -> Option<JobEvent> {
         self.refresh_changed_projects();
+        self.update_source_warning();
         loop {
             self.close_when_finished();
             self.show_arrived_source();
@@ -90,6 +91,7 @@ impl DesktopApp {
     fn late_event(&mut self, event: JobEvent) -> Option<JobEvent> {
         match event {
             JobEvent::Stage { .. }
+            | JobEvent::ReadProgress { .. }
             | JobEvent::CatalogDiscovered { .. }
             | JobEvent::SourceLoaded { .. }
             | JobEvent::GraphCommitted { .. }
@@ -203,7 +205,9 @@ impl DesktopApp {
         self.active_admission = Some(leaf.admission);
         let default_project =
             default_project_for_source(&leaf.source, leaf.path.with_extension("isogaze.json"));
+        self.multiblock_browser.note_shown_leaf(&leaf.source);
         self.opened_source = Some(leaf.source);
+        self.watch_source(leaf.source_watch);
         self.workflow_project = default_project.ok();
         self.hooks.reset_draft();
         self.session = self.session.next();

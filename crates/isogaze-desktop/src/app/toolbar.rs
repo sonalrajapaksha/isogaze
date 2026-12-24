@@ -378,7 +378,8 @@ impl DesktopApp {
                 .unwrap_or_else(|| "Field".to_owned());
             let mut chosen_field = None;
             let field_resp = egui::ComboBox::from_id_salt("viewport_field_combo")
-                .width(if tight { 104.0 } else { 132.0 })
+                .width(if tight { 96.0 } else { 132.0 })
+                .truncate()
                 .selected_text(current_label)
                 .show_ui(ui, |ui| {
                     for f in ds.fields.iter() {
@@ -450,7 +451,8 @@ impl DesktopApp {
 
         let mut rep_changed = false;
         let rep_resp = egui::ComboBox::from_id_salt("rep_combo")
-            .width(if tight { 96.0 } else { 112.0 })
+            .width(if tight { 90.0 } else { 112.0 })
+            .truncate()
             .selected_text(self.representation.label())
             .show_ui(ui, |ui| {
                 for rep in [

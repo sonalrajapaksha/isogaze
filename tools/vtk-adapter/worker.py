@@ -374,6 +374,22 @@ def _compat(request):
     return result
 
 
+def _enable_quadratic_exodus_fields(reader, request, arrays):
+    data = _single_leaf(reader.GetOutputDataObject(0), None)
+    types = data.GetDistinctCellTypesArray()
+    if not any(21 <= types.GetValue(i) <= 29 for i in range(types.GetNumberOfValues())):
+        return False
+    enabled = False
+    for association, prefix in [('point', 'PointResult'), ('cell', 'ElementResult')]:
+        if request.get(association + '_arrays') is not None:
+            continue
+        for name in arrays[association]:
+            if not getattr(reader, f'Get{prefix}ArrayStatus')(name):
+                getattr(reader, f'Set{prefix}ArrayStatus')(name, 1)
+                enabled = True
+    return enabled
+
+
 def _extract_and_write_dataset(reader, kind, request, time_value, output_path, object_kind, block):
     from vtkmodules.vtkIOXML import vtkXMLUnstructuredGridWriter
     from vtkmodules.vtkFiltersCore import vtkAppendFilter
@@ -405,6 +421,8 @@ def _extract_and_write_dataset(reader, kind, request, time_value, output_path, o
     for i in range(field_data.GetNumberOfArrays()):
         array = field_data.GetAbstractArray(i)
         name = array.GetName()
+        if kind == 'exodus' and name in ('QA_Records', 'Info_Records'):
+            continue
         supported = (kind == 'exodus' and name in ('ElementBlockIds', 'Title')) or (kind == 'vtkhdf' and name == 'Time' and array.GetNumberOfValues() == 1) or (kind == 'cgns' and name in ('Base/Zone', 'ispatch', 'issurface'))
         if kind == 'gltf':
             supported = name in ('BaseColorMultiplier', 'MetallicRoughness', 'Emissive', 'ForceOpaque', 'globalTransform')
@@ -748,6 +766,13 @@ def run(request):
             warnings()
             if reader.GetErrorCode() or errors:
                 raise RuntimeError(f'VTK payload error {reader.GetErrorCode()}: {source}: {errors}')
+            if kind == 'exodus' and object_kind == 'element_block' and _enable_quadratic_exodus_fields(reader, request, arrays):
+                if req_t is None:
+                    reader.Update()
+                else:
+                    reader.UpdateTimeStep(req_t)
+                if reader.GetErrorCode() or errors:
+                    raise RuntimeError(f'VTK payload error {reader.GetErrorCode()}: {source}: {errors}')
             step_results.append(_extract_and_write_dataset(reader, kind, request, req_t, out_path, object_kind, block))
 
         topology_reused = kind in ('openfoam', 'openfoam_decomposed') and len(step_results) > 1 and not has_moving_mesh

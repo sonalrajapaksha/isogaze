@@ -20,6 +20,7 @@ egui_dock = "=0.23.0"
 objc2 = "0.6"
 
 [dev-dependencies]
+pollster = "1"
 tempfile = "3"
 isogaze-test-support = { path = "../isogaze-test-support" }
 

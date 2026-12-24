@@ -1,5 +1,8 @@
 use super::*;
-use crate::watcher::ProjectWatcher;
+use crate::{
+    source_watch::{SourceChange, SourceWatch},
+    watcher::ProjectWatcher,
+};
 use isogaze_pipeline::ProjectEvidence;
 
 #[derive(Default)]
@@ -8,6 +11,8 @@ pub(super) struct Watching {
     evidence: Vec<Arc<ProjectEvidence>>,
     focused: bool,
     recent_checked: bool,
+    source: Option<Arc<SourceWatch>>,
+    pub(super) source_warning: Option<SourceChange>,
     pub(super) missing_sources: Vec<PathBuf>,
 }
 
@@ -18,6 +23,26 @@ impl Watching {
 }
 
 impl DesktopApp {
+    pub(super) fn watch_source(&mut self, source: Arc<SourceWatch>) {
+        self.watching.watcher.watch_source(Arc::clone(&source));
+        self.watching.source = Some(source);
+        self.watching.source_warning = None;
+    }
+
+    pub(super) fn update_source_warning(&mut self) {
+        while let Some((source, change)) = self.watching.watcher.next_source_change() {
+            if !self
+                .watching
+                .source
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, &source))
+            {
+                continue;
+            }
+            self.watching.source_warning = change;
+        }
+    }
+
     pub(super) fn watch_projects(&mut self, ctx: &egui::Context) {
         self.watching.watcher.wake(ctx);
         let focused = ctx.input(|input| input.viewport().focused.unwrap_or(input.focused));
@@ -323,6 +348,99 @@ mod tests {
             "headless".into(),
             false,
         )
+    }
+
+    #[test]
+    fn direct_dataset_warns_when_edited_or_moved_without_reloading() {
+        let folder = Folder::new("watch-open-source");
+        let path = folder.0.join("data.vtu");
+        let new_path = folder.0.join("moved.vtu");
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu");
+        let original = std::fs::read(fixture).unwrap();
+        std::fs::write(&path, &original).unwrap();
+
+        let mut app = started();
+        app.request_open(path.clone());
+        poll_until(&mut app, |app| {
+            app.source_path.as_ref() == Some(&path) && !app.jobs.has_active_job()
+        });
+        let displayed = Arc::clone(app.active_dataset.as_ref().unwrap());
+        let jobs = app.jobs.records().len();
+
+        std::fs::write(&path, &original[..original.len() / 2]).unwrap();
+        app.watching.watcher.check_now();
+        poll_until(&mut app, |app| {
+            matches!(&app.watching.source_warning, Some(SourceChange::Changed(observed)) if observed == &path)
+                && app
+                    .notices()
+                    .iter()
+                    .any(|notice| notice.text.contains("changed on disk"))
+        });
+        assert!(Arc::ptr_eq(
+            app.active_dataset.as_ref().unwrap(),
+            &displayed
+        ));
+
+        std::fs::rename(&path, &new_path).unwrap();
+        app.watching.watcher.check_now();
+        poll_until(&mut app, |app| {
+            matches!(&app.watching.source_warning, Some(SourceChange::Missing(observed)) if observed == &path)
+                && app
+                    .notices()
+                    .iter()
+                    .any(|notice| notice.text.contains("moved or removed"))
+        });
+        assert!(Arc::ptr_eq(
+            app.active_dataset.as_ref().unwrap(),
+            &displayed
+        ));
+        assert_eq!(app.jobs.records().len(), jobs);
+
+        std::fs::write(&new_path, &original).unwrap();
+        app.request_open(new_path.clone());
+        poll_until(&mut app, |app| {
+            app.source_path.as_ref() == Some(&new_path) && !app.jobs.has_active_job()
+        });
+        assert!(app.watching.source_warning.is_none());
+        assert!(!Arc::ptr_eq(
+            app.active_dataset.as_ref().unwrap(),
+            &displayed
+        ));
+    }
+
+    #[test]
+    fn multiblock_starts_on_a_savable_leaf_and_watches_its_dependencies() {
+        let folder = Folder::new("watch-multiblock-leaf");
+        let path = folder.0.join("scene.vtm");
+        let leaf = folder.0.join("leaf.vtu");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/phase-02/f-cube.vtu"),
+            &leaf,
+        )
+        .unwrap();
+        std::fs::write(
+            &path,
+            r#"<VTKFile type="vtkMultiBlockDataSet"><vtkMultiBlockDataSet><DataSet index="0" name="leaf" file="leaf.vtu"/></vtkMultiBlockDataSet></VTKFile>"#,
+        )
+        .unwrap();
+        let mut app = started();
+        app.request_open(path.clone());
+        poll_until(&mut app, |app| {
+            app.source_path.as_ref() == Some(&path) && !app.jobs.has_active_job()
+        });
+        assert!(app.save_target().is_some());
+        let displayed = Arc::clone(app.active_dataset.as_ref().unwrap());
+        std::fs::remove_file(&leaf).unwrap();
+        app.watching.watcher.check_now();
+        poll_until(
+            &mut app,
+            |app| matches!(&app.watching.source_warning, Some(SourceChange::Missing(observed)) if observed.ends_with("leaf.vtu")),
+        );
+        assert!(Arc::ptr_eq(
+            app.active_dataset.as_ref().unwrap(),
+            &displayed
+        ));
     }
 
     fn shows_error(app: &DesktopApp, slot: Option<ComparisonSlot>) -> Option<bool> {

@@ -58,10 +58,12 @@ mod charts;
 mod chrome;
 mod color_controls;
 mod color_swatch;
+mod dataset_facts;
 mod dialogs;
 mod filter_chain;
 mod filter_forms;
 mod flow_view;
+mod hold_audit;
 mod inside;
 mod inspector;
 mod key_answers;
@@ -69,6 +71,8 @@ mod macros;
 mod model_tree;
 mod persistence;
 mod picture_export;
+#[cfg(test)]
+mod picture_timing;
 mod picture_view;
 mod picture_work;
 mod pipeline_view;
@@ -302,6 +306,7 @@ pub struct DesktopApp {
     streamlines_inside: bool,
     outline_cache: Arc<Mutex<OutlineCache>>,
     picture_work: picture_work::PictureWork,
+    dataset_facts: Option<Arc<dataset_facts::DatasetFacts>>,
     undeformed: BTreeMap<NodeId, Arc<Dataset>>,
     fit_next_picture: bool,
     shown_run: Option<shown_run::ShownRun>,
@@ -341,6 +346,7 @@ pub struct DesktopApp {
     frame_times_ms: Vec<f64>,
     smoke_mode: bool,
     audit_events: bool,
+    hold_audit: Option<hold_audit::HoldAudit>,
     smoke_step: usize,
     smoke_step_started: Instant,
     smoke_log: Vec<String>,
@@ -383,10 +389,7 @@ impl DesktopApp {
 
         let mut app = Self::new_internal(config, hooks, wgpu_available, wgpu_adapter_summary, true);
         if let Some(window) = &cc.wgpu_render_state {
-            match viewport_raster::GpuView::new(window) {
-                Ok(view) => app.use_graphics_card(view),
-                Err(error) => app.viewport_raster.software_reason = Some(error.to_string()),
-            }
+            app.start_graphics_card(window.clone(), cc.egui_ctx.clone());
         }
         app
     }
@@ -487,6 +490,7 @@ impl DesktopApp {
             streamlines_inside: true,
             outline_cache: Arc::default(),
             picture_work: picture_work::PictureWork::default(),
+            dataset_facts: None,
             undeformed: BTreeMap::new(),
             fit_next_picture: false,
             shown_run: None,
@@ -526,6 +530,7 @@ impl DesktopApp {
             frame_times_ms: Vec::new(),
             smoke_mode: config.smoke_mode,
             audit_events: config.audit_events,
+            hold_audit: config.audit_events.then(hold_audit::HoldAudit::new),
             smoke_step: 0,
             smoke_step_started: Instant::now(),
             smoke_log: Vec::new(),
@@ -802,7 +807,7 @@ impl DesktopApp {
         self.poll_multiblock_leaf();
         while let Some(ev) = self.next_event() {
             match ev {
-                JobEvent::Stage { .. } => {}
+                JobEvent::Stage { .. } | JobEvent::ReadProgress { .. } => {}
                 JobEvent::CatalogDiscovered { path, catalog, .. } => {
                     let label = file_label(&path);
                     self.catalog.set_from_vtu_catalog(&label, &catalog);
@@ -812,6 +817,7 @@ impl DesktopApp {
                     path,
                     kind,
                     opened_source,
+                    source_watch,
                     mut default_project,
                     dataset,
                     time_series,
@@ -822,6 +828,9 @@ impl DesktopApp {
                     let label = file_label(&path);
                     if kind == SourceKind::VtmMultiblock {
                         self.multiblock_browser.open_path(path.clone());
+                        if let Some(source) = &opened_source {
+                            self.multiblock_browser.note_shown_leaf(source);
+                        }
                     } else {
                         self.multiblock_browser.reset();
                     }
@@ -831,6 +840,7 @@ impl DesktopApp {
                     self.source_kind = Some(kind);
                     self.boundary_flow = boundary_flow;
                     self.opened_source = opened_source.clone();
+                    self.watch_source(source_watch);
                     self.active_admission = admission;
                     self.recent_sources.push(path.clone());
                     self.replace_display_dataset(dataset.clone());
@@ -2446,12 +2456,12 @@ struct DesktopTabViewer<'a> {
     showing_last_completed: bool,
     camera: &'a mut Camera,
     active_field: &'a mut Option<(Association, String)>,
-    vector_display: &'a mut VectorDisplay,
     colormap: &'a mut ColorTransfer,
     color_editor: &'a mut color_controls::ColorEditor,
     inside: &'a mut inside::InsideView,
     picture_view: &'a mut picture_view::PictureView,
     picture_state: Option<picture_work::PictureState>,
+    dataset_facts: Option<&'a dataset_facts::DatasetFacts>,
     chart_panel: &'a mut charts::ChartPanel,
     flow_view: &'a mut flow_view::FlowView,
     steady_playback: &'a mut steady_flow::SteadyPlayback,
@@ -2557,8 +2567,10 @@ impl eframe::App for DesktopApp {
         self.apply_theme(&ctx);
         self.handle_dropped_files(&ctx);
         self.poll_native_open();
+        self.receive_graphics_card();
         self.poll_job_events();
         self.receive_picture();
+        self.audit_holds(&ctx);
         self.settle_volume();
         self.settle_picture();
         self.ui_picture_export(&ctx);
@@ -2632,7 +2644,6 @@ impl eframe::App for DesktopApp {
                     }),
                 camera: &mut self.camera,
                 active_field: &mut self.active_field,
-                vector_display: &mut self.vector_display,
                 colormap: &mut self.colormap,
                 color_editor: &mut self.color_editor,
                 chart_panel: &mut self.chart_panel,
@@ -2647,6 +2658,11 @@ impl eframe::App for DesktopApp {
                 inside: &mut self.inside,
                 picture_view: &mut self.picture_view,
                 picture_state: self.picture_work.state(),
+                dataset_facts: self.active_dataset.as_ref().and_then(|dataset| {
+                    self.dataset_facts
+                        .as_deref()
+                        .filter(|facts| facts.is_about(dataset))
+                }),
                 last_pick: &mut self.last_pick,
                 focus_marker: &mut self.focus_marker,
                 key_answers_cache: &mut self.key_answers_cache,
@@ -3478,13 +3494,14 @@ mod tests {
             "headless".to_string(),
             false,
         );
-        app.open_path(vtm, Duration::ZERO);
+        app.open_path(vtm.clone(), Duration::ZERO);
         wait_desktop_idle(&mut app, 10);
 
         assert_eq!(app.source_kind, Some(SourceKind::VtmMultiblock));
         assert_eq!(app.active_dataset.as_ref().unwrap().cells.types.len(), 1);
         assert!(app.render_snapshot.is_some());
         assert_eq!(app.multiblock_browser.leaf_count(), 2);
+        assert_eq!(app.save_target(), Some(vtm.with_extension("isogaze.json")));
 
         app.multiblock_browser.select(vec![0, 1]);
         wait_desktop_idle(&mut app, 10);
@@ -3493,6 +3510,19 @@ mod tests {
             second_cells > 1,
             "expected multi-cell f-mesh leaf, got {second_cells}"
         );
+        app.add_default_filter("clip");
+        let saved_filters = app.outline.saved_filters();
+        let project = vtm.with_extension("isogaze.json");
+        app.trigger_save_project();
+        wait_desktop_idle(&mut app, 10);
+        assert!(project.exists(), "{:?}", app.status_banner);
+        app.request_open(project);
+        wait_desktop_idle(&mut app, 10);
+        assert_eq!(
+            app.active_dataset.as_ref().unwrap().cells.types.len(),
+            second_cells
+        );
+        assert_eq!(app.outline.saved_filters(), saved_filters);
         let committed_rev = app.committed_outputs.as_ref().unwrap().revision;
 
         app.open_path(dir.join("unsupported.unknown"), Duration::ZERO);
@@ -3575,13 +3605,7 @@ mod tests {
         assert_eq!(app.multiblock_browser.leaf_count(), 0);
         assert!(app.multiblock_browser.snapshot().is_none());
         let held_by_source = app.active_admission.as_ref().unwrap().reserved;
-        assert_eq!(
-            budgets.held(),
-            isogaze_core::resources::Resources {
-                memory: held_by_source.memory + app.picture_work.held().memory,
-                ..held_by_source
-            }
-        );
+        assert_eq!(budgets.held(), held_by_source);
 
         app.open_path(vtm.clone(), Duration::ZERO);
         wait_desktop_idle(&mut app, 10);
@@ -3589,13 +3613,7 @@ mod tests {
         wait_desktop_idle(&mut app, 10);
         assert!(app.active_dataset.as_ref().unwrap().cells.types.len() > 1);
         let leaf_reserved = app.active_admission.as_ref().unwrap().reserved;
-        assert_eq!(
-            budgets.held(),
-            isogaze_core::resources::Resources {
-                memory: leaf_reserved.memory + app.picture_work.held().memory,
-                ..leaf_reserved
-            }
-        );
+        assert_eq!(budgets.held(), leaf_reserved);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

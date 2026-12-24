@@ -2,7 +2,10 @@ use super::*;
 use crate::{
     adapter::{AdapterConfig, AdapterFormat, AdapterRequest, inspect_adapter, read_adapter},
     admission::SourceEstimate,
-    formats::{DECODE_RESERVATION, Format, read_frd_frames, read_mesh},
+    formats::{
+        DECODE_RESERVATION, Format, ReadProgress, read_frd_frames, read_mesh,
+        read_vtk_file_admitted,
+    },
     project_source::{AdapterBlock, SourceSelection},
     resources::Resources,
     vtk_multiblock::MultiblockCatalog,
@@ -15,6 +18,24 @@ pub fn open_imported_source(
     budgets: &ProductBudgets,
     cancellation: &CancellationToken,
     generation: u64,
+) -> Result<(OpenedSource, SourceAdmission), WorkflowError> {
+    open_imported_source_with_progress(
+        path,
+        selection,
+        budgets,
+        cancellation,
+        generation,
+        &mut |_| {},
+    )
+}
+
+pub fn open_imported_source_with_progress(
+    path: &Path,
+    selection: Option<&SourceSelection>,
+    budgets: &ProductBudgets,
+    cancellation: &CancellationToken,
+    generation: u64,
+    progress: &mut dyn FnMut(ReadProgress),
 ) -> Result<(OpenedSource, SourceAdmission), WorkflowError> {
     ProductBudgets::check_cancelled(cancellation)?;
     let format = Format::detect(path).ok_or_else(|| unsupported(path))?;
@@ -52,7 +73,28 @@ pub fn open_imported_source(
         },
     };
     selection.validate(path)?;
-    let before = selection.fingerprint(path)?;
+    let before = selection.fingerprint_cancellable(path, cancellation)?;
+    if matches!(selection, SourceSelection::Native { .. })
+        && matches!(format, Format::Vtu | Format::Vtk)
+        && let Some((dataset, admission)) =
+            read_vtk_file_admitted(path, format, generation, budgets, cancellation, progress)
+                .map_err(|error| match error {
+                    crate::formats::FormatError::Admission(error) => {
+                        WorkflowError::Admission(error)
+                    }
+                    other => failed(other),
+                })?
+    {
+        check_current(&selection, path, cancellation, &before)?;
+        let series = TimeSeries {
+            frames: vec![Frame {
+                time: 0.0,
+                dataset: Arc::new(dataset),
+            }],
+        };
+        let source = OpenedSource::imported(path.to_path_buf(), before, selection, series)?;
+        return Ok((source, admission));
+    }
     let decode = |bytes| {
         budgets.reserve(
             Resources {
@@ -82,15 +124,10 @@ pub fn open_imported_source(
             };
             (TimeSeries { frames }, Some(lease))
         }
-        SourceSelection::Multiblock { indices, name } => {
+        SourceSelection::Multiblock { .. } => {
             let catalog =
                 MultiblockCatalog::open_cancellable(path, cancellation).map_err(failed)?;
-            let entry = catalog
-                .lookup_block(indices)
-                .filter(|entry| entry.name == *name)
-                .ok_or_else(|| {
-                    failed("the selected multiblock name and index are no longer present")
-                })?;
+            let entry = selection.resolve_multiblock(&catalog).map_err(failed)?;
             let metadata = std::fs::metadata(path.with_file_name(&entry.file)).map_err(failed)?;
             let lease = decode(
                 SourceEstimate {
@@ -101,8 +138,9 @@ pub fn open_imported_source(
                 .decode_memory(),
             )?;
             let dataset = catalog
-                .read_block_cancellable(indices, generation, None, cancellation)
+                .read_block_cancellable(&entry.indices, generation, None, cancellation)
                 .map_err(failed)?;
+            selection = SourceSelection::multiblock(entry);
             (
                 TimeSeries {
                     frames: vec![Frame {
@@ -183,12 +221,7 @@ pub fn open_imported_source(
             )
         }
     };
-    ProductBudgets::check_cancelled(cancellation)?;
-    if before != selection.fingerprint(path)? {
-        return Err(WorkflowError::SourceChanged {
-            path: path.to_path_buf(),
-        });
-    }
+    check_current(&selection, path, cancellation, &before)?;
     let Some(first) = series.frames.first() else {
         return Err(failed("the source has no frames"));
     };
@@ -204,6 +237,21 @@ pub fn open_imported_source(
         OpenedSource::imported(path.to_path_buf(), before, selection, series)?,
         admission,
     ))
+}
+
+fn check_current(
+    selection: &SourceSelection,
+    path: &Path,
+    cancellation: &CancellationToken,
+    before: &str,
+) -> Result<(), WorkflowError> {
+    ProductBudgets::check_cancelled(cancellation)?;
+    if before != selection.fingerprint_cancellable(path, cancellation)? {
+        return Err(WorkflowError::SourceChanged {
+            path: path.to_path_buf(),
+        });
+    }
+    Ok(())
 }
 
 fn confined_config(format: AdapterFormat, path: &Path) -> Result<AdapterConfig, WorkflowError> {

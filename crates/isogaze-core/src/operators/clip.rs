@@ -3,6 +3,7 @@ use super::{
     cell_contour::tetrahedra,
     cell_shape::cell_shape,
     cross,
+    curved::{Pieces, Plan, cell_box, first_curved, refuse_turned, straighten, value_range},
     derived::{Blend, DerivedMesh, POLYLINE, TRIANGLE, cell_corners, extract_cells},
     dot,
     filter::{FilterOutput, keep_going, measure},
@@ -10,7 +11,11 @@ use super::{
     integrate::sizes,
     lerp3, norm, sub, validate_plane,
 };
-use crate::{Dataset, execution::FilterResult, graph::CancellationToken};
+use crate::{
+    Association, Dataset, Field,
+    execution::{FilterResult, Measure},
+    graph::CancellationToken,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -56,6 +61,30 @@ impl Level {
         }
     }
 
+    fn over(&self, dataset: &Dataset, cell: usize) -> [f64; 2] {
+        match *self {
+            Self::Flat { .. } => {
+                let distances: Vec<f64> = cell_corners(&dataset.cells, cell)
+                    .iter()
+                    .map(|&id| self.of(dataset.points[id as usize]))
+                    .collect();
+                value_range(dataset.cells.types[cell], &distances)
+            }
+            Self::Round { center, radius } => {
+                let parts = cell_box(dataset, cell);
+                let near: [f64; 3] = std::array::from_fn(|axis| {
+                    let [low, high] = parts[axis];
+                    (low - center[axis]).max(center[axis] - high).max(0.0)
+                });
+                let far: [f64; 3] = std::array::from_fn(|axis| {
+                    let [low, high] = parts[axis];
+                    (center[axis] - low).abs().max((high - center[axis]).abs())
+                });
+                [norm(near) - radius, norm(far) - radius]
+            }
+        }
+    }
+
     fn share(&self, from: [f64; 3], to: [f64; 3]) -> f64 {
         let (low, high) = (self.of(from), self.of(to));
         match *self {
@@ -82,6 +111,12 @@ impl Level {
             }
         }
     }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct CurvedPieces {
+    pub(crate) all: Pieces,
+    pub(crate) cut_tetrahedra: u64,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -122,8 +157,8 @@ impl Clip {
         }
     }
 
-    pub(crate) fn cut_cells(&self, dataset: &Dataset) -> u64 {
-        let levels = match self.shape {
+    fn levels(&self) -> Vec<Level> {
+        match self.shape {
             ClipShape::Plane { normal, offset } => {
                 let length = norm(normal);
                 vec![Level::Flat {
@@ -133,7 +168,40 @@ impl Clip {
             }
             ClipShape::Sphere { center, radius } => vec![Level::Round { center, radius }],
             ClipShape::Box { low, high } => box_sides(low, high).to_vec(),
-        };
+        }
+    }
+
+    pub(crate) fn curved_pieces(&self, dataset: &Dataset) -> Option<CurvedPieces> {
+        first_curved(dataset)?;
+        let count = dataset.cells.types.len();
+        let is_cut = |cell: usize| self.side_of(dataset, cell).is_none();
+        let cut: Vec<usize> = (0..count).filter(|&cell| is_cut(cell)).collect();
+        if cut.is_empty() {
+            return Some(CurvedPieces::default());
+        }
+        let (plan, _) = clip_plan(self, dataset, &CancellationToken::default()).ok()?;
+        let times = self.levels().len().min(3) as u64;
+        Some(CurvedPieces {
+            all: plan.pieces(false),
+            cut_tetrahedra: times * plan.pieces_of(dataset, &cut).tetrahedra,
+        })
+    }
+
+    fn side_of(&self, dataset: &Dataset, cell: usize) -> Option<ClipSide> {
+        let mut all_inside = true;
+        for level in self.levels() {
+            let [low, high] = level.over(dataset, cell);
+            let scale = low.abs().max(high.abs());
+            if low >= -ON_THE_LEVEL * scale && high > ON_THE_LEVEL * scale {
+                return Some(ClipSide::Outside);
+            }
+            all_inside &= high <= ON_THE_LEVEL * scale;
+        }
+        all_inside.then_some(ClipSide::Inside)
+    }
+
+    pub(crate) fn cut_cells(&self, dataset: &Dataset) -> u64 {
+        let levels = self.levels();
         let times = levels.len().min(3) as u64;
         let cut: usize = levels
             .iter()
@@ -153,13 +221,18 @@ impl Clip {
 
     pub fn apply(&self, dataset: &Dataset, stop: &CancellationToken) -> FilterOutput {
         self.validate()?;
+        let mut limits = Vec::new();
         let output = match self.shape {
             ClipShape::Plane { normal, offset } if self.whole_cells => {
                 keep_whole_plane_cells(dataset, normal, offset, self.side, stop)?
             }
+            _ if first_curved(dataset).is_some() => {
+                self.clipped_curves(dataset, &mut limits, stop)?
+            }
             _ => self.clipped_dataset(dataset, stop)?,
         };
         let mut measures = vec![measure("cells", [output.cells.types.len() as f64])];
+        measures.extend(limits);
         for (name, size) in ["length", "area", "volume"].into_iter().zip(sizes(&output)) {
             if size > 0.0 {
                 measures.push(measure(name, [size]));
@@ -172,16 +245,77 @@ impl Clip {
         Ok((result, output))
     }
 
+    fn clipped_curves(
+        &self,
+        dataset: &Dataset,
+        limits: &mut Vec<Measure>,
+        stop: &CancellationToken,
+    ) -> Result<Dataset, OperatorError> {
+        let cells: Vec<usize> = (0..dataset.cells.types.len()).collect();
+        refuse_turned(dataset, cells.iter().copied(), stop)?;
+        let sides: Vec<_> = cells
+            .iter()
+            .map(|&cell| self.side_of(dataset, cell))
+            .collect();
+        if sides.iter().all(Option::is_some) {
+            let kept: Vec<usize> = cells
+                .into_iter()
+                .filter(|&cell| sides[cell] == Some(self.side))
+                .collect();
+            return extract_cells(dataset, &kept);
+        }
+        let (plan, fields) = clip_plan(self, dataset, stop)?;
+        let straight = straighten(dataset, &cells, plan.level, None, stop)?;
+        let pieces = self.pieces(&straight.dataset, stop)?;
+        if self.whole_cells {
+            let mut kept: Vec<usize> = pieces
+                .parents
+                .iter()
+                .map(|&piece| straight.parents[piece])
+                .collect();
+            kept.sort_unstable();
+            kept.dedup();
+            return extract_cells(dataset, &kept);
+        }
+        limits.push(measure(
+            "straight parts along each curved edge",
+            [f64::from(plan.parts_per_edge())],
+        ));
+        limits.push(measure(
+            "largest distance from the true shape",
+            [plan.place_error()],
+        ));
+        for (index, field) in fields.iter().enumerate() {
+            limits.push(measure(
+                format!("largest error of point {}", field.name),
+                [plan.value_error(index)],
+            ));
+        }
+        Ok(pieces.dataset)
+    }
+
     fn clipped_dataset(
         &self,
         dataset: &Dataset,
         stop: &CancellationToken,
     ) -> Result<Dataset, OperatorError> {
+        let pieces = self.pieces(dataset, stop)?;
+        if self.whole_cells {
+            let mut cells = pieces.parents;
+            cells.sort_unstable();
+            cells.dedup();
+            extract_cells(dataset, &cells)
+        } else {
+            Ok(pieces.dataset)
+        }
+    }
+
+    fn pieces(&self, dataset: &Dataset, stop: &CancellationToken) -> Result<Split, OperatorError> {
         let single = match self.side {
             ClipSide::Inside => Keep::Below,
             ClipSide::Outside => Keep::Above,
         };
-        let pieces = match self.shape {
+        Ok(match self.shape {
             ClipShape::Plane { normal, offset } => {
                 let (unit, length) = validate_plane(Plane { normal, offset })?;
                 let level = Level::Flat {
@@ -194,15 +328,7 @@ impl Clip {
                 split(dataset, Level::Round { center, radius }, single, stop)?
             }
             ClipShape::Box { low, high } => self.cut_with_box(dataset, low, high, stop)?,
-        };
-        if self.whole_cells {
-            let mut cells = pieces.parents;
-            cells.sort_unstable();
-            cells.dedup();
-            extract_cells(dataset, &cells)
-        } else {
-            Ok(pieces.dataset)
-        }
+        })
     }
 
     fn cut_with_box(
@@ -251,6 +377,28 @@ impl Clip {
             above: vec![true; outside.len()],
         })
     }
+}
+
+fn clip_plan<'a>(
+    clip: &Clip,
+    dataset: &'a Dataset,
+    stop: &CancellationToken,
+) -> Result<(Plan, Vec<&'a Field>), OperatorError> {
+    let cells: Vec<usize> = (0..dataset.cells.types.len()).collect();
+    let fields: Vec<&Field> = dataset
+        .fields
+        .iter()
+        .filter(|field| field.association == Association::Point)
+        .collect();
+    let bulge = |cell: usize| match clip.shape {
+        ClipShape::Sphere { radius, .. } if clip.side_of(dataset, cell).is_none() => {
+            let size = norm(cell_box(dataset, cell).map(|[low, high]| high - low));
+            size * size / (6.0 * radius)
+        }
+        _ => 0.0,
+    };
+    let plan = Plan::new(dataset, &cells, &fields, false, &bulge, stop)?;
+    Ok((plan, fields))
 }
 
 fn box_sides(low: [f64; 3], high: [f64; 3]) -> [Level; 6] {
@@ -304,10 +452,10 @@ fn keep_whole_plane_cells(
             .flat_map(|&corner| sub(dataset.points[corner as usize], origin).map(f64::abs))
             .fold(0.0, f64::max);
         let tolerance = ON_THE_LEVEL * size;
-        let any_above = corners.iter().any(|&id| distances[id as usize] > tolerance);
-        let any_below = corners
-            .iter()
-            .any(|&id| distances[id as usize] < -tolerance);
+        let values: Vec<f64> = corners.iter().map(|&id| distances[id as usize]).collect();
+        let [lowest, highest] = value_range(dataset.cells.types[cell], &values);
+        let any_above = highest > tolerance;
+        let any_below = lowest < -tolerance;
         let matches = match side {
             ClipSide::Inside => any_below || !any_above,
             ClipSide::Outside => any_above,

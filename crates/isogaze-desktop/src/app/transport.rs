@@ -27,9 +27,14 @@ impl DesktopApp {
                             .elapsed()
                             .as_millis() as u64;
                         if elapsed_ms >= BUSY_SHOW_DELAY_MS {
+                            let progress = active.read_progress.map_or_else(String::new, |read| {
+                                let percent =
+                                    read.completed.saturating_mul(100) / read.total.max(1);
+                                format!(" {percent}%")
+                            });
                             ui.colored_label(
                                 colors.secondary,
-                                format!("{} — {}", active.label, active.state.label()),
+                                format!("{} — {}{progress}", active.label, active.state.label()),
                             );
                             if ui_control(ui, "Cancel", ControlKind::Quiet, true)
                                 .on_hover_text("Cancel [X]")
@@ -52,12 +57,22 @@ impl DesktopApp {
                             colors.secondary
                         };
                         let (summary, detail) = status_presentation(msg, *is_err);
+                        let max_w = (ui.available_width() - 96.0).max(120.0);
                         let response = ui
-                            .add(
-                                egui::Label::new(egui::RichText::new(&summary).color(color))
-                                    .truncate(),
+                            .allocate_ui_with_layout(
+                                egui::vec2(max_w, 20.0),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(&summary).color(color),
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(&detail)
+                                },
                             )
-                            .on_hover_text(&detail);
+                            .inner;
                         label_accesskit_node(ui.ctx(), response.id, &detail);
                     } else if let Some(path) = self
                         .shown_run

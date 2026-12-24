@@ -25,7 +25,7 @@ use isogaze_core::{
         ExecutionError, ExecutionOutput, estimate_graph_peak_bytes, execute_graph_partial,
     },
     export::{ExportArtifact, ExportError},
-    formats::{Format, is_extended_vtu},
+    formats::{Format, ReadProgress, is_extended_vtu},
     graph::{CancellationToken, GraphRevision, NodeId, Operation, SubmitError, bounded_job_queue},
     operators::outline_dataset,
     project::PreviewProject,
@@ -38,7 +38,8 @@ use isogaze_core::{
     vtk_series::{TimeSeries, catalog_vtu_series},
     workflow::{
         OpenedSource, WorkflowError, WorkflowOutputs, build_workflow_graph,
-        default_project_for_source, execute_workflow, open_imported_source, open_source,
+        default_project_for_source, execute_workflow, open_imported_source_with_progress,
+        open_source,
     },
 };
 
@@ -57,6 +58,7 @@ use crate::project_review::{
 };
 use crate::render::RenderQuality;
 use crate::session::{Arrival, FromSession, SessionId, Sessions};
+use crate::source_watch::SourceWatch;
 use crate::view_jobs::SampledVolume;
 use crate::workflow_bridge::{from_core_quality, run_export_bundle};
 
@@ -135,6 +137,7 @@ pub struct JobRecord {
     pub queue_delay_ms: Option<f64>,
     pub elapsed_ms: Option<f64>,
     pub bytes_decoded: Option<u64>,
+    pub read_progress: Option<ReadProgress>,
 }
 
 /// Completion/progress events emitted from the background worker back to the UI thread.
@@ -143,6 +146,10 @@ pub enum JobEvent {
     Stage {
         job_id: u64,
         stage: JobStage,
+    },
+    ReadProgress {
+        job_id: u64,
+        progress: ReadProgress,
     },
     CatalogDiscovered {
         job_id: u64,
@@ -154,6 +161,7 @@ pub enum JobEvent {
         path: PathBuf,
         kind: SourceKind,
         opened_source: Option<Arc<OpenedSource>>,
+        source_watch: Arc<SourceWatch>,
         default_project: Option<Box<PreviewProject>>,
         dataset: Arc<Dataset>,
         time_series: Option<Arc<TimeSeries>>,
@@ -599,6 +607,7 @@ impl JobManager {
             queue_delay_ms: None,
             elapsed_ms: None,
             bytes_decoded: None,
+            read_progress: None,
         });
         Ok(job_id)
     }
@@ -649,6 +658,7 @@ impl JobManager {
             queue_delay_ms: None,
             elapsed_ms: None,
             bytes_decoded: None,
+            read_progress: None,
         });
         Ok(job_id)
     }
@@ -704,6 +714,7 @@ impl JobManager {
             queue_delay_ms: None,
             elapsed_ms: None,
             bytes_decoded: None,
+            read_progress: None,
         });
         Ok(job_id)
     }
@@ -749,6 +760,7 @@ impl JobManager {
             queue_delay_ms: None,
             elapsed_ms: None,
             bytes_decoded: None,
+            read_progress: None,
         });
         Ok(job_id)
     }
@@ -777,6 +789,7 @@ impl JobManager {
             queue_delay_ms: None,
             elapsed_ms: None,
             bytes_decoded: None,
+            read_progress: None,
         });
         Ok(job_id)
     }
@@ -966,6 +979,13 @@ impl JobManager {
                     };
                 }
             }
+            JobEvent::ReadProgress { job_id, progress } => {
+                if let Some(record) = self.records.iter_mut().find(|record| record.id == *job_id)
+                    && record.state.is_active()
+                {
+                    record.read_progress = Some(*progress);
+                }
+            }
             JobEvent::SourceLoaded {
                 job_id, bytes_read, ..
             } => {
@@ -1077,19 +1097,32 @@ fn load_imported(
         job_id,
         stage: JobStage::Decoding,
     });
-    let opened = open_imported_source(path, selection, budgets, cancellation, 1);
+    let opened = open_imported_source_with_progress(
+        path,
+        selection,
+        budgets,
+        cancellation,
+        1,
+        &mut |progress| events.send(JobEvent::ReadProgress { job_id, progress }),
+    );
     if cancellation.is_cancelled() {
         events.send(JobEvent::Cancelled { job_id, revision });
         return;
     }
     match opened {
-        Ok((source, admission)) => {
+        Ok((source, mut admission)) => {
             let dataset = source
                 .frame_dataset(0)
                 .expect("validated source has a first frame");
             let default_project =
                 default_project_for_source(&source, path.with_extension("isogaze.json"));
             let time_series = source.series().cloned().map(Arc::new);
+            match &time_series {
+                Some(series) => {
+                    admission.finish_reading(series.frames.iter().map(|frame| &*frame.dataset));
+                }
+                None => admission.finish_reading([&*dataset]),
+            }
             events.send(JobEvent::CatalogDiscovered {
                 job_id,
                 path: path.to_path_buf(),
@@ -1099,6 +1132,7 @@ fn load_imported(
                 job_id,
                 path: path.to_path_buf(),
                 kind,
+                source_watch: Arc::new(SourceWatch::capture(path, Some(&source))),
                 opened_source: Some(Arc::new(source)),
                 default_project: default_project.ok().map(Box::new),
                 dataset,
@@ -1276,7 +1310,7 @@ fn handle_command(
                         SourceKind::VtuAscii => vtu_admission.expect("VTU source was sized"),
                         _ => budgets.admit_pvd_series(&path),
                     };
-                    let admission = match admitted {
+                    let mut admission = match admitted {
                         Ok(admission) => admission,
                         Err(error) => {
                             event_tx.send(JobEvent::Failed {
@@ -1332,12 +1366,19 @@ fn handle_command(
                                 .frame_dataset(0)
                                 .expect("validated OpenedSource always has frame 0");
                             let time_series = opened.series().cloned().map(Arc::new);
+                            match &time_series {
+                                Some(series) => admission.finish_reading(
+                                    series.frames.iter().map(|frame| &*frame.dataset),
+                                ),
+                                None => admission.finish_reading([&*dataset]),
+                            }
                             let default_project = default_project_for_source(
                                 &opened,
                                 path.with_file_name("isogaze-desktop-preview.isogaze.json"),
                             );
                             event_tx.send(JobEvent::SourceLoaded {
                                 job_id,
+                                source_watch: Arc::new(SourceWatch::capture(&path, Some(&opened))),
                                 path,
                                 kind,
                                 opened_source: Some(Arc::new(opened)),
@@ -1383,82 +1424,20 @@ fn handle_command(
                         });
                         return;
                     };
-                    event_tx.send(JobEvent::Stage {
-                        job_id,
-                        stage: JobStage::Decoding,
-                    });
                     if !sleep_cancellable(artificial_delay / 2, &cancellation) {
                         event_tx.send(JobEvent::Cancelled { job_id, revision });
                         return;
                     }
-                    let leaf_bytes = std::fs::metadata(path.with_file_name(&first.file))
-                        .map(|m| m.len())
-                        .unwrap_or(0);
-                    let mut admission = match budgets.admit_decode(
-                        SourceEstimate {
-                            points: 0,
-                            cells: 0,
-                            file_bytes: leaf_bytes.saturating_mul(4),
-                        },
-                        &path.display().to_string(),
-                    ) {
-                        Ok(admission) => admission,
-                        Err(error) => {
-                            event_tx.send(JobEvent::Failed {
-                                job_id,
-                                revision,
-                                error: error.to_string(),
-                            });
-                            return;
-                        }
-                    };
-                    match catalog.read_block_cancellable(&first.indices, 1, None, &cancellation) {
-                        Ok(dataset) => {
-                            if let Err(error) = admission.extend(
-                                &budgets,
-                                isogaze_core::resources::Resources {
-                                    shared: SourceEstimate::from_dataset(&dataset).render_shared(),
-                                    ..Default::default()
-                                },
-                                &path.display().to_string(),
-                            ) {
-                                event_tx.send(JobEvent::Failed {
-                                    job_id,
-                                    revision,
-                                    error: error.to_string(),
-                                });
-                                return;
-                            }
-                            let vtu_catalog = VtuCatalog::from_dataset(&dataset);
-                            event_tx.send(JobEvent::CatalogDiscovered {
-                                job_id,
-                                path: path.clone(),
-                                catalog: vtu_catalog,
-                            });
-                            event_tx.send(JobEvent::SourceLoaded {
-                                job_id,
-                                path,
-                                kind,
-                                opened_source: None,
-                                default_project: None,
-                                dataset: Arc::new(dataset),
-                                time_series: None,
-                                boundary_flow: None,
-                                admission: Some(Arc::new(admission)),
-                                bytes_read: catalog.manifest_bytes_read,
-                            });
-                        }
-                        Err(MultiblockError::Cancelled) => {
-                            event_tx.send(JobEvent::Cancelled { job_id, revision });
-                        }
-                        Err(err) => {
-                            event_tx.send(JobEvent::Failed {
-                                job_id,
-                                revision,
-                                error: err.to_string(),
-                            });
-                        }
-                    }
+                    let selection = SourceSelection::multiblock(first);
+                    load_imported(
+                        event_tx,
+                        (job_id, revision),
+                        &path,
+                        kind,
+                        Some(&selection),
+                        &budgets,
+                        &cancellation,
+                    );
                 }
                 SourceKind::SolverResult => {
                     let bytes_read = std::fs::metadata(&path).map_or(0, |found| found.len());
@@ -1475,13 +1454,14 @@ fn handle_command(
                         .and_then(|_reading| {
                             let view = read_solver_view(&path, &cancellation)
                                 .map_err(|error| error.to_string())?;
-                            let admission = budgets
+                            let mut admission = budgets
                                 .admit_estimate(
                                     SourceEstimate::from_dataset(&view.dataset),
                                     1,
                                     &what,
                                 )
                                 .map_err(|error| error.to_string())?;
+                            admission.finish_reading([&view.dataset]);
                             Ok((view, admission))
                         });
                     if cancellation.is_cancelled() {
@@ -1497,6 +1477,7 @@ fn handle_command(
                             });
                             event_tx.send(JobEvent::SourceLoaded {
                                 job_id,
+                                source_watch: Arc::new(SourceWatch::capture(&path, None)),
                                 path,
                                 kind,
                                 opened_source: None,

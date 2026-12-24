@@ -81,6 +81,20 @@ standard voxel-to-hexahedron corner permutation. The reader cases include
 VTU ASCII, inline compressed binary and raw appended binary, VTK legacy ASCII
 and big-endian binary, and appended VTI, VTR, VTS and VTP.
 
+`tools/compare_curved_cells.py` holds the cases for cells with curved edges. The main
+script runs them, and `--curved-only` runs nothing else. The cells are VTK types 24, 25, 26, 27
+and 29, with straight edges and with edges that are bent by a map of known volume, at the same
+three sizes. Probes, gradients and volumes must agree with the exact value to `1e-6`. Slices
+and clips must be within 0.5% of the exact value. The limits against VTK are wider for three reasons:
+
+- `vtkProbeFilter` stops its search for the local coordinates early, so its values are up to
+  `2.7e-3` away from the exact ones.
+- VTK cuts a curved cell in fewer pieces than Isogaze. Slices and clips are compared within 1%.
+- `vtkGradientFilter` gives no value at the tip of a pyramid and wrong values at a side length of
+  `1e-6`. Its gradients are compared at the other nodes and sizes.
+
+The script also checks that each cell type is refused when a middle node turns it inside out.
+
 ### Expected numerical differences
 
 - Sphere clipping replaces the curved boundary with faces between edge

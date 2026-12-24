@@ -2,6 +2,7 @@ use super::{
     ContourPolygon, ContourResult, OperatorError, add,
     cell_shape::solid_cells,
     contour_scalar_field, cross,
+    curved::needs_straight_cells,
     derived::{Blend, DerivedMesh},
     dot, finite_value, lerp3, lookup_scalar_point_field, norm, scale, sub,
 };
@@ -39,6 +40,7 @@ pub(super) fn contour_cells_into(
             parameter: "isovalue",
         });
     }
+    needs_straight_cells(dataset)?;
     let field = contour_scalar_field(dataset, scalar_point_field)?;
     let mut polygons = Vec::new();
     let mut shared_faces = HashSet::new();
@@ -100,6 +102,7 @@ pub(super) fn contour_cells_into(
             .collect(),
         area: polygons.iter().map(|polygon| polygon.area).sum(),
         polygons,
+        approximation: None,
     })
 }
 

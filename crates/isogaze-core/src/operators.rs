@@ -37,7 +37,10 @@ use std::collections::{BTreeMap, HashSet};
 
 use thiserror::Error;
 
-use crate::{Association, DataError, Dataset, Field, VtkDtype};
+use crate::{
+    Association, DataError, Dataset, Field, VtkDtype,
+    shape::{Edge, element},
+};
 
 pub mod balance;
 mod calculator;
@@ -49,6 +52,8 @@ mod cell_slice;
 mod cell_surface;
 mod clip;
 mod convert;
+mod curved;
+mod curved_samples;
 mod derivative;
 mod derived;
 mod filter;
@@ -68,13 +73,19 @@ pub(crate) use cell_probe::shape_functions;
 pub use cell_slice::slice_cells;
 pub(crate) use cell_slice::sliced_cells;
 pub use cell_surface::extract_surface;
+pub(crate) use cell_surface::extract_surface_until;
+pub(crate) use clip::CurvedPieces;
 pub use clip::{Clip, ClipShape, ClipSide};
 pub use convert::convert;
+pub use curved::Approximation;
+pub(crate) use curved::{Pieces, curved_contour_pieces, curved_slice_pieces, first_curved};
 pub use derivative::{Derivative, DerivativeKind};
 pub use integrate::{
     IntegralSamples, collect_integral_samples, combine_integral_samples, integrate,
 };
 pub use model_outline::{model_outline, outline_dataset};
+pub(crate) use quadrature::sample_cell;
+pub(crate) use section::{contour_until, slice_until};
 pub use section::{contour_with_dataset, slice};
 pub use warp::{Warp, WarpBy};
 
@@ -103,22 +114,6 @@ const HEX_OUTWARD_FACES: [[usize; 4]; 6] = [
     [1, 2, 6, 5], // x = x1 (+x)
 ];
 
-/// Twelve edges of a VTK hexahedron in local vertex indices `0..8`.
-const HEX_EDGES: [[usize; 2]; 12] = [
-    [0, 1],
-    [1, 2],
-    [2, 3],
-    [3, 0],
-    [4, 5],
-    [5, 6],
-    [6, 7],
-    [7, 4],
-    [0, 4],
-    [1, 5],
-    [2, 6],
-    [3, 7],
-];
-
 /// Typed errors returned by Phase 02 analytic operators.
 #[derive(Debug, Error, PartialEq)]
 pub enum OperatorError {
@@ -132,6 +127,10 @@ pub enum OperatorError {
         "Cell {cell_index} has curved edges (VTK type {cell_type}), and this filter works only on cells with straight edges"
     )]
     CurvedCell { cell_index: usize, cell_type: u8 },
+    #[error(
+        "The middle nodes of cell {cell_index} (VTK type {cell_type}) turn a part of it inside out, so it has no correct size or values. Correct the mesh at this cell"
+    )]
+    TurnedCell { cell_index: usize, cell_type: u8 },
     #[error("the operator needs tetrahedra, hexahedra, wedges or pyramids, and the mesh has none")]
     NoSolidCells,
     #[error("the operator needs lines, surfaces or solids, and the input has only points")]
@@ -250,6 +249,7 @@ pub struct SliceResult {
     pub values: Vec<f64>,
     pub area: f64,
     pub polygons: Vec<SlicePolygon>,
+    pub approximation: Option<Approximation>,
 }
 
 impl SliceResult {
@@ -264,6 +264,7 @@ impl SliceResult {
             values: Vec::new(),
             area: 0.0,
             polygons: Vec::new(),
+            approximation: None,
         }
     }
 
@@ -357,9 +358,25 @@ pub struct ContourResult {
     pub points: Vec<[f64; 3]>,
     pub area: f64,
     pub polygons: Vec<ContourPolygon>,
+    pub approximation: Option<Approximation>,
 }
 
 impl ContourResult {
+    fn empty(field: &Field, isovalue: f64) -> Self {
+        Self {
+            field_name: field.name.clone(),
+            source_association: field.association,
+            source_dtype: field.values.dtype(),
+            isovalue,
+            gradient: [0.0; 3],
+            unit_normal: [0.0; 3],
+            points: Vec::new(),
+            area: 0.0,
+            polygons: Vec::new(),
+            approximation: None,
+        }
+    }
+
     /// Returns `true` when the isovalue does not form a non-degenerate polygon inside any cell.
     pub fn is_empty(&self) -> bool {
         self.polygons.is_empty()
@@ -645,7 +662,7 @@ fn slice_hex_into(
         let (hits, area) = intersect_cell_with_signed_level(
             &hex.vertices,
             &signed_distances,
-            &HEX_EDGES,
+            hex_edges(),
             vertex_values.as_ref().map(|values| values.as_slice()),
             unit_normal,
             tolerance,
@@ -749,7 +766,7 @@ fn contour_hex_into(
         let (hits, area) = intersect_cell_with_signed_level(
             &hex.vertices,
             &signed_distances,
-            &HEX_EDGES,
+            hex_edges(),
             None,
             unit_normal,
             tolerance,
@@ -794,6 +811,7 @@ fn contour_hex_into(
         points: all_points,
         area: total_area,
         polygons,
+        approximation: None,
     })
 }
 
@@ -1357,10 +1375,14 @@ struct Hit {
     share: f64,
 }
 
+fn hex_edges() -> &'static [Edge] {
+    element(VTK_HEXAHEDRON).map_or(&[], |hexahedron| hexahedron.edges)
+}
+
 fn intersect_cell_with_signed_level(
     vertices: &[[f64; 3]],
     signed_distances: &[f64],
-    edges: &[[usize; 2]],
+    edges: &[Edge],
     vertex_scalars: Option<&[f64]>,
     unit_normal: [f64; 3],
     tolerance: Tolerance,
@@ -1390,7 +1412,7 @@ fn intersect_cell_with_signed_level(
         }
     }
 
-    for &[a, b] in edges {
+    for &Edge { ends: [a, b], .. } in edges {
         let da = signed_distances[a];
         let db = signed_distances[b];
         let crosses = (da > tolerance.length && db < -tolerance.length)

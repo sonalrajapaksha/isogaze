@@ -125,14 +125,22 @@ impl Element {
         self.nodes > self.corners
     }
 
-    pub fn face_type(face: &[usize]) -> u8 {
-        match face.len() {
+    pub fn face_type(nodes: usize) -> u8 {
+        match nodes {
             3 => 5,
             4 => 9,
             6 => 22,
             8 => 23,
             _ => 28,
         }
+    }
+
+    pub fn face_corners(face: &[usize]) -> &[usize] {
+        &face[..match face.len() {
+            6 => 3,
+            8 | 9 => 4,
+            count => count,
+        }]
     }
 
     pub fn functions(&self, at: [f64; 3]) -> Functions {
