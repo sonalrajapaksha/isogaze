@@ -1,0 +1,85 @@
+{
+  "version": 3,
+  "intent": "Measure outlet flow in a fixed rectangular duct with a uniform inlet.",
+  "materials": [
+    {
+      "name": "fluid",
+      "density_kg_m3": 1000,
+      "fluid": {
+        "kinematic_viscosity_m2_s": 0.0001
+      }
+    }
+  ],
+  "bodies": [
+    {
+      "name": "duct",
+      "regions": [
+        "fluid"
+      ],
+      "material": "fluid"
+    }
+  ],
+  "steps": [
+    {
+      "name": "flow",
+      "analysis": "steady_flow",
+      "conditions": [
+        {
+          "region": "inlet",
+          "condition": "velocity_inlet",
+          "mean_velocity_m_s": 0.001,
+          "profile": "uniform"
+        },
+        {
+          "region": "outlet",
+          "condition": "pressure_outlet",
+          "gauge_pressure_pa": 0.0
+        },
+        {
+          "region": "y_min",
+          "condition": "no_slip_wall"
+        },
+        {
+          "region": "y_max",
+          "condition": "no_slip_wall"
+        },
+        {
+          "region": "z_min",
+          "condition": "no_slip_wall"
+        },
+        {
+          "region": "z_max",
+          "condition": "no_slip_wall"
+        }
+      ]
+    }
+  ],
+  "engine": {
+    "open_foam": {
+      "iterations": 1000,
+      "non_orthogonal_correctors": 1,
+      "pressure_relaxation": 0.3,
+      "velocity_relaxation": 0.7
+    }
+  },
+  "outputs": [
+    {
+      "name": "volume-flow",
+      "quantity": "volume_flow",
+      "region": "outlet",
+      "relative_accuracy": 0.005,
+      "expected": {
+        "value": 4E-7,
+        "relative_tolerance": 0.005,
+        "source": "Incompressibility requires an outlet flux equal to the mean inlet speed times inlet area."
+      }
+    },
+    {
+      "name": "pressure-loss",
+      "quantity": "pressure_drop",
+      "from": "inlet",
+      "to": "outlet",
+      "relative_accuracy": 0.01
+    }
+  ]
+}

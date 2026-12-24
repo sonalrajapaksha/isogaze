@@ -1,0 +1,317 @@
+[
+  {
+    "provenance": {
+      "solver": "calculix",
+      "version": "2.23",
+      "image": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370",
+      "mesh_sha256": "572e4abb3dc52e9e688d57e9fbfcf6941ad6752589428c5b3e7399a2ed1bd649",
+      "solver_wall_ms": 920
+    },
+    "outputs": {
+      "hot_face_power": {
+        "unit": "W",
+        "value": 64.00000100000014,
+        "relative_accuracy": 0.005
+      }
+    },
+    "stages": [
+      {
+        "reused": false,
+        "stage": "geometry",
+        "wall_ms": 17
+      },
+      {
+        "reused": false,
+        "stage": "mesh",
+        "wall_ms": 3436
+      },
+      {
+        "reused": false,
+        "stage": "case",
+        "wall_ms": 59
+      },
+      {
+        "reused": false,
+        "stage": "solve",
+        "wall_ms": 2105
+      },
+      {
+        "reused": false,
+        "stage": "verify",
+        "wall_ms": 96
+      }
+    ],
+    "checks": [
+      {
+        "id": "analysis.solver-finished",
+        "verdict": "pass",
+        "evidence": []
+      },
+      {
+        "id": "analysis.mesh-quality",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "quantity": "minimum_scaled_jacobian",
+            "unit": "1",
+            "value": 0.2392683636315715
+          },
+          {
+            "quantity": "maximum_aspect_ratio",
+            "unit": "1",
+            "value": 3.057659166554608
+          },
+          {
+            "quantity": "maximum_distortion",
+            "unit": "1",
+            "value": 0.633740105972804
+          }
+        ]
+      },
+      {
+        "id": "analysis.expected-values",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "quantity": "hot_face_power",
+            "unit": "W",
+            "value": 64.00000100000014
+          },
+          {
+            "quantity": "hot_face_power.expected",
+            "unit": "W",
+            "value": 64.0
+          },
+          {
+            "quantity": "hot_face_power.relative_error",
+            "unit": "1",
+            "value": 1.5625002180996717e-08
+          }
+        ]
+      },
+      {
+        "id": "thermal.positive-temperature",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "quantity": "minimum_temperature",
+            "unit": "K",
+            "value": 300.0
+          }
+        ]
+      },
+      {
+        "id": "thermal.energy-balance",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "quantity": "thermal_residual",
+            "unit": "W",
+            "value": 1.9999996538899723e-06
+          },
+          {
+            "quantity": "thermal_scale",
+            "unit": "W",
+            "value": 128.00000399999993
+          }
+        ]
+      },
+      {
+        "id": "thermal.radiation-screen",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "quantity": "maximum_temperature",
+            "unit": "K",
+            "value": 380.0
+          }
+        ]
+      },
+      {
+        "id": "thermal.material-temperature",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "quantity": "minimum_temperature",
+            "unit": "K",
+            "value": 300.0
+          },
+          {
+            "quantity": "maximum_temperature",
+            "unit": "K",
+            "value": 380.0
+          }
+        ]
+      },
+      {
+        "id": "material.plausible",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "quantity": "material.conductivity_w_m_k",
+            "unit": "W/(m*K)",
+            "value": 40.0
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "provenance": {
+      "solver": "elmer",
+      "version": "9.0",
+      "image": "stored:sha256:d64e41b23ae5ca3aa5194f176b0eaec3d15f53079397baa3e1b95babeb982353",
+      "engine_sha256": "d64e41b23ae5ca3aa5194f176b0eaec3d15f53079397baa3e1b95babeb982353",
+      "mesh_sha256": "572e4abb3dc52e9e688d57e9fbfcf6941ad6752589428c5b3e7399a2ed1bd649",
+      "solver_wall_ms": 269
+    },
+    "outputs": {
+      "hot_face_power": {
+        "unit": "W",
+        "value": 63.99999995004271,
+        "relative_accuracy": 0.005
+      }
+    },
+    "stages": [
+      {
+        "reused": true,
+        "stage": "geometry",
+        "wall_ms": 0
+      },
+      {
+        "reused": true,
+        "stage": "mesh",
+        "wall_ms": 0
+      },
+      {
+        "reused": true,
+        "stage": "case",
+        "wall_ms": 0
+      },
+      {
+        "reused": false,
+        "stage": "solve",
+        "wall_ms": 1391
+      },
+      {
+        "reused": false,
+        "stage": "verify",
+        "wall_ms": 98
+      }
+    ],
+    "checks": [
+      {
+        "id": "analysis.solver-finished",
+        "verdict": "pass",
+        "evidence": []
+      },
+      {
+        "id": "analysis.mesh-quality",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "quantity": "minimum_scaled_jacobian",
+            "unit": "1",
+            "value": 0.2392683636315715
+          },
+          {
+            "quantity": "maximum_aspect_ratio",
+            "unit": "1",
+            "value": 3.057659166554608
+          },
+          {
+            "quantity": "maximum_distortion",
+            "unit": "1",
+            "value": 0.633740105972804
+          }
+        ]
+      },
+      {
+        "id": "analysis.expected-values",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "quantity": "hot_face_power",
+            "unit": "W",
+            "value": 63.99999995004271
+          },
+          {
+            "quantity": "hot_face_power.expected",
+            "unit": "W",
+            "value": 64.0
+          },
+          {
+            "quantity": "hot_face_power.relative_error",
+            "unit": "1",
+            "value": 7.805827095808127e-10
+          }
+        ]
+      },
+      {
+        "id": "thermal.positive-temperature",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "quantity": "minimum_temperature",
+            "unit": "K",
+            "value": 300.0
+          }
+        ]
+      },
+      {
+        "id": "thermal.energy-balance",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "quantity": "thermal_residual",
+            "unit": "W",
+            "value": 2.354028083573212e-11
+          },
+          {
+            "quantity": "thermal_scale",
+            "unit": "W",
+            "value": 127.99999990006188
+          }
+        ]
+      },
+      {
+        "id": "thermal.radiation-screen",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "quantity": "maximum_temperature",
+            "unit": "K",
+            "value": 380.0
+          }
+        ]
+      },
+      {
+        "id": "thermal.material-temperature",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "quantity": "minimum_temperature",
+            "unit": "K",
+            "value": 300.0
+          },
+          {
+            "quantity": "maximum_temperature",
+            "unit": "K",
+            "value": 380.0
+          }
+        ]
+      },
+      {
+        "id": "material.plausible",
+        "verdict": "pass",
+        "evidence": [
+          {
+            "quantity": "material.conductivity_w_m_k",
+            "unit": "W/(m*K)",
+            "value": 40.0
+          }
+        ]
+      }
+    ]
+  }
+]
