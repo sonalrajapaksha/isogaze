@@ -22,12 +22,15 @@ fn available_at_launch(
         shared: limits.gpu_budget_bytes,
         disk: 1 << 30,
     });
-    budgets.refresh = Some(MemoryRefresh {
+    let refresh = MemoryRefresh {
         probe,
         memory: explicit_memory.is_none(),
         shared: true,
         unified_device_cap: None,
-    });
+    };
+    budgets.budget = budgets
+        .budget
+        .with_headroom(move |amount| refresh.sample(amount));
     (budgets, available)
 }
 
@@ -90,4 +93,19 @@ fn impossible_requests_and_explicit_limits_remain_refused() {
     available.store(4096 * MIB, Ordering::Relaxed);
     assert!(fixed.reserve(memory(512 * MIB), "fixed").is_err());
     assert_eq!(fixed.limits().memory, 256 * MIB);
+}
+
+#[test]
+fn direct_picture_reservations_remeasure_the_shared_pool() {
+    let (budgets, available) = available_at_launch(512 * MIB, None);
+    let picture = Resources {
+        shared: 256 * MIB,
+        ..Resources::default()
+    };
+    assert!(budgets.budget().try_reserve(picture).is_err());
+    available.store(2048 * MIB, Ordering::Relaxed);
+    assert_eq!(
+        budgets.budget().try_reserve(picture).unwrap().amount(),
+        picture
+    );
 }

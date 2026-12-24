@@ -220,7 +220,7 @@ impl SourceSelection {
         let mut hasher = Sha256::new();
         hasher.update(b"isogaze-import-v2\0");
         let mut remaining = match self {
-            Self::Native { format } if !matches!(format.as_str(), "vtu" | "vtk") => {
+            Self::Native { format } if !matches!(format.as_str(), "vtu" | "vtk" | "frd") => {
                 INPUT_LIMIT as u64
             }
             _ => MAX_CASE_BYTES,

@@ -4,7 +4,7 @@ use isogaze_core::{
     Association, Dataset,
     admission::{AdmissionError, ProductBudgets, SourceAdmission},
     formats::{
-        DECODE_RESERVATION, FORMATS, Format, FormatError, is_extended_vtu, read_frd_frames,
+        DECODE_RESERVATION, FORMATS, Format, FormatError, is_extended_vtu, read_frd_file_admitted,
         read_mesh, read_vtk_file_admitted, write_dataset,
     },
     graph::CancellationToken,
@@ -91,6 +91,18 @@ pub(super) fn convert(source: &str, destination: &str) -> Result<(), CliError> {
     if let Some((dataset, _admission)) = read_streamed(source, source_format, &budgets)? {
         return write_dataset(destination, destination_format, &dataset).map_err(format_error);
     }
+    if source_format == Format::Frd {
+        let (frames, _admission) = read_frd_file_admitted(
+            source,
+            1,
+            &budgets,
+            &CancellationToken::default(),
+            &mut |_| {},
+        )
+        .map_err(format_error)?;
+        return write_dataset(destination, destination_format, &frames[0].dataset)
+            .map_err(format_error);
+    }
     let _reservation = budgets
         .reserve(
             Resources {
@@ -126,7 +138,7 @@ pub(super) fn report_at(
 ) -> Result<(), CliError> {
     let budgets = product_budgets()?;
     let streamed = read_streamed(Path::new(path), format, &budgets)?;
-    let _reservation = if streamed.is_none() {
+    let _reservation = if streamed.is_none() && format != Format::Frd {
         Some(
             budgets
                 .admit_resources(
@@ -145,7 +157,14 @@ pub(super) fn report_at(
     let (mut dataset, _streaming_lease) = if let Some((dataset, admission)) = streamed {
         (dataset, Some(admission))
     } else if format == Format::Frd {
-        let series = read_frd_frames(Path::new(path), 1).map_err(format_error)?;
+        let (series, admission) = read_frd_file_admitted(
+            Path::new(path),
+            1,
+            &budgets,
+            &CancellationToken::default(),
+            &mut |_| {},
+        )
+        .map_err(format_error)?;
         let selected = if let Some(time) = time {
             series
                 .iter()
@@ -159,7 +178,7 @@ pub(super) fn report_at(
             "step": frame.step, "increment": frame.increment, "time": frame.time,
             "fields": frame.dataset.fields.iter().map(|field| &field.name).collect::<Vec<_>>(),
         })).collect::<Vec<_>>());
-        (dataset, None)
+        (dataset, Some(admission))
     } else {
         (read(Path::new(path), format)?, None)
     };
