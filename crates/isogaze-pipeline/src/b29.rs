@@ -450,6 +450,7 @@ impl Docker {
                 budget()?,
                 cancellation,
             )?;
+            peak_memory_bytes = read.container_peak_bytes;
             if read.document.source.sha256 != digest {
                 return Err(SolveError::Geometry("STEP changed during import".into()));
             }
@@ -490,7 +491,10 @@ impl Docker {
             {
                 let apply = GeometryJob::apply(path, &read.document, &decisions, geometry_limits)?;
                 match self.geometry(&apply, staging_root, budget()?, cancellation) {
-                    Ok(repaired) => read = repaired,
+                    Ok(repaired) => {
+                        peak_memory_bytes = peak_memory_bytes.max(repaired.container_peak_bytes);
+                        read = repaired;
+                    }
                     Err(SolveError::Geometry(reason))
                         if read
                             .document
@@ -548,7 +552,7 @@ impl Docker {
             let job = MeshJob::new(request, &staging.input())?;
             let mut result =
                 self.mesh(&job.stage()?, &job, staging_root, budget()?, cancellation)?;
-            peak_memory_bytes = result.provenance.container_peak_bytes;
+            peak_memory_bytes = peak_memory_bytes.max(result.provenance.container_peak_bytes);
             compute_wall_ms = Some(result.provenance.mesher_wall_ms);
             plan.check_result(document, &result, CELL_BUDGET)?;
             let initial = measure_mesh(document, &result, source_volume_m3, source_area_m2)?;
