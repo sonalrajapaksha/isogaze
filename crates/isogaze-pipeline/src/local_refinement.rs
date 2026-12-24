@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const MINIMUM_REFINEMENT: f64 = 1.3;
+const COMPARED_MATERIAL: (f64, f64) = (1., 0.3);
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct Probe {
@@ -94,6 +95,75 @@ fn cell_volume(points: &[Vector], nodes: &[u64]) -> Result<f64, SolveError> {
     }
 }
 
+pub(crate) fn solid_cells(dataset: &Dataset) -> Result<Vec<&[u64]>, SolveError> {
+    let mut start = 0;
+    dataset
+        .cells
+        .offsets
+        .iter()
+        .map(|&end| {
+            let ids = dataset.cells.connectivity.get(start..end as usize);
+            start = end as usize;
+            ids.ok_or_else(|| refused("Invalid cell offsets."))
+        })
+        .collect()
+}
+
+pub(crate) fn cell_size(points: &[Vector], nodes: &[u64]) -> Result<f64, SolveError> {
+    let regular = if matches!(nodes.len(), 4 | 10) {
+        6. * std::f64::consts::SQRT_2
+    } else {
+        1.
+    };
+    Ok((regular * cell_volume(points, nodes)?).cbrt())
+}
+
+pub(crate) fn strain_energies(
+    dataset: &Dataset,
+    elastic: impl Fn(usize) -> (f64, f64),
+) -> Result<Vec<f64>, SolveError> {
+    let stress = calculix::point_field(dataset, "stress_pa", 6)?;
+    solid_cells(dataset)?
+        .into_iter()
+        .enumerate()
+        .map(|(cell, nodes)| {
+            let (young, poisson) = elastic(cell);
+            let density = |node: u64| {
+                let s: [f64; 6] = std::array::from_fn(|at| {
+                    stress
+                        .values
+                        .value_f64(6 * node as usize + at)
+                        .unwrap_or(f64::NAN)
+                });
+                let square = dot([s[0], s[1], s[2]], [s[0], s[1], s[2]])
+                    + 2. * dot([s[3], s[4], s[5]], [s[3], s[4], s[5]]);
+                ((1. + poisson) * square - poisson * (s[0] + s[1] + s[2]).powi(2)) / (2. * young)
+            };
+            let mean = nodes.iter().map(|&node| density(node)).sum::<f64>() / nodes.len() as f64;
+            let energy = mean * cell_volume(&dataset.points, nodes)?;
+            (energy.is_finite() && energy >= 0.)
+                .then_some(energy)
+                .ok_or_else(|| refused("Missing finite strain energy."))
+        })
+        .collect()
+}
+
+fn governing_size(dataset: &Dataset, energies: &[f64]) -> Result<(f64, usize), SolveError> {
+    let mut total = 0.;
+    let mut weighted = 0.;
+    let mut count = 0;
+    for (nodes, energy) in solid_cells(dataset)?.into_iter().zip(energies) {
+        weighted += energy * cell_size(&dataset.points, nodes)?;
+        total += energy;
+        count += usize::from(*energy > 0.);
+    }
+    if total > 0. {
+        Ok((weighted / total, count))
+    } else {
+        Err(refused("No solid cell carries strain energy."))
+    }
+}
+
 fn probe(dataset: &Dataset, nodes: &BTreeSet<usize>) -> Result<Probe, SolveError> {
     let mut total = 0.;
     let mut cells = 0;
@@ -136,11 +206,35 @@ fn probe(dataset: &Dataset, nodes: &BTreeSet<usize>) -> Result<Probe, SolveError
 }
 
 impl Sampling {
-    pub(crate) fn displacement(dataset: &Dataset, value: f64) -> Result<Self, SolveError> {
+    pub(crate) fn displacement(
+        dataset: &Dataset,
+        value: f64,
+        energies: &[f64],
+    ) -> Result<Self, SolveError> {
         let mut result = Self::default();
         let node = peak_node(dataset, "displacement_m", 3)?;
-        result.add("displacement", dataset, &[node].into(), value)?;
+        let (size_m, incident_cells) = governing_size(dataset, energies)?;
+        result.sites.insert(
+            "displacement".into(),
+            Probe {
+                at_mm: dataset.points[node].map(|value| value * 1000.),
+                size_mm: size_m * 1000.,
+                incident_cells,
+            },
+        );
+        result.values.insert("displacement".into(), value);
         Ok(result)
+    }
+
+    pub(crate) fn displacement_of_one_material(
+        dataset: &Dataset,
+        value: f64,
+    ) -> Result<Self, SolveError> {
+        Self::displacement(
+            dataset,
+            value,
+            &strain_energies(dataset, |_| COMPARED_MATERIAL)?,
+        )
     }
 
     pub(crate) fn add(
@@ -181,7 +275,12 @@ impl Sampling {
         let smallest = ratios.values().copied().fold(f64::INFINITY, f64::min);
         for (name, value) in &self.values {
             let delta = relative_change(*value, coarse.values[name]);
-            let ratio = ratios.get(name).copied().unwrap_or(smallest);
+            let site = if name == "maximum_displacement_m" {
+                "displacement"
+            } else {
+                name
+            };
+            let ratio = ratios.get(site).copied().unwrap_or(smallest);
             change.insert(name.clone(), delta);
             if ratio > 1. {
                 remaining_error.insert(
@@ -339,6 +438,68 @@ pub(crate) fn output_nodes(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use isogaze_core::{Association, CellBlock, Field, NumericBuffer};
+
+    fn loaded_root_and_moving_tip(root_m: f64, tip_m: f64) -> Dataset {
+        let corners = |at: f64, edge: f64| {
+            [
+                [at, 0., 0.],
+                [at + edge, 0., 0.],
+                [at, edge, 0.],
+                [at, 0., edge],
+            ]
+        };
+        let points: Vec<Vector> = [corners(0., root_m), corners(10., tip_m)].concat();
+        let field = |name: &str, components: usize, values: Vec<f64>| Field {
+            name: name.into(),
+            association: Association::Point,
+            components,
+            values: NumericBuffer::F64(values.into()),
+        };
+        let moved = (0..24).map(|at| if at >= 12 { 1. } else { 0. }).collect();
+        let stress = (0..48)
+            .map(|at| if at < 24 && at % 6 == 0 { 5. } else { 0. })
+            .collect();
+        Dataset::new(
+            1,
+            points,
+            CellBlock {
+                types: [10, 10].into(),
+                offsets: [4, 8].into(),
+                connectivity: (0..8).collect(),
+            },
+            vec![
+                field("displacement_m", 3, moved),
+                field("stress_pa", 6, stress),
+            ],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_finer_mesh_only_at_the_point_that_moves_most_does_not_count() {
+        let sample = |root_m, tip_m| {
+            Sampling::displacement_of_one_material(&loaded_root_and_moving_tip(root_m, tip_m), 1.)
+                .unwrap()
+        };
+        let coarse = sample(1., 1.);
+        assert_eq!(coarse.sites["displacement"].at_mm[0], 10_000.);
+        let only_tip = sample(1., 0.5).compare(&coarse).unwrap();
+        assert!((only_tip.ratios["displacement"] - 1.).abs() < 1e-9);
+        assert!(only_tip.check(0.05).is_err());
+        let loaded_root = sample(0.5, 1.).compare(&coarse).unwrap();
+        assert!((loaded_root.ratios["displacement"] - 2.).abs() < 1e-9);
+        assert!(loaded_root.check(0.05).is_ok());
+    }
+
+    #[test]
+    fn strain_energy_follows_the_stress_and_the_stiffness() {
+        let data = loaded_root_and_moving_tip(1., 1.);
+        let energies = strain_energies(&data, |_| (50., 0.3)).unwrap();
+        assert!((energies[0] - 25. / 100. / 6.).abs() < 1e-12);
+        assert_eq!(energies[1], 0.);
+    }
+
     #[test]
     fn recorded_peak_sizes_follow_the_incident_corner_volumes() {
         let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

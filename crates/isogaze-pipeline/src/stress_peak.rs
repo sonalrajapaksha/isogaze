@@ -83,10 +83,9 @@ impl StressPeak {
                 return false;
             }
             if !edge.faces.iter().all(|id| {
-                self.regions.contains(&id.0)
-                    && document
-                        .face(id)
-                        .is_some_and(|face| matches!(face.surface, crate::Surface::Plane {}))
+                document
+                    .face(id)
+                    .is_some_and(|face| matches!(face.surface, crate::Surface::Plane {}))
             }) {
                 return false;
             }

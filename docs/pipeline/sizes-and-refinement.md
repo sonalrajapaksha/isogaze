@@ -85,7 +85,8 @@ On part 109 the step does not help, because the part has an edge of 9 micrometre
 A quadratic cell beside a round hole can fail although its corners are good, because its curved edge cuts deep into it. `mesh.py` measures the finished quadratic mesh with the rule of the pipeline, which is the corner Jacobian times the curvature ratio, and the angle limit. It acts only when that fails.
 
 1. It spreads the curvature into the neighbour cells with the `HighOrderElastic` step of Gmsh. Nodes on the surface stay. This step needs much memory, so a mesh with more than 40,000 cells skips it.
-2. If the mesh still fails, it starts again with the other surface method and repeats the repair and the first step. The first attempt uses Frontal-Delaunay and the second MeshAdapt. The table below was measured when the order was the other way round.
+2. If the mesh still fails, `gmsh/curved.py` moves the nodes of the poor cells on the finished quadratic mesh. A node inside the solid may move in every direction, a node on a face only along that face, and a node on a curve only along that curve. Each moved surface node is projected back onto its own face or curve, so the shape of the part does not change. Corner nodes move first and take half of the step to their middle nodes. Then the middle nodes move alone. A move counts only if the worst cell around the node gets better by the rule of the pipeline. CAD vertices stay. A job with `solid_quality` skips this step.
+3. If the mesh still fails, it starts again with the other surface method and repeats the repair and the earlier steps. The first attempt uses Frontal-Delaunay and the second MeshAdapt. The table below was measured when the order was the other way round.
 
 A job with limits of its own gets straight edges at a cusp after each attempt, as described above. The second attempt cannot open an angle of zero, so it starts only when the straight edges are not enough.
 
@@ -107,7 +108,28 @@ Two more ideas did not help on a pump with a pipe and a shaft bore, which kept 5
 - The `HighOrder` step of Gmsh after the elastic step changed none of the bad cells, with thresholds of 0.3 to 0.5.
 - A repair goal of 1.8 instead of 1.3 took 40 s instead of 3 s and left the same 5 cells.
 
-The cells that remain touch round faces, whose nodes do not move.
+The cells that remain touch round faces, whose nodes do not move in this first repair. Step 2 above was added for them. It repairs these meshes, which failed before, at the unchanged limit of 0.2. The time is for one core.
+
+| Shape | Size, divisions per turn | Cells | Below a limit before | After | Lowest value | Time |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Bracket, first shape | 5 mm, 10 | 8,578 | 11 | 0 | 0.2205 | 0.3 s |
+| Bracket, thicker arm | 5 mm, 10 | 13,335 | 19 | 0 | 0.2202 | 0.4 s |
+| Enclosure | 8.2 mm, 12 | 13,060 | 7 | 0 | above 0.2 | 0.3 s |
+| Pump | 5 mm, 12 | 20,380 | 6 | 0 | above 0.2 | 0.3 s |
+| Pump, longer hub | 7.5 mm, 8 | 9,526 | 12 | 0 | 0.2064 | 0.6 s |
+
+In all these meshes most bad cells had good corners and failed only because a curved edge cut into them. The step does not repair a mesh whose cells are much longer than a wall is thick. The enclosure at 9.5 mm with 3 mm walls keeps about 300 flat cells.
+
+### Refined places
+
+`MeshRequest.refined_places` lists up to 1,500 places. Each has a position, a reach and a cell size in metres. Inside the reach Gmsh uses that size, and outside the size grows by 0.3 for each unit of distance until it meets the usual size. This gives a smooth change and no jump. Many places together cover a whole edge or face. A place can only make cells smaller. A swept volume refuses them.
+
+The draft solve uses this to make a mesh that is finer where the results are decided. `refined_places.rs` reads the coarse result and chooses cells in two groups:
+
+- Cells whose nodes carry almost the judged stress. The study takes 85% of the peak or more, and moves nearer to the peak if these cells would use too much of the room.
+- Cells with the largest product of strain energy and size, because they decide the displacement.
+
+The room comes from the peak memory of the coarse solve and the memory that the next solve may use. If the first mesh uses less than about 40% of the room, the study first adapts it to the result and only then compares it with a finer one. The smallest measured ratio must still reach 1.3. When the room does not allow this, the study stops and says so.
 
 The [B29 geometry corpus](../quality/geometry-corpus.md) records the independent checks and their limits.
 

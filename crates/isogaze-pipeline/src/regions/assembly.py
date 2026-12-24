@@ -41,7 +41,13 @@ def faces_of(volume):
     return [abs(tag) for _, tag in gmsh.model.getBoundary([(3, volume)], oriented=False)]
 
 
-def identify(kind, dimension, records, tags, tolerance):
+def edges_of(volume):
+    faces = [(2, tag) for tag in faces_of(volume)]
+    return [abs(tag) for _, tag in gmsh.model.getBoundary(faces, combined=False, oriented=False)]
+
+
+def identify(kind, dimension, records, tags, tolerance, bodies=None, bounding=None):
+    skins = {name: set(bounding(tag)) for name, tag in bodies.items()} if bodies else {}
     measured = {
         tag: (occ.getMass(dimension, tag), numpy.array(occ.getCenterOfMass(dimension, tag)))
         for tag in tags
@@ -51,7 +57,8 @@ def identify(kind, dimension, records, tags, tolerance):
         matches = [
             tag
             for tag, (size, centre) in measured.items()
-            if abs(size - record["size"]) <= RELATIVE_SIZE * max(size, record["size"])
+            if (not skins or tag in skins[record["body"]])
+            and abs(size - record["size"]) <= RELATIVE_SIZE * max(size, record["size"])
             and numpy.linalg.norm(centre - record["centre_m"]) <= tolerance
         ]
         if len(matches) != 1:
@@ -420,11 +427,11 @@ def main():
     bodies = identify("body", 3, job["bodies"], tags(3), tolerance)
     if len(bodies) != len(tags(3)):
         stop(INVALID_REQUEST, "the CAD file has bodies that the geometry document lacks")
-    faces = identify("face", 2, job["faces"], tags(2), tolerance)
+    faces = identify("face", 2, job["faces"], tags(2), tolerance, bodies, faces_of)
     if job["task"] == "contacts":
         result = contacts(job, bodies, faces)
     else:
-        edges = identify("edge", 1, job["edges"], tags(1), tolerance)
+        edges = identify("edge", 1, job["edges"], tags(1), tolerance, bodies, edges_of)
         result = fluid(job, bodies, faces, edges)
     with open("/work/result.json", "w", encoding="utf-8") as file:
         json.dump(result, file, allow_nan=False)

@@ -265,16 +265,16 @@ impl RegionDocument {
                         region.faces.iter().map(|face| index[face]).collect();
                     RegionMatch {
                         name: region.name.clone(),
-                        outcome: self.by_history(&members, geometry, origins).unwrap_or_else(
-                            || {
+                        outcome: self
+                            .by_history(&members, &faces, geometry, origins)
+                            .unwrap_or_else(|| {
                                 let still = join(&members, &faces, &claims, &geometry.faces);
                                 if is_turned {
                                     turned(&members, &motions, &faces, still, &geometry.faces)
                                 } else {
                                     still
                                 }
-                            },
-                        ),
+                            }),
                     }
                 })
                 .collect(),
@@ -284,6 +284,7 @@ impl RegionDocument {
     fn by_history(
         &self,
         members: &BTreeSet<usize>,
+        found: &[FaceMatch],
         geometry: &GeometryDocument,
         origins: &FaceOrigins,
     ) -> Option<RegionOutcome> {
@@ -329,6 +330,33 @@ impl RegionDocument {
             })
             .map(|face| face.id.clone())
             .collect();
+        for text in texts {
+            let made = |origins: &FaceOrigins, face: &Face| origins.get(&face.id) == Some(text);
+            let mut left: BTreeSet<usize> = (0..geometry.faces.len())
+                .filter(|new| made(origins, &geometry.faces[*new]))
+                .collect();
+            let mut unexplained = 0;
+            for old in members
+                .iter()
+                .filter(|old| made(&self.origins, &self.geometry.faces[**old]))
+            {
+                match &found[*old] {
+                    FaceMatch::Found(news) => left.retain(|new| !news.contains(new)),
+                    FaceMatch::Merged { into, .. } => {
+                        left.remove(into);
+                    }
+                    FaceMatch::Lost(_) | FaceMatch::Unclear { .. } => unexplained += 1,
+                }
+            }
+            if left.len() < unexplained {
+                return Some(RegionOutcome::Ambiguous {
+                    reason: format!(
+                        "{text} made fewer faces than before, so a face of the region may be gone"
+                    ),
+                    candidates: faces,
+                });
+            }
+        }
         Some(if faces.len() > members.len() {
             RegionOutcome::Split { faces }
         } else {

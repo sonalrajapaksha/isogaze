@@ -53,6 +53,8 @@ impl ToolError {
             ProductError::Damaged(_)
             | ProductError::Copy(_)
             | ProductError::Audit(_)
+            | ProductError::Record(_)
+            | ProductError::RecordKept(_)
             | ProductError::Journal(_)
             | ProductError::Locked(_) => ErrorCode::ToolFailed,
         };

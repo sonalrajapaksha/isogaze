@@ -114,8 +114,11 @@ impl DesignShape {
 
     pub fn read(path: &Path) -> Result<Self, SolveError> {
         let format = GeometryFormat::of(path)?;
-        let bytes = read_bounded(path, format.byte_limit())?;
-        let step = match format {
+        Self::of_bytes(path, read_bounded(path, format.byte_limit())?)
+    }
+
+    pub(crate) fn of_bytes(path: &Path, bytes: Vec<u8>) -> Result<Self, SolveError> {
+        let step = match GeometryFormat::of(path)? {
             GeometryFormat::Step => bytes,
             GeometryFormat::Part => crate::draft::PartDocument::step(&bytes)?,
             _ => {
