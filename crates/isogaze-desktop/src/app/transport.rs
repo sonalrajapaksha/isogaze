@@ -57,7 +57,7 @@ impl DesktopApp {
                             colors.secondary
                         };
                         let (summary, detail) = status_presentation(msg, *is_err);
-                        let has_retry = self.retry_source.is_some();
+                        let has_retry = self.retry_source.is_some() && self.open_error.is_none();
                         let reserve = if has_retry { 188.0 } else { 96.0 };
                         let max_w = (ui.available_width() - reserve).max(120.0);
                         let response = ui
@@ -484,6 +484,31 @@ fn normalize_technical_error(message: &str) -> String {
     cleaned.replace("XML syntax error: syntax error: ", "XML syntax error: ")
 }
 
+fn memory_guidance(technical: &str) -> Option<String> {
+    let (_, memory) = technical.rsplit_once(" needs ")?;
+    let (needed, memory) = memory.split_once(" bytes of ")?;
+    let (_, memory) = memory.split_once(" but only ")?;
+    let (available, memory) = memory.split_once(" bytes are available ")?;
+    let (_, memory) = memory.split_once("System memory free now: ")?;
+    let (free, _) = memory.split_once(" bytes.")?;
+    Some(format!(
+        "It needs {} to open. Isogaze can use {} now. The system has {} available. Close other apps and try again.",
+        memory_size(needed.parse().ok()?),
+        memory_size(available.parse().ok()?),
+        memory_size(free.parse().ok()?),
+    ))
+}
+
+fn memory_size(bytes: u64) -> String {
+    if bytes >= 1 << 30 {
+        format!("{:.2} GiB", bytes as f64 / (1 << 30) as f64)
+    } else if bytes >= 1 << 20 {
+        format!("{:.0} MiB", bytes as f64 / (1 << 20) as f64)
+    } else {
+        format!("{bytes} bytes")
+    }
+}
+
 pub(super) fn open_error_presentation(path: Option<&Path>, message: &str) -> OpenError {
     let technical = normalize_technical_error(message);
     let file_name = path
@@ -494,6 +519,14 @@ pub(super) fn open_error_presentation(path: Option<&Path>, message: &str) -> Ope
     let target = file_name
         .as_deref()
         .map_or_else(|| "file".to_owned(), |name| format!("'{name}'"));
+    if let Some(guidance) = memory_guidance(&technical) {
+        return OpenError {
+            file_name,
+            summary: format!("Not enough memory to open {target}."),
+            guidance,
+            detail: technical,
+        };
+    }
     if technical.contains("missing required XML element <VTKFile>") {
         return OpenError {
             file_name,
@@ -528,6 +561,9 @@ pub(super) fn status_presentation(message: &str, is_error: bool) -> (String, Str
         return (status_summary(message), clean(message));
     }
     let technical = normalize_technical_error(message);
+    if let Some(guidance) = memory_guidance(&technical) {
+        return (guidance, technical);
+    }
     if technical.contains("missing required XML element <VTKFile>") {
         let summary = "Could not open file: the file is empty.".to_owned();
         let detail = format!("{summary}\nDetail: {technical}");
@@ -624,5 +660,17 @@ mod tests {
         assert!(broken.summary.contains("cut.vtu"));
         assert!(broken.summary.contains("incomplete or damaged"));
         assert!(!broken.detail.contains("syntax error: syntax error:"));
+    }
+
+    #[test]
+    fn memory_refusal_shows_requested_budget_and_system_memory() {
+        let message = "refused: stress.frd needs 2147483648 bytes of decode memory but only 536870912 bytes are available (0 held by open sources, 536870912 total); the current source was left unchanged. System memory free now: 1073741824 bytes. Close other apps and try again";
+        let error = open_error_presentation(Some(Path::new("stress.frd")), message);
+        assert_eq!(error.summary, "Not enough memory to open 'stress.frd'.");
+        assert_eq!(
+            error.guidance,
+            "It needs 2.00 GiB to open. Isogaze can use 512 MiB now. The system has 1.00 GiB available. Close other apps and try again."
+        );
+        assert_eq!(error.detail, message);
     }
 }
