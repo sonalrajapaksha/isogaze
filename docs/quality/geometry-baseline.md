@@ -33,3 +33,11 @@ All 20 historical imports used first-order tetrahedra and the original checker. 
 - The original checker used linear cells. Quadratic inversion cannot explain these failures. It enabled Netgen twice. The independent B29 Jacobian divides the absolute determinant by the greatest corner edge product, without regular-tet normalisation. The aspect measure divides longest edge by inradius and multiplies by √6/12. The product runner also checks the connector’s quadratic quality and retains the stricter value.
 
 The licence audit removed four of the original 20. This table keeps the historical measurements for comparison. Only retained files participate in the product rerun.
+
+## Product trials
+
+The first four retained assemblies failed size planning with global curvature estimates from 1,062,907 to 131,555,051 cells. The first five additional reference parts produced four empty face selections and one rejected estimate. The mesher worker moved the extra curvature cost to the affected faces, retained the curvature constraint and checked applied shapes by their output digest. The unlabelled benchmark drops load-region selections. The first retained assembly then passed with 91,385 quadratic tetrahedra, minimum Jacobian 0.11604 and aspect ratio 4.54. Its volume error was 0.1152% and area error 0.0073%. It took 28.99 seconds with peak mesher memory of 162,996,224 bytes. It had no accepted repairs or refinement.
+
+The mesher worker compared interior-node relocation on the original first-order probes. The worst Jacobian of part 045 rose from 0.043919 to 0.050744 with 24 accepted moves and the same 5,696 cells. On part 050 it rose from 0.003612 to 0.004068 and stayed below threshold. These two diagnostics concern individual metrics. Only the supervised product results enter the score.
+
+The geometry worker found that an unsuccessful sliver removal could return the original shape, and that one accepted change could consume a later target. The product recheck keeps the unmodified solid when the service explicitly refuses an optional repair. It retains the reason in the JSON. The service still refuses open or unusable geometry. File-level deadlines, volume, area, mesh limits and the pass-rate requirement remain fixed.
