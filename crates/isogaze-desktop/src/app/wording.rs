@@ -5,6 +5,14 @@ use crate::outline::NodeStatus;
 use crate::render::field_unit;
 use crate::review_text;
 
+pub(crate) fn mode_of_shape(raw_name: &str) -> Option<usize> {
+    raw_name
+        .strip_prefix("mode_")?
+        .strip_suffix("_shape")?
+        .parse()
+        .ok()
+}
+
 pub(crate) fn field_display_name(raw_name: &str) -> String {
     if let Some(stem) = raw_name.strip_suffix("_vorticity") {
         return match field_unit(stem) {
@@ -36,6 +44,9 @@ pub(crate) fn field_display_name(raw_name: &str) -> String {
             Some(u) => format!("{base} gradient ({u}/m)"),
             None => format!("{base} gradient"),
         };
+    }
+    if let Some(mode) = mode_of_shape(raw_name) {
+        return format!("Mode {mode} shape (scaled to 1)");
     }
     let unit = field_unit(raw_name);
     let base = match raw_name {
@@ -339,6 +350,10 @@ mod tests {
         assert_eq!(field_display_name("speed_m_s"), "Speed (m/s)");
         assert_eq!(field_display_name("pressure_pa"), "Pressure (Pa)");
         assert_eq!(field_display_name("von_mises_pa"), "Von Mises stress (Pa)");
+        assert_eq!(
+            field_display_name("mode_003_shape"),
+            "Mode 3 shape (scaled to 1)"
+        );
         assert_eq!(field_display_name("U"), "Velocity");
         assert_eq!(field_display_name("p"), "Pressure");
     }

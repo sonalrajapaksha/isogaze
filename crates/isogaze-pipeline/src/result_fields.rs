@@ -45,6 +45,7 @@ pub fn read_solver_result_cancellable(
 pub struct SolverView {
     pub dataset: Dataset,
     pub boundary_flow: Option<isogaze_core::flow::BoundaryFlow>,
+    pub requested: Option<crate::GeneralEvidence>,
 }
 
 pub fn read_solver_view(
@@ -113,13 +114,20 @@ pub fn read_solver_view(
         fields,
     )
     .map_err(|error| SolveError::Failed(error.to_string()))?;
-    let boundary_flow = stored
+    let evidence = stored
         .evidence
-        .and_then(|evidence| serde_json::from_value::<Evidence>(evidence).ok())
-        .and_then(|evidence| crate::boundary_flow::for_result(&stored.provenance.case, &evidence));
+        .and_then(|evidence| serde_json::from_value::<Evidence>(evidence).ok());
+    let boundary_flow = evidence
+        .as_ref()
+        .and_then(|evidence| crate::boundary_flow::for_result(&stored.provenance.case, evidence));
+    let requested = match evidence {
+        Some(Evidence::General(evidence)) => Some(evidence),
+        _ => None,
+    };
     Ok(SolverView {
         dataset,
         boundary_flow,
+        requested,
     })
 }
 

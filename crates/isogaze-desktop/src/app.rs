@@ -282,6 +282,7 @@ pub struct DesktopApp {
     pending_catalog: Option<VtuCatalog>,
     active_dataset: Option<Arc<Dataset>>,
     boundary_flow: Option<Arc<isogaze_core::flow::BoundaryFlow>>,
+    requested: Option<Arc<isogaze_pipeline::GeneralEvidence>>,
     committed_outputs: Option<PublishedSnapshot<GraphOutputs>>,
     workflow_project: Option<PreviewProject>,
     committed_workflow: Option<PublishedSnapshot<WorkflowOutputs>>,
@@ -471,6 +472,7 @@ impl DesktopApp {
             pending_catalog: None,
             active_dataset: None,
             boundary_flow: None,
+            requested: None,
             committed_outputs: None,
             workflow_project: None,
             committed_workflow: None,
@@ -850,6 +852,7 @@ impl DesktopApp {
                     dataset,
                     time_series,
                     boundary_flow,
+                    requested,
                     admission,
                     ..
                 } => {
@@ -867,6 +870,7 @@ impl DesktopApp {
                     self.open_error = None;
                     self.source_kind = Some(kind);
                     self.boundary_flow = boundary_flow;
+                    self.requested = requested;
                     self.opened_source = opened_source.clone();
                     self.watch_source(source_watch);
                     self.active_admission = admission;
@@ -2523,6 +2527,7 @@ struct DesktopTabViewer<'a> {
     pending_catalog: Option<&'a VtuCatalog>,
     active_dataset: Option<&'a Arc<Dataset>>,
     boundary_flow: Option<&'a isogaze_core::flow::BoundaryFlow>,
+    requested: Option<&'a isogaze_pipeline::GeneralEvidence>,
     time_series: Option<&'a Arc<TimeSeries>>,
     time_display: crate::time::TimeDisplayState,
     committed_outputs: Option<&'a PublishedSnapshot<GraphOutputs>>,
@@ -2711,6 +2716,7 @@ impl eframe::App for DesktopApp {
                 pending_catalog: self.pending_catalog.as_ref(),
                 active_dataset: self.active_dataset.as_ref(),
                 boundary_flow: self.boundary_flow.as_deref(),
+                requested: self.requested.as_deref(),
                 time_series: self.time.series(),
                 time_display,
                 committed_outputs: self.committed_outputs.as_ref(),

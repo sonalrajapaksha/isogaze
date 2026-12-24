@@ -56,6 +56,7 @@ impl Analysis {
                 Fixed { .. }
                     | Displacement { .. }
                     | SurfaceForce { .. }
+                    | Moment { .. }
                     | Pressure { .. }
                     | Free
                     | UniformTemperature { .. }
@@ -64,11 +65,14 @@ impl Analysis {
             Self::Buckling { .. } => {
                 matches!(
                     condition,
-                    Fixed { .. } | SurfaceForce { .. } | Pressure { .. } | Free
+                    Fixed { .. } | SurfaceForce { .. } | Moment { .. } | Pressure { .. } | Free
                 )
             }
             Self::Harmonic { .. } => {
-                matches!(condition, SurfaceForce { .. } | Pressure { .. } | Free)
+                matches!(
+                    condition,
+                    SurfaceForce { .. } | Moment { .. } | Pressure { .. } | Free
+                )
             }
             Self::SteadyHeat | Self::TransientHeat { .. } => matches!(
                 condition,
@@ -101,6 +105,7 @@ impl ConditionKind {
             Self::Fixed { .. } => "fixed",
             Self::Displacement { .. } => "displacement",
             Self::SurfaceForce { .. } => "surface_force",
+            Self::Moment { .. } => "moment",
             Self::Pressure { .. } => "pressure",
             Self::Free => "free",
             Self::UniformTemperature { .. } => "uniform_temperature",
@@ -130,7 +135,10 @@ impl ConditionKind {
     }
 
     const fn is_mechanical_load(&self) -> bool {
-        matches!(self, Self::SurfaceForce { .. } | Self::Pressure { .. })
+        matches!(
+            self,
+            Self::SurfaceForce { .. } | Self::Moment { .. } | Self::Pressure { .. }
+        )
     }
 
     fn held_axes(&self) -> [bool; 3] {
@@ -446,9 +454,15 @@ impl GeneralCase {
                     "it has no load, no temperature and no displacement, so nothing happens",
                 )
             }
-            Analysis::Buckling { .. } | Analysis::Harmonic { .. } => require(
+            Analysis::Buckling { .. } => require(
                 has(ConditionKind::is_mechanical_load),
-                "it needs a surface force or a pressure",
+                "it needs a surface force, a moment or a pressure",
+            ),
+            Analysis::Harmonic {
+                base_acceleration, ..
+            } => require(
+                base_acceleration.is_some() || has(ConditionKind::is_mechanical_load),
+                "it needs a surface force, a moment, a pressure or a base_acceleration",
             ),
             Analysis::Frequency { .. } | Analysis::TransientHeat { .. } => Ok(()),
             Analysis::SteadyHeat => require(

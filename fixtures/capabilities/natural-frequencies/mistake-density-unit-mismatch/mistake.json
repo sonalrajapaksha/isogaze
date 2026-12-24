@@ -1,4 +1,4 @@
 {
-  "mistake": "Density entered as 7.85 kg/m^3 (g/cm^3 unit error), outside plausible solid densities.",
-  "flagged_by": "material.plausible"
+  "mistake": "Density entered in g/cm\u00b3 in the field for kg/m\u00b3, which makes every frequency about 32 times too high.",
+  "flagged_by": "frequency.effective-mass"
 }

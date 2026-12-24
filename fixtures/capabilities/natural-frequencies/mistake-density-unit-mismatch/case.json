@@ -1,46 +1,34 @@
 {
   "version": 3,
-  "intent": "Seeded mistake: density entered off by 1e3 shifts axial natural frequencies.",
+  "intent": "Find the first two frequencies of a simply supported beam in its weak direction.",
   "materials": [
     {
-      "name": "steel",
-      "density_kg_m3": 7.85,
+      "name": "aluminium",
+      "density_kg_m3": 2.7,
       "elastic": {
-        "young_modulus_pa": 210000000000.0,
-        "poisson_ratio": 0.3
+        "young_modulus_pa": 68900000000.0,
+        "poisson_ratio": 0.33
       }
     }
   ],
   "bodies": [
     {
-      "name": "bar",
+      "name": "beam",
       "regions": [
-        "body"
+        "beam"
       ],
-      "material": "steel"
+      "material": "aluminium"
     }
   ],
   "steps": [
     {
       "name": "modes",
       "analysis": "frequency",
-      "modes": 3,
+      "modes": 5,
+      "rigid_body_modes": 1,
       "conditions": [
         {
-          "region": "root",
-          "condition": "fixed",
-          "axes": [
-            "x",
-            "y",
-            "z"
-          ]
-        },
-        {
-          "region": "tip",
-          "condition": "free"
-        },
-        {
-          "region": "ymin",
+          "region": "start",
           "condition": "fixed",
           "axes": [
             "y",
@@ -48,23 +36,7 @@
           ]
         },
         {
-          "region": "ymax",
-          "condition": "fixed",
-          "axes": [
-            "y",
-            "z"
-          ]
-        },
-        {
-          "region": "zmin",
-          "condition": "fixed",
-          "axes": [
-            "y",
-            "z"
-          ]
-        },
-        {
-          "region": "zmax",
+          "region": "end",
           "condition": "fixed",
           "axes": [
             "y",
@@ -76,15 +48,16 @@
   ],
   "outputs": [
     {
-      "name": "axial_natural_frequency_mode_1",
+      "name": "bending_natural_frequency_mode_1",
       "quantity": "natural_frequency",
-      "mode": 1,
-      "relative_accuracy": 0.01,
-      "expected": {
-        "value": 1077.5404,
-        "relative_tolerance": 0.01,
-        "source": "Exact 1D axial bar"
-      }
+      "mode": 2,
+      "relative_accuracy": 0.015
+    },
+    {
+      "name": "bending_natural_frequency_mode_2",
+      "quantity": "natural_frequency",
+      "mode": 4,
+      "relative_accuracy": 0.015
     }
   ]
 }

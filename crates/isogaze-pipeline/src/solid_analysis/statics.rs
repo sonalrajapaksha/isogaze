@@ -16,7 +16,7 @@ use isogaze_verify::{
     MeshFailure, ReportCheck,
     analysis::{
         expected_values, finite_element_mesh, solver_finished,
-        statics::{StaticLimits, force_balance, small_displacement},
+        statics::{StaticLimits, elastic_yield, force_balance, small_displacement},
     },
 };
 use std::path::Path;
@@ -24,6 +24,7 @@ use std::path::Path;
 const LIMITS: StaticLimits = StaticLimits {
     force_balance_relative: 1.01e-4,
     displacement_to_size: 0.1,
+    volume_above_strength: 0.01,
 };
 
 #[derive(Debug)]
@@ -97,6 +98,8 @@ impl Connector for Statics {
             other => unreachable!("a parsed static case has no output {other:?}"),
         })?;
         let evidence = StaticEvidence {
+            volume_above_strength: model
+                .volume_above_strength(|node| results::von_mises(stress[node])),
             force_scale_n: model.largest_region_force(step, reaction),
             applied_force_n: applied
                 .values()
@@ -132,9 +135,7 @@ impl Connector for Statics {
         evidence: &GeneralEvidence,
     ) -> Result<Vec<ReportCheck>, SolveError> {
         let AnalysisEvidence::Static(found) = &evidence.details else {
-            return Err(SolveError::Failed(
-                "missing static analysis evidence".into(),
-            ));
+            return Err(results::foreign_evidence());
         };
         Ok(vec![
             solver_finished(
@@ -149,6 +150,7 @@ impl Connector for Statics {
                 &LIMITS,
             )?,
             small_displacement(found.maximum_displacement_m, self.model.extent_m(), &LIMITS)?,
+            elastic_yield(found.volume_above_strength, &LIMITS)?,
             expected_values(&self.model.case.expected_values(&evidence.outputs))?,
             crate::materials::check_general_case_materials(
                 &self.model.case,

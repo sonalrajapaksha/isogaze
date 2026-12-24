@@ -1,13 +1,13 @@
 {
   "version": 3,
-  "intent": "Seeded mistake: missing fixity on a cantilever produces unexpected rigid-body modes.",
+  "intent": "Find the first two frequencies of a clamped beam in its weak direction.",
   "materials": [
     {
-      "name": "steel",
-      "density_kg_m3": 7850.0,
+      "name": "titanium",
+      "density_kg_m3": 4430,
       "elastic": {
-        "young_modulus_pa": 210000000000.0,
-        "poisson_ratio": 0.3
+        "young_modulus_pa": 113800000000.0,
+        "poisson_ratio": 0.342
       }
     }
   ],
@@ -15,16 +15,16 @@
     {
       "name": "beam",
       "regions": [
-        "body"
+        "beam"
       ],
-      "material": "steel"
+      "material": "titanium"
     }
   ],
   "steps": [
     {
       "name": "modes",
       "analysis": "frequency",
-      "modes": 6,
+      "modes": 4,
       "conditions": [
         {
           "region": "root",
@@ -35,15 +35,16 @@
   ],
   "outputs": [
     {
-      "name": "first",
+      "name": "bending_natural_frequency_mode_1",
       "quantity": "natural_frequency",
       "mode": 1,
-      "relative_accuracy": 0.02,
-      "expected": {
-        "value": 1293.0,
-        "relative_tolerance": 0.02,
-        "source": "Clamped 1 m steel bar fundamental axial frequency"
-      }
+      "relative_accuracy": 0.02
+    },
+    {
+      "name": "bending_natural_frequency_mode_2",
+      "quantity": "natural_frequency",
+      "mode": 3,
+      "relative_accuracy": 0.02
     }
   ]
 }

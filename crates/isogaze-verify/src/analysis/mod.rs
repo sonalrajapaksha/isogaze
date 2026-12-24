@@ -1,10 +1,15 @@
+pub mod buckling;
 pub mod flow;
+pub mod frequency;
+pub mod harmonic;
+pub mod nonlinear;
 mod shared;
 pub mod statics;
 pub mod thermal;
 
 pub use shared::{
-    ExpectedValue, expected_values, finite_element_mesh, finite_volume_mesh, solver_finished,
+    ExpectedValue, expected_values, finite_element_mesh, finite_volume_mesh, mode_resolution,
+    solver_finished,
 };
 
 use crate::{
@@ -23,7 +28,45 @@ const SHARED_CHECKS: [&str; 3] = [
 impl Capability {
     pub const fn own_checks(self) -> &'static [&'static str] {
         match self {
-            Self::LinearStaticSolid => &["statics.force-balance", "statics.small-displacement"],
+            Self::LinearStaticSolid => &[
+                "statics.force-balance",
+                "statics.small-displacement",
+                "statics.elastic-yield",
+            ],
+            Self::NaturalFrequencies => &[
+                "frequency.rigid-body-modes",
+                "frequency.effective-mass",
+                "frequency.enough-modes",
+                "frequency.mesh-resolution",
+            ],
+            Self::LargeDisplacement => &[
+                "nonlinear.force-balance",
+                "nonlinear.element-distortion",
+                "nonlinear.mesh-resolution",
+                "large-displacement.small-strain",
+            ],
+            Self::MetalPlasticity => &[
+                "nonlinear.force-balance",
+                "nonlinear.element-distortion",
+                "nonlinear.mesh-resolution",
+                "plasticity.curve-range",
+                "plasticity.small-theory",
+            ],
+            Self::HarmonicResponse => &[
+                "frequency.effective-mass",
+                "harmonic.modes-cover-range",
+                "harmonic.missing-modes",
+                "harmonic.mesh-resolution",
+                "harmonic.damping-source",
+                "harmonic.small-amplitude",
+            ],
+            Self::LinearBuckling => &[
+                "buckling.load-direction",
+                "buckling.movement-before-buckling",
+                "buckling.yield-before-buckling",
+                "buckling.mesh-resolution",
+                "buckling.linear-value-alone",
+            ],
             Self::SteadyConduction => &[
                 "thermal.positive-temperature",
                 "thermal.energy-balance",

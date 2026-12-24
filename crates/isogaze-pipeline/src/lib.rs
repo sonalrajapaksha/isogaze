@@ -42,6 +42,7 @@ mod result_fields;
 mod section;
 mod solid;
 mod solid_analysis;
+mod solid_cylinder;
 mod solid_mesh;
 mod solution;
 mod solve_estimate;
@@ -58,8 +59,8 @@ mod wall_time;
 
 pub use agent_journal::{AgentJournal, JournalEntry, JournalTail};
 pub use built_mesh::{
-    Annulus, Block, BlockFace, BuiltMesh, CylinderSector, HexahedronOrder, HollowSphere, Layer,
-    PipeWedge, SectorFace, SphereFace,
+    Annulus, Block, BlockFace, BlockLine, BuiltMesh, CylinderSector, HexahedronOrder, HollowSphere,
+    Layer, LineAxis, PipeWedge, SectorFace, SphereFace,
 };
 pub use capability::*;
 pub use case::*;
@@ -72,7 +73,10 @@ pub use durability::{
 };
 pub use engine_store::EngineDigest;
 pub use engineer_override::OverrideStore;
-pub use general_evidence::{AnalysisEvidence, GeneralEvidence, OutputValue, StaticEvidence};
+pub use general_evidence::{
+    AnalysisEvidence, BucklingEvidence, FrequencyEvidence, GeneralEvidence, HarmonicEvidence,
+    NonlinearEvidence, OutputValue, StaticEvidence, StepEvidence,
+};
 pub use gmsh::{
     Axis, BoundarySelection, BoundarySelector, GMSH_IMAGE, GMSH_KERNEL, GMSH_VERSION,
     GeometryFormat, MeshJob, MeshProgress, MeshProvenance, MeshRequest, MeshResult, MeshSummary,
@@ -104,6 +108,7 @@ pub use result_fields::{
     read_solver_view,
 };
 use serde::{Deserialize, Serialize};
+pub use solid_cylinder::{CylinderFace, SolidCylinder};
 pub use solution::{Provenance, Solution, SolveResult, SolveSummary};
 pub use solve_estimate::{read_solve_provenance, solve_estimate};
 pub use solve_limits::{SolveGrant, SolveLimits};
