@@ -19,6 +19,7 @@ use crate::{CellBlock, DataError, Dataset, Field};
 pub use frd::FrdFrame;
 pub use streamed::{ReadProgress, read_vtk_file_admitted};
 pub use writer::{write_dataset, write_vtu};
+pub(crate) use xml_payload::width as value_width;
 
 pub const INPUT_LIMIT: usize = 16 * 1024 * 1024;
 pub const DECODE_RESERVATION: u64 = 192 * 1024 * 1024;

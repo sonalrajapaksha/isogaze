@@ -20,7 +20,6 @@ use payload::{Payload, read_typed};
 
 pub const FILE_BUFFER: usize = 64 * 1024;
 const FIXED_MEMORY: u64 = 24 * 1024 * 1024;
-const RETAINED_OVERHEAD: u64 = 1024 * 1024;
 const BAD: FormatError = FormatError::Malformed("invalid VTK array count, offset or length");
 
 fn vector<T>(count: usize) -> Result<Vec<T>, FormatError> {
@@ -221,7 +220,7 @@ impl MeshPlan {
             })
     }
 
-    fn estimate(&self) -> Result<(u64, u64, SourceEstimate), FormatError> {
+    fn estimate(&self) -> Result<(u64, SourceEstimate), FormatError> {
         let points = self.points.count / 3;
         let (cells, indices) = self.totals()?;
         let field_bytes = self.fields.iter().try_fold(0u64, |sum, field| {
@@ -239,7 +238,6 @@ impl MeshPlan {
             .ok_or(BAD)?;
         Ok((
             memory,
-            stored.checked_add(RETAINED_OVERHEAD).ok_or(BAD)?,
             SourceEstimate {
                 points: points as u64,
                 cells: cells as u64,
@@ -360,7 +358,7 @@ pub fn read_vtk_file_admitted(
     let Some(plan) = plan else {
         return Ok(None);
     };
-    let (memory, retained, estimate) = plan.estimate()?;
+    let (memory, estimate) = plan.estimate()?;
     let what = path.display().to_string();
     let mut admission = budgets.admit_resources(
         Resources {
@@ -379,7 +377,7 @@ pub fn read_vtk_file_admitted(
     if metadata.len() != after.len() || metadata.modified()? != after.modified()? {
         return Err(io::Error::other("the source changed while it was read").into());
     }
-    admission.shrink_memory(retained);
+    admission.finish_reading([&dataset]);
     Ok(Some((dataset, admission)))
 }
 

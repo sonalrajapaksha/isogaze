@@ -184,7 +184,7 @@ pub(super) fn dtype(raw: &str) -> Result<VtkDtype, FormatError> {
     })
 }
 
-pub(super) fn width(dtype: VtkDtype) -> usize {
+pub(crate) fn width(dtype: VtkDtype) -> usize {
     match dtype {
         VtkDtype::Int8 | VtkDtype::UInt8 => 1,
         VtkDtype::Int16 | VtkDtype::UInt16 => 2,

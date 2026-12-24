@@ -129,7 +129,10 @@ fn streamed_binary_matches_bounded_reference_and_reports_progress() {
     assert_eq!(events.first().unwrap().completed, 0);
     let ReadProgress { completed, total } = events.last().unwrap();
     assert_eq!(completed, total);
-    assert!(budgets.held().memory > 0);
+    let retained =
+        4 * size_of::<[f64; 3]>() + size_of::<u8>() + 5 * size_of::<u64>() + 4 * size_of::<f32>();
+    assert_eq!(lease.reserved.memory, retained as u64);
+    assert_eq!(budgets.held().memory, retained as u64);
     assert!(budgets.budget().peak_used().memory > budgets.held().memory);
     drop(lease);
     assert_eq!(budgets.held().memory, 0);

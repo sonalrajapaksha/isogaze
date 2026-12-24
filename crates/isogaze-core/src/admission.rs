@@ -8,6 +8,7 @@ use crate::{
 };
 use std::{
     fmt,
+    mem::size_of_val,
     path::{Path, PathBuf},
 };
 use thiserror::Error;
@@ -107,14 +108,19 @@ pub struct SourceAdmission {
 }
 
 impl SourceAdmission {
-    pub(crate) fn shrink_memory(&mut self, memory: u64) {
-        self.reserved.memory = self.reserved.memory.min(memory);
-        let mut remaining = self.reserved.memory;
+    pub fn finish_reading<'a>(&mut self, datasets: impl IntoIterator<Item = &'a Dataset>) {
+        let mut remaining = datasets
+            .into_iter()
+            .map(dataset_storage_bytes)
+            .fold(0, u64::saturating_add);
+        let mut retained = 0;
         for lease in &mut self._leases {
             let keep = lease.amount().memory.min(remaining);
             lease.shrink(keep);
             remaining -= keep;
+            retained += keep;
         }
+        self.reserved.memory = retained;
     }
 
     pub fn extend(
@@ -130,6 +136,17 @@ impl SourceAdmission {
         self._leases.push(lease);
         Ok(())
     }
+}
+
+fn dataset_storage_bytes(dataset: &Dataset) -> u64 {
+    let geometry = size_of_val(dataset.points.as_ref())
+        + size_of_val(dataset.cells.types.as_ref())
+        + size_of_val(dataset.cells.offsets.as_ref())
+        + size_of_val(dataset.cells.connectivity.as_ref());
+    dataset.fields.iter().fold(geometry as u64, |bytes, field| {
+        let width = crate::formats::value_width(field.values.dtype());
+        bytes.saturating_add((field.values.len() * width) as u64)
+    })
 }
 
 #[derive(Debug, Clone)]
