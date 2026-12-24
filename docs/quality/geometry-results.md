@@ -1,64 +1,37 @@
-# B29 supervised product run
+# B29 visible product results
 
-Latest visible score **24/154 (15.58%)**. The gate requires 95%. All inputs are checksum-matched to the visible inventory. The results cover 154 of 174 eligible files.
+**34/174 (19.54%) passed at the declared 30-second gate.** The target is 95%. All 174 eligible files have a measured outcome. The numerator counts only primary passes. The diagnostic at 60 seconds does not enter the target.
 
-The first attempts passed 23/154 (14.94%). Failed-only repeats passed 1/16 (6.25%). The latest totals use one outcome per SHA-256, including regressions. No untested file is a pass.
+Parts passed 33/137 (24.09%). Assemblies passed 1/37 (2.70%). The [source inventory](../../fixtures/geometry-corpus/manifest.json) identifies all inputs by SHA-256. The [per-file measurements](geometry-results.csv) give the file-level owner, reason, quality, time and peak memory.
 
-Parts passed 23/117 (19.66%). Assemblies passed 1/37 (2.70%).
+## Accounting
 
-## Outcomes
+First intake passed 29/174 (16.67%). The 16 failed-only reference reruns recovered one pass. The score before the final repair experiment was 30/174 (17.24%). The latest result uses the last 30-second measurement for every file, including regressions. Each unique digest counts once. The later frozen comparison reran the same twenty cases at the request of the geometry worker. Its latest score is 10/20 (50.00%).
 
-| Outcome | Assemblies | Parts | Total |
+This is a campaign across product revisions. The [fixed twenty](geometry-deadlines.md) provide a separate comparison on pinned builds. A full run on one final release binary remains outstanding. The 95% gate fails with either accounting method.
+
+## Latest outcomes
+
+| Outcome | Parts | Assemblies | Total |
 |---|---:|---:|---:|
-| wall_time_exceeded | 13 | 60 | 73 |
-| planning budget | 15 | 13 | 28 |
-| pass | 1 | 23 | 24 |
-| unit refusal | 0 | 6 | 6 |
-| mesh_quality_limit | 0 | 5 | 5 |
-| memory | 1 | 4 | 5 |
+| wall time exceeded | 67 | 13 | 80 |
+| pass | 33 | 1 | 34 |
+| planning budget | 13 | 15 | 28 |
+| unit refusal | 8 | 0 | 8 |
+| mesh quality limit | 5 | 0 | 5 |
+| memory | 4 | 1 | 5 |
+| mesh generation error | 4 | 1 | 5 |
 | disconnected bodies | 2 | 2 | 4 |
-| mesh_generation_error | 1 | 3 | 4 |
-| ambiguous volume assignment | 2 | 0 | 2 |
+| ambiguous volume assignment | 0 | 2 | 2 |
 | open or incomplete geometry | 1 | 1 | 2 |
-| overlapping repairs | 1 | 0 | 1 |
+| overlapping repairs | 0 | 1 | 1 |
 
-## Experiments on the original failures
+## Measurements and handoff
 
-The [linear baseline](geometry-baseline.md) passed 0 of 20. The licence review left 16 available for product trials. The first product run passed 0/16 (0.00%). After relocation and optional repair fallback the retained reference retry passed 1/16 (6.25%).
+39 files returned final measurements. The other 135 stopped before final measurement. There were 14 attempted retries and 15 accepted changes among the latest results.
 
-| Reference | First product result | Latest result | Time (s) |
-|---|---|---|---:|
-| assembly 002 | wall_time_exceeded | pass | 28.99 |
-| assembly 003 | refused repair | planning budget | 14.21 |
-| assembly 004 | wall_time_exceeded | wall_time_exceeded | 30.32 |
-| assembly 005 | disconnected bodies | disconnected bodies | 28.75 |
-| assembly 006 | wall_time_exceeded | wall_time_exceeded | 30.20 |
-| assembly 009 | planning budget | planning budget | 4.26 |
-| part 041 | repair volume disagreement | wall_time_exceeded | 30.39 |
-| part 042 | refinement budget | wall_time_exceeded | 46.52 |
-| part 043 | wall_time_exceeded | wall_time_exceeded | 30.68 |
-| part 044 | planning budget | planning budget | 8.28 |
-| part 045 | wall_time_exceeded | wall_time_exceeded | 31.38 |
-| part 046 | wall_time_exceeded | wall_time_exceeded | 30.22 |
-| part 047 | repair volume disagreement | wall_time_exceeded | 30.20 |
-| part 048 | wall_time_exceeded | wall_time_exceeded | 30.36 |
-| part 049 | refinement budget | mesh_quality_limit | 28.71 |
-| part 050 | memory | memory | 17.86 |
+The original twenty are analysed in the [baseline report](geometry-baseline.md). Four fell outside the licensing policy. The remaining sixteen scored 0/16 on the first product treatment and 1/16 after a targeted failed-only repeat. The diagnostic on case 045 retained by the team failed both its original and longer gate.
 
-## Measurement coverage
+Most reports predate stage clocks. A timeout grouped under the mesher can also include read and repair time. Memory refers to the measured mesh-container peak in the early product trials and to the largest available supervised stage peak in later trials. Missing measurements remain blank. The rows called planning budget include sizing estimates above 500,000 cells. The reports are stored in separate batch folders under the integration handoff. No missing unit was guessed.
 
-29 files returned completed mesh measurements. The remaining 125 stopped before a final measurement. There were 11 attempted refinements and 12 applied repairs in the latest reports.
-
-The original and retry folders are preserved separately in the phase handoff. Limits stayed at 30 seconds per file, 512 MiB per container, 0.05 minimum scaled Jacobian, 50 maximum aspect ratio, 2% volume deviation and 5% area deviation. Deadline stops include container startup and teardown overhead. Product connector failures keep the kernel or worker reason when the service supplied one.
-
-## Scope of this checkpoint
-
-The queue paused for service profiling after 154 distinct visible cases. Twenty further visible parts have no product result yet. The [case ledger](geometry-results.csv) contains the 154 first attempts and 16 failed-only reference attempts. The elapsed column includes process supervision. A blank peak or measurement means the corresponding worker returned no sample. The raw batch JSON is in the private integration handoff under b29-product-reference, b29-product-visible and b29-repaired-reference. Reference and general visible runs are disjoint by digest.
-
-The 73 deadline stops include both import and meshing. The old failure-owner field routed all timeouts to the mesher. It cannot locate the bottleneck. The newly added stage clocks and the optional longer diagnostic were introduced after these attempts. No score here credits an extended deadline. The planning count groups estimates over 500,000 cells. Assembly refusals include disconnected bodies and ambiguous product geometry selections. A model omitting length units requires an explicit unit assumption before measurement.
-
-The initial retained bracket repairs, global sizing trials and ambiguous-box checks are described in [the failure analysis](geometry-baseline.md). The gate still fails even if all 20 unmeasured files pass.
-
-## Deadline comparison on one failure
-
-A separate diagnostic on retained part 045 kept the original 30-second limit and requested a 60-second comparison. The original attempt spent 3.98 s in read, 9.33 s in the first mesh and 12.10 s in refinement. It timed out after 30.72 s including shutdown. The separate attempt spent 4.46 s in read, 15.61 s in mesh and 20.51 s in refinement. It finished after 45.73 s with minimum scaled Jacobian 0.003634 against 0.05. Neither attempt required a geometry change. The pass rate was 0/1 at each deadline. The primary exit status was 7. The longer measurement changes neither the checkpoint totals nor the pass gate.
+The runner used the original area and volume gates of 5% and 2%, minimum scaled Jacobian 0.05, maximum aspect ratio 50 and 512 MiB per container. Time limits stop the supervised job. Teardown can extend observed elapsed time. The reports preserve the elapsed time in that case.
