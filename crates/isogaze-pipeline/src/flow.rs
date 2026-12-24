@@ -369,8 +369,7 @@ impl FlowSetup {
                     _ => {
                         return Err(CaseError::UnsupportedAnalysis(
                             "a nonstationary or slipping wall in a legacy flow case".into(),
-                        )
-                        .into());
+                        ));
                     }
                 };
                 Ok(FlowPatch {
