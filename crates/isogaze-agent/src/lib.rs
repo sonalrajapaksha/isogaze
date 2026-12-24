@@ -120,7 +120,7 @@ record!(PartStartArgs {
 });
 record!(PartEditArgs {
     draft: String,
-    change: isogaze_pipeline::draft::Change,
+    change: Box<isogaze_pipeline::draft::Change>,
 });
 record!(PartReadArgs { draft: String });
 record!(PartLookArgs {
