@@ -1,0 +1,26 @@
+[
+  {
+    "quantity": "tip_horizontal_displacement",
+    "unit": "m",
+    "value": -0.12721,
+    "relative_tolerance": 0.02,
+    "source": "Exact Euler elastica vertical dead tip load (alpha=3)",
+    "set": "known"
+  },
+  {
+    "quantity": "tip_vertical_displacement",
+    "unit": "m",
+    "value": 0.301627,
+    "relative_tolerance": 0.02,
+    "source": "Exact Euler elastica vertical dead tip load (alpha=3)",
+    "set": "known"
+  },
+  {
+    "quantity": "tip_rotation",
+    "unit": "rad",
+    "value": 0.986017,
+    "relative_tolerance": 0.02,
+    "source": "Exact Euler elastica vertical dead tip load (alpha=3)",
+    "set": "known"
+  }
+]
