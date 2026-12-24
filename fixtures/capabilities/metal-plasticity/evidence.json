@@ -122,7 +122,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:43:04Z",
+      "recorded_at": "2026-12-24T09:10:48Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -142,7 +142,7 @@
             "covered": "at_most_largest"
           },
           "displacement_to_longest_side": {
-            "value": 0.0034784415559339244,
+            "value": 0.0034746358269131298,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -157,7 +157,7 @@
             "covered": "between"
           },
           "plastic_strain": {
-            "value": 0.000557073,
+            "value": 0.000552447,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -167,7 +167,7 @@
             "covered": "between"
           },
           "scaled_jacobian": {
-            "value": 0.7071067811865476,
+            "value": 0.837335153893807,
             "unit": "1",
             "covered": "at_least_smallest"
           },
@@ -177,7 +177,7 @@
             "covered": "at_most_largest"
           },
           "stress_to_stiffness": {
-            "value": 0.002153149964874309,
+            "value": 0.002152484621737419,
             "unit": "1",
             "covered": "at_most_largest"
           },
@@ -204,11 +204,8 @@
               "kind": "displacement",
               "place": "point"
             },
-            "measured": 0.000176604
+            "measured": 0.000176316
           }
-        ],
-        "failures": [
-          "nonlinear.element-distortion: The load distorts the elements so much that the result is not reliable. Use a finer mesh where the deformation is largest."
         ]
       }
     },
