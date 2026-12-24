@@ -57,3 +57,39 @@ pub fn small_displacement(
         ),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Verdict;
+
+    const LIMITS: StaticLimits = StaticLimits {
+        force_balance_relative: 1e-4,
+        displacement_to_size: 0.1,
+    };
+
+    #[test]
+    fn a_lost_part_of_the_load_is_flagged() {
+        let balance = |reaction: f64| {
+            force_balance([0., 0., -100.], [0., 0., reaction], 100., &LIMITS)
+                .unwrap()
+                .outcome
+                .verdict
+        };
+        assert_eq!(balance(100.), Verdict::Pass);
+        assert_eq!(balance(99.5), Verdict::Fail);
+        assert_eq!(balance(f64::NAN), Verdict::Fail);
+    }
+
+    #[test]
+    fn a_large_displacement_is_flagged() {
+        let verdict = |maximum: f64| {
+            small_displacement(maximum, 1., &LIMITS)
+                .unwrap()
+                .outcome
+                .verdict
+        };
+        assert_eq!(verdict(0.05), Verdict::Pass);
+        assert_eq!(verdict(0.2), Verdict::Fail);
+    }
+}

@@ -145,6 +145,29 @@ impl SolidModel {
         loads
     }
 
+    pub(crate) fn largest_region_force(
+        &self,
+        step: &Step,
+        reaction: impl Fn(usize) -> Vector,
+    ) -> f64 {
+        self.on_surfaces(step)
+            .map(|(surface, condition)| match condition.kind {
+                ConditionKind::SurfaceForce { force_n } => norm(force_n),
+                ConditionKind::Pressure { pressure_pa } => {
+                    norm(scale(surface.measure.outward_area, pressure_pa))
+                }
+                ConditionKind::Fixed { .. } | ConditionKind::Displacement { .. } => norm(
+                    surface
+                        .measure
+                        .nodes
+                        .iter()
+                        .fold([0.; 3], |sum, &node| add(sum, reaction(node))),
+                ),
+                _ => 0.,
+            })
+            .fold(0., f64::max)
+    }
+
     pub(crate) fn extent_m(&self) -> f64 {
         extent(&self.mesh.points)
     }
