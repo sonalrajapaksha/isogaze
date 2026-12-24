@@ -122,7 +122,7 @@ In all these meshes most bad cells had good corners and failed only because a cu
 
 ### Refined places
 
-`MeshRequest.refined_places` lists up to 1,500 places. Each has a position, a reach and a cell size in metres. Inside the reach Gmsh uses that size, and outside the size grows by 0.3 for each unit of distance until it meets the usual size. This gives a smooth change and no jump. Many places together cover a whole edge or face. A place can only make cells smaller. A swept volume refuses them.
+`MeshRequest.refined_places` lists up to 2,500 places. Each has a position, a reach and a cell size in metres. Inside the reach Gmsh uses that size, and outside the size grows by 0.3 for each unit of distance until it meets the usual size. This gives a smooth change and no jump. Many places together cover a whole edge or face. A place can only make cells smaller. A swept volume refuses them.
 
 The draft solve uses this to make a mesh that is finer where the results are decided. `refined_places.rs` reads the coarse result and chooses cells in two groups:
 
