@@ -127,6 +127,9 @@ def artifacts(binary, cli, base):
             snap("reopened")
             if app.poll() is not None:
                 raise RuntimeError("desktop exited while reopening its project")
+            key("t")
+            time.sleep(2)
+            snap("reopened-dark")
             with (out / "linux-posts-execute.json").open("w") as result:
                 run(cli, "execute", project, stdout=result, timeout=60)
         finally:
