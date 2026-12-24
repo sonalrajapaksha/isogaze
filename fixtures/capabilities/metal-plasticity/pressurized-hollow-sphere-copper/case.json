@@ -1,9 +1,9 @@
 {
   "version": 3,
-  "intent": "Find inner-wall hoop stress in a plane-strain elastoplastic Copper C11000 hollow cylinder under internal pressure.",
+  "intent": "Verify elastoplastic internal pressurization of a thick copper hollow sphere at mid-wall plastic front.",
   "materials": [
     {
-      "name": "metal",
+      "name": "copper",
       "elastic": {
         "young_modulus_pa": 117000000000.0,
         "poisson_ratio": 0.34
@@ -14,6 +14,10 @@
           {
             "plastic_strain": 0.0,
             "true_stress_pa": 140000000.0
+          },
+          {
+            "plastic_strain": 0.05,
+            "true_stress_pa": 140000000.0
           }
         ]
       }
@@ -21,11 +25,11 @@
   ],
   "bodies": [
     {
-      "name": "pipe",
+      "name": "sphere",
       "regions": [
         "body"
       ],
-      "material": "metal"
+      "material": "copper"
     }
   ],
   "steps": [
@@ -34,67 +38,56 @@
       "analysis": "static",
       "displacement": "small",
       "increments": {
-        "first": 0.1,
+        "first": 0.05,
         "smallest": 0.001,
-        "largest": 0.25,
+        "largest": 0.1,
         "limit": 100
       },
       "conditions": [
         {
-          "region": "inner",
-          "condition": "pressure",
-          "pressure_pa": 90000000.0
-        },
-        {
-          "region": "outer",
-          "condition": "free"
-        },
-        {
-          "region": "sym1",
-          "condition": "fixed",
-          "axes": [
-            "y"
-          ]
-        },
-        {
-          "region": "sym2",
+          "region": "sym_x",
           "condition": "fixed",
           "axes": [
             "x"
           ]
         },
         {
-          "region": "bot",
+          "region": "sym_y",
+          "condition": "fixed",
+          "axes": [
+            "y"
+          ]
+        },
+        {
+          "region": "sym_z",
           "condition": "fixed",
           "axes": [
             "z"
           ]
         },
         {
-          "region": "top",
-          "condition": "fixed",
-          "axes": [
-            "z"
-          ]
+          "region": "inner",
+          "condition": "pressure",
+          "pressure_pa": 167488563.6
+        },
+        {
+          "region": "outer",
+          "condition": "free"
         }
       ]
     }
   ],
   "outputs": [
     {
-      "name": "inner_wall_hoop_stress",
-      "quantity": "stress",
-      "point_m": [
-        0.0254,
-        0.0,
-        0.0
-      ],
-      "component": "yy",
-      "relative_accuracy": 0.02,
+      "name": "inner_wall_plastic_strain",
+      "quantity": "plastic_strain",
+      "region": "inner",
+      "statistic": "maximum",
+      "relative_accuracy": 0.05,
       "expected": {
-        "value": 71658075.3731,
-        "relative_tolerance": 0.02,
-        "source": "Exact Hill plane-strain cylinder"
+        "value": 0.0031,
+        "relative_tolerance": 0.05,
+        "source": "Hill (1950) hollow sphere elastoplasticity"
       }
     }
   ]

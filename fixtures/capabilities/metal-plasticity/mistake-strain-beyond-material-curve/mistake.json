@@ -1,4 +1,4 @@
 {
-  "mistake": "Excessive applied displacement drives plastic strain past the declared material curve range and expected strain.",
-  "flagged_by": "analysis.expected-values"
+  "mistake": "Applied displacement drives equivalent plastic strain beyond the last point of the hardening curve.",
+  "flagged_by": "plasticity.curve-range"
 }

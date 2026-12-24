@@ -107,7 +107,7 @@ A case takes one of these with `--mesh`:
 }
 ```
 
-`divisions` counts the elements along x and y. Each layer along z is a volume region of its own, and all elements along z have the same height. A face without a name is free of any condition. `hexahedron8` uses incompatible modes, and `hexahedron20` uses reduced integration. `cylinder_sector` has `inner_radius_m`, `outer_radius_m`, `angle_deg` up to 180 and `length_m`, with `divisions` along the radius and the angle and the faces `inner`, `outer`, `start_angle`, `end_angle`, `bottom` and `top`. `pipe_wedge` is the axisymmetric pipe mesh of version 1.
+`divisions` counts the elements along x and y. Each layer along z is a volume region of its own, and all elements along z have the same height. A face without a name is free of any condition. `hexahedron8` uses incompatible modes, and `hexahedron20` uses reduced integration. `cylinder_sector` has `inner_radius_m`, `outer_radius_m`, `angle_deg` up to 180 and `length_m`, with `divisions` along the radius and the angle and the faces `inner`, `outer`, `start_angle`, `end_angle`, `bottom` and `top`. `hollow_sphere` is a positive-octant (one-eighth) three-block cubed-sphere mesh with `inner_radius_m`, `outer_radius_m`, `angular_divisions`, radial `layers`, and faces `inner`, `outer`, `x_symmetry`, `y_symmetry` and `z_symmetry`. `pipe_wedge` is the axisymmetric pipe mesh of version 1.
 
 ## Conversion
 

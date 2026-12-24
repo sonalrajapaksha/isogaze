@@ -1,4 +1,4 @@
 {
-  "mistake": "All displacement constraints removed on a clamped cantilever, producing near-zero rigid-body modes instead of the clamped fundamental frequency.",
-  "flagged_by": "analysis.expected-values"
+  "mistake": "All displacement constraints removed on a clamped cantilever, producing unexpected rigid-body modes compared with rigid_body_modes=0.",
+  "flagged_by": "frequency.rigid-body-modes"
 }

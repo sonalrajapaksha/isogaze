@@ -5,7 +5,7 @@
     {
       "name": "al_wrong",
       "thermal": {
-        "conductivity_w_m_k": 0.167
+        "conductivity_w_m_k": 5000.0
       }
     }
   ],

@@ -20,14 +20,6 @@
             "true_stress_pa": 290000000.0
           }
         ]
-      },
-      "origin": {
-        "valid": {
-          "plastic_strain": [
-            0.0,
-            0.02
-          ]
-        }
       }
     }
   ],

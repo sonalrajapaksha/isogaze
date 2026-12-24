@@ -56,7 +56,8 @@ mod wall_time;
 
 pub use agent_journal::{AgentJournal, JournalEntry, JournalTail};
 pub use built_mesh::{
-    Block, BlockFace, BuiltMesh, CylinderSector, HexahedronOrder, Layer, PipeWedge, SectorFace,
+    Block, BlockFace, BuiltMesh, CylinderSector, HexahedronOrder, HollowSphere, Layer, PipeWedge,
+    SectorFace, SphereFace,
 };
 pub use case::*;
 pub use checkpoint::{CheckpointPart, CheckpointUnit, Continuation, ContinuedRun};
