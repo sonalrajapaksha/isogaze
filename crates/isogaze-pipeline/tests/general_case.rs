@@ -318,7 +318,14 @@ fn annulus_accepts_tangential_wall_motion_and_refuses_normal_motion() {
     let case = CaseDocument::parse(&bytes).unwrap();
     let rotating = solver_input(case, Some(&mesh));
     let field = std::str::from_utf8(&rotating[Path::new("0/U")]).unwrap();
-    assert!(field.contains("inner { type fixedValue; value nonuniform List<vector> 40"));
+    let grid: Value = serde_json::from_slice(&fs::read(&mesh).unwrap()).unwrap();
+    let [_, angular, axial] =
+        [0, 1, 2].map(|axis| grid["annulus"]["divisions"][axis].as_u64().unwrap());
+    let wall = format!(
+        "inner {{ type fixedValue; value nonuniform List<vector> {}",
+        angular * axial
+    );
+    assert!(field.contains(&wall));
     let solution = std::str::from_utf8(&rotating[Path::new("system/fvSolution")]).unwrap();
     assert!(solution.contains("pRefCell 0; pRefValue 0;"));
 
