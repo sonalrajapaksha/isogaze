@@ -541,6 +541,10 @@ impl Docker {
             }
             let mut request = document.tetra_request(name, &plan)?;
             request.boundaries.clear();
+            request.volumes = vec![crate::VolumeSelection {
+                name: "solids".into(),
+                select: crate::VolumeSelector::Remaining {},
+            }];
             let job = MeshJob::new(request, &staging.input())?;
             let mut result =
                 self.mesh(&job.stage()?, &job, staging_root, budget()?, cancellation)?;
