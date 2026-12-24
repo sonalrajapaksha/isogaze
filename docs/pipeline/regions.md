@@ -106,12 +106,12 @@ Each new shape of a draft is compared with the last one that was built. A region
 | State | Meaning | Effect on `isogaze run` |
 | --- | --- | --- |
 | `proposed` | Nobody decided yet | None. The contact is not applied |
-| `accepted` as `bonded` | The engineer confirmed it | Refused unless a `bonded` interaction of the [case](case-model.md) names both bodies |
+| `accepted` as `bonded` | The engineer confirmed it | Refused unless a `bonded` interaction of the [case](case-model.md) names both bodies and the mesh request has `joins_bodies` set to true |
 | `accepted` as `contact` | The engineer confirmed it | Refused, because no solver of this version can calculate contact. The entry stays stored for a later version |
 | `refused` | The engineer withdrew it, with a reason | None |
 | `out_of_date` | The shape changed after the contact was found | Refused if it was accepted. Find the contacts again and withdraw the old entry |
 
-A bonded pair is not joined by itself. The case must name the bond, and the mesh must share its cells at the common face.
+A bonded pair is not joined by itself. The case must name the bond, and `joins_bodies` gives both bodies one mesh with shared cells at the common face. It joins all bodies that touch, not only the accepted pairs.
 
 `isogaze solve` and the agent tool `solve_run` take a case file without a project, so they do not know the contacts.
 
