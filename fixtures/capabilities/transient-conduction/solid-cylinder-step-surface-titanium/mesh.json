@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "solid_cylinder": {
+    "radius_m": 0.0254,
+    "length_m": 0.02,
+    "element": "hexahedron20",
+    "core_divisions": 8,
+    "rim_divisions": 8,
+    "layers": [
+      {
+        "name": "body",
+        "divisions": 2
+      }
+    ],
+    "faces": {
+      "side": "outer",
+      "bottom": "end_a",
+      "top": "end_b"
+    }
+  }
+}

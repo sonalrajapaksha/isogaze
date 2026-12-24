@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "intent": "Find centerline temperature of a 2-inch Ti-6Al-4V slab at 60 s after step cooling to 300 K.",
+  "intent": "Find centerline temperature at 60 s of a solid Ti-6Al-4V cylinder cooled by a step outer surface temperature.",
   "materials": [
     {
       "name": "ti6al4v",
@@ -13,7 +13,7 @@
   ],
   "bodies": [
     {
-      "name": "slab",
+      "name": "rod",
       "regions": [
         "body"
       ],
@@ -26,35 +26,22 @@
       "name": "cool",
       "analysis": "transient_heat",
       "duration_s": 60.0,
-      "time_step_s": 1.0,
       "conditions": [
         {
-          "region": "left",
+          "region": "outer",
           "condition": "temperature",
           "temperature_k": 300.0
         },
         {
-          "region": "right",
-          "condition": "temperature",
-          "temperature_k": 300.0
-        },
-        {
-          "region": "ymin",
+          "region": "end_a",
           "condition": "adiabatic"
         },
         {
-          "region": "ymax",
-          "condition": "adiabatic"
-        },
-        {
-          "region": "zmin",
-          "condition": "adiabatic"
-        },
-        {
-          "region": "zmax",
+          "region": "end_b",
           "condition": "adiabatic"
         }
-      ]
+      ],
+      "time_step_s": 0.5
     }
   ],
   "outputs": [
@@ -62,17 +49,17 @@
       "name": "centerline_temperature_at_60s",
       "quantity": "temperature",
       "point_m": [
-        0.0254,
         0.0,
-        0.0
+        0.0,
+        0.01
       ],
-      "time_s": 60.0,
       "relative_accuracy": 0.01,
       "expected": {
-        "value": 431.418296,
+        "value": 368.183312,
         "relative_tolerance": 0.01,
-        "source": "Exact 1D Fourier slab"
-      }
+        "source": "Exact cylindrical Bessel series"
+      },
+      "time_s": 60.0
     }
   ]
 }
