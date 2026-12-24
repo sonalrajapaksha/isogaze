@@ -502,6 +502,33 @@ fn a_face_under_another_body_keeps_its_free_part_when_bodies_are_joined() {
 }
 
 #[test]
+fn joined_bodies_keep_their_regions_on_the_named_faces() {
+    let Some(docker) = gmsh() else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("stack.geo"),
+        "SetFactory(\"OpenCASCADE\"); Box(1) = {-1,-1,0,2,2,3}; Box(2) = {-1,-1,3,2,2,3};",
+    )
+    .unwrap();
+    let mut request = request(
+        "stack.geo",
+        r#"{"name":"foot","select":{"by":"faces","faces":[{"area_m2":4,"centre_m":[0,0,0]}]}},
+           {"name":"head","select":{"by":"faces","faces":[{"area_m2":4,"centre_m":[0,0,6]}]}},
+           {"name":"rest","select":{"by":"remaining"}}"#,
+    );
+    request.joins_bodies = true;
+    request.volumes =
+        serde_json::from_str(r#"[{"name":"both","select":{"by":"remaining"}}]"#).unwrap();
+    let result = run(&docker, &MeshJob::new(request, root.path()).unwrap()).unwrap();
+    for (name, exact) in [("foot", 4.), ("head", 4.), ("rest", 48.), ("both", 24.)] {
+        let found = measure(&result.mesh, name);
+        assert!((found - exact).abs() < 1e-9, "{name}: {found}");
+    }
+}
+
+#[test]
 fn ambiguous_or_incomplete_selections_are_refused() {
     let Some(docker) = gmsh() else {
         return;
@@ -943,18 +970,25 @@ fn a_refined_place_makes_small_cells_there_and_keeps_the_others() {
     )
     .unwrap();
     assert!(refined.quality.failures(refined.mesh.element()).is_empty());
-    let smallest_edge = |mesh: &MeshResult, near: [f64; 3], reach: f64| {
+    let median_edge = |mesh: &MeshResult, near: [f64; 3], reach: f64| {
         let points = mesh.mesh.points();
-        mesh.mesh
-            .cells()
-            .map(|cell| [points[cell[0] as usize], points[cell[1] as usize]])
-            .filter(|[a, _]| crate::geometry::norm(crate::geometry::subtract(*a, near)) < reach)
-            .map(|[a, b]| crate::geometry::norm(crate::geometry::subtract(a, b)))
-            .fold(f64::INFINITY, f64::min)
+        let mut lengths = Vec::new();
+        for cell in mesh.mesh.cells() {
+            for [a, b] in crate::tetmesh::EDGES {
+                let [a, b] = [a, b].map(|corner| points[cell[corner] as usize]);
+                let middle = std::array::from_fn(|axis| (a[axis] + b[axis]) / 2.);
+                if crate::geometry::norm(crate::geometry::subtract(middle, near)) < reach {
+                    lengths.push(crate::geometry::norm(crate::geometry::subtract(a, b)));
+                }
+            }
+        }
+        lengths.sort_by(f64::total_cmp);
+        lengths[lengths.len() / 2]
     };
-    assert!(smallest_edge(&refined, [1.3, 1., 0.2], 0.3) < 0.08);
-    assert!(smallest_edge(&even, [1.3, 1., 0.2], 0.3) > 0.1);
-    assert!(smallest_edge(&refined, [4., 0., 0.], 0.6) > 0.15);
+    let at_place = [&even, &refined].map(|mesh| median_edge(mesh, [1.3, 1., 0.2], 0.3));
+    let far_away = [&even, &refined].map(|mesh| median_edge(mesh, [4., 0., 0.], 0.6));
+    assert!(at_place[1] < 0.5 * at_place[0], "{at_place:?}");
+    assert!(far_away[1] > 0.7 * far_away[0], "{far_away:?}");
 }
 
 #[test]
