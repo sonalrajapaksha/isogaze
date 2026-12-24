@@ -16,3 +16,7 @@ Exact Batchelor (1954) cubic velocity profile gives peak velocity $v_{\max} = \f
 
 - Relative tolerance: `0.02` (2%).
 - License: CC0-1.0.
+
+## Known problem with the reference
+
+This case fails and marks the limit of the capability. The reference holds for a slot without ends, and the ends of this slot carry extra heat. The [capability README](../README.md#cases-that-mark-the-limit) has the measurements.

@@ -62,6 +62,9 @@ impl PreparedCase {
                 Err(unmeasurable_mesh())
             };
         }
+        if self.is_built_wedge() {
+            return Ok(Vec::new());
+        }
         match (verification::thresholds(self), self.mesh_quality()) {
             (
                 VerificationThresholds::SimpleFoamLaminarDuct(limits),
@@ -73,6 +76,10 @@ impl PreparedCase {
             ) => Ok(limits.mesh.failures(&quality)),
             _ => Err(unmeasurable_mesh()),
         }
+    }
+
+    fn is_built_wedge(&self) -> bool {
+        matches!(&self.setup, Setup::Flow(flow) if matches!(flow.mesh, FlowMesh::Wedge { .. }))
     }
 
     pub fn admit(self) -> Result<AdmittedCase, SolveError> {

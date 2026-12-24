@@ -11,7 +11,35 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:20:17Z",
+      "recorded_at": "2026-12-24T09:06:50Z",
+      "conditions": {
+        "setting": {
+          "mesh": "wedge",
+          "shape": "straight round pipe"
+        },
+        "parameters": {
+          "axial_cells": {
+            "value": 80.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_diameter": {
+            "value": 25.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "radial_cells": {
+            "value": 24.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "reynolds_number": {
+            "value": 478.08383233532936,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
       "outcome": {
         "kind": "reference",
         "comparisons": [
@@ -24,7 +52,10 @@
               "source": "Exact Hagen-Poiseuille circular pipe",
               "set": "known"
             },
-            "measured": null
+            "measure": {
+              "kind": "pressure_drop"
+            },
+            "measured": 0.9207714874582
           },
           {
             "reference": {
@@ -35,13 +66,40 @@
               "source": "Exact Hagen-Poiseuille circular pipe",
               "set": "known"
             },
-            "measured": null
+            "measure": {
+              "kind": "volume_flow"
+            },
+            "measured": 9.047786845465374e-06
           }
         ],
         "failures": [
-          "invalid mesh request: the mesh quality cannot be measured, because an element has an edge without length",
-          "mesh study: invalid mesh request: the mesh quality cannot be measured, because an element has an edge without length"
-        ]
+          "cfd.reference-comparison: The reference or tolerance is invalid, or the measured value differs beyond tolerance.",
+          "analysis.expected-values: pressure_drop is 9.207715e-1 Pa and 6.680000e-1 was expected within 2%"
+        ],
+        "mesh_study": {
+          "quantity": "outputs/pressure_drop/value",
+          "measure": {
+            "kind": "pressure_drop"
+          },
+          "against": "reference",
+          "reference": 0.668,
+          "expected_order": 2.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.002,
+              "measured": 0.8812001263829999
+            },
+            {
+              "size": 0.001,
+              "measured": 0.910518591444
+            },
+            {
+              "size": 0.0005,
+              "measured": 0.9207714874582
+            }
+          ]
+        }
       }
     },
     {
@@ -590,13 +648,41 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T09:40:46Z",
+      "recorded_at": "2026-12-24T09:26:59Z",
+      "conditions": {
+        "setting": {
+          "mesh": "wedge",
+          "shape": "straight round pipe"
+        },
+        "parameters": {
+          "axial_cells": {
+            "value": 20.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "length_to_diameter": {
+            "value": 25.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "radial_cells": {
+            "value": 8.0,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "reynolds_number": {
+            "value": 0.47904191616766467,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
       "outcome": {
         "kind": "mistake",
         "mistake": "Dynamic viscosity entered as kinematic viscosity (off by factor rho).",
         "flagged_by": "material.plausible",
-        "found": false,
-        "detail": "invalid mesh request: the mesh quality cannot be measured, because an element has an edge without length"
+        "found": true,
+        "detail": "cfd.reference-comparison: The reference or tolerance is invalid, or the measured value differs beyond tolerance.; analysis.expected-values: pressure_drop is 6.606415e2 Pa and 6.680000e-1 was expected within 2%; material.plausible: water_bad.fluid.kinematic_viscosity_m2_s = 1.0020e-3 m^2/s is outside plausible range [1.00e-7, 1.00e-3] m^2/s (likely dynamic viscosity mu (Pa*s) entered where kinematic viscosity nu = mu/rho (m^2/s) is required, or cSt instead of m^2/s)"
       }
     },
     {

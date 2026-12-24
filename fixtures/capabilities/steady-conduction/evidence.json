@@ -11,7 +11,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:32:29Z",
+      "recorded_at": "2026-12-24T09:08:06Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -105,7 +105,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:32:31Z",
+      "recorded_at": "2026-12-24T09:08:10Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -199,7 +199,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:32:33Z",
+      "recorded_at": "2026-12-24T09:08:15Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -311,13 +311,13 @@
     {
       "name": "hollow-sphere-convection",
       "set": "known",
-      "case_sha256": "617937c4c9582cc5e7fb3fc692b68137d9e0d2bfd55c8aebf345f9bf3b6a7faa",
+      "case_sha256": "66f0d70099d5a7ee46657f3cdb2bd47548afb347e344b3eb9e951ce548c0b9a4",
       "engine": {
         "name": "CalculiX",
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:32:50Z",
+      "recorded_at": "2026-12-24T09:08:51Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -399,7 +399,32 @@
             },
             "measured": 400.00266665408145
           }
-        ]
+        ],
+        "mesh_study": {
+          "quantity": "outputs/outer_surface_temperature/value",
+          "measure": {
+            "kind": "temperature",
+            "place": "mean"
+          },
+          "against": "reference",
+          "reference": 400.0,
+          "expected_order": 3.0,
+          "order_tolerance": 0.5,
+          "points": [
+            {
+              "size": 0.025,
+              "measured": 400.46516498751873
+            },
+            {
+              "size": 0.0125,
+              "measured": 400.0332742529028
+            },
+            {
+              "size": 0.0083333333,
+              "measured": 400.0070318162576
+            }
+          ]
+        }
       }
     },
     {
@@ -411,7 +436,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:32:55Z",
+      "recorded_at": "2026-12-24T09:09:07Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "All boundaries specified as insulated Neumann with nonzero internal heat generation (no steady solution).",
@@ -429,7 +454,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:32:55Z",
+      "recorded_at": "2026-12-24T09:09:07Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -496,7 +521,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:32:58Z",
+      "recorded_at": "2026-12-24T09:09:09Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "The thermal material has no conductivity, so the steady heat equation is undefined.",
@@ -514,7 +539,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:32:58Z",
+      "recorded_at": "2026-12-24T09:09:09Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Thermal conductivity supplied as k = -10 W/(m*K).",
@@ -532,7 +557,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:32:58Z",
+      "recorded_at": "2026-12-24T09:09:09Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "The steady solve has no temperature or convection boundary to fix its absolute temperature.",
@@ -550,7 +575,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:32:58Z",
+      "recorded_at": "2026-12-24T09:09:09Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -617,7 +642,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:33:01Z",
+      "recorded_at": "2026-12-24T09:09:14Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"
@@ -711,7 +736,7 @@
         "version": "2.23",
         "build": "ale10tech/calculix-core@sha256:cb7a2dfb40482a322f6ebc38750a2e03c9487933149c7385de0efdda86eef370"
       },
-      "recorded_at": "2026-12-24T08:33:05Z",
+      "recorded_at": "2026-12-24T09:09:18Z",
       "conditions": {
         "setting": {
           "mesh": "quadratic hexahedra"

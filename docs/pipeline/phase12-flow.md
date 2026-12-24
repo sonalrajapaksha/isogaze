@@ -67,9 +67,14 @@ The [natural convection ledger](../../fixtures/capabilities/natural-convection/e
 
 The same velocity check also passed the previously authored 3:1 duct and three-port tee. These cases supplied additional runs outside the five-case duct series. The [square duct migration](../../fixtures/phase12/engine-comparison/project-duct/README.md) checks the pressure loss on two engines with the same tetrahedra at each resolution.
 
-
 ## Independent measurements
 
 The five Level 2 duct cases each compare a solved inlet-to-outlet pressure loss with the integrated rectangular Poiseuille series. Each sets the inlet speed and one outlet pressure. The inlet pressure is free. The errors for width-to-height ratios 1, 1.5, 2, 2.5 and 4 were 2.915%, 2.197%, 0.533%, 1.803% and 1.753%, respectively, at a 3% limit.
 
 The registry excludes flux at a prescribed velocity inlet and the total flux at the sole pressure outlet of a closed incompressible duct from reference and refinement credit. A split between two pressure outlets remains a prediction. Pressure differences between two prescribed pressures and regional temperatures or heat flows imposed at the measured boundary are also excluded. The solver retains the original boundary, continuity and expected-value checks.
+
+## Built pipe wedge
+
+A `pipe_wedge` mesh is a 5° sector that OpenFOAM's `blockMesh` builds from the sizes in the mesh request. The two sector faces meet on the axis, so the cells there have edges without length. Isogaze accepts this only for a mesh that it builds as a pipe wedge. `checkMesh` measures the cells during the run and `cfd.mesh-quality` judges them. A solid mesh with such an edge is refused as before. An exported flow mesh with such an edge is refused when it is read. Before this change it was accepted.
+
+Pressure drops are read from the patches. Volume flows are scaled from the sector to the whole pipe. The report has the checks of a version 1 pipe, and also compares the expected values of the case and checks its materials.

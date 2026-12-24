@@ -3,6 +3,7 @@ use crate::{
     SolveError, SolveLimits, Solver, calculix, checkpoint::Checkpoint,
     interior_drop::behind_uniform_inlet, openfoam, prepared::Setup, verification::ResultSources,
 };
+use crate::{CaseDocument, Evidence, flow_outputs};
 use crate::{EngineDigest, engine_store::StoredEngine};
 use isogaze_core::{
     graph::{CancellationToken, StageOperation},
@@ -374,7 +375,17 @@ impl Docker {
         let generation = signature.max(1);
         let (dataset, evidence, sources, equilibrium_residual) = match &case.setup {
             Setup::Flow(setup) => {
-                let (dataset, evidence, digest) = openfoam::read(setup, &work, &log, generation)?;
+                let (dataset, mut evidence, digest) =
+                    openfoam::read(setup, &work, &log, generation)?;
+                if let (
+                    CaseDocument::General(general),
+                    Evidence::Pipe {
+                        patches, outputs, ..
+                    },
+                ) = (case.document(), &mut evidence)
+                {
+                    *outputs = flow_outputs::read(general, patches, setup.whole_to_modelled())?;
+                }
                 (dataset, evidence, ResultSources::single(digest), None)
             }
             Setup::Solid(setup) => {

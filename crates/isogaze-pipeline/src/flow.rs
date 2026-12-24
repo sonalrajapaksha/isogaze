@@ -208,6 +208,15 @@ impl Opening {
 }
 
 impl FlowSetup {
+    pub(crate) fn whole_to_modelled(&self) -> f64 {
+        match self.mesh {
+            FlowMesh::Wedge { .. } => {
+                std::f64::consts::TAU / crate::verification::WEDGE_ANGLE_DEG.to_radians().sin()
+            }
+            FlowMesh::External(_) => 1.,
+        }
+    }
+
     pub(crate) fn require_own_result(&self, dataset: &SolvedDataset) -> Result<(), SolveError> {
         let is_own = match &self.mesh {
             FlowMesh::Wedge {

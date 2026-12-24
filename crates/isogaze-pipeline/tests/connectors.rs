@@ -58,6 +58,7 @@ fn openfoam_pipe_matches_hagen_poiseuille() {
     let Evidence::Pipe {
         pressure_drop_pa,
         patches,
+        ..
     } = result.solution.evidence
     else {
         panic!()

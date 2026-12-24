@@ -50,5 +50,5 @@ The known reference cases above were written by the examiner. These builder case
 - **Equations:** `linear-steady-heat-conduction`
 - **Step type:** `heat-transfer-steady`
 - **Element family:** `DC3D20`
-- **Mesh study case:** `hollow-cylinder-radial` (`mesh-study.json`)
+- **Mesh study cases:** `hollow-cylinder-radial` for heat flow and `hollow-sphere-convection` for temperature (`mesh-study.json`)
 - **Seeded mistake folders:** `mistake-all-neumann-unbounded`, `mistake-conductivity-unit-mismatch`, `mistake-negative-conductivity`

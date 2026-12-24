@@ -406,6 +406,7 @@ pub(crate) fn read(
         Evidence::Pipe {
             patches,
             pressure_drop_pa,
+            outputs: BTreeMap::new(),
         },
         digest,
     ))
@@ -502,6 +503,7 @@ pub(crate) fn verification_inputs(
     let Evidence::Pipe {
         patches,
         pressure_drop_pa,
+        ..
     } = evidence
     else {
         unreachable!()
@@ -736,6 +738,7 @@ mod tests {
         let evidence = Evidence::Pipe {
             patches: Vec::new(),
             pressure_drop_pa: 0.32,
+            outputs: Default::default(),
         };
         let check = |initial: &str, velocity_type: &str| {
             let log: String = (1..=3)

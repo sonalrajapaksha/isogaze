@@ -1,5 +1,5 @@
 use crate::{
-    CaseError, FlowCase, FlowCondition, GeneralCase, InletProfile, MeshQuality, Patch, Solution,
+    CaseError, FlowCase, FlowCondition, GeneralCase, InletProfile, MeshQuality, Solution,
     SolveError,
     connector::{Connector, ConnectorResult},
     elmer_flow,
@@ -7,8 +7,8 @@ use crate::{
         FlowMesh, FlowNumerics, FlowPatch, FlowSetup, InletPressure, InletVelocity, Opening,
         PatchRole,
     },
-    general::Quantity,
-    general_evidence::{AnalysisEvidence, GeneralEvidence, OutputValue},
+    flow_outputs,
+    general_evidence::{AnalysisEvidence, GeneralEvidence},
     geometry::{Vector, cross, dot, norm, polygon_area_and_centre, scale, subtract, unit},
     mesh_budget::MeshBudget,
     openfoam, openfoam_velocity_check,
@@ -23,7 +23,7 @@ use isogaze_verify::{
         solver_finished,
     },
 };
-use std::{collections::BTreeMap, path::Path};
+use std::path::Path;
 
 #[derive(Debug)]
 pub(crate) struct GeneralFlow {
@@ -41,27 +41,7 @@ impl GeneralFlow {
         source: PolyMesh,
         budget: &mut MeshBudget,
     ) -> Result<Self, SolveError> {
-        for output in case.outputs() {
-            let names = match &output.quantity {
-                Quantity::VolumeFlow { region } => [Some(region), None],
-                Quantity::PressureDrop { from, to } => [Some(from), Some(to)],
-                quantity => {
-                    return Err(CaseError::UnsupportedAnalysis(format!(
-                        "the output {} in general laminar flow",
-                        quantity.unit()
-                    ))
-                    .into());
-                }
-            };
-            for region in names.into_iter().flatten() {
-                if source.patch(region).is_none() {
-                    return Err(CaseError::UnknownRegion {
-                        region: region.to_string(),
-                    }
-                    .into());
-                }
-            }
-        }
+        flow_outputs::require(case, |region| source.patch(region).is_some())?;
         let openings = |wanted: fn(&FlowCondition) -> bool| {
             input
                 .boundaries
@@ -547,40 +527,7 @@ impl GeneralFlow {
         let AnalysisEvidence::Flow { patches, .. } = &details else {
             unreachable!("the general flow result has flow evidence");
         };
-        let patch = |region: &crate::RegionName| -> Result<&Patch, SolveError> {
-            patches
-                .iter()
-                .find(|patch| patch.name == region.as_str())
-                .ok_or_else(|| {
-                    SolveError::Failed(format!("OpenFOAM did not record patch {region}"))
-                })
-        };
-        let outputs = self
-            .case
-            .outputs()
-            .iter()
-            .map(|output| {
-                let value = match &output.quantity {
-                    Quantity::VolumeFlow { region } => patch(region)?.outward_flow_m3_s,
-                    Quantity::PressureDrop { from, to } => patch(from)?
-                        .mean_pressure_pa
-                        .zip(patch(to)?.mean_pressure_pa)
-                        .map(|(entry, exit)| entry - exit),
-                    _ => unreachable!("the connector validates output kinds"),
-                }
-                .ok_or_else(|| {
-                    SolveError::Failed(format!("missing OpenFOAM output {}", output.name))
-                })?;
-                Ok((
-                    output.name.to_string(),
-                    OutputValue {
-                        unit: output.quantity.unit().into(),
-                        value,
-                        relative_accuracy: output.relative_accuracy,
-                    },
-                ))
-            })
-            .collect::<Result<BTreeMap<_, _>, SolveError>>()?;
+        let outputs = flow_outputs::read(&self.case, patches, 1.)?;
         Ok(ConnectorResult {
             dataset,
             evidence: GeneralEvidence {

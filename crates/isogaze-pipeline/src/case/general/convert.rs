@@ -567,6 +567,9 @@ impl GeneralCase {
                 FlowCondition::NoSlipWall => boundary.region.as_str() == "wall",
                 _ => false,
             });
+        crate::flow_outputs::require(self, |region| {
+            ["inlet", "outlet", "wall"].contains(&region.as_str())
+        })?;
         if !has_wedge_settings || !is_plain {
             return Err(CaseError::UnsupportedAnalysis(
                 "a pipe wedge with other settings than a uniform velocity at inlet, zero pressure at outlet, a wall, no correctors and the relaxation factors 0.3 and 0.7".into(),
