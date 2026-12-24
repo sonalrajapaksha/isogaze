@@ -273,6 +273,9 @@ impl Docker {
         if run.exit_code != 0 {
             return Err(run.failure(limits));
         }
+        if let Some(checkpoint) = &checkpoint {
+            checkpoint.require_completion(&work)?;
+        }
         let solver_wall_ms = run.compute_wall_ms()? as u64;
         let ContainerRun {
             log,
