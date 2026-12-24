@@ -5,18 +5,6 @@
   "order_tolerance": 0.5,
   "meshes": [
     {
-<<<<<<<< HEAD:fixtures/capabilities/natural-convection/de-vahl-davis-cavity-ra1e3/mesh-study.json
-      "mesh": "polyMesh-coarse",
-      "size": 0.002
-    },
-    {
-      "mesh": "polyMesh-medium",
-      "size": 0.001
-    },
-    {
-      "mesh": "polyMesh",
-      "size": 0.0005
-========
       "mesh": "mesh-coarse.json",
       "size": 0.0016
     },
@@ -27,7 +15,6 @@
     {
       "mesh": "mesh.json",
       "size": 0.0008
->>>>>>>> origin/feat/phase-12:fixtures/capabilities/laminar-duct-flow/water-pipe-on-tetrahedra/mesh-study.json
     }
   ]
 }
