@@ -1,0 +1,10 @@
+[
+  {
+    "quantity": "centerline_temperature_at_60s",
+    "unit": "K",
+    "value": 368.183312,
+    "relative_tolerance": 0.01,
+    "source": "Exact cylindrical Bessel series for step surface temperature",
+    "set": "known"
+  }
+]

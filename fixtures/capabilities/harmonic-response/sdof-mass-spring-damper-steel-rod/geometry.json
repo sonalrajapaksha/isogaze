@@ -1,0 +1,25 @@
+{
+  "capability": "harmonic-response",
+  "shape": "sdof_oscillator",
+  "units": {
+    "length": "m",
+    "force": "N",
+    "stiffness": "N/m",
+    "mass": "kg",
+    "angle": "rad"
+  },
+  "parameters": {
+    "stiffness_n_m": 100000.0,
+    "mass_kg": 2.5,
+    "damping_ratio": 0.05,
+    "force_amplitude_n": 100.0
+  },
+  "mesh_study": {
+    "frequency_steps": [
+      20,
+      40,
+      80
+    ],
+    "expected_order": 2
+  }
+}

@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "top_surface_biaxial_stress",
+    "unit": "Pa",
+    "value": -87750000.0,
+    "relative_tolerance": 0.01,
+    "source": "Exact thermoelastic clamped plate",
+    "set": "known"
+  },
+  {
+    "quantity": "edge_clamping_moment_per_width",
+    "unit": "N*m/m",
+    "value": 589.716563,
+    "relative_tolerance": 0.01,
+    "source": "Exact thermoelastic clamped plate",
+    "set": "known"
+  }
+]

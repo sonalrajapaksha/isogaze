@@ -1,0 +1,28 @@
+{
+  "capability": "metal-plasticity",
+  "shape": "hollow_sphere",
+  "units": {
+    "length": "in",
+    "stress": "Pa",
+    "pressure": "Pa"
+  },
+  "dimensions": {
+    "inner_radius_in": 1.0,
+    "outer_radius_in": 2.0
+  },
+  "material": {
+    "name": "Copper C11000",
+    "young_modulus_pa": 117000000000.0,
+    "poisson_ratio": 0.34,
+    "yield_stress_pa": 140000000.0,
+    "isotropic_hardening_pa": 0.0
+  },
+  "mesh_study": {
+    "radial_divisions": [
+      6,
+      12,
+      24
+    ],
+    "expected_order": 2
+  }
+}

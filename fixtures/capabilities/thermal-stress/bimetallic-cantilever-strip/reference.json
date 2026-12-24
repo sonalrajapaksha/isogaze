@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "strip_curvature",
+    "unit": "1/mm",
+    "value": 0.000664925,
+    "relative_tolerance": 0.025,
+    "source": "Exact Timoshenko (1925) bimetallic strip theory",
+    "set": "known"
+  },
+  {
+    "quantity": "tip_deflection",
+    "unit": "mm",
+    "value": 3.324625,
+    "relative_tolerance": 0.025,
+    "source": "Exact Timoshenko (1925) bimetallic strip theory",
+    "set": "known"
+  }
+]

@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "volume_flow_rate_per_width",
+    "unit": "m^2/s",
+    "value": 0.00291667,
+    "relative_tolerance": 0.01,
+    "source": "Exact Couette-Poiseuille Navier-Stokes solution",
+    "set": "known"
+  },
+  {
+    "quantity": "bottom_wall_shear_stress",
+    "unit": "Pa",
+    "value": 3.0,
+    "relative_tolerance": 0.01,
+    "source": "Exact Couette-Poiseuille Navier-Stokes solution",
+    "set": "known"
+  }
+]

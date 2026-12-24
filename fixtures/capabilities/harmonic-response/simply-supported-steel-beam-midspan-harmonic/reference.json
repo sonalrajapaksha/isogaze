@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "midspan_amplitude_at_0p8_f1",
+    "unit": "mm",
+    "value": 0.83546051,
+    "relative_tolerance": 0.02,
+    "source": "Exact Euler-Bernoulli modal harmonic response",
+    "set": "known"
+  },
+  {
+    "quantity": "midspan_amplitude_at_f1",
+    "unit": "mm",
+    "value": 7.50885186,
+    "relative_tolerance": 0.02,
+    "source": "Exact Euler-Bernoulli modal harmonic response",
+    "set": "known"
+  }
+]

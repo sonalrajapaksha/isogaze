@@ -1,0 +1,18 @@
+[
+  {
+    "quantity": "volume_flow_rate",
+    "unit": "m^3/s",
+    "value": 0.00050537,
+    "relative_tolerance": 0.015,
+    "source": "Exact rectangular duct Fourier series (Shah & London)",
+    "set": "known"
+  },
+  {
+    "quantity": "darcy_friction_reynolds_product",
+    "unit": "1",
+    "value": 62.192225,
+    "relative_tolerance": 0.015,
+    "source": "Exact rectangular duct Fourier series (Shah & London)",
+    "set": "known"
+  }
+]
