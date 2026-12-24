@@ -1,7 +1,7 @@
-use isogaze_core::graph::CancellationToken;
+use isogaze_core::{graph::CancellationToken, project::PreviewProject};
 use isogaze_pipeline::{
-    Docker, Limit, MeshJob, ProductDraft, ProductStore, ProposalStore, Requirement, SolveError,
-    SolveLimits, Submitter,
+    Docker, Limit, MeshJob, Pipeline, PipelineDocument, ProductDraft, ProductStore, ProposalStore,
+    Requirement, SolveError, SolveLimits, StageStore, Submitter,
     draft::{Change, Draft, DraftBudget, Outcome, Setup, create_project},
 };
 use serde_json::{Value, json};
@@ -46,6 +46,27 @@ fn require(project: &Path, quantity: &str, unit: &str, limit: f64, safety_factor
     ProductStore::new(project)
         .propose(ProductDraft::Requirement(requirement), "test")
         .unwrap();
+}
+
+fn run_design(project: &Path) -> f64 {
+    let loaded = PreviewProject::load_safe(project).unwrap();
+    let mut document = PipelineDocument::of_project(&loaded.project)
+        .unwrap()
+        .unwrap();
+    document.solve_resources = serde_json::from_value(json!({"memory_bytes": 1u64 << 30})).unwrap();
+    let pipeline = Pipeline::new(&document, project.parent().unwrap()).unwrap();
+    let store = StageStore::open(&StageStore::path_for(project)).unwrap();
+    let run = pipeline
+        .run(
+            Docker::local,
+            &store,
+            |_, _| Ok(None),
+            &CancellationToken::default(),
+            |_| {},
+        )
+        .unwrap();
+    let evidence = serde_json::to_value(&run.result.solution.evidence).unwrap();
+    evidence["maximum_displacement_m"].as_f64().unwrap()
 }
 
 fn change(value: Value) -> Change {
@@ -160,6 +181,19 @@ fn a_scripted_loop_takes_a_failing_bracket_to_one_proposal() {
     let start = next.record.start.as_ref().unwrap();
     assert!(start.from_design);
     assert_eq!(start.part.features.len(), 5);
+
+    let drafted = ribbed["requirements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|judged| judged["quantity"] == "maximum_displacement_m")
+        .and_then(|judged| judged["value"].as_f64())
+        .unwrap();
+    let sag = run_design(&project);
+    assert!(
+        (sag - drafted).abs() < 1e-3 * drafted,
+        "draft {drafted} m, pipeline {sag} m"
+    );
 }
 
 #[test]
