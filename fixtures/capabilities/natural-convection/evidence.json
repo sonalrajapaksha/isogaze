@@ -11,12 +11,17 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:22:09Z",
+      "recorded_at": "2026-12-24T09:12:40Z",
       "conditions": {
         "setting": {
           "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
         },
         "parameters": {
+          "effective_wall_cells": {
+            "value": 28.992622192019216,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
           "hot_to_cold_gravity_cosine": {
             "value": 0.0,
             "unit": "1",
@@ -92,12 +97,17 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:22:39Z",
+      "recorded_at": "2026-12-24T09:13:27Z",
       "conditions": {
         "setting": {
           "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
         },
         "parameters": {
+          "effective_wall_cells": {
+            "value": 14.418842613166387,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
           "hot_to_cold_gravity_cosine": {
             "value": 0.0,
             "unit": "1",
@@ -173,12 +183,17 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:23:13Z",
+      "recorded_at": "2026-12-24T09:30:06Z",
       "conditions": {
         "setting": {
           "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
         },
         "parameters": {
+          "effective_wall_cells": {
+            "value": 29.54584535830814,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
           "hot_to_cold_gravity_cosine": {
             "value": 0.0,
             "unit": "1",
@@ -230,12 +245,17 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:26:05Z",
+      "recorded_at": "2026-12-24T09:33:18Z",
       "conditions": {
         "setting": {
           "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
         },
         "parameters": {
+          "effective_wall_cells": {
+            "value": 17.655208951102647,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
           "hot_to_cold_gravity_cosine": {
             "value": 0.0,
             "unit": "1",
@@ -287,13 +307,63 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:29:54Z",
+      "recorded_at": "2026-12-24T09:18:51Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Missing thermal condition on a natural_convection wall must be refused.",
         "flagged_by": "refusal",
         "found": true,
         "detail": "invalid case: step convection cannot run: each region needs a wall condition and a heat condition, such as no_slip_wall and adiabatic"
+      }
+    },
+    {
+      "name": "mistake-coarse-cavity",
+      "set": "known",
+      "case_sha256": "29f4f48968115214f7cd4866ddf755ced3aa4fc77b82d9aae2fa710a1f6dc78e",
+      "engine": {
+        "name": "OpenFOAM",
+        "version": "2412",
+        "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
+      },
+      "recorded_at": "2026-12-24T09:18:51Z",
+      "conditions": {
+        "setting": {
+          "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
+        },
+        "parameters": {
+          "effective_wall_cells": {
+            "value": 3.2882394085212776,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
+          "hot_to_cold_gravity_cosine": {
+            "value": 0.0,
+            "unit": "1",
+            "covered": "between"
+          },
+          "prandtl_number": {
+            "value": 0.71,
+            "unit": "1",
+            "covered": "between"
+          },
+          "rayleigh_number": {
+            "value": 100000.00302901874,
+            "unit": "1",
+            "covered": "between"
+          },
+          "transverse_to_thermal_span": {
+            "value": 1.0,
+            "unit": "1",
+            "covered": "between"
+          }
+        }
+      },
+      "outcome": {
+        "kind": "mistake",
+        "mistake": "A uniform 24 by 24 grid under-resolves the heated cavity at Rayleigh number 100000.",
+        "flagged_by": "flow.mesh-resolution",
+        "found": true,
+        "detail": "flow.mesh-resolution: Estimated mesh error 9.25% exceeds 2.00%. Refine at both isothermal walls of the cavity to at least 7.07 effective wall cells and repeat the mesh study."
       }
     },
     {
@@ -305,7 +375,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:29:54Z",
+      "recorded_at": "2026-12-24T09:19:20Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Exceed the supported Boussinesq density variation.",
@@ -323,12 +393,17 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:30:01Z",
+      "recorded_at": "2026-12-24T09:19:30Z",
       "conditions": {
         "setting": {
           "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
         },
         "parameters": {
+          "effective_wall_cells": {
+            "value": 2.6225534355725264,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
           "hot_to_cold_gravity_cosine": {
             "value": 0.0,
             "unit": "1",
@@ -356,7 +431,7 @@
         "mistake": "Unconverged buoyancy run fails hot-wall to cold-wall heat balance and residual thresholds.",
         "flagged_by": "analysis.convection-heat-balance",
         "found": true,
-        "detail": "analysis.convection-heat-balance: The heat flows across the cavity walls do not balance.; analysis.convection-convergence: The run is incomplete, velocity samples are missing, or a final convergence measure exceeds its limit.; analysis.expected-values: mean_nusselt_number is 2.552740e0 1 and 2.243000e0 was expected within 2.5%"
+        "detail": "analysis.convection-heat-balance: The heat flows across the cavity walls do not balance.; analysis.convection-convergence: The run is incomplete, velocity samples are missing, or a final convergence measure exceeds its limit.; flow.mesh-resolution: Estimated mesh error 14.54% exceeds 2.50%. Refine at both isothermal walls of the cavity to at least 6.32 effective wall cells and repeat the mesh study.; analysis.expected-values: mean_nusselt_number is 2.552740e0 1 and 2.243000e0 was expected within 2.5%"
       }
     },
     {
@@ -368,7 +443,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:30:04Z",
+      "recorded_at": "2026-12-24T09:19:34Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Set the gravity vector to zero.",
@@ -386,7 +461,7 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:30:05Z",
+      "recorded_at": "2026-12-24T09:19:34Z",
       "outcome": {
         "kind": "mistake",
         "mistake": "Zero gravity vector in natural_convection must be refused.",
@@ -404,12 +479,17 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:30:05Z",
+      "recorded_at": "2026-12-24T09:19:34Z",
       "conditions": {
         "setting": {
           "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
         },
         "parameters": {
+          "effective_wall_cells": {
+            "value": 35.082320772280355,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
           "hot_to_cold_gravity_cosine": {
             "value": 1.0,
             "unit": "1",
@@ -461,12 +541,17 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:30:21Z",
+      "recorded_at": "2026-12-24T09:19:59Z",
       "conditions": {
         "setting": {
           "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
         },
         "parameters": {
+          "effective_wall_cells": {
+            "value": 8.444397320469065,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
           "hot_to_cold_gravity_cosine": {
             "value": 0.0,
             "unit": "1",
@@ -521,12 +606,17 @@
         "version": "2412",
         "build": "opencfd/openfoam-dev@sha256:2b206bc51fd428996d0ebbe67d751cc8f7e8d86aa431a62e6b409a40a5f38483"
       },
-      "recorded_at": "2026-12-24T08:30:28Z",
+      "recorded_at": "2026-12-24T09:20:07Z",
       "conditions": {
         "setting": {
           "geometry": "two-dimensional enclosure with opposing isothermal walls and insulated sides"
         },
         "parameters": {
+          "effective_wall_cells": {
+            "value": 3.0266946372960133,
+            "unit": "1",
+            "covered": "at_least_smallest"
+          },
           "hot_to_cold_gravity_cosine": {
             "value": 0.0,
             "unit": "1",
