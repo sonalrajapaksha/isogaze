@@ -112,7 +112,7 @@ pub use mesh::{
     BoundaryRegion, CellFace, Element, MeshParts, RegionSummary, VolumeMesh, VolumeRegion,
 };
 pub use mesh_export::{write_calculix_mesh, write_poly_mesh};
-pub use mesh_quality::MeshQuality;
+pub use mesh_quality::{MeshQuality, TetrahedronQuality};
 pub use pipeline::{
     Pipeline, PipelineDocument, PipelineProgress, PipelineRun, RefusedMesh, StageRun,
 };

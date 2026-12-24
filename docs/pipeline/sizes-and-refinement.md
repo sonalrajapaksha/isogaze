@@ -1,8 +1,8 @@
 # Sizes and refinement
 
-Call `GeometryDocument::plan_size` with a target spacing in metres, measured contact widths in metres and a cell ceiling. It uses the smallest of the target, one third of each width, one third of twice volume divided by surface area and a 24-segment circumference on supported curved faces. The volume-to-area rule approximates thickness for wide thin plates. It can miss local webs. Estimated tetrahedra equal volume divided by the volume of a regular tetrahedron of that edge size, rounded up. Check the actual count and source digest with `SizePlan::check_result` before export. A size target is a spatial resolution, with no guarantee on stress accuracy.
+Call `GeometryDocument::plan_size` with a target spacing in metres, measured contact widths in metres and a cell ceiling. It uses the smallest of the target, one third of each width, one third of twice volume divided by surface area across the selected solids. Gmsh uses 24 segments per turn locally on curved surfaces. For each curved face the plan adds one layer of the excess tetrahedra at that local size over the bulk estimate. The volume-to-area rule approximates thickness for wide thin plates. It can miss local webs. Estimated tetrahedra equal volume divided by the volume of a regular tetrahedron of that edge size, rounded up. Check the actual count and source digest with `SizePlan::check_result` before export. A size target is a spatial resolution, with no guarantee on stress accuracy.
 
-Pass the STEP path relative to the geometry root to `tetra_request` and use `MeshJob::new` and the supervised Gmsh connector. The single closed solid and its faces supply the volume and boundary names. Overlapping face boxes can be ambiguous. A rectangular axis-aligned solid also supports `sweep_block` for quadratic hexes or `flow_sweep` for an OpenFOAM prism request across opposite ends. The latter has uniform axial layers.
+Pass the STEP path relative to the geometry root to `tetra_request` and use `MeshJob::new` and the supervised Gmsh connector. Closed solids and their faces supply volume and boundary names. Each body in a multi-solid product is selected by its measured bounds. Check the digest of the actual meshed shape against `source.shape_sha256` after applying repairs. The CAD face selector checks area within one part per million and centre of mass within the selection tolerance. It requires exactly one match. Bounds that contain several solids remain ambiguous and stop volume selection. A rectangular axis-aligned solid also supports `sweep_block` for quadratic hexes or `flow_sweep` for an OpenFOAM prism request across opposite ends. The latter has uniform axial layers.
 
 For rectangular stock `reduce_block` constructs a centreline with rectangular section or a midsurface with thickness at a 10:1 aspect ratio. Ambiguous stock is refused. These are inspection meshes. Calling `require_solver` refuses both until the engine has the corresponding elements.
 
@@ -19,3 +19,28 @@ For near-wall flow, call `MeshJob::with_wall_spacing` before staging a sweep. Th
 ### Reading static evidence
 
 A maximum at an edge tagged concave and shared by exactly two planes is a potential elastic singularity when the nodal coordinates lie on the line within modelling tolerance. The CAD edge ID identifies the location for inspection. A fillet has a finite radius and needs its own curvature-resolved comparison. Constraint and force membership describe the boundary conditions at a peak. A unique shape cause requires review of the load path.
+
+### CalculiX 2.23 results
+
+Run `python3 tools/mesher/static_study.py` with the pinned local CalculiX image. Both plates have thickness 0.1 m, elastic modulus 210000 Pa and Poisson ratio 0.3. The quarter plate occupies the unit square outside a radius 0.25 m hole at the origin, with symmetry on both coordinate planes. The L occupies a 2 m square with its upper right metre square removed. Its left end is held in plane. Both carry 1 Pa in the positive x direction on the lower half metre of the right end.
+
+| Divisions | Quarter plate work (J) | L work (J) |
+| ---: | ---: | ---: |
+| 8 | 5.55155685e-7 | 3.99518675e-7 |
+| 16 | 5.58886958e-7 | 4.01626547e-7 |
+| 32 | 5.60038061e-7 | 4.02350685e-7 |
+| 64 | 5.60346513e-7 | 4.02602704e-7 |
+
+The base-two log of successive absolute work-change ratios gives 1.70 then 1.90 for the plate and 1.54 then 1.52 for the L. Linear bricks approach second order in work for smooth solutions. The L has a re-entrant edge at x = y = 1 m. The clamp ends and the traction discontinuity also limit regularity. These values measure changes between meshes. They do not establish an exact continuum error or a universal convergence exponent for corners. The study uses independent generated decks and measures work, while the pipeline decision uses the maximum displacement change.
+
+## Locating a failed tetrahedron
+
+`MeshResult::worst_tetrahedron()` reports the zero-based index and four-corner centre of the cell with the lowest pipeline scaled Jacobian. Aspect ratio and distortion refer to this cell. The maxima for the complete mesh may lie elsewhere. Use `MeshJob::refine_worst` with the same request, source digest and capacity for a conservative eightfold increase. The Gmsh ball halves the bulk size near the cell and blends back over two bulk lengths. Stage and run again and measure the result against all original limits. A retry can move the defect or leave it unchanged.
+
+On public vis-part-047 the independent linear benchmark reproduced 0.00001655 at 7,933 tetrahedra. Frontal-Delaunay and Delaunay surface generation, HXT volume generation and node relocation retained the same minimum. Sampling curve 225 with a distance field down to one five-hundredth of the bounding diagonal produced 0.00001724 at 13,418 cells. The offending cell touched two CAD vertices, an edge and a surface. The shortest CAD edge measured 0.325 micrometres on a 55.2 mm diagonal. The part still fails and requires a review of the source features. The independent benchmark uses an unnormalised determinant and an inradius aspect ratio. The pipeline uses a regular-tetrahedron normalisation, edge-length ratio and quadratic mapping check.
+
+The [B29 geometry corpus](../quality/geometry-corpus.md) records the independent checks and their limits.
+
+### Operating limits
+
+A STEP case still needs the caller to construct, stage and run the job and check the returned mesh. There is no automatic command-line loop that edits a STEP file. The general solver accepts neither shell nor beam decks through this path. Curved wall skeletons, multi-section beams, branched sweeps and arbitrary hole filling remain unsupported. Changing the sizing of a small curved patch can grow neighbouring elements beyond the one-layer planning estimate. A cell ceiling must therefore be checked again before publishing each trial. A preflight estimate cannot replace the runtime memory and wall-time supervisor.
