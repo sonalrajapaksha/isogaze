@@ -11,3 +11,11 @@ The [four-port cross](../../fixtures/capabilities/laminar-flow-general/symmetric
 Generate an OpenFOAM mesh with `isogaze mesh <fixture>/mesh.json --export <new-directory>`. Then solve with `isogaze solve <fixture>/case.json --mesh <new-directory>/constant/polyMesh --out <new-result>`. A structured comparison can instead build `constant/polyMesh` by placing the fixture's `blockMeshDict` and the [mesh control dictionary](../../fixtures/phase12/flow-block-controlDict) in `system/` and running `blockMesh` from OpenFOAM 2412, then run the same Isogaze solve command. The front and back of the cavity use slip and adiabatic conditions to represent the two-dimensional benchmark in an extruded domain.
 
 The connector accepts a single homogeneous fluid body. The steady-flow scope covers stationary walls and boundary-driven flow. The natural convection connector reports Nusselt number and heat flow. The independent reference runs and mesh studies determine the supported range.
+
+## First reference runs
+
+The OpenFOAM 2412 Docker route passed the four-port cross. Each outlet gave 4.999999999 × 10⁻⁷ m³/s against 5 × 10⁻⁷ m³/s.
+
+The first 40 × 40 cavity runs gave Nusselt numbers 1.118680 and 2.257024 at Rayleigh numbers 1,000 and 10,000. Both met their fixed reference tolerances and heat-balance checks. Their convergence reports flagged the normalized transverse velocity residual. The largest transverse velocity was below 1.5 × 10⁻¹⁹ m/s, with in-plane peaks above 0.0038 m/s.
+
+The convergence check now exempts a transverse component only when the mesh has exactly one layer between two adiabatic slip planes, gravity is tangent to those planes, and the measured ratio of transverse to peak velocity is at most 64 times double-precision machine epsilon. The residual limit for the active equations and the reference tolerances are unchanged.

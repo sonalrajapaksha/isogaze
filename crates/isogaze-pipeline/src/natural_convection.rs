@@ -21,6 +21,7 @@ use isogaze_verify::{
 use std::{collections::BTreeMap, fmt::Write, fs, path::Path};
 
 const EXPANSION_LIMIT: f64 = 0.1;
+const TRANSVERSE_ROUNDOFF: f64 = 64. * f64::EPSILON;
 const SCRIPT: &str = r#"
 set +e
 source /usr/lib/openfoam/openfoam2412/etc/bashrc
@@ -55,6 +56,7 @@ pub(crate) struct NaturalConvection {
     conductivity: Option<f64>,
     reference_temperature: f64,
     gravity: Vector,
+    depth_axis: Option<usize>,
 }
 
 impl NaturalConvection {
@@ -136,6 +138,7 @@ impl NaturalConvection {
                 ).into()),
             }
         }
+        let depth_axis = depth_axis(&mesh, &walls, gravity_m_s2);
         Ok(Self {
             case: case.clone(),
             mesh,
@@ -148,6 +151,7 @@ impl NaturalConvection {
             conductivity,
             reference_temperature: reference_temperature_k,
             gravity: gravity_m_s2,
+            depth_axis,
         })
     }
 
@@ -342,6 +346,12 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
         };
         let pressure = read("p", 1)?;
         let velocity = read("U", 3)?;
+        let mut peak_velocity_components_m_s = [0_f64; 3];
+        for row in velocity.chunks_exact(3) {
+            for (peak, value) in peak_velocity_components_m_s.iter_mut().zip(row) {
+                *peak = peak.max(f64::from(value.abs()));
+            }
+        }
         let temperature = read("T", 1)?;
         let flux = self.heat_flux(&temperature)?;
         let outputs = self
@@ -395,7 +405,10 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
             evidence: GeneralEvidence {
                 capability: self.case.capability(),
                 outputs,
-                details: AnalysisEvidence::NaturalConvection { heat_imbalance },
+                details: AnalysisEvidence::NaturalConvection {
+                    heat_imbalance,
+                    peak_velocity_components_m_s,
+                },
             },
         })
     }
@@ -405,11 +418,20 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
         solution: &Solution,
         evidence: &GeneralEvidence,
     ) -> Result<Vec<ReportCheck>, SolveError> {
-        let AnalysisEvidence::NaturalConvection { heat_imbalance } = evidence.details else {
+        let AnalysisEvidence::NaturalConvection {
+            heat_imbalance,
+            peak_velocity_components_m_s,
+        } = evidence.details
+        else {
             return Err(SolveError::Failed(
                 "missing natural convection evidence".into(),
             ));
         };
+        let peak = peak_velocity_components_m_s.into_iter().fold(0., f64::max);
+        let transverse = self
+            .depth_axis
+            .filter(|&axis| peak_velocity_components_m_s[axis] <= peak * TRANSVERSE_ROUNDOFF)
+            .map(|axis| ["Ux", "Uy", "Uz"][axis]);
         let residuals = ["p_rgh", "Ux", "Uy", "Uz", "T"].map(|equation| {
             solution
                 .progress
@@ -434,18 +456,21 @@ relaxationFactors {{ fields {{ p_rgh {}; }} equations {{ U {}; T 0.7; }} }}
             heat_balance(heat_imbalance)?,
             convergence(
                 "analysis.convection-convergence",
-                ["p_rgh", "Ux", "Uy", "Uz", "T"].into_iter().zip(residuals),
+                ["p_rgh", "Ux", "Uy", "Uz", "T"]
+                    .into_iter()
+                    .zip(residuals)
+                    .filter(|&(equation, _)| Some(equation) != transverse),
             )?,
             expected_values(&outputs)?,
         ])
     }
 
     fn limits(&self) -> serde_json::Value {
-        serde_json::json!({"heat_imbalance": HEAT_IMBALANCE_LIMIT, "initial_residual": RESIDUAL_LIMIT, "expansion": EXPANSION_LIMIT})
+        serde_json::json!({"heat_imbalance": HEAT_IMBALANCE_LIMIT, "initial_residual": RESIDUAL_LIMIT, "expansion": EXPANSION_LIMIT, "transverse_roundoff_ratio": TRANSVERSE_ROUNDOFF})
     }
 
     fn limitations(&self) -> Vec<String> {
-        vec!["Steady Boussinesq flow with constant transport properties and isothermal or adiabatic walls. Heat flux uses the wall temperature and adjacent cell centre.".into()]
+        vec!["Steady Boussinesq flow with constant transport properties and isothermal or adiabatic walls. Heat flux uses the wall temperature and adjacent cell centre. For a one-layer extrusion with parallel adiabatic slip faces and tangent gravity, a transverse velocity at round-off scale is exempt from the normalized residual check.".into()]
     }
 
     fn mesh_quality(&self) -> Option<MeshQuality> {
@@ -471,4 +496,58 @@ fn uniform_field(text: &str, components: usize, cells: usize) -> Option<Vec<f32>
         .collect::<Result<Vec<f32>, _>>()
         .ok()?;
     (values.len() == components).then(|| values.repeat(cells))
+}
+
+fn depth_axis(mesh: &PolyMesh, walls: &BTreeMap<String, Wall>, gravity: Vector) -> Option<usize> {
+    let ends = mesh
+        .patches
+        .iter()
+        .filter(|patch| {
+            let wall = &walls[patch.name.as_str()];
+            wall.slip && wall.temperature.is_none()
+        })
+        .collect::<Vec<_>>();
+    let [front, back] = ends.as_slice() else {
+        return None;
+    };
+    if ends
+        .iter()
+        .any(|patch| patch.faces.len() != mesh.cell_count())
+    {
+        return None;
+    }
+    (0..3).find(|&axis| {
+        if gravity[axis] != 0. {
+            return false;
+        }
+        let (min, max) = mesh
+            .points()
+            .iter()
+            .map(|point| point[axis])
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(min, max), point| {
+                (min.min(point), max.max(point))
+            });
+        let tolerance = (max - min) * 1e-10;
+        let on_plane = |point: Vector, plane| (point[axis] - plane).abs() <= tolerance;
+        if min >= max
+            || !mesh
+                .points()
+                .iter()
+                .all(|&point| on_plane(point, min) || on_plane(point, max))
+        {
+            return false;
+        }
+        let covers = |patch: &crate::polymesh::MeshPatch, plane| {
+            let mut cells = vec![false; mesh.cell_count()];
+            patch.faces.clone().all(|face| {
+                let (cell, _) = mesh.face_cells(face);
+                !std::mem::replace(&mut cells[cell], true)
+                    && mesh
+                        .face_corners(face)
+                        .iter()
+                        .all(|&node| on_plane(mesh.points()[node], plane))
+            })
+        };
+        (covers(front, min) && covers(back, max)) || (covers(front, max) && covers(back, min))
+    })
 }

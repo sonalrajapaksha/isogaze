@@ -6,26 +6,23 @@ jobs=${ISOGAZE_BUILD_JOBS:-2}
 cmake=${CMAKE:-cmake}
 export LC_ALL=C
 tar --no-same-owner -xf "$sources/elmer-9.0.tgz"
-"$cmake" -S elmerfem-release-9.0 -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-    -DCMAKE_INSTALL_PREFIX="$PWD/runtime" -DCMAKE_Fortran_FLAGS=-fallow-argument-mismatch \
-    -DWITH_MPI=OFF -DWITH_OpenMP=OFF -DWITH_ELMERGUI=OFF -DWITH_UMFPACK=OFF \
+"$cmake" -S elmerfem-release-9.0 -B build -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_C_STANDARD=11 \
+    -DCMAKE_INSTALL_PREFIX="$output" -DCMAKE_Fortran_FLAGS=-fallow-argument-mismatch \
+    -DWITH_MPI=OFF -DWITH_OpenMP=OFF -DWITH_ELMERGUI=OFF \
     -DWITH_Mumps=OFF -DWITH_Hypre=OFF -DWITH_Trilinos=OFF > elmer.log 2>&1
-"$cmake" --build build --parallel "$jobs" >> elmer.log 2>&1
-"$cmake" --install build >> elmer.log 2>&1
-ELMER_HOME="$PWD/runtime" LD_LIBRARY_PATH="$PWD/runtime/lib/elmersolver" \
-    "$PWD/runtime/bin/ElmerSolver" -v > "$output/version.log" 2>&1
-grep -Fq '9.0' "$output/version.log"
-python3 - "$PWD/runtime" "$output" <<'PY'
-from pathlib import Path
-import shutil
-import sys
-
-source, output = map(Path, sys.argv[1:])
-for name in ("bin", "lib", "share"):
-    path = source / name
-    if path.is_dir():
-        shutil.copytree(path, output / name)
-PY
-mkdir -p "$output/licenses"
+"$cmake" --build build --parallel "$jobs" --target Solver_TGT HeatSolve ResultOutputSolve >> elmer.log 2>&1
+mkdir -p "$output/bin" "$output/lib/elmersolver" "$output/share/elmersolver/lib" "$output/licenses"
+find build/fem/src -maxdepth 1 -type f -name ElmerSolver -exec cp '{}' "$output/bin/ElmerSolver" \;
+find build -type f \( -name 'libelmersolver.so*' -o -name 'libmpi_stubs.so*' -o -name 'libelmersolver.dylib' -o -name 'libmpi_stubs.dylib' \) \
+    -exec cp '{}' "$output/lib/elmersolver/" \;
+for module in HeatSolve ResultOutputSolve; do
+    find build/fem/src/modules -type f \( -name "$module.so" -o -name "$module.dylib" \) \
+        -exec cp '{}' "$output/share/elmersolver/lib/" \;
+done
+cp elmerfem-release-9.0/fem/src/{SOLVER.KEYWORDS,elements.def} "$output/share/elmersolver/lib/"
 cp elmerfem-release-9.0/fem/LICENSES "$output/licenses/Elmer-LICENSES"
 cp elmerfem-release-9.0/license_texts/{GPL-2.txt,LGPL-2.1.txt,ElmerLicensePolicy.txt} "$output/licenses/"
+ELMER_HOME="$output" LD_LIBRARY_PATH="$output/lib/elmersolver" DYLD_LIBRARY_PATH="$output/lib/elmersolver" \
+    "$output/bin/ElmerSolver" -v > "$output/version.log" 2>&1
+grep -Fq '9.0' "$output/version.log"
