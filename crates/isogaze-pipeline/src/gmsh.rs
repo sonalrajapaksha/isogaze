@@ -275,6 +275,7 @@ impl GeometryFormat {
 
 #[derive(Debug, Clone)]
 pub struct MeshJob {
+    wall_spacing_m: Option<f64>,
     request: MeshRequest,
     format: GeometryFormat,
     source_sha256: String,
@@ -348,10 +349,23 @@ impl MeshJob {
             request,
             format,
             source_sha256,
+            wall_spacing_m: None,
             staged,
             boundary_names,
             volume_names,
         })
+    }
+
+    pub fn with_wall_spacing(mut self, first_m: f64) -> Result<Self, SolveError> {
+        if self.request.sweep.is_none()
+            || !first_m.is_finite()
+            || first_m <= 0.
+            || first_m >= self.request.maximum_size_m
+        {
+            return Err(SolveError::InvalidMesh("Wall spacing requires a flow sweep and a positive first spacing below the bulk size".into()));
+        }
+        self.wall_spacing_m = Some(first_m);
+        Ok(self)
     }
 
     pub fn request(&self) -> &MeshRequest {
@@ -380,6 +394,7 @@ impl MeshJob {
         let mut signature = DefaultHasher::new();
         GMSH_IMAGE.hash(&mut signature);
         MESHER.hash(&mut signature);
+        self.wall_spacing_m.map(f64::to_bits).hash(&mut signature);
         self.source_sha256.hash(&mut signature);
         serde_json::to_vec(&self.request)
             .map_err(|error| SolveError::InvalidMesh(error.to_string()))?
@@ -407,6 +422,7 @@ impl MeshJob {
             volumes: &'a [VolumeSelection],
             sweep: Option<&'a Sweep>,
             maximum_sweep_layers: u32,
+            wall_spacing_m: Option<f64>,
             edges_per_turn: Option<u32>,
         }
         let job = StagedJob {
@@ -423,6 +439,7 @@ impl MeshJob {
             volumes: &self.request.volumes,
             sweep: self.request.sweep.as_ref(),
             maximum_sweep_layers: MAX_SWEEP_LAYERS,
+            wall_spacing_m: self.wall_spacing_m,
             edges_per_turn: self.request.edges_per_turn,
         };
         fs::write(input.join(self.format.staged_name()), &self.staged)?;

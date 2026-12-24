@@ -27,6 +27,8 @@ mod flow_outputs;
 mod flow_range;
 mod flow_settling;
 mod general_evidence;
+mod stress_peak;
+pub use stress_peak::{PeakCause, StressPeak};
 mod general_flow;
 mod geometry;
 mod gmsh;
